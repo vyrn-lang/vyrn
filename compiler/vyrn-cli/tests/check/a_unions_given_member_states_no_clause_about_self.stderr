@@ -1,0 +1,1 @@
+a_unions_given_member_states_no_clause_about_self.vyrn:21:1: `impl Seats for Room` writes no member, so each call would go to the type `Room` holds, and `seats` states a `where` clause about `self`; write the members

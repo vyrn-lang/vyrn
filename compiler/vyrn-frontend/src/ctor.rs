@@ -79,20 +79,37 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         if decl.predicate.is_none() {
             continue;
         }
-        // A generic validated type has no single base: its predicate is written over
-        // type parameters. The backends check it at the boundary instead.
-        if !decl.type_params.is_empty() {
+        // A generic record's functions are generic too. A value type (`Key<m>`)
+        // is erased, so nothing constructs one.
+        if !decl.type_params.is_empty() && !matches!(decl.base, Type::Record(_)) {
             continue;
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
-        for f in [predicate_fn(decl), constructor_fn(decl)] {
+        let read = read_params(decl);
+        for (f, params) in [
+            (predicate_fn(decl), read),
+            (constructor_fn(decl), decl.type_params.clone()),
+        ] {
             out.push(Function {
                 module: decl.module.clone(),
+                type_params: params,
+                type_bounds: decl.type_bounds.clone(),
                 ..f
             });
         }
     }
     out
+}
+
+/// The type parameters of `decl` that its fields name, which a call of the
+/// predicate solves from the fields.
+fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
+    let mut solved = HashMap::new();
+    crate::types::solve_param(&decl.base, &decl.base, &mut solved);
+    (decl.type_params.iter())
+        .filter(|p| solved.contains_key(&p.name))
+        .cloned()
+        .collect()
 }
 
 /// `fn where$p<Name>(binds..) -> Bool { return <the where clause> }`, whose
@@ -116,10 +133,17 @@ fn predicate_fn(decl: &TypeDecl) -> Function {
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
+    // A generic one at its name, so that the argument of a call fixes each
+    // parameter, read by a field or not.
+    let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
+    let over = match decl.type_params.is_empty() {
+        true => decl.base.clone(),
+        false => Type::App(Head::Decl(decl.name.as_str().into()), args.collect()),
+    };
     let fail = failure(decl, 0);
     Function::synth(
         ctor_name(&decl.name),
-        vec![Param::synth("value", decl.base.clone())],
+        vec![Param::synth("value", over)],
         Type::Unit,
         vec![Stmt::If {
             id: Id::NEW,
@@ -1021,6 +1045,10 @@ pub fn forwarded(
     (!derives && !written).then(|| forwarded_to(&cases, program, imp, decl, types))
 }
 
+/// How a given member names the fields of the case it takes apart, which it
+/// builds again before anything reads it.
+pub const REBUILT: &str = "@case";
+
 /// [`forwarded`] over the union's `cases`.
 fn forwarded_to(
     cases: &[Type],
@@ -1041,11 +1069,12 @@ fn forwarded_to(
     use crate::ast::{ArmBody, Binder, Capability, MatchArm, Pattern};
     let open = crate::any::of(&imp.ty).is_some();
     let protocol = &imp.protocol;
-    let implements = |m: &Type| {
+    let of_role = |m: &Type, protocol: &str| {
         (program.impls.iter()).any(|i| {
             i.protocol == *protocol && crate::types::type_key(&i.ty) == crate::types::type_key(m)
         })
     };
+    let implements = |m: &Type| of_role(m, protocol);
     if let Some(m) = cases.iter().find(|m| !open && !implements(m)) {
         return Err(of(m, format!(" has no impl of `{protocol}`")));
     }
@@ -1107,12 +1136,16 @@ fn forwarded_to(
                 let why = format!(" owns memory in `{f}`, which a call of `{name}` would copy");
                 return Err(of(m, why));
             }
+            if recv.cap != Capability::Consume && of_role(m, crate::prelude::Role::Owned.name()) {
+                let why = format!(" has a release, which a call of `{name}` would run");
+                return Err(of(m, why));
+            }
             let mut kept = 0..stored.len();
             let fields = (fields.iter())
                 .map(|f| {
                     let value = match crate::types::only_value(&f.ty, types) {
                         Some(l) => l.expr(),
-                        None => Expr::var(format!("@case{}", kept.next()?), line),
+                        None => Expr::var(format!("{REBUILT}{}", kept.next()?), line),
                     };
                     Some((f.name.clone(), value))
                 })
@@ -1163,7 +1196,7 @@ fn forwarded_to(
                 });
             }
             let binders = (0..stored.len())
-                .map(|k| Binder::synthetic(format!("@case{k}")))
+                .map(|k| Binder::synthetic(format!("{REBUILT}{k}")))
                 .collect();
             let case = crate::types::decl_name(m).unwrap_or_default();
             let pattern = Pattern::variant(case, binders);
@@ -1190,12 +1223,19 @@ fn forwarded_to(
         for (p, bs) in &sig.type_bounds {
             type_bounds.extend(p, bs.iter().cloned());
         }
-        Ok(Function {
+        let mut f = Function {
             type_params: [&imp.type_params[..], &sig.type_params].concat(),
             type_bounds,
             line,
             ..Function::synth(name.clone(), params, own(&sig.ret), vec![body])
-        })
+        };
+        // What each case's own member promises holds of the one that calls it.
+        let promised = sig
+            .clause
+            .clone()
+            .filter(|_| crate::prelude::protocol_named(&program.protocols, protocol).is_none());
+        f.ret_clause = promised.map(|c| crate::loader::member_clause(sig, c, &f));
+        Ok(f)
     };
     decl.methods.iter().map(member).collect()
 }
@@ -1343,8 +1383,15 @@ pub(crate) fn forwards(decl: &crate::ast::ProtocolDecl) -> Result<(), Hole> {
         if sig.result_cap.is_some() {
             return why(format!("`{name}` is a projection"));
         }
-        if sig.clause.is_some() {
-            return why(format!("`{name}` states a `where` clause"));
+        let mut of_self = false;
+        if let Some(c) = &sig.clause {
+            crate::ast::each_expr_in(c, &mut |e| {
+                of_self |= matches!(e, Expr::Var { name, .. } if name == "self");
+                true
+            });
+        }
+        if of_self {
+            return why(format!("`{name}` states a `where` clause about `self`"));
         }
         let whole = matches!(&sig.ret, Type::Named(n) if n == crate::ast::SELF);
         let names_self = |t: &Type| crate::types::with_self(t.clone(), &Type::Unit) != *t;

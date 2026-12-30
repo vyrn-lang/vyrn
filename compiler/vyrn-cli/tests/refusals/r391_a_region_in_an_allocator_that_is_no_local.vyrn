@@ -1,0 +1,11 @@
+import { print } from "std/io"
+import { Bump } from "std/places"
+
+let mut shared = Bump.of(1000)
+
+fn main() -> Int64 {
+    region in shared {
+        print("a")
+    }
+    return 0
+}

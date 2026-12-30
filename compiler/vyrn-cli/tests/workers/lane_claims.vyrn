@@ -1,0 +1,80 @@
+//! Loops whose turns write places the compiler cannot prove different, by `Claimed`, and marks that many turns set.
+
+import { print } from "std/io"
+import { Claimed, Cpu, Kernels } from "std/kernels"
+
+type Point = { x: Int64, y: Int32 }
+
+fn order(n: Int64) -> Array<Int64> {
+    let mut to: Array<Int64> = []
+    for i in 0..n { to.push(i * 7919 % n) }
+    return to
+}
+
+fn hash(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs { s = s * 31 + x }
+    return s
+}
+
+/// Numbers and records, each at a place an array says. Half the places keep their first value.
+fn scatter(dev: Cpu, n: Int64) -> Int64 {
+    let to = order(2 * n)
+    let mut out = Claimed.of(2 * n, 5)
+    let mut ps = Claimed.of(2 * n, Point { x: 1, y: 2 })
+    parallel i in dev.lanes(n) {
+        out[to[i]] = i * 3
+        ps[to[i]] = Point { x: i, y: Int32(i % 100) }
+    }
+    let mut s = hash(out.take())
+    for p in ps.take() { s = s * 31 + p.x + Int64(p.y) }
+    return s
+}
+
+/// The primes below `n`: many turns mark one element, and all of them one name.
+fn sieve(dev: Cpu, n: Int64) -> Int64 {
+    let mut marks: Array<UInt8> = []
+    for i in 0..n { marks.push(0) }
+    let mut any = 0
+    parallel p in dev.lanes(60) {
+        if p > 1 {
+            for k in p..60 {
+                if p * k < n {
+                    marks[p * k] = marks[p * k] | 1
+                    any = any | 4
+                }
+            }
+        }
+    }
+    let mut s = any
+    for m in marks { s = s * 2 % 1000003 + Int64(m) }
+    return s
+}
+
+/// Groups of 16 turns: the second inner loop reads what every turn of the first wrote.
+fn groups(dev: Cpu, n: Int64) -> Int64 {
+    let xs = order(16 * n)
+    let mut local = order(16 * n)
+    let mut out = order(16 * n)
+    let mut total = 0
+    parallel g in dev.lanes(xs.length / 16) {
+        parallel i in dev.lanes(16) { local[g * 16 + i] = xs[g * 16 + i] * 2 }
+        parallel i in dev.lanes(16) {
+            out[g * 16 + i] = local[g * 16 + i] + local[g * 16 + 15 - i]
+            total += 1
+        }
+    }
+    return hash(out) + total
+}
+
+fn main() -> Int64 {
+    let dev = Cpu.threads()
+    for n in [0, 1, 7, 100, 3000] {
+        print("\{scatter(dev, n)} \{sieve(dev, n)} \{groups(dev, n)}")
+    }
+    // Element 1 is written three times. Which write is last depends on the lanes, so none is kept.
+    let to = [1, 2, 1, 1]
+    let mut out = Claimed.of(3, 0)
+    parallel i in dev.lanes(4) { out[to[i]] = i }
+    return out.take()[1]
+}

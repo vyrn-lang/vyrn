@@ -574,6 +574,17 @@ pub fn iterate_impl<'a>(
     ))
 }
 
+/// The flattened `turns` and `jobs` of the `impl Lanes` of `ty`: a `for` over such a value
+/// counts its turns, which may run at once.
+pub fn lanes_impl<'a>(impls: &'a Impls, ty: &Type) -> Option<(&'a ImplBlock, [String; 2])> {
+    use crate::prelude::Role::Lanes;
+    let key = type_key(ty)?;
+    let imp = impls.get(Lanes.name(), &key)?;
+    let has = |i| imp.methods.iter().any(|m| m.name == Lanes.member(i));
+    let name = |i| impl_method_name(Lanes.name(), &key, Lanes.member(i));
+    (has(0) && has(1)).then(|| (imp, [name(0), name(1)]))
+}
+
 /// The first answer of `f` to a receiver and an operand as written, else with
 /// either read as its base: a value of a refinement type counts as one of its
 /// base, as it does at a parameter. A type that names a tuple is its own type,
@@ -2405,6 +2416,11 @@ pub fn decl_name(ty: &Type) -> Option<&str> {
     }
 }
 
+/// Whether `ty` names a declaration with a `where` rule, at any type arguments.
+pub fn ruled(ty: &Type, types: &dyn Decls) -> bool {
+    (decl_name(ty).and_then(|n| types.decl(n))).is_some_and(|d| d.predicate.is_some())
+}
+
 /// The name [`decl_name`]'s declaration has in its own module.
 pub fn written_name<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a str> {
     let n = decl_name(ty)?;
@@ -2958,13 +2974,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     if let (Some((a, na)), Some((b, nb))) = (crate::vector::of(from), crate::vector::of(to)) {
         return na == nb && assignable_d(a, b, false, depth + 1, types);
     }
-    // A predicated named type admits only itself.
-    if let Type::Named(n) = to {
-        if let Some(d) = types.decl(n) {
-            if d.predicate.is_some() {
-                return matches!(from, Type::Named(m) if m == n);
-            }
-        }
+    // A type with a rule admits only itself, a generic one at arguments that fit.
+    if ruled(to, types) {
+        return decl_name(from) == decl_name(to);
     }
     // Width subtyping: every field `to` needs, with an assignable type, and
     // no other field below the top. A tuple is its parts, all of them.
@@ -2993,12 +3005,10 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
     if assignable(from, to, types) {
         return true;
     }
-    if let Type::Named(n) = to {
-        if let Some(d) = types.decl(n) {
-            // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
-            if d.predicate.is_some() && !d.proved {
-                return assignable(from, &d.base, types);
-            }
+    if let Some(d) = decl_name(to).and_then(|n| types.decl(n)) {
+        // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
+        if d.predicate.is_some() && !d.proved {
+            return assignable(from, &resolved(to, types), types);
         }
     }
     false

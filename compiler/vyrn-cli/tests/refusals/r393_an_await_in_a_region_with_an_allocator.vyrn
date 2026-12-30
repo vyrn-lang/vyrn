@@ -1,0 +1,10 @@
+import { Bump } from "std/places"
+import { sleep } from "std/task"
+
+fn main() -> Int64 {
+    let mut frame = Bump.of(1000)
+    region in frame {
+        await sleep(1)
+    }
+    return 0
+}

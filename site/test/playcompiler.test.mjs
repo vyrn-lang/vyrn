@@ -57,3 +57,10 @@ test("a span over two lines colours both", () => {
   assert.deepEqual(lineHtml("a\n<b\n", [[0, 4, "s"]]), ['<span class="s">a</span>', '<span class="s">&lt;b</span>', ""]);
   assert.equal(highlight("", []), "");
 });
+
+test("a hint stands before its character and is no text of the line", () => {
+  assert.deepEqual(lineHtml("ab\nc", [[0, 2, "k"]], [{ at: 1, label: ": <T>", cls: "type" }, { at: 4, label: "end", cls: "cost" }]), [
+    '<span class="k">a</span><span class="hint type" data-h=": &lt;T&gt;"></span><span class="k">b</span>',
+    'c<span class="hint cost" data-h="end"></span>',
+  ]);
+});

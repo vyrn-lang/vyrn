@@ -99,6 +99,8 @@ pub struct Analysis {
     /// The record and the field each name of a record literal or pattern
     /// stands for beside its binding (`n` of `Line { n }`), by position.
     pub short_fields: HashMap<(usize, usize), (String, String)>,
+    /// [`crate::ast::Program::words`].
+    pub words: Vec<(usize, usize)>,
     /// Sorted top-level declaration lines (functions, types, protocols, impls),
     /// which bound a function's line range when finding the enclosing function.
     pub decl_lines: Vec<usize>,
@@ -230,6 +232,29 @@ pub struct TheoremNote {
     pub state: TheoremState,
     /// How many later theorems of the file cite it by name.
     pub cited: usize,
+}
+
+impl TheoremNote {
+    /// What a lens above it says: proved or not, or an axiom, and how many later
+    /// theorems cite it. A law an impl's protocol proves for it stands at the
+    /// impl of `src`, by name.
+    pub fn title(&self, src: &str) -> String {
+        let state = match self.state {
+            TheoremState::Proved => "\u{2713} proved",
+            TheoremState::Refused => "\u{2717} not proved",
+            TheoremState::Axiom => "axiom, taken with no proof",
+        };
+        let line = src.lines().nth(self.line - 1).unwrap_or_default();
+        let of = match line.split_whitespace().any(|w| w == "theorem") {
+            true => String::new(),
+            false => format!(": {}", self.name.rsplit('.').next().unwrap_or_default()),
+        };
+        let cited = match self.cited {
+            0 => String::new(),
+            n => format!(" \u{b7} cited by {n}"),
+        };
+        format!("{state}{of}{cited}")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -794,7 +819,7 @@ fn analyze_inner(
     // Namespace bindings and their exports; needs the linker to map
     // each namespace import to its module.
     let namespaces = index_namespaces(&graph, &program, linker, &origin_index);
-    let homes = index_homes(checked.as_ref(), &tok_info, linker);
+    let homes = index_homes(checked.as_ref(), source, &tok_info, linker);
 
     // Member tables for `.foo` completion. Impls and protocols come from the
     // linked program when there is one, since impls are global; bounds come from
@@ -1016,6 +1041,7 @@ fn analyze_inner(
         members,
         aliased,
         short_fields,
+        words: program.words,
         decl_lines,
         fn_lines,
         impl_members,
@@ -1152,6 +1178,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         members: Default::default(),
         aliased: HashMap::new(),
         short_fields: HashMap::new(),
+        words: Vec::new(),
         impl_members: Vec::new(),
         protocol_members: Vec::new(),
         protocols_read: Vec::new(),
@@ -1293,6 +1320,9 @@ fn resolve_token<'a, M>(
     tok: &TokenInfo,
     member: impl FnOnce() -> Option<M>,
 ) -> Option<Named<'a, M>> {
+    if analysis.words.contains(&(tok.line, tok.col)) {
+        return None;
+    }
     if !is_member_position(analysis, tok) {
         // `n` in `Line { n: n }` labels the field, whatever local has the name.
         let at = (tok.line, tok.col);
@@ -1499,7 +1529,8 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
             };
             let hover = hover_of(&m.detail, &[doc_piece(&m.doc), Some(&via)]);
             Some(Resolution {
-                definition: m.file.is_some() || ns.generated.is_some(),
+                // With neither a file nor a generated module, it stands in this document.
+                definition: true,
                 // A member an origin map places in a file jumps there.
                 generated: ns.generated.clone().filter(|_| m.file.is_none()),
                 ..at(m, hover)
@@ -1765,15 +1796,6 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             detail: type_decl_detail(d, decls, &analysis.spellings),
             doc: d.doc.clone(),
         }));
-    }
-    // An intrinsic a call names bare (`print`), by its declaration.
-    for f in crate::prelude::intrinsics() {
-        out.push(Completion {
-            label: f.name.to_string(),
-            kind: SymbolKind::Function,
-            detail: function_detail(f, &analysis.spellings),
-            doc: f.doc.clone(),
-        });
     }
     // A builtin a call names bare (`toJson`, `args`), by the contract hover
     // shows. One with a home is left out, as an `export to` is.
@@ -2851,9 +2873,11 @@ fn index_namespaces(
 /// The home of every [`crate::prelude::TYPE_HOMES`] type, read even where no
 /// mention linked it, and of each declared type the document's tokens spell,
 /// with the functions of the type's `impl T` blocks under their short names
-/// and the declaration of a type the compiler supplies.
+/// and the declaration of a type the compiler supplies. A document with no file
+/// is read from its `source`, and its members carry no file either.
 fn index_homes(
     linked: Option<&ast::Program>,
+    source: &str,
     tokens: &[TokenInfo],
     linker: Option<Linker<'_>>,
 ) -> Vec<NamespaceInfo> {
@@ -2883,9 +2907,10 @@ fn index_homes(
     let mut read: HashMap<String, Vec<Symbol>> = HashMap::new();
     let mut out = Vec::new();
     for (name, key, intrinsic) in primitive.chain(declared) {
-        let all = read
-            .entry(key.clone())
-            .or_insert_with(|| namespace_members(&key, (&root_key, opts), resolver, None));
+        let all = read.entry(key.clone()).or_insert_with(|| {
+            let own = (key == root_key && resolver.read(&key).is_err()).then_some(source);
+            namespace_members(&key, (&root_key, opts), resolver, own)
+        });
         let decl = (all.iter()).find(|s| intrinsic && s.kind == SymbolKind::Type && s.name == name);
         out.push(NamespaceInfo {
             members: (all.iter())
@@ -3592,7 +3617,7 @@ fn theorem_detail(t: &ast::Theorem, source: &str) -> String {
     out
 }
 
-fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
+pub(crate) fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
     let types: Vec<&Type> = p.methods.iter().flat_map(method_types).collect();
     let say = signature_speech(sp, &types, &[&p.name]);
     let ms = (p.methods.iter())
@@ -3607,7 +3632,7 @@ fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
     }
 }
 
-fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
+pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let mut name = say.name(&t.name).to_string();
     if !t.type_params.is_empty() {
@@ -4031,6 +4056,70 @@ pub fn inlay_hints(analysis: &Analysis) -> Vec<InlayHint> {
     out.sort_by_key(|h| (h.line, h.col));
     out.dedup();
     out
+}
+
+/// The `: Type` label a binding earns on the author's own `line`, or `None`
+/// when the analysis gives it no type, or a part of it is refused, or the source already says it: an
+/// annotation, or an initializer on `line` that shows it.
+///
+/// `end_col` is the 1-based column just past the name in `line`. The spelling is
+/// hover's renderer, [`type_to_string`].
+pub fn type_hint_label(
+    b: &LocalBinding,
+    spellings: &Spellings,
+    line: &str,
+    end_col: usize,
+) -> Option<String> {
+    // Only `let`s and `for` variables can hide a type.
+    if !matches!(b.kind, LocalKind::Let { .. } | LocalKind::ForVar) {
+        return None;
+    }
+    let label = type_to_string(b.ty.as_ref()?, spellings);
+    let unknown = label.contains(&Type::Err.to_string());
+    if b.annotated || unknown || init_shows_type(line, end_col, &label) {
+        return None;
+    }
+    Some(label)
+}
+
+/// Whether the initializer after a binding's name already says its type.
+/// `end_col` is the 1-based char column just past the name, `ty` the rendered
+/// type. True for:
+///
+/// * a literal, which is its own evidence (`3`, `"s"`, `true`, `[1, 2]`);
+/// * an initializer that opens with the type's own name (`Outer { .. }`,
+///   `Color.Red`).
+///
+/// Anything else hides the type. In doubt the answer is false: a hint too many
+/// is noise, a hint too few is the feature not working.
+fn init_shows_type(line: &str, end_col: usize, ty: &str) -> bool {
+    let rest: String = line.chars().skip(end_col.saturating_sub(1)).collect();
+    let rest = rest.trim_start();
+    // The binding's `=` is the first one after its name, so a comparison inside
+    // the initializer (`a == b`) cannot be mistaken for it.
+    let Some((_, init)) = rest.split_once('=') else {
+        // A `for` variable: its element type is never written.
+        return false;
+    };
+    let init = init.trim_start();
+    let mut chars = init.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if first.is_ascii_digit() || matches!(first, '"' | '\'' | '[' | '`') {
+        return true;
+    }
+    if first == '-' && chars.next().is_some_and(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let word: String = init
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    // `Slots<Int64>` is spelled by a `Slots { .. }`; the head is what a source
+    // line can carry.
+    let head = ty.split(['<', ' ']).next().unwrap_or(ty);
+    word == "true" || word == "false" || word == head
 }
 
 /// Classifies the identifier token covering 1-based `(line, col)`, if any. The

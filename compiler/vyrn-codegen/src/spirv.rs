@@ -12,6 +12,9 @@
 //! - binding 1, the results, laid out as `Array` of the result type.
 //! - binding 2 and up, each `read` array's elements, in parameter order.
 //!
+//! A record parameter is each scalar and array it holds, in field order, as a parameter of its
+//! own ([`verdict::leaves`]).
+//!
 //! A group is [`GROUP`] lanes, a row of a dispatch is [`ROW`] groups, and a lane past the number of lanes stores nothing.
 //!
 //! The values are the ones `direct` computes, bit for bit: an integer narrower than 32 bits rides
@@ -34,10 +37,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, Program, Type, UnOp};
 use vyrn_frontend::core::check::{Atom, Guard, Side};
-use vyrn_frontend::core::{Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
+use vyrn_frontend::core::{rows, Arg, Body, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val};
+use vyrn_frontend::prelude::{Away, Spec};
 use vyrn_frontend::validate;
 use vyrn_lower::verdict::{self, Erased};
-use vyrn_lower::World;
+use vyrn_lower::{lanes, World};
 
 use crate::direct::Num;
 
@@ -64,7 +68,10 @@ const FLOAT_CONTROLS: [(u32, u32); 3] = [
 /// What a module built with `--native-float` names in its `OpModuleProcessed`.
 const NATIVE: &str = "native-float";
 
-/// The entry point of a module [`called`] writes.
+/// The most buffers one kernel binds: what every device allows a stage.
+const MOST_SPANS: u32 = 16;
+
+/// The entry point of a module [`called`] or [`turns`] writes.
 const ENTRY: &str = "main";
 
 /// The groups in one row of a dispatch: the most every device allows.
@@ -75,7 +82,7 @@ pub const ROW: u32 = 65535;
 pub fn compile(program: &Program, world: &World, native: bool) -> Result<Module, String> {
     crate::check_instantiations(program, world)?;
     let kernels: Vec<FnId> = (verdict::table(program, world).into_iter())
-        .filter(|v| v.kernel.is_ok())
+        .filter(|v| v.kernel.is_ok() && v.trap.is_none())
         .map(|v| v.id)
         .collect();
     let erased = verdict::erased(program, world);
@@ -151,6 +158,41 @@ pub fn called(
     Ok(m.out.bytes(program.host.native_float))
 }
 
+/// Returns the module whose lane `i` runs turn `i` of the loop `body` holds alone, and what it
+/// takes: the slots hold each capture, then the first lane, the count of lanes and whether one
+/// failed, and each array is bound after them, in order. `given` tells the parameters of
+/// `body` apart, and the lanes write the arrays at `writes`: the elements of those in `totals`
+/// any lane may update.
+///
+/// # Errors
+///
+/// The refusal of a loop no kernel is.
+#[allow(clippy::too_many_arguments)]
+pub fn turns(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    body: &Body,
+    given: &[Given],
+    writes: &[lanes::Path],
+    totals: &[(lanes::Path, BinOp)],
+    floats: bool,
+    line: usize,
+) -> Result<(Vec<u8>, Vec<Capture>), String> {
+    let mut m = Emitter::new(program, world, erased);
+    m.fails = true;
+    m.floats = floats;
+    m.returns.extend(body.id.map(|id| (id, Type::Unit)));
+    let turns = |s: &St| matches!(s, St::Loop { lanes: Some(_), .. });
+    let made = match rows(&body.stmts).any(|(s, _)| turns(s)) {
+        false => m.turns(body, given, writes, totals),
+        true => Err("another `parallel` loop, which only a CPU runs inside a turn".into()),
+    };
+    let what = format!("the `parallel` loop of line {line}");
+    let captures = made.map_err(|why| m.refused(&what, body, &why))?;
+    Ok((m.out.bytes(program.host.native_float), captures))
+}
+
 /// Whether `program` runs and may hand a function to `std/gpu`. Only the emitter knows which, so a check
 /// of such a program emits it.
 pub fn calls(program: &Program) -> bool {
@@ -158,7 +200,7 @@ pub fn calls(program: &Program) -> bool {
     let lanes = |f: &Function| {
         matches!(
             vyrn_frontend::prelude::intrinsic_op(&f.name).map(|o| &o.spec),
-            Some(vyrn_frontend::prelude::Spec::Kernels(_))
+            Some(Spec::Kernels(_) | Spec::DeviceTurns(_))
         )
     };
     runs && program.intrinsics().iter().any(lanes)
@@ -237,7 +279,13 @@ mod spv {
     pub const BIT_XOR: u16 = 198;
     pub const BIT_AND: u16 = 199;
     pub const BIT_NOT: u16 = 200;
+    pub const ATOMIC_LOAD: u16 = 227;
     pub const ATOMIC_STORE: u16 = 228;
+    pub const ATOMIC_COMPARE_EXCHANGE: u16 = 230;
+    pub const ATOMIC_I_ADD: u16 = 234;
+    pub const ATOMIC_AND: u16 = 240;
+    pub const ATOMIC_OR: u16 = 241;
+    pub const ATOMIC_XOR: u16 = 242;
     pub const LOOP_MERGE: u16 = 246;
     pub const SELECTION_MERGE: u16 = 247;
     pub const LABEL: u16 = 248;
@@ -344,6 +392,50 @@ struct Buffer {
     element: Scalar,
     slots: u32,
     slot: u32,
+    /// Whether a lane may write it.
+    written: bool,
+    /// How lanes join a value to an element any of them may update. The buffer is then one of
+    /// 32-bit words, which every device has atomic operations of.
+    total: Option<BinOp>,
+}
+
+/// An array an entry point binds: its element, the slot of its length, and what the lanes do
+/// to it.
+#[derive(Clone, Copy)]
+struct Bound {
+    element: Scalar,
+    slot: u32,
+    written: bool,
+    total: Option<BinOp>,
+}
+
+/// How an entry point gets a parameter of its body, or a leaf of one.
+enum Take {
+    /// The lane, and the lane past it.
+    Lane,
+    Past,
+    /// The value in this slot.
+    Slot(u32, Scalar),
+}
+
+/// A value the program holds and a kernel of a loop takes.
+pub struct Capture {
+    /// The parameter of the loop's body, and the fields from it to this one.
+    pub param: usize,
+    pub path: Vec<String>,
+    pub ty: Type,
+    /// Whether it is an array, which is bound, and whether the lanes write it.
+    pub array: bool,
+    pub written: bool,
+}
+
+/// A parameter of a loop's body.
+pub enum Given {
+    /// The first turn, and the one past the last.
+    First,
+    End,
+    /// What is at a place outside the loop.
+    At(lanes::Path),
 }
 
 /// The sections of a module, in the order the specification lays them out, and what is
@@ -366,6 +458,8 @@ struct Sections {
     /// a SPIR-V function takes.
     emitted: Vec<(Emitted, u32)>,
     buffers: Vec<Buffer>,
+    /// The slots of the entry point being written.
+    slots_var: u32,
     lane: Option<u32>,
     /// The invocation's `Bool` that a failed check makes true.
     failed: Option<u32>,
@@ -591,8 +685,9 @@ impl Sections {
     }
 }
 
-/// A function of the module: its row, the functions it takes and the buffers it reads.
-type Emitted = (FnId, Vec<Target>, Vec<usize>);
+/// A function of the module: its row, the functions it takes, the buffers it reads and which
+/// parameters it modifies.
+type Emitted = (FnId, Vec<Target>, Vec<usize>, Vec<bool>);
 
 /// The body `target` runs, specialized over the functions it captures.
 fn target_body<'w>(world: &'w World, target: &Target) -> Option<Cow<'w, Body>> {
@@ -625,12 +720,32 @@ struct Reading {
 }
 
 /// What a kernel's name is.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Held {
     /// The variable that holds it.
     Var(u32, Scalar),
     /// The array it borrows, in [`Sections::buffers`].
     Array(usize),
+    /// The record it borrows: what each of its [`verdict::leaves`] is.
+    Record(Vec<(Vec<String>, Held)>),
+}
+
+impl Held {
+    /// What the field `f` of it is; `None` where it has none.
+    fn field(&self, f: &str) -> Option<Held> {
+        let Held::Record(leaves) = self else {
+            return None;
+        };
+        let inside: Vec<_> = (leaves.iter())
+            .filter(|(path, _)| path.first().is_some_and(|p| p == f))
+            .map(|(path, held)| (path[1..].to_vec(), held.clone()))
+            .collect();
+        match inside.as_slice() {
+            [] => None,
+            [(path, held)] if path.is_empty() => Some(held.clone()),
+            _ => Some(Held::Record(inside)),
+        }
+    }
 }
 
 struct Emitter<'p> {
@@ -672,9 +787,19 @@ impl<'p> Emitter<'p> {
             Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
             None => format!("`{}`", speech.name(name)),
         };
+        self.refused(&said(&body.name), body, why)
+    }
+
+    /// [`Emitter::refusal`] of `what`, a part of `body`.
+    fn refused(&self, what: &str, body: &Body, why: &str) -> String {
+        let speech = body.speech();
+        let said = |name: &str| match name.rsplit_once("@lambda:") {
+            Some((_, at)) => format!("the lambda of line {}", at.split(':').next().unwrap_or(at)),
+            None => format!("`{}`", speech.name(name)),
+        };
         let std = vyrn_frontend::manifest::std_root();
         let shown = |file: &str| vyrn_frontend::loader::shown_key(file, std.as_deref());
-        let mut out = format!("a GPU cannot run {}: ", said(&body.name));
+        let mut out = format!("a GPU cannot run {what}: ");
         if let Some(file) = body.file.as_deref() {
             out = format!("{}: {out}", shown(file));
         }
@@ -711,6 +836,11 @@ impl<'p> Emitter<'p> {
         (ty.elem().filter(|_| ty.is_seq()))
             .map(|e| self.scalar(e))
             .transpose()
+    }
+
+    /// [`verdict::leaves`] of `ty`.
+    fn leaves(&self, ty: &Type) -> Vec<(Vec<String>, Type)> {
+        verdict::leaves(ty, self.world.ownership.proto.types())
     }
 
     /// The result of `body`; `None` for a function that answers nothing.
@@ -782,47 +912,190 @@ impl<'p> Emitter<'p> {
 
     /// The entry point `name`, which runs `body` once per lane.
     fn entry(&mut self, name: &str, body: &Body, targets: &[Target]) -> Result<(), String> {
-        let types: Vec<&Type> = (body.params.iter())
-            .map(|p| &body.names[p.index()].ty)
+        let types: Vec<Type> = (body.params.iter())
+            .flat_map(|p| self.leaves(&body.names[p.index()].ty))
+            .map(|(_, ty)| ty)
             .collect();
         let lane = match types.last().map(|t| self.scalar(t)) {
             Some(Ok(s @ Scalar::Int(_))) => s,
             _ => return Err("its last parameter, the lane, is not an integer".into()),
         };
         let result = self.result(body)?.ok_or("no result")?;
-        let count = types.len() as u32;
-        let elements = (types.iter())
-            .map(|t| self.element(t))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut held = Vec::new();
-        for (ty, element) in types.iter().zip(&elements) {
-            held.push(match element {
-                Some(_) => Scalar::Int(INDEX),
-                None => self.scalar(ty)?,
+        let (mut held, mut takes, mut arrays) = (Vec::new(), Vec::new(), Vec::new());
+        let (_, captures) = types.split_last().expect("the lane just read");
+        for (slot, ty) in (0..).zip(captures) {
+            held.push(match self.element(ty)? {
+                Some(element) => {
+                    arrays.push(Bound {
+                        element,
+                        slot,
+                        written: false,
+                        total: None,
+                    });
+                    Scalar::Int(INDEX)
+                }
+                None => {
+                    let s = self.scalar(ty)?;
+                    takes.push(Take::Slot(slot, s));
+                    s
+                }
             });
         }
+        takes.push(Take::Lane);
+        let bound = |held: &mut Self, arrays| held.arrays(arrays, 2);
+        self.enter(
+            name,
+            body,
+            targets,
+            (held, lane),
+            takes,
+            arrays,
+            Some(result),
+            &bound,
+        )
+    }
+
+    /// Reads the loop `body` as [`turns`] says.
+    fn turns(
+        &mut self,
+        body: &Body,
+        given: &[Given],
+        writes: &[lanes::Path],
+        totals: &[(lanes::Path, BinOp)],
+    ) -> Result<Vec<Capture>, String> {
+        let mut captures: Vec<Capture> = Vec::new();
+        let mut known: Vec<lanes::Path> = Vec::new();
+        let (mut held, mut takes, mut arrays) = (Vec::new(), Vec::new(), Vec::new());
+        // The array each array parameter is, by its place in `arrays`.
+        let mut bound = Vec::new();
+        for (param, (n, given)) in body.params.iter().zip(given).enumerate() {
+            let at = match given {
+                Given::First => {
+                    takes.push(Take::Lane);
+                    continue;
+                }
+                Given::End => {
+                    takes.push(Take::Past);
+                    continue;
+                }
+                Given::At(at) => at,
+            };
+            let info = &body.names[n.index()];
+            if self.text(&info.ty) {
+                continue;
+            }
+            for (path, ty) in self.leaves(&info.ty) {
+                let mut whole = at.clone();
+                whole.1.extend(path.iter().cloned());
+                let slot = captures.len() as u32;
+                let element = self.element(&ty).map_err(|why| {
+                    format!(
+                        "`{}`, an array of {}",
+                        info.source,
+                        why.trim_start_matches("a ")
+                    )
+                })?;
+                let mut written = false;
+                if let Some(element) = element {
+                    if let Some(i) = known.iter().position(|k| *k == whole) {
+                        bound.push(i);
+                        continue;
+                    }
+                    written = writes.contains(&whole);
+                    bound.push(known.len());
+                    let total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
+                    known.push(whole);
+                    arrays.push(Bound {
+                        element,
+                        slot,
+                        written,
+                        total,
+                    });
+                    held.push(Scalar::Int(INDEX));
+                } else {
+                    let s = self.scalar(&ty)?;
+                    takes.push(Take::Slot(slot, s));
+                    held.push(s);
+                }
+                captures.push(Capture {
+                    param,
+                    path,
+                    ty,
+                    array: element.is_some(),
+                    written,
+                });
+            }
+        }
+        if arrays.len() as u32 >= MOST_SPANS {
+            return Err(format!(
+                "{} arrays, and a kernel binds at most {}",
+                arrays.len(),
+                MOST_SPANS - 1
+            ));
+        }
+        let lane = (held, Scalar::Int(Num::PLAIN));
+        let order = |m: &mut Self, arrays| {
+            let made = m.arrays(arrays, 1);
+            bound.iter().map(|i| made[*i]).collect()
+        };
+        self.enter(ENTRY, body, &[], lane, takes, arrays, None, &order)?;
+        Ok(captures)
+    }
+
+    /// The buffers of `arrays`, bound from `first` on.
+    fn arrays(&mut self, arrays: Vec<Bound>, first: u32) -> Vec<usize> {
+        let slots = self.out.slots_var;
+        (first..)
+            .zip(arrays)
+            .map(|(binding, b)| {
+                let block = self.out.array(match b.total {
+                    Some(_) => Scalar::Int(INDEX),
+                    None => b.element,
+                });
+                let var = self.out.buffer(block, binding, b.written);
+                self.out.buffers.push(Buffer {
+                    var,
+                    element: b.element,
+                    slots,
+                    slot: b.slot,
+                    written: b.written,
+                    total: b.total,
+                });
+                self.out.buffers.len() - 1
+            })
+            .collect()
+    }
+
+    /// The entry point `name`: each lane runs `body` once with what `takes` says, and stores
+    /// what it answers. The slots hold a value of each of `held`, and then the first lane as a
+    /// `lane`.
+    #[allow(clippy::too_many_arguments)]
+    fn enter(
+        &mut self,
+        name: &str,
+        body: &Body,
+        targets: &[Target],
+        (mut held, lane): (Vec<Scalar>, Scalar),
+        takes: Vec<Take>,
+        arrays: Vec<Bound>,
+        result: Option<Scalar>,
+        bind: &dyn Fn(&mut Self, Vec<Bound>) -> Vec<usize>,
+    ) -> Result<(), String> {
+        let first = held.len() as u32;
+        held.push(lane);
         held.push(Scalar::Int(INDEX));
         if self.fails {
             held.push(Scalar::Int(INDEX));
         }
         let block = self.out.slots(&held);
         let slots = self.out.buffer(block, 0, self.fails);
-        let block = self.out.array(result);
-        let results = self.out.buffer(block, 1, true);
-        let mut bound = Vec::new();
-        for (slot, element) in (0..).zip(&elements) {
-            let Some(element) = *element else { continue };
-            let block = self.out.array(element);
-            let var = self.out.buffer(block, 2 + bound.len() as u32, false);
-            bound.push(self.out.buffers.len());
-            self.out.buffers.push(Buffer {
-                var,
-                element,
-                slots,
-                slot,
-            });
-        }
-        let callee = self.function(body, targets, &bound)?;
+        self.out.slots_var = slots;
+        let results = result.map(|s| {
+            let block = self.out.array(s);
+            (self.out.buffer(block, 1, true), s)
+        });
+        let bound = bind(self, arrays);
+        let callee = self.function(body, targets, &bound, &[])?;
 
         let mut f = Frame::new(self, None, Vec::new());
         let int = f.m.out.held(Scalar::Int(INDEX));
@@ -834,7 +1107,7 @@ impl<'p> Emitter<'p> {
         let per = f.m.out.constant(spv::CONSTANT, int, &[ROW * GROUP]);
         let before = f.value(spv::I_MUL, int, &[row, per]);
         let at = f.value(spv::I_ADD, int, &[before, x]);
-        let lanes = f.slot(slots, count, Scalar::Int(INDEX));
+        let lanes = f.slot(slots, first + 1, Scalar::Int(INDEX));
         let bool = f.m.out.held(Scalar::Bool);
         let runs = f.value(spv::U_LESS, bool, &[at, lanes]);
         let (then, end) = (f.m.out.id(), f.m.out.id());
@@ -842,16 +1115,21 @@ impl<'p> Emitter<'p> {
         f.ins(spv::BRANCH_CONDITIONAL, &[runs, then, end]);
         f.ins(spv::LABEL, &[then]);
         let mut args = Vec::new();
-        for (i, (ty, element)) in (0..).zip(types.iter().zip(&elements)) {
-            if element.is_some() {
-                continue;
-            }
-            let s = f.m.scalar(ty)?;
-            let mut v = f.slot(slots, i, s);
-            if i + 1 == count {
+        for take in takes {
+            let (slot, s) = match take {
+                Take::Slot(slot, s) => (slot, s),
+                Take::Lane | Take::Past => (first, lane),
+            };
+            let mut v = f.slot(slots, slot, s);
+            if !matches!(take, Take::Slot(..)) {
                 let ty = f.m.out.held(lane);
                 let step = f.converted(at, Scalar::Int(INDEX), lane)?;
                 v = f.value(spv::I_ADD, ty, &[v, step]);
+            }
+            if let (Take::Past, Scalar::Int(n)) = (&take, lane) {
+                let ty = f.m.out.held(lane);
+                let one = f.m.out.number(n, 1);
+                v = f.value(spv::I_ADD, ty, &[v, one]);
             }
             args.push(match s {
                 Scalar::Bool => f.truth(v),
@@ -859,7 +1137,7 @@ impl<'p> Emitter<'p> {
                 Scalar::Float32 => v,
             });
         }
-        let ty = f.m.out.held(result);
+        let ty = f.returns(result);
         let v = f.value(spv::FUNCTION_CALL, ty, &[&[callee], &args[..]].concat());
         if f.m.out.failing.contains(&callee) {
             let (fail, pass) = (f.m.out.id(), f.m.out.id());
@@ -868,7 +1146,7 @@ impl<'p> Emitter<'p> {
             f.ins(spv::BRANCH_CONDITIONAL, &[failed, fail, pass]);
             f.ins(spv::LABEL, &[fail]);
             let int = f.m.out.pointer(spv::STORAGE_BUFFER, int);
-            let slot = f.m.out.number(INDEX, i64::from(count) + 1);
+            let slot = f.m.out.number(INDEX, i64::from(first) + 2);
             let to = f.value(spv::ACCESS_CHAIN, int, &[slots, slot]);
             let one = f.m.out.number(INDEX, 1);
             let scope = f.m.out.number(INDEX, spv::DEVICE_SCOPE.into());
@@ -877,9 +1155,11 @@ impl<'p> Emitter<'p> {
             f.ins(spv::RETURN, &[]);
             f.ins(spv::LABEL, &[pass]);
         }
-        let stored = f.stored(v, result);
-        let to = f.element(results, result, at);
-        f.ins(spv::STORE, &[to, stored]);
+        if let Some((results, s)) = results {
+            let stored = f.stored(v, s);
+            let to = f.element(results, s, at);
+            f.ins(spv::STORE, &[to, stored]);
+        }
         f.ins(spv::BRANCH, &[end]);
         f.ins(spv::LABEL, &[end]);
         f.ins(spv::RETURN, &[]);
@@ -894,15 +1174,17 @@ impl<'p> Emitter<'p> {
         Ok(())
     }
 
-    /// The function of `body` whose array parameters read `buffers`, in order.
+    /// The function of `body` whose array parameters read `buffers`, in order. Each parameter
+    /// `modified` marks is the caller's variable.
     fn function(
         &mut self,
         body: &Body,
         targets: &[Target],
         buffers: &[usize],
+        modified: &[bool],
     ) -> Result<u32, String> {
         let of = body.id.ok_or("a frame with no row")?;
-        let key = (of, targets.to_vec(), buffers.to_vec());
+        let key = (of, targets.to_vec(), buffers.to_vec(), modified.to_vec());
         if let Some((_, id)) = self.out.emitted.iter().find(|(k, _)| *k == key) {
             return Ok(*id);
         }
@@ -920,21 +1202,35 @@ impl<'p> Emitter<'p> {
         let mut f = Frame::new(self, Some((body, result)), vec![None; body.names.len()]);
         let mut arrays = buffers.iter();
         let (mut types, mut params) = (Vec::new(), Vec::new());
-        for p in &body.params {
-            if f.m.element(&body.names[p.index()].ty)?.is_some() {
-                let b = arrays.next().ok_or("an array parameter with no buffer")?;
-                f.held[p.index()] = Some(Held::Array(*b));
-                continue;
-            }
+        for (i, p) in body.params.iter().enumerate() {
             // Only a `panic` reads a text, and the CPU prints it.
             if f.m.text(&body.names[p.index()].ty) {
                 continue;
             }
-            let (var, s) = f.var(*p)?;
-            let id = f.m.out.id();
-            types.push(f.m.out.held(s));
-            params.push(id);
-            f.ins(spv::STORE, &[var, id]);
+            let mut held = Vec::new();
+            for (path, ty) in f.m.leaves(&body.names[p.index()].ty) {
+                if f.m.element(&ty)?.is_some() {
+                    let b = arrays.next().ok_or("an array parameter with no buffer")?;
+                    held.push((path, Held::Array(*b)));
+                    continue;
+                }
+                let s = f.m.scalar(&ty)?;
+                let (to, id) = (f.m.out.held(s), f.m.out.id());
+                params.push(id);
+                if modified.get(i) == Some(&true) {
+                    types.push(f.m.out.pointer(spv::LOCAL, to));
+                    held.push((path, Held::Var(id, s)));
+                    continue;
+                }
+                let var = f.local(s);
+                types.push(to);
+                f.ins(spv::STORE, &[var, id]);
+                held.push((path, Held::Var(var, s)));
+            }
+            f.held[p.index()] = Some(match held.as_slice() {
+                [(path, one)] if path.is_empty() => one.clone(),
+                _ => Held::Record(held),
+            });
         }
         if f.stmts(&body.stmts)? {
             match result {
@@ -1299,15 +1595,22 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         match self.held[n.index()] {
             Some(Held::Var(v, s)) => return Ok((v, s)),
             Some(Held::Array(_)) => return Err("an array read as a scalar".into()),
+            Some(Held::Record(_)) => return Err("a record read as a scalar".into()),
             None => {}
         }
         let s = self.m.scalar(&self.body()?.0.names[n.index()].ty)?;
+        let id = self.local(s);
+        self.held[n.index()] = Some(Held::Var(id, s));
+        Ok((id, s))
+    }
+
+    /// A new variable of the function that holds an `s`.
+    fn local(&mut self, s: Scalar) -> u32 {
         let held = self.m.out.held(s);
         let ty = self.m.out.pointer(spv::LOCAL, held);
         let id = self.m.out.id();
         put(&mut self.vars, spv::VARIABLE, &[ty, id, spv::LOCAL]);
-        self.held[n.index()] = Some(Held::Var(id, s));
-        Ok((id, s))
+        id
     }
 
     /// The type of `v`; a literal integer has none of its own.
@@ -1356,39 +1659,205 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         }
     }
 
-    /// The array `place` names, if it names one.
-    fn array(&self, place: &Place) -> Option<usize> {
+    /// What `place` is, where a row bound it whole.
+    fn whole(&self, place: &Place) -> Option<Held> {
         match place {
-            Place::Name(n) => match self.held[n.index()] {
-                Some(Held::Array(b)) => Some(b),
-                _ => None,
-            },
+            Place::Name(n) => self.held[n.index()].clone(),
+            Place::Field(base, f) => self.whole(base)?.field(f),
             _ => None,
         }
+    }
+
+    /// The array `place` names, if it names one.
+    fn array(&self, place: &Place) -> Option<usize> {
+        match self.whole(place) {
+            Some(Held::Array(b)) => Some(b),
+            _ => None,
+        }
+    }
+
+    fn load(&mut self, var: u32, s: Scalar) -> u32 {
+        let ty = self.m.out.held(s);
+        self.value(spv::LOAD, ty, &[var])
     }
 
     fn read(&mut self, place: &Place) -> Result<(u32, Scalar), String> {
         match place {
             Place::Name(n) => {
                 let (var, s) = self.var(*n)?;
-                let ty = self.m.out.held(s);
-                Ok((self.value(spv::LOAD, ty, &[var]), s))
+                Ok((self.load(var, s), s))
             }
             Place::Elem(base, at) => {
                 let b = self.array(base).ok_or("an element of no `read` array")?;
                 let b = self.m.out.buffers[b];
                 // A buffer holds less than 2^32 elements, and the index is proved inside it.
                 let at = self.val(at, Scalar::Int(INDEX))?;
-                let from = self.element(b.var, b.element, at);
-                let of = (self.m.out).memory(b.element, b.element.element_bits());
-                let v = self.value(spv::LOAD, of, &[from]);
-                Ok((self.loaded(v, b.element), b.element))
+                Ok((self.element_at(b, at), b.element))
             }
-            // An array's one field is its length.
-            Place::Field(base, _) => self.length(base),
+            Place::Field(base, _) => match self.whole(place) {
+                Some(Held::Var(var, s)) => Ok((self.load(var, s), s)),
+                Some(_) => Err("a part of a record read as a scalar".into()),
+                // An array's one field is its length.
+                None => self.length(base),
+            },
             Place::Global(_) => Err("a read of module state".into()),
             Place::Key(..) => Err("a read of a map".into()),
         }
+    }
+
+    /// The scalar type of an element or field a store writes.
+    fn place_scalar(&self, place: &Place) -> Result<Scalar, String> {
+        match (place, self.whole(place)) {
+            (_, Some(Held::Var(_, s))) => Ok(s),
+            (Place::Elem(base, _), None) => {
+                let b = self.array(base).ok_or("a store into no array it holds")?;
+                Ok(self.m.out.buffers[b].element)
+            }
+            _ => Err("a store into a part of a value".into()),
+        }
+    }
+
+    /// Stores `v`, an `s`, in the element or field `place`.
+    fn write(&mut self, place: &Place, v: u32, s: Scalar) -> Result<(), String> {
+        if let Some(Held::Var(var, _)) = self.whole(place) {
+            self.ins(spv::STORE, &[var, v]);
+            return Ok(());
+        }
+        let Place::Elem(base, at) = place else {
+            return Err("a store into a part of a value".into());
+        };
+        let b = self.written(base)?;
+        let at = self.val(at, Scalar::Int(INDEX))?;
+        self.store_at(b, at, v, s)
+    }
+
+    /// The array `base`, which the lanes write.
+    fn written(&self, base: &Place) -> Result<Buffer, String> {
+        let b = self.array(base).ok_or("a store into no array it holds")?;
+        let b = self.m.out.buffers[b];
+        match b.written {
+            true => Ok(b),
+            false => Err("a store into an array it only reads".into()),
+        }
+    }
+
+    /// Element `at` of `b`.
+    fn element_at(&mut self, b: Buffer, at: u32) -> u32 {
+        // The turn only joins a value to a total, so it does that to what joins to nothing.
+        if let (Some(op), Scalar::Int(n)) = (b.total, b.element) {
+            return self.m.out.number(
+                n,
+                match op {
+                    BinOp::BitAnd if n.signed || n.bits >= 32 => -1,
+                    BinOp::BitAnd => (1 << n.bits) - 1,
+                    _ => 0,
+                },
+            );
+        }
+        let from = self.element(b.var, b.element, at);
+        let of = (self.m.out).memory(b.element, b.element.element_bits());
+        let v = self.value(spv::LOAD, of, &[from]);
+        self.loaded(v, b.element)
+    }
+
+    /// Joins `v`, an `n`, to element `at` of the total `b` by `op`, in one step no lane sees
+    /// between.
+    fn join_at(&mut self, b: Buffer, op: BinOp, n: Num, at: u32, v: u32) {
+        let int = self.m.out.held(Scalar::Int(INDEX));
+        let num = |f: &mut Self, v: i64| f.m.out.number(INDEX, v);
+        let atomic = match op {
+            BinOp::BitAnd => spv::ATOMIC_AND,
+            BinOp::BitOr => spv::ATOMIC_OR,
+            BinOp::BitXor => spv::ATOMIC_XOR,
+            _ => spv::ATOMIC_I_ADD,
+        };
+        let (scope, relaxed) = (num(self, spv::DEVICE_SCOPE.into()), num(self, 0));
+        let word = |f: &mut Self, at: u32| f.element(b.var, Scalar::Int(INDEX), at);
+        let bits = i64::from(n.bits);
+        if n.wide() {
+            // Two words, each joined alone: no lane reads the total, so only the last value
+            // counts. The low word's sum tells what it carries to the high one.
+            let (one, by) = (num(self, 1), self.m.out.number(n, 32));
+            let low = self.value(spv::SHIFT_LEFT, int, &[at, one]);
+            let high = self.value(spv::BIT_OR, int, &[low, one]);
+            let lo = self.resized(v, false, 32);
+            let held = self.m.out.held(Scalar::Int(n));
+            let up = self.value(spv::SHIFT_RIGHT_LOGICAL, held, &[v, by]);
+            let mut hi = self.resized(up, false, 32);
+            let to = word(self, low);
+            let was = self.value(atomic, int, &[to, scope, relaxed, lo]);
+            if atomic == spv::ATOMIC_I_ADD {
+                let (bool, zero) = (self.m.out.held(Scalar::Bool), num(self, 0));
+                let sum = self.value(spv::I_ADD, int, &[was, lo]);
+                let over = self.value(spv::U_LESS, bool, &[sum, lo]);
+                let carry = self.value(spv::SELECT, int, &[over, one, zero]);
+                hi = self.value(spv::I_ADD, int, &[hi, carry]);
+            }
+            let to = word(self, high);
+            self.value(atomic, int, &[to, scope, relaxed, hi]);
+            return;
+        }
+        let v = match n.signed {
+            true => self.value(spv::BITCAST, int, &[v]),
+            false => v,
+        };
+        if bits == 32 {
+            let to = word(self, at);
+            self.value(atomic, int, &[to, scope, relaxed, v]);
+            return;
+        }
+        // One of the elements in a word.
+        let (per, mask) = (num(self, 32 / bits - 1), num(self, (1 << bits) - 1));
+        let by = num(self, i64::from((32 / n.bits).trailing_zeros()));
+        let wide = num(self, i64::from(n.bits.trailing_zeros()));
+        let place = self.value(spv::SHIFT_RIGHT_LOGICAL, int, &[at, by]);
+        let nth = self.value(spv::BIT_AND, int, &[at, per]);
+        let shift = self.value(spv::SHIFT_LEFT, int, &[nth, wide]);
+        let to = word(self, place);
+        let own = self.value(spv::SHIFT_LEFT, int, &[mask, shift]);
+        let rest = self.value(spv::BIT_NOT, int, &[own]);
+        if atomic != spv::ATOMIC_I_ADD {
+            let v = self.value(spv::BIT_AND, int, &[v, mask]);
+            let mut v = self.value(spv::SHIFT_LEFT, int, &[v, shift]);
+            if atomic == spv::ATOMIC_AND {
+                v = self.value(spv::BIT_OR, int, &[v, rest]);
+            }
+            self.value(atomic, int, &[to, scope, relaxed, v]);
+            return;
+        }
+        // A sum may carry into the next element, so the word is replaced, if no lane did
+        // since it was read.
+        let up = self.value(spv::SHIFT_LEFT, int, &[v, shift]);
+        let (head, again, end) = (self.m.out.id(), self.m.out.id(), self.m.out.id());
+        self.ins(spv::BRANCH, &[head]);
+        self.ins(spv::LABEL, &[head]);
+        let was = self.value(spv::ATOMIC_LOAD, int, &[to, scope, relaxed]);
+        let sum = self.value(spv::I_ADD, int, &[was, up]);
+        let sum = self.value(spv::BIT_AND, int, &[sum, own]);
+        let kept = self.value(spv::BIT_AND, int, &[was, rest]);
+        let new = self.value(spv::BIT_OR, int, &[kept, sum]);
+        let args = [to, scope, relaxed, relaxed, new, was];
+        let met = self.value(spv::ATOMIC_COMPARE_EXCHANGE, int, &args);
+        let bool = self.m.out.held(Scalar::Bool);
+        let done = self.value(spv::I_EQUAL, bool, &[met, was]);
+        self.ins(spv::LOOP_MERGE, &[end, again, 0]);
+        self.ins(spv::BRANCH_CONDITIONAL, &[done, end, again]);
+        self.ins(spv::LABEL, &[again]);
+        self.ins(spv::BRANCH, &[head]);
+        self.ins(spv::LABEL, &[end]);
+    }
+
+    /// Stores `v`, an `s`, as element `at` of `b`.
+    fn store_at(&mut self, b: Buffer, at: u32, v: u32, s: Scalar) -> Result<(), String> {
+        let v = self.converted(v, s, b.element)?;
+        if let (Some(op), Scalar::Int(n)) = (b.total, b.element) {
+            self.join_at(b, op, n, at, v);
+            return Ok(());
+        }
+        let v = self.stored(v, b.element);
+        let to = self.element(b.var, b.element, at);
+        self.ins(spv::STORE, &[to, v]);
+        Ok(())
     }
 
     fn rhs(&mut self, rhs: &Rhs) -> Result<(u32, Scalar), String> {
@@ -1430,6 +1899,10 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         if let (vyrn_lower::core::COPY, [(arg, _)]) = (callee.as_str(), args.as_slice()) {
             return self.copied(arg).map(Some);
         }
+        if let Some(Spec::Away(op)) = vyrn_frontend::prelude::intrinsic_op(callee).map(|o| &o.spec)
+        {
+            return self.on_device(*op, callee, args).map(Some);
+        }
         let world = self.m.world;
         let body = match (kind, Target::called(callee, targets)) {
             (Callee::Bound, Some(t)) => target_body(world, t),
@@ -1469,6 +1942,25 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         self.run(&body, targets, &args)
     }
 
+    /// What an operation on an array a device holds answers in a lane, where each array is.
+    fn on_device(
+        &mut self,
+        op: Away,
+        callee: &str,
+        args: &[(Arg, Capability)],
+    ) -> Result<(u32, Scalar), String> {
+        match (op, args) {
+            (Away::Home, _) => {
+                let bool = self.m.out.held(Scalar::Bool);
+                let yes = self.m.out.constant(spv::CONSTANT_TRUE, bool, &[]);
+                Ok((yes, Scalar::Bool))
+            }
+            (Away::Count, [(Arg::Val(Val::Name(n)), _)]) => self.length(&Place::Name(*n)),
+            (Away::Count, [(Arg::Place(p), _)]) => self.length(p),
+            _ => Err(format!("a call to `{callee}`")),
+        }
+    }
+
     /// The value a copy of `arg` is: a kernel holds each value by itself.
     fn copied(&mut self, arg: &Arg) -> Result<(u32, Scalar), String> {
         match arg {
@@ -1487,22 +1979,66 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         targets: &[Target],
         args: &[(Arg, Capability)],
     ) -> Result<Option<(u32, Scalar)>, String> {
-        let (mut buffers, mut values) = (Vec::new(), Vec::new());
-        for ((arg, _), p) in args.iter().zip(&body.params) {
+        let (mut buffers, mut values, mut through) = (Vec::new(), Vec::new(), Vec::new());
+        let modified: Vec<bool> = (args.iter())
+            .map(|(_, c)| *c == Capability::Modify)
+            .collect();
+        for ((arg, c), p) in args.iter().zip(&body.params) {
             let ty = &body.names[p.index()].ty;
             if self.m.text(ty) {
                 continue;
             }
-            let array = match arg {
-                Arg::Val(Val::Name(n)) => self.array(&Place::Name(*n)),
+            let whole = match arg {
+                Arg::Val(Val::Name(n)) => self.whole(&Place::Name(*n)),
                 Arg::Val(_) => None,
-                Arg::Place(p) => self.array(p),
+                Arg::Place(p) => self.whole(p),
             };
-            if let Some(b) = array {
-                buffers.push(b);
-                continue;
+            match &whole {
+                Some(Held::Array(b)) => {
+                    buffers.push(*b);
+                    continue;
+                }
+                Some(Held::Record(leaves)) => {
+                    for (_, leaf) in leaves {
+                        match leaf {
+                            Held::Array(b) => buffers.push(*b),
+                            Held::Var(var, _) if *c == Capability::Modify => values.push(*var),
+                            Held::Var(var, s) => values.push(self.load(*var, *s)),
+                            Held::Record(_) => return Err("a record in a leaf".into()),
+                        }
+                    }
+                    continue;
+                }
+                Some(Held::Var(..)) | None => {}
             }
             let want = self.m.scalar(ty)?;
+            if *c == Capability::Modify {
+                let place = match arg {
+                    Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) => {
+                        values.push(self.var(*n)?.0);
+                        continue;
+                    }
+                    Arg::Place(p) => p,
+                    Arg::Val(_) => return Err("a call that modifies no place".into()),
+                };
+                if let Some(Held::Var(var, _)) = whole {
+                    values.push(var);
+                    continue;
+                }
+                // A call takes a variable of the function, so an element goes through one.
+                let Place::Elem(base, at) = place else {
+                    return Err("a call that modifies a part of a value".into());
+                };
+                let at = self.val(at, Scalar::Int(INDEX))?;
+                let b = self.written(base)?;
+                let v = self.element_at(b, at);
+                let v = self.converted(v, b.element, want)?;
+                let var = self.local(want);
+                self.ins(spv::STORE, &[var, v]);
+                values.push(var);
+                through.push((b, at, var, want));
+                continue;
+            }
             values.push(match arg {
                 Arg::Val(v) => self.val(v, want)?,
                 Arg::Place(p) => {
@@ -1511,7 +2047,7 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
                 }
             });
         }
-        let callee = self.m.function(body, targets, &buffers)?;
+        let callee = self.m.function(body, targets, &buffers, &modified)?;
         let result = self.m.result(body)?;
         let ty = self.returns(result);
         let v = self.value(spv::FUNCTION_CALL, ty, &[&[callee], &values[..]].concat());
@@ -1523,6 +2059,10 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
             self.ins(spv::LABEL, &[fail]);
             self.leave()?;
             self.ins(spv::LABEL, &[pass]);
+        }
+        for (b, at, var, s) in through {
+            let v = self.load(var, s);
+            self.store_at(b, at, v, s)?;
         }
         Ok(result.map(|s| (v, s)))
     }
@@ -1719,12 +2259,12 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
         match s {
             St::Let(n, rhs) => {
                 let borrowed = match rhs {
-                    Rhs::Val(Val::Name(from)) => self.array(&Place::Name(*from)),
-                    Rhs::Read(p) => self.array(p),
+                    Rhs::Val(Val::Name(from)) => self.whole(&Place::Name(*from)),
+                    Rhs::Read(p) => self.whole(p),
                     _ => None,
                 };
-                if let Some(b) = borrowed {
-                    self.held[n.index()] = Some(Held::Array(b));
+                if let Some(whole @ (Held::Array(_) | Held::Record(_))) = borrowed {
+                    self.held[n.index()] = Some(whole);
                     return Ok(true);
                 }
                 let (v, from) = self.rhs(rhs)?;
@@ -1741,7 +2281,11 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
                 let v = self.val(value, s)?;
                 self.ins(spv::STORE, &[var, v]);
             }
-            St::Store { .. } => return Err("a store into a part of a value".into()),
+            St::Store { place, value, .. } => {
+                let s = self.place_scalar(place)?;
+                let v = self.val(value, s)?;
+                self.write(place, v, s)?;
+            }
             St::Check(c) if c.runs() => self.check(&c.guard)?,
             // A kernel's names own no heap.
             St::Drop(..) | St::Row { .. } | St::Check(_) => {}
@@ -1749,7 +2293,7 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
             St::Do {
                 rhs: Rhs::Call { callee, .. },
                 ..
-            } if vyrn_frontend::ast::is_panic(callee) => {}
+            } if vyrn_frontend::ast::is_panic(callee) || lanes::claims(callee) => {}
             St::Do { rhs, .. } => {
                 if !self.m.erased.erases(self.m.world, s) {
                     match rhs {

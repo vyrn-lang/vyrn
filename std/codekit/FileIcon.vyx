@@ -1,5 +1,5 @@
 <script>
-import { filesIn } from "std/codekit"
+import { filesIn, inTextColour, svgAddress } from "std/codekit"
 import { iconOfFile, iconOfFolder } from filesIn("./files.json")
 
 props {
@@ -9,13 +9,19 @@ props {
     folder: Bool = false,
     /// Whether the folder is shown open.
     open: Bool = false,
+    /// The svg of each file that has an icon of its own, by path, such as a language's `icon` in
+    /// `vyrn.json`. It is drawn as an image, so nothing in it runs or loads.
+    icons: Map<String, String> = [:],
 }
 </script>
 <template>
-<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path v-for="s in if folder { iconOfFolder(path, open) } else { iconOfFile(path) }" :key="s.line" :class="s.ink" :d="s.line"/></svg>
+<img v-if='icons.has(path) && !inTextColour(icons[path] ?? "")' class="icon" alt="" :src='svgAddress(icons[path] ?? "")'/>
+<span v-else-if="icons.has(path)" class="icon own" aria-hidden="true" :style='"--icon: url(" + svgAddress(icons[path] ?? "") + ")"'></span>
+<svg v-else class="icon" viewBox="0 0 16 16" aria-hidden="true"><path v-for="s in if folder { iconOfFolder(path, open) } else { iconOfFile(path) }" :key="s.line" :class="s.ink" :d="s.line"/></svg>
 </template>
 <style>
 .icon { flex: none; width: 1rem; height: 1rem; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.own { display: inline-block; background: currentColor; mask: var(--icon) center / contain no-repeat; }
 .text { stroke: var(--code-text); }
 .muted { stroke: var(--code-muted); }
 .key { stroke: var(--code-key); }

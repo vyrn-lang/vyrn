@@ -94,6 +94,8 @@ pub struct NameInfo {
     /// For a payload binder read out of its scrutinee ([`Arm::reads`]): what a
     /// `consume` handed the binder leaves in the scrutinee.
     pub payload: Option<Payload>,
+    /// The `match` that lent this payload binder, and its scrutinee.
+    pub lent: Option<(NodeId, Name)>,
     /// For a receiver ([`NameInfo::receiver`]): whether a callee allocated
     /// the block. A callee's block is malloc-side whatever `region` is open
     /// at the call site, so its free stands there; the `@`-spelled producers
@@ -208,6 +210,7 @@ impl NameInfo {
             read_from: ReadFrom::Unstated,
             holes: Vec::new(),
             payload: None,
+            lent: None,
             receiver_malloc: false,
             grows: false,
             path: None,
@@ -751,6 +754,29 @@ pub enum Old {
     Pending,
 }
 
+/// Where the allocations of a source block come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Memory {
+    /// Wherever those around the block come from.
+    Around,
+    /// `region { .. }`: an arena, whose mark an emitter takes on entry and
+    /// returns on exit.
+    Arena,
+    /// `region in a { .. }`: the allocator the statement before the block
+    /// opened, which the exit closes.
+    Placed,
+}
+
+/// A loop over a value that implements `Lanes`: the name of a turn's number, the counter it
+/// is read from, the count of turns, and how many threads may run them (`Lanes.jobs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lanes {
+    pub turn: Name,
+    pub counter: Name,
+    pub count: Name,
+    pub jobs: Name,
+}
+
 #[derive(Debug, Clone)]
 pub enum St {
     Let(Name, Rhs),
@@ -820,16 +846,17 @@ pub enum St {
         /// A `while`'s invariant; `vyrn_lower::check::state` states its proof
         /// rows.
         invariant: Option<Box<check::Invariant>>,
+        /// The loop's turns, where they may run at once (`vyrn_lower::lanes`).
+        lanes: Option<Lanes>,
     },
     /// A source block: its own scope, and the site the plan keys its
     /// fall-through release rows by.
     Block {
         site: NodeId,
         body: Vec<St>,
-        /// `region { .. }`: an arena scope whose values the exit
-        /// frees together. The kernel judges it as a plain block; an emitter
-        /// takes a mark on entry and returns it on exit.
-        region: bool,
+        /// The memory the block's allocations come from. The kernel judges every
+        /// kind as a plain block.
+        memory: Memory,
     },
     /// `site` is the statement's node and `line` its line; both 0 for a break
     /// this pass made up.
@@ -1214,7 +1241,7 @@ impl Rhs {
         let [(Arg::Val(Val::Name(c)), Capability::Read)] = args.as_slice() else {
             return None;
         };
-        (names[c.index()].ty == Type::Named(callee.clone().into())).then_some(*c)
+        (crate::types::decl_name(&names[c.index()].ty) == Some(callee)).then_some(*c)
     }
 
     fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
@@ -1246,6 +1273,15 @@ impl Place {
             Place::Name(n) => Some(*n),
             Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => b.root(),
             Place::Global(_) => None,
+        }
+    }
+
+    /// The module state the place is rooted in; `None` for a name.
+    pub fn global(&self) -> Option<&str> {
+        match self {
+            Place::Global(g) => Some(g),
+            Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) => b.global(),
+            Place::Name(_) => None,
         }
     }
 
@@ -1596,6 +1632,10 @@ pub enum Cand {
     /// a literal, a store, a map key or a `return`), not only read: each turn
     /// owns its element and the container's release frees the buffer alone.
     Elem,
+    /// A join of an owned value and a payload the switch at this site lent:
+    /// the join takes the payload, unless something reads the scrutinee after
+    /// the switch.
+    Join(NodeId),
 }
 
 impl Body {
@@ -1613,7 +1653,7 @@ impl Body {
         fn walk(ss: &mut [St], which: &impl Fn(&check::Check) -> bool, kept: &mut usize) {
             for s in ss {
                 if let St::Check(c) = s {
-                    if c.verdict == check::Verdict::Proved && !c.rule.proof() && which(c) {
+                    if c.verdict == check::Verdict::Proved && c.rule.runs() && which(c) {
                         c.verdict = check::Verdict::Kept;
                         c.why = check::Why::NoProof;
                         *kept += 1;
@@ -1820,7 +1860,7 @@ impl Body {
         // A proof row runs nowhere, and a body is lowered only once every
         // one of them is proved, by the integer prover or the logic kernel.
         let word = match c.verdict {
-            _ if c.rule.proof() => "proof",
+            _ if !c.rule.runs() => "proof",
             // The fact walk shows it, and the logic kernel has no proof.
             check::Verdict::Kept if matches!(c.why, check::Why::NoProof) => "unproven",
             check::Verdict::Kept => "check",

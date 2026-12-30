@@ -1331,8 +1331,7 @@ fn check_accum_inner(
                 .any(|p| p.name == imp.protocol && !p.theorems.is_empty());
             for required in requires {
                 let mut asks = Vec::new();
-                let held = crate::prelude::built_in(required, &imp.ty)
-                    || program.impls.get(required, &key).is_some()
+                let held = program.impls.get(required, &key).is_some()
                     || implied.holds(required, &imp.ty, &imp.module, &mut asks);
                 if held {
                     // A proof reads the members of what its protocol requires.
@@ -3258,12 +3257,9 @@ impl<'a> Checker<'a> {
     /// runtime check; a string literal into an island type is noted.
     fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {
         self.note_island(expr, to);
-        let decl = match to {
-            Type::Named(n) => match self.decl(n) {
-                Some(d) if d.predicate.is_some() => d,
-                _ => return Ok(()),
-            },
-            _ => return Ok(()),
+        let decl = crate::types::decl_name(to).and_then(|n| self.decl(n));
+        let Some(decl) = decl.filter(|d| d.predicate.is_some()) else {
+            return Ok(());
         };
         let pred = decl.predicate.as_ref().unwrap();
         match crate::validate::constant_verdict(expr, decl) {
@@ -4462,7 +4458,7 @@ impl<'a> Checker<'a> {
             _ => {
                 let compares = bound == Role::Hashable.name()
                     && crate::types::key_packs(base, self) != Some(true);
-                crate::prelude::built_in(bound, base)
+                (bound != Role::Copy.name() && crate::prelude::built_in(bound, base))
                     || (self.conforms(ty, base, bound)
                         && (!compares || self.conforms(ty, base, Role::Eq.name())))
             }
@@ -4498,8 +4494,7 @@ impl<'a> Checker<'a> {
                 impls.any(|i| dispatches_on(&i.ty, self.types) && self.is_default(bound, i))
             })
         };
-        let ruled =
-            || matches!(ty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+        let ruled = || crate::types::ruled(ty, self);
         declares(ty) || (declares(base) && (!ruled() || self.only_reads_self(bound)))
     }
 
@@ -5419,7 +5414,7 @@ impl<'a> Checker<'a> {
                     Step::Field(field, at) => {
                         self.note_member(&bty, *line, *at);
                         self.field_visible(&bty, field, "write", *line)?;
-                        let ruled = matches!(&bty, Type::Named(n) if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+                        let ruled = crate::types::ruled(&bty, self);
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
                             fs.iter().find(|f| &f.name == field).map(|f| f.ty.clone())
                         }) else {
@@ -5430,8 +5425,7 @@ impl<'a> Checker<'a> {
                             return Ok(());
                         }
                         // A predicated field takes only a value of its own type.
-                        let validated = matches!(&fty, Type::Named(n)
-                    if self.decl(n).is_some_and(|d| d.predicate.is_some()));
+                        let validated = crate::types::ruled(&fty, self);
                         if !(if validated {
                             self.assignable(&vty, &fty)
                         } else {
@@ -5567,6 +5561,7 @@ impl<'a> Checker<'a> {
                         (None, t) if let Some((key, _)) = t.map_of() => key.clone(),
                         _ => Type::Int,
                     },
+                    _ if crate::types::lanes_impl(self.impls, &ity).is_some() => Type::Int,
                     _ => {
                         // A user container's element is what its `nth` yields,
                         // looked up by the declared type.
@@ -5617,12 +5612,103 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Stmt::Expr(e, _) => self.discarded(e, ret, scope),
+            Stmt::Region {
+                open: Some(open),
+                body,
+                line,
+                ..
+            } => {
+                self.allocator(open, body, ret, scope, *line)?;
+                self.block(body, ret, scope);
+                Ok(())
+            }
             Stmt::Region { body, .. } => {
                 self.region_floor.borrow_mut().push(scope.len());
                 self.block(body, ret, scope);
                 self.region_floor.borrow_mut().pop();
                 Ok(())
             }
+        }
+    }
+
+    /// Types `open`, the start of `region in a { body }`. Refuses `a` where it is no local
+    /// place the region alone can hold, where `body` names it, and where `body` waits.
+    fn allocator(
+        &self,
+        open: &Stmt,
+        body: &Block,
+        ret: &Type,
+        scope: &mut Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        struct Uses<'a> {
+            name: &'a str,
+            found: Option<(usize, bool)>,
+        }
+
+        impl Uses<'_> {
+            fn see(&mut self, path: &str, line: usize, locals: &HashSet<String>) {
+                let named = root_of(path) == self.name && !locals.contains(self.name);
+                if named && self.found.is_none() {
+                    self.found = Some((line, false));
+                }
+            }
+        }
+
+        impl BodyVisit<'_> for Uses<'_> {
+            fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+                match s {
+                    Stmt::Assign { name, line, .. }
+                    | Stmt::Store { name, line, .. }
+                    | Stmt::Drop { name, line, .. } => self.see(name, *line, locals),
+                    _ => {}
+                }
+            }
+
+            fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+                match e {
+                    Expr::Var { name, .. } => self.see(name, e.line(), locals),
+                    Expr::Call {
+                        mark: Mark::Await, ..
+                    } if self.found.is_none() => self.found = Some((e.line(), true)),
+                    _ => {}
+                }
+                true
+            }
+        }
+
+        let no_local = |col| on_name(cerr!(line, RegionAllocator), col);
+        let (name, col) = match open {
+            Stmt::Expr(Expr::Call { args, .. }, _) => match args.as_slice() {
+                [Expr::Var { name, id, .. }] => (name, id.col()),
+                [e] => return Err(no_local(e.col())),
+                _ => return Err(no_local(0)),
+            },
+            _ => return Err(no_local(0)),
+        };
+        let local = scope.iter().any(|frame| frame.contains_key(name));
+        match self.lookup(scope, name) {
+            Some(_) if !local => return Err(no_local(col)),
+            Some(_) => {}
+            None => return self.stmt(open, ret, scope),
+        }
+        self.stmt(open, ret, scope)?;
+        // The region holds the allocator by its address, and a number has none.
+        if let Some(b) = self.lookup(scope, name) {
+            let ty = crate::types::resolved(&b.ty, self);
+            if !matches!(
+                *ty,
+                Type::Record(_) | Type::Enum(_) | Type::Param(_) | Type::Err
+            ) {
+                return Err(cerr!(line, RegionAllocatorScalar, name, ty = b.ty));
+            }
+        }
+        let mut v = Uses { name, found: None };
+        body_block(body, &mut HashSet::new(), &mut v);
+        match v.found {
+            Some((line, true)) => Err(cerr!(line, AwaitInRegion)),
+            Some((line, false)) => Err(cerr!(line, RegionUsesAllocator, name)),
+            None => Ok(()),
         }
     }
 
@@ -11227,7 +11313,7 @@ pub fn pred_summary(expr: &Expr) -> String {
             let args: Vec<String> = args.iter().map(pred_summary).collect();
             format!("{name}<{}>({})", tys.join(", "), args.join(", "))
         }
-        Expr::Call { name, .. } => format!("{name}(..)"),
+        Expr::Call { name, .. } => format!("{}(..)", crate::core::check::written(name)),
         Expr::Match { .. } => "match { .. }".to_string(),
         Expr::IfExpr { .. } => "if .. { .. } else { .. }".to_string(),
         Expr::Try { expr, .. } => format!("{}?", pred_summary(expr)),

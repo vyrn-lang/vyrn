@@ -68,19 +68,24 @@ thread with an instance of the module. The host copies the bytes from `at` to
 `end` to where the worker's `parRoom` says, and calls `parRun` with the
 distance they moved. The low half of `span` is where the result starts and the
 high half where it ends. `hostJoin` answers -1 for a job that trapped or that
-no worker took, and the program runs that job itself. `vyrn run`, `serve`,
+no worker took, and the program runs that job itself. A program with a
+`parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
+and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
+A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups) -> ran` (compiler.md, "A kernel called from a program"). `vyrn
+count, groups, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
-prints a line per kernel on stderr: the device, and whether it ran. The first
-is the kernel `Gpu.open()` tries.
+prints a line per kernel on stderr: the device, whether it ran, and the bytes
+it copied to the device and back, and a line per array copied by itself. The
+first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
@@ -585,7 +590,9 @@ compile, except `--contract`.
   A `=~` over a pattern with a backreference, an atomic group or a possessive
   repeat reads `` `=~` backtracks ``, with why its time has no linear bound.
   A call into a function of
-  another file counts that function's allocations at the calling line. A
+  another file counts that function's allocations at the calling line. A call
+  that runs a kernel names each array the kernel reads and no device holds, ``each
+  run on a GPU copies `xs` there``. A
   function with nothing to report is left out. The LSP's hover keeps the
   per-binding memory rows. After a `vyrn run --profile` of the same source and
   imports, each allocating, copying, growing or entering row also reads
@@ -616,10 +623,11 @@ compile, except `--contract`.
   caller shows it: `main` ``, or the body that does not, as ``unproved:
   caller `main` does not show it``, and a line per record type states its
   invariant. `kernel:` says
-  whether a GPU could run it, by these rules in this order: its effect set
-  is empty; it is trap-free; it is in no cycle of the call graph; every
+  whether a GPU could run it, by these rules in this order: it has
+  no effect but `trap`; it traps only by a kept check or a `panic`, which ends
+  the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array of one, so `Float64` is a named reason; it runs no `Float32` division
+  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
   and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
@@ -628,7 +636,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `vyrn build --target spirv` writes the kernels, with
+  literal, its only write. `vyrn build --target spirv` writes the trap-free kernels, with
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
@@ -739,7 +747,7 @@ policy.
 | `hints` | per-rule severity for the hint libraries (`std/hints`, `std/vyx-hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
-| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, an svg the playground shows on the files it reads (see The playground). A relative module that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
+| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
 | `c` | the C libraries an `extern "name"` declaration may name (below) |
 
@@ -1052,7 +1060,9 @@ rewrites them.
 
 A file the server claims through a `languages` entry opens as the language
 `vyrn-dsl`, whose icon its tab shows; a generator input keeps its own language,
-and `.syntax` files have an icon of their own.
+and `.syntax` files have an icon of their own. An entry's `"icon"` does not show in
+VS Code, which reads the icon of a language from the extension's `package.json` at
+install and has no call to set one.
 The command "Vyrn: associate project languages" writes a `files.associations`
 entry naming `vyrn-dsl` for each `languages` glob with a module, from every
 `vyrn.json` of each workspace folder, into that folder's `.vscode/settings.json`,
@@ -1132,7 +1142,9 @@ local is typed and no import is linked, so completion after a `.` analyses the
 line with a placeholder member name, and signature help on an open call
 analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
-shows its sentence on hover. `play_files` says what each tab of the project is:
+shows its sentence on hover. `play_lenses` says what stands above a line, and what a
+press acts on: `main` and each test run, a function or a type lists its references, and
+a theorem's verdict shows its first goal. `play_files` says what each tab of the project is:
 its kind, the name of its language and its icon. The last `languages` entry of
 the nearest `vyrn.json` that names the tab decides, as for the compiler, else
 the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked
@@ -1162,8 +1174,11 @@ generator whose module calls `moduleInterface`, `moduleCode`, `contractOf` or
 `codeAt` fails with a sentence naming the call, unless the lowering refuses its
 program, which is then what the page shows.
 A diagnostic in another tab names its file.
-A `languages` entry may name `"icon"`, a path to an svg relative to its manifest;
-the tab and its explorer row show it in the text colour.
+A `languages` entry may name `"icon"`, a path to an svg relative to its manifest,
+which stands wherever the page names a file that the entry reads. `FileIcon` draws
+it as an image, so a script in it does not run and an address in it does not load.
+It keeps its colours, and an svg that says `currentColor` takes the colour of the
+text around it.
 
 The templates are data: `site/play/templates.json` lists them in order, and each
 one's folder holds its files, `main.vyrn` among them, and the lines of its
@@ -1258,8 +1273,9 @@ repository root and compares what it prints with the lines under it, where a lin
 refused. `site/site.von` holds the areas and their groups
 in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
-install commands, and the addresses that moved. `site/why.von`
-and `site/bench.von` hold the rows and the texts of those two pages. The sidebar, the pager, the search index, the page heads, the sitemap and the
+install commands, and the addresses that moved. `site/home.von`,
+`site/why.von` and `site/bench.von` hold the rows and the texts of those three pages. A
+refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 

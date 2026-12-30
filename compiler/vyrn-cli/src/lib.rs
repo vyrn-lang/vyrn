@@ -5,6 +5,7 @@
 pub mod clib;
 pub mod debugger;
 pub mod gpu;
+pub mod lanes;
 pub mod ops;
 mod poll;
 pub mod process;

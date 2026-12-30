@@ -1,0 +1,30 @@
+// A given member builds the case it calls again, so a case with a release would
+// run it at each call that only reads.
+type Door = { id: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) {}
+}
+
+type Wall = { id: Int64 }
+
+type Side = Door | Wall
+
+protocol Named {
+    fn name(self) -> Int64
+}
+
+impl Named for Door {
+    fn name(self) -> Int64 { return self.id }
+}
+
+impl Named for Wall {
+    fn name(self) -> Int64 { return self.id }
+}
+
+impl Named for Side {}
+
+fn main() -> Int64 {
+    let s: Side = Wall { id: 1 }
+    return s.name()
+}

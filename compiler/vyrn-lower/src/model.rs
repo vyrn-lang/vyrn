@@ -7353,7 +7353,7 @@ impl Arrays<'_> {
             // would remove a check nothing showed.
             // A proof row is no check: the program is refused where the prover
             // leaves one open, so none is removed with it.
-            St::Check(c) if self.kept && (c.runs() || c.rule.proof()) => {
+            St::Check(c) if self.kept && (c.runs() || !c.rule.runs()) => {
                 Some(Stmt::Block(Vec::new()))
             }
             // A store of one array into a name that holds its length in
@@ -8246,6 +8246,7 @@ impl Arrays<'_> {
                 body,
                 invariant,
                 site,
+                ..
             } => {
                 let (heads, elems) = Quant::split(self.heads(*site), self.slots.bound());
                 let (inv, quants) = match invariant {

@@ -1,0 +1,2 @@
+a_given_member_reads_no_case_with_a_release.vyrn:25:1: `impl Named for Side` writes no member, so each call would go to the type `Side` holds, and `Door` has a release, which a call of `name` would run; write the members
+a_given_member_reads_no_case_with_a_release.vyrn:29:14: Side does not implement protocol `Named` (needed for `.name(..)`)

@@ -23,14 +23,17 @@ pub mod facts;
 mod fixpoint;
 pub mod insight;
 pub mod kernel;
+pub mod lanes;
 mod laws;
 pub mod model;
 mod pipeline;
 pub mod profile;
 pub mod provenance;
 pub mod rules;
+pub mod sends;
 pub mod stdrows;
 pub mod theorem;
+pub mod totals;
 pub mod typed;
 pub mod vcgen;
 pub mod verdict;
@@ -934,6 +937,12 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         self.calls.push((size, solved));
                     }
+                    if let Some((imp, members)) = vyrn_frontend::types::lanes_impl(impls, &ty) {
+                        let mut solved = HashMap::new();
+                        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+                        let calls = members.map(|m| (m, solved.clone()));
+                        self.calls.extend(calls);
+                    }
                     if let Ok(Some(p)) = self.expansions.for_element(impls, &ty, iter, *line) {
                         self.projection(p);
                     }
@@ -1627,61 +1636,45 @@ pub(crate) fn dispatched<'f>(
     by_name: &HashMap<&str, (FnId, &'f Function)>,
 ) -> Vec<(&'f str, HashMap<String, Bound>)> {
     let mut out = Vec::new();
+    let mut run = |f: &str, at: &Type| run_at(f, at, by_name, &mut out);
     for r in releases {
-        released(&r.kind, proto, by_name, &mut Vec::new(), &mut out);
+        match &r.kind {
+            DropKind::Release(f, at) => run(f, at),
+            DropKind::Deep(t) if proto.may_hold_generic_release(t) => {
+                proto.parts(vyrn_frontend::declared::Walk::Release, t, &mut run);
+            }
+            _ => {}
+        }
     }
     out
 }
 
-/// [`dispatched`] for one release: the call of a declared release, or the
-/// calls a deep walk makes over the parts of its type. A type on a cycle is
-/// walked once: `seen` holds the deep types this walk entered.
-fn released<'f>(
-    kind: &DropKind,
-    proto: &vyrn_frontend::declared::Owned,
+/// Adds to `out` the instance of the declared function `f` that a walk runs on a
+/// value of `at`. A function that is not generic is a root of the worklist
+/// already, and a value whose type does not say what it holds names no instance.
+fn run_at<'f>(
+    f: &str,
+    at: &Type,
     by_name: &HashMap<&str, (FnId, &'f Function)>,
-    seen: &mut Vec<Type>,
     out: &mut Vec<(&'f str, HashMap<String, Bound>)>,
 ) {
-    match kind {
-        DropKind::Release(f, recv) => {
-            let Some((_, target)) = by_name.get(f.as_str()) else {
-                return;
-            };
-            if target.type_params.is_empty() {
-                // A root of the worklist already.
-                return;
-            }
-            let mut solved: HashMap<String, Bound> = HashMap::new();
-            if let Some(p) = target.params.first() {
-                vyrn_frontend::types::solve_param(&p.ty, recv, &mut solved);
-            }
-            out.push((target.name.as_str(), solved));
-        }
-        DropKind::Deep(t) if !seen.contains(t) && proto.may_hold_generic_release(t) => {
-            seen.push(t.clone());
-            let mut part = |p: &Type| {
-                if let Some(k) = proto.release_kind(p) {
-                    released(&k, proto, by_name, seen, out);
-                }
-            };
-            match t {
-                ref map_ty if let Some((k, v)) = map_ty.map_of() => {
-                    part(k);
-                    part(v);
-                }
-                Type::Record(fs) => fs.iter().for_each(|f| part(&f.ty)),
-                Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).for_each(part),
-                t => t.elem().into_iter().for_each(part),
-            }
-        }
-        _ => {}
+    let Some((_, target)) = by_name.get(f).filter(|(_, t)| !t.type_params.is_empty()) else {
+        return;
+    };
+    let mut solved = HashMap::new();
+    if let Some(p) = target.params.first() {
+        vyrn_frontend::types::solve_param(&p.ty, at, &mut solved);
+    }
+    let whole = (target.type_params.iter()).all(|p| solved.contains_key(&p.name));
+    if whole && !out.iter().any(|(g, s)| *g == target.name && *s == solved) {
+        out.push((target.name.as_str(), solved));
     }
 }
 
-/// The generic `copy` instances the program's copies run
-/// ([`vyrn_frontend::own::Ownership::copied`]). A function value names none: the
-/// row that made it copied its captures.
+/// The generic instances the program's copies run
+/// ([`vyrn_frontend::own::Ownership::copied`]), and the ones that check a `where`
+/// rule ([`vyrn_frontend::own::Ownership::ruled`]). A function value names none: what
+/// it captures is listed where the lambda is written.
 fn copies<'f>(
     own: &vyrn_frontend::own::Ownership,
     by_name: &HashMap<&str, (FnId, &'f Function)>,
@@ -1689,19 +1682,12 @@ fn copies<'f>(
     let mut out: Vec<(&'f str, HashMap<String, Bound>)> = Vec::new();
     for ty in &own.copied {
         (own.proto).parts(vyrn_frontend::declared::Walk::Copy, ty, &mut |f, at| {
-            let Some((_, target)) = by_name.get(f) else {
-                return;
-            };
-            let mut solved = HashMap::new();
-            if let Some(p) = target.params.first() {
-                vyrn_frontend::types::solve_param(&p.ty, at, &mut solved);
-            }
-            let generic = !target.type_params.is_empty();
-            let whole = (target.type_params.iter()).all(|p| solved.contains_key(&p.name));
-            if generic && whole && !out.iter().any(|(g, s)| *g == target.name && *s == solved) {
-                out.push((target.name.as_str(), solved));
-            }
+            run_at(f, at, by_name, &mut out)
         });
+    }
+    for ty in &own.ruled {
+        let name = vyrn_frontend::types::decl_name(ty).expect("a declared type");
+        run_at(&vyrn_frontend::ctor::ctor_name(name), ty, by_name, &mut out);
     }
     out
 }

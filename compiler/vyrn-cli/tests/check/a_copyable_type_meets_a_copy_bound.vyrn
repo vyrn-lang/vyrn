@@ -1,0 +1,46 @@
+// `T: Copy` holds for each type `x.copy()` takes, with no `impl Copy`: a scalar,
+// a record, a tuple, a type that refers to itself, a function value and a
+// container of them. An impl's bound and a required protocol ask the same.
+type Point = { x: Int64, name: String }
+
+type Tree = { kids: Array<Tree>, n: Int64 }
+
+type Box<T> = { value: T }
+
+impl<T: Copy> Copy for Box<T> {
+    fn copy(self) -> Box<T> {
+        return Box { value: self.value.copy() }
+    }
+}
+
+protocol Snapshot: Copy {
+    fn snapshot(self) -> Self
+}
+
+impl Snapshot for Point {
+    fn snapshot(self) -> Point {
+        return self.copy()
+    }
+}
+
+fn twice<T: Copy>(x: T) -> (T, T) {
+    return (x.copy(), x.copy())
+}
+
+fn again<T: Copy>(x: T) -> (T, T) {
+    return twice(x)
+}
+
+fn main() -> Int64 {
+    let k = 4
+    let n = again(3)
+    let p = again(Point { x: 1, name: "a" })
+    let t = again(Tree { kids: [Tree { kids: [], n: 2 }], n: 1 })
+    let s = again((1, "one"))
+    let o = again(Some("x"))
+    let m = again(["a": 1])
+    let f = twice(() -> k)
+    let b = twice(Box { value: 3 })
+    let q = p.0.snapshot()
+    return n.0 + q.x + t.1.kids.length + s.0.0 + m.0.length + b.0.value
+}

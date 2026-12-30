@@ -1,0 +1,32 @@
+// `pick` reads `xs[k]` with no check but its own: the clause of `seats` holds for
+// each member type, so it holds for the union.
+
+type Small = { a: Int64 }
+type Large = { b: Int64 }
+type Room = Small | Large
+
+protocol Seats {
+    fn seats(self, n: Int64) -> Int64 where value <= n
+}
+
+impl Seats for Small {
+    fn seats(self, n: Int64) -> Int64 where value <= n {
+        return n - 1
+    }
+}
+
+impl Seats for Large {
+    fn seats(self, n: Int64) -> Int64 where value <= n {
+        return n
+    }
+}
+
+impl Seats for Room {}
+
+fn fits(room: Room, n: Int64) -> Int64 where value <= n {
+    return room.seats(n)
+}
+
+fn main() -> Int64 {
+    return fits(Small { a: 1 }, 1) + fits(Large { b: 1 }, 0)
+}

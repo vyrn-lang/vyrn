@@ -20,7 +20,7 @@ use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
     Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    Sign, SourceBody, Speech, Step, Stmt, Type, TypeDecl, UnOp, TUPLE,
+    Sign, SourceBody, Speech, Step, Stmt, Turns, Type, TypeDecl, UnOp, TUPLE,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
@@ -35,13 +35,14 @@ use vyrn_frontend::project::is_place_read;
 
 use crate::fact_flow::Built;
 use crate::kernel::{MissingKind, Root};
+use crate::totals::Cell;
 use crate::world::{Fns, Stated};
 use crate::{Instance, NodeTypes, OutsideBody, World};
 use vyrn_frontend::core::check::{Ensures, Guard, Invariant, Promise, Raises, Verdict};
 use vyrn_frontend::core::{
     count_reads, names_in, rows, Arg, Arm, AtRead, Await, Body, BorrowKind, Callee, Cand, Copied,
-    Ctor, Facts, Forked, Lit, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload, Place, ReadFrom,
-    Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
+    Ctor, Facts, Forked, Lanes, Lit, Memory, Name, NameInfo, NotOwned, Old, Op, Opaque, Payload,
+    Place, ReadFrom, Rhs, Said, Site, Span, Spelled, St, Target, Test, Use, Val, Walk,
 };
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::{DeclName, Rule};
@@ -184,6 +185,49 @@ fn stored_in(res: Name, value: Val, line: usize) -> St {
     }
 }
 
+/// Takes the `let` of each of `slots` out of the lists under `s`, into `kept`. A
+/// loop's own stay in its turn.
+fn lift_kept(s: &mut St, slots: &[Name], kept: &mut Vec<St>) {
+    if matches!(s, St::Loop { .. }) {
+        return;
+    }
+    for list in s.lists_mut() {
+        for i in (0..list.len()).rev() {
+            match &mut list[i] {
+                St::Let(n, _) if slots.contains(n) => kept.push(list.remove(i)),
+                s => lift_kept(s, slots, kept),
+            }
+        }
+    }
+}
+
+/// Puts the rows `f` answers for a name stored into `res` in place of the store.
+fn relend(ss: &mut Vec<St>, res: Name, f: &mut dyn FnMut(Name, usize) -> Option<Vec<St>>) {
+    let mut i = 0;
+    while i < ss.len() {
+        match &mut ss[i] {
+            St::Store {
+                place: Place::Name(n),
+                value: Val::Name(v),
+                line,
+                ..
+            } if *n == res => {
+                let Some(rows) = f(*v, *line) else {
+                    i += 1;
+                    continue;
+                };
+                let len = rows.len();
+                ss.splice(i..=i, rows);
+                i += len;
+            }
+            s => {
+                s.lists_mut().for_each(|l| relend(l, res, f));
+                i += 1;
+            }
+        }
+    }
+}
+
 /// Calls `f` on every row of `ss` and every row under it, in program order,
 /// each before the rows it holds.
 fn each_row_mut(ss: &mut [St], f: &mut dyn FnMut(&mut St)) {
@@ -287,7 +331,13 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A read of a borrow reads the names it was bound out of. A borrow of the
 /// switch's own payload does not count against that switch, whose take gives
 /// the payload away, nor against a switch in another branch, which no path
-/// joins to it.
+/// joins to it. A borrow of a part of the payload read after the switch does
+/// count: the take releases the payload where its arm ends.
+///
+/// The key of a [`Cand::Join`] is answered where the join may not take: a
+/// path reads the scrutinee again, or a turn of a loop would. So is the
+/// [`NodeId::made`] of a switch on a temporary it does not take, which the
+/// frame releases after the last read.
 ///
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
@@ -300,6 +350,7 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
         }
         let mut w = Reads {
             names: &f.names,
+            cands: &f.cands,
             deep: vec![0; f.names.len()],
             bound: vec![usize::MAX; f.names.len()],
             handed: vec![false; f.names.len()],
@@ -322,9 +373,17 @@ fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
                     w.bound[n.index()] != usize::MAX && w.deep[n.index()] > w.bound[n.index()]
                 }
                 Cand::Elem => w.handed[n.index()],
+                Cand::Join(switch) => {
+                    let at = (w.switches.iter()).find(|s| s.site == *switch && s.on == *n);
+                    at.is_none_or(|s| s.read_after || w.bound[n.index()] != s.depth)
+                }
             };
             if takes {
                 out.insert(*site);
+            } else if f.names[n.index()].is_temp()
+                && (w.switches.iter()).any(|s| s.kept && s.site == *site && s.on == *n)
+            {
+                out.insert(site.made());
             }
         }
     }
@@ -431,6 +490,7 @@ fn root_name(p: &Place) -> Option<Val> {
 /// it was bound at, and every switch over a bare name. See [`last_owner`].
 struct Reads<'a> {
     names: &'a [NameInfo],
+    cands: &'a [(NodeId, Name, Cand)],
     deep: Vec<usize>,
     bound: Vec<usize>,
     /// Whether the name was handed on rather than only read ([`Cand::Elem`]).
@@ -446,8 +506,20 @@ struct Reads<'a> {
 }
 
 /// A name a borrow was bound out of, and the switch whose payload it is, by its
-/// place in [`Reads::switches`].
-type Lender = (Name, Option<usize>);
+/// place in [`Reads::switches`], with how much of that payload it reads.
+type Lender = (Name, Option<usize>, Lent);
+
+/// How much of a switch's payload a borrow reads.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lent {
+    /// The binder itself.
+    Binder,
+    /// A name the payload was handed to whole, which owns it where the switch
+    /// takes, so a part read through that name is the name's.
+    Handed,
+    /// A part of it, which the arm's end releases where the switch takes.
+    Part,
+}
 
 /// A switch over the bare name `on`, under `depth` loops.
 struct Switched {
@@ -459,6 +531,10 @@ struct Switched {
     earlier: Vec<usize>,
     /// Whether a path from the switch reads `on` again.
     read_after: bool,
+    /// Whether the row being read follows the arms.
+    closed: bool,
+    /// Whether such a row reads a part of what the switch lent.
+    kept: bool,
 }
 
 impl Reads<'_> {
@@ -477,9 +553,15 @@ impl Reads<'_> {
                 }
                 for &i in &self.open {
                     let s = &mut self.switches[i];
-                    s.read_after |= s.on == n
-                        || (self.lenders[n.index()].iter())
-                            .any(|(m, by)| s.on == *m && by.is_none_or(|j| s.earlier.contains(&j)));
+                    let again = |(m, by, lent): &Lender| {
+                        s.on == *m
+                            && by.is_none_or(|j| {
+                                s.earlier.contains(&j) || *lent == Lent::Part && s.closed && j == i
+                            })
+                    };
+                    let lent = self.lenders[n.index()].iter().any(again);
+                    s.kept |= lent && s.closed;
+                    s.read_after |= lent || s.on == n;
                 }
                 let n = n.index();
                 self.deep[n] = depth;
@@ -529,6 +611,8 @@ impl Reads<'_> {
                     depth,
                     earlier,
                     read_after: false,
+                    closed: false,
+                    kept: false,
                 });
             }
             let (before, left) = (self.open.len(), self.left.len());
@@ -540,10 +624,22 @@ impl Reads<'_> {
                 // are the binder's, not a read of the scrutinee.
                 let (reads, rest) = a.body.split_at(a.reads(on).len());
                 reads.iter().for_each(|r| self.lend(r, Some(at)));
+                // A temporary's binders have no such row.
+                if let Val::Name(on) = on {
+                    for b in &a.binds {
+                        let from = &mut self.lenders[b.index()];
+                        if from.is_empty() && self.names[b.index()].borrow {
+                            from.push((*on, Some(at), Lent::Binder));
+                        }
+                    }
+                }
                 self.stmts(rest, depth);
                 self.left.extend(self.open.drain(before..));
             }
             self.open.extend(self.left.drain(left..));
+            if let Some(s) = self.switches.get_mut(at) {
+                s.closed = true;
+            }
         }
     }
 
@@ -562,18 +658,45 @@ impl Reads<'_> {
         if by.is_none() && !self.names[n.index()].borrow {
             return;
         }
+        let whole = |r: &Rhs| matches!(r, Rhs::Val(_) | Rhs::Read(Place::Name(_)));
+        // A binder of a switch on a payload reads a part of that payload, unless
+        // that switch takes the payload in its turn ([`Takes::Part`]).
+        let takes = |s: &Switched| {
+            (self.cands.iter()).any(|c| (c.0, c.1, c.2) == (s.site, s.on, Cand::Switch))
+        };
+        let part = match by {
+            Some(at) => self.switches.get(at).is_none_or(|s| !takes(s)),
+            None => matches!(st, St::Let(_, r) if !whole(r)),
+        };
+        let on = |l: Lent| match (l, part) {
+            (Lent::Binder, true) => Lent::Part,
+            (Lent::Binder, false) => Lent::Handed,
+            (l, _) => l,
+        };
         let mut from = std::mem::take(&mut self.lenders[n.index()]);
         st.operands(&mut |v, u| match v {
             Val::Name(m) if u != Use::Bind && *m != n => {
-                from.push((*m, by));
-                from.extend(&self.lenders[m.index()]);
+                from.push((*m, by, Lent::Binder));
+                let more = self.lenders[m.index()].iter();
+                from.extend(more.map(|(m, by, l)| (*m, *by, on(*l))));
             }
             _ => {}
         });
-        from.sort_unstable_by_key(|(m, by)| (m.index(), *by));
+        from.sort_unstable_by_key(|(m, by, l)| (m.index(), *by, *l));
         from.dedup();
         self.lenders[n.index()] = from;
     }
+}
+
+/// Whether the `match` `e` is a given member's, which builds each case it takes
+/// apart again ([`vyrn_frontend::ctor::REBUILT`]).
+fn rebuilds(e: &Expr) -> bool {
+    let Expr::Match { arms, .. } = e else {
+        return false;
+    };
+    let ours = |b: &Binder| b.name.starts_with(vyrn_frontend::ctor::REBUILT);
+    arms.iter()
+        .any(|a| matches!(&a.pattern, Pattern::Variant(_, bs, _) if bs.iter().any(ours)))
 }
 
 /// How a construct takes a scrutinee that is a name.
@@ -703,6 +826,15 @@ pub const COPY: &str = "@copy";
 /// states no clause: that `copy` answers what it likes, so nothing shows that
 /// the copy is its receiver.
 pub const COPY_PARTS: &str = "@copyParts";
+
+/// The name a program writes for the row `callee`: a copy is `copy` whether or not a
+/// part of the value has its own.
+pub fn written_row(callee: &str) -> &str {
+    match callee {
+        COPY | COPY_PARTS => prelude::method_surface(COPY),
+        c => c,
+    }
+}
 
 /// `@copyFrom` of elements that hold a type with an `impl Copy` of its own,
 /// which states no clause either.
@@ -2052,6 +2184,9 @@ struct Frame {
     /// name below the innermost entry is bound outside the loop, so handing
     /// it out of a join arm frees it once per turn ([`Builder::alias_out`]).
     loop_marks: Vec<usize>,
+    /// The name count when a turn of the innermost `parallel` loop around the statement being
+    /// built began.
+    at_once: Option<usize>,
     /// The record names whose groups an enclosing statement list holds open
     /// across the statement being built. A nested list leaves their check to
     /// the list that holds them ([`Builder::stmt_list`]).
@@ -2065,6 +2200,9 @@ struct Frame {
     /// nothing and the back edge repeats no release (`std/html.vyrn`'s
     /// `attrKey`).
     rebinding: bool,
+    /// The `match` or `if` lowered next is a statement: nothing takes its
+    /// value, so each arm is a statement too ([`Builder::discard`]).
+    unused: bool,
     /// Whether the argument position being lowered may keep what it is
     /// handed: `Some(false)` where it provably only borrows, `Some(true)`
     /// where it may store it, `None` outside an argument. Only the lambda
@@ -2077,6 +2215,9 @@ struct Frame {
     /// did not write ([`Builder::copy_rhs`]), waiting for the name
     /// [`Builder::bind`] gives it.
     pending_copy: bool,
+    /// The slots [`Builder::lends_owned`] bound that no row of the builder
+    /// releases yet.
+    kept: Vec<Name>,
     /// The receivers of the projections being inlined, innermost last. A
     /// projection declares `read self`, so no construct of its body is its
     /// receiver's last owner ([`Builder::takes_scrutinee`]).
@@ -2899,21 +3040,221 @@ impl<'a> Builder<'a> {
     }
 
     /// Makes the join `res` of an `if` or a `match` a borrow when an arm
-    /// yields one and no arm yields an owned value
-    /// (`if c { parts[0] } else { "Bool" }`). Where an arm owns its value the
-    /// join owns it, and the kernel refuses a borrowed arm's store (#518).
-    fn join_borrows(&mut self, res: Name, yields: &[Val]) {
+    /// yields one (`if c { parts[0] } else { "Bool" }`). The construct's rows
+    /// are `out` from `at`, and `outer` is the name count before its arms were
+    /// lowered. Where another arm owns its value, the frame keeps that value
+    /// for `res` to read ([`Builder::lends_owned`]), so the kernel refuses a
+    /// take of the join as it refuses one of the borrow.
+    fn join_borrows(
+        &mut self,
+        res: Name,
+        yields: &[Val],
+        (at, outer): (usize, usize),
+        key: NodeId,
+        out: &mut Vec<St>,
+    ) {
+        if !yields.iter().any(|v| self.borrows(v)) {
+            return;
+        }
         let owned = |v: &Val| matches!(v, Val::Name(n) if self.body.names[n.index()].releases);
-        if yields.iter().any(|v| self.borrows(v)) && !yields.iter().any(owned) {
-            self.body.names[res.index()].releases = false;
-            self.body.names[res.index()].borrow = true;
-            // A refusal of the join names the first value it may hold.
-            let first = yields.iter().find_map(|v| match v {
-                Val::Name(n) if self.borrows(v) => Some(*n),
+        if yields.iter().any(owned) && self.joins_payloads(yields, key.made()) {
+            return;
+        }
+        let whole = |v: &Val| matches!(v, Val::Name(n) if self.joins_whole(*n));
+        if yields.iter().any(whole) {
+            self.lends_owned(res, outer, key, at, out);
+        }
+        self.body.names[res.index()].releases = false;
+        self.body.names[res.index()].borrow = true;
+        // The first build gives a join of one switch's payloads on as it gives a
+        // payload ([`Builder::bind`] names the join), since the second owns each that the switch may take.
+        if self.seed.is_empty() {
+            let mut lent = (yields.iter()).filter_map(|v| match v {
+                Val::Name(n) if self.borrows(v) => Some(self.body.names[n.index()].lent),
                 _ => None,
             });
-            self.named_as(res, first);
+            let one = lent.next().flatten();
+            let one = one.filter(|l| lent.all(|m| m == Some(*l)));
+            self.body.names[res.index()].lent = one;
         }
+        // A refusal of the join names the first value it may hold.
+        let first = yields.iter().find_map(|v| match v {
+            Val::Name(n) if self.borrows(v) => Some(*n),
+            _ => None,
+        });
+        self.named_as(res, first);
+        // A value an inner join keeps outlives this one's arms.
+        if !self.frame.kept.is_empty() {
+            let mut kept = Vec::new();
+            for s in &mut out[at..] {
+                lift_kept(s, &self.frame.kept, &mut kept);
+            }
+            out.splice(at..at, kept);
+        }
+    }
+
+    /// Releases the values [`Builder::lends_owned`] kept for the rows of `out`
+    /// from `at`, where `v`, what the rows made, owns no heap and so reads
+    /// out of none of them.
+    fn ends_kept(&mut self, v: &Val, at: usize, out: &mut Vec<St>) {
+        let heap = matches!(v, Val::Name(n) if self.body.names[n.index()].heap);
+        if self.frame.kept.is_empty() || heap {
+            return;
+        }
+        let done: Vec<Name> = (out[at..].iter())
+            .filter_map(|s| match s {
+                St::Let(n, _) if self.frame.kept.contains(n) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        self.frame.kept.retain(|n| !done.contains(n));
+        out.extend(done.iter().map(|n| St::Drop(*n, Site::None, 0, None)));
+    }
+
+    /// Whether each borrow in `yields` is a payload the frame may hand on, so the
+    /// join may own it: its scrutinee is the frame's, or a payload of one that is.
+    /// Each switch on the way is a [`Cand::Join`] of `key`, which [`last_owner`]
+    /// answers where one may not.
+    fn joins_payloads(&mut self, yields: &[Val], key: NodeId) -> bool {
+        if self.seed.contains(&key) {
+            return false;
+        }
+        let mark = self.body.cands.len();
+        for v in yields {
+            let Val::Name(mut n) = *v else { continue };
+            if !self.body.names[n.index()].borrow {
+                continue;
+            }
+            while self.body.names[n.index()].borrow {
+                let Some((site, on)) = self.body.names[n.index()].lent else {
+                    self.body.cands.truncate(mark);
+                    return false;
+                };
+                self.body.cands.push((key, on, Cand::Join(site)));
+                n = on;
+            }
+            if !self.body.names[n.index()].releases {
+                self.body.cands.truncate(mark);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether an arm's value `n` reads out of no place, so a join that borrows
+    /// needs a read of it: an owned value, or a borrow the frame was handed whole.
+    fn joins_whole(&self, n: Name) -> bool {
+        let i = &self.body.names[n.index()];
+        let handed = matches!(i.borrow_kind, Some(BorrowKind::Capture));
+        i.releases || i.borrow && (handed || self.body.params.contains(&n))
+    }
+
+    /// Makes each arm's store of a whole value ([`Builder::joins_whole`]) into
+    /// the join `res` a store of a borrow of it. A name bound before the
+    /// construct lends itself, and so does one the frame borrows. A value
+    /// an arm made moves into an `Option` bound before the construct, which is
+    /// `None` on every other path and which the frame releases with its block.
+    fn lends_owned(&mut self, res: Name, outer: usize, key: NodeId, at: usize, out: &mut Vec<St>) {
+        let ty = self.body.names[res.index()].ty.clone();
+        let keeps = Type::option(ty.clone());
+        let sum = vyrn_frontend::sums::option();
+        let [(empty, _), (full, _)] = sum.variants;
+        let mut kept = None;
+        let mut rows = out.split_off(at);
+        let mut each = |v: Name, line: usize| -> Option<Vec<St>> {
+            if !self.joins_whole(v) {
+                return None;
+            }
+            let read = self.name("@v", ty.clone(), false, line);
+            if v.index() < outer || self.body.names[v.index()].borrow {
+                return Some(vec![
+                    St::Let(read, Rhs::Read(Place::Name(v))),
+                    stored_in(res, Val::Name(read), line),
+                ]);
+            }
+            let slot = *kept.get_or_insert_with(|| {
+                let n = self.name("@kept", keeps.clone(), true, line);
+                self.keyed(n, key.made());
+                self.frame.kept.push(n);
+                n
+            });
+            let some = self.temp(keeps.clone(), line);
+            self.body.names[read.index()].payload = Some(Payload::Hole(format!(".{full}.0")));
+            let arm = |test, binds, body, index| Arm {
+                frees: Some(Vec::new()),
+                binds,
+                body,
+                test: Test::Tag(test),
+                site: NodeId::NONE,
+                index,
+            };
+            Some(vec![
+                St::Let(some, case_value(full, vec![held(Val::Name(v))], &keeps)),
+                stored_in(slot, Val::Name(some), line),
+                St::Switch {
+                    on: Val::Name(slot),
+                    arms: vec![
+                        arm(
+                            1,
+                            vec![read],
+                            vec![
+                                St::Let(read, Rhs::Read(Place::Name(slot))),
+                                stored_in(res, Val::Name(read), line),
+                            ],
+                            0,
+                        ),
+                        arm(0, Vec::new(), vec![St::Trap], 1),
+                    ],
+                    consuming: false,
+                    carries: false,
+                    owns: false,
+                    site: NodeId::NONE,
+                    line,
+                },
+            ])
+        };
+        relend(&mut rows, res, &mut each);
+        if let Some(slot) = kept {
+            out.push(St::Let(slot, case_value(empty, Vec::new(), &keeps)));
+        }
+        out.append(&mut rows);
+    }
+
+    /// Whether a construct on `e` only reads a value the frame made for it, whose type
+    /// says how it is released.
+    fn reads_made(&self, e: &'a Expr) -> bool {
+        !matches!(e, Expr::Consume { .. })
+            && self.ty_of(e).is_ok_and(|t| self.kept_whole(&t))
+            && self.made_scrutinee(e)
+    }
+
+    /// Ends the value `on` ([`Builder::reads_made`]) with the construct whose rows end
+    /// `out`, unless the result `res` reads out of it: the rows from the one that binds it
+    /// are a block of their own, closed at `site`.
+    fn ends_whole(
+        &mut self,
+        on: Option<Name>,
+        res: Name,
+        site: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let made = |t: Name| {
+            out.iter()
+                .rposition(|s| matches!(s, St::Let(n, _) if *n == t))
+        };
+        let at = on
+            .filter(|_| !self.body.names[res.index()].borrow)
+            .and_then(made);
+        if let Some(at) = at {
+            let mut body = out.split_off(at);
+            self.drops_at(Exit::Block, site, &mut body)?;
+            out.push(St::Block {
+                site,
+                body,
+                memory: Memory::Around,
+            });
+        }
+        Ok(())
     }
 
     /// Makes a refusal about the temporary `t` quote what the reader wrote for `n`.
@@ -3086,16 +3427,13 @@ impl<'a> Builder<'a> {
             ));
             parts.push(Val::Name(t));
         }
-        let spelled = match to {
-            Type::Named(s) => s.clone(),
-            t => t.to_string().into(),
+        let spelled = match vyrn_frontend::types::decl_name(to) {
+            Some(s) => s.to_string(),
+            None => to.to_string(),
         };
         let r = self.temp(to.clone(), line);
         let fields = tf.into_iter().map(|(f, _)| f).collect();
-        out.push(St::Let(
-            r,
-            Rhs::Make(Ctor::Record(spelled.to_string(), fields), parts),
-        ));
+        out.push(St::Let(r, Rhs::Make(Ctor::Record(spelled, fields), parts)));
         out.extend(rule.map(|to| rule_check(to, r, line)));
         if owns {
             let holes = taken.iter().map(|f| format!(".{f}")).collect();
@@ -3168,6 +3506,7 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let had = resolved(&from, decls);
         let owns = self.owns(&from);
+        let whole = self.kept_whole(&from);
         if owns && self.body.names[n.index()].borrow {
             let r = self.temp(to.clone(), line);
             out.push(St::Let(r, Rhs::Val(Val::Name(n))));
@@ -3240,6 +3579,9 @@ impl<'a> Builder<'a> {
                 }
                 let r = self.temp(to.clone(), line);
                 out.push(St::Let(r, case_value(name, vals, to)));
+                if whole {
+                    holes.push(format!(".{}", vyrn_frontend::declared::APART));
+                }
                 if owns {
                     out.push(St::Drop(n, Site::None, 0, Some(holes)));
                 }
@@ -3364,6 +3706,9 @@ impl<'a> Builder<'a> {
             (Rhs::Make(Ctor::Record(r, _), _), Some((to, line))) if *r == to => Some((to, line)),
             _ => None,
         };
+        if let (Rhs::Val(Val::Name(m)), true) = (&rhs, self.seed.is_empty()) {
+            self.body.names[n.index()].lent = self.body.names[m.index()].lent;
+        }
         self.note_read(n, &rhs);
         out.push(St::Let(n, rhs));
         // A validated record literal the checker did not prove is checked
@@ -3606,6 +3951,9 @@ impl<'a> Builder<'a> {
                         site,
                     });
                 }
+                // The first build may give a join the payload that the second,
+                // which the row is from, keeps a slot beside.
+                None if r.binding.is_made() => {}
                 None => {
                     return gap_d(
                         "a placed release of a binding this slice did not name",
@@ -3702,8 +4050,9 @@ impl<'a> Builder<'a> {
                     return Ok(true);
                 }
                 let mid = e.id();
-                let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
-                let owns = self.owns_boxes(scrutinee, consuming);
+                let (sv, consuming) =
+                    self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
+                let owns = self.owns_boxes(scrutinee, mid, consuming);
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
                 for (i, arm) in arms.iter().enumerate() {
@@ -3799,7 +4148,7 @@ impl<'a> Builder<'a> {
         out.push(St::Block {
             site,
             body,
-            region: false,
+            memory: Memory::Around,
         });
         Ok(())
     }
@@ -4343,6 +4692,7 @@ impl<'a> Builder<'a> {
                 .mistyped
                 .extend(refusal.map(|r| Said::at(line, col, r)));
         }
+        let start = out.len();
         let ty = self.ty_of(value)?.into_owned();
         // A crossing gives the value to the type's constructor, and so does a name
         // this frame owns, which the `let` moves.
@@ -4444,8 +4794,9 @@ impl<'a> Builder<'a> {
             Rhs::Call {
                 kind: Callee::Ctor,
                 args,
+                callee,
                 ..
-            } if args.is_empty() => true,
+            } if args.is_empty() => !self.ends_case(&ty, callee),
             Rhs::Val(Val::Name(m)) => {
                 matches!(self.body.names[m.index()].not_owned, Some(NotOwned::Static))
             }
@@ -4480,6 +4831,7 @@ impl<'a> Builder<'a> {
         if reads_a_part(value) {
             self.release_receiver(value, out, false);
         }
+        self.ends_kept(&Val::Name(n), start, out);
         self.grows(n, name);
         self.enter(name.to_string(), n);
         self.keyed_binding(n, s, value);
@@ -4808,7 +5160,7 @@ impl<'a> Builder<'a> {
                     l.push(St::Block {
                         site: sid,
                         body,
-                        region: false,
+                        memory: Memory::Around,
                     });
                 }
                 self.frame.scope.truncate(scope);
@@ -4837,6 +5189,7 @@ impl<'a> Builder<'a> {
                     body: l,
                     site: sid,
                     invariant,
+                    lanes: None,
                 });
             }
             Stmt::ForIn {
@@ -4844,13 +5197,29 @@ impl<'a> Builder<'a> {
                 iter,
                 body,
                 line,
-                consuming,
+                turns,
                 col: _,
                 id: _,
             } => {
+                let consuming = &(*turns == Turns::Consume);
                 let mut ity = self.ty_of(iter)?.into_owned();
                 if let Some(ends) = iter.as_range() {
                     return self.for_range(var, ends, ity, body, *line, sid, out);
+                }
+                let lanes = vyrn_frontend::types::lanes_impl(&self.program.impls, &ity);
+                if let (Turns::AtOnce, None) | (Turns::Borrow | Turns::Consume, Some(_)) =
+                    (turns, &lanes)
+                {
+                    let ([t], []) = self.body.speech().say([&ity], []);
+                    let refusal = match turns {
+                        Turns::AtOnce => rule!(ParallelNeedsLanes, t),
+                        _ => rule!(ForOverLanes, t),
+                    };
+                    self.body.mistyped.push(Said::of(*line, iter, refusal));
+                    return gap("a loop over what it does not walk", *line);
+                }
+                if let Some((_, members)) = lanes {
+                    return self.for_lanes(var, (iter, ity, members), body, *line, sid, out);
                 }
                 // A user container's element is what its `nth` projection
                 // yields. A `for` over a map walks a snapshot of its keys, the
@@ -5121,6 +5490,7 @@ impl<'a> Builder<'a> {
                     body: l,
                     site: sid,
                     invariant: None,
+                    lanes: None,
                 });
                 if streaming {
                     self.frame.stream_loops.pop();
@@ -5163,11 +5533,87 @@ impl<'a> Builder<'a> {
                 if vyrn_frontend::loader::audit_hook(name)
                     && !vyrn_frontend::loader::audit_build(self.program.host.gen) => {}
             Stmt::Expr(e, _) if self.optional_if_let(e, sid, out)? => {}
-            // A part read as a statement takes nothing: the part stays in its
-            // place, and an unnamed receiver is released whole.
-            Stmt::Expr(e, _) if reads_a_part(e) && self.deferred_of(e).is_none() => {
-                let mark = self.frame.after.len();
-                let rhs = Rhs::Read(self.place(e, out)?);
+            Stmt::Expr(e, _) => self.discard(e, sid, out)?,
+            // The arena owns only what `direct.rs`'s `arena_route` routes into
+            // it, and the closing brace is the runtime's, so the body is an
+            // ordinary block here.
+            Stmt::Region { open, body, .. } => {
+                if let Some(open) = open {
+                    self.stmt(open, out)?;
+                }
+                let arena = u32::from(open.is_none());
+                self.frame.region += arena;
+                let r = self.block(body, out);
+                self.frame.region -= arena;
+                r?;
+                if let Some(St::Block { memory, .. }) = out.last_mut() {
+                    *memory = match open {
+                        None => Memory::Arena,
+                        Some(_) => Memory::Placed,
+                    };
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Lowers `e` as a statement, of node `sid`: nothing takes its value, so a
+    /// value it makes ends here and one it only names stays where it is.
+    fn discard(&mut self, e: &'a Expr, sid: NodeId, out: &mut Vec<St>) -> Result<(), Gap> {
+        // A part, or a name, takes nothing, and an unnamed receiver is released
+        // whole.
+        let named = matches!(e, Expr::Var { name, .. } if self.lookup(name).is_some());
+        if named || (reads_a_part(e) && self.deferred_of(e).is_none()) {
+            let mark = self.frame.after.len();
+            let rhs = Rhs::Read(self.place(e, out)?);
+            out.push(St::Do {
+                rhs,
+                line: e.line(),
+                col: start_col(e),
+                end: e.end(),
+                site: sid,
+            });
+            if let Some((r, _, malloc)) = self.frame.pending_receiver.take() {
+                self.drop_receiver(r, malloc, Vec::new(), out);
+            }
+            self.drop_since(mark, out);
+            return Ok(());
+        }
+        let joins = matches!(e, Expr::Match { .. } | Expr::IfExpr { .. });
+        let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
+        self.frame.unused = joins;
+        let rhs = self.rhs(e, out)?;
+        // A made layout is built in the place of a name.
+        let made = matches!(
+            rhs,
+            Rhs::Make(..)
+                | Rhs::Call {
+                    kind: Callee::Ctor,
+                    ..
+                }
+        );
+        if !joins && (self.owns(&ty) || self.frame.owed.is_some() || made) {
+            let owns = self.owns(&ty);
+            let t = self.temp(ty, e.line());
+            self.quote(t, e);
+            self.body.names[t.index()].value_col = start_col(e);
+            self.body.names[t.index()].value_span = Span::of(e);
+            // A result that is part of an argument stays its owner's, and so
+            // does module state read whole.
+            let lent = self.lends(e) || matches!(&rhs, Rhs::Val(v) if self.borrows(v));
+            if lent {
+                let info = &mut self.body.names[t.index()];
+                (info.releases, info.borrow) = (false, info.heap);
+            }
+            self.bind(t, rhs, out);
+            let ends = !matches!(e, Expr::Call { name, .. } if self.never_returns(name));
+            if owns && !lent && ends {
+                out.push(St::Drop(t, Site::Node(sid), 0, None));
+            }
+        } else {
+            // A bare value does nothing: a Unit `match` or `if` yields
+            // a join no arm writes.
+            if !matches!(rhs, Rhs::Val(_)) {
                 out.push(St::Do {
                     rhs,
                     line: e.line(),
@@ -5175,61 +5621,9 @@ impl<'a> Builder<'a> {
                     end: e.end(),
                     site: sid,
                 });
-                if let Some((r, _, malloc)) = self.frame.pending_receiver.take() {
-                    self.drop_receiver(r, malloc, Vec::new(), out);
-                }
-                self.drop_since(mark, out);
             }
-            Stmt::Expr(e, _) => {
-                let ty = self.ty_of(e).map_or(Type::Unit, Cow::into_owned);
-                let rhs = self.rhs(e, out)?;
-                // A made layout is built in the place of a name.
-                let made = matches!(
-                    rhs,
-                    Rhs::Make(..)
-                        | Rhs::Call {
-                            kind: Callee::Ctor,
-                            ..
-                        }
-                );
-                if self.owns(&ty) || self.frame.owed.is_some() || made {
-                    let owns = self.owns(&ty);
-                    let t = self.temp(ty, e.line());
-                    self.quote(t, e);
-                    self.body.names[t.index()].value_col = start_col(e);
-                    self.body.names[t.index()].value_span = Span::of(e);
-                    self.bind(t, rhs, out);
-                    if owns && self.discards(e) {
-                        out.push(St::Drop(t, Site::Node(sid), 0, None));
-                    }
-                } else {
-                    // A bare value does nothing: a Unit `match` or `if` yields
-                    // a join no arm writes.
-                    if !matches!(rhs, Rhs::Val(_)) {
-                        out.push(St::Do {
-                            rhs,
-                            line: e.line(),
-                            col: start_col(e),
-                            end: e.end(),
-                            site: sid,
-                        });
-                    }
-                    for t in std::mem::take(&mut self.frame.after_of_rhs) {
-                        out.push(St::Drop(t, Site::None, 0, None));
-                    }
-                }
-            }
-            // The arena owns only what `direct.rs`'s `arena_route` routes into
-            // it, and the closing brace is the runtime's, so the body is an
-            // ordinary block here.
-            Stmt::Region { body, .. } => {
-                self.frame.region += 1;
-                let r = self.block(body, out);
-                self.frame.region -= 1;
-                r?;
-                if let Some(St::Block { region, .. }) = out.last_mut() {
-                    *region = true;
-                }
+            for t in std::mem::take(&mut self.frame.after_of_rhs) {
+                out.push(St::Drop(t, Site::None, 0, None));
             }
         }
         Ok(())
@@ -5240,13 +5634,6 @@ impl<'a> Builder<'a> {
     fn never_returns(&self, name: &str) -> bool {
         name == vyrn_frontend::ast::PANIC_AT
             || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
-    }
-
-    /// Whether a statement's unbound value is this frame's to release right
-    /// after the statement. The caller has checked that the type owns heap.
-    /// Excluded: a lending call, and one that never returns.
-    fn discards(&self, e: &Expr) -> bool {
-        !matches!(e, Expr::Call { name, .. } if self.never_returns(name)) && !self.lends(e)
     }
 
     /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
@@ -5445,6 +5832,7 @@ impl<'a> Builder<'a> {
             body: l,
             site: NodeId::NONE,
             invariant: None,
+            lanes: None,
         });
     }
 
@@ -5556,8 +5944,7 @@ impl<'a> Builder<'a> {
                     let Some(vty) = node_ty(self.own, value.id()) else {
                         return Ok(());
                     };
-                    let validated = matches!(fty, Type::Named(n)
-                        if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+                    let validated = vyrn_frontend::types::ruled(fty, decls);
                     let fits = match validated {
                         true => vyrn_frontend::types::assignable(&vty, fty, &self.reads()),
                         false => vyrn_frontend::types::coercible(&vty, fty, &self.reads()),
@@ -6035,6 +6422,23 @@ impl<'a> Builder<'a> {
         r
     }
 
+    /// A call of `member`, a flattened member of an `impl` for `ty`, on `recv`, which
+    /// answers how many turns a `for` over it takes.
+    fn counted(&self, member: String, recv: Val, ty: &Type) -> Rhs {
+        let solved = self.impl_args(&member, [Some(Cow::Borrowed(ty))], None, &[]);
+        Rhs::Call {
+            kind: (self.fn_id(&member).filter(|_| solved.is_some()))
+                .map_or(Callee::Method, Callee::Fn),
+            callee: member,
+            args: vec![(Arg::Val(recv), Capability::Read)],
+            write_back: false,
+            ret: Some(Type::Int),
+            solved: solved.unwrap_or_default(),
+            targets: Vec::new(),
+            awaits: None,
+        }
+    }
+
     /// The length a `for` over `it` walks to: a header read for a built-in
     /// container, the `Iterate` impl's `size` for a user one.
     fn length_of(&self, it: Name, ity: &Type, line: usize) -> Result<Rhs, Gap> {
@@ -6046,20 +6450,7 @@ impl<'a> Builder<'a> {
                 field(prelude::LENGTH)
             }
             _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
-                Some((_, size, _)) => {
-                    let solved = self.impl_args(&size, [Some(Cow::Borrowed(ity))], None, &[]);
-                    Rhs::Call {
-                        kind: (self.fn_id(&size).filter(|_| solved.is_some()))
-                            .map_or(Callee::Method, Callee::Fn),
-                        callee: size,
-                        args: vec![(Arg::Val(Val::Name(it)), Capability::Read)],
-                        write_back: false,
-                        ret: Some(Type::Int),
-                        solved: solved.unwrap_or_default(),
-                        targets: Vec::new(),
-                        awaits: None,
-                    }
-                }
+                Some((_, size, _)) => self.counted(size, Val::Name(it), ity),
                 None => return gap("a `for` over a container with no length", line),
             },
         })
@@ -6089,6 +6480,49 @@ impl<'a> Builder<'a> {
         let i = end(self, a)?;
         let n = end(self, b)?;
         self.drop_since(mark, out);
+        self.for_count(var, (i, n), ty, body, line, sid, None, out)
+    }
+
+    /// `parallel var in run { body }` over a value that implements `Lanes`: a count from 0 to
+    /// what `turns`, its flattened member, answers, on as many threads as `jobs` does.
+    #[allow(clippy::too_many_arguments)]
+    fn for_lanes(
+        &mut self,
+        var: &str,
+        (iter, ity, [turns, jobs]): (&'a Expr, Type, [String; 2]),
+        body: &'a Block,
+        line: usize,
+        sid: NodeId,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let mark = self.frame.after.len();
+        let run = self.read_val(iter, out)?;
+        let count = self.counted(turns, run.clone(), &ity);
+        let most = self.counted(jobs, run, &ity);
+        let jobs = self.temp(Type::Int, line);
+        out.push(St::Let(jobs, most));
+        let n = self.temp(Type::Int, line);
+        out.push(St::Let(n, count));
+        let i = self.temp(Type::Int, line);
+        out.push(St::Let(i, Rhs::Val(Val::Lit(Lit::Int(0)))));
+        self.drop_since(mark, out);
+        self.for_count(var, (i, n), Type::Int, body, line, sid, Some(jobs), out)
+    }
+
+    /// The loop of [`Builder::for_range`] from the value of `i` up to that of `n`. Its
+    /// turns may run at once, on as many threads as `jobs` holds, where that is given.
+    #[allow(clippy::too_many_arguments)]
+    fn for_count(
+        &mut self,
+        var: &str,
+        (i, n): (Name, Name),
+        ty: Type,
+        body: &'a Block,
+        line: usize,
+        sid: NodeId,
+        jobs: Option<Name>,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
         let mut l = Vec::new();
         let c = self.temp(Type::Bool, line);
         let test = Rhs::Prim(
@@ -6113,18 +6547,81 @@ impl<'a> Builder<'a> {
         let mark = self.frame.scope.len();
         self.enter(var.to_string(), x);
         self.frame.walks.push(None);
+        let around = self.frame.at_once;
+        if jobs.is_some() {
+            self.frame.at_once = self.frame.loop_marks.last().copied();
+        }
         let r = self.block_with(body, head, &mut l);
+        self.frame.at_once = around;
         self.frame.walks.pop();
         self.frame.loop_marks.pop();
         self.frame.scope.truncate(mark);
         r?;
+        let before = out.len();
         self.hoist_headers(&mut l, line, out);
+        let held = match jobs {
+            Some(_) => self.totals(&mut l, line, before, out),
+            None => Vec::new(),
+        };
         out.push(St::Loop {
             body: l,
             site: sid,
             invariant: None,
+            lanes: jobs.map(|jobs| Lanes {
+                turn: x,
+                counter: i,
+                count: n,
+                jobs,
+            }),
         });
+        for c in held {
+            let v = self.temp(c.ty.clone(), line);
+            out.push(St::Let(v, Rhs::Read(crate::totals::element(&c))));
+            out.push(St::Store {
+                place: c.place,
+                value: Val::Name(v),
+                old: Old::Nothing,
+                line,
+                col: 0,
+                site: Site::None,
+                releases: false,
+                holes: Vec::new(),
+            });
+        }
         self.drops_at(Exit::Scrutinee, sid, out)
+    }
+
+    /// Puts each total of the loop over `l` that is no element into an array of its own
+    /// ([`crate::totals::cells`]), which rows at `at` of `out` make: the borrows of what the
+    /// loop walks stay next to it.
+    fn totals(&mut self, l: &mut Vec<St>, line: usize, at: usize, out: &mut Vec<St>) -> Vec<Cell> {
+        let mut reads = crate::lanes::reads_of(&self.body.names, out);
+        reads.extend(crate::lanes::reads_of(&self.body.names, l));
+        let mut names = std::mem::take(&mut self.body.names);
+        let held = crate::totals::cells(
+            &mut names,
+            &reads,
+            &self.body.params,
+            l,
+            // A loop whose turns run at once around this one holds the totals from outside it.
+            self.frame.at_once.unwrap_or(0),
+            &mut |names, said, ty| {
+                names.push(NameInfo {
+                    mutable: true,
+                    ..NameInfo::plain(said, ty, line)
+                });
+                Name((names.len() - 1) as u32)
+            },
+        );
+        self.body.names = names;
+        let mut made = Vec::new();
+        for c in &held {
+            let v = self.temp(c.ty.clone(), line);
+            made.push(St::Let(v, Rhs::Read(c.place.clone())));
+            made.push(St::Let(c.array, Rhs::Make(Ctor::Array, vec![Val::Name(v)])));
+        }
+        out.splice(at..at, made);
+        held
     }
 
     /// `i = i + 1`, for the counter of a `for`.
@@ -6233,17 +6730,22 @@ impl<'a> Builder<'a> {
     /// Whether a construct owns the boxes its binders come out of
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
     /// on a value the frame made.
-    fn owns_boxes(&self, e: &'a Expr, consuming: bool) -> bool {
-        consuming || self.made_scrutinee(e)
+    fn owns_boxes(&self, e: &'a Expr, site: NodeId, consuming: bool) -> bool {
+        // A value the frame releases whole after the construct, or after the last
+        // read of what the construct lent, frees its boxes then.
+        let whole = || self.ty_of(e).is_ok_and(|t| self.kept_whole(&t));
+        consuming || self.made_scrutinee(e) && !self.seed.contains(&site.made()) && !whole()
     }
 
     /// Whether the frame made the value a construct switches on: anything but
-    /// a name or a place. `m[k]` on a `Map` is a place: its `Option<V>`
+    /// a name, a place or a call that hands one of them back. `m[k]` on a `Map` is a place: its `Option<V>`
     /// borrows the entry, so its binders borrow too (#463).
     fn made_scrutinee(&self, e: &'a Expr) -> bool {
         use vyrn_frontend::ast::place_path;
         use vyrn_frontend::project::element_path;
-        place_path(e).is_none() && element_path(e, &self.own.place_names).is_none()
+        place_path(e).is_none()
+            && element_path(e, &self.own.place_names).is_none()
+            && !self.lends(e)
     }
 
     /// The scrutinee of a `match`, `if let` or `?`: the value it switches on,
@@ -6253,26 +6755,38 @@ impl<'a> Builder<'a> {
         e: &'a Expr,
         construct: NodeId,
         takes: Takes,
+        rebuilds: bool,
         out: &mut Vec<St>,
     ) -> Result<(Val, bool), Gap> {
         let (v, consuming) = self.scrutinee_val(e, construct, takes, out)?;
-        let foreign = match consuming {
-            true => (self.proto).released_elsewhere(&*self.ty_of(e)?, self.body.file.as_deref()),
-            false => None,
-        };
-        match foreign {
-            Some(t) => {
-                let text = match e {
-                    Expr::Consume { place, .. } => {
-                        vyrn_frontend::ast::place_path(place).map(|(_, p)| format!("consume {p}"))
-                    }
-                    _ => vyrn_frontend::ast::place_path(e).map(|(_, p)| p),
-                };
-                let text = text.unwrap_or_else(|| "match".to_string());
-                self.taken_apart(&text, &t, (e.line(), start_col(e)))
-            }
-            None => Ok((v, consuming)),
+        if consuming && !rebuilds {
+            self.takes_apart(e)?;
         }
+        Ok((v, consuming))
+    }
+
+    /// Refuses the pattern on `e`, which it takes, where another module declares
+    /// the release of the value or of a case it may be.
+    fn takes_apart(&self, e: &'a Expr) -> Result<(), Gap> {
+        let module = self.body.file.as_deref();
+        let Some(t) = self.proto.released_elsewhere(&*self.ty_of(e)?, module) else {
+            return Ok(());
+        };
+        let text = match e {
+            Expr::Consume { place, .. } => {
+                vyrn_frontend::ast::place_path(place).map(|(_, p)| format!("consume {p}"))
+            }
+            _ => vyrn_frontend::ast::place_path(e).map(|(_, p)| p),
+        };
+        let text = text.unwrap_or_else(|| "match".to_string());
+        self.taken_apart(&text, &t, (e.line(), start_col(e)))
+    }
+
+    /// Whether a pattern on a value of `ty` takes it only by a written `consume`:
+    /// the value, or a case it may be, declares its release, which runs unless
+    /// the source says that the parts go elsewhere.
+    fn kept_whole(&self, ty: &Type) -> bool {
+        self.proto.released_whole(ty, &|_| true).is_some()
     }
 
     /// Refuses `text`, spelled from `at` (line, column), which takes apart a
@@ -6368,7 +6882,8 @@ impl<'a> Builder<'a> {
                 match v? {
                     Val::Name(t) => {
                         self.keyed(t, construct);
-                        Ok((Val::Name(t), self.taken_by(t, construct)))
+                        let whole = self.kept_whole(&self.body.names[t.index()].ty);
+                        Ok((Val::Name(t), !whole && self.taken_by(t, construct)))
                     }
                     Val::Lit(l) => Ok((Val::Lit(l), false)),
                 }
@@ -6392,7 +6907,7 @@ impl<'a> Builder<'a> {
             Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
-        owned && info.heap && !self.frame.reading.contains(&n)
+        owned && info.heap && !self.frame.reading.contains(&n) && !self.kept_whole(&info.ty)
     }
 
     /// Whether the construct took the temporary `t` it owns: the payloads
@@ -6571,6 +7086,7 @@ impl<'a> Builder<'a> {
         else {
             return gap("a scalar `match` that is none", m.line());
         };
+        let unused = std::mem::take(&mut self.frame.unused);
         let line = *line;
         let ty = self.ty_of(m)?.into_owned();
         let sty = self.ty_of(scrutinee)?.into_owned();
@@ -6600,6 +7116,7 @@ impl<'a> Builder<'a> {
             self.alias(&arm.alias);
             let mark = self.frame.scope.len();
             match (&arm.body, res) {
+                (ArmBody::Expr(e), _) if unused => self.discard(e, e.id(), &mut body)?,
                 (ArmBody::Expr(e), Some(res)) => {
                     let v = self.val(e, &mut body)?;
                     let v = self.fit(v, Some(&ty), line, &mut body)?;
@@ -6644,11 +7161,12 @@ impl<'a> Builder<'a> {
             });
             rest = test;
         }
+        let at = out.len();
         out.extend(rest);
         let Some(res) = res else {
             return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Trapped))));
         };
-        self.join_borrows(res, &yields);
+        self.join_borrows(res, &yields, (at, outer), mid, out);
         self.drops_at(Exit::Scrutinee, mid, out)?;
         Ok(Rhs::Val(Val::Name(res)))
     }
@@ -6675,6 +7193,7 @@ impl<'a> Builder<'a> {
         else {
             return gap("a record `match` that is none", m.line());
         };
+        let unused = std::mem::take(&mut self.frame.unused);
         let (line, mid) = (*line, m.id());
         let sty = self.ty_of(scrutinee)?.into_owned();
         let Some((arm, binds)) = self.record_arm(m, &sty, line) else {
@@ -6694,6 +7213,11 @@ impl<'a> Builder<'a> {
             Some(_) => None,
             None => Some(self.apart(scrutinee, mid, out)?),
         };
+        let made = self.reads_made(scrutinee);
+        let whole = match &from {
+            Some((Place::Name(t), _)) if made => Some(*t),
+            _ => None,
+        };
         let outer = self.body.names.len();
         let held = self.frame.held.len();
         let mark = self.frame.scope.len();
@@ -6712,8 +7236,9 @@ impl<'a> Builder<'a> {
                 (Some(_), None) if b.name == "_" => continue,
                 (Some((from, takes)), None) => {
                     let place = Place::Field(Box::new(from.clone()), f.name);
-                    match *takes && self.owns(&f.ty) {
-                        true => (Rhs::Take(place), true),
+                    let owns = self.owns(&f.ty);
+                    match *takes && (owns || self.kept_whole(&sty)) {
+                        true => (Rhs::Take(place), owns),
                         false => (Rhs::Read(place), false),
                     }
                 }
@@ -6729,6 +7254,7 @@ impl<'a> Builder<'a> {
         self.alias(&arm.alias);
         let mut yielded = None;
         match (&arm.body, res) {
+            (ArmBody::Expr(e), _) if unused => self.discard(e, e.id(), &mut body)?,
             (ArmBody::Expr(e), Some(res)) => {
                 let v = self.val(e, &mut body)?;
                 let v = self.fit(v, Some(&ty), line, &mut body)?;
@@ -6749,16 +7275,18 @@ impl<'a> Builder<'a> {
         self.drops_at(Exit::Block, mid, &mut body)?;
         self.frame.held.truncate(held);
         self.frame.scope.truncate(mark);
+        let at = out.len();
         out.push(St::Block {
             site: mid,
             body,
-            region: false,
+            memory: Memory::Around,
         });
         let Some(res) = res else {
             return Ok(Rhs::Val(Val::Lit(Lit::Opaque(Opaque::Trapped))));
         };
-        self.join_borrows(res, yielded.as_slice());
+        self.join_borrows(res, yielded.as_slice(), (at, outer), mid, out);
         self.drops_at(Exit::Scrutinee, mid, out)?;
+        self.ends_whole(whole, res, scrutinee.id(), out)?;
         Ok(Rhs::Val(Val::Name(res)))
     }
 
@@ -6818,7 +7346,8 @@ impl<'a> Builder<'a> {
             let taken = part
                 && self
                     .lookup(name)
-                    .is_some_and(|n| self.body.names[n.index()].releases);
+                    .map(|n| &self.body.names[n.index()])
+                    .is_some_and(|i| i.releases && !self.kept_whole(&i.ty));
             return Ok((self.place(e, out)?, taken));
         }
         let outer = self.frame.scrutinee.replace(e.id());
@@ -6834,7 +7363,13 @@ impl<'a> Builder<'a> {
                     t = taken;
                 }
                 self.keyed(t, m);
-                Ok((Place::Name(t), self.body.names[t.index()].releases))
+                let info = &self.body.names[t.index()];
+                let written = matches!(e, Expr::Consume { .. });
+                let taken = info.releases && (written || !self.kept_whole(&info.ty));
+                if taken {
+                    self.takes_apart(e)?;
+                }
+                Ok((Place::Name(t), taken))
             }
             Val::Lit(_) => gap("a record that is a literal", e.line()),
         }
@@ -6886,13 +7421,20 @@ impl<'a> Builder<'a> {
 
     /// Makes a refusal about the value `a ?? b` hands on quote it as `a`, the
     /// scrutinee the reader wrote.
-    fn name_success(&mut self, p: &Pattern, binds: &[Name], scrutinee: &Expr) {
+    fn name_success(&mut self, p: &Pattern, binds: &[Name], mut scrutinee: &Expr) {
         let (Pattern::Success(_), [n]) = (p, binds) else {
             return;
         };
         // Only a borrow of heap is ever refused.
         let info = &self.body.names[n.index()];
         if info.borrow && self.owns(&info.ty) {
+            // A call that hands its argument back is that argument.
+            while let Expr::Call { name, args, .. } = scrutinee {
+                match args.first() {
+                    Some(of) if vyrn_frontend::movecheck::hands_back(name) => scrutinee = of,
+                    _ => break,
+                }
+            }
             self.body.names[n.index()].path = self.reader_path(scrutinee);
         }
     }
@@ -7094,8 +7636,8 @@ impl<'a> Builder<'a> {
         let r = vyrn_frontend::types::resolve(&ity, &decls);
         let tid = d.id();
         let res = self.temp(ret.clone(), line);
-        let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, out)?;
-        let owns = self.owns_boxes(recv, consuming);
+        let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, false, out)?;
+        let owns = self.owns_boxes(recv, tid, consuming);
         let mut arms = Vec::new();
         for tag in [0u32, 1] {
             let mut body = Vec::new();
@@ -7271,7 +7813,9 @@ impl<'a> Builder<'a> {
         out: &mut Vec<St>,
         at: Option<(&str, CapsOf, usize)>,
     ) -> Result<Val, Gap> {
+        let start = out.len();
         let v = self.read_val_inner(e, out)?;
+        self.ends_kept(&v, start, out);
         // The argument-drop key, here rather than in `call`, which sees
         // neither an operator nor a `lazy` field read.
         if let (Val::Name(t), Some((callee, of, ix))) = (&v, at) {
@@ -8002,8 +8546,9 @@ impl<'a> Builder<'a> {
     /// The value of `e`. A name the lowering of `e` made, and no inner expression placed, stands
     /// at `e` ([`NameInfo::value_span`]).
     fn val(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
-        let made = self.body.names.len();
+        let (made, at) = (self.body.names.len(), out.len());
         let v = self.val_here(e, out)?;
+        self.ends_kept(&v, at, out);
         if let Val::Name(t) = v {
             let info = &mut self.body.names[t.index()];
             if t.index() >= made && info.value_span == Span::NONE {
@@ -8099,9 +8644,7 @@ impl<'a> Builder<'a> {
                     && self.case_in(&ty, name).is_some_and(|fs| fs.is_empty()) =>
             {
                 let ty = ty.into_owned();
-                let t = self.name("@nullary", ty.clone(), false, *line);
-                self.body.names[t.index()].borrow = false;
-                self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+                let t = self.no_parts(name, &ty, *line);
                 out.push(St::Let(t, case_value(name, Vec::new(), &ty)));
                 Ok(Val::Name(t))
             }
@@ -8165,11 +8708,27 @@ impl<'a> Builder<'a> {
             true => case_value(name, Vec::new(), &ty),
             false => self.call(name, &[], line, Some(ty.clone()), None, out)?,
         };
-        let t = self.name("@nullary", ty, false, line);
-        self.body.names[t.index()].borrow = false;
-        self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+        let t = self.no_parts(name, &ty, line);
         out.push(St::Let(t, rhs));
         Ok(Val::Name(t))
+    }
+
+    /// Whether the case `name` of `ty` declares its release.
+    fn ends_case(&self, ty: &Type, name: &str) -> bool {
+        let named = |t: &Type| vyrn_frontend::types::decl_name(t) == Some(name);
+        self.proto.released_whole(ty, &named).is_some()
+    }
+
+    /// The temporary for the case `name` of `ty`, which stores nothing. Like a
+    /// literal, it owns and borrows nothing, unless the case declares its release.
+    fn no_parts(&mut self, name: &str, ty: &Type, line: usize) -> Name {
+        if self.ends_case(ty, name) {
+            return self.temp(ty.clone(), line);
+        }
+        let t = self.name("@nullary", ty.clone(), false, line);
+        self.body.names[t.index()].borrow = false;
+        self.body.names[t.index()].not_owned = Some(NotOwned::Static);
+        t
     }
 
     /// A lambda literal as a closure value. Captures are reads of
@@ -9364,14 +9923,36 @@ impl<'a> Builder<'a> {
                 id: _,
             } => {
                 let ty = self.ty_of(e)?.into_owned();
+                let unused = std::mem::take(&mut self.frame.unused);
                 // The plan keys an if-expression's edge rows by the expression.
                 let site = e.id();
                 let res = self.temp(ty.clone(), *line);
                 let c = self.condition(cond, "if", *line, out)?;
                 let mark = self.body.names.len();
                 let held = self.frame.held.len();
+                let yields;
                 let mut t = Vec::new();
                 let scope = self.frame.scope.len();
+                if unused {
+                    let Some(eb) = else_branch else {
+                        return gap("an `if` expression without `else`", *line);
+                    };
+                    self.discard(then_branch, then_branch.id(), &mut t)?;
+                    self.edge_drops(site, 0, &mut t)?;
+                    self.frame.scope.truncate(scope);
+                    self.frame.held.truncate(held);
+                    let mut f = Vec::new();
+                    self.discard(eb, eb.id(), &mut f)?;
+                    self.edge_drops(site, 1, &mut f)?;
+                    self.frame.scope.truncate(scope);
+                    out.push(St::If {
+                        cond: c,
+                        then: t,
+                        els: f,
+                        site,
+                    });
+                    return Ok(Rhs::Val(Val::Name(res)));
+                }
                 let tv = self.val(then_branch, &mut t)?;
                 let tv = self.fit(tv, Some(&ty), *line, &mut t)?;
                 let mut aliased = self.alias_out(then_branch, &tv, mark);
@@ -9408,19 +9989,21 @@ impl<'a> Builder<'a> {
                         });
                         self.edge_drops(site, 1, &mut f)?;
                         self.frame.scope.truncate(scope);
-                        self.join_borrows(res, &[then_v, else_v]);
+                        yields = [then_v, else_v];
                         if let Some(a) = aliased {
                             self.frame.loop_aliased.insert(res, a);
                         }
                     }
                     None => return gap("an `if` expression without `else`", *line),
                 }
+                let at = out.len();
                 out.push(St::If {
                     cond: c,
                     then: t,
                     els: f,
                     site,
                 });
+                self.join_borrows(res, &yields, (at, mark), site, out);
                 Ok(Rhs::Val(Val::Name(res)))
             }
             Expr::Match {
@@ -9438,10 +10021,12 @@ impl<'a> Builder<'a> {
                 if matches!(rt, Type::Record(_)) {
                     return self.match_record(e, None, out);
                 }
+                let unused = std::mem::take(&mut self.frame.unused);
                 let mid = e.id();
                 let res = self.temp(ty.clone(), *line);
-                let (sv, consuming) = self.scrutinee(scrutinee, mid, Takes::of(e), out)?;
-                let owns = self.owns_boxes(scrutinee, consuming);
+                let (sv, consuming) =
+                    self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
+                let owns = self.owns_boxes(scrutinee, mid, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
@@ -9460,8 +10045,15 @@ impl<'a> Builder<'a> {
                         &mut body,
                     )?;
                     self.name_success(&arm.pattern, &binds, scrutinee);
+                    if let Val::Name(on) = sv {
+                        for b in &binds {
+                            let info = &mut self.body.names[b.index()];
+                            info.lent = info.borrow.then_some((mid, on));
+                        }
+                    }
                     self.alias(&arm.alias);
                     match &arm.body {
+                        ArmBody::Expr(ae) if unused => self.discard(ae, ae.id(), &mut body)?,
                         ArmBody::Expr(ae) => {
                             let v = self.val(ae, &mut body)?;
                             let v = self.fit(v, Some(&ty), *line, &mut body)?;
@@ -9496,7 +10088,7 @@ impl<'a> Builder<'a> {
                 }
                 let taken = consuming.then_some(&sv);
                 self.covers(&mut core_arms, taken, &rt, e, *line, out)?;
-                self.join_borrows(res, &yields);
+                let whole = borrow_root(&sv, false).filter(|_| self.reads_made(scrutinee));
                 out.push(St::Switch {
                     on: sv,
                     arms: core_arms,
@@ -9506,7 +10098,9 @@ impl<'a> Builder<'a> {
                     site: mid,
                     line: *line,
                 });
+                self.join_borrows(res, &yields, (out.len() - 1, outer), mid, out);
                 self.drops_at(Exit::Scrutinee, mid, out)?;
+                self.ends_whole(whole, res, mid, out)?;
                 Ok(Rhs::Val(Val::Name(res)))
             }
             Expr::Try { expr, line, id: _ } => {
@@ -9514,8 +10108,8 @@ impl<'a> Builder<'a> {
                 let ity = self.ty_of(expr)?.into_owned();
                 let tid = e.id();
                 let res = self.temp(ty, *line);
-                let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, out)?;
-                let owns = self.owns_boxes(expr, consuming);
+                let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, false, out)?;
+                let owns = self.owns_boxes(expr, tid, consuming);
                 let decls = self.proto.types();
                 // An intrinsic impl tests the tag; any other asks its own.
                 let r = vyrn_frontend::types::resolve(&ity, &decls);
@@ -10262,6 +10856,9 @@ impl<'a> Builder<'a> {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.
             return self.call("@str", args, line, ret, dest, out);
+        } else if name == Role::Copy.member(0) {
+            // `x::Copy.copy()` of a type with no impl is the language's copy.
+            return self.call(COPY, args, line, ret, dest, out);
         } else {
             return gap_d("a call this slice cannot attribute", name, line);
         };
@@ -10578,8 +11175,7 @@ impl<'a> Builder<'a> {
         let recv = self.ty_of(args.first()?).ok()?;
         let mut ruled = false;
         walk_type(&recv, &mut |t| {
-            ruled |= matches!(t, Type::Named(n)
-                if decls.get(n.as_str()).is_some_and(|d| d.predicate.is_some()));
+            ruled |= vyrn_frontend::types::ruled(t, decls);
         });
         if !ruled {
             record_fields(&self.body.names[n.index()].ty, decls)?;
@@ -11403,16 +11999,27 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> Vec<&'a str> {
 /// heap holds to its release. A name read out of a place may hold the
 /// place's address, so the place's root holds as long as the name. A name
 /// that `occurs` (from [`Body::occurrences`]) counts outside `ss` ends at no
-/// row of `ss`.
+/// row of `ss`. A [`Memory::Placed`] block reads the allocator that the row
+/// before it opened, so that row's names hold through the block.
 pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
     let mut seen: HashMap<Name, (usize, u32)> = HashMap::new();
     let mut ns = Vec::new();
     for (i, s) in ss.iter().enumerate() {
         ns.clear();
         names_in(s, &mut ns);
+        let placed = |s: &St| {
+            matches!(
+                s,
+                St::Block {
+                    memory: Memory::Placed,
+                    ..
+                }
+            )
+        };
+        let to = i + usize::from(ss.get(i + 1).is_some_and(placed));
         for &n in &ns {
-            let e = seen.entry(n).or_insert((i, 0));
-            *e = (i, e.1 + 1);
+            let e = seen.entry(n).or_insert((to, 0));
+            *e = (to, e.1 + 1);
         }
     }
     let mut end: HashMap<Name, Option<usize>> = seen
@@ -12150,7 +12757,7 @@ fn proves(b: &Body, proved: &dyn Fn(&Type) -> bool) -> bool {
                     St::Loop {
                         invariant: Some(_),
                         ..
-                    }
+                    } | St::Loop { lanes: Some(_), .. }
                 ) || ruled.is_some_and(|r| proved(&b.names[r.index()].ty))
                     || s.lists().any(|l| any(l, b, proved))
             })
@@ -12224,6 +12831,7 @@ fn typed(
     let (out, seen) = (&mut r.typed, &mut r.seen);
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
+    found.extend(crate::lanes::refused(top));
     found.extend(crate::typed::copies(top, &own.proto));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
@@ -12282,7 +12890,7 @@ fn typed(
             for (s, _) in rows(&f.stmts) {
                 let St::Check(c) = s else { continue };
                 let asked = if c.rule.proof() { !instance } else { proved };
-                if c.verdict == Verdict::Proved || !asked {
+                if c.verdict == Verdict::Proved || c.rule == Raises::Near || !asked {
                     continue;
                 }
                 let why = crate::insight::said(&c.why, f, &named);
@@ -12316,6 +12924,7 @@ fn typed(
                         let ty = &f.names[record.index()].ty;
                         rule!(ValueFieldUnproved, ty, why)
                     }
+                    Raises::Lane => rule!(LaneApart, window = inv(), why),
                     Raises::Payload => {
                         let name = f.spelled(&f.name);
                         rule!(PayloadUnshown, name, clause = inv(), why)
@@ -12447,22 +13056,20 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
     let mut out = Vec::new();
     let mut at = Cow::Borrowed(ty);
     for (k, step) in path.iter().enumerate() {
-        if let Type::Named(n) = &*at {
-            let pred = decls.get(n.as_str()).and_then(|d| d.predicate.as_ref());
-            if let (Some(pred), Some(fields)) =
-                (pred, vyrn_frontend::types::record_fields(&at, decls))
-            {
-                let elem_of_length_only = match (step, path.get(k + 1)) {
-                    (Place::Field(_, f), Some(Place::Elem(..))) => {
-                        fields.iter().any(|x| {
-                            &x.name == f && vyrn_frontend::types::resolve(&x.ty, decls).is_seq()
-                        }) && !vyrn_frontend::consteval::whole_reads(pred).contains(f)
-                    }
-                    _ => false,
-                };
-                if !elem_of_length_only {
-                    out.push((k, n.to_string()));
+        let ruled = vyrn_frontend::types::decl_name(&at)
+            .and_then(|n| Some((n, decls.get(n)?.predicate.as_ref()?)))
+            .and_then(|(n, p)| Some((n, p, vyrn_frontend::types::record_fields(&at, decls)?)));
+        if let Some((n, pred, fields)) = ruled {
+            let elem_of_length_only = match (step, path.get(k + 1)) {
+                (Place::Field(_, f), Some(Place::Elem(..))) => {
+                    fields.iter().any(|x| {
+                        &x.name == f && vyrn_frontend::types::resolve(&x.ty, decls).is_seq()
+                    }) && !vyrn_frontend::consteval::whole_reads(pred).contains(f)
                 }
+                _ => false,
+            };
+            if !elem_of_length_only {
+                out.push((k, n.to_string()));
             }
         }
         let next = match (step, vyrn_frontend::types::resolve(&at, decls)) {
@@ -12801,6 +13408,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
+                    for (line, rule) in judged.lane_rules(i, &sources) {
+                        say(&mut bounds, file(f, body), line, rule);
+                    }
                 };
             for (i, b) in refs.iter().enumerate() {
                 rules(i, Waiting::Body, &b.file, &b.name);
@@ -13075,11 +13685,13 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         }
     }
     let mut copied: Vec<Type> = Vec::new();
+    let mut ruled: Vec<Type> = Vec::new();
     // Each `impl` projection's body, built before the judgment.
     for (p, top) in &places {
         match top {
             Ok(top) => {
                 copied.extend(copied_types(top));
+                ruled_types(top, own, &mut ruled);
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
                 typed(program, own, &mut r, top, &p.func.module, true, None);
             }
@@ -13091,6 +13703,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 copied.extend(copied_types(&top));
+                ruled_types(&top, own, &mut ruled);
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, file, true, None);
             }
@@ -13111,6 +13724,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match build_from(program, own, &own.proto, &w.fns, &mut names, &source) {
             Ok(top) => {
                 copied.extend(copied_types(&top));
+                ruled_types(&top, own, &mut ruled);
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, &d.module, true, None);
@@ -13146,7 +13760,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
     copied.extend((built.iter().chain(&outside).flatten()).flat_map(copied_types));
-    own.copied = copied;
+    (built.iter().chain(&outside).flatten()).for_each(|b| ruled_types(b, own, &mut ruled));
+    (own.copied, own.ruled) = (copied, ruled);
     let mut dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
@@ -13245,6 +13860,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             if let Ok(mut top) = build_in(program, inst, own, &own.proto, &w.fns, &mut names) {
                 w.fns.number(&mut top);
                 own.copied.extend(copied_types(&top));
+                let mut ruled = std::mem::take(&mut own.ruled);
+                ruled_types(&top, own, &mut ruled);
+                own.ruled = ruled;
                 crate::world::add_callees(&top, &by_name, calls.entry(inst.func_id).or_default());
                 let mut rows = Added::new();
                 let frames = placements(&top, &own.state_callees);
@@ -13283,8 +13901,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     (w.refusals, w.typed) = (r.kernel, r.typed);
 }
 
-/// The type of each value a row of `top` copies ([`copied`]) whose copy runs an
-/// `impl Copy`.
+/// The type of each value a row of `top` copies ([`copied`]), or a lambda of it
+/// captures, whose copy runs an `impl Copy`. A copy of the lambda's function value
+/// copies what it captures.
 fn copied_types(top: &Body) -> Vec<Type> {
     fn frame(b: &Body, out: &mut Vec<Type>) {
         each_copied(b, &mut |i| {
@@ -13292,11 +13911,28 @@ fn copied_types(top: &Body) -> Vec<Type> {
                 out.push(i.ty.clone());
             }
         });
+        let captured = |i: &&NameInfo| i.borrow_kind == Some(BorrowKind::Capture);
+        let held = b.names.iter().filter(captured);
+        out.extend((held.filter(|i| !i.copies.is_empty())).map(|i| i.ty.clone()));
         b.lambdas.iter().for_each(|l| frame(l, out));
     }
     let mut out = Vec::new();
     frame(top, &mut out);
     out
+}
+
+/// Adds to `out` the type of each name of `top` that is a generic record with a
+/// `where` rule. A value enters such a type at a literal, a copy or a crossing, and
+/// each gives a name the type, here or as a parameter of the body it is passed to.
+fn ruled_types(top: &Body, own: &Ownership, out: &mut Vec<Type>) {
+    let decls = own.proto.types();
+    top.lambdas.iter().for_each(|l| ruled_types(l, own, out));
+    for i in &top.names {
+        let generic = matches!(i.ty, Type::App(..));
+        if generic && vyrn_frontend::types::ruled(&i.ty, decls) && !out.contains(&i.ty) {
+            out.push(i.ty.clone());
+        }
+    }
 }
 
 /// One body `augment` builds: an instance, or a `test` or `bench` body.
@@ -13946,7 +14582,7 @@ fn place_frames(
                 continue;
             }
             // An owed release of a temporary has no row to key: the builder
-            // states it (`Builder::discards`, `Builder::drop_receiver`,
+            // states it (`Builder::discard`, `Builder::drop_receiver`,
             // `Builder::drop_since`, `Builder::leave_try`), so one found here
             // is a defect.
             let Some(binding) = info.binding else {

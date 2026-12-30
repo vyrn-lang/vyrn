@@ -1,7 +1,5 @@
 // Find and replace in one editor. The bar is markup of the page, and moves to the editor that asks for it.
 import { $, $$ } from "./dom.js";
-import { markText } from "./play-intel.js";
-import { applyEdit } from "./play-keys.js";
 
 const MOST = 5000;
 
@@ -43,18 +41,7 @@ function filled(put, m) {
 export const replacements = (text, pattern, put, regex) =>
   Array.from(hits(text, pattern), (m) => ({ from: m.index, to: m.index + m[0].length, put: regex ? filled(put, m) : put }));
 
-// `text` with every match replaced, those past the first `MOST` too.
-export function replaced(text, pattern, put, regex) {
-  let at = 0;
-  let out = "";
-  for (const r of replacements(text, pattern, put, regex)) {
-    out += text.slice(at, r.from) + r.put;
-    at = r.to;
-  }
-  return out + text.slice(at);
-}
-
-// `show(from, to)` brings a match into view, and `editor()` is the textarea with the focus and the box it stands in.
+// `show(from, to)` brings a match into view, and `editor()` is the editor with the focus and the box it stands in.
 export function bindFind(bar, editor, show) {
   const query = $("[data-find-query]", bar);
   const put = $("[data-find-put]", bar);
@@ -69,7 +56,7 @@ export function bindFind(bar, editor, show) {
   function draw() {
     if (bar.hidden) return;
     const at = here();
-    markText(t, "found", found.map(([from, to], i) => [from, to, i === at ? "hit on" : "hit"]));
+    t.mark("found", found.map(([from, to], i) => [from, to, i === at ? "hit on" : "hit"]));
     if (pattern) count.textContent = found.length ? `${at < 0 ? "–" : at + 1} of ${found.length}${found.length === MOST ? "+" : ""}` : "No match";
   }
   function search() {
@@ -100,33 +87,25 @@ export function bindFind(bar, editor, show) {
     if (at < 0) return step(1);
     const edit = replacements(t.value, pattern, put.value, on("regex")).find((r) => r.from === found[at][0]);
     const caret = edit.from + edit.put.length;
-    applyEdit(focused(), { ...edit, select: [caret, caret] });
+    t.edit([edit], [{ anchor: caret, head: caret }]);
     search();
     step(1);
   }
   function replaceAll() {
     if (t.readOnly || !found.length) return;
-    const next = replaced(t.value, pattern, put.value, on("regex"));
-    applyEdit(focused(), { from: 0, to: t.value.length, put: next, select: [0, 0] });
+    t.edit(replacements(t.value, pattern, put.value, on("regex")));
     search();
-  }
-  // An edit of the browser's undo history goes to the element with the focus, which the bar then takes back.
-  function focused() {
-    const back = document.activeElement;
-    t.focus();
-    if (bar.contains(back)) queueMicrotask(() => back.focus());
-    return t;
   }
   function close() {
     bar.hidden = true;
-    markText(t, "found", []);
+    t.mark("found", []);
     t.focus();
   }
   function open(replacing) {
     const at = editor();
-    if (t && t !== at.input) markText(t, "found", []);
+    if (t && t !== at.input) t.mark("found", []);
     t = at.input;
-    at.box.before(bar);
+    at.box.append(bar);
     bar.hidden = false;
     $("[data-find-replace]", bar).hidden = !replacing || t.readOnly;
     const picked = t.value.slice(t.selectionStart, t.selectionEnd);

@@ -29,7 +29,7 @@ impl Check {
     /// proof row of a program that checks is one the logic kernel proved
     /// ([`Raises::proof`]), so it counts as proved.
     pub fn runs(&self) -> bool {
-        self.verdict == Verdict::Kept && !self.rule.proof()
+        self.verdict == Verdict::Kept && self.rule.runs()
     }
 }
 
@@ -119,6 +119,15 @@ pub enum Raises {
     /// [`Guard::Clause`] carries with the clause as its `says`. No build
     /// runs it: a program that keeps one is refused.
     Payload,
+    /// The access of an array that the turns of a `Lanes` loop write, at an
+    /// element of the turn's own window, which [`Guard::Clause`] carries with
+    /// the window as its `says`. No build runs it: a program that keeps one is
+    /// refused.
+    Lane,
+    /// The read, in a `Lanes` loop, of an array no turn writes, at an element near the turn's
+    /// own, which [`Guard::Clause`] carries. No build runs it, and a kept one refuses nothing:
+    /// a thread then gets the whole array and not the part its turns read.
+    Near,
 }
 
 impl Raises {
@@ -135,6 +144,8 @@ impl Raises {
             Raises::Depends { .. } => "depends",
             Raises::Fields { .. } => "fields",
             Raises::Payload => "where-some",
+            Raises::Lane => "lane",
+            Raises::Near => "near",
         }
     }
 
@@ -149,7 +160,13 @@ impl Raises {
                 | Raises::Depends { .. }
                 | Raises::Fields { .. }
                 | Raises::Payload
+                | Raises::Lane
         )
+    }
+
+    /// Whether some build runs the row where no pass proves it.
+    pub fn runs(self) -> bool {
+        !self.proof() && self != Raises::Near
     }
 }
 
@@ -370,6 +387,14 @@ impl Side {
     /// Each operand with its factor, the first first.
     pub fn terms(&self) -> impl Iterator<Item = &(i64, Operand)> {
         std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    /// The sum of the terms `first` and `rest`.
+    pub fn sum(first: (i64, Operand), rest: impl Into<Vec<(i64, Operand)>>) -> Side {
+        Side {
+            first,
+            rest: rest.into(),
+        }
     }
 
     fn one(o: Operand) -> Side {
@@ -1819,6 +1844,7 @@ pub fn spelled(e: &Expr) -> String {
             args,
             ..
         } => {
+            let name = written(name);
             let args: Vec<String> = args.iter().map(spelled).collect();
             let tys: Vec<String> = type_args.iter().map(|t| t.to_string()).collect();
             match tys.is_empty() {
@@ -3878,13 +3904,13 @@ fn fact_under(e: &Expr, orders: &crate::order::Names) -> Option<Word> {
 }
 
 /// The word of a result clause that names a value where the call starts:
-/// `old(e)`.
-pub const OLD: &str = "old";
+/// `old(e)`. `@` is no identifier character, so only the parser writes it.
+pub const OLD: &str = "@old";
 
 /// The name a loop's rule gives the value the `modify` parameter `param` had
 /// where the call started, `old(param)`: no program spells it.
 pub fn old_name(param: &str) -> String {
-    format!("{OLD}({param})")
+    format!("old({param})")
 }
 
 /// Each name `e` reads as `old(name)`.
@@ -3904,7 +3930,21 @@ pub fn olds_in(e: &Expr) -> Vec<String> {
 }
 
 /// The word of a loop clause that names its measure: `decreases(m)`.
-const DECREASES: &str = "decreases";
+const DECREASES: &str = "@decreases";
+
+/// The call a clause's word `name` stands for, in every clause of a function and of a
+/// loop: a declared function of that name is not callable there.
+pub fn word(name: &str) -> Option<&'static str> {
+    [OLD, DECREASES].into_iter().find(|w| w[1..] == *name)
+}
+
+/// The callee `name` as a source writes it: a clause's [`word`] without its mark.
+pub fn written(name: &str) -> &str {
+    match name {
+        OLD | DECREASES => &name[1..],
+        _ => name,
+    }
+}
 
 /// One side of a comparison in the clause `of` states in `f`, with its
 /// integer type; `None` for a literal, which takes the other side's.

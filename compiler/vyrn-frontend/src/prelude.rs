@@ -442,12 +442,13 @@ pub enum Role {
     Bytes,
     FromNat,
     Contains,
+    Lanes,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 12] = [
+const UNSPELLED: [Role; 13] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -460,6 +461,7 @@ const UNSPELLED: [Role; 12] = [
     Role::FromString,
     Role::FromNat,
     Role::Contains,
+    Role::Lanes,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
@@ -1953,8 +1955,17 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
+            op("runTurns", Spec::Blocks),
+            op("places$moveInto", Spec::Blocks),
             op("runLanes", Spec::Kernels(false)),
             op("runFloatLanes", Spec::Kernels(true)),
+            op("laneTurns", Spec::DeviceTurns(false)),
+            op("floatLaneTurns", Spec::DeviceTurns(true)),
+            op("claim", Spec::Claims),
+            op("arraySend", Spec::Away(Away::Send)),
+            op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayCount", Spec::Away(Away::Count)),
+            op("arrayForget", Spec::Away(Away::Forget)),
             routed(
                 "fs$readFile",
                 "runtime$readFileV",
@@ -2136,6 +2147,20 @@ pub fn all<'a>() -> impl Iterator<Item = &'a Function> {
     builtins().iter().filter_map(|b| b.sig.as_ref())
 }
 
+/// What `std/kernels` asks of an array a device holds, whose elements may be there alone. In a
+/// kernel each array is on the device, so [`Away::Home`] holds and [`Away::Count`] is the length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Away {
+    /// The array itself, which the device also holds from here on.
+    Send,
+    /// Copies the elements back if they are away, and answers whether they are here.
+    Home,
+    /// How many elements there are, here or away.
+    Count,
+    /// Ends the device's hold.
+    Forget,
+}
+
 /// What a builtin's specification row states about its operands and its
 /// result. A builtin with such a row is a `call`, not a gap.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2228,10 +2253,19 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
-    /// `std/gpu`'s `runLanes(n, f)`: the results of a GPU's lanes of `f`, or
+    /// `std/gpu`'s `runLanes(n, keep, f)`: the results of a GPU's lanes of `f`, or
     /// an empty array with room for them where none ran it. Holds whether `f` may
     /// compute `Float32`.
     Kernels(bool),
+    /// `std/gpu`'s `laneTurns()`: the `jobs` of a loop whose turns are a GPU's lanes, a number
+    /// below 0. Holds whether a turn may compute `Float32`.
+    DeviceTurns(bool),
+    /// An operation of `std/kernels` on an array a device holds.
+    Away(Away),
+    /// `std/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
+    /// with no proof that no other turn does, because the caller finds out after the loop. It
+    /// has no code.
+    Claims,
     /// An interpolation's join: two or more operands at `String`, read and
     /// copied in order into one fresh `String`, allocated once.
     Joins,
@@ -2386,7 +2420,9 @@ mod tests {
                 ty.unwrap_or(Type::Param("Self".into())),
             )]
         };
+        // The language alone calls a member with no row, and reads its clause there.
         let members: Vec<Function> = (protocols.iter().flat_map(|p| &p.methods))
+            .filter(|m| declared_row(&m.name).is_some())
             .filter_map(|m| {
                 Some(Function {
                     ret_clause: Some(m.clause.clone()?),
@@ -2917,6 +2953,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Bytes",
                 "FromNat",
                 "Contains",
+                "Lanes",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3115,7 +3152,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
