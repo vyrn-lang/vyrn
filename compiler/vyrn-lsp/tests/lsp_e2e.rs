@@ -7183,6 +7183,7 @@ fn a_project_language_file_is_coloured_and_refused_through_its_grammar() {
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
@@ -7451,6 +7452,7 @@ fn every_module_under_a_workspace_folder_registers_its_languages() {
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
     }
@@ -7528,6 +7530,7 @@ fn open_in_dsl(tag: &str, name: &str, text: Option<&str>) -> (String, String, Ls
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
     }
@@ -7972,6 +7975,7 @@ fn a_language_companion_checks_past_the_grammar_and_hovers() {
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ];
     for name in files {
@@ -8036,6 +8040,7 @@ fn a_language_file_under_the_client_spelling_of_its_drive_is_claimed() {
         "calc.editor.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
+        "calc.svg",
         "orders.calc",
     ] {
         std::fs::copy(example.join(name), dir.join(name)).unwrap();
