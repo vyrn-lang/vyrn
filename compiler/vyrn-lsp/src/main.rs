@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
-use vyrn_frontend::loader::ModuleResolver;
+use vyrn_frontend::loader::{import_specifier, ModuleResolver};
 use vyrn_frontend::session::Session;
 use vyrn_genwasm::engine;
 
@@ -1734,8 +1734,8 @@ fn importable(server: &Server, uri: &Url) -> Vec<imports::Export> {
     let mut open: Vec<_> = (server.docs.iter())
         .filter(|(other, _)| *other != uri && is_vyrn_uri(other))
         .filter_map(|(other, text)| {
-            let (from, to) = (from.as_deref()?, slash(other)?);
-            let spec = imports::relative_spec(from, &to);
+            let (dir, to) = (from.as_deref()?.rsplit_once('/')?.0, slash(other)?);
+            let spec = import_specifier(dir, &to, None);
             (!within_std(&to)).then(|| imports::exports_of(&spec, text))
         })
         .flatten()
@@ -3761,7 +3761,7 @@ fn check_language(connection: &Connection, server: &Server, uri: &Url, claim: Re
 /// language module states ([`vyrn_frontend::loader::grammar_of`]), from the
 /// grammar's start rule.
 fn language_runs(server: &Server, uri: &Url) -> Option<Vec<vyrn_syntax::colour::Run>> {
-    use vyrn_frontend::loader::ModuleResolver;
+    use vyrn_frontend::loader::{import_specifier, ModuleResolver};
     // A generator input, such as a `.vyx` file, is coloured through its owner.
     language_claim(uri).ok()??;
     let (root, claim, _) = input_claim(server, uri)?;

@@ -5,7 +5,7 @@
 use crate::ast::{self, Spellings};
 use crate::diagnostics::{Diagnostic, Fix};
 use crate::lexer::{self, Tok};
-use crate::loader::{is_fenced, normalize, LoadOptions, ModuleResolver};
+use crate::loader::{import_specifier, is_fenced, normalize, LoadOptions, ModuleResolver};
 use crate::parser;
 use crate::rules::{Hole, Rule};
 use crate::symbols::{function_detail, protocol_detail, type_decl_detail, SymbolKind};
@@ -73,35 +73,17 @@ pub fn std_exports(opts: &LoadOptions, resolver: &dyn ModuleResolver) -> Vec<Exp
     files.sort();
     let mut out = Vec::new();
     for file in files {
-        let Some(name) = file.strip_suffix(".vyrn") else {
-            continue;
-        };
-        let spec = format!("std/{name}");
+        let key = format!("{root}/{file}");
+        let spec = import_specifier("", &key, Some(&root));
         // An editor companion serves the editor, and no program imports it.
-        if is_fenced(&spec) || name.contains('.') {
+        if !file.ends_with(".vyrn") || is_fenced(&spec) || spec.contains('.') {
             continue;
         }
-        if let Ok(source) = resolver.read(&format!("{root}/{file}")) {
+        if let Ok(source) = resolver.read(&key) {
             out.extend(exports_of(&spec, &source));
         }
     }
     out
-}
-
-/// The specifier the module at `from` imports the module at `to` by, both
-/// slash-separated paths below one root: `./shape`, `../lib/draw`.
-pub fn relative_spec(from: &str, to: &str) -> String {
-    let dirs = |path: &str| -> Vec<String> { path.split('/').map(str::to_string).collect() };
-    let (mut from, to) = (dirs(from), dirs(to.strip_suffix(".vyrn").unwrap_or(to)));
-    from.pop();
-    let same = (from.iter().zip(&to[..to.len() - 1]))
-        .take_while(|(a, b)| a == b)
-        .count();
-    let up = match from.len() - same {
-        0 => "./".to_string(),
-        n => "../".repeat(n),
-    };
-    up + &to[same..].join("/")
 }
 
 /// Text to insert at a 1-based line and char column.
@@ -336,14 +318,6 @@ mod tests {
     fn an_imported_name_needs_no_edit() {
         assert_eq!(import_edit("import { a } from \"m\"\n", "a", "m"), None);
         assert_eq!(import_edit("let s = \"open\n", "a", "m"), None);
-    }
-
-    #[test]
-    fn a_specifier_is_relative_to_the_importing_file() {
-        assert_eq!(relative_spec("main.vyrn", "shape.vyrn"), "./shape");
-        assert_eq!(relative_spec("a/b/main.vyrn", "a/x.vyrn"), "../x");
-        assert_eq!(relative_spec("a/main.vyrn", "b/c/x.vyrn"), "../b/c/x");
-        assert_eq!(relative_spec("main.vyrn", "lib/x.vyrn"), "./lib/x");
     }
 
     #[test]

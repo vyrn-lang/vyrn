@@ -30,7 +30,7 @@ use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::imports::{self, Export};
 use vyrn_frontend::lexer::{self, Tok};
-use vyrn_frontend::loader::{normalize, LoadOptions, MapResolver};
+use vyrn_frontend::loader::{import_specifier, normalize, LoadOptions, MapResolver};
 use vyrn_frontend::manifest::{language_entry, language_of, languages_of, Language};
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::schema::Json;
@@ -730,9 +730,10 @@ fn std_exports() -> Vec<Export> {
 /// What the tab `project` reads could import from the other tabs.
 fn tab_exports(project: &Project) -> Vec<Export> {
     let root = project.root();
+    let dir = root.rsplit_once('/').map_or("", |(dir, _)| dir);
     (project.files.iter())
         .filter(|(path, _)| path != root && path.ends_with(".vyrn"))
-        .flat_map(|(path, text)| imports::exports_of(&imports::relative_spec(root, path), text))
+        .flat_map(|(path, text)| imports::exports_of(&import_specifier(dir, path, None), text))
         .collect()
 }
 

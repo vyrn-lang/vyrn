@@ -128,8 +128,10 @@ fn completions_list_top_level() {
 #[test]
 fn completions_offer_builtin_functions_by_name() {
     let a = analyze("fn main() -> Int64 { return 0 }");
-    let print = completions(&a).into_iter().find(|c| c.label == "print");
-    assert!(print.is_some_and(|c| c.detail.starts_with("fn print")));
+    let offered = |name: &str| completions(&a).into_iter().find(|c| c.label == name);
+    assert!(offered("toJson").is_some_and(|c| c.detail.starts_with("fn toJson")));
+    // `print` is std/io's, so it comes with its import.
+    assert!(offered("print").is_none());
 }
 
 #[test]
