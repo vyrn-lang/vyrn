@@ -15406,9 +15406,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
     fn work(&mut self, b: &mut Frame, asked: Asked, spans: u32) -> (u32, u32) {
         let block = b.alloc(arr_data_at() + 4 * (WORK_HEAD + 2 * spans), 8);
         for off in [arr_len(), arr_cap()] {
-            b.slot(block + off)
+            b.slot(block)
                 .ins(&Instruction::I64Const((WORK_HEAD + 2 * spans).into()))
-                .ins(&Instruction::I64Store(at(0)));
+                .ins(&Instruction::I64Store(at(off)));
         }
         let words = block + arr_data_at();
         b.slot(words)

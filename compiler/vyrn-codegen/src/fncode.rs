@@ -1450,7 +1450,10 @@ impl Func {
             "Func",
             vec![
                 ("name", Expr::str(self.name.trim_matches('`').to_string())),
-                ("file", Expr::str(self.file.as_ref().map(shown).unwrap_or_default())),
+                (
+                    "file",
+                    Expr::str(self.file.as_ref().map(shown).unwrap_or_default()),
+                ),
                 ("result", maybe(self.result.map(Kind::lit))),
                 ("params", list(self.params.iter().map(param))),
                 ("values", list(self.values.iter().map(value))),

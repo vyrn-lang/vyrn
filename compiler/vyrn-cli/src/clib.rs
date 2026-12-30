@@ -52,8 +52,10 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
     names.dedup();
     for key in names {
         let name = key.0.as_str();
-        let named = if key.1 { &std } else { &project };
-        let lib = match named.iter().find(|l| l.name == name) {
+        // A root file that is a module of std has no module in its rows. The loader lets std
+        // alone name a library the project does not.
+        let own = if key.1 { &[][..] } else { &project[..] };
+        let lib = match own.iter().chain(&std).find(|l| l.name == name) {
             Some(l) => l.clone(),
             None if name == foreign::HOST => Library::default(),
             None => return Err(format!("vyrn.json names no C library `{name}`")),
