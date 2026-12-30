@@ -937,6 +937,8 @@ mod tests {
             capture_stdout: false,
             capture_stderr: false,
             fuel: None,
+            env: Vec::new(),
+            log_opens: false,
             console: None,
         };
         assert_eq!(linked(&program), declared(None));
