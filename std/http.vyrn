@@ -28,7 +28,7 @@ import { importBlock, procImports } from "std/imports"
 import { CloseCode } from "std/http1"
 import { acceptOf } from "std/wsaccept"
 import { HeaderValue, Request, Response } from "std/message"
-import { join } from "std/code"
+import { isFloatKind, isIntegerKind, join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
 // alphabet `std/ui` uses.
@@ -1102,18 +1102,14 @@ gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
 /// `Int64`); a longer chain reads as text and decodes as a 422.
 gen fn httpIsNumeric(n: TypeNode, iface: ModuleInterface) -> Bool {
     if n.kind != "named" {
-        return httpIsNumericBase(n.kind)
+        return isIntegerKind(n.kind) || isFloatKind(n.kind)
     }
     for t in iface.types {
         if t.name == n.name {
-            return httpIsNumericBase(t.schema.base)
+            return isIntegerKind(t.schema.base) || isFloatKind(t.schema.base)
         }
     }
     return false
-}
-
-fn httpIsNumericBase(spelling: String) -> Bool {
-    return spelling.startsWith("Int") || spelling.startsWith("UInt") || spelling.startsWith("Float")
 }
 
 fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {

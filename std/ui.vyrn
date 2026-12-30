@@ -23,13 +23,12 @@ import { vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDat
 import { el, empty, document, Html, Attr, A, El } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
 import { report, reportHere, Severity, Error } from "std/diag"
-import { join } from "std/code"
+import { isIntegerKind, join } from "std/code"
 import { Request, Response } from "std/message"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
 import { Parse } from "std/parse"
-import { parseInt64 } from "std/num"
 import { urlDecode } from "std/codecs"
 
 /// A page-load failure. The router renders the nearest `error.vyx`, or a
@@ -582,7 +581,7 @@ gen fn uiDynHelperBody(segs: Array<String>, dynTypes: Array<UiRouteType>) -> Cod
         run = run + "/"
         if uiIsDynSeg(s) {
             let v = name(uiDynName(s))
-            let value = if uiIsInteger(dynTypes[k].read) { vyrn"\{v}" } else { vyrn"urlEncode(\{v}.toString())" }
+            let value = if isIntegerKind(dynTypes[k].read) { vyrn"\{v}" } else { vyrn"urlEncode(\{v}.toString())" }
             terms.push(vyrn"\{run}")
             terms.push(vyrn"\"\\{\{value}}\"")
             run = ""
@@ -691,18 +690,12 @@ fn uiIsTypeName(spelling: String) -> Bool {
     return true
 }
 
-/// Whether the scalar `spelling` is an integer: `Int` or `UInt`, then its size.
-fn uiIsInteger(spelling: String) -> Bool {
-    let size = spelling.substring(if spelling.startsWith("U") { 1 } else { 0 }, spelling.byteLength)
-    return size.startsWith("Int") && parseInt64(size.substring(3, size.byteLength)) != None
-}
-
 /// An integer's own digits, so a link to `/users/ada` is refused where it is
 /// written. For any other type, a non-empty run of unreserved bytes and `%XX`
 /// escapes, which is `urlEncode`'s output alphabet, so a helper's result always
 /// validates.
 fn uiSegRegex(spelling: String) -> String {
-    if uiIsInteger(spelling) {
+    if isIntegerKind(spelling) {
         return if spelling.startsWith("U") { "(0|[1-9][0-9]*)" } else { "(0|-?[1-9][0-9]*)" }
     }
     return "([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+"
@@ -1913,7 +1906,7 @@ gen fn uiEmitTypedUrl(p: UiPageInfo, n: Int64) -> Code {
 gen fn uiAnyEncoded(pages: Array<UiPageInfo>) -> Bool {
     for p in pages {
         for t in p.dynTypes {
-            if !uiIsInteger(t.read) {
+            if !isIntegerKind(t.read) {
                 return true
             }
         }
