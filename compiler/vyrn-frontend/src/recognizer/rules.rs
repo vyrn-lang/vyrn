@@ -257,29 +257,37 @@ impl Recognizer<'_> {
                 && ((
                 ({
                     let p0 = me.save();
-                    (me.look(|me| Ok(({
-                        let p0 = me.save();
-                        (({ let _ = ({
+                    (me.look(|me| Ok((
+                        ({
                             let p0 = me.save();
-                            (me.eat(&Tok::Export)
-                                && ({ let _ = me._export_to()?; true }))
-                            || { me.back(p0); false }
-                        }); true })
-                            && ((
-                            me.eat(&Tok::Type)
-                            || me.eat(&Tok::Fn)
-                            || ({
+                            (({ let _ = ({
                                 let p0 = me.save();
-                                ((
-                                    me.eat(&Tok::Mut)
-                                    || me.word("gen")
-                                )
-                                    && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
+                                (me.eat(&Tok::Export)
+                                    && ({ let _ = me._export_to()?; true }))
                                 || { me.back(p0); false }
-                            })
-                        ) || (me.committed(p0) && me.expected("\"gen\"")?)))
-                        || { me.back(p0); false }
-                    })))
+                            }); true })
+                                && ((
+                                me.eat(&Tok::Type)
+                                || me.eat(&Tok::Fn)
+                                || ({
+                                    let p0 = me.save();
+                                    ((
+                                        me.eat(&Tok::Mut)
+                                        || me.word("gen")
+                                    )
+                                        && (me.eat(&Tok::Fn) || (me.committed(p0) && me.expected("Fn")?)))
+                                    || { me.back(p0); false }
+                                })
+                            ) || (me.committed(p0) && me.expected("\"gen\"")?)))
+                            || { me.back(p0); false }
+                        })
+                        || ({
+                            let p0 = me.save();
+                            (me.word("test")
+                                && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?)))
+                            || { me.back(p0); false }
+                        })
+                    )))
                         && ((
                         me._export()?
                         || me._decl()?
@@ -3687,6 +3695,17 @@ impl Recognizer<'_> {
                     || ({
                         let p0 = me.save();
                         (me._ident()?
+                            && ({ let _ = ({
+                            let p0 = me.save();
+                            (matches!(me.peek(), Tok::Lt)
+                                && (me.attempt(|me| Ok(({
+                                let p0 = me.save();
+                                (me._type_args()?
+                                    && (matches!(me.peek(), Tok::LParen) || (me.committed(p0) && me.expected("LParen")?)))
+                                || { me.back(p0); false }
+                            }))) || (me.committed(p0) && me.expected("Lt")?)))
+                            || { me.back(p0); false }
+                        }); true })
                             && ({ let _ = me._args()?; true }))
                         || { me.back(p0); false }
                     })
@@ -3747,13 +3766,6 @@ impl Recognizer<'_> {
                         let p0 = me.save();
                         (me.word("vyrn")
                             && (me.string(true)? || (me.committed(p0) && me.expected("\"\\\"\"")?)))
-                        || { me.back(p0); false }
-                    })
-                    || ({
-                        let p0 = me.save();
-                        ((matches!(me.peek(), Tok::Ident(_)) && matches!(me.ahead(1), Tok::Str(_)))
-                            && ({ let from = me.cur; (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?)) && ({ let l_t = Capture { from, to: me.cur };
-                            (me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(TemplateNoHole, name = me.text(l_t)))? || (me.committed(p0) && me.refuse((me.line_of(l_t), me.col_of(l_t)), |me| rule!(TemplateNoHole, name = me.text(l_t)))?)) }) }))
                         || { me.back(p0); false }
                     })
                     || me._tagged()?

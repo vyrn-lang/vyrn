@@ -1258,7 +1258,7 @@ pub fn derive(
         }
     }
     for g in gens {
-        let (key, name) = declared(program, g);
+        let (_, name) = declared(program, g);
         let roots: Vec<crate::ast::Type> = sites
             .iter()
             .filter(|s| s.g == g)
@@ -1271,62 +1271,11 @@ pub fn derive(
                 roots[i]
             )));
         }
-        let Some((_, opts, resolver)) = linker else {
-            return Err(unplaced(format!(
-                "cannot run the generator `{name}`: no load links its module"
-            )));
-        };
-        let inner = crate::loader::generator_opts(opts, key).map_err(|r| unplaced(r.render()))?;
-        let root = program.spellings.root.as_str();
-        let refused = |ds: Vec<Diagnostic>| -> String {
-            ds.into_iter()
-                .take(1)
-                .map(|d| match d.file {
-                    Some(_) => d,
-                    None => crate::loader::in_module(d, key, root),
-                })
-                .map(|d| format!("generator `{name}` does not check: {}", d.render()))
-                .collect()
-        };
-        // The cache key holds the `TypeArg` literal, so a change to a reflected
-        // type misses and any other edit of the program hits.
-        let call = crate::loader::GenCall {
-            consts: &[],
-            arg_repr: format!("{arg:?}"),
-            reflected: std::slice::from_ref(&arg),
-            importer_dir: String::new(),
-            project: crate::loader::project_dir(opts, root).to_string(),
-            allowed: Vec::new(),
-            aliased: Vec::new(),
-        };
-        let gen = crate::loader::generation;
-        let written = program.seen.with(|read| {
-            let cache = (true, false);
-            gen(
-                key,
-                name,
-                call,
-                cache,
-                &inner,
-                resolver,
-                engine,
-                (read, &mut Vec::new()),
-            )
-        });
-        let written = written.map_err(|f| match f {
-            crate::loader::GenFault::Load(ds) => unplaced(refused(ds)),
-            crate::loader::GenFault::Reread(why) => {
-                let module = crate::loader::spoken(root, key, opts);
-                let rule = crate::rules::rule!(GenModuleReread, module, why);
-                Diagnostic::refusal(0, 0, "check", rule)
-            }
-            crate::loader::GenFault::Run(GenError::Refused(ds)) => unplaced(refused(ds)),
-            crate::loader::GenFault::Run(GenError::Failed(trap)) => unplaced(trap),
-            crate::loader::GenFault::Run(GenError::Unchecked) => {
-                unplaced("the engine asked to check a checked program".to_string())
-            }
+        let source = answer(program, g, &arg, false, engine, linker).map_err(|f| match f {
+            Unanswered::Refused(d) => *d,
+            Unanswered::Failed(why) => unplaced(why),
         })?;
-        let (fns, decls) = adopt(&written.written.source, (g, name), folds).map_err(unplaced)?;
+        let (fns, decls) = adopt(&source, (g, name), folds).map_err(unplaced)?;
         for s in sites.iter().filter(|s| s.g == g) {
             if !fns.iter().any(|f| f.name == derived_name(g, &s.ty)) {
                 return Err(unplaced(format!(
@@ -1339,6 +1288,152 @@ pub fn derive(
         out.1.extend(decls);
     }
     Ok(out)
+}
+
+/// Why [`answer`] has none.
+enum Unanswered {
+    Refused(Box<Diagnostic>),
+    Failed(String),
+}
+
+/// What the generator `program` links as `g` writes for the reflected literal `arg`, run as
+/// [`derive`] says. With `memo`, one check of the generator serves each call
+/// ([`crate::loader`]'s `checked_generator`), as a program may have a call per kernel.
+fn answer(
+    program: &Program,
+    g: &str,
+    arg: &Expr,
+    memo: bool,
+    engine: Option<&GenEngine>,
+    linker: Option<crate::symbols::Linker<'_>>,
+) -> Result<String, Unanswered> {
+    let (key, name) = declared(program, g);
+    let Some((_, opts, resolver)) = linker else {
+        return Err(Unanswered::Failed(format!(
+            "cannot run the generator `{name}`: no load links its module"
+        )));
+    };
+    let failed = Unanswered::Failed;
+    let inner = crate::loader::generator_opts(opts, key).map_err(|r| failed(r.render()))?;
+    let root = program.spellings.root.as_str();
+    let refused = |ds: Vec<Diagnostic>| -> String {
+        ds.into_iter()
+            .take(1)
+            .map(|d| match d.file {
+                Some(_) => d,
+                None => crate::loader::in_module(d, key, root),
+            })
+            .map(|d| format!("generator `{name}` does not check: {}", d.render()))
+            .collect()
+    };
+    // The cache key holds the literal, so a change to what it reflects misses and any other
+    // edit of the program hits.
+    let call = crate::loader::GenCall {
+        consts: &[],
+        arg_repr: format!("{arg:?}"),
+        reflected: std::slice::from_ref(arg),
+        importer_dir: String::new(),
+        project: crate::loader::project_dir(opts, root).to_string(),
+        allowed: Vec::new(),
+        aliased: Vec::new(),
+    };
+    let gen = crate::loader::generation;
+    let written = program.seen.with(|read| {
+        gen(
+            key,
+            name,
+            call,
+            (true, memo),
+            &inner,
+            resolver,
+            engine,
+            (read, &mut Vec::new()),
+        )
+    });
+    let written = written.map_err(|f| match f {
+        crate::loader::GenFault::Load(ds) => failed(refused(ds)),
+        crate::loader::GenFault::Reread(why) => {
+            let module = crate::loader::spoken(root, key, opts);
+            let rule = crate::rules::rule!(GenModuleReread, module, why);
+            Unanswered::Refused(Box::new(Diagnostic::refusal(0, 0, "check", rule)))
+        }
+        crate::loader::GenFault::Run(GenError::Refused(ds)) => failed(refused(ds)),
+        crate::loader::GenFault::Run(GenError::Failed(trap)) => failed(trap),
+        crate::loader::GenFault::Run(GenError::Unchecked) => {
+            failed("the engine asked to check a checked program".to_string())
+        }
+    })?;
+    Ok(written.written.source.clone())
+}
+
+/// Why a translator of `std/fncode` answers no bytes.
+#[derive(Debug, Clone)]
+pub enum Untranslated {
+    /// It refuses what function `at` of the code has at `line`, or as a whole if that is 0.
+    Has { at: usize, line: usize, has: String },
+    /// The translator `with` ended with no answer.
+    Failed { with: String, why: String },
+}
+
+/// What a translator of `std/fncode` answers.
+#[derive(Debug, Clone, Default)]
+pub struct Translated {
+    pub bytes: Vec<u8>,
+    /// The settings the translator says it reads.
+    pub reads: Vec<String>,
+}
+
+/// The bytes the translator `program` links as `with` makes of the functions `fns`, an array
+/// literal of `Func`, under the build's `settings`. It runs as the generator of a `toJson` site
+/// does ([`derive`]).
+///
+/// # Errors
+///
+/// The translator's refusal, or why it did not run.
+pub fn translate(
+    program: &Program,
+    with: &str,
+    fns: &Expr,
+    settings: &[String],
+    engine: Option<&GenEngine>,
+    linker: Option<crate::symbols::Linker<'_>>,
+) -> Result<Translated, Untranslated> {
+    let list = |elems| Expr::ArrayLit {
+        id: crate::ast::Id::NEW,
+        elems,
+        line: 0,
+    };
+    let failed = |why| Untranslated::Failed {
+        with: declared(program, with).1.to_string(),
+        why,
+    };
+    let set = list(settings.iter().map(|s| Expr::str(s.clone())).collect());
+    let code = Expr::StructLit {
+        id: crate::ast::Id::NEW,
+        name: "CheckedCode".into(),
+        fields: vec![("fns".into(), fns.clone()), ("settings".into(), set)],
+        line: 0,
+    };
+    let text = answer(program, with, &code, true, engine, linker).map_err(|f| match f {
+        Unanswered::Refused(d) => failed(d.render()),
+        Unanswered::Failed(why) => failed(why),
+    })?;
+    let bad = || failed(format!("it answered `{text}`"));
+    let number = |s: Option<&str>| s.and_then(|s| s.parse().ok()).ok_or_else(bad);
+    if let Some(refusal) = text.strip_prefix('-') {
+        let mut parts = refusal.splitn(3, ' ');
+        let (at, line) = (number(parts.next())?, number(parts.next())?);
+        let has = parts.next().ok_or_else(bad)?.to_string();
+        return Err(Untranslated::Has { at, line, has });
+    }
+    let mut words = text.strip_prefix('+').ok_or_else(bad)?.split(' ');
+    let hex = words.next().unwrap_or_default().as_bytes();
+    let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(bad);
+    let byte = |c: &[u8]| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8);
+    Ok(Translated {
+        bytes: hex.chunks(2).map(byte).collect::<Result<_, _>>()?,
+        reads: words.map(str::to_string).collect(),
+    })
 }
 
 /// The module key and the declared name of the generator `program` links as

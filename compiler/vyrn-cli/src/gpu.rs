@@ -1,7 +1,7 @@
 //! The GPU host `gpu.c`, which `build.rs` compiles into `vyrn`: the same source a native program
 //! links ([`vyrn_codegen::toolchain::GPU_C`]).
 
-use std::ffi::{c_char, c_int, CStr, CString};
+use std::ffi::{c_char, c_int, CStr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -28,22 +28,13 @@ extern "C" {
         len: usize,
         spans: *const Span,
         count: u32,
-        groups: u32,
+        lanes: u32,
         how: u32,
     ) -> c_int;
     fn vyrn_gpu_send(span: *const Span) -> c_int;
     fn vyrn_gpu_home(span: *const Span) -> c_int;
     fn vyrn_gpu_drop(from: u64, end: u64);
     fn vyrn_gpu_leave(memory: u32);
-    fn vyrn_gpu_run_on(
-        device: u32,
-        entry: *const c_char,
-        code: *const u8,
-        len: usize,
-        spans: *const Span,
-        count: u32,
-        groups: u32,
-    ) -> c_int;
     fn vyrn_gpu_device(device: u32, floats: *mut Floats) -> *const c_char;
     fn vyrn_gpu_adapt(code: *mut u32, words: *mut usize, floats: *const Floats) -> c_int;
 }
@@ -123,7 +114,7 @@ pub fn run(
     memory: &mut [u8],
     code: (usize, usize),
     spans: (usize, usize),
-    groups: u32,
+    lanes: u32,
     how: u32,
 ) -> bool {
     let Some(code) = code
@@ -156,7 +147,7 @@ pub fn run(
     // copies the spans one at a time and writes only the results' and those `how` names.
     unsafe {
         let count = bound.len() as u32;
-        vyrn_gpu_run(code, len, bound.as_ptr(), count, groups, how) != 0
+        vyrn_gpu_run(code, len, bound.as_ptr(), count, lanes, how) != 0
     }
 }
 
@@ -175,38 +166,6 @@ pub fn devices() -> Vec<(String, Floats)> {
             CStr::from_ptr(name)
         };
         out.push((name.to_string_lossy().into_owned(), floats));
-    }
-}
-
-/// Runs the entry point `entry` of `code` on the device `device` of [`devices`] over `buffers`,
-/// bound in order.
-pub fn run_on(
-    device: usize,
-    entry: &str,
-    code: &[u8],
-    buffers: &mut [Vec<u8>],
-    groups: u32,
-) -> bool {
-    let entry = CString::new(entry).expect("a name with no NUL");
-    let spans: Vec<Span> = (buffers.iter_mut())
-        .map(|b| Span {
-            at: b.as_mut_ptr(),
-            len: b.len() as u32,
-            key: 0,
-        })
-        .collect();
-    let _one = one();
-    // SAFETY: each pointer covers its length for the call, and no two buffers overlap.
-    unsafe {
-        vyrn_gpu_run_on(
-            device as u32,
-            entry.as_ptr(),
-            code.as_ptr(),
-            code.len(),
-            spans.as_ptr(),
-            spans.len() as u32,
-            groups,
-        ) != 0
     }
 }
 

@@ -85,6 +85,28 @@ export fn fieldText(f: Fields, k: Int64) -> String {
     return String.fromBytesOr(fieldBytes(f, k), "")
 }
 
+/// `n` zero bytes for C to fill: a few pushed, then the array doubled, a copy of a
+/// block at a time.
+export to "./c", "./sqlite" fn zeros(n: Int64) -> Array<UInt8> {
+    let mut doublings = 0
+    while n >> doublings > 64 {
+        doublings = doublings + 1
+    }
+    let mut b: Array<UInt8> = []
+    b.reserve(n)
+    for i in 0..n >> doublings {
+        b.push(0)
+    }
+    while doublings > 0 {
+        doublings = doublings - 1
+        b.append(b.copy())
+        if (n >> doublings) & 1 == 1 {
+            b.push(0)
+        }
+    }
+    return b
+}
+
 test "fields pack and unpack" {
     if let Some(f) = unpacked(packed(field("a:b") + field(""), [0, 255])) {
         assertEq(fieldCount(f), 3)
@@ -98,4 +120,10 @@ test "fields pack and unpack" {
     }
     assert(match unpacked(bytes("5:abc")) { None => true, Some(_) => false })
     assert(match unpacked(bytes("x")) { None => true, Some(_) => false })
+}
+
+test "zeros answers as many bytes as it is asked for" {
+    for n in [0, 1, 63, 64, 65, 127, 128, 129, 1000, 4097] {
+        assertEq(zeros(n).length, n)
+    }
 }

@@ -409,15 +409,24 @@ fn panic_locals(program: &Program) -> HashSet<String> {
 ///   `@panicAt(msg)`. The lowering appends the call's line, which a body's
 ///   recheck key counts from the body's first. None in the runtime module:
 ///   its `panic` is a fixed `trap.rs` wording (`malloc`'s `out of memory`),
-///   printed without a site. None in [`ASSERT_SPEC`] either: its message names the caller's line. An
-///   unimported `panic` stays, an unknown name to the checker.
+///   printed without a site. None in std where the message spells
+///   [`crate::ast::CALLER_LINE`]: it names the caller's line. An unimported
+///   `panic` stays, an unknown name to the checker.
 /// - a quote ([`crate::ast::QUOTE`]) gains the module key, its parts' author.
 fn site_stamp<'a>(
     file: &'a str,
     key: &'a str,
     locals: &'a HashSet<String>,
 ) -> impl FnMut(&mut Expr) + 'a {
-    let unsited = matches!(file.strip_suffix(".vyrn"), Some(RUNTIME_SPEC | ASSERT_SPEC));
+    let unsited = file.strip_suffix(".vyrn") == Some(RUNTIME_SPEC);
+    let std = file.starts_with("std/");
+    let names_caller = move |message: &Expr| {
+        let mut names = Vec::new();
+        if std {
+            crate::ast::expr_spelled(message, &mut names);
+        }
+        names.contains(&crate::ast::CALLER_LINE)
+    };
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
@@ -430,7 +439,7 @@ fn site_stamp<'a>(
         } = e
         {
             let panic = locals.contains(name.as_str()) || name == PANIC_AT;
-            if panic && args.len() == 1 && !unsited {
+            if panic && args.len() == 1 && !unsited && !names_caller(&args[0]) {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(file));
             } else if name == crate::ast::QUOTE
@@ -1568,9 +1577,6 @@ runtime_calls! {
     audit_arrive = "auditArrive" (I32) -> ();
 }
 
-/// The module of `panic`, `assert` and `assertEq`.
-pub const ASSERT_SPEC: &str = "std/assert";
-
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
@@ -1823,6 +1829,15 @@ pub const RT_MODULES: &[RtModule] = &[
         global: false,
         entries: Entries::Named(&[crate::regex::BACKTRACK_MATCH]),
     },
+    // What a marked `test` block calls first. `vyrn test` calls the entries.
+    RtModule {
+        spec: "std/test",
+        prefix: "test$",
+        desugared: &[PLANNING, PLAN_WITH],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[PLANNING, PLAN_WITH, PLAN_BEGIN, PLAN_TEXT]),
+    },
     // The file system, in a program that imports it.
     RtModule {
         spec: "std/fs",
@@ -1881,6 +1896,13 @@ impl RtModule {
             .filter(|(_, f)| f.starts_with(self.prefix))
     }
 }
+
+/// The reserved spellings of the functions of `std/test` that a marked `test`
+/// block and `vyrn test` call.
+pub const PLANNING: &str = "test$planning";
+pub const PLAN_WITH: &str = "test$planWith";
+pub const PLAN_BEGIN: &str = "test$planBegin";
+pub const PLAN_TEXT: &str = "test$planText";
 
 /// The reserved spellings of `std/num`'s float formatters, one a width, reached from
 /// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
@@ -2720,8 +2742,10 @@ fn load_modules(
     // modules loaded before this loop mention; an injected one does not.
     let mentioning = w.modules.len();
     // A `gen fn`'s mention counts where one may run or be checked: in a
-    // generator's own load, and beside a user's `gen fn`, test or bench.
+    // generator's own load, in a load that gives no std body its stored row, and
+    // beside a user's `gen fn`, test or bench.
     let gens = opts.nest.gen.is_some()
+        || !(std_given(opts) || gives_unrun(opts))
         || (w.modules.iter())
             .filter(|m| !skims(&m.key, &root_key, opts))
             .any(|m| {
@@ -3345,8 +3369,24 @@ impl Bodies {
             return Err(in_key(errors));
         }
         // The parse flattens impl members after the top-level functions.
-        let (short, mut read): (Vec<_>, Vec<_>) =
+        let (mut short, mut read): (Vec<_>, Vec<_>) =
             (program.functions.into_iter()).partition(Function::is_short);
+        // A short function waits where its full one does, which the empty body
+        // does not say.
+        for f in &mut short {
+            let full = crate::ast::full_name(&f.name);
+            let row = (rows.iter().map(|&ri| &self.rows[ri])).find(|r| Some(self.name(r)) == full);
+            let Some(cut) = row
+                .map(|r| &r.cut)
+                .filter(|c| self.source[c.span.clone()].contains("await"))
+            else {
+                continue;
+            };
+            let body = self.parse(cut, &f.type_params).map_err(in_key)?;
+            if body.writes_await() {
+                f.mark_short();
+            }
+        }
         read.sort_unstable_by_key(|f| (f.line, f.col));
         let same = read.len() == rows.len()
             && (read.iter().zip(rows)).all(|(f, &ri)| f.name == self.name(&self.rows[ri]));
@@ -3669,14 +3709,14 @@ pub fn std_given(opts: &LoadOptions) -> bool {
 /// ([`parse_reached`]): the outermost load of a [`Host::Emit`], which reads
 /// the rows as [`std_given`]'s does, where the cache keeps the rows entries.
 /// Without the cache an own load would write rows no later run reads. A
-/// generator's load runs its gen fn.
+/// generator's load runs its gen fn. A page's load gives too: what only a gen fn
+/// reaches runs on the machine that compiles, and its rows are for that machine.
 ///
 /// [`Host::Emit`]: crate::movecheck::Host::Emit
 fn gives_unrun(opts: &LoadOptions) -> bool {
     crate::movecheck::host() == crate::movecheck::Host::Emit
         && opts.nest.depth == 0
         && opts.artifacts.is_none()
-        && !opts.page
         && !gen_cache_off()
 }
 
@@ -7033,13 +7073,6 @@ fn resolve_aliases(
             if name == ENTRY {
                 continue;
             }
-            // A protocol method name is not a free-function name: `x.m(..)`
-            // parses like `m(x, ..)`, and the checker dispatches it to the impls
-            // and refuses the declaration. Renaming would hide that refusal and
-            // rewrite the module's `w.fetch()` into `fetch__from0(w)`.
-            if method_surface.contains(name) {
-                continue;
-            }
             if name_module_count.get(name).copied().unwrap_or(0) >= 2 {
                 rename_apart(&mut foreign_renames, &m.key, name);
             }
@@ -8142,7 +8175,7 @@ fn link(
     let alias_span = crate::prof::phase("link: resolve_aliases");
     let homes = linked_homes(&modules, root_key, opts);
     let theorem_imports = theorem_imports(&mut modules, &mut errors, root_key, opts);
-    let spellings = resolve_aliases(
+    let mut spellings = resolve_aliases(
         &mut modules,
         &mut errors,
         root_key,
@@ -8352,10 +8385,9 @@ fn link(
         }
         for f in &m.program.functions {
             let Some(c) = &f.foreign else { continue };
-            let named = match c.library == crate::foreign::HOST {
-                true => !outside_std(),
-                false => opts.libraries.contains(&c.library),
-            };
+            // std's own are in its manifest, which the build reads.
+            let named = !outside_std()
+                || (c.library != crate::foreign::HOST && opts.libraries.contains(&c.library));
             if crate::guard!(ForeignLibrary, !named) {
                 let rule = rule!(ForeignLibrary, library = c.library);
                 errors.push(load_error(&m.key, root_key, f.line, rule));
@@ -8917,6 +8949,7 @@ fn link(
     program.imports.clear(); // consumed
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
+    crate::mock::weave(&mut program, &mut spellings)?;
     program.spellings = std::sync::Arc::new(spellings);
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
@@ -10784,8 +10817,8 @@ impl BodyVisitMut for ClauseCalls<'_> {
             }
         };
         e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
-        if let Expr::Call { name, .. } = e {
-            if let Some(m) = map.get(name.as_str()) {
+        if let Expr::Call { name, form, .. } = e {
+            if let Some(m) = map.get(name.as_str()).filter(|_| !form.has_receiver()) {
                 name.clone_from(m);
             }
         }
@@ -10837,9 +10870,10 @@ impl BodyVisitMut for Renamer<'_> {
                 if let CallForm::Protocol(p) = form {
                     self.protocol(p);
                 }
+                // `x.f(..)` never calls the function `f`, so no rename of it applies.
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
-                if !ns_receiver && !locals.contains(name) {
+                if !ns_receiver && !form.has_receiver() && !locals.contains(name) {
                     if let Some(r) = renamed(self.map, name) {
                         r.as_ref().clone_into(name);
                     }
