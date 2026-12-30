@@ -1,0 +1,62 @@
+kind: pr
+head: simd-generic-size
+base: main
+title: feat(simd)!: one vector type, Simd<T, N>, and one MX block type
+
+The five vector types become one `Simd<T, N>`, whose lane type and lane count can be parameters of a function, and the six MX block types of `std/narrow` become one `MxBlock<E>`.
+
+## What changed
+
+- `F32x4`, `I32x4`, `F64x2`, `Mask32x4` and `Mask64x2` are removed. `Simd<Float32, 4>` replaces the first, and `Simd<Bool, N>` replaces both masks. BREAKING CHANGE.
+- A vector holds any integer or float type, or `Bool`, in 16, 32 or 64 bytes. A vector of 32 or 64 bytes takes two or four 16-byte registers, on every target. `total()` and `select()` are new.
+- `type Vec4 = Simd<Float32, 4>` names such a type, for every generic type, and `Vec4.splat(0.0)` calls its functions. A `modify` argument may be an alias of its type.
+- `vyrn why --cost` names a vector operation that takes several instructions.
+- `MxFp8E4M3Block`, `MxFp4Block` and the other four become `MxBlock<E>`. BREAKING CHANGE.
+- The rule for one lane type or one count is gone from the compiler: two tables answer for every lane.
+- Not in this pull request: `SmallArray`, integers by size, and names of vectors in GPU kernels.
+
+This contains #613 and lands after it.
+
+## Numbers
+
+Against `parallel-writes` 31b87bf5, before #613 was joined.
+
+| | before | after |
+|---|---|---|
+| lines of compiler source | | +1,810 -762 |
+| lines of std | | +138 -209 |
+| `vyrn check` of the site, allocations | 1,988,763 | 1,852,516 (-6.9%) |
+| 360 other roots, allocations | | none over the 0.1% limit |
+| corpus roots | 2,719 | 2,728 |
+| refusals lost / gained | | four texts moved, named in `Corpus-Moves` |
+| search index, raw / gzipped | | 193,076 of 194,000 / 32,452 of 32,500 |
+
+The vector examples, which `check-allocs.sh` skips because each side refuses the other's text, checked by hand, each side with its own text:
+
+| example | allocations before | after | wasm bytes before | after |
+|---|---|---|---|---|
+| simd | 6,242 | 6,386 (+2.3%) | 9,598 | 9,351 |
+| simdbench | 26,275 | 27,152 (+3.3%) | 16,473 | 16,283 |
+| simdint | 8,398 | 8,659 (+3.1%) | 4,630 | 4,535 |
+| simdmem | 9,297 | 9,989 (+7.4%) | 12,336 | 11,632 |
+| simdmem2 | 6,685 | 6,732 (+0.7%) | 12,698 | 12,641 |
+| simdround | 6,653 | 6,901 (+3.7%) | 9,907 | 9,660 |
+| simdwide | 9,262 | 9,912 (+7.0%) | 11,918 | 11,120 |
+
+Two budgets, stated:
+
+- These allocations grow because each example declares its own short names for the types it uses.
+- `MxBlock<E>` against the six types, measured before the join: fuel -1.8% for MXFP4, +3.9% for MXFP8 E4M3 and +1.7% for all six; wasm +1 to 2% with one format and +12% with all six, because each format is an instance of one body.
+
+The fuel pins of the benchmarks hold.
+
+## Gates
+
+On this head, with #613: the workspace (2,386), the pin and record suites, residue, fixtures and the recorded wasm (154), `docs/api`, `vyrn test site/export.vyrn` (25). Before that join:
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`: no new warning (`parallel-writes` has one, an unused dependency on `rustls-ffi`)
+- [x] `cargo nextest run --workspace`, with debug assertions: 2,381 pass
+- [x] ignored suites: the pins, the wasm manifest, `guardmut` (41 guards, 0 survive), `tests/spirv` on lavapipe, `fuel`, `compiler_scaling`, and the rest of the ignored suites
+- [x] editor server tests, `vyrn doc --verify`, the site's export and its 141 node tests
+- [x] corpus diff against `parallel-writes`: four roots moved, four removed (`a_lane_index_must_be_a_constant_in_range_1` to `_4`: a lane index may now be a variable, checked like an array index)
