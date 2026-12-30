@@ -12,7 +12,7 @@ import { bindFind } from "./play-find.js";
 import { bindChanges, bindTree, openParts, parentsOf } from "./play-parts.js";
 import { bindGit, bindSearch, drawOutline } from "./play-views.js";
 import { arrive, begin, changesOf, commit, projectOf as newProjectOf, Store, treeOf, uncommit } from "./play-projects.js";
-import { linkOf, Repo, RepoError } from "./play-repo.js";
+import { linkOf, Packages, Repo, RepoError } from "./play-repo.js";
 
 const KEY_LAYOUT = "vyrn.play.layout.v1";
 // A tab that is no file: the start page, a file's changes, or a commit.
@@ -248,18 +248,25 @@ export function mountIde(root, core) {
   new MutationObserver(updateRunState).observe(runBtn, { attributes: true, attributeFilter: ["disabled", "data-state"] });
   // The tab `name` and every file, as play.wasm reads a project.
   const projectOf = (name) => asking(() => ({ path: !name || isPage(name) ? "" : name, files: Object.fromEntries(project.files) }));
-  // What `request` makes, with the files that are not loaded and how to load those a call reads. `lost` did not come.
-  function asking(request, lost = new Set()) {
-    if (!repo()) return request();
+  const packages = new Packages();
+  // The packages each project has read, by their hash.
+  const packagesOf = new WeakMap();
+  // What `request` makes, with the packages, the files that are not loaded, and how to load those a call reads. `lost`
+  // did not come.
+  function asking(request, lost = new Set(), read = packagesOf.get(project) ?? {}) {
     const p = project;
     return {
       ...request(),
+      packages: read,
       absent: unread().filter((name) => !lost.has(name)),
-      async bring(names) {
+      async bring({ needs: names, packages: wanted }) {
         const why = await bring(names, p);
+        const came = wanted.length ? await hosts().then((all) => Promise.all(wanted.map(async (one) => [one.sha256, await packages.get(one, all)]))) : [];
+        // One that did not come is asked for again by the next call.
+        packagesOf.set(p, { ...packagesOf.get(p), ...Object.fromEntries(came.filter(([, one]) => !one.error)) });
         if (p !== project) throw new Error("Another project is open.");
         if (why) say(why);
-        return asking(request, new Set([...lost, ...names.filter((name) => !p.files.has(name))]));
+        return asking(request, new Set([...lost, ...names.filter((name) => !p.files.has(name))]), { ...read, ...Object.fromEntries(came) });
       },
     };
   }

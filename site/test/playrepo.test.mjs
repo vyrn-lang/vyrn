@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { linkOf, Repo } from "../public/play-repo.js";
+import { linkOf, Packages, Repo, textAt } from "../public/play-repo.js";
 import { answered } from "../public/play-compiler.js";
 import { arrive, changesOf, commit, projectOf, Store, treeOf } from "../public/play-projects.js";
 
@@ -101,7 +101,7 @@ test("a call that needs files is asked again until it has them or they did not c
     path: "p",
     files,
     absent,
-    bring: async (names) => projectWith({ ...files, ...Object.fromEntries(names.filter((n) => n in texts).map((n) => [n, texts[n]])) }, absent.filter((n) => !names.includes(n))),
+    bring: async ({ needs: names }) => projectWith({ ...files, ...Object.fromEntries(names.filter((n) => n in texts).map((n) => [n, texts[n]])) }, absent.filter((n) => !names.includes(n))),
   });
   const seen = [];
   const ask = async (call, [src, p]) => {
@@ -111,6 +111,25 @@ test("a call that needs files is asked again until it has them or they did not c
   };
   assert.deepEqual(await answered(ask, "check", ["src", projectWith({}, ["a", "lost", "other"])]), { src: "src", files: { a: "1" } });
   assert.deepEqual(seen, ["a,lost,other", "lost,other", "other"]);
+});
+
+test("a package comes only from a host of the list, and only with the pinned hash", async () => {
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  const raw = `https://raw.githubusercontent.com/o/r/${commit}/`;
+  const at = (url) => textAt(hosts, url)?.url ?? null;
+  assert.equal(at(raw + "x.vyrn"), raw + "x.vyrn");
+  assert.equal(at(`https://gitlab.com/g/r/-/raw/${commit}/src/x.vyrn`), `https://gitlab.com/api/v4/projects/g%2Fr/repository/files/src%2Fx.vyrn/raw?ref=${commit}`);
+  assert.equal(at(`https://codeberg.org/o/r/raw/commit/${commit}/x.vyrn`), `https://codeberg.org/api/v1/repos/o/r/raw/x.vyrn?ref=${commit}`);
+  for (const url of ["https://gitlab.com/g/r/-/raw/main/x.vyrn", "https://raw.githubusercontent.com.evil.example/o/r/c/x", "https://evil.example/x", "http://raw.githubusercontent.com/x", ""]) assert.equal(at(url), null);
+
+  const sha256 = "982d9e3eb996f559e633f4d194def3761d909f5a3b647d1a851fead67c32c9d1"; // of "text"
+  const url = raw + "x.vyrn";
+  const packages = new Packages();
+  assert.deepEqual((await served({ [url]: "text" }, () => packages.get({ url, sha256 }, hosts)))[0], { text: "text" });
+  assert.match((await served({ [url]: "text" }, () => packages.get({ url, sha256: "00" }, hosts)))[0].error, /but vyrn\.lock pins 00/);
+  const [other, asked] = await served({}, () => packages.get({ url: "https://evil.example/x", sha256 }, hosts));
+  assert.match(other.error, /not from https:\/\/evil\.example\/x/);
+  assert.deepEqual(asked, []);
 });
 
 test("a repository's file that nothing changed is no change and is not stored", () => {
