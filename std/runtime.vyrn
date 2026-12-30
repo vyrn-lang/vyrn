@@ -621,12 +621,12 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 }
 
 // Maps. A `Map` header is `{ keys, vals, len, cap, idx, used }`: buffer
-// addresses, the count of entries, the capacity, the index's address, how many
-// positions of the columns are taken, and how many of `order` are. `keys` and
-// `vals` are columns in insertion order. `idx` is one block of `UInt32`: `cap * 2`
-// buckets, each a position plus one so zero is empty; `cap` hashes, one per
-// position; and `order`, `cap` positions. `used <= cap` keeps the buckets at most
-// half full, so a probe always reaches an empty one.
+// addresses, the count of entries, the capacity, the index's address, and how
+// many positions of the columns are taken. `keys` and `vals` are columns in
+// insertion order. `idx` is one block of `UInt32`: `cap * 2` buckets, each a
+// position plus one so zero is empty; `cap` hashes, one per position; and
+// `order`, `cap` positions. `used <= cap` keeps the buckets at most half full,
+// so a probe always reaches an empty one.
 //
 // A removal leaves a hole: a position no bucket names, whose hash is zero. A
 // stored hash has its top bit set, so none is zero. The last taken position is
