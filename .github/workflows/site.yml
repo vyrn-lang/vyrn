@@ -148,9 +148,9 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo build --release --target wasm32-unknown-unknown
-          mkdir -p ../../out
-          cp target/wasm32-unknown-unknown/release/vyrn_play.wasm ../../out/play.wasm
-          ls -l ../../out/play.wasm
+          mkdir -p ../../site/built
+          cp target/wasm32-unknown-unknown/release/vyrn_play.wasm ../../site/built/play.wasm
+          ls -l ../../site/built/play.wasm
 
       - name: The playground's own checks
         working-directory: compiler/vyrn-play
@@ -158,15 +158,12 @@ jobs:
 
       - name: The playground's components
         run: |
-          compiler/target/release/vyrn build site/playparts.vyrn --target wasm -o out/parts.wasm
-          ls -l out/parts.wasm
+          compiler/target/release/vyrn build site/playparts.vyrn --target wasm -o site/built/parts.wasm
+          ls -l site/built/parts.wasm
 
       - name: Render every page
-        # The fonts are binary, so the workflow copies them, with their licences.
         run: |
           compiler/target/release/vyrn run site/export.vyrn out
-          mkdir -p out/fonts
-          cp site/fonts/* out/fonts/
           # The export writes the preview cards as one page; the runner's Chrome turns it into pictures.
           node scripts/site-cards.mjs out
 
@@ -217,6 +214,14 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
           cd out
+          # A page that a browser kept asks for the assets of its own version, so the last five stay.
+          git clone -q --depth 1 git@github.com:vyrn-lang/vyrn-lang.github.io.git ../live
+          now=$(ls assets)
+          { echo "$now"; grep -vx "$now" ../live/assets/versions || true; } | head -5 > versions
+          while read -r v; do
+            [ -d "assets/$v" ] || cp -r "../live/assets/$v" assets/
+          done < versions
+          mv versions assets/versions
           git init -q -b main
           git add -A
           git -c user.name=vyrn-site -c user.email=vyrn-site@users.noreply.github.com commit -q -m "site at vyrn-lang/vyrn@$SHA"

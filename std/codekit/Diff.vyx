@@ -42,16 +42,20 @@ props {
 .lines :global(:is(ins, del))::before { position: absolute; inset-inline-start: 0.5ch; }
 .lines :global(ins)::before { content: "+" / ""; color: var(--code-added); }
 .lines :global(del)::before { content: "\2212" / ""; color: var(--code-removed); }
-.lines :global(.row:not(.two):has(> ins)), .lines :global(.two > ins), .lines :global(.two > [data-n]:has(+ ins)) { background: var(--code-plus); }
-.lines :global(.row:not(.two):has(> del)), .lines :global(.two > del), .lines :global(.two > [data-n]:has(+ del)) { background: var(--code-minus); }
+.lines :global(.row:not(.two):has(> ins)) { background: var(--code-plus); }
+.lines :global(.two > ins), .lines :global(.two > [data-n]:has(+ ins)) { --fill: var(--code-plus); }
+.lines :global(.row:not(.two):has(> del)) { background: var(--code-minus); }
+.lines :global(.two > del), .lines :global(.two > [data-n]:has(+ del)) { --fill: var(--code-minus); }
 .lines :global(b) { font-weight: inherit; border-radius: 0.1875rem; }
 .lines :global(ins > b) { background: var(--code-plus-word); }
 .lines :global(del > b) { background: var(--code-minus-word); }
 .lines :global(:is(.hunk, .fold):has(> .two)) { width: auto; }
 .lines :global(.two) { grid-template-columns: 5ch minmax(0, 1fr) 5ch minmax(0, 1fr); }
 .lines :global(.two > *) { white-space: pre-wrap; overflow-wrap: anywhere; }
-.lines :global(.two > i) { background: repeating-linear-gradient(-45deg, transparent 0 4px, var(--code-line) 4px 5px); }
-.lines :global(p.fold), .lines :global(.fold > summary) { margin: 0; padding: 0.25rem 0.75rem; border-block: 1px solid var(--code-line); background: none; color: var(--code-muted); font-family: ui-sans-serif, system-ui, sans-serif; }
+/* The stripes of the missing lines are one surface under the rows, so that they join from line to line. A cell also covers the pixel after it, which a zoomed page leaves open. */
+.lines :global(:is(.hunk, .fold):has(> .two)) { background: repeating-linear-gradient(-45deg, transparent 0 4px, var(--code-line) 4px 5px); }
+.lines :global(.two > :not(i)) { background: linear-gradient(var(--fill, transparent) 0 0) var(--code-page); box-shadow: 1px 1px var(--code-page); }
+.lines :global(p.fold), .lines :global(.fold > summary) { margin: 0; padding: 0.25rem 0.75rem; border-block: 1px solid var(--code-line); background: var(--code-page); color: var(--code-muted); font-family: ui-sans-serif, system-ui, sans-serif; }
 .lines > :global(:first-child:is(p)), .lines > :global(:first-child > summary) { border-block-start: 0; }
 .lines > :global(:last-child:not([open]) > summary) { border-block-end: 0; }
 .lines :global(p.fold > span) { margin-inline-start: 1.5ch; font-family: var(--code-face); }

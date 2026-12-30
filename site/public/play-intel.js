@@ -100,7 +100,8 @@ export async function hoverHtml(play, text, project, line, col, diags, prose = d
 }
 
 // `ctx` answers for the tab `ed` shows: `api()`, `vyrn()` whether the compiler reads it, `project()`, `prose(doc)` as
-// markup, and `others(play)`, what it can import and the snippets.
+// markup, which is whole once `markdown()` is done, `others(play)`, what it can import and the snippets, `reveal(line)`, which goes to a
+// line, and `explain(line)`, which shows all the compiler says of one, if the page has a place for it.
 export function bindIntel(ed, ctx) {
   const vyrn = () => (ctx.vyrn() ? ctx.api() : null);
   let diags = [];
@@ -184,6 +185,30 @@ export function bindIntel(ed, ctx) {
     over = null;
     tip.hidden = true;
   }
+  // What a glyph says of the code before it.
+  async function tellGlyph(hint) {
+    const mine = ++hoverAsk;
+    await ctx.markdown();
+    if (mine !== hoverAsk) return;
+    tip.innerHTML = `<div class="doc">${ctx.prose(hint.tip)}</div>`;
+    for (const a of tip.querySelectorAll('a[href^="#line="]')) {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        closeHover();
+        ctx.reveal(Number(a.hash.slice("#line=".length)));
+      });
+    }
+    if (ctx.explain) {
+      const more = Object.assign(document.createElement("button"), { type: "button", className: "more", textContent: hint.more });
+      more.addEventListener("click", () => {
+        closeHover();
+        ctx.explain(lineCol(ed.value, hint.at).line);
+      });
+      tip.append(more);
+    }
+    over = hint;
+    place(tip, ed.pointAt(hint.at), true);
+  }
   async function hoverAt(at) {
     const mine = ++hoverAsk;
     const text = ed.value;
@@ -220,9 +245,16 @@ export function bindIntel(ed, ctx) {
   ed.addEventListener("mousemove", (e) => {
     clearTimeout(hoverTimer);
     if (e.buttons || sigTip.contains(e.target)) return;
+    const drawn = e.target.closest(".hint.cost");
+    if (drawn) {
+      const hint = ed.hintOf(drawn);
+      if (hint && hint === over) return clearTimeout(leaveTimer);
+      if (hint) hoverTimer = setTimeout(() => tellGlyph(hint), HOVER_DELAY_MS);
+      return;
+    }
     const at = ed.positionAt(e.clientX, e.clientY, true);
     ed.toggleAttribute("data-link", (e.ctrlKey || e.metaKey) && at !== null && WORD.test(ed.value[at]));
-    if (over && at !== null && at >= over[0] && at <= over[1]) return clearTimeout(leaveTimer);
+    if (Array.isArray(over) && at !== null && at >= over[0] && at <= over[1]) return clearTimeout(leaveTimer);
     if (!tip.hidden) leave();
     if (at !== null) hoverTimer = setTimeout(() => hoverAt(at), HOVER_DELAY_MS);
   });
@@ -278,7 +310,12 @@ export function bindIntel(ed, ctx) {
     closeSignature();
   });
 
-  const hoverHere = () => hoverAt(ed.selectionStart);
+  // At the caret: the glyph there, otherwise the name.
+  const hoverHere = () => {
+    const at = ed.selectionStart;
+    const glyph = ed.hints.find((h) => h.tip && h.at === at);
+    return glyph ? tellGlyph(glyph) : hoverAt(at);
+  };
   const close = () => {
     suggest.close();
     closeHover();

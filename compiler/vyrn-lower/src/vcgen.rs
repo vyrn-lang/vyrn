@@ -23,7 +23,7 @@
 //! a loop's invariant, so a candidate changes no meaning.
 
 use vyrn_frontend::ast::{self, ProofCase};
-use vyrn_frontend::core::check::{Atom, Guard, Product, Raises, Site, Verdict, Why};
+use vyrn_frontend::core::check::{Atom, Check, Guard, Product, Raises, Site, Verdict, Why};
 use vyrn_frontend::core::{rows, Body, St};
 use vyrn_prove::omega::{self, Row};
 
@@ -499,15 +499,15 @@ pub fn covered(body: &Body, types: &Types, cases: &[ProofCase]) -> Vec<Site> {
 }
 
 /// Marks each kept check of `body` at a site of `covered` proved, and
-/// returns each with its rule and guard.
-pub fn mark(body: &mut Body, covered: &[Site]) -> Vec<(Site, Raises, Guard)> {
-    fn walk(ss: &mut [St], covered: &[Site], out: &mut Vec<(Site, Raises, Guard)>) {
+/// returns each.
+pub fn mark(body: &mut Body, covered: &[Site]) -> Vec<Check> {
+    fn walk(ss: &mut [St], covered: &[Site], out: &mut Vec<Check>) {
         for s in ss {
             if let St::Check(c) = s {
                 if c.runs() && covered.contains(&c.site) {
                     c.verdict = Verdict::Proved;
                     c.why = Why::default();
-                    out.push((c.site, c.rule, c.guard.clone()));
+                    out.push(c.clone());
                 }
             }
             for l in s.lists_mut() {

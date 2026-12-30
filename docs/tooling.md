@@ -1004,23 +1004,32 @@ check takes the span of the row it guards.
 
 The client's `hintStyle` initialization option picks how a row reads. In the
 `compact` style, the default, a row is one glyph with its count in superscript;
-a count of one has none. The glyphs are `vyrn-lsp`'s `cost::GLYPHS`, one per
+a count of one has none. The glyphs are `vyrn_frontend::glyphs::GLYPHS`, which the
+playground draws too, one per
 verb: copies, allocates, enters, grows, check kept, check refused, call
 kept and backtracks, and the proof glyph for a check the compiler proved and
 a call the emitter erases, which only this style shows; `cost::LAST_RUN` precedes the
 blocks of the last run. The proof glyph's hover is resolved on demand
 (`inlayHint/resolve`): the server analyzes the document once more with the
-proofs traced (`vyrn_lower::JUDGE_PROOFS`) and adds the proofs of the line as
-`vyrn why --proofs` prints them. Measured on 2026-11-26, the CLI's `why
+proofs traced (`vyrn_lower::JUDGE_PROOFS`) and adds the facts the proofs of the
+hint's checks rest on. Measured on 2026-11-26, the CLI's `why
 --proofs` takes 297 ms on `site/export.vyrn` against 173 ms for `check`, so a
 hover costs about one analysis and an edit nothing. A hint stands after
 each expression a fact is about, shared by the facts whose expressions end
-there (`cost::groups`); facts no expression spells stand at the line's end. The hint's
-label holds each verb's glyph with its count there. Its hover holds per verb a
-bold title with the count and one line per noun and reason, with the count
-where it is more than one (`3x String: joining Strings`), then the loops around
-them and the fixes once (`reserve` before a loop that grows), and one link that
-runs `vyrn why --cost` on the file. A hover inside a costly expression adds,
+there (`glyphs::groups`); facts no expression spells stand at the line's end. The hint's
+label holds each verb's glyph with its count there. Its hover holds, per verb, a
+bold title that says the result (`Always safe, no check needed`, `Checked when
+this runs`, `Allocates memory`) and the loops around it, one line per reason
+with the count where it is more than one, and the fix. A proof's lines are the
+facts it rests on, each once, grouped by the place that makes them true: a line,
+which is a link, or a phrase such as `always true in this loop`. A fact the
+prover derives from the others is left out, and so is an axiom. The words of
+each kind of fact are `insight::ground`'s, and the titles are the table's. The
+hover ends in a link: on a check, `vyrn._showWhy`, which opens beside the code
+what the request `vyrn/whyLine` answers, and on another cost `vyrn why --cost`
+on the file. `vyrn/whyLine` takes `{ uri, line }`, `line` 1-based, and answers
+the line's reasons in full and its proofs as `vyrn why --proofs` prints them, as
+one text. A hover inside a costly expression adds,
 after the name's own hover, the hover of the hint after the innermost costly
 expression that holds the position, and its range is that expression, so the
 client highlights it. In the `full` style a row is a few plain words, such as `copies String, allocates String x3`
@@ -1035,7 +1044,8 @@ glyph with the count), and the request
 as `last run: 171 blocks`. If the buffer differs, the hints show no counts and
 one lens reads `profile stale`. With no profile there is no such lens. Each
 inferred entry or result fact a function's whole-body proof may read also has
-a lens above it, worded as the line `why --cost` prints below the function.
+a lens above it with the facts its signature does not state, such as
+`always: result >= 0`. `why --cost` prints the whole contract and what shows it.
 The editor does not infer record invariants: it builds only the document's
 own bodies, and an invariant needs every body that writes the type. The facts
 come from the analysis that makes the diagnostics, and exist only while the
@@ -1050,9 +1060,9 @@ source order, the same rows the hints and the expression hover read: one
 `{ line, glyph, count, spans, hover }` per glyph of a line, `line` 0-based,
 `glyph` the label with its count in superscript, `spans` the LSP ranges of its
 facts (empty for the last run's blocks and for a fact no expression spells),
-and `hover` the glyph's Markdown, ending with the `vyrn why --cost` link. A
+and `hover` the glyph's Markdown, ending with its link. A
 proof
-glyph's hover lists the proved checks without their proofs, which only
+glyph's hover says the result without the facts it rests on, which only
 `inlayHint/resolve` traces. The answer is empty when `costHints` is off and
 while the document has an error. A client that sends the initialization option
 `costRendering` as `decorations` gets no cost inlay hints; the expression hover
@@ -1256,6 +1266,33 @@ standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
+A link opens the files of a public repository: `play.html#open=` and the address of the
+repository, a folder or a file on its host, with or without `https://`, and with the
+host's own mark of a line. `site/play/hosts.json` describes the hosts, and a host with the
+same kind of API is a row there:
+
+| Key | What it holds |
+| --- | --- |
+| `name`, `site` | The name the page shows, and the start of the host's addresses |
+| `repo` | The pattern of a repository's path |
+| `links` | The addresses the page reads. `{rest}` is a branch, a tag or a commit, and a path after it |
+| `page` | The address of a file at a commit, which "Open on ..." leads to |
+| `commit` | Where the host names the commit of `{ref}`, and the key that holds it. Without it, `list.commit` is that key |
+| `list` | Where the paths are, the key of the `rows`, and the key and value of a row that is a `file`. A list in pages has the `size` of one and the `most` pages to read. Otherwise `cut` is the key that says a list is not whole |
+| `text` | Where the text of a file is |
+| `reset` | The header with the time at which a host answers again after its limit |
+
+`{name}` stands for a value with every sign encoded, `{+name}` for one that keeps its
+slashes. The browser asks the host itself, so a host must allow requests from other sites.
+
+The page lists a repository once, at one commit, and loads a text when it is needed. It
+sends the paths it has no text for as `absent`, and a call that reads one answers
+`{"needs": [path]}`; `play-compiler.js` asks again when the page has loaded those. So the
+compiler finds the imports, the manifests and the files a generator reads. A folder of 200
+files or fewer is loaded whole. In a larger one, a search, a zip and a rename cover the
+files that are loaded, and say how many are not. A stored project holds the commit and
+what the reader changed, not the rest.
+
 The editor's commands are data too: `site/play/commands.json` holds each one's
 name, group, label, keys and where it applies. The page, the help panel and the
 command palette are rendered from it, and the keys are read from the rendered
@@ -1319,6 +1356,10 @@ description.
 ```
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
+mkdir -p site/built
+(cd compiler/vyrn-play && cargo build --release --target wasm32-unknown-unknown)
+cp compiler/vyrn-play/target/wasm32-unknown-unknown/release/vyrn_play.wasm site/built/play.wasm
+compiler/target/release/vyrn build site/playparts.vyrn --target wasm -o site/built/parts.wasm
 compiler/target/release/vyrn run site/export.vyrn out
 node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
@@ -1326,8 +1367,15 @@ node --test "site/test/*.test.mjs"
 
 The export cannot spawn processes, so the scripts record `history.json` and
 `demo.json`; the export refuses to publish without them. `site/release.txt` holds the newest
-published tag. The node tests serve `out/` under a path prefix and fetch every
+published tag. The node tests need an empty `out/` before the export, and they serve `out/` under a path prefix and fetch every
 page and link.
+
+Everything a page loads is in `out/assets/<version>/`, and the version is a hash
+of those files. A page that a browser kept therefore never meets a style or a
+script of another version. `site.yml` keeps the last five versions, and
+`site/boot.js` loads a page again whose assets are gone. Files that another
+program builds, such as `play.wasm`, go to `site/built/`, and the export takes
+all of them.
 
 To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is

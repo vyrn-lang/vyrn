@@ -128,8 +128,8 @@ function activate(context) {
       costHints: vsc.workspace.getConfiguration("vyrn").get("costHints", true),
       hintStyle: vsc.workspace.getConfiguration("vyrn").get("hints.style", "compact"),
     }),
-    // A compact cost hover ends in a link to `vyrn.whyCost`; no other command runs from one.
-    markdown: { isTrusted: { enabledCommands: ["vyrn.whyCost"] } },
+    // A compact cost hover ends in a link to one of these; no other command runs from one.
+    markdown: { isTrusted: { enabledCommands: ["vyrn.whyCost", "vyrn._showWhy"] } },
     // A document the server claims through a `languages` entry reopens as
     // `vyrn-dsl`, so its tab shows that language's icon; the reopened document
     // comes back here and goes to the server. A generator input the server
@@ -171,6 +171,34 @@ function activate(context) {
       })
     );
   }
+  // All `vyrn why` says of one line, in a read-only document beside the code. The URI's
+  // query is the `{ uri, line }` the server answers for (`vyrn/whyLine`).
+  context.subscriptions.push(
+    vsc.workspace.registerTextDocumentContentProvider("vyrn-why", {
+      provideTextDocumentContent: async (uri) => {
+        const text = await lspState.client
+          ?.sendRequest("vyrn/whyLine", JSON.parse(uri.query))
+          .catch(() => null);
+        return text ?? "The file changed, or the compiler says nothing about this line.\n";
+      },
+    }),
+    vsc.commands.registerCommand("vyrn._showWhy", async (uri, line) => {
+      const file = path.posix.basename(vsc.Uri.parse(uri).path);
+      const doc = await vsc.workspace.openTextDocument(
+        // The time keeps VS Code from showing the text of an earlier edit.
+        vsc.Uri.from({
+          scheme: "vyrn-why",
+          path: `/${file} line ${line}`,
+          query: JSON.stringify({ uri, line, at: Date.now() }),
+        })
+      );
+      await vsc.window.showTextDocument(doc, {
+        viewColumn: vsc.ViewColumn.Beside,
+        preserveFocus: true,
+        preview: true,
+      });
+    })
+  );
   // The server reads these settings once, at `initialize`.
   context.subscriptions.push(
     vsc.workspace.onDidChangeConfiguration((e) => {

@@ -23,6 +23,7 @@ pub mod floor;
 pub mod fmt;
 pub mod foreign;
 pub mod gen;
+pub mod glyphs;
 pub mod hash;
 pub mod held;
 pub mod implied;
@@ -71,9 +72,9 @@ pub use symbols::{
     class_token_hover, classify_at, completions, doc_links, import_spec_at, inlay_hints,
     member_completions, member_context, module_doc, prelude_document, references, references_to,
     resolve, scope_completions, semantic_tokens, string_context, string_literal_completions,
-    target_at, Analysis, Completion, CostItem, CostLine, DocExport, FnCost, InlayHint, Judge,
-    LocalBinding, LocalKind, MemoryNote, ModuleDoc, PreludeDocument, RefRange, Resolution, SemKind,
-    SemMods, SemToken, Site, Symbol, SymbolKind, Target, TokenInfo,
+    target_at, Analysis, CheckProof, Completion, CostItem, CostLine, DocExport, FnCost, Ground,
+    InlayHint, Judge, LocalBinding, LocalKind, MemoryNote, ModuleDoc, PreludeDocument, RefRange,
+    Resolution, SemKind, SemMods, SemToken, Site, Symbol, SymbolKind, Target, TokenInfo,
 };
 // Hover's type spelling, shared with the LSP's inlay hints.
 pub use symbols::{type_hint_label, type_to_string};
