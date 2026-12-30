@@ -5449,6 +5449,7 @@ impl<'a> Builder<'a> {
                 // before the loop, and a counter from zero that steps right
                 // after the element is read, so a `continue` needs no step. A
                 // stream is pulled and has neither.
+                let before = out.len();
                 let counter = if streaming {
                     None
                 } else {
@@ -5586,12 +5587,19 @@ impl<'a> Builder<'a> {
                 self.frame.loop_marks.pop();
                 r?;
                 self.frame.scope.truncate(mark);
-                out.push(St::Loop {
+                // The rows that count the turns read the headers the loop does.
+                let mut walk = out.split_off(before);
+                walk.push(St::Loop {
                     body: l,
                     site: sid,
                     invariant: None,
                     lanes: None,
                 });
+                // A loop that takes its container leaves no header to read twice.
+                if !*consuming {
+                    self.hoist_headers(&mut walk, *line, out);
+                }
+                out.append(&mut walk);
                 if streaming {
                     self.frame.stream_loops.pop();
                     // Pulled to its end or left by a `break`, the stream is
@@ -6434,7 +6442,8 @@ impl<'a> Builder<'a> {
             let (mut ty, mut path, mut heap) = match &r {
                 Root::N(n) => {
                     let info = &self.body.names[n.index()];
-                    if bound.contains(n) {
+                    // A `for` reads the header of what it walks once already.
+                    if bound.contains(n) || fields.is_empty() && info.walked == Some(Walk::For) {
                         continue;
                     }
                     let path = info.path.clone().unwrap_or_else(|| info.source.clone());
@@ -6461,17 +6470,20 @@ impl<'a> Builder<'a> {
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
             );
-            if !indexed
-                || !heap
-                || crate::kernel::writes(
-                    l,
-                    r,
-                    &fields,
-                    &self.body.names,
-                    self.body.id,
-                    &self.own.state_callees,
-                )
-            {
+            if !indexed || !heap {
+                continue;
+            }
+            // A write to what a `for` borrowed is one to its header.
+            let lent = out.iter().rev().find_map(|s| match (s, &r) {
+                (St::Let(t, Rhs::Read(p)), Root::N(n)) if t == n => Some(crate::kernel::root(p)),
+                _ => None,
+            });
+            let lent = lent.map(|(r, at)| (r, format!("{at}{fields}")));
+            let written = std::iter::once((r, fields)).chain(lent).any(|(r, fields)| {
+                let (names, id) = (&self.body.names, self.body.id);
+                crate::kernel::writes(l, r, &fields, names, id, &self.own.state_callees)
+            });
+            if written {
                 continue;
             }
             let h = self.name("@borrow", ty, false, line);
