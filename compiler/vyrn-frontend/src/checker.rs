@@ -7502,14 +7502,18 @@ impl<'a> Checker<'a> {
 
     /// The refusal of `name(..)` with `got` values, where no function has the
     /// name. A record is built from a value for each field whose type is no
-    /// literal; a call with that many is [`crate::ctor`]'s to rewrite.
+    /// literal; a call with that many is [`crate::ctor`]'s to rewrite, but
+    /// where it writes type arguments.
     fn built_from(&self, name: &str, got: usize, line: usize) -> Diagnostic {
         let Some(Type::Record(fields)) = self.decl(name).map(|d| &d.base) else {
             return cerr!(line, UnknownFunction, name = DeclName(name));
         };
         let one_value = |t: &Type| crate::types::one_value(t, self);
         let want = fields.iter().filter(|f| !one_value(&f.ty)).count();
-        cerr!(line, CallArity, shown = DeclName(name), want, got)
+        match want == got {
+            true => cerr!(line, RecordTypeArgs, name = DeclName(name)),
+            false => cerr!(line, CallArity, shown = DeclName(name), want, got),
+        }
     }
 
     /// The type of the operand `e` beside one of type `other`: a literal

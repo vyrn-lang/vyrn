@@ -1952,6 +1952,9 @@ rules! {
     FieldSetTwice { field } "field `{field}` set twice";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
+    RecordTypeArgs { name }
+        "a record built from its values takes no type arguments, and `{name}` has some"
+        fix "write the type where the value goes: `let x: {name}<..> = {name}(..)`";
     DefaultBeforeRequired { name, later }
         "`{name}` has a default and `{later}` after it has none: a call leaves out its last \
         arguments, so a parameter after one with a default has a default too";
