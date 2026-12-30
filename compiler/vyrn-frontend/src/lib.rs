@@ -4,6 +4,7 @@
 pub mod any;
 pub mod artifacts;
 pub mod ast;
+pub mod attempt;
 pub mod audience;
 pub mod bodies;
 pub mod checker;

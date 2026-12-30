@@ -358,6 +358,10 @@ rules! {
         "`{head}` takes a `{param}` in `{member}` that may do less than \
         `{protocol}.{member}` promises its caller: its `effects` clause lacks {less}"
         fix "add the missing effects, or leave the clause out to have the protocol's";
+    ImplStatesMore { head, protocol, member, more }
+        "`{head}` states effects of `{member}` that `{protocol}.{member}` rules out for its \
+        callers: {more}"
+        fix "take them out of the clause, or leave the clause out to have the protocol's";
     ImplMethodUndeclared { head, sig, protocol, fix }
         "`{head}` provides `{sig}`, which protocol `{protocol}` does not declare: \
         dispatch knows only a protocol's own method names, so this one is \
@@ -417,7 +421,8 @@ rules! {
         computes a new value is an ordinary `fn` returning `-> T`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
-        an optional projection needs a name of its own";
+        an optional projection needs a name of its own. An index that may miss \
+        returns the entry of a map it holds: `return self.m[k]`";
     OptionalProjectionReadSelf { name }
         "optional projection `{name}` must take `read self`: the hit is a \
         borrow the `if let` arm reads, and nothing writes through a miss";
@@ -735,6 +740,10 @@ rules! {
     ArithOperands { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}";
+    ArithMissing { l, r }
+        "arithmetic needs matching numeric operands, \
+        found {l} and {r}"
+        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map";
     RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
@@ -843,6 +852,9 @@ rules! {
     UnaryOperand { what, admits, t } "`{what}` needs {admits}, found {t}";
     BytesOffsets { n } "`bytes` needs Int64 offsets, found {n}";
     PushReceiver { other } "`push` needs an Array as its first argument, found {other}";
+    PushMissing { place, other }
+        "`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing"
+        fix "`({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing";
     ArrayOpValue { op, v, elem } "`{op}` value is {v} but the array holds {elem}";
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
@@ -1201,9 +1213,29 @@ rules! {
         "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
         also has {over}{why}"
         fix "do that work before or after the loop";
+    ElseLeaves { what }
+        "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
+        it ends"
+        fix "set a variable in the region, and leave after it";
+    ElseChanges { name }
+        "a region with an `else` may not change `{name}` in place, or read it after assigning it, \
+        because the `else` finds it as it was before the region"
+        fix "change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at \
+        the end `{name} = changed`";
+    ElseTakes { name }
+        "a region with an `else` may not take `{name}` from outside it, because the `else` finds it \
+        as it was before the region"
+        fix "take `{name}.copy()`, or move `{name}` after the region";
+    ElseEffects { over, why }
+        "a `region` with an `else` may only do what the `else` can undo, and this one has {over}{why}"
+        fix "do that work before or after the region";
     EffectsOverClause { name, most, over, why }
         "`{name}` states effects of at most {most}, and its body also has {over}{why}"
         fix "move that work out of `{name}`, or add the missing effects to its clause";
+    EffectsOverMember { name, protocol, member, most, over, why }
+        "`{protocol}.{member}` has effects of at most {most} in every impl, and `{name}` also has \
+        {over}{why}"
+        fix "move that work out of `{name}`";
     EffectsOfNoFn { name, param }
         "the `effects` clause of parameter `{param}` of `{name}` bounds a function, and \
         its type is no `fn` type";
@@ -1466,7 +1498,8 @@ rules! {
         would silently do nothing. Its receiver must be an \
         assignable place: a variable (`xs.push(v)`), or a \
         record field or an array element of one (`r.xs.push(v)`, \
-        `a[i].xs.push(v)`), not a temporary.";
+        `a[i].xs.push(v)`), not a temporary. \
+        An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
     TemplateNoHole { name }
         "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
         interpolation; use a plain string otherwise";

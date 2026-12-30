@@ -471,7 +471,7 @@ pub(crate) fn stored_op(tok: &Tok) -> Option<BinOp> {
 /// _ => { B } }`, which [`Expr::as_if_let`] reads back.
 /// `then` and `els` come with the cases each holds, and `cases` is
 /// the count [`patterns::Arms::finish`] adds to.
-fn if_let(
+pub(crate) fn if_let(
     pat: Written,
     scrutinee: Expr,
     (then, in_then): (Block, usize),
@@ -617,6 +617,12 @@ pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
     }
 }
 
+/// The place `a[k]` of `a[k] ?? d`, where a statement that reads the value and
+/// writes another stores it: `(a[k] ?? d) += v` is `a[k] = (a[k] ?? d) + v`.
+fn or_default(e: &Expr) -> Option<&Expr> {
+    (e.as_or_default()).filter(|e| matches!(store_target(e), Some((.., Step::Index(_)))))
+}
+
 /// What an expression before a `=` is to a statement.
 pub(crate) enum StoreShape {
     /// A place: the `=` stores into it.
@@ -632,8 +638,19 @@ pub(crate) enum StoreShape {
 /// Reads the expression at event `open` and returns its [`StoreShape`]. The shape
 /// is read before the value parses, so an unreachable target gets its own refusal,
 /// not an error from the right side.
-pub(crate) fn store_shape(view: View<'_>, open: usize, answers: &HashSet<String>) -> StoreShape {
+///
+/// `applies` says that the token is an operator's, `+=`, whose target may be
+/// `a[k] ?? d` ([`or_default`]).
+pub(crate) fn store_shape(
+    view: View<'_>,
+    open: usize,
+    applies: bool,
+    answers: &HashSet<String>,
+) -> StoreShape {
     let e = Build::read(view, open, answers).expr();
+    if applies && or_default(&e).is_some() {
+        return StoreShape::Place;
+    }
     let (mut under, mut fields) = (&e, 0);
     while let Expr::Field { expr, .. } = under {
         (under, fields) = (expr, fields + 1);
@@ -669,7 +686,8 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// is discarded, or the push lands on a copy. `sq.push(v)` is
 /// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
 /// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
-/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
+/// index that calls to one evaluation. `(a[k] ?? d).push(v)` is
+/// `a[k] = @push(a[k] ?? d, v)` ([`or_default`]). `pop`, `swapRemove` and `remove` return
 /// a value and mutate, so they stay calls over their place. `None` where `e` is
 /// no rebuild call over a variable, a field or an element of one.
 fn write_back(e: &mut Expr) -> Option<&mut Expr> {
@@ -685,7 +703,11 @@ fn write_back(e: &mut Expr) -> Option<&mut Expr> {
     }
     match e {
         Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
-            args.first_mut().filter(|place| has_root(place))
+            let recv = args.first_mut()?;
+            if or_default(recv).is_some() {
+                return recv.as_or_default_mut();
+            }
+            Some(recv).filter(|place| has_root(place))
         }
         _ => None,
     }
@@ -784,6 +806,7 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
         _ => None,
     };
+    take_or_default(e);
     let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
     Some(match (step, root) {
         (Some((id, name, base, leaf)), _) => Stmt::Store {
@@ -804,6 +827,23 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
             }
         }
     })
+}
+
+/// Makes the receiver `a[k] ?? d` of the [`write_back`] call `e` take the entry
+/// out of its place, which the store of the call's result fills.
+fn take_or_default(e: &mut Expr) {
+    let Expr::Call { args, .. } = e else { return };
+    let Some(place) = args.first_mut().and_then(Expr::as_or_default_mut) else {
+        return;
+    };
+    let line = place.line();
+    let entry = Box::new(std::mem::replace(place, Expr::Bool(false, Id::NEW)));
+    let id = Id::NEW;
+    *place = Expr::Consume {
+        place: entry,
+        line,
+        id,
+    };
 }
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
@@ -1772,6 +1812,7 @@ impl<'a> Build<'a> {
                 Type::Unit
             };
             let clause = self.eat(&Tok::Where).then(|| self.condition());
+            let effects = self.effects().unwrap_or_default();
             self.eat_semi();
             self.consts.close(mark);
             let mut sig = MethodSig {
@@ -1787,6 +1828,7 @@ impl<'a> Build<'a> {
                 ret,
                 result_cap,
                 clause,
+                effects,
                 line: mline,
             };
             // `Self<A>` applies the constructor an impl names.
@@ -3943,16 +3985,22 @@ impl<'a> Build<'a> {
             }
             Tok::Region => {
                 self.at += 1;
-                let open = self.eat(&Tok::In).then(|| {
-                    let call = Expr::call(crate::loader::PLACES_OPEN, vec![self.expr()], line);
-                    Box::new(Stmt::Expr(call, Id::NEW))
-                });
+                let from = self.eat(&Tok::In).then(|| self.expr());
                 let body = self.block();
-                Stmt::Region {
-                    id: Id::NEW,
-                    open,
-                    body,
-                    line,
+                let opens = |f: &str, a: Expr| {
+                    Some(Box::new(Stmt::Expr(Expr::call(f, vec![a], line), Id::NEW)))
+                };
+                match from {
+                    Some(a) if self.eat(&Tok::Else) => {
+                        let open = opens(crate::loader::PLACES_OPEN_ELSE, a);
+                        crate::attempt::undone(open, body, self.block(), line, &mut self.cases)
+                    }
+                    from => Stmt::Region {
+                        id: Id::NEW,
+                        open: from.and_then(|a| opens(crate::loader::PLACES_OPEN, a)),
+                        body,
+                        line,
+                    },
                 }
             }
             // `drop name`: reclaim a heap value explicitly. It consumes `name`.
@@ -4004,9 +4052,14 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                hoist_operands(&mut e, false, line, &mut once);
+                let place = match or_default(&e).is_some() {
+                    true => e.as_or_default_mut().expect("read just above"),
+                    false => &mut e,
+                };
+                hoist_operands(place, false, line, &mut once);
             }
-            let Some((id, name, base, leaf)) = store_target(&e) else {
+            let place = or_default(&e).unwrap_or(&e);
+            let Some((id, name, base, leaf)) = store_target(place) else {
                 unreachable!("the recognizer lets a store through after a place")
             };
             let value = self.expr();
@@ -4090,8 +4143,8 @@ impl<'a> Build<'a> {
             lhs,
             vec![
                 MatchArm::new(
-                    Pattern::Success(Binder::synthetic("@v")),
-                    ArmBody::Expr(Expr::var("@v", line)),
+                    Pattern::Success(Binder::synthetic(Expr::KEPT)),
+                    ArmBody::Expr(Expr::var(Expr::KEPT, line)),
                 ),
                 MatchArm::new(
                     Pattern::Failure(Binder::synthetic("@e")),

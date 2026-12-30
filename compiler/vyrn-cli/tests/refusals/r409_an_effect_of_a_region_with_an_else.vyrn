@@ -1,0 +1,16 @@
+// What the region printed stays printed when its `else` runs.
+
+import { Bump, units } from "std/places"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(1000))
+    let mut names = ["Ada"]
+    let mut n = 0
+    region in memory {
+        print(names.length)
+    } else {
+        n = 1
+    }
+    return n + names.length
+}

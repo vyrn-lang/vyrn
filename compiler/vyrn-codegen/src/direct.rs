@@ -38,8 +38,8 @@ use vyrn_frontend::core::{
 };
 use vyrn_frontend::gen::GenError;
 use vyrn_frontend::loader::{
-    RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ALLOCATE, PLACES_CLOSE,
-    PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+    RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ABANDON, PLACES_ALLOCATE,
+    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
 };
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
@@ -56,8 +56,8 @@ use crate::debug;
 use crate::session::{self, Left, Link};
 use crate::vector::Vector;
 use crate::wasm::{
-    self, mem_arg, BlockType, Frame, Imports, Instruction, MemArg, Module, ValType, MEMORY_COPY,
-    SITE, STATICS_LIMIT,
+    self, mem_arg, BlockType, Catch, Frame, Imports, Instruction, MemArg, Module, ValType,
+    MEMORY_COPY, SITE, SP, STATICS_LIMIT,
 };
 use vyrn_frontend::layout::{self, Layout, Shape};
 
@@ -2346,8 +2346,8 @@ pub const GPU_IMPORTS: &str = "vyrn_gpu";
 /// Each function of the GPU host, which `std/gpu` declares. The first runs a kernel's module over
 /// spans of memory, `(address, length)` pairs in the order of its bindings, and answers 1, or 0
 /// where no device ran it; its last operand says whether the results stay on the device. The
-/// others copy a span to the device and hold it there, copy one back, and forget the one at an
-/// address. A span the device holds is never copied for a run.
+/// others copy a span to the device and hold it there, copy one back, and forget those between
+/// two addresses. A span the device holds is never copied for a run.
 pub const GPU_HOST: [&str; 4] = ["hostLanes", "hostSend", "hostHome", "hostDrop"];
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
@@ -3187,6 +3187,7 @@ fn mem_ins(
         "grow" => I::MemoryGrow(0),
         "heapBase" => I::I32Const(STATICS_LIMIT as i32),
         "regionWord" => I::I32Const(rt.region_sp as i32),
+        "fullRegion" => I::Throw(0),
         "site" if cx.profile => return Some(crate::paths::made(SITE)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "ioTable" => I::I32Const(rt.io as i32),
@@ -4920,10 +4921,18 @@ impl<'p> Fn_<'_, 'p> {
     /// alone where `key` is a `for` whose elements all left through the loop variable
     /// ([`Cx::loop_buffer_only`]).
     fn rel_owed(&mut self, key: NodeId, ty: &Type, line: usize) -> Result<Option<Rel>, String> {
-        let buffer = self.cx.loop_buffer_only(key);
-        Ok(self
-            .rel_for(ty, line)?
-            .map(|r| if buffer { Rel::Word } else { r }))
+        if !self.cx.loop_buffer_only(key) {
+            return self.rel_for(ty, line);
+        }
+        let t = self.cx.resolve(ty);
+        Ok(match t.as_intrinsic() {
+            Some((Intrinsic::ArrayN, ..)) => None,
+            Some((Intrinsic::SmallArray, ..)) => {
+                let l = self.cx.layout(&t, line)?;
+                Some(Rel::Buffers(vec![l.fields[small_array::DATA]]))
+            }
+            _ => Some(Rel::Word),
+        })
     }
 
     /// How a value of `ty` is reclaimed, or `None` for one that owns no heap: the
@@ -11433,7 +11442,9 @@ impl<'p> Fn_<'_, 'p> {
         Ok((k, l, mk))
     }
 
-    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack.
+    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack. Where the
+    /// row `takes` the entry, its owner frees the box of a value wider than a word, so
+    /// the box is one of its own.
     fn map_at(
         &mut self,
         m: &mut Log,
@@ -11441,6 +11452,7 @@ impl<'p> Fn_<'_, 'p> {
         mty: &Type,
         val: &Type,
         key: &Val,
+        takes: bool,
         line: usize,
     ) -> Result<Type, String> {
         let esz = self.stride(val, line)? as i32;
@@ -11481,7 +11493,17 @@ impl<'p> Fn_<'_, 'p> {
             Word::Boxed => {
                 b.ins(&Instruction::LocalGet(b.base()));
                 self.map_val_addr(b, hdr, &l, idx, esz);
-                b.ins(&Instruction::I64ExtendI32U);
+                match takes {
+                    true => {
+                        if !matches!(self.cx.repr(val, line)?, Repr::Agg(_)) {
+                            b.ins(&self.cx.load(val, 0));
+                        }
+                        self.box_value(b, val, line)?;
+                    }
+                    false => {
+                        b.ins(&Instruction::I64ExtendI32U);
+                    }
+                }
                 b.ins(&Instruction::I64Store(at(off + ol.fields[1])));
             }
             _ => {
@@ -12697,6 +12719,8 @@ use vyrn_frontend::trap::REGION_MAX;
 /// words are 468, 472 and 476); the emitter writes only this word, to route the next `String`
 /// allocation to the open region's arena. See [`Fn_::arena_route`] and `std/runtime.vyrn`.
 const ARENA_ON: u32 = 476;
+/// The word of a region's buffer that holds the address it ends at (`std/places`).
+const REGION_END: u32 = 60;
 
 /// Offset from `heapBase()` of the distance a moved value's blocks lie from the addresses it
 /// names ([`Dup::Moved`]), in a cell `std/runtime` leaves it. The head of class 1, which no block
@@ -13898,7 +13922,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     n,
                     rhs @ (Rhs::Call { .. }
                     | Rhs::Prim(..)
-                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))),
+                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))
+                    | Rhs::Take(vyrn_frontend::core::Place::Key(..))),
                 ) if self.core_agg_call(rhs) => {
                     let line = body.names[n.index()].line;
                     if self.core_flat(n) {
@@ -13968,7 +13993,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 line,
                             )?;
                         }
-                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
+                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
+                        | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
                             let (mty, off) = self.core_addr(m, b, base, line)?;
                             self.core_step(b, off);
                             let mty = self.cx.resolve(&mty);
@@ -13976,7 +14002,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 return internal("a key read of no map", line);
                             };
                             let val = val.clone();
-                            self.map_at(m, b, &mty, &val, k, line)?;
+                            let takes = matches!(rhs, Rhs::Take(_));
+                            self.map_at(m, b, &mty, &val, k, takes, line)?;
                         }
                         Rhs::Prim(op, vs, _) => _ = self.core_prim(m, b, op, vs, line)?,
                         _ => return internal("an aggregate row that is no call", line),
@@ -15183,8 +15210,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Type::Int
             }
             Away::Forget => {
+                let at = b.local(ValType::I32);
                 arr_data(b, xs);
-                b.ins(&Instruction::Call(forget)).ins(&Instruction::Drop);
+                b.ins(&Instruction::LocalTee(at))
+                    .ins(&Instruction::LocalGet(at))
+                    .ins(&Instruction::I32Const(1))
+                    .ins(&Instruction::I32Add)
+                    .ins(&Instruction::Call(forget))
+                    .ins(&Instruction::Drop);
                 Type::Unit
             }
             Away::Send => {
@@ -16320,10 +16353,115 @@ impl<'a, 'p> Fn_<'a, 'p> {
             || self.lets_of(*x).iter().any(|(_, r)| made(r)))
             && (info.source.starts_with('@') || info.borrow)
             && unwritten(n);
-        ((joins || param || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
+        // So is a second name for a payload binder, or for a borrow of a place, which
+        // holds the address of what it reads.
+        let borrow = info.borrow
+            && from.borrow
+            && unwritten(n)
+            && (from.lent.is_some()
+                || self.core_alias(*x).is_some()
+                || self.core_renames(*x).is_some());
+        ((joins || param || borrow || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
             && self.core_as_is(&from.ty, &info.ty)
             && (joins || unwritten(*x)))
         .then_some(*x)
+    }
+
+    /// Whether `cond` is the condition of a region with an `else`
+    /// ([`vyrn_frontend::attempt`]).
+    fn core_attempts(&self, cond: &Val) -> bool {
+        let Val::Name(n) = cond else { return false };
+        (self.lets_of(*n).iter())
+            .any(|(_, r)| matches!(r, Rhs::Call { callee, .. } if callee == PLACES_ATTEMPT))
+    }
+
+    /// Emits a region with an `else`: `then`, and `els` where the region's memory runs out in
+    /// it. `std/places` throws the region's buffer then, out of every function on the way here.
+    ///
+    /// ```text
+    /// block $done
+    ///   block $else
+    ///     block $full (result i32)
+    ///       try_table (catch $full) then end
+    ///       br $done
+    ///     end
+    ///     ;; what the functions that were left had moved goes back, and the buffer ends
+    ///   end
+    ///   els
+    /// end
+    /// ```
+    fn core_attempt(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        (then, els): (&'a [St], &'a [St]),
+        first: u32,
+        resumes: bool,
+    ) -> Result<(), String> {
+        let [sp, outside, mark, full] = [(); 4].map(|_| b.local(ValType::I32));
+        let scope = self.scope.len();
+        let rt = &self.cx.rt;
+        let (region_sp, enter, exit) = (rt.region_sp as i32, rt.region_enter, rt.region_exit);
+        let abandon = self.cx.places(PLACES_ABANDON)?;
+        b.ins(&Instruction::Block(BlockType::Empty));
+        b.ins(&Instruction::Block(BlockType::Empty));
+        if let Some(r) = self.resume.filter(|_| resumes) {
+            // No region with an allocator holds an `await`, so the point is in `els`.
+            b.ins(&Instruction::LocalGet(r.at))
+                .ins(&Instruction::BrIf(0));
+        }
+        b.ins(&Instruction::GlobalGet(SP))
+            .ins(&Instruction::LocalSet(sp))
+            .ins(&Instruction::I32Const(region_sp))
+            .ins(&Instruction::I32Load(word()))
+            .ins(&Instruction::LocalSet(outside))
+            .ins(&Instruction::Call(enter))
+            .ins(&Instruction::LocalSet(mark))
+            .ins(&Instruction::Block(BlockType::Result(ValType::I32)))
+            .ins(&Instruction::TryTable(
+                BlockType::Empty,
+                vec![Catch::One { tag: 0, label: 0 }].into(),
+            ));
+        self.depth += 4;
+        self.core_stmts(m, b, then, first)?;
+        self.leave(b, scope);
+        self.depth -= 2;
+        b.ins(&Instruction::End)
+            .ins(&Instruction::Br(2))
+            .ins(&Instruction::End)
+            .ins(&Instruction::LocalTee(full))
+            // Another region's memory ran out: one outside this one.
+            .ins(&Instruction::I32Load(word()))
+            .ins(&Instruction::LocalGet(outside))
+            .ins(&Instruction::I32Ne)
+            .ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(full))
+            .ins(&Instruction::Throw(0))
+            .ins(&Instruction::End)
+            .ins(&Instruction::LocalGet(sp))
+            .ins(&Instruction::GlobalSet(SP))
+            .ins(&Instruction::I32Const(STATICS_LIMIT as i32))
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::I32Store(word_at(ARENA_ON)))
+            .ins(&Instruction::LocalGet(mark))
+            .ins(&Instruction::Call(exit));
+        // The arrays of the region that a device holds.
+        if let Some(&forget) = self.cx.host.get(GPU_HOST[3]) {
+            b.ins(&Instruction::LocalGet(full))
+                .ins(&Instruction::LocalGet(full))
+                .ins(&Instruction::I32Load(word_at(REGION_END)))
+                .ins(&Instruction::Call(forget))
+                .ins(&Instruction::Drop);
+        }
+        b.ins(&Instruction::LocalGet(full))
+            .ins(&Instruction::Call(abandon))
+            .ins(&Instruction::End);
+        self.depth -= 1;
+        self.core_stmts(m, b, els, first + list_points(then))?;
+        self.leave(b, scope);
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        Ok(())
     }
 
     /// Emits the `if` at `ss[i]` and returns the last row it emitted: `i`, or the last row it
@@ -16365,6 +16503,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let brk = self.loops.last().expect("a loop is open").0;
             let out = self.br_to(brk);
             b.ins(&Instruction::BrIf(out));
+            return Ok(i);
+        }
+        if self.core_attempts(cond) {
+            // Its value says nothing yet.
+            self.core_val(m, b, cond, &Type::Bool, 0)?;
+            b.ins(&Instruction::Drop);
+            self.core_attempt(m, b, (then, els), first, resumes)?;
+            self.core_give_back(b, due, &ends[i]);
             return Ok(i);
         }
         // A resume takes the side that holds its point.
@@ -18681,7 +18827,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 s.params.len() == args.len() && s.ret.layout().is_some()
                             }))
             }
-            Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
+            Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
+            | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
                 (self.core_val_readable(k) || self.core_layout_name(k))
                     && matches!(
                         self.core_place_ty(base).map(|t| self.cx.resolve(&t)),

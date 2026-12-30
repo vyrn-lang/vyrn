@@ -627,6 +627,15 @@ struct Kernel<'b> {
     /// whose facts differ at a join ([`State::differs`]), so the check covers
     /// every read.
     ended: Vec<bool>,
+    /// Whether the row before this one opened a region with an `else`.
+    opened: bool,
+    /// The names held where the innermost open region with an `else` began. The `else` has
+    /// each of them, so none may lose its value in the region.
+    outside: Vec<bool>,
+    /// What takes a value of one of those: the name the row says, and its line.
+    taken_out: std::cell::RefCell<Vec<(Name, usize)>>,
+    /// The last take of a map's entry: the `Option` it answers, and the hole it leaves.
+    entry: Option<(Name, Name, String)>,
 }
 
 /// What took one name, for the memory report.
@@ -809,6 +818,10 @@ fn run(
         released: std::cell::RefCell::new(vec![None; body.names.len()]),
         read_out: vec![false; body.names.len()],
         ended: vec![false; body.names.len()],
+        opened: false,
+        outside: Vec::new(),
+        taken_out: std::cell::RefCell::new(Vec::new()),
+        entry: None,
     };
     let mut st = State::default();
     for p in &body.params {
@@ -932,6 +945,7 @@ impl<'b> Kernel<'b> {
 
     /// Marks `n` consumed and keeps its taker for the wording.
     fn gone(&self, st: &mut State, n: Name) {
+        self.leaves_outside(n, n);
         st.set_own(n, Own::Gone);
         st.keep_holes(n, |_| false);
         let by = match self
@@ -964,6 +978,32 @@ impl<'b> Kernel<'b> {
                 builtin: self.builtin,
             });
         }
+    }
+
+    /// Notes that `n`, or a part of it, loses its value, for the region with an `else` it
+    /// stands outside of. The row that takes it says `said`.
+    fn leaves_outside(&self, n: Name, said: Name) {
+        let outside = self.outside.get(n.index()) == Some(&true);
+        let mut taken = self.taken_out.borrow_mut();
+        if outside && self.releases(n) && !taken.iter().any(|(t, _)| *t == said) {
+            taken.push((said, self.here));
+        }
+    }
+
+    /// The body of a region with an `else`.
+    fn undoable(&mut self, body: &[St], st: &mut State, end: End) -> Result<(), Refusal> {
+        let held = (0..self.body.names.len()).map(|i| st.own(Name(i as u32)) != Own::Gone);
+        let around = std::mem::replace(&mut self.outside, held.collect());
+        let before = self.taken_out.take();
+        let walked = self.stmts_at(body, st, end);
+        self.outside = around;
+        for (n, line) in self.taken_out.replace(before) {
+            if guard!(ElseTakes, true) {
+                let r = self.refuse(line, rule!(ElseTakes, name = self.src(n)));
+                self.refusals.push(r);
+            }
+        }
+        walked
     }
 
     /// Clears the report's taker of `n`, which holds a value of its own.
@@ -1046,6 +1086,7 @@ impl<'b> Kernel<'b> {
             .collect();
         self.bury(st, dead, || self.src(r).to_string());
         if !st.holes(r).contains(&hole) {
+            self.leaves_outside(r, n);
             st.hole_taken((r, hole.clone(), self.here, Vec::new()));
             st.add_hole(r, hole);
         }
@@ -2294,6 +2335,7 @@ impl<'b> Kernel<'b> {
             return self.leaves_payload(st, n, &path);
         }
         if self.owned(n) {
+            self.leaves_outside(n, n);
             let fixes = self.body.consumes.get(&(self.stmt, n, path.clone()));
             st.hole_taken((
                 n,
@@ -2482,11 +2524,13 @@ impl<'b> Kernel<'b> {
 
     fn stmts_at(&mut self, stmts: &[St], st: &mut State, end: End) -> Result<(), Refusal> {
         let mut bound_here: Vec<Name> = Vec::new();
-        for s in stmts {
+        for (i, s) in stmts.iter().enumerate() {
             if st.ended {
                 // Code after a return, break or continue never runs.
                 break;
             }
+            let before = i.checked_sub(1).map(|i| &stmts[i]);
+            self.opened = before.is_some_and(|s| crate::attempts::opens(s).is_some());
             if !self.recover {
                 self.stmt(s, st, &mut bound_here)?;
                 continue;
@@ -2707,9 +2751,7 @@ impl<'b> Kernel<'b> {
                     Rhs::Read(p @ Place::Global(_)) if self.owned(*n) => {
                         st.set_alias(*n, Some(self.srcs_of(st, p)));
                     }
-                    Rhs::Val(Val::Name(m))
-                        if self.borrowed(*n) && self.borrowed(*m) && !self.gives(st, *m) =>
-                    {
+                    Rhs::Val(Val::Name(m)) if self.borrowed(*n) && self.borrowed(*m) => {
                         self.read(st, &Val::Name(*m))?;
                         st.set_alias(*n, Some(self.srcs_of(st, &Place::Name(*m))));
                         return Ok(());
@@ -2731,6 +2773,9 @@ impl<'b> Kernel<'b> {
                 }
                 self.rhs(st, rhs)?;
                 self.cancel(st, rhs)?;
+                if let Rhs::Take(p @ Place::Key(..)) = rhs {
+                    self.entry = root_of(p).map(|(root, path)| (*n, root, path));
+                }
                 if self.owned(*n) {
                     st.set_own(*n, if is_static { Own::Static } else { Own::Held });
                     st.keep_holes(*n, |_| false);
@@ -2957,6 +3002,7 @@ impl<'b> Kernel<'b> {
                     self.read(st, on)?;
                 }
                 let join = arms.first().map_or(NodeId::NONE, |a| a.site);
+                let entry_of = (self.entry.take()).filter(|(t, ..)| *on == Val::Name(*t));
                 self.branch(st, |k, entry| {
                     let mut outs = Vec::new();
                     for (edge, arm) in (0..).zip(arms) {
@@ -2974,6 +3020,13 @@ impl<'b> Kernel<'b> {
                             ..
                         } = arm;
                         let mut a = entry.arm();
+                        // A take of an entry the map does not hold leaves no hole: the
+                        // arm of the miss reads the map whole. The arms agree again
+                        // where they join, before the store.
+                        let missed = (entry_of.as_ref()).filter(|_| binds.is_empty());
+                        if let Some((_, root, path)) = missed {
+                            a.keep_holes(*root, |h| h != path);
+                        }
                         for b in binds {
                             if k.owned(*b) {
                                 a.set_own(*b, Own::Held);
@@ -3004,6 +3057,11 @@ impl<'b> Kernel<'b> {
                         if !a.ended {
                             k.scope_end(&mut a, binds, End::Arm(*site, *index))?;
                         }
+                        if let Some((_, root, path)) = missed {
+                            if !a.ended && !a.holes(*root).contains(path) {
+                                a.add_hole(*root, path.clone());
+                            }
+                        }
                         outs.push(a);
                     }
                     k.mirror_payloads(entry.entry(), on, arms, &mut outs);
@@ -3011,7 +3069,11 @@ impl<'b> Kernel<'b> {
                 })?;
             }
             St::Block { site, body, .. } => {
-                self.stmts_at(body, st, End::Exit(Exit::Block, *site))?;
+                let end = End::Exit(Exit::Block, *site);
+                match self.opened {
+                    true => self.undoable(body, st, end)?,
+                    false => self.stmts_at(body, st, end)?,
+                }
             }
             St::Loop { body, .. } => {
                 // The body is walked from the loop's entry, then again from

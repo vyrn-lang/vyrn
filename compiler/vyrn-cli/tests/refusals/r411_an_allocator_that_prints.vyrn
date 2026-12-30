@@ -1,0 +1,34 @@
+// An allocation has no effect its caller could see, so an allocator prints nothing. The refusal
+// stands at the function that prints.
+
+import { print } from "std/io"
+import { Places } from "std/places"
+
+type Loud = { size: Int64, used: Int64 }
+
+impl Places for Loud {
+    fn room(self) -> Int64 {
+        return self.size
+    }
+
+    fn place(modify self, units: Int64) -> Option<Int64> {
+        print(units)
+        self.used = self.used + units
+        return Some(self.used - units)
+    }
+
+    fn free(modify self, at: Int64, units: Int64) {}
+
+    fn reset(modify self) {
+        self.used = 0
+    }
+}
+
+fn main() -> Int64 {
+    let mut memory = Loud { size: 1000, used: 0 }
+    let mut n = 0
+    region in memory {
+        n = "\{n}".byteLength
+    }
+    return n
+}

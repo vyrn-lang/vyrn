@@ -559,6 +559,17 @@ fn is_literal(e: &Expr) -> bool {
     matches!(e, Expr::ArrayLit { .. })
 }
 
+/// The name `e` copies, where it is `x.copy()`.
+fn copied_name(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Call { name, args, .. } if name == "@copy" => match &args[..] {
+            [Expr::Var { name, .. }] => Some(name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether a `let` in `b` binds an array literal and states no type.
 fn binds_literal(b: &Block) -> bool {
     b.stmts.iter().any(|s| match s {
@@ -1219,6 +1230,21 @@ fn check_accum_inner(
                         member = f.name
                     ));
                 }
+                if !sig.effects.is_empty() {
+                    let most = crate::effects::clause(&sig.effects);
+                    let more = crate::effects::clause(&f.effects).minus(most);
+                    if !more.is_pure() {
+                        out.push(cerr_at!(
+                            f.line,
+                            f.name_span(&program.spellings),
+                            ImplStatesMore,
+                            head = render_impl_head(imp),
+                            protocol = imp.protocol,
+                            member = sig.name,
+                            more = more.quoted()
+                        ));
+                    }
+                }
                 let (_, own) = self_split(f);
                 for (p, most) in own.iter().zip(&sig.param_effects) {
                     let promised = most.as_deref().map(crate::effects::clause);
@@ -1860,6 +1886,9 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             if let Err(s) = r {
                 push(s);
             }
+            if modifies {
+                checker.stores_through(y);
+            }
             for s in checker.errors.borrow_mut().drain(..) {
                 push(s);
             }
@@ -2372,6 +2401,10 @@ struct Checker<'a> {
     /// The body's `let`s that bind an array literal and state no type
     /// ([`Checker::grow`]).
     array_lets: RefCell<Vec<ArrayLet>>,
+    /// Per name and place of a `let` that copies one of those names, the place of the `let`
+    /// that binds the literal: `let ys = xs.copy()` has the type of `xs`, so what grows `ys`
+    /// grows `xs`.
+    array_copies: RefCell<HashMap<(String, (usize, usize)), (usize, usize)>>,
     /// Module state, filled in declaration order before any body is checked.
     /// [`Scope`] reads it when its frames run out
     /// ([`Checker::resolve_global`]).
@@ -2724,6 +2757,7 @@ impl<'a> Checker<'a> {
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
             array_lets: Default::default(),
+            array_copies: Default::default(),
             globals: Default::default(),
             in_test: Default::default(),
             in_bench: Default::default(),
@@ -5023,6 +5057,7 @@ impl<'a> Checker<'a> {
             by_rules(f, rules, body)?;
         }
         self.array_lets.borrow_mut().clear();
+        self.array_copies.borrow_mut().clear();
         if !binds_literal(body) || !may_grow(body) {
             return self.typed_body(f, body);
         }
@@ -5092,11 +5127,18 @@ impl<'a> Checker<'a> {
             let (line, want) = (*self.stmt_line.borrow(), Type::array(elem.clone()));
             return Err(cerr!(line, StateLiteralInline, name, found, want));
         }
+        let at = self.literal_at(name, b.at);
         let mut lets = self.array_lets.borrow_mut();
-        if let Some(l) = lets.iter_mut().find(|l| l.at == b.at) {
+        if let Some(l) = lets.iter_mut().find(|l| l.at == at) {
             l.grown.get_or_insert_with(|| Type::array(elem.clone()));
         }
         Ok(())
+    }
+
+    /// The place of the `let` that binds the literal the name bound at `at` holds or copies.
+    fn literal_at(&self, name: &str, at: (usize, usize)) -> (usize, usize) {
+        let copies = self.array_copies.borrow();
+        copies.get(&(name.to_string(), at)).copied().unwrap_or(at)
     }
 
     /// The type a use gave the `let` at `at` that binds the literal `value`:
@@ -5356,6 +5398,16 @@ impl<'a> Checker<'a> {
                 let at = (*line, *col);
                 let literal = ty.is_none() && clause.is_none() && is_literal(value);
                 let grown = literal.then(|| self.array_let(at, value)).flatten();
+                if ty.is_none() && !self.array_lets.borrow().is_empty() {
+                    if let Some(b) =
+                        copied_name(value).and_then(|n| Some((n, self.lookup(scope, n)?)))
+                    {
+                        let from = self.literal_at(b.0, b.1.at);
+                        self.array_copies
+                            .borrow_mut()
+                            .insert((name.clone(), at), from);
+                    }
+                }
                 let vty = match typed {
                     Some(t) => t,
                     None => self.expr(value, scope, ty.as_ref().or(grown.as_ref()), Some(ret))?,
@@ -5774,6 +5826,32 @@ impl<'a> Checker<'a> {
         }
         self.prove_coercion(index, &key, line)?;
         Ok(item.take(&mut base))
+    }
+
+    /// Types `y`, the place a `modify` projection returns, as a store into it takes
+    /// a value: `self.m[k]` of a map reads as the `Option` a lookup answers, and a
+    /// store there takes the value and inserts the key.
+    fn stores_through(&self, y: &Expr) {
+        let Expr::Call { name, args, .. } = y else {
+            return;
+        };
+        if name != crate::project::AT {
+            return;
+        }
+        let Some(mut on) = self.recorded_type(&args[0]) else {
+            return;
+        };
+        let item = match self.impls.place(&on, "atSet") {
+            Some((imp, f)) => crate::types::under_head(imp, &on, &f.ret),
+            None => {
+                on = self.base(&on);
+                match crate::prelude::keyed(Role::IndexStore, &on) {
+                    Some((_, item)) => item.take(&mut on),
+                    None => return,
+                }
+            }
+        };
+        self.record_type(y, &item);
     }
 
     /// The type of the place `step` names inside a place of type `ty`, on the
@@ -7606,6 +7684,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The type recorded for `e`, where the check records.
+    fn recorded_type(&self, e: &Expr) -> Option<Type> {
+        let acc = self.acc.borrow();
+        acc.record.as_ref()?.node_types.get(&e.id()).cloned()
+    }
+
     /// Records `ty` as the type of `e`, for a constant whose place reads it at
     /// another type than its own.
     fn record_type(&self, e: &Expr, ty: &Type) {
@@ -7785,7 +7869,11 @@ impl<'a> Checker<'a> {
                 {
                     Err(cerr!(line, ConcatOperands, l, r))
                 } else {
-                    Err(cerr!(line, ArithOperands, l, r))
+                    let some = |a: &Type, b: &Type| crate::types::option_payload(a) == Some(b);
+                    match some(&l, &r) || some(&r, &l) {
+                        true => Err(cerr!(line, ArithMissing, l, r)),
+                        false => Err(cerr!(line, ArithOperands, l, r)),
+                    }
                 }
             }
             Rem => {
@@ -9169,6 +9257,21 @@ impl<'a> Checker<'a> {
                     crate::types::walk_type(other, &mut |t| err |= matches!(t, Type::Err));
                     if err {
                         return Ok(Type::Err);
+                    }
+                    if crate::types::option_payload(other).is_some() {
+                        let entry = match &args[0] {
+                            Expr::Call { args, .. } if args.len() == 2 => {
+                                let on = self.expr(&args[0], scope, None, fn_ret)?;
+                                self.impls.place(&on, "atSet").is_some()
+                                    || crate::prelude::by_entry(&self.base(&on))
+                            }
+                            _ => false,
+                        };
+                        let target = crate::parser::store_target(&args[0]).filter(|_| entry);
+                        if let Some((_, root, base, _)) = target {
+                            let place = crate::project::path_text(&root, &base);
+                            return Err(cerr!(line, PushMissing, place, other));
+                        }
                     }
                     return Err(cerr!(line, PushReceiver, other));
                 }

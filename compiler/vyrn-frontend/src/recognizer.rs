@@ -752,8 +752,9 @@ impl<'t> Recognizer<'t> {
             }
             Hook::StmtExpr => {
                 self.flags.place = false;
-                if matches!(self.peek(), Tok::Eq) || parser::stored_op(self.peek()).is_some() {
-                    let shape = parser::store_shape(self.view(), open, self.cx.answers);
+                let applies = parser::stored_op(self.peek()).is_some();
+                if matches!(self.peek(), Tok::Eq) || applies {
+                    let shape = parser::store_shape(self.view(), open, applies, self.cx.answers);
                     let at = (first.line, self.here().1);
                     match shape {
                         StoreShape::Place => self.flags.place = true,

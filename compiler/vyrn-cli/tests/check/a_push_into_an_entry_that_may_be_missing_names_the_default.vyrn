@@ -1,0 +1,5 @@
+fn main() -> Int64 {
+    let mut rows: Map<String, Array<Int64>> = [:]
+    rows["a"].push(1)
+    return rows.length
+}

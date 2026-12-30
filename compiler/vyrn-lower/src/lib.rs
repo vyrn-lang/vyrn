@@ -19,6 +19,7 @@ pub mod elide;
 mod fact_flow;
 mod factcert;
 pub use factcert::{Modeled, MODELED};
+pub mod attempts;
 pub mod facts;
 mod fixpoint;
 pub mod insight;

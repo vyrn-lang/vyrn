@@ -7,7 +7,8 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 ## Language
 
 - The type of a map literal's keys. Open: with no type written, `[1: "a"]` and `[(1, 2): "a"]` are refused, because a literal's keys are `String` where nothing says otherwise.
-- A map entry changed in place. Open: `m[k].push(v)` is refused, because `m[k]` is an `Option`, so grouping rows in a `Map<K, Array<V>>` copies the entry each time: `let mut row = m[k].copy() ?? []`, a push, then `m[k] = row`. Blocked by a design of a store through a key the map may not hold.
+- A part of a map entry changed in place. Open: `(m[k] ?? d).field += v` and `f(m[k] ?? d)` with a `modify` parameter are refused; `(m[k] ?? []).push(v)` and `(m[k] ?? 0) += v` are the two forms built. A blocker: a place whose root is an entry, which the emitter has no address for.
+- An `at` that tests for a miss itself, `if i < 0 { return None }`, for a container that keeps its own table. Open: it is refused (`OptionalProjectionSugarName`), and `at` may only return the entry of a map the container holds.
 - A default in a protocol's member, `fn draw(self, depth: Int64 = 0)`. Open: it is refused (`ParamDefault`).
 - The `x` flag of a regular expression, whitespace and comments in a pattern. Open: `std/regex.syntax` and `std/regex.vyrn` have no such mode. Blocked by a grammar design.
 

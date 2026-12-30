@@ -5869,6 +5869,9 @@ fn build_wasm2c(
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
         .arg(native.runtime("wasm-rt-mem-impl")?);
+    if uses.throws {
+        cmd.arg(native.runtime("wasm-rt-exceptions-impl")?);
+    }
     // Only a module that starts a host operation links its source.
     if !uses.ops.is_empty() {
         cmd.arg(native.host_part("ops", vyrn_codegen::toolchain::WASI_OPS_C)?);

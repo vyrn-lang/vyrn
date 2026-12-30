@@ -1373,9 +1373,9 @@ uint32_t w2c_vyrn__gpu_hostHome(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t l
     return !t_worker && s.at && vyrn_gpu_home(&s);
 }
 
-uint32_t w2c_vyrn__gpu_hostDrop(struct w2c_vyrn__gpu* w, uint32_t at) {
+uint32_t w2c_vyrn__gpu_hostDrop(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t end) {
     (void)w;
-    if (!t_worker) vyrn_gpu_drop(GPU_KEY(at));
+    if (!t_worker) vyrn_gpu_drop(GPU_KEY(at), GPU_KEY(end));
     return 0;
 }
 #endif

@@ -1,0 +1,41 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/kernels"
+
+/// Runs of fewer and fewer lanes, so that each may be given a buffer a longer one wrote.
+fn shrinking<D: Kernels>(dev: D) {
+    let mut n = 1000
+    while n > 60 {
+        let wide = dev.fill(n, i -> i * 7 - n)
+        let bytes = dev.fill(n, i -> UInt8(i % 251))
+        let kept = dev.keep(n, i -> wide[i] + Int64(bytes[i]))
+        let all = dev.reduceKept(kept, 3, (x, y) -> x * 31 + y)
+        let twice = dev.map(bytes, b -> Int64(b) * 2)
+        print("\{n} \{wide[n - 1]} \{bytes[n - 1]} \{all} \{twice.length} \{twice[n - 1]}")
+        n = n * 4 / 5
+    }
+}
+
+/// More arrays at once than the host keeps buffers for.
+fn many<D: Kernels>(dev: D) -> Int64 {
+    let mut held: Array<DeviceArray<Int64>> = []
+    for k in 0..40 {
+        held.push(dev.keep(64 + k, i -> i * k))
+    }
+    let mut total = 0
+    for k in 0..40 {
+        total = total * 3 % 1000003 + dev.reduceKept(held[k], 0, (x, y) -> x + y)
+    }
+    return total
+}
+
+fn main() -> Int64 {
+    if let Some(gpu) = Gpu.open() {
+        shrinking(gpu)
+        print("\{many(gpu)} \{many(gpu)}")
+    } else {
+        shrinking(Cpu.threads())
+        print("\{many(Cpu.threads())} \{many(Cpu.threads())}")
+    }
+    return 0
+}

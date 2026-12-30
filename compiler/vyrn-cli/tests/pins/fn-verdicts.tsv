@@ -349,6 +349,10 @@ examples/consume_payload_kept.vyrn	line	yes	no, its effect set is alloc
 examples/consume_payload_kept.vyrn	take	yes	no, its effect set is write-output
 examples/consume_payload_kept.vyrn	go	yes	no, its effect set is alloc, write-output
 examples/consume_payload_kept.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/consumeinline.vyrn	upTo	yes	no, its effect set is alloc
+examples/consumeinline.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/consumeinline.vyrn	firstTwo	no, it keeps an index check	no, its effect set is alloc
+examples/consumeinline.vyrn	grown	yes	no, its effect set is alloc
 examples/consumeloop.vyrn	spliced	yes	no, its effect set is alloc
 examples/consumeloop.vyrn	make	yes	no, its effect set is alloc
 examples/consumeloop.vyrn	lengthsOf	yes	no, its effect set is alloc
@@ -4816,7 +4820,8 @@ std/par.vyrn	sendImage	no, it calls `blockEnd`, which is not trap-free	no, it ca
 std/par.vyrn	waitFor	yes	yes, native
 std/par.vyrn	landing	no, it calls `span`, which is not trap-free	no, its effect set is alloc, trap
 std/par.vyrn	workers	yes	yes, emulated Int64
-std/par.vyrn	share	no, it keeps a division check	yes, emulated Int64
+std/par.vyrn	hands	no, it calls `load32`	no, it calls `load32`
+std/par.vyrn	share	no, it keeps a division check	no, it calls `hands`, which is not a kernel
 std/par.vyrn	min	yes	yes, emulated Int64
 std/password.vyrn	hashCost	yes	no, the value of line 32 is HashCost, not an integer, Float32, Bool or a read array or record of them
 std/password.vyrn	hashPassword	no, it calls `hashPasswordAt`, which is not trap-free	no, its effect set is alloc, random, module-state, trap
@@ -4845,8 +4850,10 @@ std/places.vyrn	units	yes	yes, emulated Int64
 std/places.vyrn	Bump.of	yes	no, the value of line 42 is Bump, not an integer, Float32, Bool or a read array or record of them
 std/places.vyrn	FreeLists.of	yes	no, its effect set is alloc
 std/places.vyrn	listOf	yes	no, the loop is no counter loop
+std/places.vyrn	attempt	no, it calls `load32`	no, it calls `load32`
+std/places.vyrn	abandon	no, it calls `load32`	no, its effect set is alloc, trap
 std/places.vyrn	start	no, it calls `load32`	no, its effect set is alloc, trap
-std/places.vyrn	close	no, it calls `load32`	no, it calls `load32`
+std/places.vyrn	close	no, it calls `load32`	no, its effect set is alloc, trap
 std/places.vyrn	put	no, it calls `load32`	no, its effect set is alloc, trap
 std/places.vyrn	wordOf	yes	yes, emulated Int64
 std/places.vyrn	maskOf	no, it keeps a shift check	yes, emulated Int64
@@ -5574,7 +5581,7 @@ std/tls.vyrn	TlsOutput.write	no, it calls `writeTls`, which is not trap-free	no,
 std/tls.vyrn	Channel.release	no, it calls `ending`, which has no body to judge	no, its effect set is alloc, socket, module-state, trap
 std/tls.vyrn	where$pTlsSide	yes	yes, emulated Int64
 std/tls.vyrn	where$cTlsSide	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
-std/turns.vyrn	runOf	no, it keeps a division check	yes, emulated Int64
+std/turns.vyrn	runOf	no, it keeps a division check	no, it calls `hands`, which is not a kernel
 std/turns.vyrn	runOpen	no, it calls `setAside`, which is not trap-free	no, its effect set is alloc, trap
 std/turns.vyrn	runBlock	no, it calls `malloc`, which is not trap-free	no, its effect set is alloc
 std/turns.vyrn	runSend	no, it calls `store32`	no, it calls `store32`

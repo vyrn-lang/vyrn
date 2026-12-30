@@ -146,6 +146,14 @@ projection `{name}` does not match protocol `{protocol}`: it declares `{want}`, 
 
 [Example](../compiler/vyrn-cli/tests/check/an_impl_admits_no_less_than_its_protocol.vyrn)
 
+## ImplStatesMore
+
+`{head}` states effects of `{member}` that `{protocol}.{member}` rules out for its callers: {more}
+
+- Fix: take them out of the clause, or leave the clause out to have the protocol's
+
+[Example](../compiler/vyrn-cli/tests/refusals/r412_an_impl_that_states_more_effects.vyrn)
+
 ## ImplMethodUndeclared
 
 `{head}` provides `{sig}`, which protocol `{protocol}` does not declare: dispatch knows only a protocol's own method names, so this one is reachable from nowhere; {fix}
@@ -258,7 +266,7 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 
 ## OptionalProjectionSugarName
 
-`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own
+`{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own. An index that may miss returns the entry of a map it holds: `return self.m[k]`
 
 [Example](../compiler/vyrn-cli/tests/check/the_sugar_names_cannot_be_optional.vyrn)
 
@@ -1131,6 +1139,14 @@ arithmetic needs matching numeric operands, found {l} and {r}
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_does_not_mix_with_a_scalar_2.vyrn)
 
+## ArithMissing
+
+arithmetic needs matching numeric operands, found {l} and {r}
+
+- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map
+
+[Example](../compiler/vyrn-cli/tests/check/arithmetic_on_an_entry_that_may_be_missing_names_the_default.vyrn)
+
 ## RangeEnds
 
 `a..b` counts between two integers of one type, found {l} and {r}
@@ -1440,6 +1456,14 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 ## PushReceiver
 
 `push` needs an Array as its first argument, found {other}
+
+## PushMissing
+
+`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing
+
+- Fix: `({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing
+
+[Example](../compiler/vyrn-cli/tests/check/a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn)
 
 ## ArrayOpValue
 
@@ -2245,6 +2269,38 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 
 [Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
 
+## ElseLeaves
+
+`{what}` may not leave a region with an `else`: what the region changed is kept only where it ends
+
+- Fix: set a variable in the region, and leave after it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r408_a_way_out_of_a_region_with_an_else.vyrn)
+
+## ElseChanges
+
+a region with an `else` may not change `{name}` in place, or read it after assigning it, because the `else` finds it as it was before the region
+
+- Fix: change a copy in the region, and assign it: `let mut changed = {name}.copy()`, and at the end `{name} = changed`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r410_a_hidden_copy_in_a_region_with_an_else.vyrn)
+
+## ElseTakes
+
+a region with an `else` may not take `{name}` from outside it, because the `else` finds it as it was before the region
+
+- Fix: take `{name}.copy()`, or move `{name}` after the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn)
+
+## ElseEffects
+
+a `region` with an `else` may only do what the `else` can undo, and this one has {over}{why}
+
+- Fix: do that work before or after the region
+
+[Example](../compiler/vyrn-cli/tests/refusals/r409_an_effect_of_a_region_with_an_else.vyrn)
+
 ## EffectsOverClause
 
 `{name}` states effects of at most {most}, and its body also has {over}{why}
@@ -2252,6 +2308,14 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 - Fix: move that work out of `{name}`, or add the missing effects to its clause
 
 [Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+
+## EffectsOverMember
+
+`{protocol}.{member}` has effects of at most {most} in every impl, and `{name}` also has {over}{why}
+
+- Fix: move that work out of `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r411_an_allocator_that_prints.vyrn)
 
 ## EffectsOfNoFn
 
@@ -2873,7 +2937,7 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. An entry of a map takes a default: `(m[k] ?? []).push(v)`.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 

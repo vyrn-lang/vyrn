@@ -32,6 +32,52 @@ fn a_value_keeps_its_memory_after_its_region() {
     assert_eq!(hosts, format!("exit Some(0)\n{want}"));
 }
 
+/// A full region runs its `else` with every outside name as it was, on each host. A region
+/// inside another, a loop of regions and a function the region calls each give up in turn.
+#[test]
+fn a_full_region_runs_its_else() {
+    let want = "100 6 6 r6 2 2 first\n\
+                8 5 9 xy 1 1 ab\n\
+                122 6 6 r6 2 2 first\n\
+                6 54021\n\
+                16 44136\n\
+                100 100.\n\
+                10 100.\n\
+                outer full.\n\
+                outer full.\n\
+                text small, text big and full\n\
+                208 -1 248\n\
+                122 <li>0</li>\n\
+                -2 <li>0</li>\n\
+                0 none\n";
+    let got = run(&program("other.vyrn"));
+    assert_eq!(got, (Some(0), want.to_string(), String::new()));
+    let hosts = on_every_host(&program(""), "other.vyrn");
+    assert_eq!(hosts, format!("exit Some(0)\n{want}"));
+}
+
+/// No job of such a region is left running, and none of its arrays stays on a device.
+#[test]
+fn a_full_region_leaves_no_job_running() {
+    let want = "332 139 139\n2004020\n2004020\n440 -1\n";
+    let got = run(&program("other_threads.vyrn"));
+    assert_eq!(got, (Some(0), want.to_string(), String::new()));
+    let hosts = on_every_host(&program(""), "other_threads.vyrn");
+    assert_eq!(hosts, format!("exit Some(0)\n{want}"));
+}
+
+/// A region of a task gives up while other tasks wait, and 2,000 regions in a row give up 100
+/// calls deep.
+#[test]
+fn a_full_region_leaves_each_function_it_called() {
+    let rows = (0..20).map(|i| format!(" {i}")).collect::<String>();
+    let want = format!("beforerow{rows}\nbefore full\n0\n0\n0\n0\n0\n3480\n2000\n");
+    let got = run(&program("other_tasks.vyrn"));
+    assert_eq!(got, (Some(0), want.clone(), String::new()));
+    let hosts = on_every_host(&program(""), "other_tasks.vyrn");
+    assert_eq!(hosts, format!("exit Some(0)\n{want}"));
+}
+
 /// No row reads the allocator after its region opens, and the region still holds its slot.
 #[test]
 fn a_region_holds_the_slot_of_its_allocator() {

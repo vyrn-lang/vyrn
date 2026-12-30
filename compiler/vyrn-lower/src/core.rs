@@ -407,6 +407,9 @@ fn put_back<'s>(
         return None;
     };
     let (recv, more) = args.split_first().filter(|_| rebuilds(value))?;
+    if let Some(Expr::Consume { place, .. }) = recv.as_or_default() {
+        return is_place(place, name, steps).then(|| recv.id());
+    }
     if !rebuilds(recv) {
         return is_place(recv, name, steps).then(|| recv.id());
     }
@@ -961,8 +964,6 @@ fn falls_through(body: &mut Body, owes: &Type, said: impl FnOnce(String) -> Said
 /// The tags of a right-hand side the emitter has no reader for.
 fn gaps_rhs(body: &Body, r: &Rhs, out: &mut Vec<String>) {
     match r {
-        // A take of a key has no reader; every other place read or take has.
-        Rhs::Take(Place::Key(..)) => out.push("Take:Key".into()),
         Rhs::Call { callee, kind, .. } => {
             // The emitter reads a declared function, a constructor, a builtin
             // with a row, and a call through a stored value (one call to its
@@ -2157,6 +2158,9 @@ struct Frame {
     pending_receiver: Option<(Name, NodeId, bool)>,
     /// The receiver the statement being built puts back ([`put_back`]).
     puts_back: Option<NodeId>,
+    /// The map entry [`Builder::scrutinee_val`] took for the construct being built,
+    /// which the construct's store puts back.
+    entry: Option<Place>,
     /// How many non-lending calls and operators enclose the expression being
     /// built. The compiled backends drain argument temporaries at each, so a
     /// receiver borrowed under one can be freed there.
@@ -2227,6 +2231,9 @@ struct Frame {
     /// projection declares `read self`, so no construct of its body is its
     /// receiver's last owner ([`Builder::takes_scrutinee`]).
     reading: Vec<Name>,
+    /// How many names there were where the innermost open region with an `else` began. The
+    /// `else` reads each of them, so no `match` in the region is its last owner.
+    outside: usize,
     /// How many `region`s enclose the statement. An arena buffer cannot
     /// grow, so an append inside one is the `concat` call.
     region: u32,
@@ -3058,6 +3065,7 @@ impl<'a> Builder<'a> {
         key: NodeId,
         out: &mut Vec<St>,
     ) {
+        self.lifts_kept(at, out);
         if !yields.iter().any(|v| self.borrows(v)) {
             return;
         }
@@ -3088,7 +3096,11 @@ impl<'a> Builder<'a> {
             _ => None,
         });
         self.named_as(res, first);
-        // A value an inner join keeps outlives this one's arms.
+    }
+
+    /// Moves each value that a join inside an arm of the construct `out[at]` keeps
+    /// out of the arm, because its slot is the frame's: the arms join with it.
+    fn lifts_kept(&mut self, at: usize, out: &mut Vec<St>) {
         if !self.frame.kept.is_empty() {
             let mut kept = Vec::new();
             for s in &mut out[at..] {
@@ -5428,16 +5440,11 @@ impl<'a> Builder<'a> {
                             && (self.seed.contains(&ekey)
                                 || *consuming && self.proto.must_use(&ety)));
                 // Where every element left through the variable, the
-                // container's release frees the buffer alone (field 0 of a
-                // growable array's triple; other containers have no such
-                // buffer). A wrong answer here frees somebody else's storage.
+                // container's release frees the buffer alone, and nothing
+                // where the elements lie in the value itself (`Array<T, N>`).
+                // A wrong answer here frees somebody else's storage.
                 let mut unreached = None;
-                if owned
-                    && matches!(
-                        &*vyrn_frontend::types::resolved(&ity, self.proto.types()),
-                        Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                    )
-                {
+                if owned && !streaming {
                     self.body.loop_buffers.push(sid);
                     let words = self.proto.must_use(&ety).then(|| {
                         let of =
@@ -5547,9 +5554,18 @@ impl<'a> Builder<'a> {
                     self.stmt(open, out)?;
                 }
                 let arena = u32::from(open.is_none());
+                let undone = out
+                    .last()
+                    .is_some_and(|s| crate::attempts::opens(s).is_some());
+                let outside = match undone {
+                    true => self.body.names.len(),
+                    false => self.frame.outside,
+                };
+                let around = std::mem::replace(&mut self.frame.outside, outside);
                 self.frame.region += arena;
                 let r = self.block(body, out);
                 self.frame.region -= arena;
+                self.frame.outside = around;
                 r?;
                 if let Some(St::Block { memory, .. }) = out.last_mut() {
                     *memory = match open {
@@ -6850,6 +6866,17 @@ impl<'a> Builder<'a> {
                 self.keyed(t, construct);
                 Ok((Val::Name(t), true))
             }
+            // The entry a store puts back ([`put_back`]), which no source writes.
+            Expr::Consume { place, line, .. } if self.frame.puts_back == Some(construct) => {
+                let ty = self.ty_of(place)?.into_owned();
+                let at = self.place(place, out)?;
+                self.frame.pending_receiver = None;
+                let t = self.temp(ty, *line);
+                self.frame.entry = Some(at.clone());
+                out.push(St::Let(t, Rhs::Take(at)));
+                self.keyed(t, construct);
+                Ok((Val::Name(t), self.taken_by(t, construct)))
+            }
             Expr::Consume { place, line, id } => match &**place {
                 Expr::Var { name, .. } => {
                     let Some(n) = self.lookup(name) else {
@@ -6912,7 +6939,8 @@ impl<'a> Builder<'a> {
             Takes::Last => info.releases && !info.borrow && !info.is_modify_param(),
             Takes::Part => self.owns(&info.ty),
         };
-        owned && info.heap && !self.frame.reading.contains(&n) && !self.kept_whole(&info.ty)
+        let read = self.frame.reading.contains(&n) || n.index() < self.frame.outside;
+        owned && info.heap && !read && !self.kept_whole(&info.ty)
     }
 
     /// Whether the construct took the temporary `t` it owns: the payloads
@@ -10031,6 +10059,7 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
+                let entry = self.frame.entry.take();
                 let owns = self.owns_boxes(scrutinee, mid, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
@@ -10066,6 +10095,15 @@ impl<'a> Builder<'a> {
                                 self.frame.loop_aliased.insert(res, a);
                             }
                             yields.push(v.clone());
+                            // A default that calls may itself fill the missing entry,
+                            // which the store after it writes over.
+                            if let (Some(at), Pattern::Failure(_)) = (&entry, &arm.pattern) {
+                                if vyrn_frontend::ast::calls_with(ae, &|_| true) {
+                                    let t = self.temp(sty.clone().into_owned(), *line);
+                                    body.push(St::Let(t, Rhs::Take(at.clone())));
+                                    body.push(St::Drop(t, Site::None, 0, None));
+                                }
+                            }
                             body.push(St::Store {
                                 place: Place::Name(res),
                                 value: v,
@@ -10890,6 +10928,9 @@ impl<'a> Builder<'a> {
         // The place the write-back form's receiver leaves, with the end of the
         // statements that state it.
         let mut left = None;
+        // The receiver `consume a[k] ?? d`, built after the other arguments
+        // for the same reason.
+        let mut entry = None;
         // [`Rhs::Call`]'s `write_back`.
         let back = args
             .first()
@@ -11037,6 +11078,10 @@ impl<'a> Builder<'a> {
                 // the call fills it. A field of a value the body owns leaves
                 // with no store too, and the kernel keeps the hole. Any other
                 // place keeps its value, so a take of it is refused.
+                if k == 0 && back && a.as_or_default().is_some() {
+                    entry = Some(a);
+                    continue;
+                }
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
@@ -11096,6 +11141,10 @@ impl<'a> Builder<'a> {
             out.push(St::Let(t, Rhs::Take(place)));
             self.hold(t);
             vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
+        }
+        if let Some(a) = entry {
+            let v = self.val(a, out)?;
+            vs.insert(0, (Arg::Val(v), Capability::Consume));
         }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).
@@ -12838,6 +12887,7 @@ fn typed(
     let mut found = crate::typed::stores(top, &rules, seen);
     found.extend(crate::typed::loops(top, seen));
     found.extend(crate::lanes::refused(top));
+    found.extend(crate::attempts::refused(top));
     found.extend(crate::typed::copies(top, &own.proto));
     found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
     // One sentence per line: a declaration's predicate is also the body
@@ -13414,7 +13464,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
-                    for (line, rule) in judged.lane_rules(i, &sources) {
+                    for (line, rule) in judged.row_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
                 };
@@ -13433,6 +13483,17 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             // Each function that states its own effects, at its declaration: a generic
             // one once, by its first instance that does more.
             let mut told: HashSet<&str> = HashSet::new();
+            // The protocol's member whose clause `f` has.
+            let member = |f: &Function| {
+                program.impls.iter().find_map(|i| {
+                    let decl = program.protocols.iter().rfind(|d| d.name == i.protocol)?;
+                    let of = |m: &&vyrn_frontend::ast::MethodSig| {
+                        m.effects == f.effects && i.member(&m.name).is_some_and(|n| n == f.name)
+                    };
+                    let sig = decl.methods.iter().find(of)?;
+                    Some((decl.name.as_str(), sig.name.as_str()))
+                })
+            };
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
             for (s, at) in built.chain(served) {
@@ -13442,7 +13503,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     continue;
                 }
                 let most = vyrn_frontend::effects::clause(&f.effects);
-                if let Some(rule) = judged.clause_rule(*at, &f.name, most, &sources) {
+                if let Some(rule) = judged.clause_rule(*at, &f.name, most, member(f), &sources) {
                     told.insert(&f.name);
                     say(&mut bounds, file(&f.module, &f.name), f.line, rule);
                 }
