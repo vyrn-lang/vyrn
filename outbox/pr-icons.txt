@@ -1,0 +1,34 @@
+kind: pr
+head: language-icons
+base: main
+title: feat(codekit)!: a language that a project defines shows its own icon
+
+A project can define a language of its own and name an icon for it in `vyrn.json`. Only the playground's tabs drew it, and a wrong path gave no icon and no message.
+
+## What changed
+
+- `FileIcon`, `FileTree`, `Diff` and `Patch` of `std/codekit` take `icons`, the svg of each file that has its own. The playground draws every icon through them: in the tree, tabs, path, status bar, search, source control and changes.
+- The svg may come from a stranger's project. It is percent-encoded and drawn as an image, so no script in it runs, nothing in it loads, and it cannot leave its attribute.
+- In the playground, an icon path that leaves the project, an absolute one and a web address are refused.
+- `examples/dsl` names an icon for its `*.calc` files.
+- VS Code has no way for an extension to set an icon for one file type of a project, so it shows none. `docs/tooling.md` says so.
+
+BREAKING CHANGE: a `vyrn.json` whose `icon` names no file, or is no string, is refused, as a missing `module` already is.
+
+This is on #607 and #608 and lands after them.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| raw search index, bytes (ceiling) | under 192,000 (192,000) | 192,078 (193,000) |
+
+`std/proofs.lock` and the wasm manifest do not move. Allocations were not measured locally.
+
+## Gates
+
+- Before the join with #608: workspace 2,360, sixteen of the ignored suites, and node tests: 140 of the site, 215 of web/ and the VS Code extension.
+- On this head: vyrn-play (36), the editor server (197), the census, surface and parse records (34), residue (2), and `vyrn test site/export.vyrn` (25). `docs/api` is up to date.
+- An svg with a script, an `onload` and quotes is drawn in Chrome, and nothing runs. `an_icon_outside_the_project_is_refused` holds the paths.
+
+Not run: shapesweep, parallel, modelgate, guardmut, a build with debug assertions, Windows, macOS.
