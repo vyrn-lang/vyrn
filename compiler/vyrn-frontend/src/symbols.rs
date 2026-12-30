@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use std::borrow::Cow;
+
 use crate::ast::{
     self, Capability, Expr, Function, GlobalDecl, Head, Intrinsic, MethodSig, Name, ProtocolDecl,
     Speech, Spellings, Stmt, Type, TypeDecl,
@@ -1594,7 +1596,7 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         None => match builtin_method(&tok.text) {
             Some(b) => Some(row(
                 Some(b.row),
-                nowhere(b.name, SymbolKind::Method, hover_of(b.detail, &[])),
+                nowhere(b.name, SymbolKind::Method, hover_of(&b.detail, &[])),
             )),
             None => match crate::prelude::row_of(&tok.text) {
                 Some(at) => {
@@ -3487,6 +3489,13 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     } else {
         "fn"
     };
+    // The members of `UInt<N>` are declared on the type a reader writes, not on its key.
+    let name = match (f.params.first(), crate::ast::owner_of(&f.name)) {
+        (Some(p), Some((_, member))) if p.name == "self" && p.ty.open_int().is_some() => {
+            format!("{}.{member}", say.ty(&p.ty))
+        }
+        _ => say.name(&f.name).to_string(),
+    };
     let ensures = (f.ret_clause.as_ref())
         .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
@@ -3494,7 +3503,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     format!(
         "{} {}{}({}) -> {}{ensures}{}",
         kw,
-        say.name(&f.name),
+        name,
         tp,
         params,
         say.ty(&f.ret).to_string(),
@@ -3814,8 +3823,13 @@ pub fn module_doc(source: &str) -> ModuleDoc {
     let (program, _errs) = parser::parse_accum(tokens);
     let mut exports: Vec<DocExport> = Vec::new();
     // A type's own function (`String.join`) is public with its type.
+    let public = |f: &Function| match ast::owner_of(&f.name) {
+        Some((owner, _)) => (program.type_decls.iter())
+            .all(|t| t.name != owner || (t.exported && t.export_to.is_empty())),
+        None => f.exported && f.export_to.is_empty(),
+    };
     for f in program.functions.iter().filter(|f| !f.is_short()) {
-        if (f.exported || ast::owner_of(&f.name).is_some()) && f.export_to.is_empty() {
+        if public(f) {
             exports.push(DocExport {
                 name: f.name.to_string(),
                 kind: SymbolKind::Function,
@@ -4438,10 +4452,10 @@ fn mods_default_lib() -> SemMods {
 /// A built-in method or function the checker handles inline, such as
 /// `Array.push` or `Logger.info`: a [`crate::prelude::Builtin`] row with hover
 /// text, named by its method spelling. It has no definition site.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BuiltinMethod {
     name: &'static str,
-    detail: &'static str,
+    detail: Cow<'static, str>,
     /// Its index in [`crate::prelude::builtins`].
     row: usize,
 }
@@ -4460,7 +4474,7 @@ fn builtin_methods() -> impl Iterator<Item = (BuiltinMethod, On)> {
     let declared = crate::prelude::METHODS.iter().map(|m| {
         let b = BuiltinMethod {
             name: m.name,
-            detail: m.detail,
+            detail: m.detail.into(),
             row: m.row,
         };
         (b, On::Owner(m.owner))
@@ -4468,7 +4482,7 @@ fn builtin_methods() -> impl Iterator<Item = (BuiltinMethod, On)> {
     let rows = (crate::prelude::builtins().iter().enumerate()).filter_map(|(row, b)| {
         let m = BuiltinMethod {
             name: crate::prelude::method_surface(b.name),
-            detail: b.hover.as_deref()?,
+            detail: b.hover.as_deref()?.into(),
             row,
         };
         Some((m, On::Shapes(b.on)))
@@ -4486,12 +4500,19 @@ fn builtin_method(name: &str) -> Option<BuiltinMethod> {
 /// [`member_completions`].
 fn builtin_methods_for(ty: &Type) -> Vec<BuiltinMethod> {
     let (owner, shape) = (crate::prelude::owner_key(ty), crate::prelude::Shape::of(ty));
+    // `UInt<N>` declares the methods of `UInt8`, whose text names `UInt8`.
+    let sizes = (ty.int_size()).map(|(signed, _)| Type::sized(signed, ast::Norm::param("N")));
+    let family = sizes.as_ref().and_then(crate::types::built_in_key);
     builtin_methods()
-        .filter(|(_, on)| match on {
-            On::Owner(o) => owner == Some(*o),
-            On::Shapes(on) => shape.is_some_and(|s| on.contains(&s)),
+        .filter_map(|(m, on)| match (on, &sizes) {
+            (On::Owner(o), Some(open)) if family == Some(o) && ty.open_int().is_none() => {
+                let detail = m.detail.replace("<N: UInt32>", "");
+                let detail = detail.replace(&open.to_string(), &ty.to_string()).into();
+                Some(BuiltinMethod { detail, ..m })
+            }
+            (On::Owner(o), _) => (owner == Some(o) || family == Some(o)).then_some(m),
+            (On::Shapes(on), _) => shape.is_some_and(|s| on.contains(&s)).then_some(m),
         })
-        .map(|(m, _)| m)
         .collect()
 }
 
@@ -4936,6 +4957,18 @@ mod tests {
         assert!(!labels2.iter().any(|l| l == "copy"), "{labels2:?}");
     }
 
+    /// `UInt<N>` declares `clz` once; each size is offered it under its own name.
+    #[test]
+    fn an_integer_is_offered_its_methods_by_its_own_name() {
+        for (ty, at) in [("Int64", ""), ("UInt8", ""), ("UInt<N>", "<N: UInt32>")] {
+            let src = format!("fn f{at}(n: {ty}) -> {ty} {{\n    return n.clz()\n}}\n");
+            let found = member_completions(&analyze(&src), 2, 14);
+            let clz = found.iter().find(|c| c.label == "clz").expect("offered");
+            let want = format!("fn {ty}.clz{at}(self: {ty}) -> {ty} ");
+            assert!(clz.detail.starts_with(&want), "{}", clz.detail);
+        }
+    }
+
     const TRANSKEY: &str =
         "type TransKey = String where value =~ \"nav\\\\.(home|about)\\\\.label\"\n";
 
@@ -5007,6 +5040,16 @@ mod tests {
         assert_eq!(names, ["b", "A"]);
         assert_eq!(d.exports[0].signature, "fn b() -> Int64");
         assert_eq!(d.exports[1].signature, "type A = { x: Int64 }");
+    }
+
+    #[test]
+    fn module_doc_leaves_out_what_only_named_modules_import() {
+        let src = "export to \"./a\" type W = { x: Int64 }\n\
+                   impl W { fn open(self) -> Int64 { return self.x } }\n";
+        let d = module_doc(src);
+        assert!(d.exports.is_empty());
+        let d = module_doc(&src.replace("export to \"./a\"", "export"));
+        assert_eq!(d.exports.len(), 2);
     }
 
     #[test]

@@ -327,7 +327,7 @@ impl fmt::Display for Norm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let terms = match &self.0 {
             Repr::Const(c) => return write!(f, "{c}"),
-            Repr::Param(p) => return f.write_str(p),
+            Repr::Param(p) => return f.write_str(crate::ast::written_param(p)),
             Repr::Poly(t) => t,
         };
         let (k, rest): (Vec<_>, Vec<_>) = terms.iter().partition(|(m, _)| m.is_empty());
@@ -378,7 +378,7 @@ impl fmt::Display for Atom {
             f.write_str(")")
         };
         match self {
-            Atom::Param(p) => f.write_str(p),
+            Atom::Param(p) => f.write_str(crate::ast::written_param(p)),
             Atom::Div(x, y) | Atom::Rem(x, y) => {
                 operand(f, x)?;
                 f.write_str(if matches!(self, Atom::Div(..)) {

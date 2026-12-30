@@ -1,0 +1,2 @@
+a_method_call_writes_too_many_type_arguments.vyrn:14:15: `Box.none` takes 1 type argument(s), got 2
+a_method_call_writes_too_many_type_arguments.vyrn:16:8: `push` declares no type parameters, so it takes no type arguments

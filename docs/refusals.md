@@ -210,7 +210,7 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 ## ImplHeadCollides
 
-`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`impl<T> {protocol} for {key}<T>`) to cover every instantiation
+`{head}` collides with `{prev}` (line {prev_line}): a call picks an impl of `{protocol}` by the type constructor, and by the operand where the protocol lets it differ, and the two answer one call; write one generic impl (`{whole}`) to cover every instantiation
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 
@@ -934,7 +934,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 the literal {l} never matches a value of type {sty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn)
 
 ## BlockArmAsValue
 
@@ -1218,6 +1218,12 @@ bitwise operators need integer operands, found {l} and {r}
 ## LaneCount
 
 `{what}(..)` takes {lanes} lanes, got {got}
+
+## IntSize
+
+`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits
+
+[Example](../compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn)
 
 ## VectorShape
 
@@ -2931,12 +2937,6 @@ this `push` has no place to write back to, so it would silently do nothing. Its 
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
-## TemplateNoHole
-
-a tagged template `{name}".."` needs at least one `\{{ }}` interpolation; use a plain string otherwise
-
-[Example](../compiler/vyrn-cli/tests/check/row_template_no_hole.vyrn)
-
 ## UnexpectedToken
 
 unexpected token in expression: {found}
@@ -3990,6 +3990,14 @@ this lambda must return {owes} on all paths
 
 [Example](../compiler/vyrn-cli/tests/check/literal_a_negated_literal_in_an_unsigned_slot.vyrn)
 
+## LiteralOpenMisfit
+
+{kind} literal {v} does not fit {ty} at every size: it must fit 8 bits, the smallest
+
+- Fix: write `{ty}({v})`, which keeps the low bits
+
+[Example](../compiler/vyrn-cli/tests/check/an_integer_literal_fits_every_size.vyrn)
+
 ## ShiftOutOfRange
 
 shift amount {amt} is out of range for a {bits}-bit value (valid range is 0..{bits})
@@ -4137,6 +4145,14 @@ missing field `{field}` for `{name}`
 
 [Example](../compiler/vyrn-cli/tests/check/call_args.vyrn)
 
+## RecordTypeArgs
+
+a record built from its values takes no type arguments, and `{name}` has some
+
+- Fix: write the type where the value goes: `let x: {name}<..> = {name}(..)`
+
+[Example](../compiler/vyrn-cli/tests/check/a_record_built_from_values_takes_no_type_arguments.vyrn)
+
 ## DefaultBeforeRequired
 
 `{name}` has a default and `{later}` after it has none: a call leaves out its last arguments, so a parameter after one with a default has a default too
@@ -4153,7 +4169,7 @@ missing field `{field}` for `{name}`
 
 `{shown}` declares no type parameters, so it takes no type arguments
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_method_call_writes_too_many_type_arguments.vyrn)
 
 ## ReceiverType
 

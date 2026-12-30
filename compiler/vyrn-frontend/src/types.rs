@@ -66,6 +66,46 @@ pub fn numeric_conv_target(name: &str) -> Option<Type> {
     }
 }
 
+/// The internal names of a conversion to `Int<N>` and to `UInt<N>`.
+const SIZED: [&str; 2] = ["@int", "@uint"];
+
+/// Whether `name` takes a size and then names an integer: `Int<N>`.
+pub fn is_sized(name: &str) -> bool {
+    matches!(name, "Int" | "UInt")
+}
+
+/// The call `Int<n>(x)` or `UInt<n>(x)` makes: `Int8(x)` at a size the machine
+/// has, and else an internal name with the size as its argument.
+pub fn sized_name(name: &str, args: &[Arg]) -> Option<(String, Vec<Arg>)> {
+    let ("Int" | "UInt", [Arg::Const(n)]) = (name, args) else {
+        return None;
+    };
+    let ty = Type::sized(name == "Int", n.clone());
+    Some(match ty.open_int() {
+        Some(signed) => (SIZED[usize::from(!signed)].to_string(), args.to_vec()),
+        None => (ty.to_string(), Vec::new()),
+    })
+}
+
+/// The type the call `name` with the size `args` converts to, where
+/// [`sized_name`] gave the name.
+pub fn sized_call(name: &str, args: &[Arg]) -> Option<Type> {
+    let at = SIZED.iter().position(|s| *s == name)?;
+    Some(Type::sized(at == 0, args.first()?.norm()?.clone()))
+}
+
+/// Whether [`sized_name`] gave `name`.
+pub fn converts_open(name: &str) -> bool {
+    SIZED.contains(&name)
+}
+
+/// Why `ty` is no integer: `Int<12>`. A size that names a parameter decides later.
+pub fn size_fault(ty: &Type) -> Option<crate::rules::Rule> {
+    ty.open_int()?;
+    let (_, n) = ty.int_size()?;
+    (!n.mentions_param()).then(|| crate::rules::rule!(IntSize, ty))
+}
+
 /// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
@@ -137,6 +177,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Float => "Float64",
         Type::Float32 => "Float32",
         Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
+        Type::App(Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)), _) => k.key(),
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
@@ -154,6 +195,31 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         },
         _ => return None,
     })
+}
+
+/// The keys of the types an impl for `ty` serves: its [`type_key`], and for
+/// `Int<N>` or `UInt<N>` each size's too.
+pub fn served_keys(ty: &Type) -> impl Iterator<Item = Cow<'_, str>> {
+    let sizes: &[&str] = match ty.open_int() {
+        Some(true) => &["Int8", "Int16", "Int32", "Int64"],
+        Some(false) => &["UInt8", "UInt16", "UInt32", "UInt64"],
+        None => &[],
+    };
+    (type_key(ty).into_iter()).chain(sizes.iter().map(|k| Cow::Borrowed(*k)))
+}
+
+/// Whether `ty` is the number type `want`, or one of its sizes where `want` is
+/// `Int<N>` or `UInt<N>`.
+pub fn admits(want: &Type, ty: &Type) -> bool {
+    match want.open_int() {
+        Some(signed) => ty.int_size().is_some_and(|(s, _)| s == signed),
+        None => want == ty,
+    }
+}
+
+/// Whether an impl for the built-in type `ty` is one for the type keyed `key`.
+pub fn serves(ty: &Type, key: &str) -> bool {
+    built_in_key(ty) == Some(key) || served_keys(ty).skip(1).any(|k| k == key)
 }
 
 /// The flattened name of an `impl` method, e.g. `Show$Int64$toString`. `$` is no
@@ -202,7 +268,7 @@ impl Impls {
         let by_key = self.by_key.get_or_init(|| {
             let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
             for (i, b) in self.blocks.iter().enumerate() {
-                if let Some(k) = type_key(&b.ty) {
+                for k in served_keys(&b.ty) {
                     by_key.entry(k.into_owned()).or_default().push(i);
                 }
             }
@@ -1661,16 +1727,35 @@ fn size_go(
     ok
 }
 
-/// Whether `ty` mentions a type or const parameter anywhere inside it.
-pub fn mentions_param(ty: &Type) -> bool {
-    let mut found = false;
+/// Calls `f` with each type, constructor and const parameter `ty` names.
+pub fn each_param(ty: &Type, f: &mut impl FnMut(&str)) {
     walk_type(ty, &mut |t| match t {
-        Type::Param(_) | Type::App(Head::Param(_), _) => found = true,
-        Type::App(_, args) => {
-            found |= (args.iter()).any(|a| matches!(a, Arg::Const(n) if n.mentions_param()))
+        Type::Param(p) => f(p),
+        Type::App(head, args) => {
+            if let Head::Param(p) = head {
+                f(p);
+            }
+            for a in args {
+                if let Arg::Const(n) = a {
+                    n.each_param(&mut |p| f(p));
+                }
+            }
         }
         _ => {}
     });
+}
+
+/// Whether `ty` mentions a type or const parameter anywhere inside it.
+pub fn mentions_param(ty: &Type) -> bool {
+    let mut found = false;
+    each_param(ty, &mut |_| found = true);
+    found
+}
+
+/// Whether `ty` names the type, constructor or const parameter `name`.
+pub fn names_param(ty: &Type, name: &str) -> bool {
+    let mut found = false;
+    each_param(ty, &mut |p| found |= p == name);
     found
 }
 
@@ -1893,6 +1978,10 @@ pub fn substitute(ty: &Type, subst: &(impl Solution + ?Sized)) -> Type {
                     Some(Bound::Ctor(c)) => c.apply(args),
                     _ => Type::App(head.clone(), args.into()),
                 },
+                Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)) => match args.as_slice() {
+                    [Arg::Const(n)] => Type::sized(*k == Intrinsic::Int, n.clone()),
+                    _ => Type::App(head.clone(), args.into()),
+                },
                 _ => Type::App(head.clone(), args.into()),
             }
         }
@@ -2060,7 +2149,9 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
                 fault = const_fault(n, tp, types);
             }
         }
-        fault = fault.take().or_else(|| crate::vector::fault(t, types));
+        fault = (fault.take())
+            .or_else(|| size_fault(t))
+            .or_else(|| crate::vector::fault(t, types));
     });
     fault
 }
@@ -3095,7 +3186,7 @@ pub fn key_hashed(ty: &Type, types: &dyn Decls) -> bool {
 /// `Eq` impls. `None` where it holds a float, which no map keys on.
 pub fn key_packs(ty: &Type, types: &dyn Decls) -> Option<bool> {
     match ty {
-        Type::Int | Type::IntN { .. } | Type::Bool => Some(true),
+        t if t.is_integral() || *t == Type::Bool => Some(true),
         Type::Float | Type::Float32 => None,
         Type::Record(fs) => fs.iter().try_fold(true, |packs, f| {
             Some(key_packs(&resolve(&f.ty, types), types)? && packs)
@@ -3969,6 +4060,14 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
                 .and_then(|(k, a, _)| (k == Intrinsic::ArrayN).then_some(a)))
             {
                 solve_param(p, a, subst);
+            }
+        }
+        _ if let Some(signed) = pty.open_int() => {
+            let (Some((_, p)), Some((s, a))) = (pty.int_size(), aty.int_size()) else {
+                return;
+            };
+            if let Some(p) = p.as_param().filter(|_| s == signed) {
+                (subst.entry(p.clone())).or_insert(Bound::Const(a));
             }
         }
         Type::App(pn, pa) => {

@@ -311,12 +311,9 @@ imports	procImports
 imports	importBlock
 inline	concat
 inline	append
-int32	Int32.clz
-int32	Int32.ctz
-int32	Int32.popcount
-int64	Int64.clz
-int64	Int64.ctz
-int64	Int64.popcount
+int64	IntN.clz
+int64	IntN.ctz
+int64	IntN.popcount
 io	print
 io	printError
 json	sortKeys
@@ -559,6 +556,7 @@ packed	noFields
 packed	fieldCount
 packed	fieldBytes
 packed	fieldText
+packed	zeros
 par	hostWorkers
 par	hostStart
 par	hostJoin
@@ -590,6 +588,7 @@ password	hashPasswordAt
 password	verifyPassword
 password	needsRehash
 perm	perm
+permit	permits	n: value >= 1
 places	units
 places	moveInto
 places	open
@@ -758,6 +757,16 @@ slots	remove
 slots	count
 slots	capacity
 slots	handles
+sql	sql
+sql	listed
+sql	sqlName
+sql	answered
+sql	misplaced
+sql	row
+sqlpool	seatOf
+sqlpool	faultOf
+sqlpool	queried
+sqlpool	changed
 static	staticName
 static	staticHref
 static	staticRoot
@@ -928,12 +937,9 @@ uikit	pagesAround
 uikit	stepsOf
 uikit	currentStep
 uikit	initials
-uint32	UInt32.clz
-uint32	UInt32.ctz
-uint32	UInt32.popcount
-uint64	UInt64.clz
-uint64	UInt64.ctz
-uint64	UInt64.popcount
+uint64	UIntN.clz
+uint64	UIntN.ctz
+uint64	UIntN.popcount
 viewstate	stateOf
 viewstate	shownState
 viewstate	keepState
@@ -1002,6 +1008,16 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+wire	textOf
+wire	isLocal
+wire	encryptedBy
+wire	parseAddress
+wire	newPool	most: value >= 1
+wire	seatIn
+wire	lineOf
+wire	enterApart
+wire	keep
+wire	closePool
 wsaccept	acceptOf
 wsclient	connectWebSocket
 zone	zone

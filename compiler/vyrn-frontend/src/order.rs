@@ -334,7 +334,7 @@ impl Order {
             }
         };
         match (&ty, k.field()) {
-            (Type::Int | Type::IntN { .. } | Type::Bool, _) => Ok(ty),
+            (t, _) if t.is_integral() || *t == Type::Bool => Ok(ty),
             (t, _) if t.is_string() => Ok(ty),
             (_, None) => Err(rule!(OrderElem, order, elem = self.elem.clone())),
             (_, Some(f)) => Err(rule!(OrderKey, order, field = f, ty)),

@@ -1,0 +1,21 @@
+// A program's own `Int<N>` or `UInt<N>` wins over the integers by size, in a type,
+// a literal, a call and a hole.
+
+import { print } from "std/io"
+
+type Int<N: UInt32> = { v: Array<Int64, N> }
+
+fn first<N: UInt32>(x: Int<N>) -> Int64 {
+    return match x.v.length > 0 { true => x.v[0], false => 0 }
+}
+
+fn UInt<N: UInt32>(x: Int64) -> String { return "\{x} of \{Int64(N)}" }
+
+fn main() -> Int64 {
+    let two: Int<2> = Int { v: [4, 5] }
+    print(first(two))
+    print("\{UInt<8>(300)}")
+    let wrong: Int<3> = two
+    let machine: Int<8> = 1
+    return 0
+}
