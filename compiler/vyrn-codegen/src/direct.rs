@@ -12821,6 +12821,8 @@ struct Walked {
     checks: Vec<(Check, bool)>,
     /// Whether each name lives in wasm locals ([`Fn_::core_flats`]).
     flat: Vec<bool>,
+    /// The name built in the caller's storage ([`Fn_::core_home`]).
+    home: Option<Name>,
 }
 
 mod slots {
@@ -13136,8 +13138,44 @@ impl<'a, 'p> Fn_<'a, 'p> {
             pulled: vec![None; core.names.len()],
             checks: Vec::new(),
             flat: Vec::new(),
+            home: None,
         };
         self.core_w.flat = self.core_flats();
+        self.core_w.home = self.core_home();
+    }
+
+    /// The binding that every `return` hands back, at the result's type: it lives in the
+    /// caller's storage from its `let` on, and no return copies it. The storage is apart from
+    /// every argument's, as a literal built there needs too. A body that runs a block in memory
+    /// of its own copies out of it, and so keeps its slot, and so does one that resumes.
+    fn core_home(&self) -> Option<Name> {
+        let body = self.body();
+        if self.dest.is_none() || self.ret.out().is_none() || self.resume.is_some() {
+            return None;
+        }
+        let mut back = None;
+        let mut made = Vec::new();
+        for (s, depth) in body.stmts.iter().flat_map(St::rows) {
+            if s.awaits().is_some() {
+                return None;
+            }
+            match s {
+                St::Return { value, .. } => match value {
+                    Some(Val::Name(n)) if back.is_none_or(|b| b == *n) => back = Some(*n),
+                    _ => return None,
+                },
+                St::Block { memory, .. } if *memory != Memory::Around => return None,
+                St::Let(n, _) if depth == 0 && back.is_none() => {
+                    let info = &body.names[n.index()];
+                    let whole = info.binding.is_some() && !info.borrow;
+                    if whole && self.core_as_is(&info.ty, &self.ret_ty) {
+                        made.push(*n);
+                    }
+                }
+                _ => {}
+            }
+        }
+        back.filter(|n| made.contains(n) && !self.core_flat(n))
     }
 
     /// Emit one function body from the core's statements; call [`Fn_::core_enter`] first. The
@@ -13643,9 +13681,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     let place = match pre {
                         Some(Dest::Slot(off)) => Place::Slot(off),
+                        _ if self.core_w.home == Some(*n) => Place::Local(self.core_out(line)?),
                         _ => Place::Slot(self.core_slot(b, *n, &r, line)?),
                     };
-                    let dest = Dest::of(place).expect("a slot is a destination");
+                    let dest = match place {
+                        Place::Local(out) => Dest::Addr(out, 0),
+                        _ => Dest::of(place).expect("a slot is a destination"),
+                    };
                     self.core_make(m, b, dest, &ty, rhs, taken, line)?;
                     self.core_bind(b, *n, place, ty);
                 }
@@ -13787,6 +13829,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             self.core_hand_slot(&ends, a, *n);
                         }
                         (Some(d), Some(p))
+                    } else if self.core_w.home == Some(*n) {
+                        let out = self.core_out(line)?;
+                        (Some(Dest::Addr(out, 0)), Some(Place::Local(out)))
                     } else if body.names[n.index()].source.starts_with('@') && !core_copy(rhs) {
                         (None, None)
                     } else {
