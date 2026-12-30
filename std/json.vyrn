@@ -9,6 +9,8 @@
 /// byte-stable through a parse and generators can depend on the order.
 
 import { panic, assertEq } from "std/assert"
+import { appendFloat32, appendFloat64, appendInt64, appendUInt64 } from "std/num"
+import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
 
@@ -127,66 +129,72 @@ fn sortKeysFields(fs: Array<JsonField>) -> Array<JsonField> {
     return out
 }
 
-/// The lowercase 2-digit hex of a byte.
-fn hex2(b: UInt8) -> String {
-    // Index the literal: `bytes()` would build a 16-element array per call.
-    let db = "0123456789abcdef"
-    let mut out: Array<UInt8> = []
-    out.push(db[Int64(b >> 4)])
-    out.push(db[Int64(b & 15)])
-    return match stringFromBytes(out) {
-        Ok(v) => v,
-        Err(e) => "",
+/// Appends `s` to `out` as it is.
+///
+/// The encoders `jsonEncoders` generates call the exported writers, so `toJson`
+/// builds one array of bytes and no `Json` tree.
+export fn writeRaw(out: modify Array<UInt8>, s: String) -> Unit {
+    let mut i = 0
+    while i < s.byteLength {
+        out.push(s[i])
+        i = i + 1
     }
 }
 
-/// `s` as a quoted JSON string literal. Escapes `"`, `\` and the C0 controls
-/// (short forms if JSON has one, `\u00XX` otherwise); passes other UTF-8
-/// through raw.
-fn emitString(s: String) -> String {
-    let ba = bytes(s)
-    let mut out: Array<UInt8> = []
+/// Appends `s` as a quoted JSON string literal. Escapes `"`, `\` and the C0
+/// controls (short forms if JSON has one, `\u00XX` otherwise); passes other
+/// UTF-8 through raw.
+export fn writeString(out: modify Array<UInt8>, s: String) -> Unit {
     out.push('"')
-    for b in ba {
-        if b == '"' {
-            out.push('\\')
-            out.push('"')
-        } else if b == '\\' {
-            out.push('\\')
-            out.push('\\')
-        } else if b == '\x08' {
-            out.push('\\')
-            out.push('b')
-        } else if b == '\t' {
-            out.push('\\')
-            out.push('t')
-        } else if b == '\n' {
-            out.push('\\')
-            out.push('n')
-        } else if b == '\x0c' {
-            out.push('\\')
-            out.push('f')
-        } else if b == '\r' {
-            out.push('\\')
-            out.push('r')
-        } else if b < 32 {
-            out.push('\\')
-            out.push('u')
-            out.push('0')
-            out.push('0')
-            let h = hex2(b)
-            let hb = bytes(h)
-            out.push(hb[0])
-            out.push(hb[1])
-        } else {
+    let mut i = 0
+    while i < s.byteLength {
+        let b = s[i]
+        if b >= 32 && b != '"' && b != '\\' {
             out.push(b)
+        } else {
+            writeEscape(out, b)
         }
+        i = i + 1
     }
     out.push('"')
-    return match stringFromBytes(out) {
-        Ok(v) => v,
-        Err(e) => "",
+}
+
+/// Appends the escape of `b`, which is `"`, `\` or a C0 control.
+fn writeEscape(out: modify Array<UInt8>, b: UInt8) -> Unit {
+    out.push('\\')
+    if b == '"' || b == '\\' {
+        out.push(b)
+    } else if b == '\x08' {
+        out.push('b')
+    } else if b == '\t' {
+        out.push('t')
+    } else if b == '\n' {
+        out.push('n')
+    } else if b == '\x0c' {
+        out.push('f')
+    } else if b == '\r' {
+        out.push('r')
+    } else {
+        let digits = "0123456789abcdef"
+        writeRaw(out, "u00")
+        out.push(digits[Int64(b >> 4)])
+        out.push(digits[Int64(b & 15)])
     }
+}
+
+/// Appends the `,` before an item or a member, unless it is the first: then
+/// the byte before it is the `[` or `{` that opened its list, and no value
+/// ends in one.
+export fn writeComma(out: modify Array<UInt8>) -> Unit {
+    let last = out[out.length - 1]
+    if last != '[' && last != '{' {
+        out.push(',')
+    }
+}
+
+/// The text the writers built.
+export fn writtenText(out: Array<UInt8>) -> String {
+    return stringFromBytes(out) ?? panic("json: a writer appends whole strings and ASCII")
 }
 
 /// Whether `raw` is a JSON number:
@@ -236,125 +244,103 @@ fn numberOk(raw: String) -> Bool {
     return i == ba.length
 }
 
-/// A `JNum`'s raw text; panics if it is not a JSON number. `JNum` is a public
-/// constructor over any `String`, so the check sits where every writer emits.
-fn emitNumber(raw: String) -> String {
+/// Panics: `raw` is not a JSON number.
+fn notANumber(raw: String) -> Unit {
+    panic("json: `" + raw + "` is not a usable number \u{2014} a `JNum` holds the RAW text of a JSON number (`-?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?`); text that is not one belongs in a `JStr`, which is escaped")
+}
+
+/// Appends a `JNum`'s raw text; panics if it is not a JSON number. `JNum` is a
+/// public constructor over any `String`, so the check sits where every writer
+/// emits.
+fn writeNumber(out: modify Array<UInt8>, raw: String) -> Unit {
     if !numberOk(raw) {
-        panic("json: `" + raw + "` is not a usable number \u{2014} a `JNum` holds the RAW text of a JSON number (`-?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?`); text that is not one belongs in a `JStr`, which is escaped")
+        notANumber(raw)
     }
-    return raw.copy()
+    writeRaw(out, raw)
 }
 
-fn emitArr(items: Array<Json>) -> String {
-    let mut out = "["
-    let mut i = 0
-    for it in items {
-        if i > 0 {
-            out = out + ","
+/// Appends `j` as compact JSON.
+fn writeValue(out: modify Array<UInt8>, j: Json) -> Unit {
+    match j {
+        JNull => writeRaw(out, "null"),
+        JBool(b) => writeRaw(out, if b { "true" } else { "false" }),
+        JNum(raw) => writeNumber(out, raw),
+        JStr(s) => writeString(out, s),
+        JArr(items) => {
+            out.push('[')
+            for it in items {
+                writeComma(out)
+                writeValue(out, it)
+            }
+            out.push(']')
         }
-        out = out + emit(it)
-        i = i + 1
-    }
-    return out + "]"
-}
-
-fn emitObj(fields: Array<JsonField>) -> String {
-    let mut out = "{"
-    let mut i = 0
-    for f in fields {
-        if i > 0 {
-            out = out + ","
+        JObj(fields) => {
+            out.push('{')
+            for f in fields {
+                writeComma(out)
+                writeString(out, f.key)
+                out.push(':')
+                writeValue(out, f.value)
+            }
+            out.push('}')
         }
-        out = out + emitString(f.key) + ":" + emit(f.value)
-        i = i + 1
     }
-    return out + "}"
 }
 
 /// Emit `j` as compact JSON, field order as stored.
 ///
-/// The writers and `jsonEq` recurse at about two frames a level,
-/// so a tree nested past about 450 levels traps at the engine's call cap.
-/// `parseJson` refuses input past 128 levels, so only a tree a program builds
-/// that deep can reach the cap; bounding it is the program's job.
+/// The writers and `jsonEq` recurse, so a tree nested deep enough traps at the
+/// engine's call cap. `parseJson` refuses input past 128 levels, so only a tree
+/// a program builds that deep can reach the cap; bounding it is the program's
+/// job.
 export fn emit(j: Json) -> String {
-    return match j {
-        JNull => "null",
-        JBool(b) => if b { "true" } else { "false" },
-        JNum(raw) => emitNumber(raw),
-        JStr(s) => emitString(s),
-        JArr(items) => emitArr(items),
-        JObj(fields) => emitObj(fields),
-    }
+    let mut out: Array<UInt8> = []
+    writeValue(out, j)
+    return writtenText(out)
 }
 
-/// `n` spaces, built as bytes: a string append per character would make
-/// pretty printing at least cubic in nesting depth.
-fn spaces(n: Int64) -> String {
-    let mut b: Array<UInt8> = []
-    b.reserve(n)
+/// Appends a line end and `n` spaces.
+fn writeLine(out: modify Array<UInt8>, n: Int64) -> Unit {
+    out.push('\n')
     let mut i = 0
     while i < n {
-        b.push(' ')
+        out.push(' ')
         i = i + 1
     }
-    return stringFromBytes(b) ?? panic("spaces: ASCII spaces are UTF-8")
 }
 
-/// The pretty printer's one accumulator. Returning strings per level would
-/// copy every child's output into its parent, and a `modify` parameter copies
-/// at every call. `emitPretty` resets it, copies the result out and empties it.
-let mut prettyOut = ""
-
-fn prettyIntoAt(j: Json, indent: Int64, depth: Int64) {
+/// Appends `j` as indented JSON, its own line indented by `depth` levels.
+fn writePretty(out: modify Array<UInt8>, j: Json, indent: Int64, depth: Int64) -> Unit {
     match j {
-        JNull => {
-            prettyOut = prettyOut + "null"
-        }
-        JBool(b) => {
-            prettyOut = prettyOut + (if b { "true" } else { "false" })
-        }
-        JNum(raw) => {
-            prettyOut = prettyOut + emitNumber(raw)
-        }
-        JStr(s) => {
-            prettyOut = prettyOut + emitString(s)
-        }
+        JNull => writeValue(out, j),
+        JBool(b) => writeValue(out, j),
+        JNum(raw) => writeValue(out, j),
+        JStr(s) => writeValue(out, j),
         JArr(items) => {
-            if items.length == 0 {
-                prettyOut = prettyOut + "[]"
-            } else {
-                let pad = spaces((depth + 1) * indent)
-                prettyOut = prettyOut + "[\n"
-                let mut i = 0
-                for it in items {
-                    if i > 0 {
-                        prettyOut = prettyOut + ",\n"
-                    }
-                    prettyOut = prettyOut + pad
-                    prettyIntoAt(it, indent, depth + 1)
-                    i = i + 1
-                }
-                prettyOut = prettyOut + "\n" + spaces(depth * indent) + "]"
+            out.push('[')
+            for it in items {
+                writeComma(out)
+                writeLine(out, (depth + 1) * indent)
+                writePretty(out, it, indent, depth + 1)
             }
+            if items.length > 0 {
+                writeLine(out, depth * indent)
+            }
+            out.push(']')
         }
         JObj(fields) => {
-            if fields.length == 0 {
-                prettyOut = prettyOut + "{}"
-            } else {
-                let pad = spaces((depth + 1) * indent)
-                prettyOut = prettyOut + "{\n"
-                let mut i = 0
-                for f in fields {
-                    if i > 0 {
-                        prettyOut = prettyOut + ",\n"
-                    }
-                    prettyOut = prettyOut + pad + emitString(f.key) + ": "
-                    prettyIntoAt(f.value, indent, depth + 1)
-                    i = i + 1
-                }
-                prettyOut = prettyOut + "\n" + spaces(depth * indent) + "}"
+            out.push('{')
+            for f in fields {
+                writeComma(out)
+                writeLine(out, (depth + 1) * indent)
+                writeString(out, f.key)
+                writeRaw(out, ": ")
+                writePretty(out, f.value, indent, depth + 1)
             }
+            if fields.length > 0 {
+                writeLine(out, depth * indent)
+            }
+            out.push('}')
         }
     }
 }
@@ -362,11 +348,9 @@ fn prettyIntoAt(j: Json, indent: Int64, depth: Int64) {
 /// Emit `j` as indented JSON, `indent` spaces per level, field order as
 /// stored. Empty arrays and objects stay compact (`[]`, `{}`).
 export fn emitPretty(j: Json, indent: Int64) -> String {
-    prettyOut = ""
-    prettyIntoAt(j, indent, 0)
-    let out = prettyOut.copy()
-    prettyOut = ""
-    return out
+    let mut out: Array<UInt8> = []
+    writePretty(out, j, indent, 0)
+    return writtenText(out)
 }
 
 /// Deep structural equality, as equality of canonical emits: `emit` is
@@ -376,20 +360,62 @@ export fn jsonEq(a: Json, b: Json) -> Bool {
     return emit(a) == emit(b)
 }
 
+/// Opens or closes an object or an array: `byte` is the bracket.
+export fn writeMark(out: modify Array<UInt8>, byte: UInt8) -> Unit {
+    out.push(byte)
+}
+
+/// Begins an object's member with a key known when the encoder was written:
+/// `head` is the key as JSON, then `:`.
+export fn writeMember(out: modify Array<UInt8>, head: String) -> Unit {
+    writeComma(out)
+    writeRaw(out, head)
+}
+
+/// Begins an object's member named `key`.
+export fn writeKey(out: modify Array<UInt8>, key: String) -> Unit {
+    writeComma(out)
+    writeString(out, key)
+    out.push(':')
+}
+
+export fn writeInt64(out: modify Array<UInt8>, n: Int64) -> Unit {
+    appendInt64(out, n)
+}
+
+export fn writeUInt64(out: modify Array<UInt8>, n: UInt64) -> Unit {
+    appendUInt64(out, n)
+}
+
+/// Appends `x`; panics if it is `NaN` or infinite, which no JSON number is.
+export fn writeFloat64(out: modify Array<UInt8>, x: Float64) -> Unit {
+    if x - x != 0.0 {
+        notANumber(x.toString())
+    }
+    appendFloat64(out, x)
+}
+
+/// `writeFloat64` for a `Float32`.
+export fn writeFloat32(out: modify Array<UInt8>, x: Float32) -> Unit {
+    if x - x != Float32(0.0) {
+        notANumber(x.toString())
+    }
+    appendFloat32(out, x)
+}
+
 /// Writes the encoders `toJson` calls: for each root, the function that renders
-/// its value, and for each node, the function that builds its `Json` tree.
-/// Generated source cannot spell this module's reserved names, so it writes
-/// them as `VyrnRt_` placeholders the compiler folds back.
+/// its value, and for each node, the function that appends its value to the
+/// document. Generated source cannot spell this module's reserved names, so it
+/// writes them as `VyrnRt_` placeholders the compiler folds back.
 export gen fn jsonEncoders(t: TypeArg) -> Code {
     let mut out = vyrn""
     for r in t.roots {
         let n = t.nodes[r]
-        // Bound, not returned inline: an argument temporary's tree would leak.
         out = out + vyrn"""
             fn \{name(n.shape.name)}(v: \{n.code}) -> String {
-                let t: VyrnRt_Json = \{jsonEncoder(t, r)}(v)
-                let s = VyrnRt_emit(t)
-                return s
+                let mut out: Array<UInt8> = []
+                \{jsonEncoder(t, r)}(out, v)
+                return VyrnRt_writtenText(out)
             }
 
             """
@@ -397,7 +423,7 @@ export gen fn jsonEncoders(t: TypeArg) -> Code {
     let mut i = 0
     for each in t.nodes {
         out = out + vyrn"""
-            fn \{jsonEncoder(t, i)}(v: \{each.code}) -> VyrnRt_Json {
+            fn \{jsonEncoder(t, i)}(out: modify Array<UInt8>, v: \{each.code}) -> Unit {
                 \{jsonEncoderBody(t, i)}
             }
 
@@ -412,6 +438,11 @@ gen fn jsonEncoder(t: TypeArg, i: Int64) -> Name {
     return name("e" + t.nodes[i].shape.name)
 }
 
+/// `name` as a member's key: its JSON text, then `:`.
+fn keyHead(name: String) -> String {
+    return emit(JStr(name.copy())) + ":"
+}
+
 gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     // A `where` type or a union encodes as its base.
@@ -419,30 +450,38 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         return jsonEncoderBody(t, n.args[0])
     }
     if n.kind == "record" {
-        return vyrn"""
-            \{jsonFields(t, n, false)}
-            return VyrnRt_JObj(fs)
-            """
+        return jsonFields(t, n, false)
     }
     if n.kind == "option" {
-        return vyrn"return match v { Some(x) => \{jsonEncoder(t, n.args[0])}(x), None => VyrnRt_JNull }"
+        return vyrn"""
+            match v {
+                Some(x) => \{jsonEncoder(t, n.args[0])}(out, x),
+                None => VyrnRt_writeRaw(out, "null"),
+            }
+            """
     }
     if n.kind == "array" {
         return vyrn"""
-            let mut out: Array<VyrnRt_Json> = []
-            for it in v { out.push(\{jsonEncoder(t, n.args[0])}(it)) }
-            return VyrnRt_JArr(out)
+            VyrnRt_writeMark(out, '[')
+            for it in v {
+                VyrnRt_writeComma(out)
+                \{jsonEncoder(t, n.args[0])}(out, it)
+            }
+            VyrnRt_writeMark(out, ']')
             """
     }
     if n.kind == "map" {
         // An `Int64` key is the decimal text `toString` writes.
         let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
         return vyrn"""
-            let mut fs: Array<VyrnRt_JsonField> = []
+            VyrnRt_writeMark(out, '{')
             for k in v.keys() {
-                fs = match v[k] { Some(x) => fs.push(VyrnRt_JsonField { key: \{key}, value: \{jsonEncoder(t, n.args[1])}(x) }), None => fs }
+                if let Some(x) = v[k] {
+                    VyrnRt_writeKey(out, \{key})
+                    \{jsonEncoder(t, n.args[1])}(out, x)
+                }
             }
-            return VyrnRt_JObj(fs)
+            VyrnRt_writeMark(out, '}')
             """
     }
     if n.kind == "result" {
@@ -452,7 +491,7 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             arms = arms + jsonVariant(t, m, t.nodes[i].ctors[k]) + vyrn", "
             k = k + 1
         }
-        return vyrn"return match v { \{arms} }"
+        return vyrn"match v { \{arms} }"
     }
     if n.kind == "cases" {
         let mut arms = vyrn""
@@ -464,13 +503,22 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         return vyrn"match v { \{arms} }"
     }
     if n.kind == "Bool" {
-        return vyrn"return VyrnRt_JBool(v)"
+        return vyrn"""VyrnRt_writeRaw(out, if v { "true" } else { "false" })"""
     }
-    // Copied: `v` is a `read` parameter and the tree outlives the call.
     if n.kind == "String" {
-        return vyrn"return VyrnRt_JStr(v.copy())"
+        return vyrn"VyrnRt_writeString(out, v)"
     }
-    return vyrn"return VyrnRt_JNum(v.toString())"
+    if n.kind == "Float64" {
+        return vyrn"VyrnRt_writeFloat64(out, v)"
+    }
+    if n.kind == "Float32" {
+        return vyrn"VyrnRt_writeFloat32(out, v)"
+    }
+    // Every other number is an integer that one of these two holds.
+    if n.kind.startsWith("U") {
+        return vyrn"VyrnRt_writeUInt64(out, UInt64(v))"
+    }
+    return vyrn"VyrnRt_writeInt64(out, Int64(v))"
 }
 
 /// The node of the record the node `i` holds, below each `where` it declares.
@@ -479,12 +527,12 @@ gen fn jsonRecordOf(t: TypeArg, i: Int64) -> Int64 {
     return if n.kind == "where" { jsonRecordOf(t, n.args[0]) } else { i }
 }
 
-/// Pushes each field of the record `n` into a new `fs`: read off `v`, or if
-/// `n` is a union's member off the binders of its pattern, which binds no
-/// field with one value.
+/// Writes the record `n` as an object: each field read off `v`, or if `n` is a
+/// union's member off the binders of its pattern, which binds no field with one
+/// value.
 gen fn jsonFields(t: TypeArg, n: TypeNode, bound: Bool) -> Code {
     let mut fields = vyrn"""
-        let mut fs: Array<VyrnRt_JsonField> = []
+        VyrnRt_writeMark(out, '{')
 
         """
     let mut i = 0
@@ -494,18 +542,22 @@ gen fn jsonFields(t: TypeArg, n: TypeNode, bound: Bool) -> Code {
         let at = if bound { vyrn"\{name("p" + i.toString())}" } else { vyrn"v.\{name(m.name)}" }
         if fixed {
             fields = fields + vyrn"""
-                fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonLiteral(t, f)} })
+                VyrnRt_writeMember(out, \{keyHead(m.name) + jsonLiteral(t, f)})
 
                 """
         } else if f.kind == "option" {
-            // A `None` field is omitted; `push` returns the array.
+            // A `None` field is omitted.
             fields = fields + vyrn"""
-                fs = match \{at} { Some(x) => fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, f.args[0])}(x) }), None => fs }
+                if let Some(x) = \{at} {
+                    VyrnRt_writeMember(out, \{keyHead(m.name)})
+                    \{jsonEncoder(t, f.args[0])}(out, x)
+                }
 
                 """
         } else {
             fields = fields + vyrn"""
-                fs.push(VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, m.args[0])}(\{at}) })
+                VyrnRt_writeMember(out, \{keyHead(m.name)})
+                \{jsonEncoder(t, m.args[0])}(out, \{at})
 
                 """
         }
@@ -513,20 +565,14 @@ gen fn jsonFields(t: TypeArg, n: TypeNode, bound: Bool) -> Code {
             i = i + 1
         }
     }
-    return fields
+    return fields + vyrn"VyrnRt_writeMark(out, '}')"
 }
 
-/// The one value of a literal type, in wire form.
-gen fn jsonLiteral(t: TypeArg, n: TypeNode) -> Code {
-    let text = n.members[0].name
+/// The one value of a literal type as JSON.
+gen fn jsonLiteral(t: TypeArg, n: TypeNode) -> String {
+    let text = n.members[0].name.copy()
     let base = t.nodes[n.args[0]].shape.kind
-    if base == "String" {
-        return vyrn"VyrnRt_JStr(\{text})"
-    }
-    if base == "Bool" {
-        return if text == "true" { vyrn"VyrnRt_JBool(true)" } else { vyrn"VyrnRt_JBool(false)" }
-    }
-    return vyrn"VyrnRt_JNum(\{text})"
+    return if base == "String" { emit(JStr(text)) } else { text }
 }
 
 /// One match arm for a member of a union of records: its record if a field
@@ -535,7 +581,7 @@ gen fn jsonLiteral(t: TypeArg, n: TypeNode) -> Code {
 gen fn jsonCase(t: TypeArg, m: TypeMember, tag: Code, flat: Bool) -> Code {
     let n = t.nodes[jsonRecordOf(t, m.args[0])].shape
     if n.members.length == 0 {
-        return vyrn"\{tag} => { return VyrnRt_JStr(\{m.name}) }"
+        return vyrn"\{tag} => VyrnRt_writeRaw(out, \{emit(JStr(m.name.copy()))})"
     }
     let mut binds = vyrn""
     let mut i = 0
@@ -547,19 +593,25 @@ gen fn jsonCase(t: TypeArg, m: TypeMember, tag: Code, flat: Bool) -> Code {
         }
     }
     let pattern = if i == 0 { vyrn"\{tag}" } else { vyrn"\{tag}(\{binds})" }
-    let value = if flat { vyrn"VyrnRt_JObj(fs)" } else { vyrn"VyrnRt_JObj([VyrnRt_JsonField { key: \{m.name}, value: VyrnRt_JObj(fs) }])" }
-    return vyrn"""
-        \{pattern} => {
-            \{jsonFields(t, n, true)}
-            return \{value}
-        }
-        """
+    if flat {
+        return vyrn"\{pattern} => { \{jsonFields(t, n, true)} }"
+    }
+    return vyrn"\{pattern} => { \{jsonTagged(m.name, jsonFields(t, n, true))} }"
 }
 
 /// One match arm for a case of `Result`, `{"Ok":<v>}`. `tag` is the case as
 /// generated code names it.
 gen fn jsonVariant(t: TypeArg, m: TypeMember, tag: Code) -> Code {
-    return vyrn"\{tag}(p0) => VyrnRt_JObj([VyrnRt_JsonField { key: \{m.name}, value: \{jsonEncoder(t, m.args[0])}(p0) }])"
+    return vyrn"\{tag}(p0) => { \{jsonTagged(m.name, vyrn"\{jsonEncoder(t, m.args[0])}(out, p0)")} }"
+}
+
+/// Writes `{"tag":<value>}`, where `value` writes the value.
+gen fn jsonTagged(tag: String, value: Code) -> Code {
+    return vyrn"""
+        VyrnRt_writeRaw(out, \{"{" + keyHead(tag)})
+        \{value}
+        VyrnRt_writeMark(out, '}')
+        """
 }
 
 /// A cursor over one document, which `std/jsonread`'s functions read. It is
@@ -602,11 +654,3 @@ test "sortKeys orders every object recursively and moves nothing stored" {
     // The source tree keeps its stored order.
     assertEq(emit(j), "{\"b\":1,\"a\":{\"z\":null,\"y\":null}}")
 }
-
-test "hex2 writes two lowercase nibbles" {
-    assertEq(hex2(0), "00")
-    assertEq(hex2(9), "09")
-    assertEq(hex2(31), "1f")
-    assertEq(hex2(255), "ff")
-}
-import { stringFromBytes } from "std/text"
