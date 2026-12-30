@@ -1,0 +1,6 @@
+a_copied_part_that_writes_state_ends_its_borrow.vyrn:21:0: `names` is written here while `names` still reads out of it
+line 20: ... and `names` is used again here
+  fix: `names.copy()` on line 20, so `names` is a value of its own
+a_copied_part_that_writes_state_ends_its_borrow.vyrn:21:0: `names` is written here while `s` still reads out of it
+line 22: ... and `s` is used again here
+  fix: `names[..].copy()` on line 20, so `s` is a value of its own

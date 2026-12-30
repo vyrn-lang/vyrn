@@ -48,50 +48,6 @@ export type VonImport = { export names: Array<String>, module: String }
 /// A document: its header, its value, and the 1-based place where the value starts.
 export type VonDoc = { export imports: Array<VonImport>, export value: Von, export line: Int64, export col: Int64 }
 
-/// A hand-written copy: `Von` reaches itself, so the structural copy has no
-/// bottom and is refused. As `std/json`'s `impl Copy for Json`.
-impl Copy for Von {
-    fn copy(self) -> Von {
-        return match self {
-            VRecord(n, fs) => VRecord(n.copy(), copyVonFields(fs)),
-            VVariant(n, xs) => VVariant(n.copy(), copyVonArray(xs)),
-            VArray(xs) => VArray(copyVonArray(xs)),
-            VMap(es) => VMap(copyVonEntries(es)),
-            VStr(s) => VStr(s.copy()),
-            VInt(s) => VInt(s.copy()),
-            VFloat(s) => VFloat(s.copy()),
-            VBool(b) => VBool(b),
-        }
-    }
-}
-
-/// `copy` over a list of values; `xs.copy()` is refused for this element type.
-export fn copyVonArray(xs: Array<Von>) -> Array<Von> {
-    let mut out: Array<Von> = []
-    for x in xs {
-        out.push(x.copy())
-    }
-    return out
-}
-
-/// `copy` over a list of record fields, for the same reason.
-export fn copyVonFields(fs: Array<VonField>) -> Array<VonField> {
-    let mut out: Array<VonField> = []
-    for f in fs {
-        out.push(VonField { name: f.name.copy(), value: f.value.copy(), line: f.line })
-    }
-    return out
-}
-
-/// `copy` over a list of map entries, for the same reason.
-export fn copyVonEntries(es: Array<VonEntry>) -> Array<VonEntry> {
-    let mut out: Array<VonEntry> = []
-    for e in es {
-        out.push(VonEntry { key: e.key.copy(), value: e.value.copy(), line: e.line })
-    }
-    return out
-}
-
 // The reader walks `lex()`'s tokens. `lex` emits no token for `//`, and a
 // string literal is one token, so a `{` in a comment or a string is never
 // structure. `///` arrives as `doc` tokens, skipped wherever they appear.

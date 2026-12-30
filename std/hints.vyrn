@@ -38,7 +38,7 @@
 /// ```
 
 import { report, Severity, Warning, Error } from "std/diag"
-import { Json, copyJson, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, tagOf } from "std/jsondec"
 import { assert, assertEq } from "std/assert"
@@ -69,7 +69,7 @@ export fn policyOf(configText: String, key: String) -> Result<HintPolicy, String
     for f in top {
         if f.key == key {
             found = true
-            section = copyJson(f.value)
+            section = f.value.copy()
         }
     }
     if found == false {

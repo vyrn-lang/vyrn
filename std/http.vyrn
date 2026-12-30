@@ -20,7 +20,7 @@
 /// `GET(pattern, proc)` could not do that: a type parameter cannot name a type to
 /// `fromJson`.
 
-import { Json, JsonField, copyJson, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a } from "std/hash"
@@ -768,7 +768,7 @@ fn httpSingleOf(j: Json, key: String) -> Option<Json> {
     }
     // An owned copy: lending the element would pin the caller's parsed document.
     if fs[0].key == key {
-        return Some(copyJson(fs[0].value))
+        return Some(fs[0].value.copy())
     }
     return None
 }
