@@ -2428,7 +2428,7 @@ pub fn written_name<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<&'a str> {
 
 /// The base of the declaration `ty` names, under its type arguments, where
 /// `wanted` answers for the base as declared.
-fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option<Type> {
+pub fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Option<Type> {
     let d = types.decl(decl_name(ty)?).filter(|d| wanted(&d.base))?;
     let Type::App(_, args) = ty else {
         return Some(d.base.clone());
@@ -2916,38 +2916,12 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
             types,
         );
     }
-    // An alias with no `where` to one of these is interchangeable with its
-    // resolved form.
-    let transparent = |b: &Type| {
-        is_sum_alias(b)
-            || b.is_string()
-            || matches!(
-                b,
-                Type::Int
-                | Type::IntN { .. }
-                | Type::Float
-                | Type::Float32
-                | Type::Bool
-                | Type::App(Head::Intrinsic(Intrinsic::Map), _)
-                | Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                | Type::App(Head::Intrinsic(Intrinsic::ArrayN), _)
-                // A named function type is its structural form.
-                | Type::Fn(..)
-            )
-    };
-    if let Type::Named(n) = to {
-        if let Some(d) = types.decl(n) {
-            if d.predicate.is_none() && transparent(&d.base) {
-                return assignable_d(from, &d.base, width, depth + 1, types);
-            }
-        }
+    // An alias with no `where` is interchangeable with what it names.
+    if let Some(base) = aliased(to, types) {
+        return assignable_d(from, &base, width, depth + 1, types);
     }
-    if let Type::Named(n) = from {
-        if let Some(d) = types.decl(n) {
-            if d.predicate.is_none() && transparent(&d.base) {
-                return assignable_d(&d.base, to, width, depth + 1, types);
-            }
-        }
+    if let Some(base) = aliased(from, types) {
+        return assignable_d(&base, to, width, depth + 1, types);
     }
     // A named type decays to its base scalar, and a refinement to its base.
     if let Type::Named(n) = from {
@@ -3301,6 +3275,61 @@ pub fn result_payloads(ty: &Type) -> Option<(&Type, &Type)> {
 /// `type Maybe = Option<Int64>`.
 pub fn is_sum_alias(base: &Type) -> bool {
     matches!(base, Type::Enum(vs) if crate::sums::of_variants(vs).is_some())
+}
+
+/// Whether `d` is an alias with no `where`: of a scalar, a function type or a
+/// constructor the compiler supplies. A record or a union of its own is none.
+pub fn names(d: &TypeDecl) -> bool {
+    d.predicate.is_none()
+        && match &d.base {
+            Type::App(Head::Intrinsic(_), _) | Type::Fn(..) => true,
+            Type::Int | Type::IntN { .. } | Type::Float | Type::Float32 | Type::Bool => true,
+            b => is_sum_alias(b) || b.is_string(),
+        }
+}
+
+/// What `ty` names, where its declaration is an alias ([`names`]), applied to
+/// the arguments `ty` writes.
+pub fn aliased<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, Type>> {
+    let d = types.decl(decl_name(ty)?).filter(|d| names(d))?;
+    Some(match ty {
+        Type::App(..) => resolved(ty, types),
+        _ => Cow::Borrowed(&d.base),
+    })
+}
+
+/// What `ty` names at the end of a chain of aliases, where it names one.
+pub fn chained(ty: &Type, types: &dyn Decls) -> Option<Type> {
+    let mut ty = Cow::Borrowed(ty);
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(n) = decl_name(&ty).filter(|_| !ty.is_string()) {
+        // An alias that names itself ends at nothing.
+        if seen.iter().any(|s| s == n) {
+            return None;
+        }
+        seen.push(n.to_string());
+        let d = types.decl(n).filter(|d| d.predicate.is_none())?;
+        ty = Cow::Owned(based(&ty, types, |_| fits_kinds(d, &ty, types))?);
+        if names(d) {
+            return Some(ty.into_owned());
+        }
+    }
+    None
+}
+
+/// Whether each argument `ty` writes has the kind of the parameter of `d` it is
+/// for, a constant in the range of its type.
+pub fn fits_kinds(d: &TypeDecl, ty: &Type, types: &dyn Decls) -> bool {
+    let args: &[Arg] = match ty {
+        Type::App(_, args) => args,
+        _ => &[],
+    };
+    let fits = |(tp, a): (&crate::ast::TypeParam, &Arg)| match a {
+        Arg::Type(_) => tp.kind == crate::ast::Kind::Type,
+        Arg::Const(n) => tp.kind.int_type().is_some() && const_fault(n, tp, types).is_none(),
+        _ => false,
+    };
+    d.type_params.len() == args.len() && d.type_params.iter().zip(args).all(fits)
 }
 
 /// What a `lazy T` field defers, or `None` for a field not forced on read.

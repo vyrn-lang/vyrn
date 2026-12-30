@@ -1,0 +1,3 @@
+type Row<T, N: UInt32> = { cells: Array<T, N> }
+impl<T, N: UInt32> Row<T, N> { fn width() -> Int64 { return N } }
+fn main() -> Int64 { return Row<Int64>.width() }

@@ -582,6 +582,10 @@ rules! {
         "`@{name}` writes `{other}`, which line {line} declares already";
     ValidatedBaseNotScalar { name }
         "`{name}` must have a scalar base (Int64, sized int, Float64, Bool, or String)";
+    AliasLoop { name } "`{name}` names itself, so it is no type: write the type it stands for";
+    AliasOfRule { name, base }
+        "`{name}` names `{base}`, which has a `where` of its own: use `{base}`, or write the \
+        base of `{base}` and a `where`";
     PredicateCalls { kind, name }
         "{kind} predicate for `{name}` may call only a `-> Bool` function of \
         its own module, passing its binds";

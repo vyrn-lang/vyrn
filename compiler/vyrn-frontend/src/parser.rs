@@ -4542,13 +4542,30 @@ impl<'a> Build<'a> {
             }
             self.at += 2;
         }
+        // `Box<Int64, 4>.of(xs)`: the type is the receiver, as in `Box.of(xs)`,
+        // and its arguments go first in the call's.
+        let of = (!type_args.is_empty() && self.at_rule(Kind::Folded)).then(|| {
+            self.at += 2;
+            let id = self.spelled();
+            let member = self.ident();
+            self.at += 1;
+            let ty = Expr::Var {
+                id: spelled,
+                name: std::mem::replace(&mut name, member),
+                line,
+            };
+            (id, ty)
+        });
         // `Index<xs>?(i)`: the arguments of a value type, then `?`.
         let fallible = fallible || self.at_rule(Kind::Fallible);
         if self.at_rule(Kind::Fallible) {
             self.at += 3;
         }
         if self.eat(&Tok::LParen) {
-            let mut args = Vec::new();
+            let (id, form, mut args) = match of {
+                Some((id, ty)) => (id, CallForm::Method, vec![ty]),
+                None => (spelled, CallForm::Plain, Vec::new()),
+            };
             self.exprs_to_paren(&mut args);
             return if fallible {
                 Expr::TryConstruct {
@@ -4564,8 +4581,8 @@ impl<'a> Build<'a> {
                     self.words.push((line, spelled.col()));
                 }
                 Expr::Call {
-                    id: spelled,
-                    form: CallForm::Plain,
+                    id,
+                    form,
                     mark: Mark::Plain,
                     name,
                     args,
