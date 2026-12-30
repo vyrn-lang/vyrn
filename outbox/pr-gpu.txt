@@ -1,0 +1,48 @@
+kind: pr
+head: gpu-kernels-as-data
+base: main
+title: feat: the compiler gives a function's checked code as data, and std/spirv makes the GPU's module
+
+This branch holds #619.
+
+The compiler hands a library the checked code of a function as data, and `std/spirv`, a library in Vyrn, makes the GPU's module of it. The compiler no longer writes SPIR-V.
+
+## What changed
+
+- **One intrinsic.** `translated(f, with)` in `std/fncode` is constant bytes: what `with` makes of `f`'s checked code while the program compiles. `with` is an exported `gen fn(CheckedCode) -> Translation`, so any library can translate for another target. `CheckedCode` is a small form of its own, not the compiler's core.
+- **SPIR-V moved.** `std/spirv` replaces `spirv.rs`, and `std/gpu` calls it as any program can.
+- **Shared kernels.** `std/kerneltests` compares a device's results with the CPU's, for any translator.
+- **Settings.** A translator states the settings it reads (`Translation.reading`), and `--set` with any other name is refused. A translator that fails a check of its own is named with the function it was given.
+- **Refusals.** What no `CheckedCode` holds, the compiler refuses. What a target cannot do, its translator refuses, at the user's line. Every refused program stays refused on the same line. The ten sentences about kernels say "a device" instead of "a GPU".
+- **Fix.** A `gen fn` that called a member of a type could reach module state and was accepted. It is refused now. One that called a member was refused where the program had an impure function of the same name. It is accepted now.
+
+BREAKING CHANGE: `vyrn build --target spirv` is gone, use `translated`. `--native-float` is `--set native-float`.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| lines, against test-tools, without tests, pins and generated pages | | compiler +2,381/-2,823, std +1,872/-31 |
+| recorded wasm that moves | | clidemo, clifail and fielddocs, 13, 21 and 21 bytes smaller |
+| allocations, `vyrn check` of 373 roots | | none moves by more than 0.08% |
+| allocations, build of the site | 9,924,392 | 9,923,840 |
+| Tesla T4 | | 15 programs and `tests/gpu/speed.vyrn` give the CPU's results, and `spirv-val` accepts 63 modules (before the join with test-tools; 66 modules on lavapipe since) |
+| refusals lost / gained | | 0 / 1 |
+| `vyrn run`, a program with one kernel, its translation cached | 100 ms | 118 ms |
+| `vyrn build --target wasm`, 100 kernels, no cache | 149 ms | 852 ms |
+| `vyrn build --target wasm`, one kernel, cached | 65 ms | 75 ms |
+
+A page's build now reads std's stored proofs for what only a `gen fn` reaches, as `vyrn run` does.
+
+## Gates
+
+On the join with test-tools (966e0be3):
+
+- workspace 2,418 of 2,418, and the same with debug assertions
+- the ignored suites, 56 of 56, with `tests/gpu` on lavapipe and `spirv-val`; `guardmut` 1 of 1. The parser's record failed once, for a renamed type, and was written again
+- `std/proofs.lock`, the pins and the wasm manifest written once
+- vyrn-genwasm 5, editor server 197, playground 36, web and VS Code 215
+- site: every `site/app` test, the export's 25, the guide's programs, 141 node tests. The search index's ceilings go to 218,500 bytes and 34,800 gzipped
+- `check-corpus.sh`: of the roots both have, only the ten the `Corpus-Moves` trailers name differ
+- `check-allocs.sh`: pass, 0.1% limit
+- `vyrn doc --std --verify`: up to date
