@@ -608,16 +608,27 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
     return Ok(Int64(UInt32(buf)))
 }
 
-// Maps. A `Map` header is `{ keys, vals, len, cap, idx }`: buffer addresses at
-// 0 and 4, `Int64` counts at 8 and 16, the index at 24. `keys` and `vals` are
-// columns in insertion order. `idx` is `cap * 2` `Int64` buckets,
-// each a position plus one so zero is empty; `len <= cap` keeps it at most
-// half full, so a probe always reaches an empty bucket. A grow or a remove
-// rebuilds the index.
+// Maps. A `Map` header is `{ keys, vals, len, cap, idx, used, known }`: buffer
+// addresses, the count of entries, the capacity, the index's address, how many
+// positions of the columns are taken, and how many of `order` are. `keys` and
+// `vals` are columns in insertion order. `idx` is one block of `UInt32`: `cap * 2`
+// buckets, each a position plus one so zero is empty; `cap` hashes, one per
+// position; and `order`, `cap` positions. `used <= cap` keeps the buckets at most
+// half full, so a probe always reaches an empty one.
 //
-// One body serves every key layout. `kind` names it, `klen` is its byte count,
-// and the key travels as an `Int64`: the value for an `Int64` key, else an
-// address.
+// A removal leaves a hole: a position no bucket names, whose hash is zero. A
+// stored hash has its top bit set, so none is zero. The last taken position is
+// never a hole, and `mapRemoveAt` closes the holes once they outnumber the
+// entries, so a walk of the columns costs what the entries do. `mapSettle`
+// closes them; only a map its caller owns is settled, because an address into a
+// column stays good while the map is read.
+//
+// `mapNth` finds entry `i` of a map with holes. `order[i]` is its position for
+// each `i < known`, and `order[known]` is where the search for the next goes on.
+// Without holes entry `i` is at position `i`, and neither is read.
+//
+// `kind` names a key's layout for a lookup, `klen` is its byte count, and the
+// key travels as an `Int64`: the value for an `Int64` key, else an address.
 //
 //   0  bytes        a 4-byte pointer to an `Array<UInt8>` block, which a
 //                   String is; FNV-1a over its bytes; `strCmp`
@@ -629,15 +640,13 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 //                   `klen` bytes, the stored String's hash of the same bytes;
 //                   equal when the stored String is `klen` bytes long and
 //                   they match. Never stored
-//   4  impls        the key's own `Hashable` hash in 8 bytes, then the key
-//                   in `klen` bytes, padded to 8. The emitter calls the
-//                   key type's `hash` and `eq`; the runtime reads only the
-//                   stored hash, through `mapProbe`
+//
+// Any other key is hashed and compared by its type's `hash` and `eq`, which the
+// emitter calls; the runtime reads only its stored hash, through `mapProbe`.
 //
 // The hashes are not observable: the columns decide every visible order.
 // `std/hash`'s `fnv1a` works on an `Array<UInt8>`, not an address, so the two
-// stay separate. The layout branch is on an emitter constant; k-nucleotide
-// measured no gain from three specialized bodies.
+// stay separate.
 
 /// FNV-1a over the `n` bytes at `p`.
 fn mapHash(p: Int32, n: Int32) -> UInt64 {
@@ -674,30 +683,16 @@ export fn hashStringV(s: String) -> UInt64 {
     return h
 }
 
-/// The bytes one key column entry takes.
-fn mapKeyStride(kind: Int32, klen: Int32) -> Int32 {
-    if kind == 1 {
-        return 8
-    }
-    if kind == 2 {
-        return klen
-    }
-    if kind == 4 {
-        return 8 + ((klen + 7) & -8)
-    }
-    return 4
-}
-
-/// `map_probe`: from bucket `from`, the first bucket that is empty or holds
-/// an entry whose stored hash is `h`, in a kind-4 map whose key column
-/// entries are `ks` bytes. The emitter compares the entry's key through `eq`
-/// and probes on from the next bucket when it differs.
-export fn mapProbe(keys: Int32, ks: Int32, idx: Int32, nb: Int32, h: UInt64, from: Int32) -> Int32 {
+/// `map_probe`: from bucket `from`, the first of the `nb` buckets that is empty
+/// or names an entry whose stored hash is `h`. The emitter compares the entry's
+/// key through `eq` and probes on from the next bucket when it differs.
+export fn mapProbe(idx: Int32, nb: Int32, h: Int32, from: Int32) -> Int32 {
     let mask = nb - 1
+    let hashes = idx + nb * 4 - 4
     let mut s = from & mask
     while true {
-        let ent = Int32(load64(idx + s * 8))
-        if ent == 0 || load64(keys + (ent - 1) * ks) == h {
+        let ent = Int32(load32(idx + s * 4))
+        if ent == 0 || Int32(load32(hashes + ent * 4)) == h {
             return s
         }
         s = (s + 1) & mask
@@ -716,7 +711,7 @@ fn mapBytesEq(a: Int32, b: Int32, n: Int32) -> Bool {
     return true
 }
 
-/// Whether entry `i`'s key equals `key` under a byte layout (0, 2 or 3).
+/// Whether the key at position `i` equals `key` under a byte layout (0, 2 or 3).
 fn mapKeyEq(kind: Int32, klen: Int32, keys: Int32, i: Int32, key: Int64) -> Bool {
     if kind == 2 {
         return mapBytesEq(keys + i * klen, Int32(key), klen)
@@ -728,138 +723,122 @@ fn mapKeyEq(kind: Int32, klen: Int32, keys: Int32, i: Int32, key: Int64) -> Bool
     return Int32(load64At(stored, "Array.len")) == klen && mapBytesEq(stored + 16, Int32(key), klen)
 }
 
-/// `map_slot`: the bucket that holds `key`, or the first empty one after its
-/// hash; a lookup and an insert share it. `nb` is a power of two.
+/// `map_find`: the position of `key`, or its hash as the index stores it, which
+/// is negative and which `mapAppend` takes.
 ///
-/// Callers pick the lane by `kind` themselves: under wasmtime one more call
-/// level cost k-nucleotide 20 percent (PLAN-0125-runtime section 6, step 5).
-/// This lane hashes an `Int64` with SplitMix64's finalizer and compares bits;
-/// `mapSlotBytes` hashes with FNV-1a and compares through `mapKeyEq`.
-fn mapSlotI64(keys: Int32, idx: Int32, nb: Int32, key: Int64) -> Int32 {
-    let mask = nb - 1
-    let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
-    let m2: UInt64 = 0x94d0_49bb_1331_11eb
-    let mut h: UInt64 = UInt64(key)
-    h = (h ^ (h >> 30)) * m1
-    h = (h ^ (h >> 27)) * m2
-    let mut s = Int32(h ^ (h >> 31)) & mask
+/// The two lanes are apart because an `Int64` key is compared without a look at
+/// its hash, and because one more call level cost k-nucleotide 20 percent.
+export fn mapFind(kind: Int32, klen: Int32, keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
+    if kind == 1 {
+        return mapFindI64(keys, key, idx, cap)
+    }
+    return mapFindBytes(kind, klen, keys, key, idx, cap)
+}
+
+fn mapFindI64(keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
+    let h = mapStored(hashInt64V(key))
+    if cap == 0 {
+        return h
+    }
+    let mask = cap * 2 - 1
+    let mut s = h & mask
     while true {
-        let ent = Int32(load64(idx + s * 8))
-        if ent == 0 || Int64(load64(keys + (ent - 1) * 8)) == key {
-            return s
+        let ent = Int32(load32(idx + s * 4))
+        if ent == 0 {
+            return h
+        }
+        if Int64(load64(keys + (ent - 1) * 8)) == key {
+            return ent - 1
         }
         s = (s + 1) & mask
     }
-    return s
+    return h
 }
 
-fn mapSlotBytes(kind: Int32, klen: Int32, keys: Int32, idx: Int32, nb: Int32, key: Int64) -> Int32 {
-    let mask = nb - 1
+fn mapFindBytes(kind: Int32, klen: Int32, keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
     let mut p = Int32(key)
     let mut n = klen
     if kind == 0 {
         n = Int32(load64At(p, "Array.len"))
         p = p + 16
     }
-    let mut s = Int32(mapHash(p, n)) & mask
+    let h = mapStored(mapHash(p, n))
+    if cap == 0 {
+        return h
+    }
+    let nb = cap * 2
+    let mut s = h
     while true {
-        let ent = Int32(load64(idx + s * 8))
+        s = mapProbe(idx, nb, h, s)
+        let ent = Int32(load32(idx + s * 4))
         if ent == 0 {
-            return s
+            return h
         }
         if mapKeyEq(kind, klen, keys, ent - 1, key) {
-            return s
+            return ent - 1
         }
+        s = s + 1
+    }
+    return h
+}
+
+/// A hash as the index stores it: its low 32 bits, the top one set.
+fn mapStored(h: UInt64) -> Int32 {
+    return Int32(UInt32(h) | 0x8000_0000)
+}
+
+/// Names position `i`, whose hash is `h`, in the first empty of the `nb` buckets
+/// after its hash.
+fn mapPut(idx: Int32, nb: Int32, h: Int32, i: Int32) {
+    let mask = nb - 1
+    let mut s = h & mask
+    while load32(idx + s * 4) != 0 {
+        s = (s + 1) & mask
+    }
+    store32(idx + s * 4, UInt32(i + 1))
+}
+
+/// The bucket that names position `i`, whose hash is `h`.
+fn mapBucket(idx: Int32, nb: Int32, h: Int32, i: Int32) -> Int32 {
+    let mask = nb - 1
+    let mut s = h & mask
+    while Int32(load32(idx + s * 4)) != i + 1 {
         s = (s + 1) & mask
     }
     return s
 }
 
-/// `map_find`: the entry's position, or -1. `mapReserve` keeps a non-zero
-/// `cap` paired with an index, so a null `idx` there is a defect.
-export fn mapFind(kind: Int32, klen: Int32, keys: Int32, len: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
-    if len <= 0 || cap <= 0 {
-        return -1
+/// `map_append`: takes the next position of the map at `hdr` for a key it does
+/// not hold, whose stored hash is `h`, and returns it. The emitter stores the
+/// key, of `ks` bytes, and the value, of `esz`.
+export fn mapAppend(hdr: Int32, h: Int32, ks: Int32, esz: Int32) -> Int32 {
+    if load32At(hdr, "Map.used") == load32At(hdr, "Map.cap") {
+        mapReserve(hdr, ks, esz)
     }
-    let mut s: Int32 = 0
-    if kind == 1 {
-        s = mapSlotI64(keys, idx, cap * 2, key)
-    } else {
-        s = mapSlotBytes(kind, klen, keys, idx, cap * 2, key)
-    }
-    return Int32(load64(idx + s * 8)) - 1
+    let i = Int32(load32At(hdr, "Map.used"))
+    let nb = Int32(load32At(hdr, "Map.cap")) * 2
+    let idx = Int32(load32At(hdr, "Map.idx"))
+    store32(idx + (nb + i) * 4, UInt32(h))
+    mapPut(idx, nb, h, i)
+    store32At(hdr, "Map.used", UInt32(i + 1))
+    store64At(hdr, "Map.len", load64At(hdr, "Map.len") + 1)
+    return i
 }
 
-/// `map_put`: indexes entry `i`, whose key is already in the column.
-export fn mapPut(kind: Int32, klen: Int32, keys: Int32, idx: Int32, nb: Int32, i: Int32) {
-    let mut key: Int64 = 0
-    if kind == 1 {
-        key = Int64(load64(keys + i * 8))
-    } else if kind == 2 {
-        key = Int64(UInt32(keys + i * klen))
-    } else {
-        key = Int64(load32(keys + i * 4))
-    }
-    let mut s: Int32 = 0
-    if kind == 1 {
-        s = mapSlotI64(keys, idx, nb, key)
-    } else {
-        s = mapSlotBytes(kind, klen, keys, idx, nb, key)
-    }
-    store64(idx + s * 8, UInt64(Int64(i) + 1))
-}
-
-/// `map_put_hashed`: `mapPut` for kind 4, whose column entries are `ks`
-/// bytes and lead with the key's hash. The key is absent from the index, so
-/// the first empty bucket after its hash takes it. Kind 4 has an entry of its
-/// own so that `mapPut`, which k-nucleotide runs per insert, tests no kind
-/// more.
-export fn mapPutHashed(keys: Int32, ks: Int32, idx: Int32, nb: Int32, i: Int32) {
-    let mask = nb - 1
-    let mut s = Int32(load64(keys + i * ks)) & mask
-    while load64(idx + s * 8) != 0 {
-        s = (s + 1) & mask
-    }
-    store64(idx + s * 8, UInt64(Int64(i) + 1))
-}
-
-/// `map_reindex`: rebuilds the index from the columns, after a grow or a
-/// remove.
-export fn mapReindex(kind: Int32, klen: Int32, keys: Int32, len: Int32, idx: Int32, nb: Int32) {
-    if nb <= 0 {
-        return
-    }
-    fill(idx, 0, nb * 8)
-    let mut i: Int32 = 0
-    if kind == 4 {
-        let ks = mapKeyStride(kind, klen)
-        while i < len {
-            mapPutHashed(keys, ks, idx, nb, i)
-            i = i + 1
-        }
-        return
-    }
-    while i < len {
-        mapPut(kind, klen, keys, idx, nb, i)
-        i = i + 1
-    }
-}
-
-/// `map_reserve`: room for one more entry in the map at `hdr`, whose values are
-/// `esz` bytes each. Capacity goes 0 to 4, then doubles, for both columns; the
-/// index is rebuilt, because `nb` changed. The emitter checks `len + 1 > cap`
-/// first, so an insert that fits pays no call.
-export fn mapReserve(kind: Int32, klen: Int32, hdr: Int32, esz: Int32) {
+/// Makes room in the map at `hdr`, which has no free position: closes its holes,
+/// and grows it unless they were a quarter of it. A quarter keeps the entries
+/// moved per insert under four. Capacity goes 0 to 4, then doubles.
+fn mapReserve(hdr: Int32, ks: Int32, esz: Int32) {
+    mapSettle(hdr, ks, esz)
     let len = Int32(load64At(hdr, "Map.len"))
-    let cap = Int32(load64At(hdr, "Map.cap"))
-    if len + 1 <= cap {
+    let cap = Int32(load32At(hdr, "Map.cap"))
+    if len < cap - (cap >> 2) {
         return
     }
     let mut nc: Int32 = 4
     if cap != 0 {
         nc = cap * 2
     }
-    let ks = mapKeyStride(kind, klen)
     // In 64 bits: the product may not fit 32; `malloc` judges it.
     let nk = malloc(Int64(nc) * Int64(ks))
     let ok = Int32(load32At(hdr, "Map.keys"))
@@ -871,47 +850,175 @@ export fn mapReserve(kind: Int32, klen: Int32, hdr: Int32, esz: Int32) {
     copy(nv, ov, len * esz)
     free(ov)
     store32At(hdr, "Map.vals", UInt32(nv))
-    store64At(hdr, "Map.cap", UInt64(Int64(nc)))
+    store32At(hdr, "Map.cap", UInt32(nc))
     let ni = malloc(Int64(nc) * 16)
-    free(Int32(load32At(hdr, "Map.idx")))
+    let oi = Int32(load32At(hdr, "Map.idx"))
+    fill(ni, 0, nc * 8)
+    let hashes = ni + nc * 8
+    copy(hashes, oi + cap * 8, len * 4)
+    free(oi)
     store32At(hdr, "Map.idx", UInt32(ni))
-    mapReindex(kind, klen, nk, len, ni, nc * 2)
+    let mut i: Int32 = 0
+    while i < len {
+        mapPut(ni, nc * 2, Int32(load32(hashes + i * 4)), i)
+        i = i + 1
+    }
 }
 
-/// `map_remove_at`: shifts the survivors after position `i` down in both
-/// columns, keeping insertion order, then rebuilds the index. The emitter
-/// releases the entry's key and value first.
-export fn mapRemoveAt(kind: Int32, klen: Int32, hdr: Int32, esz: Int32, i: Int32) {
-    let len = Int32(load64At(hdr, "Map.len"))
-    let rest = len - i - 1
-    let ks = mapKeyStride(kind, klen)
-    let kb = Int32(load32At(hdr, "Map.keys")) + i * ks
-    copy(kb, kb + ks, rest * ks)
-    let vb = Int32(load32At(hdr, "Map.vals")) + i * esz
-    copy(vb, vb + esz, rest * esz)
-    store64At(hdr, "Map.len", UInt64(Int64(len - 1)))
-    mapReindex(kind, klen, Int32(load32At(hdr, "Map.keys")), len - 1, Int32(load32At(hdr, "Map.idx")), Int32(load64At(hdr, "Map.cap")) * 2)
-}
-
-/// `map_keys_copy`: the key column copied into an `Array` block of its own.
-/// The emitter copies keys that own heap afterwards.
-export fn mapKeysCopy(kind: Int32, klen: Int32, hdr: Int32) -> Int32 {
-    let len = Int32(load64At(hdr, "Map.len"))
-    let ks = mapKeyStride(kind, klen)
-    if kind == 4 {
-        let h = arrBlock(Int64(len), klen)
-        let keys = Int32(load32At(hdr, "Map.keys"))
-        let mut i: Int32 = 0
-        while i < len {
-            copy(h + 16 + i * klen, keys + i * ks + 8, klen)
-            i = i + 1
+/// `map_remove_at`: makes a hole of position `i`, whose key and value the
+/// emitter has released.
+export fn mapRemoveAt(hdr: Int32, ks: Int32, esz: Int32, i: Int32) {
+    let nb = Int32(load32At(hdr, "Map.cap")) * 2
+    let mask = nb - 1
+    let idx = Int32(load32At(hdr, "Map.idx"))
+    let hashes = idx + nb * 4
+    // The probes past the freed bucket must not end at it, so each later bucket
+    // of the run whose hash starts at or before it moves back into it.
+    let mut gap = mapBucket(idx, nb, Int32(load32(hashes + i * 4)), i)
+    let mut s = (gap + 1) & mask
+    let mut ent = load32(idx + s * 4)
+    while ent != 0 {
+        let home = Int32(load32(hashes + Int32(ent) * 4 - 4))
+        if ((s - home) & mask) >= ((s - gap) & mask) {
+            store32(idx + gap * 4, ent)
+            gap = s
         }
-        store64At(h, "Array.len", UInt64(len))
+        s = (s + 1) & mask
+        ent = load32(idx + s * 4)
+    }
+    store32(idx + gap * 4, 0)
+    store32(hashes + i * 4, 0)
+    let len = Int32(load64At(hdr, "Map.len")) - 1
+    let mut used = Int32(load32At(hdr, "Map.used"))
+    let first = used == len + 1
+    store64At(hdr, "Map.len", UInt64(Int64(len)))
+    while used > 0 && load32(hashes + used * 4 - 4) == 0 {
+        used = used - 1
+    }
+    store32At(hdr, "Map.used", UInt32(used))
+    mapForget(hdr, hashes + nb * 2, first, i, used)
+    if used - len > len {
+        mapSettle(hdr, ks, esz)
+    }
+}
+
+/// Keeps of the map's `order` what stands before position `i`, which became a
+/// hole: nothing when it is the first. The search goes on from `i`, or from
+/// `used` when the positions before `i` are free again too.
+fn mapForget(hdr: Int32, order: Int32, first: Bool, i: Int32, used: Int32) {
+    if first {
+        store32At(hdr, "Map.known", 0)
+        store32(order, 0)
+        return
+    }
+    let known = Int32(load32At(hdr, "Map.known"))
+    let mut lo: Int32 = 0
+    let mut hi = known
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if Int32(load32(order + mid * 4)) < i {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo < known {
+        store32At(hdr, "Map.known", UInt32(lo))
+        let mut from = i
+        if used < i {
+            from = used
+        }
+        store32(order + lo * 4, UInt32(from))
+    }
+}
+
+/// `map_nth`: the position of entry `i` of the map at `hdr`, which has holes and
+/// more than `i` entries. Entries read in order cost constant time each, and a
+/// removal costs a later read at most the entries after it.
+export fn mapNth(hdr: Int32, i: Int32) -> Int32 {
+    let hashes = Int32(load32At(hdr, "Map.idx")) + Int32(load32At(hdr, "Map.cap")) * 8
+    let order = hashes + Int32(load32At(hdr, "Map.cap")) * 4
+    let mut known = Int32(load32At(hdr, "Map.known"))
+    if i >= known {
+        let mut at = Int32(load32(order + known * 4))
+        while known <= i {
+            at = mapRun(hashes, at)
+            store32(order + known * 4, UInt32(at))
+            at = at + 1
+            known = known + 1
+        }
+        // In the block: a hole keeps the entries under the capacity.
+        store32(order + known * 4, UInt32(at))
+        store32At(hdr, "Map.known", UInt32(known))
+    }
+    return Int32(load32(order + i * 4))
+}
+
+/// `map_settle`: closes the holes of the map at `hdr`, moving each run of entries
+/// down in both columns, so positions `0..len` are the entries.
+export fn mapSettle(hdr: Int32, ks: Int32, esz: Int32) {
+    let used = Int32(load32At(hdr, "Map.used"))
+    let len = Int32(load64At(hdr, "Map.len"))
+    if used == len {
+        return
+    }
+    let nb = Int32(load32At(hdr, "Map.cap")) * 2
+    let keys = Int32(load32At(hdr, "Map.keys"))
+    let vals = Int32(load32At(hdr, "Map.vals"))
+    let idx = Int32(load32At(hdr, "Map.idx"))
+    let hashes = idx + nb * 4
+    let mut to: Int32 = 0
+    let mut from: Int32 = 0
+    while to < len {
+        from = mapRun(hashes, from)
+        let start = from
+        let first = to
+        while from < used && load32(hashes + from * 4) != 0 {
+            let h = Int32(load32(hashes + from * 4))
+            // An entry already moved names a position below this one, so one
+            // bucket names this position.
+            store32(idx + mapBucket(idx, nb, h, from) * 4, UInt32(to + 1))
+            store32(hashes + to * 4, UInt32(h))
+            to = to + 1
+            from = from + 1
+        }
+        copy(keys + first * ks, keys + start * ks, (to - first) * ks)
+        copy(vals + first * esz, vals + start * esz, (to - first) * esz)
+    }
+    store32At(hdr, "Map.used", UInt32(len))
+}
+
+/// The first position from `i` that is no hole; one follows, because the last
+/// taken position is an entry.
+fn mapRun(hashes: Int32, i: Int32) -> Int32 {
+    let mut at = i
+    while load32(hashes + at * 4) == 0 {
+        at = at + 1
+    }
+    return at
+}
+
+/// `map_keys_copy`: the keys copied into an `Array` block of their own. The
+/// emitter copies keys that own heap afterwards.
+export fn mapKeysCopy(hdr: Int32, ks: Int32) -> Int32 {
+    let len = Int32(load64At(hdr, "Map.len"))
+    let used = Int32(load32At(hdr, "Map.used"))
+    let keys = Int32(load32At(hdr, "Map.keys"))
+    let h = arrBlock(Int64(len), ks)
+    store64At(h, "Array.len", UInt64(len))
+    if used == len {
+        copy(h + 16, keys, len * ks)
         return h
     }
-    let h = arrBlock(Int64(len), ks)
-    copy(h + 16, Int32(load32At(hdr, "Map.keys")), len * ks)
-    store64At(h, "Array.len", UInt64(len))
+    let hashes = Int32(load32At(hdr, "Map.idx")) + Int32(load32At(hdr, "Map.cap")) * 8
+    let mut to: Int32 = 0
+    let mut from: Int32 = 0
+    while to < len {
+        from = mapRun(hashes, from)
+        copy(h + 16 + to * ks, keys + from * ks, ks)
+        to = to + 1
+        from = from + 1
+    }
     return h
 }
 

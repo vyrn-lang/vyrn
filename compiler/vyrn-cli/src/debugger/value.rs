@@ -7,7 +7,7 @@ use std::sync::Arc;
 use vyrn_frontend::ast::{positional, Head, Intrinsic, Spellings, Type, TypeDecl};
 use vyrn_frontend::layout::{array_block, in_layout_order, payload_words, shape_of, Leaf, Shape};
 use vyrn_frontend::prelude::layouts::{array, map, small_array};
-use vyrn_frontend::types::{key_hashed, represented, resolve, resolved};
+use vyrn_frontend::types::{represented, resolve, resolved};
 
 /// Where a value's bytes are.
 #[derive(Debug, Clone)]
@@ -44,9 +44,9 @@ pub enum Parts {
         first: Value,
         stride: u32,
     },
-    /// A map's entries.
+    /// A map's entries, by their positions in its columns.
     Entries {
-        len: u64,
+        at: Vec<u64>,
         key: (Value, u32),
         value: (Value, u32),
     },
@@ -184,12 +184,15 @@ impl View<'_> {
             Parts::Row { len, first, stride } => self.list(out, "[", "]", len, |out, i| {
                 self.write(&nth(&first, stride, i), out, depth + 1);
             }),
-            Parts::Entries { len: 0, .. } => out.push_str("[:]"),
-            Parts::Entries { len, key, value } => self.list(out, "[", "]", len, |out, i| {
-                self.write(&nth(&key.0, key.1, i), out, depth + 1);
-                out.push_str(": ");
-                self.write(&nth(&value.0, value.1, i), out, depth + 1);
-            }),
+            Parts::Entries { at, .. } if at.is_empty() => out.push_str("[:]"),
+            Parts::Entries { at, key, value } => {
+                self.list(out, "[", "]", at.len() as u64, |out, i| {
+                    let i = at[i as usize];
+                    self.write(&nth(&key.0, key.1, i), out, depth + 1);
+                    out.push_str(": ");
+                    self.write(&nth(&value.0, value.1, i), out, depth + 1);
+                })
+            }
             Parts::None => match &ty {
                 Type::Unit => out.push_str("()"),
                 Type::Fn(..) | Type::Lazy(_) => out.push_str("<function>"),
@@ -382,23 +385,26 @@ impl View<'_> {
         let layout = shape_of(&ty, self.types).layout();
         let layout = layout.map_err(|_| Unreadable)?;
         if let Some((k, val)) = ty.map_of() {
-            let len = self.word(&v.at, layout.fields[map::LEN])?;
+            let used = self.address(&v.at, layout.fields[map::USED])?;
+            // A position whose hash is zero is a hole; the hashes follow the buckets, eight
+            // bytes a position of the capacity.
+            let hashes = u64::from(self.address(&v.at, layout.fields[map::IDX])?)
+                + 8 * u64::from(self.address(&v.at, layout.fields[map::CAP])?);
+            let hashes = Place::Memory(u32::try_from(hashes).map_err(|_| Unreadable)?);
+            let hashes = self.bytes(&hashes, 0, used as usize * 4)?;
+            let live = hashes.chunks(4).zip(0..).filter(|(h, _)| *h != [0; 4]);
+            let at = live.map(|(_, i)| i).collect();
             let column = |ty: &Type, field: usize| -> Read<(Value, u32)> {
                 let first = Place::Memory(self.address(&v.at, layout.fields[field])?);
-                let Parts::Row { first, stride, .. } = self.row(len, part(ty, first))? else {
+                let Parts::Row { first, stride, .. } = self.row(used.into(), part(ty, first))?
+                else {
                     return Err(Unreadable);
                 };
                 Ok((first, stride))
             };
-            let mut key = column(k, map::KEYS)?;
-            if key_hashed(k, self.types) {
-                // Each key stands behind its hash.
-                key.0.at = key.0.at.past(8);
-                key.1 = 8 + key.1.next_multiple_of(8);
-            }
             return Ok(Parts::Entries {
-                len,
-                key,
+                at,
+                key: column(k, map::KEYS)?,
                 value: column(val, map::VALS)?,
             });
         }

@@ -525,11 +525,10 @@ const ROWS: &[Row] = &[
         export: "mapRemoveEntry",
         today: Shape::Steady,
         why: "`remove` gives up the WHOLE entry, so the key and the value both go back. \
-              Neither did: the runtime's `map_remove_at` shifts the survivors down over two \
-              strides and is handed no types, so it cannot release either — at that ABI the \
-              value is `esz` anonymous bytes. The obligation belongs to the call site, where \
+              Neither did: the runtime's `map_remove_at` is handed two strides and no types, so \
+              it cannot release either — at that ABI the value is `esz` anonymous bytes. The obligation belongs to the call site, where \
               the two types are known, and the entry is read out of its slots BEFORE the \
-              shift moves the survivors over them. An insert-then-remove loop leaked one key \
+              removal, which may move the survivors over them. An insert-then-remove loop leaked one key \
               String plus the value's heap a turn, unbounded, which is every cache eviction. \
               Measured native, 200 thousand insert-and-remove turns with ~200-byte values: \
               19.48 MB peak before, 3.26 MB after",

@@ -2201,6 +2201,7 @@ examples/mandelbrot.vyrn	0	cbf29ce484222325	20	17	eda9ae4cd7c5dc40
 examples/map.vyrn	0	cbf29ce484222325	20	17	eb8737712baa22c7
 examples/mapdemo.vyrn	0	cbf29ce484222325	20	18	e3de5ce1a9cfc2c4
 examples/mapfor.vyrn	0	cbf29ce484222325	20	15	70b71e46b47536e8
+examples/mapholes.vyrn	0	cbf29ce484222325	20	17	9a74947b9ac7a9d1
 examples/mapkey.vyrn	0	cbf29ce484222325	20	18	eac02812c0957950
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeycopies.vyrn	0	cbf29ce484222325	20	18	9dff2c974f8496c5
@@ -2693,7 +2694,7 @@ std/lawful.vyrn	0	cbf29ce484222325	20	20	1090b0d4d2f8cf9b
 std/live.vyrn	0	cbf29ce484222325	20	17	6ba74c3062ff30e7
 std/log.vyrn	0	cbf29ce484222325	20	15	54b4c3e9787c0b19
 std/logic.vyrn	0	cbf29ce484222325	20	20	63621e013d6e504d
-std/map.vyrn	0	cbf29ce484222325	20	19	cb8c56767d2e548c
+std/map.vyrn	0	cbf29ce484222325	20	19	25ec626cd02b15bc
 std/mapmodel.vyrn	0	cbf29ce484222325	20	18	632280a25dceed0b
 std/markdown.vyrn	0	cbf29ce484222325	20	17	496f018c04ac481d
 std/math.vyrn	0	cbf29ce484222325	20	17	2c5833a24fd1fa88
@@ -2721,7 +2722,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	18	46c1addfa6cda363
 std/result.vyrn	0	cbf29ce484222325	20	19	94aa01e3c4f6977e
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	18	24e6818cc063eca2
-std/runtime.vyrn	0	cbf29ce484222325	20	17	4d851f88dee74d0a
+std/runtime.vyrn	0	cbf29ce484222325	20	20	1e7ae7e8cb909059
 std/s3.vyrn	0	cbf29ce484222325	20	17	3258b5c635c75bb8
 std/scan.vyrn	0	cbf29ce484222325	20	19	fdd11ec78ffffffc
 std/seqmodel.vyrn	0	cbf29ce484222325	20	15	f6e896d08c00293a

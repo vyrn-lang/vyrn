@@ -1,0 +1,116 @@
+// Random stores, removals, reads, copies and walks of a `Map`, each checked
+// against two arrays that hold the same entries in order.
+
+import { print } from "std/io"
+
+type P = { a: Int64, b: Int32 }
+
+type S = { name: String, n: Int64 }
+
+impl Hashable for P {
+    fn hash(self) -> UInt64 {
+        return UInt64(self.a % 7)
+    }
+}
+
+impl Hashable for S {
+    fn hash(self) -> UInt64 {
+        return UInt64(self.n % 5)
+    }
+}
+
+type Rec = { x: Int64, y: Int64, z: Int64 }
+
+fn next(s: modify Int64) -> Int64 {
+    s = (s * 48271) % 2147483647
+    return s
+}
+
+fn run<K: Hashable, V: Eq>(rounds: Int64, span: Int64, stores: Int64, seed: Int64, key: fn(Int64) -> K, val: fn(Int64) -> V) -> Int64 {
+    let mut s = seed
+    let mut m: Map<K, V> = [:]
+    let mut ks: Array<Int64> = []
+    let mut vs: Array<Int64> = []
+    let mut bad = 0
+    for r in 0..rounds {
+        let k = next(s) % span
+        let op = next(s) % 100
+        let mut at = -1
+        for i in 0..ks.length {
+            if ks[i] == k {
+                at = i
+            }
+        }
+        if op < stores {
+            let v = next(s) % 1000
+            m[key(k)] = val(v)
+            if at < 0 {
+                ks.push(k)
+                vs.push(v)
+            } else {
+                vs[at] = v
+            }
+        } else if op < 95 {
+            if m.remove(key(k)) != (at >= 0) {
+                bad += 1
+            }
+            if at >= 0 {
+                let mut nk: Array<Int64> = []
+                let mut nv: Array<Int64> = []
+                for i in 0..ks.length {
+                    if i != at {
+                        nk.push(ks[i])
+                        nv.push(vs[i])
+                    }
+                }
+                ks = nk
+                vs = nv
+            }
+        } else if op < 97 {
+            m = m.copy()
+        } else {
+            let mut i = 0
+            for q in m {
+                let same = i < ks.length && q == key(ks[i])
+                let held = match m[q] {
+                    Some(v) => i < vs.length && v == val(vs[i]),
+                    None => false,
+                }
+                if !same || !held {
+                    bad += 1
+                }
+                i += 1
+            }
+            if i != ks.length {
+                bad += 1
+            }
+        }
+        if op % 3 == 0 && ks.length > 0 {
+            let i = next(s) % ks.length
+            if !(m.nth(i) == key(ks[i])) {
+                bad += 1
+            }
+        }
+        if m.length != ks.length || m.has(key(k)) != ks.any(q -> q == k) {
+            bad += 1
+        }
+    }
+    return bad
+}
+
+fn all(rounds: Int64, span: Int64, stores: Int64, seed: Int64) -> Int64 {
+    let mut b = run(rounds, span, stores, seed, i -> i * 7 - 9, i -> i)
+    b += run(rounds, span, stores, seed + 1, i -> "key \{i}", i -> "value \{i}")
+    b += run(rounds, span, stores, seed + 2, i -> P { a: i, b: Int32(i) }, i -> Rec { x: i, y: i + 1, z: i + 2 })
+    b += run(rounds, span, stores, seed + 3, i -> S { name: "n\{i}", n: i }, i -> ["a\{i}", "b"])
+    b += run(rounds, span, stores, seed + 4, i -> "\{i}", i -> i % 2 == 0)
+    return b
+}
+
+fn main() -> Int64 {
+    print("mismatches \{all(600, 5, 50, 11)}")
+    print("mismatches \{all(600, 40, 55, 12)}")
+    print("mismatches \{all(600, 200, 70, 13)}")
+    print("mismatches \{all(600, 200, 40, 14)}")
+    return 0
+}
