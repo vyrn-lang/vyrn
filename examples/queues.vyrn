@@ -8,8 +8,6 @@ type Edge = { to: Int64, cost: Float64 }
 
 type Reached = { cost: Float64, town: Int64 }
 
-impl Eq for Reached {}
-
 // The cheapest leaves the heap first.
 impl Ord for Reached {
     fn less(self, other: Reached) -> Bool {
@@ -18,8 +16,6 @@ impl Ord for Reached {
 }
 
 type Largest = { size: Int64 }
-
-impl Eq for Largest {}
 
 // The other way round: the largest leaves first.
 impl Ord for Largest {

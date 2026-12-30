@@ -148,8 +148,6 @@ test "a heap agrees with a sort" {
 
 type Job = { rank: Float64, name: String }
 
-impl Eq for Job {}
-
 impl Ord for Job {
     fn less(self, other: Job) -> Bool {
         return self.rank < other.rank
