@@ -5466,6 +5466,69 @@ std/scan.vyrn	skipUnit	no, it calls `quotedString`, which is not trap-free	no, i
 std/scan.vyrn	until	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	untilStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	balanced	no, it calls `panic`	no, its effect set is alloc, trap
+std/screen.vyrn	showView	no, it calls `renderAgain`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	renderAgain	no, it calls a function value	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	screenHtml	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	findAll	no, it calls `stepsOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	findOne	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	countAll	no, it calls `findAll`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	textOf	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	textsOf	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	attributeOf	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	valueOf	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	isChecked	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	clickOn	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	typeInto	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	pressKey	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	sendForm	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	fireOn	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	one	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	part	yes	no, its effect set is alloc
+std/screen.vyrn	send	no, it calls `renderAgain`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	click	no, it calls `closest`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	turn	no, it calls `findAll`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	changed	no, it calls `send`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	fill	no, it calls `isOff`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	press	no, it calls `closest`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	submit	no, it calls `placeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	elementsIn	yes	no, its effect set is alloc
+std/screen.vyrn	gather	yes	no, its effect set is alloc
+std/screen.vyrn	below	yes	no, its effect set is alloc
+std/screen.vyrn	isUnder	yes	yes, emulated Int64
+std/screen.vyrn	closest	no, it keeps an index check	no, its effect set is alloc, module-state
+std/screen.vyrn	labelled	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	tagOf	yes	no, its effect set is alloc
+std/screen.vyrn	kidsOf	yes	no, its effect set is alloc
+std/screen.vyrn	said	yes	no, its effect set is alloc
+std/screen.vyrn	textIn	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	untagged	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	kindOf	yes	no, its effect set is alloc
+std/screen.vyrn	isOff	no, it calls `closest`, which is not trap-free	no, its effect set is alloc, module-state
+std/screen.vyrn	placeOf	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	nodeAt	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	spoken	yes	no, its effect set is alloc
+std/screen.vyrn	leave	no, it calls `placeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	leftIn	no, it calls `placeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	held	no, it calls `textIn`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	optionValue	no, it calls `textIn`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	optionsOf	no, it calls `optionValue`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	checked	no, it calls `leftIn`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	walk	no, it keeps an index check	no, its effect set is alloc, trap
+std/screen.vyrn	meets	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	stepsOf	no, it keeps an index check	no, its effect set is alloc, trap
+std/screen.vyrn	endList	yes	no, `out` is Array<Step>, not an integer, Float32, Bool or a read array or record of them
+std/screen.vyrn	noSelector	no, it calls `panic`	no, its effect set is alloc, trap
+std/screen.vyrn	word	no, it keeps an index check	no, its effect set is alloc, trap
+std/screen.vyrn	isNameByte	yes	yes, packed UInt8
+std/screen.vyrn	hear	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	at	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	texts	no, it calls `textsOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	sample	yes	no, its effect set is alloc
+std/screen.vyrn	sent	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	retitle	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	agree	yes	no, its effect set is module-state
+std/screen.vyrn	form	yes	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	guarded	yes	no, its effect set is alloc, module-state
 std/seqmodel.vyrn	boolBefore	yes	yes, native
 std/serve.vyrn	usualLimits	yes	no, the value of line 66 is Limits, not an integer, Float32, Bool or a read array or record of them
 std/serve.vyrn	serverStats	yes	no, its effect set is alloc, module-state
@@ -5521,6 +5584,11 @@ std/set.vyrn	Cell.hash	yes	yes, emulated Int64
 std/set.vyrn	Cell.eq	yes	yes, emulated Int64
 std/set.vyrn	Cell.toString	yes	no, its effect set is alloc
 std/slots.vyrn	takeIdentity	yes	no, its effect set is module-state
+std/snapshot.vyrn	assertSnapshot	no, it calls `panic`	no, its effect set is alloc, fs-read, fs-write, env, module-state, trap
+std/snapshot.vyrn	refused	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, env, module-state, trap
+std/snapshot.vyrn	plainPath	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/snapshot.vyrn	changes	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/snapshot.vyrn	side	no, it keeps an index check	no, its effect set is alloc, module-state
 std/sql.vyrn	valued	yes	no, its effect set is alloc
 std/sql.vyrn	sql	no, it keeps an index check	no, its effect set is alloc
 std/sql.vyrn	SqlQuery.add	yes	no, its effect set is alloc
@@ -5779,6 +5847,22 @@ std/task.vyrn	releaseHeld	no, it keeps an index check	no, its effect set is allo
 std/task.vyrn	regionSwap	no, it calls `arenaSwap`, which is not trap-free	no, it calls `arenaSwap`, which is not a kernel
 std/task.vyrn	regionClose	no, it calls `regionExit`, which is not trap-free	no, it calls `regionExit`, which is not a kernel
 std/task.vyrn	regionCarry	no, it calls `arenaSwap`, which is not trap-free	no, it calls `arenaSwap`, which is not a kernel
+std/test.vyrn	planning	yes	no, its effect set is module-state
+std/test.vyrn	planBegin	yes	no, its effect set is alloc, module-state
+std/test.vyrn	planText	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/test.vyrn	phaseName	yes	no, `p` is TestPhase, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	BeforeAll.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	BeforeEach.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	AfterEach.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	AfterAll.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Skip.mark	yes	no, its effect set is alloc
+std/test.vyrn	SkipIf.mark	yes	no, its effect set is alloc
+std/test.vyrn	Todo.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Only.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Fails.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Retry.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Repeat.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Timeout.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
 std/text.vyrn	decodeUtf8	yes	no, its effect set is alloc
 std/text.vyrn	utf8Width	yes	yes, emulated Int64
 std/text.vyrn	stringFault	yes	no, the loop is no counter loop

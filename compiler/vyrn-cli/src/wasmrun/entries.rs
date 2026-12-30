@@ -54,6 +54,7 @@ impl Entries {
             checks: Arc::default(),
             waits: Waits::new(&run),
             sampler: None,
+            limiter: None,
             record: None,
             info: Arc::default(),
             gpu: Default::default(),

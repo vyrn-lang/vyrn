@@ -179,8 +179,8 @@ ContractHead = 'contract' ident '{'
 Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
 
 // An annotation sits on a type declaration, a field of its outermost record, a
-// variant, a function or a parameter of one.
-Annotated = Annotation+ (&(('export' ExportTo?)? ('type' / 'fn' / ('mut' / 'gen') 'fn')) (Export / Decl) / ^AnnotationTarget)
+// variant, a function, a parameter of one or a test.
+Annotated = Annotation+ (&(('export' ExportTo?)? ('type' / 'fn' / ('mut' / 'gen') 'fn') / 'test' plainStr) (Export / Decl) / ^AnnotationTarget)
 Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
