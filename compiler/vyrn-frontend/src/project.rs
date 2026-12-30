@@ -475,6 +475,22 @@ impl Expansions {
         else {
             return Ok(None);
         };
+        let mut before = p.prologue.clone();
+        // Each arm of a picked place stores the one scalar.
+        let held = (choice(&p.place).is_some() && rest.is_empty())
+            .then(|| member(impls, Some(aty), "atSet")?.1.gives())
+            .flatten()
+            .filter(|t| t.is_scalar() && !t.is_string() && !is_plain(value))
+            .map(|ty| {
+                let tmp = format!("{HELD}{}.{}", index.id().unit(), index.id().local());
+                let mut held = Stmt::let_(tmp.clone(), value.clone(), line);
+                if let Stmt::Let { ty: t, .. } = &mut held {
+                    *t = Some(ty);
+                }
+                before.push(held);
+                Expr::var(tmp, line)
+            });
+        let value = held.as_ref().unwrap_or(value);
         let Some(store) = stored_at(&p.place, rest, value, line) else {
             return Err(format!(
                 "line {line}: `{name}[..] = v` goes through an `atSet` projection whose \
@@ -483,7 +499,7 @@ impl Expansions {
             ));
         };
         let mut out = temps;
-        out.extend(p.prologue.iter().cloned());
+        out.append(&mut before);
         out.push(store);
         let mut t = self.write();
         let blk = t.expand(
@@ -651,7 +667,24 @@ struct Member<'a> {
     of: Option<(&'a ImplBlock, Type)>,
 }
 
+/// The start of the name of a value bound before the arms that store it.
+pub const HELD: &str = "@held";
+
+/// A literal or a name: reading it twice costs and changes nothing.
+fn is_plain(e: &Expr) -> bool {
+    use Expr::{Bool, Float, Int, Var};
+    matches!(e, Int(..) | Float(..) | Bool(..) | Var { .. })
+}
+
 impl Member<'_> {
+    /// The type of the place it yields at the receiver.
+    fn gives(&self) -> Option<Type> {
+        let (imp, recv) = self.of.as_ref()?;
+        let mut solved: HashMap<String, Bound> = HashMap::new();
+        crate::types::solve_param(&imp.ty, recv, &mut solved);
+        Some(crate::types::substitute(&self.f.ret, &solved))
+    }
+
     /// Writes the impl's type parameters in `body` as what the receiver's type
     /// fixes them to, and gives `map` the value of each const parameter: the
     /// caller's names do not include them.

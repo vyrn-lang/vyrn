@@ -4434,10 +4434,18 @@ impl<'a> Builder<'a> {
         col: usize,
         out: &mut Vec<St>,
     ) -> Result<(), Gap> {
-        let (into, b, l) = match last {
+        let (into, b, l, value) = match last {
+            // A scalar the expansion bound before its arms is read there.
+            Stmt::Store {
+                name,
+                base,
+                leaf,
+                value: v @ Expr::Var { name: held, .. },
+                ..
+            } if held.starts_with(vyrn_frontend::project::HELD) => (name, base, leaf, v),
             Stmt::Store {
                 name, base, leaf, ..
-            } => (name, base, leaf),
+            } => (name, base, leaf, value),
             Stmt::If {
                 cond,
                 then_block,

@@ -7576,6 +7576,28 @@ struct Walk {
     byte: bool,
 }
 
+/// An `if` that reads or writes the element at one index of either of two arrays
+/// ([`Fn_::core_one_index`]).
+struct PickedAt<'a> {
+    at: &'a Val,
+    /// The arrays: the one the condition picks, then the other.
+    sides: [Walk; 2],
+    /// A check that runs, where either side keeps one.
+    check: Option<&'a Check>,
+    does: Picked<'a>,
+    /// Whether an element read stays on the operand stack ([`Fn_::core_stacked`]).
+    stacked: bool,
+    line: usize,
+}
+
+#[derive(PartialEq)]
+enum Picked<'a> {
+    /// The element goes into the join.
+    Into(Name),
+    /// The scalar is stored in the element.
+    Store(&'a Val),
+}
+
 impl<'p> Fn_<'_, 'p> {
     /// A layout's size is rounded up to its alignment, so it is a stride.
     fn stride(&self, elem: &Type, line: usize) -> Result<u32, String> {
@@ -16417,6 +16439,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             None => self.core_val(m, b, cond, &Type::Bool, 0)?,
         }
+        if self.resume.is_none() && self.cx.oracle.is_none() {
+            if let Some(p) = self.core_one_index(ss, i) {
+                self.core_picked_at(m, b, p)?;
+                return Ok(i);
+            }
+        }
         let mark = self.scope.len();
         if let Some((n, on_then)) = self.core_threads(ss, i) {
             b.ins(&Instruction::If(BlockType::Empty));
@@ -16466,6 +16494,139 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.core_w.held = Some(n);
         }
         Ok(i)
+    }
+
+    /// The `if` at `ss[i]` as one element access, where each side reads the element at one
+    /// index out of an array whose header is in locals into one join, or stores one scalar
+    /// at it. A container that keeps its elements in one of two arrays does so
+    /// (`if c { self.near[i] } else { self.far[i] }`).
+    fn core_one_index(&self, ss: &'a [St], i: usize) -> Option<PickedAt<'a>> {
+        use vyrn_frontend::core::Place as At;
+        let St::If { then, els, .. } = &ss[i] else {
+            return None;
+        };
+        type Side<'a> = (&'a At, &'a Val, Picked<'a>, Option<&'a Check>, usize);
+        let side = |l: &'a [St]| -> Option<Side<'a>> {
+            let (check, l) = match l {
+                [St::Check(c), l @ ..] => (Some(c), l),
+                l => (None, l),
+            };
+            let (base, at, does, line) = match l {
+                [St::Let(x, Rhs::Read(At::Elem(base, at))), St::Store {
+                    place: At::Name(n),
+                    value: Val::Name(v),
+                    releases: false,
+                    line,
+                    ..
+                }] if v == x && self.core_w.reads[x.index()] == 1 => {
+                    (base, at, Picked::Into(*n), *line)
+                }
+                [St::Store {
+                    place: At::Elem(base, at),
+                    value,
+                    releases: false,
+                    line,
+                    ..
+                }] => (base, at, Picked::Store(value), *line),
+                _ => return None,
+            };
+            let indexed = check
+                .is_none_or(|c| matches!(&c.guard, Guard::Index(p, v) if *p == **base && v == at));
+            indexed.then_some((&**base, at, does, check, line))
+        };
+        let ((a, at, does, kept, line), (z, by, other, held, _)) = (side(then)?, side(els)?);
+        if at != by || does != other {
+            return None;
+        }
+        let sides = [core_header(&self.core_w, a)?, core_header(&self.core_w, z)?];
+        let [near, far] = &sides;
+        let fits = match does {
+            Picked::Into(n) => {
+                self.core_as_is(&near.elem, &self.body().names[n.index()].ty)
+                    && (self.core_stacked(ss, i).is_some() || self.core_picks(n))
+            }
+            Picked::Store(_) => core_scalar(&self.cx.resolve(&near.elem)),
+        };
+        let one = near.stride == far.stride
+            && !near.byte
+            && !far.byte
+            && self.core_as_is(&near.elem, &far.elem);
+        (one && fits).then(|| PickedAt {
+            at,
+            check: [kept, held]
+                .into_iter()
+                .flatten()
+                .find(|c| c.verdict == Verdict::Kept),
+            stacked: self.core_stacked(ss, i).is_some(),
+            sides,
+            does,
+            line,
+        })
+    }
+
+    /// Emits `p`, whose condition is on the operand stack: the base and the length are
+    /// picked, then one check and one access run. In a loop that changes neither array the
+    /// picks move out of it.
+    fn core_picked_at(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        p: PickedAt<'a>,
+    ) -> Result<(), String> {
+        let cond = b.local(ValType::I32);
+        b.ins(&Instruction::LocalSet(cond));
+        let [near, far] = &p.sides;
+        for w in [near, far] {
+            b.ins(&Instruction::LocalGet(w.data));
+            if w.skip != 0 {
+                b.ins(&Instruction::I32Const(w.skip as i32));
+                b.ins(&Instruction::I32Add);
+            }
+        }
+        b.ins(&Instruction::LocalGet(cond));
+        b.ins(&Instruction::Select);
+        let data = b.local(ValType::I32);
+        b.ins(&Instruction::LocalSet(data));
+        let len = b.local(ValType::I64);
+        if p.check.is_some() {
+            b.ins(&Instruction::LocalGet(near.len));
+            b.ins(&Instruction::LocalGet(far.len));
+            b.ins(&Instruction::LocalGet(cond));
+            b.ins(&Instruction::Select);
+            b.ins(&Instruction::LocalSet(len));
+        }
+        let walk = Walk {
+            data,
+            skip: 0,
+            len,
+            ..near.clone()
+        };
+        self.core_val(m, b, p.at, &Type::Int, p.line)?;
+        let ix = b.local(ValType::I64);
+        b.ins(&Instruction::LocalSet(ix));
+        if let Some(row) = p.check {
+            self.bounds_check(m, b, &walk, ix, row);
+        }
+        self.elem_base(b, &walk, ix);
+        match p.does {
+            Picked::Store(v) => {
+                let ty = walk.elem.clone();
+                self.core_val(m, b, v, &ty, p.line)?;
+                b.ins(&self.cx.store(&ty, 0));
+            }
+            Picked::Into(n) if p.stacked => {
+                self.load_elem(b, &walk, p.line)?;
+                self.core_w.held = Some(n);
+            }
+            Picked::Into(n) => {
+                self.core_join_slot(b, n, p.line)?;
+                let Some((Place::Local(l), _)) = self.core_place(n) else {
+                    return internal("a picked place with no local", p.line);
+                };
+                b.ins(&Instruction::LocalSet(l));
+            }
+        }
+        Ok(())
     }
 
     /// The Bool join of the `if` at `ss[i]` and whether its decided side is `then`, when
