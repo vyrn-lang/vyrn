@@ -72,7 +72,7 @@ fn Map.tallyBytes(self: Map<String, Int64>, w: Array<UInt8>, n: Int64) -> Map<St
 ```
 
 `tally` with the key given as UTF-8 bytes. It makes a `String` only for a new
-key, and stops the program if the bytes are not valid UTF-8.
+key, and stops the program if the bytes are no UTF-8 text.
 
 ## Mappable for Map<K, _>
 

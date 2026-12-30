@@ -6463,11 +6463,25 @@ fn cost_lenses(client: &mut LspClient, uri: &str) -> Vec<String> {
         .collect()
 }
 
+/// `text` with the document each `vyrn._showWhy` link opens named from the
+/// repository's root, which stands elsewhere on each machine.
+fn from_root(text: &str) -> String {
+    const ARGS: &str = "vyrn._showWhy?%5B%22";
+    let mut parts = text.split(ARGS);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let at = part.find("examples/").expect("a link to an example");
+        out += ARGS;
+        out += &part[at..];
+    }
+    out
+}
+
 /// Holds `rows` equal to `tests/cost/<name>.txt`; `VYRN_PIN=write` rewrites it.
 fn holds_pin(name: &str, rows: &[String]) {
     let pin =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/cost/{name}.txt"));
-    let got = rows.join("\n") + "\n";
+    let got = from_root(&rows.join("\n")) + "\n";
     if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
         std::fs::write(&pin, &got).expect("write the pin");
         return;

@@ -62,7 +62,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .sideact { border: 0; background: none; cursor: pointer; color: var(--muted); width: var(--row); height: var(--row); display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
 .sideact:hover { color: var(--ink); background: color-mix(in oklab, var(--ink) 9%, transparent); }
 .sidehead .count { margin-left: auto; }
-.filetree { flex: 1 1 auto; }
+.filetree { flex: 1 1 0; min-height: 6rem; overflow-y: auto; scroll-padding-top: 3rem; }
 .outline { flex: none; max-height: 45%; overflow-y: auto; border-top: 1px solid var(--chromeline); }
 .outline > summary { position: sticky; top: 0; background: var(--paper); cursor: pointer; list-style-position: inside; display: list-item; }
 .sym, .place, .change .cname, .commit, .recent { border: 0; border-radius: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; }
@@ -100,11 +100,10 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .commit:first-child::after { background: var(--accent); }
 .commit .msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit .when { color: var(--muted); font-size: var(--t-key); }
-.filetree .cap { padding: var(--s1) var(--s2); }
 .newname { display: block; width: calc(100% - var(--s2) * 2); margin: 2px var(--s2); border: 1px solid var(--accent); background: var(--paper); color: var(--ink); font: var(--t-code-s)/1.5 var(--mono); padding: 2px 6px; }
 .newname:focus-visible { outline: 0; }
 .idemain { grid-row: 1; grid-column: 4; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.idebar { display: flex; align-items: center; gap: 2px; height: var(--bar); padding: 0 var(--s1) 0 0; border-bottom: 1px solid var(--chromeline); background: var(--chrome); }
+.idebar { flex: none; display: flex; align-items: center; gap: 2px; height: var(--bar); padding: 0 var(--s1) 0 0; border-bottom: 1px solid var(--chromeline); background: var(--chrome); }
 .idebar .spacer, .idestatus .spacer { flex: 1 1 auto; }
 .idetabs { display: flex; align-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .idetabs::-webkit-scrollbar { display: none; }
@@ -156,6 +155,9 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .tpl .d { display: block; margin-top: 2px; color: var(--muted); font: var(--t-meta)/1.4 var(--sans); }
 .diffpage { flex: 1 1 auto; overflow: auto; }
 .changes { display: grid; gap: var(--s2); padding: var(--s1); }
+.hostpage { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-family: var(--sans); }
+.hostpage[hidden] { display: none; }
+.welcome .notice { margin-top: var(--s2); padding: 8px 12px; border-left: 2px solid var(--accent); background: var(--chrome); color: var(--ink); overflow-wrap: anywhere; }
 .idebar .beside { display: none; font-family: var(--sans); }
 .idemain:has(.diffpage:not([hidden])) .beside { display: block; }
 .idemain:has(.diffpage:not([hidden])) .btn.ib, .idemain:has(.welcome:not([hidden])) .btn.ib { display: none; }
@@ -174,7 +176,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .ptab .badge { font: var(--t-key)/1 var(--mono); color: var(--paper); background: var(--danger, var(--accent)); border-radius: 8px; padding: 2px 5px; }
 .paneltabs .sideact { align-self: center; }
 .idepanel .pane { flex: 1 1 0; min-height: 0; overflow: auto; }
-:is(.idepanel .pane, .view, .outline, .diffpage, .welcome, .ide code-editor) { overscroll-behavior: contain; }
+:is(.idepanel .pane, .view, .filetree, .outline, .diffpage, .welcome, .ide code-editor) { overscroll-behavior: contain; }
 .ide .diags { margin: 4px 0 0; }
 .ide :is(.diag, .ed-lenses button) { text-box: normal; }
 .ide .diag { padding: 0 var(--s2); border-radius: 0; font: var(--t-meta)/var(--row) var(--sans); }
@@ -216,6 +218,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 [data-ico="folder-plus"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><path d="M1.5 3.5h4l1.5 1.5h5.5v6.5h-11z"/><path d="M7 6.5v3.5M5.25 8.25h3.5"/></svg>'); }
 [data-ico="upload"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V2.5M3.8 5.7L7 2.5l3.2 3.2"/><path d="M2 11.5h10"/></svg>'); }
 [data-ico="download"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2v7.5M3.8 6.3L7 9.5l3.2-3.2"/><path d="M2 11.5h10"/></svg>'); }
+[data-ico="out"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.200h3.800V6M11.500 2.500 6.500 7.500M5.500 3H2.500v8.500H11V8.500"/></svg>'); }
 [data-ico="close"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg>'); }
 [data-ico="home"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M2 7l5-5 5 5"/><path d="M3.5 6v6h7V6"/></svg>'); }
 [data-ico="format"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M2 3h10M4.5 7H12M2 11h7"/></svg>'); }
@@ -280,7 +283,7 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
    editor has theirs. */
 .idewrap, .playpal { --code-page: var(--paper); --code-text: var(--ink); --code-muted: var(--muted); --code-line: var(--rule); --code-key: var(--syn-kw); --code-string: var(--syn-str); --code-note: var(--syn-com); --code-type: var(--syn-type); --code-number: var(--syn-num); --code-call: var(--syn-fn); --code-param: var(--syn-param); --code-field: var(--syn-field); --code-added: var(--syn-str); --code-removed: var(--danger); --code-plus: color-mix(in oklab, var(--syn-str) 11%, var(--paper)); --code-minus: color-mix(in oklab, var(--danger) 10%, var(--paper)); --code-plus-word: color-mix(in oklab, var(--syn-str) 24%, var(--paper)); --code-minus-word: color-mix(in oklab, var(--danger) 22%, var(--paper)); }
 .idewrap[data-palette] { --paper: var(--code-page); --ink: var(--code-text); --muted: var(--code-muted); --rule: var(--code-line); --hair: var(--code-line); --plate: var(--code-line); --accent: var(--code-key); --danger: var(--code-removed); --amber: var(--code-number); --syn-kw: var(--code-key); --syn-str: var(--code-string); --syn-com: var(--code-note); --syn-type: var(--code-type); --syn-num: var(--code-number); --syn-fn: var(--code-call); --syn-param: var(--code-param); --syn-field: var(--code-field); color: var(--ink); }
-.filetree .files > [type="search"] { box-sizing: border-box; min-height: calc(var(--row) + 2px); margin: 4px var(--s2) 6px; width: calc(100% - 2 * var(--s2)); }
+.filetree [type="search"] { box-sizing: border-box; min-height: calc(var(--row) + 2px); position: sticky; top: 4px; z-index: 1; box-shadow: 4px 0 0 7px var(--paper); margin: 4px var(--s2) 6px; width: calc(100% - 2 * var(--s2)); }
 .filetree .files:not(:has([data-path])) > [type="search"] { display: none; }
 .filetree :is(summary, [data-path]) { min-height: var(--row) !important; border-radius: 0; padding-inline: var(--s2) 8px; }
 .filetree summary.dropinto { background: color-mix(in oklab, var(--accent) 18%, transparent); }
@@ -324,7 +327,7 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
   .idestatus { grid-row: 5; grid-column: 1; gap: var(--s2); overflow-x: auto; }
   .paneltabs { flex: none; overflow-x: auto; }
   .ptab, .idestatus > * { flex: none; white-space: nowrap; }
-  .ide .minimap { display: none; }
+  .ide .minimap, .hostpage span { display: none; }
   .ide code-editor { padding-right: var(--s1); }
   .ide .ed-gutter { min-width: 2.2rem; margin-right: 6px; padding-inline: 2px 6px; }
   .findbar { right: 0; width: 100%; }

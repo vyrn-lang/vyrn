@@ -1984,10 +1984,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("blockMoved", Spec::Blocks),
             op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
-            op("runLanes", Spec::Kernels(false)),
-            op("runFloatLanes", Spec::Kernels(true)),
-            op("laneTurns", Spec::DeviceTurns(false)),
-            op("floatLaneTurns", Spec::DeviceTurns(true)),
+            op("translated", Spec::Translated),
+            op("runLanes", Spec::Kernels),
+            op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
             op("arrayHome", Spec::Away(Away::Home)),
@@ -2138,11 +2137,17 @@ pub fn method_builtin(name: &str) -> Option<&'static str> {
 /// `push`, `@copy` to `copy`) for a diagnostic; any other name is returned
 /// unchanged.
 pub fn method_surface(internal: &str) -> &str {
+    surface_of(internal).unwrap_or(internal)
+}
+
+/// The surface spelling of the method-form builtin named `internal`, or `None`
+/// for any other name.
+pub fn surface_of(internal: &str) -> Option<&'static str> {
     let declared = METHODS
         .iter()
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
-    (declared.or_else(|| row_role(internal).map(|role| role.member(0)))).unwrap_or(internal)
+    declared.or_else(|| row_role(internal).map(|role| role.member(0)))
 }
 
 /// The row the role member whose linked name is `f` answers: the impl
@@ -2281,13 +2286,15 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
-    /// `std/gpu`'s `runLanes(n, keep, f)`: the results of a GPU's lanes of `f`, or
-    /// an empty array with room for them where none ran it. Holds whether `f` may
-    /// compute `Float32`.
-    Kernels(bool),
-    /// `std/gpu`'s `laneTurns()`: the `jobs` of a loop whose turns are a GPU's lanes, a number
-    /// below 0. Holds whether a turn may compute `Float32`.
-    DeviceTurns(bool),
+    /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
+    /// checked code while the program compiles.
+    Translated,
+    /// `std/kernels`'s `runLanes(n, keep, f, code)`: the results of a device's lanes of `f`,
+    /// which `code` computes, or an empty array with room for them where none ran it.
+    Kernels,
+    /// `std/kernels`'s `laneTurns(with)`: the `jobs` of a loop whose turns are a device's lanes,
+    /// a number below 0 that says which translator writes them.
+    DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),
     /// `std/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
@@ -2662,6 +2669,7 @@ mod tests {
     }
 
     /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
+    /// A type that only the modules beside its own may import is no home.
     #[test]
     fn the_type_homes_are_fresh() {
         let mut fresh = Vec::new();
@@ -2677,7 +2685,8 @@ mod tests {
                     .any(|f| crate::ast::owner_of(&f.name).is_some_and(|(o, _)| o == t))
             };
             let declared = (program.type_decls.iter())
-                .filter(|t| t.exported && (ctor(&t.name) || inherent(&t.name)))
+                .filter(|t| t.exported && t.export_to.is_empty())
+                .filter(|t| ctor(&t.name) || inherent(&t.name))
                 .map(|t| (t.name.clone(), format!("std/{stem}")));
             let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));
@@ -2702,13 +2711,15 @@ mod tests {
                     let key = crate::types::type_key(&imp.ty).expect("an impl head has a key");
                     let spec = format!("std/{stem}");
                     // `loader::home_mentions` links only the home of a
-                    // receiver's type, so a home implements only its own.
+                    // receiver's type, so a home implements only its own, or
+                    // a protocol it declares, which a program reaches through it.
+                    let declares = program.protocols.iter().any(|p| p.name == imp.protocol);
                     let home = TYPE_HOMES.iter().find(|(t, _)| *t == key);
                     assert!(
-                        home.is_none_or(|(_, s)| *s == spec),
+                        declares || home.is_none_or(|(_, s)| *s == spec),
                         "{spec} implements {key}, another home's type"
                     );
-                    if home.is_none() {
+                    if home.is_none_or(|(_, s)| *s != spec) {
                         continue;
                     }
                     // A member without `self` is reached as `Array.wrap` alone.

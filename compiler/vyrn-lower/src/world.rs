@@ -406,8 +406,15 @@ fn unreached_from(
             || f.is_extern
             || f.is_export_extern
     };
+    // Where a load emits, only what no run reaches is given
+    // (`vyrn_frontend::loader::parse_reached`), so what calls or stores such a
+    // function never runs: a union's member over a case's.
+    let given = (0..fns)
+        .filter(|&i| program.functions[i].body.written().is_none())
+        .filter(|_| vyrn_frontend::movecheck::emitting());
+    let given = w.callers_closure(given.map(FnId::nth));
     let mut work: Vec<FnId> = (0..fns)
-        .filter(|&i| entry(&program.functions[i]))
+        .filter(|&i| entry(&program.functions[i]) && !given[i])
         .map(FnId::nth)
         .collect();
     work.extend((fns..w.fns.rows.len()).map(FnId::nth));
@@ -415,7 +422,8 @@ fn unreached_from(
     work.extend(
         stored
             .every_source()
-            .filter_map(|s| w.fn_id(s.named.as_deref()?)),
+            .filter_map(|s| w.fn_id(s.named.as_deref()?))
+            .filter(|f| !given[f.index()]),
     );
     // Each row's callees are pushed once, so the walk ends.
     let mut seen = vec![false; w.fns.rows.len()];

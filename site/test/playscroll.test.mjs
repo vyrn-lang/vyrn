@@ -11,12 +11,12 @@ import { mayLackChrome, withPage } from "../../scripts/chrome.mjs";
 const OUT = fileURLToPath(new URL("../../out/", import.meta.url));
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
 const PANES = ["problems", "output", "input", "tests", "why", "preview"].map((id) => [id, `[data-play-pane="${id}"]`]);
-const VIEWS = ["files", "search", "git"].map((id) => [id, `[data-play-view="${id}"]`]);
+const VIEWS = [["files", "[data-play-files]"], ...["search", "git"].map((id) => [id, `[data-play-view="${id}"]`])];
 
 // Shows only the pane `sel` of its kind, puts a tall block in it, and answers its middle.
 const show = (sel, kind) => `(async () => {
   const pane = document.querySelector(${JSON.stringify(sel)});
-  for (const other of document.querySelectorAll(${JSON.stringify(kind)})) other.hidden = other !== pane;
+  for (const other of document.querySelectorAll(${JSON.stringify(kind)})) other.hidden = !other.contains(pane);
   pane.hidden = false;
   document.querySelector(".tall-block")?.remove();
   const tall = document.createElement("div");

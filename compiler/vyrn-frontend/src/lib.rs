@@ -34,6 +34,7 @@ pub mod lexer;
 pub mod links;
 pub mod loader;
 pub mod manifest;
+pub mod mock;
 pub mod movecheck;
 pub mod norm;
 pub mod order;
@@ -183,8 +184,8 @@ pub fn check_and_synthesize(
                 program.number_appended(at);
                 let again;
                 let tail;
-                let earlier = record.as_ref().map_or(&[][..], |r| &r.stored.dispatched);
-                ((diags, again, refused), tail) = checker::check_appended(program, at, earlier);
+                ((diags, again, refused), tail) =
+                    checker::check_appended(program, at, record.as_ref());
                 if let Some(rec) = record.as_mut() {
                     rec.extend(tail);
                 }
@@ -219,7 +220,7 @@ pub fn check_and_synthesize(
     // The constructors are typed for the record alone: they are generated
     // from declarations that checked.
     if program.functions.len() > from {
-        let (_, tail) = checker::check_appended(program, from, &[]);
+        let (_, tail) = checker::check_appended(program, from, None);
         if let Some(rec) = record.as_mut() {
             rec.extend(tail);
         }

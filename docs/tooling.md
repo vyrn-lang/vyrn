@@ -78,7 +78,7 @@ starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
 A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, groups, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
+count, lanes, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
 ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
 run` and a native binary run the kernel through the machine's Vulkan driver, on
 a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
@@ -147,7 +147,7 @@ operations   self  with callees          calls  blocks  bytes  function
 operations          call tree
 16,268,104  100.0%  _start
 16,267,929  100.0%    main
-12,249,660   75.3%      countOf
+12,249,660   75.3%      countAll
 12,244,284   75.3%        countKmers
 ...
 ```
@@ -354,23 +354,19 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm|spirv] [--native-float]`
+### `vyrn build [file] [-o out] [--target wasm] [--set name,..]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-With `--target spirv`, writes the root file's kernels (`vyrn why --cost` names
-them) as one SPIR-V 1.3 module for Vulkan (default `<stem>.spv`), one compute
-entry point per kernel whose last parameter is an integer. A dispatch runs the
-kernel once per value of that parameter and fills an array with the results.
-A note names each kernel with no entry point, and a file with none is refused.
-`docs/compiler.md` ("Kernels as SPIR-V") states the buffers a host binds.
-A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only
-where the driver promises to keep subnormals, to round to nearest even and to
-keep signed zeros, infinities and NaN. NVIDIA's 610.88 does not promise the
-first. `--native-float`, which every target takes, runs the kernel there too,
-and then a result may differ from the CPU's where a subnormal takes part. It is
-a build option, because whether results must match is the program's property.
+`--set name,..` gives the build names that a translator of `std/fncode` reads. A name
+no translator of the program states with `reading` is refused.
+`std/spirv` reads `native-float`. A kernel of `Float32` gives the CPU's bits, NaN
+payloads aside, and runs only where the driver promises to keep subnormals, to
+round to nearest even and to keep signed zeros, infinities and NaN. NVIDIA's 610.88
+does not promise the first. `--set native-float` runs the kernel there too, and
+then a result may differ from the CPU's where a subnormal takes part. It is a build
+option, because whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
@@ -411,20 +407,76 @@ Tool discovery: clang through `$CLANG`, then `PATH`, then
 through `$VYRN_WASM2C`, `$VYRN_SIMDE` and `$VYRN_WASM_OPT`, then the
 `vyrn.lock` pin, then a `tools/` walk from the source and from the compiler.
 
-### `vyrn test [file] [--name <substring>]`
+### `vyrn test [file|dir ...] [--name <substring>] [...]`
 
-Runs the root file's `test "name" { ... }` blocks in declaration order and exits
-1 if any failed. Timers wake in the order every host gives them without waiting
-out their deadlines, so a test that sleeps an hour ends at once. `assert` and `assertEq` are legal only inside a test body.
-The root's test blocks are type-checked with the program and stripped from
-`run` and `build`; an imported module's are neither parsed nor checked. A file
-with no tests, or none that `--name` selects, prints `no tests` and exits 0.
+Runs `test "name" { ... }` blocks and exits 1 if any failed. One file runs in this
+process, its tests in declaration order in one instance, so a test sees the module
+state the one before it left. A file with no tests, or none that `--name` selects,
+prints `no tests` and exits 0. Timers wake in the order every host gives them without
+waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
+`assertEq` are legal only inside a test body. The root's test blocks are type-checked
+with the program and stripped from `run` and `build`; an imported module's are neither
+parsed nor checked.
 
-With no file, inside a project, runs every module under the manifest's
-directory that declares a test, each as its own root under a line naming its
-path, then prints `N modules, F failed`. It skips a directory that holds its own
-`vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
+With no file, inside a project, it runs every module under the manifest's directory
+that declares a test; with a directory, every one under that. Each file runs in a
+process of its own, `--jobs` at a time, by default as many as the machine has cores. The
+largest start first, and each file's output prints whole, under a line naming it, in the
+order of the paths. The last line is `N modules, F failed`. It skips a directory that
+holds its own `vyrn.json` or `Cargo.toml`, a hidden directory, and `target`, `vendor` and
 `node_modules`. It exits 1 if any module fails to check or any test fails.
+
+Files share no module state, but they share the machine. Two files that open the same port
+or write the same path meet when they run at once: ask for port 0, write under a name of
+the file's own, or pass `--jobs 1`.
+
+- `--name <substring>`: runs the tests whose name holds it. Hooks always run.
+- `--bail <N>`: starts no test after N failures.
+- `--timeout <ms>`: fails a run that takes longer in real time, where the test's
+  `@Timeout` sets no other limit. Without either, a test has no limit. A run under
+  `--profile` has none, because measuring slows it.
+- `--shuffle`: runs each file's tests in another order every time and prints the seed;
+  `--seed <N>` repeats an order. A test that fails only then depends on another.
+- `--shard <i/n>`: runs the i-th of n equal parts of the files, one part for each CI job.
+- `--reporter <name[=file]>`: how the run is told. `list` (the default) prints a line for
+  each test, `failures` only the failed ones and `dots` a character for each. `json`,
+  `junit`, `github` (annotations on a pull request) and `lcov` write one document over every
+  file, to the file or to standard output. Give it again for a second document:
+  `--reporter dots --reporter junit=out.xml`.
+- `--coverage`: prints the percent of the functions and lines the tests ran, per file, and
+  the lines they did not. `--reporter lcov=lcov.info` writes the same for an editor or a
+  coverage service. A run over a directory adds the modules no test loads, at 0.
+- `--min-coverage <percent>`: prints the coverage and exits 1 where fewer lines ran.
+- `--update`: keeps the text of each snapshot that differs and removes the snapshots
+  no test reads.
+
+A mark on a test, such as `@Skip`, `@Retry` or a hook, comes from
+[`std/test`](api/std/test.md). A marked block states its plan in an instance of its own
+before the tests run. A hook that fails fails the test it ran for, and its message names
+the hook; after a failed `@BeforeAll` no test runs. `@Skip`, `@SkipIf`, `@Todo` and
+`@Timeout` work on a hook as on a test, and any other mark on one is refused. `@AfterEach` and `@AfterAll` run
+whatever failed before them.
+
+[`mock(f, with)`](api/std/test.md#mock) puts `with` in place of the function `f` until the
+test ends, for every caller, and `calls(f)` is the arguments of each call of `f` since the
+test began. `f` may be a function of any module, std's and the host's too, or a method.
+
+[`assertSnapshot`](api/std/snapshot.md) compares a text with the file
+`snapshots/<test file>/<name>` beside the test file. A run writes a file that is missing,
+fails on one that differs and shows the lines that changed. Where the variable `CI` is
+set, a missing file fails too. A snapshot no test read is named only after a run in which
+every test of the file ran and passed. The files must be under the working directory.
+
+[`std/screen`](api/std/screen.md) tests a view with no browser. `showView(view)` renders a
+function that returns `Html`, a `.vyx` component included; `clickOn`, `typeInto`, `pressKey`
+and `sendForm` send events to the element a selector finds, and `textOf`, `countAll` and
+`valueOf` read what the view shows then. It has no layout and runs no JavaScript, so what
+depends on those needs a browser.
+
+Coverage counts the lines the compiled program has code for, in the project's own files:
+not `std`, a dependency, generated code or the `test` blocks. A line that ran in part, such
+as one arm of a `match` on one line, counts as run. `main` counts as never run, because no
+test calls it.
 
 ### `vyrn bench [file] [--name <substring>] [...]`
 
@@ -636,7 +688,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `vyrn build --target spirv` writes the trap-free kernels, with
+  literal, its only write. `std/spirv` uses
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
@@ -764,6 +816,13 @@ are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
+
+`on` holds what differs by host: an object of these arrays under `linux`,
+`macos` or `windows`. An array there replaces the library's own on that host.
+
+```json
+"sqlite3": { "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
+```
 
 An unknown tool name under `toolchain` is refused and the error lists the known
 tools. With no `audience` key every module is universal. With no artifacts
@@ -1196,6 +1255,33 @@ standard input in `stdin.txt`. A template of one file opens as a file, a larger
 one as a folder. Every one is a corpus root, and
 `site/test/playtemplates.test.mjs` compiles each with `play.wasm`.
 
+A link opens the files of a public repository: `play.html#open=` and the address of the
+repository, a folder or a file on its host, with or without `https://`, and with the
+host's own mark of a line. `site/play/hosts.json` describes the hosts, and a host with the
+same kind of API is a row there:
+
+| Key | What it holds |
+| --- | --- |
+| `name`, `site` | The name the page shows, and the start of the host's addresses |
+| `repo` | The pattern of a repository's path |
+| `links` | The addresses the page reads. `{rest}` is a branch, a tag or a commit, and a path after it |
+| `page` | The address of a file at a commit, which "Open on ..." leads to |
+| `commit` | Where the host names the commit of `{ref}`, and the key that holds it. Without it, `list.commit` is that key |
+| `list` | Where the paths are, the key of the `rows`, and the key and value of a row that is a `file`. A list in pages has the `size` of one and the `most` pages to read. Otherwise `cut` is the key that says a list is not whole |
+| `text` | Where the text of a file is |
+| `reset` | The header with the time at which a host answers again after its limit |
+
+`{name}` stands for a value with every sign encoded, `{+name}` for one that keeps its
+slashes. The browser asks the host itself, so a host must allow requests from other sites.
+
+The page lists a repository once, at one commit, and loads a text when it is needed. It
+sends the paths it has no text for as `absent`, and a call that reads one answers
+`{"needs": [path]}`; `play-compiler.js` asks again when the page has loaded those. So the
+compiler finds the imports, the manifests and the files a generator reads. A folder of 200
+files or fewer is loaded whole. In a larger one, a search, a zip and a rename cover the
+files that are loaded, and say how many are not. A stored project holds the commit and
+what the reader changed, not the rest.
+
 The editor's commands are data too: `site/play/commands.json` holds each one's
 name, group, label, keys and where it applies. The page, the help panel and the
 command palette are rendered from it, and the keys are read from the rendered
@@ -1259,6 +1345,10 @@ description.
 ```
 python3 scripts/site-history.py > site/data/history.json
 python3 scripts/site-demo.py --vyrn compiler/target/release/vyrn > site/data/demo.json
+mkdir -p site/built
+(cd compiler/vyrn-play && cargo build --release --target wasm32-unknown-unknown)
+cp compiler/vyrn-play/target/wasm32-unknown-unknown/release/vyrn_play.wasm site/built/play.wasm
+compiler/target/release/vyrn build site/playparts.vyrn --target wasm -o site/built/parts.wasm
 compiler/target/release/vyrn run site/export.vyrn out
 node scripts/site-cards.mjs out
 node --test "site/test/*.test.mjs"
@@ -1266,8 +1356,15 @@ node --test "site/test/*.test.mjs"
 
 The export cannot spawn processes, so the scripts record `history.json` and
 `demo.json`; the export refuses to publish without them. `site/release.txt` holds the newest
-published tag. The node tests serve `out/` under a path prefix and fetch every
+published tag. The node tests need an empty `out/` before the export, and they serve `out/` under a path prefix and fetch every
 page and link.
+
+Everything a page loads is in `out/assets/<version>/`, and the version is a hash
+of those files. A page that a browser kept therefore never meets a style or a
+script of another version. `site.yml` keeps the last five versions, and
+`site/boot.js` loads a page again whose assets are gone. Files that another
+program builds, such as `play.wasm`, go to `site/built/`, and the export takes
+all of them.
 
 To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is

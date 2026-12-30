@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use vyrn_frontend::ast::{Capability, FnId, Type, TypeDecl};
+use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::declared::{Owned, Walk as Kind};
 use vyrn_frontend::floor;
 use vyrn_frontend::own::StateCallees;
@@ -149,6 +149,12 @@ impl Sources<'_> {
         }
         None
     }
+}
+
+/// Whether `f`, which takes no function, writes `await`. Where it takes one,
+/// the function may be all it waits for, so nothing is said.
+fn awaits(f: &ast::Function) -> bool {
+    f.writes_await() && !f.params.iter().any(|p| matches!(p.ty, Type::Fn(..)))
 }
 
 /// The callee `n`, quoted as a sentence spells it.
@@ -1706,8 +1712,14 @@ pub(crate) fn judge_built<R>(
             return Callee::Dispatched(Cow::Borrowed(idx));
         }
         // A program function with no judged body runs no body here: a generic
-        // only a `test` body reaches.
-        if pure.contains(name) || program.functions.iter().any(|f| f.name == name) {
+        // only a `test` body reaches. It waits where it writes `await`.
+        if let Some(f) = program.functions.iter().find(|f| f.name == name) {
+            return match awaits(f) {
+                true => Callee::Atom(Effects::of(Effect::Waits)),
+                false => Callee::Pure,
+            };
+        }
+        if pure.contains(name) {
             return Callee::Pure;
         }
         Callee::Unknown

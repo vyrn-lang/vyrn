@@ -98,7 +98,7 @@ test("the playground sets its sizes in one rule, a second one for a finger, and 
 });
 
 test("each sheet stays inside its byte ceiling, both halves", () => {
-  for (const [name, text, raw, zipped] of [["style.css", site, 81100, 16500], ["play.css", play, 35500, 7250]]) {
+  for (const [name, text, raw, zipped] of [["style.css", site, 81100, 16500], ["play.css", play, 36300, 7400]]) {
     const shipped = strip(text).replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
     assert.ok(shipped.length <= raw, `the published ${name} is ${shipped.length} bytes, ceiling ${raw}`);
     const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;

@@ -116,7 +116,12 @@ fn gate_root(rel: &str, t: &mut Tally) {
         program.functions[i].is_export_extern = true;
     }
     let world = vyrn_lower::analyze(&program);
-    let bytes = vyrn_codegen::direct::compile(&program, world.clone()).expect("the root compiles");
+    let bytes = vyrn_codegen::direct::compile(
+        &program,
+        world.clone(),
+        &vyrn_codegen::direct::no_translator,
+    )
+    .expect("the root compiles");
     let run = vyrn_cli::wasmrun::Run {
         argv: vec![rel.to_string()],
         capture_stdout: true,

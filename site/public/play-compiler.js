@@ -33,9 +33,20 @@ function compilerOf(module) {
   const api = {};
   for (const calls of Object.values(LANES)) {
     const ask = lane(() => compilerWorker(module), CALL_LIMIT_MS);
-    for (const call of calls) api[call] = (...args) => ask(call, args);
+    for (const call of calls) api[call] = (...args) => answered(ask, call, args);
   }
   return api;
+}
+
+// A call that read files of a repository that are not loaded answers their names. It is asked again with the project
+// that `bring` answers, which has them. One that did not come is absent no more, so each turn has fewer to ask for.
+export async function answered(ask, call, args) {
+  for (;;) {
+    const result = await ask(call, args.map((a) => (a?.bring ? { ...a, bring: undefined } : a)));
+    const at = result?.needs ? args.findIndex((a) => a?.bring) : -1;
+    if (at < 0) return result;
+    args = args.with(at, await args[at].bring(result.needs));
+  }
 }
 
 // Sends one call at a time to a worker, in order. A call past its limit ends the worker, and the next call starts
