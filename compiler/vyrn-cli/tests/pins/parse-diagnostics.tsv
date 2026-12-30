@@ -1541,6 +1541,7 @@ compiler/vyrn-cli/tests/refusals/r401_a_parallel_loop_over_an_array.vyrn	0	cbf29
 compiler/vyrn-cli/tests/refusals/r402_a_float_total.vyrn	0	cbf29ce484222325	20	19	3e85e9efffd4f83a
 compiler/vyrn-cli/tests/refusals/r403_a_total_a_turn_reads.vyrn	0	cbf29ce484222325	20	19	e0b7faa8a03b96e3
 compiler/vyrn-cli/tests/refusals/r404_a_total_of_two_operators.vyrn	0	cbf29ce484222325	20	14	b0de92ae4959270b
+compiler/vyrn-cli/tests/refusals/r405_an_element_named_before_turns_that_write_it.vyrn	0	cbf29ce484222325	20	20	2cb59aad568049f7
 compiler/vyrn-cli/tests/refusals/r40_join_of_an_owned_then_a_borrowed_match_arm.vyrn	0	cbf29ce484222325	20	17	b6239f75c2624b3e
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	9e4b26b12773ebce
 compiler/vyrn-cli/tests/refusals/r42_fn_value_used_after_a_move_into_a_literal.vyrn	0	cbf29ce484222325	20	19	76ebb4ef257ae405
@@ -1805,6 +1806,7 @@ compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	fe769f5f497a
 compiler/vyrn-cli/tests/workers/lane_claims.vyrn	0	cbf29ce484222325	20	17	b4402e1b9b92c6c0
 compiler/vyrn-cli/tests/workers/lane_long.vyrn	0	cbf29ce484222325	20	18	8f0ed65ef7f4338e
 compiler/vyrn-cli/tests/workers/lane_long_trap.vyrn	0	cbf29ce484222325	20	17	c446f2a9e319f103
+compiler/vyrn-cli/tests/workers/lane_nested.vyrn	0	cbf29ce484222325	20	20	0575777c9b946108
 compiler/vyrn-cli/tests/workers/lane_shapes.vyrn	0	cbf29ce484222325	20	15	90748fd11da368a9
 compiler/vyrn-cli/tests/workers/lane_totals.vyrn	0	cbf29ce484222325	20	15	ea33c0dda2015012
 compiler/vyrn-cli/tests/workers/lane_trap.vyrn	0	cbf29ce484222325	20	18	ff5bc0d75dde46af

@@ -2117,6 +2117,14 @@ a turn of this loop reads `{name}` whole, and other turns write its elements
 
 [Example](../compiler/vyrn-cli/tests/refusals/r397_a_turn_reads_a_written_array_whole.vyrn)
 
+## LaneElement
+
+a turn of this loop reads `{name}`, a name from before the loop for `{array}` or a part of it, and other turns write elements of `{array}`
+
+- Fix: copy what the turns read before the loop, or read it in the turn by the loop's variable
+
+[Example](../compiler/vyrn-cli/tests/refusals/r405_an_element_named_before_turns_that_write_it.vyrn)
+
 ## LaneLeaves
 
 `{what}` may not leave a loop whose turns run at once: the other turns run to their end

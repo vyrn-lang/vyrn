@@ -728,6 +728,10 @@ fn mirrored(cpu: Cpu, xs: Array<Int64>, half: modify Array<Int64>, out: modify A
 }
 ```
 
+A turn may not read a written array through a name from before the loop, as `row`
+after `let row = rows[0]`, because another turn may write what it reads. Copy the
+element first: `let row = rows[0].copy()`.
+
 A loop inside another runs on a CPU only: a `parallel` loop that a GPU may run
 and that holds another is refused.
 

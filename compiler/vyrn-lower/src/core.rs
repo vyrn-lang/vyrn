@@ -6177,8 +6177,8 @@ impl<'a> Builder<'a> {
     /// ([`crate::totals::cells`]), which rows at `at` of `out` make: the borrows of what the
     /// loop walks stay next to it.
     fn totals(&mut self, l: &mut Vec<St>, line: usize, at: usize, out: &mut Vec<St>) -> Vec<Cell> {
-        let mut reads = crate::lanes::reads_of(out);
-        reads.extend(crate::lanes::reads_of(l));
+        let mut reads = crate::lanes::reads_of(&self.body.names, out);
+        reads.extend(crate::lanes::reads_of(&self.body.names, l));
         let mut names = std::mem::take(&mut self.body.names);
         let held = crate::totals::cells(
             &mut names,

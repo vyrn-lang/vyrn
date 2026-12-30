@@ -1345,6 +1345,12 @@ fn census() -> Vec<Row> {
             "a turn of this loop writes `bits`, which every other turn shares: a turn may write only its own elements of an array from outside the loop, or an integer that the turns only add to, or only join by one of `&`, `|` and `^`, and do not read",
             Kernel::Elsewhere,
         ),
+        row(
+            "r405_an_element_named_before_turns_that_write_it.vyrn",
+            "no turn of a `parallel` loop reads what another writes through a name from before it",
+            "a turn of this loop reads `row`, a name from before the loop for `rows` or a part of it, and other turns write elements of `rows`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

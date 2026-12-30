@@ -16,7 +16,7 @@ use crate::World;
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
 use vyrn_frontend::core::check::{Atom, Check, Guard, Operand, Raises, Side, Verdict};
 use vyrn_frontend::core::{
-    rows, Arg, Body, Lanes, Lit, Name, Old, Op, Place, Rhs, Said, St, Use, Val,
+    rows, Arg, Body, Lanes, Lit, Name, NameInfo, Old, Op, Place, Rhs, Said, St, Use, Val,
 };
 use vyrn_frontend::prelude::{Spec, LENGTH};
 use vyrn_frontend::rule;
@@ -83,14 +83,17 @@ impl<'a> Nest<'a> {
 /// The place each name of `b` reads. A name of a value with heap is a borrow of it, as a
 /// copy of one is a call.
 pub fn reads(b: &Body) -> Reads {
-    reads_of(&b.stmts)
+    reads_of(&b.names, &b.stmts)
 }
 
-/// [`reads`] of some rows.
-pub(crate) fn reads_of(ss: &[St]) -> Reads {
+/// [`reads`] of some rows. A second name for a borrow reads the first.
+pub(crate) fn reads_of(names: &[NameInfo], ss: &[St]) -> Reads {
     rows(ss)
         .filter_map(|(s, _)| match s {
             St::Let(n, Rhs::Read(p)) => Some((*n, p.clone())),
+            St::Let(n, Rhs::Val(Val::Name(m))) if names[n.index()].borrow => {
+                Some((*n, Place::Name(*m)))
+            }
             _ => None,
         })
         .collect()
@@ -118,6 +121,13 @@ pub(crate) fn path<'p>(reads: &'p Reads, p: &'p Place) -> Option<(Path, Option<&
             Some((at, outer.or(Some(i))))
         }
     }
+}
+
+/// The path as the source spells it.
+fn spelled(b: &Body, at: &Path) -> String {
+    let fields = at.1.iter().map(String::as_str);
+    let root = std::iter::once(b.names[at.0.index()].source.as_str());
+    root.chain(fields).collect::<Vec<_>>().join(".")
 }
 
 /// Whether one of the two paths leads through the other.
@@ -357,10 +367,7 @@ impl<'a> Windows<'a> {
             ty: Type::Int,
         };
         let source = |n: Name| b.names[n.index()].source.as_str();
-        let array = std::iter::once(source(at.0))
-            .chain(at.1.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join(".");
+        let array = spelled(b, &at);
         let name = |p: &Place| match (p, p.root()) {
             (Place::Field(_, f), Some(n)) => format!("{}.{f}", source(n)),
             (_, n) => n.map_or("", source).to_string(),
@@ -897,6 +904,63 @@ fn turn(b: &Body, body: &[St], lanes: Lanes, out: &mut Vec<Said>) {
             let what = if *is_try { "?" } else { "return" };
             say(*line, rule!(LaneLeaves, what));
         }
+    }
+    // A name from before the loop for an element of a written array: its row checked the index
+    // before any turn ran, so nothing says whose element it is. Nor does anything say which
+    // place a name has that an `if` or a `match` before the loop chose.
+    let mut chosen: HashMap<Name, Vec<Name>> = HashMap::new();
+    for (s, _) in rows(&b.stmts) {
+        if let St::Store {
+            place: Place::Name(to),
+            value: Val::Name(v),
+            ..
+        } = s
+        {
+            if b.names[to.index()].borrow {
+                chosen.entry(*to).or_default().push(*v);
+            }
+        }
+    }
+    let element = |n: Name| {
+        let borrows = b.names[n.index()].borrow || b.names[n.index()].heap;
+        if inner.contains(&n) || joins.contains(&n) || !borrows {
+            return None;
+        }
+        let (mut from, mut met) = (vec![(n, false)], BTreeSet::new());
+        while let Some((n, picked)) = from.pop() {
+            let place = Place::Name(n);
+            let Some((at, i)) = path(reads, &place) else {
+                continue;
+            };
+            let mut written = windows.of.iter().map(|w| &w.array).chain(&windows.claimed);
+            if (picked || i.is_some()) && written.any(|w| meet(w, &at)) {
+                return Some(at);
+            }
+            if met.insert(at.0) {
+                let more = chosen.get(&at.0).into_iter().flatten();
+                from.extend(more.map(|v| (*v, true)));
+            }
+        }
+        None
+    };
+    for (s, _) in rows(body) {
+        s.operands(&mut |v, _| {
+            let Val::Name(n) = v else { return };
+            if let Some(at) = element(*n) {
+                let line = match s {
+                    St::Store { line, .. } => *line,
+                    _ => crate::verdict::line_of(s, b).unwrap_or(0),
+                };
+                let array = spelled(b, &at);
+                // The nearest name the reader wrote.
+                let mut said = *n;
+                while let (true, Some(p)) = (source(said).starts_with('@'), reads.get(&said)) {
+                    let Some(root) = p.root() else { break };
+                    said = root;
+                }
+                say(line, rule!(LaneElement, name = source(said), array));
+            }
+        });
     }
     whole(b, reads, body, &mut |at, length, line| {
         let mut written = windows.of.iter().map(|w| &w.array).chain(&windows.claimed);

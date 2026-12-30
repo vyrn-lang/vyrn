@@ -1160,6 +1160,10 @@ rules! {
     LaneWhole { name }
         "a turn of this loop reads `{name}` whole, and other turns write its elements"
         fix "read its elements by the loop's variable, or copy the array before the loop";
+    LaneElement { name, array }
+        "a turn of this loop reads `{name}`, a name from before the loop for `{array}` or a part of \
+        it, and other turns write elements of `{array}`"
+        fix "copy what the turns read before the loop, or read it in the turn by the loop's variable";
     LaneLeaves { what }
         "`{what}` may not leave a loop whose turns run at once: the other turns run to their end";
     LaneEffects { most, over, why }
