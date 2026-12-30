@@ -934,7 +934,8 @@ check takes the span of the row it guards.
 
 The client's `hintStyle` initialization option picks how a row reads. In the
 `compact` style, the default, a row is one glyph with its count in superscript;
-a count of one has none. The glyphs are `vyrn-lsp`'s `cost::GLYPHS`, one per
+a count of one has none. The glyphs are `vyrn_frontend::glyphs::GLYPHS`, which the
+playground draws too, one per
 verb: copies, allocates, enters, grows, check kept, check refused, call
 kept and backtracks, and the proof glyph for a check the compiler proved and
 a call the emitter erases, which only this style shows; `cost::LAST_RUN` precedes the
@@ -945,7 +946,7 @@ proofs traced (`vyrn_lower::JUDGE_PROOFS`) and adds the proofs of the line as
 --proofs` takes 297 ms on `site/export.vyrn` against 173 ms for `check`, so a
 hover costs about one analysis and an edit nothing. A hint stands after
 each expression a fact is about, shared by the facts whose expressions end
-there (`cost::groups`); facts no expression spells stand at the line's end. The hint's
+there (`glyphs::groups`); facts no expression spells stand at the line's end. The hint's
 label holds each verb's glyph with its count there. Its hover holds per verb a
 bold title with the count and one line per noun and reason, with the count
 where it is more than one (`3x String: joining Strings`), then the loops around

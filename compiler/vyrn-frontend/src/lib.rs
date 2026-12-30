@@ -23,6 +23,7 @@ pub mod floor;
 pub mod fmt;
 pub mod foreign;
 pub mod gen;
+pub mod glyphs;
 pub mod hash;
 pub mod held;
 pub mod implied;

@@ -999,7 +999,7 @@ fn handle_cost_rows(server: &Server, params: serde_json::Value) -> Vec<serde_jso
                 "line": r.line - 1,
                 "glyph": r.glyph,
                 "count": r.count,
-                "spans": r.spans,
+                "spans": r.spans.iter().map(|s| cost::range(&src, s)).collect::<Vec<_>>(),
                 "hover": format!("{}\n\n{}", r.hover, cost::WHY_COST),
             })
         })
@@ -1186,7 +1186,7 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
 }
 
 /// The cost hover of the innermost fact expression that holds `pos` in the Vyrn document
-/// `uri`: the hover of the hint after it ([`cost::groups`]), and that expression's range.
+/// `uri`: the hover of the hint after it ([`vyrn_frontend::glyphs::groups`]), and that expression's range.
 /// `None` without cost hints.
 fn cost_hover(server: &Server, uri: &Url, text: &str, pos: Position) -> Option<(String, Range)> {
     if !is_vyrn_uri(uri) || !cost_hints() {
@@ -1204,10 +1204,13 @@ fn cost_hover(server: &Server, uri: &Url, text: &str, pos: Position) -> Option<(
             r.end.character.abs_diff(r.start.character),
         )
     };
-    let r = (rows.iter().flat_map(|row| row.spans.iter().copied()))
-        .filter(|r| key(r.start) <= key(pos) && key(pos) < key(r.end))
-        .min_by_key(width)?;
-    let g = (cost::groups(&rows, text).into_iter()).find(|g| g.at == r.end)?;
+    let r = (rows
+        .iter()
+        .flat_map(|row| row.spans.iter().map(|s| cost::range(text, s))))
+    .filter(|r| key(r.start) <= key(pos) && key(pos) < key(r.end))
+    .min_by_key(width)?;
+    let g = (vyrn_frontend::glyphs::groups(&rows, text).into_iter())
+        .find(|g| cost::position(text, g.at) == r.end)?;
     Some((format!("{}\n\n{}", g.hover, cost::WHY_COST), r))
 }
 
