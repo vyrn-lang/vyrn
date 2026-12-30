@@ -2935,8 +2935,8 @@ impl<'a> Builder<'a> {
     /// says how it is released.
     fn reads_made(&self, e: &'a Expr) -> bool {
         !matches!(e, Expr::Consume { .. })
-            && self.made_scrutinee(e)
             && self.ty_of(e).is_ok_and(|t| self.kept_whole(&t))
+            && self.made_scrutinee(e)
     }
 
     /// Ends the value `on` ([`Builder::reads_made`]) with the construct whose rows end
@@ -12545,22 +12545,20 @@ fn ruled_steps(own: &Owned, ty: &Type, path: &[&Place]) -> Vec<(usize, String)> 
     let mut out = Vec::new();
     let mut at = Cow::Borrowed(ty);
     for (k, step) in path.iter().enumerate() {
-        if let Some(n) = vyrn_frontend::types::decl_name(&at) {
-            let pred = decls.get(n).and_then(|d| d.predicate.as_ref());
-            if let (Some(pred), Some(fields)) =
-                (pred, vyrn_frontend::types::record_fields(&at, decls))
-            {
-                let elem_of_length_only = match (step, path.get(k + 1)) {
-                    (Place::Field(_, f), Some(Place::Elem(..))) => {
-                        fields.iter().any(|x| {
-                            &x.name == f && vyrn_frontend::types::resolve(&x.ty, decls).is_seq()
-                        }) && !vyrn_frontend::consteval::whole_reads(pred).contains(f)
-                    }
-                    _ => false,
-                };
-                if !elem_of_length_only {
-                    out.push((k, n.to_string()));
+        let ruled = vyrn_frontend::types::decl_name(&at)
+            .and_then(|n| Some((n, decls.get(n)?.predicate.as_ref()?)))
+            .and_then(|(n, p)| Some((n, p, vyrn_frontend::types::record_fields(&at, decls)?)));
+        if let Some((n, pred, fields)) = ruled {
+            let elem_of_length_only = match (step, path.get(k + 1)) {
+                (Place::Field(_, f), Some(Place::Elem(..))) => {
+                    fields.iter().any(|x| {
+                        &x.name == f && vyrn_frontend::types::resolve(&x.ty, decls).is_seq()
+                    }) && !vyrn_frontend::consteval::whole_reads(pred).contains(f)
                 }
+                _ => false,
+            };
+            if !elem_of_length_only {
+                out.push((k, n.to_string()));
             }
         }
         let next = match (step, vyrn_frontend::types::resolve(&at, decls)) {
