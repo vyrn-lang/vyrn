@@ -232,5 +232,26 @@ Pictures {
                 ],
             },
         },
+        Picture {
+            id: "storage",
+            shape: Stores {
+                rows: [
+                    Store { name: "`Point`", cells: ["`x`", "`y`"], blocks: [] },
+                    Store { name: "`Array<Int64, 3>`", cells: ["`1`", "`2`", "`3`"], blocks: [] },
+                    Store { name: "`String`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "text"] }] },
+                    Store { name: "`Guest`", cells: ["`name`: address", "`seat`"], blocks: [HeapBlock { cells: ["length", "text"] }] },
+                    Store { name: "`Array<Guest>`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "`name`, `seat`", "`name`, `seat`"] }, HeapBlock { cells: ["text of each `name`"] }] },
+                ],
+            },
+        },
+        Picture {
+            id: "any-storage",
+            shape: Stores {
+                rows: [
+                    Store { name: "`Array<Item>`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "`Button`", "`Bar`"] }, HeapBlock { cells: ["text of `label`"] }] },
+                    Store { name: "`Array<any Widget>`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "`Button`: address", "`Bar`: address"] }, HeapBlock { cells: ["`label`"] }, HeapBlock { cells: ["text of `label`"] }] },
+                ],
+            },
+        },
     ],
 }

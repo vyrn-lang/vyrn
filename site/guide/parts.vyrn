@@ -1,0 +1,21 @@
+import { print } from "std/io"
+
+type Guest = { name: String, seat: Int64 }
+
+fn main() -> Int64 {
+    let mut guests: Array<Guest> = [Guest("Ada", 12), Guest("Bo", 7)]
+
+    let first = guests[0]
+    print(first.name)
+
+    let seat = guests[0].seat
+    let kept = guests[0].copy()
+    guests[0] = Guest("Eve", 3)
+    print("\{kept.name} had seat \{seat}")
+
+    let mut last = Guest("Cy", 20)
+    let name = consume last.name
+    last.name = "Di"
+    print("\{name}, then \{last.name}")
+    return 0
+}

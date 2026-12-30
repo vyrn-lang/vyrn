@@ -2349,12 +2349,12 @@ site/app/nav.vyrn	0	cbf29ce484222325	20	18	e38e8f7149ea22ae
 site/app/packages.vyrn	0	cbf29ce484222325	20	17	15210164ec77c2e5
 site/app/pagemd.vyrn	0	cbf29ce484222325	20	18	af021a9e157d0b61
 site/app/part.vyrn	0	cbf29ce484222325	20	19	252b43827d72a594
-site/app/pictures.vyrn	0	cbf29ce484222325	20	19	e6b6e8ac774f47e1
+site/app/pictures.vyrn	0	cbf29ce484222325	20	17	96666f3f05911f85
 site/app/play.vyrn	0	cbf29ce484222325	20	19	92b65357d3ff3fb8
 site/app/repo.vyrn	0	cbf29ce484222325	20	18	6312a528bab8210f
 site/app/say.vyrn	0	cbf29ce484222325	20	17	9ed3f98abe938405
 site/app/search.vyrn	0	cbf29ce484222325	20	18	55d8f5da2c060e65
-site/app/shape.vyrn	0	cbf29ce484222325	20	17	e17b6797ab991992
+site/app/shape.vyrn	0	cbf29ce484222325	20	19	d95ed2fde0c404ec
 site/app/site.vyrn	0	cbf29ce484222325	20	19	6a6a90cea16c0b16
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	9f824acbd7eef3f0
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	3b41cb3e8dbd1d77
@@ -2375,12 +2375,14 @@ site/guide/calc.vyrn	0	cbf29ce484222325	20	16	c2a957170b70ccfe
 site/guide/calcread.vyrn	0	cbf29ce484222325	20	15	8579e32668fb91c6
 site/guide/calctree.vyrn	0	cbf29ce484222325	20	19	7adbd05f8c208221
 site/guide/capabilities.vyrn	0	cbf29ce484222325	20	18	01411889adcd08b5
+site/guide/captures.vyrn	0	cbf29ce484222325	20	19	be31f11017cd7198
 site/guide/cases.vyrn	0	cbf29ce484222325	20	18	5f7a810ee08875b9
 site/guide/chain.vyrn	0	cbf29ce484222325	20	20	2e92c2a7dce346b2
 site/guide/chatroom.vyrn	0	cbf29ce484222325	20	19	5eb3106e917a7bee
 site/guide/cliargs.vyrn	0	cbf29ce484222325	20	16	a767b820dc7e8cf4
 site/guide/clock.vyrn	0	cbf29ce484222325	20	17	165cb13d23a4d50b
 site/guide/closures.vyrn	0	cbf29ce484222325	20	19	b4ccb2cab22b978b
+site/guide/copies.vyrn	0	cbf29ce484222325	20	16	7012fa4d6615bc0f
 site/guide/counter.vyrn	0	cbf29ce484222325	20	19	3dfc444763590798
 site/guide/countlines.vyrn	0	cbf29ce484222325	20	15	856e6c5dda2b4f8c
 site/guide/csvgen.vyrn	0	cbf29ce484222325	20	17	18f0b9ec22c92f2b
@@ -2437,6 +2439,7 @@ site/guide/numeric.vyrn	0	cbf29ce484222325	20	17	e0ab7812c4ba7ae8
 site/guide/operators.vyrn	0	cbf29ce484222325	20	18	4c2801839df319a8
 site/guide/options.vyrn	0	cbf29ce484222325	20	17	0ace97e54408b2f1
 site/guide/owned.vyrn	0	cbf29ce484222325	20	17	86c3bda65a3eb41e
+site/guide/parts.vyrn	0	cbf29ce484222325	20	18	45cffe4c03614289
 site/guide/passwords.vyrn	0	cbf29ce484222325	20	17	b6b8288ce1146315
 site/guide/patternforms.vyrn	0	cbf29ce484222325	20	18	419d87d655be80d4
 site/guide/patterns.vyrn	0	cbf29ce484222325	20	13	d0516e75b66ea3eb
@@ -2491,6 +2494,7 @@ site/playparts.vyrn	0	cbf29ce484222325	20	20	a735d7b33048151b
 site/refused/gputext.vyrn	0	cbf29ce484222325	20	16	b23af58264294dd0
 site/refused/mismatch.vyrn	0	cbf29ce484222325	20	17	dacecf45c94667ff
 site/refused/missingarm.vyrn	0	cbf29ce484222325	20	16	f85da8e47e852e06
+site/refused/newfield.vyrn	0	cbf29ce484222325	20	19	2bd0224ad80a86b0
 site/refused/proved/get.vyrn	0	cbf29ce484222325	20	19	e394fa12c3f17b81
 site/refused/tooyoung.vyrn	0	cbf29ce484222325	20	17	ed91a593eb366248
 site/refused/unproved.vyrn	0	cbf29ce484222325	20	19	2e9c205fd2e18b5f
