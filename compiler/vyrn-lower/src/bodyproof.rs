@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use vyrn_frontend::core::check::{Raises, Site};
 use vyrn_frontend::prelude::Role;
+use vyrn_frontend::prof;
 use vyrn_frontend::trap::Rule;
 use vyrn_frontend::types::impl_method_name;
 use vyrn_logic::{Expr, ExprId, Name, Store};
@@ -2476,6 +2477,13 @@ impl<'a> Walk<'a> {
         first.or_else(|| (1..=SPLITS).find_map(|n| self.scoped(|w| find(w, n))))
     }
 
+    /// Whether a goal begun within the cap is past it by a quarter. Its cases,
+    /// each split again, can outgrow the rest of the walk many times over, and
+    /// one a little past the cap may still close.
+    fn spent(&self) -> bool {
+        self.work > self.most + self.most / 4
+    }
+
     fn search(&mut self, a: &Val, b: &Val, splits: usize) -> Res<ExprId> {
         if splits > 0 || self.supposed.is_empty() {
             return self.searched(a, b, splits);
@@ -2494,6 +2502,9 @@ impl<'a> Walk<'a> {
     }
 
     fn searched(&mut self, a: &Val, b: &Val, splits: usize) -> Res<ExprId> {
+        if self.spent() {
+            return None;
+        }
         if let Some(p) = self.linear(a, b) {
             return Some(p);
         }
@@ -2636,7 +2647,7 @@ impl<'a> Walk<'a> {
             self.alike(&reached, &mut open);
             self.far(&reached);
             self.between(&reached);
-            if self.facts.len() == before {
+            if self.facts.len() == before || self.spent() {
                 break;
             }
         }
@@ -3880,10 +3891,14 @@ pub struct Claim<'a> {
     pub length: &'a dyn Fn(usize) -> bool,
 }
 
+/// What a build's profile calls the walks: its count is what their searches
+/// read of [`WORK`], the same on every machine.
+const FACTS_READ: &str = "vcgen: facts read";
+
 /// Whether the kernel accepts the proof the walk writes of `c`.
 pub fn prove(c: &Claim) -> Answer {
     let walked = walk(c, |w, ds| {
-        let whole = w.whole(ds);
+        let whole = prof::steps(FACTS_READ, || (w.whole(ds), w.work));
         // A round that ends early still tells which goals failed.
         if w.work <= w.most && !w.failed.is_empty() {
             return Answer::Open(std::mem::take(&mut w.failed));
