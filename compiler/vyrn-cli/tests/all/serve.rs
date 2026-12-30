@@ -275,6 +275,30 @@ import { Request, Response } from "std/message"
     }
 }
 
+/// A server program refuses an argument it does not know, and lists those it does.
+#[test]
+fn a_server_refuses_an_unknown_argument() {
+    let file = write_temp_source(
+        "import { Request, Response } from \"std/message\"\n\
+         fn handle(req: Request) -> Response { return Response.text(200, \"text/plain\", \"\") }\n",
+    );
+    let run = |args: &[&str]| {
+        let mut c = common::vyrn();
+        c.arg("run").arg(&file.path).args(args);
+        c.output().expect("run vyrn run")
+    };
+    let out = run(&["--prot", "80", "--port", "70000"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).replace('\r', ""),
+        "error: unknown option `--prot`\nerror: unexpected argument `80`\n\
+         error: option `--port` expects a whole number, 0 to 65535\n"
+    );
+    let help = run(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--max-body <value>"));
+}
+
 /// A form's file reaches the handler whole, up to the limit the command line
 /// sets on a body.
 #[test]

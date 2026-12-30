@@ -51,17 +51,6 @@ Options:
 
 [std/cli](/docs/std/cli.html) has the other annotations.
 
-## Read the arguments yourself {#args}
-
-For one or two options, [std/args](/docs/std/args.html) is shorter:
-
-[cliargs](../../guide/cliargs.vyrn)
-
-1. `cliOf(` Reads a list, for this example and for tests. `cli()` reads the arguments of the program.
-2. `flag(args` Whether a switch is given.
-3. `opt(args` The value of an option, or `None`.
-4. `positionals(args)` The arguments that are not options.
-
 `args()` returns the arguments as they were typed, without the name of the program.
 
 ## Standard input {#stdin}

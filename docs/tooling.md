@@ -514,8 +514,8 @@ sockets. So these answer alike:
   it, and `vyrn build app.vyrn -o app` makes a native server, run as
   `./app --port 8080 --host 0.0.0.0`.
 - A `main` that ends with `return await serve(handle, Listen { host, port })`
-  or `return await serveArgs(handle)`, which reads `--port` and `--host`
-  (`std/serve`).
+  or `return await serveArgs(handle)`, which reads `--port`, `--host` and
+  `--max-body` and refuses any other argument (`std/serve`).
 
 On a loopback address the server refuses a request whose `Host` or `Origin`
 names another site (403), so no page elsewhere reaches a server on this

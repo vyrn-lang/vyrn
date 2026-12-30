@@ -24,7 +24,7 @@ the declaration:
   order and skipped on collision. `-h` is reserved for `--help`.
   `@Opt { short: "H" }` on a field names its short letter instead, before
   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
-- An unknown option is an `Issue`: unlike `std/args`, a spec exists.
+- An unknown option is an `Issue`.
 - A value is validated by construction: `--port 99999` reaches
   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
   `Schema`, so the parser and the program run one check.

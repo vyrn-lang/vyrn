@@ -15,7 +15,6 @@ use common::run_compiled;
 /// `std/runtime`, and the loader injects the modules a program's builtins imply, so the
 /// resolver must answer for any of them. Listed, not walked: `include_str!` takes a literal.
 const STD: &[(&str, &str)] = &[
-    ("std/args.vyrn", include_str!("../../../std/args.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),

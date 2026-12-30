@@ -35,9 +35,9 @@ import { ClientAddress, answerBegin, answerClient, answerEnd, answerNext, answer
 import { exit, stopSignal } from "std/process"
 import { WebSocket, asksSocket, closeSockets, dropOpening, runTalk, socketBegin, socketEnd, socketGone, socketHears, socketSays, socketsBeat } from "std/websocket"
 import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
-import { printError } from "std/io"
+import { print, printError } from "std/io"
 import { stringFromBytes } from "std/text"
-import { cli, opt, positionals } from "std/args"
+import { cli, wantsHelp } from "std/cli"
 import { monotonic } from "std/time"
 
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
@@ -228,26 +228,46 @@ fn finish() {
     }
 }
 
+/// Answers HTTP requests with the program's handler.
+@cli
+type Serve = {
+    /// The port to listen on, 8080 if it is left out. 0 takes a free one.
+    port: Option<Port>,
+    /// The address to listen on, 127.0.0.1 if it is left out.
+    host: Option<String>,
+    /// The most bytes a request's body may have, 8 MiB if it is left out.
+    maxBody: Option<ByteCount>,
+}
+
+type Port = Int64 where value >= 0 && value <= 65535
+
+type ByteCount = Int64 where value >= 0
+
 /// `serve` with the settings of the command line: `--port N`, 8080 without it, `--host
-/// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
-/// `main` starts here.
+/// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. Any other
+/// argument is refused with exit code 2, and `--help` lists the three. A program with a
+/// `handle` and no `main` starts here.
 export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
-    let a = cli()
-    let port = Int64.parse(opt(a, "--port") ?? "8080") ?? -1
-    if port < 0 || port > 65535 {
-        printError("error: --port takes a number from 0 to 65535")
-        return 2
+    let argv = args()
+    if wantsHelp(argv) {
+        print(helpServe())
+        return 0
     }
-    let usual = usualLimits()
-    let most = Int64.parse(opt(a, "--max-body") ?? usual.body.toString()) ?? -1
-    if most < 0 {
-        printError("error: --max-body takes a number of bytes")
-        return 2
+    match parseServe(argv) {
+        Valid(s) => {
+            let usual = usualLimits()
+            let limits = Limits { body: s.maxBody ?? usual.body, request: usual.request, idle: usual.idle, stop: usual.stop }
+            let code = await serveWithin(handler, Listen { host: consume s.host ?? "127.0.0.1", port: s.port ?? 8080 }, limits)
+            // The program is the server: a task a handler left running ends with it.
+            exit(code)
+        }
+        Invalid(issues) => {
+            for i in issues {
+                printError("error: \{i.message}")
+            }
+            return 2
+        }
     }
-    let limits = Limits { body: most, request: usual.request, idle: usual.idle, stop: usual.stop }
-    let code = await serveWithin(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port }, limits)
-    // The program is the server: a task a handler left running ends with it.
-    exit(code)
 }
 
 /// One connection, closed whatever ends its last request.

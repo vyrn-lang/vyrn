@@ -107,8 +107,9 @@ fn serveArgs(handler: consume fn(Request) -> Response) -> Int64
 ```
 
 `serve` with the settings of the command line: `--port N`, 8080 without it, `--host
-ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
-`main` starts here.
+ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. Any other
+argument is refused with exit code 2, and `--help` lists the three. A program with a
+`handle` and no `main` starts here.
 
 ## clientAddress
 
