@@ -765,6 +765,13 @@ for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
 
+`on` holds what differs by host: an object of these arrays under `linux`,
+`macos` or `windows`. An array there replaces the library's own on that host.
+
+```json
+"sqlite3": { "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
+```
+
 An unknown tool name under `toolchain` is refused and the error lists the known
 tools. With no `audience` key every module is universal. With no artifacts
 there is no capability floor.
