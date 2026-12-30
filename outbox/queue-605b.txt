@@ -1,3 +1,0 @@
-kind: queue
-number: 605
-sha: 06686e66536516edeb885a931561fcc2463d674f
