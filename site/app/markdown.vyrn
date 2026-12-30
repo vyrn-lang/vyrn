@@ -1,7 +1,7 @@
 /// Markdown as this site shows it: a page of the documentation, a package's README, and the
 /// doc comments of the standard library. std/markdown reads it.
 import { codeMarkup } from "./code"
-import { ghBlob, ghRaw } from "./github"
+import { ghBlob, ghRaw, openHref } from "./github"
 import { markupString } from "std/html"
 import { markdownHtml, markdownLine, plainLook, MarkdownLook } from "std/markdown"
 import { assertEq } from "std/assert"
@@ -36,14 +36,14 @@ export fn readmeHtml(md: String, dir: String) -> String {
 }
 
 /// The address of `target` in the README of the directory `dir`, from the repository's
-/// root: a relative link opens the file on GitHub, a relative image is its raw bytes,
+/// root: a relative link opens the file on GitHub, or an example in the playground, a relative image is its raw bytes,
 /// and a target with a scheme or `#` stays as written.
 fn readmeUrl(dir: String, target: String, raw: Bool) -> String {
     if target.contains(":") || target.startsWith("#") {
         return target.copy()
     }
     let path = if target.startsWith("/") { target.substring(1, target.byteLength) } else { dir + "/" + target }
-    return if raw { ghRaw("main", path) } else { ghBlob(path) }
+    return if raw { ghRaw("main", path) } else { openHref(ghBlob(path)) }
 }
 
 test "a README has its headings under the page's title, and its code in colour" {
@@ -54,7 +54,7 @@ test "a table scrolls on its own" {
     assertEq(readmeHtml("| A |\n|---|\n| `<table>` |\n", "x"), "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table><thead><tr><th>A</th></tr></thead><tbody><tr><td><code>&lt;table&gt;</code></td></tr></tbody></table></div>")
 }
 
-test "a relative link opens on GitHub and a relative image loads raw" {
-    assertEq(readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"), "<p><a href=\"https://github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
+test "a relative link opens an example in the playground and a file on GitHub, and an image loads raw" {
+    assertEq(readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"), "<p><a href=\"/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
     assertEq(readmeHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d"), "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>")
 }

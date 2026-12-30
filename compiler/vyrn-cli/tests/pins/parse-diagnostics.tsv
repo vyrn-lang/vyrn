@@ -2446,7 +2446,7 @@ examples/waitmembers.vyrn	0	cbf29ce484222325	20	18	3667a5ed4fcee277
 examples/wirekey.vyrn	0	cbf29ce484222325	20	16	b58bd752d569f649
 examples/wordcount.vyrn	0	cbf29ce484222325	20	18	a36392967618e1a3
 site/app/apidoc.vyrn	0	cbf29ce484222325	20	18	ed64d9109b5c9385
-site/app/bench.vyrn	0	cbf29ce484222325	20	16	0c2d4f1fe2aa934b
+site/app/bench.vyrn	0	cbf29ce484222325	20	17	3e8429a562d8c1f1
 site/app/card.vyrn	0	cbf29ce484222325	20	17	d9429dcb1e9fe5df
 site/app/code.vyrn	0	cbf29ce484222325	20	15	99e63b2f13db9c3a
 site/app/compared.vyrn	0	cbf29ce484222325	20	18	ec44346099687e89
@@ -2461,7 +2461,7 @@ site/app/drawings.vyrn	0	cbf29ce484222325	20	20	db3cde7bcf093497
 site/app/facts.vyrn	0	cbf29ce484222325	20	17	f015628ee8db2c86
 site/app/feed.vyrn	0	cbf29ce484222325	20	19	4bcc40ea9a27cda6
 site/app/gensrc.vyrn	0	cbf29ce484222325	20	18	a228009316e97a2e
-site/app/github.vyrn	0	cbf29ce484222325	20	18	3bced75b0c2371ef
+site/app/github.vyrn	0	cbf29ce484222325	20	15	71dcdd6d23b5a964
 site/app/guide.vyrn	0	cbf29ce484222325	20	17	1a0a646714ca91c5
 site/app/guidecode.vyrn	0	cbf29ce484222325	20	15	83b9201d6ba52ba4
 site/app/history.vyrn	0	cbf29ce484222325	20	19	757fe8ffcc32d5d3
@@ -2470,7 +2470,7 @@ site/app/home.vyrn	0	cbf29ce484222325	20	18	7f457308ed673ed8
 site/app/icons.vyrn	0	cbf29ce484222325	20	18	ef61fef196b68486
 site/app/kit.vyrn	0	cbf29ce484222325	20	17	2b5d4120b78750d0
 site/app/kitcode.vyrn	0	cbf29ce484222325	20	18	789b0b1f7f884f28
-site/app/markdown.vyrn	0	cbf29ce484222325	20	17	8dd3ebedcb82ec3e
+site/app/markdown.vyrn	0	cbf29ce484222325	20	18	d098433b425642dc
 site/app/marks.vyrn	0	cbf29ce484222325	20	16	637db3e4415db678
 site/app/meta.vyrn	0	cbf29ce484222325	20	15	4c6826ca69bdd831
 site/app/nav.vyrn	0	cbf29ce484222325	20	18	f4e7411e5a01fb78
@@ -2481,14 +2481,14 @@ site/app/pictures.vyrn	0	cbf29ce484222325	20	19	145e9080328319c6
 site/app/play.vyrn	0	cbf29ce484222325	20	19	1e26ff0b12dda059
 site/app/refusedcode.vyrn	0	cbf29ce484222325	20	18	965e3adeff639b86
 site/app/repo.vyrn	0	cbf29ce484222325	20	18	6312a528bab8210f
-site/app/say.vyrn	0	cbf29ce484222325	20	17	9ed3f98abe938405
+site/app/say.vyrn	0	cbf29ce484222325	20	20	96e6e64c30a71e2d
 site/app/search.vyrn	0	cbf29ce484222325	20	18	22777af5d8b0a6a2
 site/app/shape.vyrn	0	cbf29ce484222325	20	17	178ca7a41e4dd771
 site/app/site.vyrn	0	cbf29ce484222325	20	19	6a6a90cea16c0b16
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	aabd2e7d9543c5cf
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	3b41cb3e8dbd1d77
 site/app/theme.vyrn	0	cbf29ce484222325	20	16	cd4e200014c378fb
-site/export.vyrn	0	cbf29ce484222325	20	19	34d74cefee093689
+site/export.vyrn	0	cbf29ce484222325	20	15	88db8c0894f596bc
 site/guide/anyprotocol.vyrn	0	cbf29ce484222325	20	19	9ed2ceba4baad7a1
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	14	7be4ec839231aebd
 site/guide/arraywork.vyrn	0	cbf29ce484222325	20	19	67b08c158a2be23e

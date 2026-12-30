@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { linkOf, Repo } from "../public/play-repo.js";
 import { answered } from "../public/play-compiler.js";
 import { arrive, changesOf, commit, projectOf, Store, treeOf } from "../public/play-projects.js";
@@ -129,12 +129,16 @@ test("a repository's file that nothing changed is no change and is not stored", 
   assert.equal(p.files.get("same"), "same");
 });
 
-test("every link of the README to the playground names a file of this repository", async () => {
-  const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
-  const links = [...readme.matchAll(/play\.html#open=([^)\s]+)/g)].map((m) => linkOf(hosts, m[1]));
-  assert.ok(links.length > 0);
-  for (const { repo, rest } of links) {
-    assert.equal(repo, "vyrn-lang/vyrn");
-    await readFile(new URL("../../" + rest.replace(/^main\//, ""), import.meta.url));
+test("every link of the README and the docs to the playground names a file of this repository", async () => {
+  const root = new URL("../../", import.meta.url);
+  const docs = (await readdir(new URL("docs/", root))).filter((name) => name.endsWith(".md"));
+  for (const name of ["README.md", ...docs.map((name) => "docs/" + name)]) {
+    const text = await readFile(new URL(name, root), "utf8");
+    const links = [...text.matchAll(/https:\/\/vyrn-lang\.github\.io\/play\.html#open=([^)\s]+)/g)].map((m) => linkOf(hosts, m[1]));
+    if (["README.md", "docs/tactics.md"].includes(name)) assert.ok(links.length > 0, name);
+    for (const { repo, rest } of links) {
+      assert.equal(repo, "vyrn-lang/vyrn");
+      await readFile(new URL(rest.replace(/^main\//, ""), root));
+    }
   }
 });
