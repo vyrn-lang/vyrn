@@ -1,0 +1,30 @@
+kind: pr
+head: consuming-loops-over-inline-arrays
+base: main
+title: fix(lower): a consuming loop over an inline array takes each element once
+
+`for x in consume xs` over an `Array<T, N>` or a `SmallArray<T, N>` released each element twice when the loop handed `x` on. Strings read later were garbage.
+
+## What changed
+
+- The loop owns the elements of every container it takes. Before, only a growable `Array<T>` did.
+- After the loop, an `Array<T, N>` has nothing left to release, and a `SmallArray<T, N>` only its buffer.
+- A loop that ends early, by `break`, `return` or `?`, releases the elements it did not reach.
+
+This contains #614 and lands after it.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| examples/consumeinline.vyrn | prints freed memory | right, nothing leaks |
+| recorded wasm of the other examples | | none moved |
+| lines of compiler source | | +15 -13 |
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo nextest run --release --workspace`: 2,386 pass
+- [x] the pin, record, residue, fixture and wasm manifest suites: 154 pass
+- [x] eleven programs under the leak check: `continue`, `break`, `?`, nested arrays, a `SmallArray` on the heap and an empty one, elements with a release of their own; six of them native too
+- [x] `vyrn doc --std --verify`
