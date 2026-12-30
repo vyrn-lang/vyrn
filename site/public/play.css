@@ -151,6 +151,9 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 .tpl .d { display: block; margin-top: 2px; color: var(--muted); font: var(--t-meta)/1.4 var(--sans); }
 .diffpage { flex: 1 1 auto; overflow: auto; }
 .changes { display: grid; gap: var(--s2); padding: var(--s1); }
+.hostpage { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-family: var(--sans); }
+.hostpage[hidden] { display: none; }
+.welcome .notice { margin-top: var(--s2); padding: 8px 12px; border-left: 2px solid var(--accent); background: var(--chrome); color: var(--ink); overflow-wrap: anywhere; }
 .idebar .beside { display: none; font-family: var(--sans); }
 .idemain:has(.diffpage:not([hidden])) .beside { display: block; }
 .idemain:has(.diffpage:not([hidden])) .btn.ib, .idemain:has(.welcome:not([hidden])) .btn.ib { display: none; }
@@ -209,6 +212,7 @@ body:has(.page.play.ide) { display: flex; flex-direction: column; height: 100dvh
 [data-ico="folder-plus"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><path d="M1.5 3.5h4l1.5 1.5h5.5v6.5h-11z"/><path d="M7 6.5v3.5M5.25 8.25h3.5"/></svg>'); }
 [data-ico="upload"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10V2.5M3.8 5.7L7 2.5l3.2 3.2"/><path d="M2 11.5h10"/></svg>'); }
 [data-ico="download"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2v7.5M3.8 6.3L7 9.5l3.2-3.2"/><path d="M2 11.5h10"/></svg>'); }
+[data-ico="out"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.200h3.800V6M11.500 2.500 6.500 7.500M5.500 3H2.500v8.500H11V8.500"/></svg>'); }
 [data-ico="close"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7"/></svg>'); }
 [data-ico="home"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.4" stroke-linejoin="round"><path d="M2 7l5-5 5 5"/><path d="M3.5 6v6h7V6"/></svg>'); }
 [data-ico="format"] { --ico: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="black" stroke-width="1.5" stroke-linecap="round"><path d="M2 3h10M4.5 7H12M2 11h7"/></svg>'); }
@@ -315,7 +319,7 @@ button.whyrow:hover { background: color-mix(in oklab, var(--accent) 8%, transpar
   .idestatus { grid-row: 5; grid-column: 1; gap: var(--s2); overflow-x: auto; }
   .paneltabs { flex: none; overflow-x: auto; }
   .ptab, .idestatus > * { flex: none; white-space: nowrap; }
-  .ide .minimap { display: none; }
+  .ide .minimap, .hostpage span { display: none; }
   .ide code-editor { padding-right: var(--s1); }
   .ide .ed-gutter { min-width: 2.2rem; margin-right: 6px; padding-inline: 2px 6px; }
   .findbar { right: 0; width: 100%; }
