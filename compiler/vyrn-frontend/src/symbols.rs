@@ -70,6 +70,9 @@ pub struct TokenInfo {
     pub line: usize,
     pub col: usize,
     pub end_col: usize,
+    /// For the `.` after a type's arguments, as in `Row<Int64, 4>.width()`, the
+    /// index of the type's name in [`Analysis::tokens`].
+    pub of: Option<usize>,
 }
 
 /// A local binding and its flavour, as the checker records them.
@@ -555,9 +558,25 @@ fn adopt_foreign(mut d: Diagnostic) -> Diagnostic {
 /// 1-based `at`, then each interpolation hole's, in source order. A hole that
 /// does not lex has no tokens: its refusal is the parser's.
 fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenInfo>) {
+    // The name before each open `<`, and the one whose `>` was the last token.
+    let (mut open, mut closed) = (Vec::new(), None);
     for t in tokens {
         let (line, col) = lexer::moved((t.line, t.col), at);
+        let of = closed.take();
         let text = match &t.tok {
+            Tok::Lt => {
+                open.push(out.len().checked_sub(1));
+                continue;
+            }
+            Tok::Gt => {
+                closed = open.pop().flatten();
+                continue;
+            }
+            Tok::Shr => {
+                open.pop();
+                closed = open.pop().flatten();
+                continue;
+            }
             Tok::Ident(s) => s.to_string(),
             Tok::Dot => ".".to_string(),
             Tok::ColonColon => "::".to_string(),
@@ -577,6 +596,7 @@ fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenI
             line,
             col,
             end_col,
+            of,
         });
     }
 }
@@ -2308,6 +2328,9 @@ fn receiver_before_dot(analysis: &Analysis, line: usize, col: usize) -> Option<&
         .iter()
         .filter(|t| t.line == line && t.text == "." && t.col <= col)
         .max_by_key(|t| t.col)?;
+    if let Some(name) = dot.of {
+        return analysis.tokens.get(name);
+    }
     let recv = analysis
         .tokens
         .iter()
