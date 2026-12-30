@@ -70,6 +70,9 @@ pub struct TokenInfo {
     pub line: usize,
     pub col: usize,
     pub end_col: usize,
+    /// For the `.` after a type's arguments, as in `Row<Int64, 4>.width()`, the
+    /// index of the type's name in [`Analysis::tokens`].
+    pub of: Option<usize>,
 }
 
 /// A local binding and its flavour, as the checker records them.
@@ -96,6 +99,8 @@ pub struct Analysis {
     /// The record and the field each name of a record literal or pattern
     /// stands for beside its binding (`n` of `Line { n }`), by position.
     pub short_fields: HashMap<(usize, usize), (String, String)>,
+    /// [`crate::ast::Program::words`].
+    pub words: Vec<(usize, usize)>,
     /// Sorted top-level declaration lines (functions, types, protocols, impls),
     /// which bound a function's line range when finding the enclosing function.
     pub decl_lines: Vec<usize>,
@@ -555,9 +560,25 @@ fn adopt_foreign(mut d: Diagnostic) -> Diagnostic {
 /// 1-based `at`, then each interpolation hole's, in source order. A hole that
 /// does not lex has no tokens: its refusal is the parser's.
 fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenInfo>) {
+    // The name before each open `<`, and the one whose `>` was the last token.
+    let (mut open, mut closed) = (Vec::new(), None);
     for t in tokens {
         let (line, col) = lexer::moved((t.line, t.col), at);
+        let of = closed.take();
         let text = match &t.tok {
+            Tok::Lt => {
+                open.push(out.len().checked_sub(1));
+                continue;
+            }
+            Tok::Gt => {
+                closed = open.pop().flatten();
+                continue;
+            }
+            Tok::Shr => {
+                open.pop();
+                closed = open.pop().flatten();
+                continue;
+            }
             Tok::Ident(s) => s.to_string(),
             Tok::Dot => ".".to_string(),
             Tok::ColonColon => "::".to_string(),
@@ -577,6 +598,7 @@ fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenI
             line,
             col,
             end_col,
+            of,
         });
     }
 }
@@ -774,7 +796,7 @@ fn analyze_inner(
     // Namespace bindings and their exports; needs the linker to map
     // each namespace import to its module.
     let namespaces = index_namespaces(&graph, &program, linker, &origin_index);
-    let homes = index_homes(checked.as_ref(), &tok_info, linker);
+    let homes = index_homes(checked.as_ref(), source, &tok_info, linker);
 
     // Member tables for `.foo` completion. Impls and protocols come from the
     // linked program when there is one, since impls are global; bounds come from
@@ -996,6 +1018,7 @@ fn analyze_inner(
         members,
         aliased,
         short_fields,
+        words: program.words,
         decl_lines,
         fn_lines,
         impl_members,
@@ -1132,6 +1155,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         members: Default::default(),
         aliased: HashMap::new(),
         short_fields: HashMap::new(),
+        words: Vec::new(),
         impl_members: Vec::new(),
         protocol_members: Vec::new(),
         protocols_read: Vec::new(),
@@ -1273,6 +1297,9 @@ fn resolve_token<'a, M>(
     tok: &TokenInfo,
     member: impl FnOnce() -> Option<M>,
 ) -> Option<Named<'a, M>> {
+    if analysis.words.contains(&(tok.line, tok.col)) {
+        return None;
+    }
     if !is_member_position(analysis, tok) {
         // `n` in `Line { n: n }` labels the field, whatever local has the name.
         let at = (tok.line, tok.col);
@@ -1479,7 +1506,8 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
             };
             let hover = hover_of(&m.detail, &[doc_piece(&m.doc), Some(&via)]);
             Some(Resolution {
-                definition: m.file.is_some() || ns.generated.is_some(),
+                // With neither a file nor a generated module, it stands in this document.
+                definition: true,
                 // A member an origin map places in a file jumps there.
                 generated: ns.generated.clone().filter(|_| m.file.is_none()),
                 ..at(m, hover)
@@ -2308,6 +2336,9 @@ fn receiver_before_dot(analysis: &Analysis, line: usize, col: usize) -> Option<&
         .iter()
         .filter(|t| t.line == line && t.text == "." && t.col <= col)
         .max_by_key(|t| t.col)?;
+    if let Some(name) = dot.of {
+        return analysis.tokens.get(name);
+    }
     let recv = analysis
         .tokens
         .iter()
@@ -2828,9 +2859,11 @@ fn index_namespaces(
 /// The home of every [`crate::prelude::TYPE_HOMES`] type, read even where no
 /// mention linked it, and of each declared type the document's tokens spell,
 /// with the functions of the type's `impl T` blocks under their short names
-/// and the declaration of a type the compiler supplies.
+/// and the declaration of a type the compiler supplies. A document with no file
+/// is read from its `source`, and its members carry no file either.
 fn index_homes(
     linked: Option<&ast::Program>,
+    source: &str,
     tokens: &[TokenInfo],
     linker: Option<Linker<'_>>,
 ) -> Vec<NamespaceInfo> {
@@ -2860,9 +2893,10 @@ fn index_homes(
     let mut read: HashMap<String, Vec<Symbol>> = HashMap::new();
     let mut out = Vec::new();
     for (name, key, intrinsic) in primitive.chain(declared) {
-        let all = read
-            .entry(key.clone())
-            .or_insert_with(|| namespace_members(&key, (&root_key, opts), resolver, None));
+        let all = read.entry(key.clone()).or_insert_with(|| {
+            let own = (key == root_key && resolver.read(&key).is_err()).then_some(source);
+            namespace_members(&key, (&root_key, opts), resolver, own)
+        });
         let decl = (all.iter()).find(|s| intrinsic && s.kind == SymbolKind::Type && s.name == name);
         out.push(NamespaceInfo {
             members: (all.iter())

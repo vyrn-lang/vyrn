@@ -1,0 +1,1 @@
+an_applied_type_lacks_a_function.vyrn:3:43: `Row` has no function `depth`: no `impl Row` in `./an_applied_type_lacks_a_function` declares one

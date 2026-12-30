@@ -1,0 +1,10 @@
+// `old` in a clause is the value where the call starts, never this function.
+fn old(n: Int64) -> Bool { return n > 1 }
+
+fn aged(n: Int64) -> Bool { return old(n) }
+
+fn named(n: Int64) -> Int64 where old(value) { return n + 5 }
+
+fn entered(n: Int64 where old(value)) -> Int64 { return n }
+
+fn main() -> Int64 { return named(1) + entered(2) }
