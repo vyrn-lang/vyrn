@@ -1211,6 +1211,7 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
+- The body of a projection may read the type parameters of its impl, as `N` in `impl<T, N: UInt32> Index for Ring<T, N>` (`examples/sizedplaces.vyrn`).
 - A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
 - The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
 - A projection may compute before its `return`; those statements run in the caller's frame, and the index expression runs once.

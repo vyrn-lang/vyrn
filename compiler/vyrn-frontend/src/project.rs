@@ -10,7 +10,7 @@ use crate::ast::{
     Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt,
     Type, TypeDecl,
 };
-use crate::types::Impls;
+use crate::types::{Bound, Impls};
 use std::collections::{HashMap, HashSet};
 
 /// The element-place primitive `@slot(container, index)`: the element or the
@@ -293,7 +293,7 @@ impl Expansions {
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static Projection>, String> {
-        let Some((key, f)) = member(impls, recv, method).filter(|(_, f)| !is_optional(f)) else {
+        let Some((key, m)) = member(impls, recv, method).filter(|(_, m)| !is_optional(m.f)) else {
             return Ok(None);
         };
         memo(
@@ -302,7 +302,7 @@ impl Expansions {
             |t| &mut t.sites,
             (anchor, key, method.to_string()),
             line,
-            |tag| inline(f, recv_expr, args, line, tag),
+            |tag| inline(&m, recv_expr, args, line, tag),
             |built, n| {
                 built.prologue.iter_mut().for_each(|s| n.stmt(s));
                 n.expr(&mut built.place);
@@ -322,7 +322,7 @@ impl Expansions {
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static OptionalProjection>, String> {
-        let Some((key, f)) = member(impls, recv, method).filter(|(_, f)| is_optional(f)) else {
+        let Some((key, m)) = member(impls, recv, method).filter(|(_, m)| is_optional(m.f)) else {
             return Ok(None);
         };
         memo(
@@ -331,7 +331,7 @@ impl Expansions {
             |t| &mut t.optional,
             (recv_expr.id(), key, method.to_string()),
             line,
-            |tag| optional_inline(f, recv_expr, args, line, tag),
+            |tag| optional_inline(&m, recv_expr, args, line, tag),
             |built, n| {
                 built.prologue.iter_mut().for_each(|s| n.stmt(s));
                 n.expr(&mut built.miss);
@@ -631,13 +631,47 @@ fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<S
 
 /// The receiver's type key and its user projection named `method`; `None`
 /// for a builtin container, which indexes through the seeded row.
-fn member<'a>(
-    impls: &'a Impls,
-    recv: Option<&Type>,
-    method: &str,
-) -> Option<(String, &'a Function)> {
-    let (_, f) = impls.place(recv?, method)?;
-    Some((crate::types::type_key(recv?)?.into_owned(), f))
+fn member<'a>(impls: &'a Impls, recv: Option<&Type>, method: &str) -> Option<(String, Member<'a>)> {
+    let (imp, f) = impls.place(recv?, method)?;
+    let key = crate::types::type_key(recv?)?.into_owned();
+    let recv = recv?.clone();
+    Some((
+        key,
+        Member {
+            f,
+            of: Some((imp, recv)),
+        },
+    ))
+}
+
+/// A projection and, where a site inlines it, its impl and the receiver's
+/// type.
+struct Member<'a> {
+    f: &'a Function,
+    of: Option<(&'a ImplBlock, Type)>,
+}
+
+impl Member<'_> {
+    /// Writes the impl's type parameters in `body` as what the receiver's type
+    /// fixes them to, and gives `map` the value of each const parameter: the
+    /// caller's names do not include them.
+    fn fix(&self, body: &mut Block, map: &mut HashMap<String, Expr>, line: usize) {
+        let Some((imp, recv)) = self.of.as_ref().filter(|(i, _)| !i.type_params.is_empty()) else {
+            return;
+        };
+        let mut solved: HashMap<String, Bound> = HashMap::new();
+        crate::types::solve_param(&imp.ty, recv, &mut solved);
+        for p in &imp.type_params {
+            let value = match solved.get(&p.name) {
+                Some(Bound::Const(n)) => n.to_expr(line),
+                Some(Bound::Bool(b)) => Expr::Bool(*b, Id::NEW),
+                Some(Bound::Variant(_, v)) => Expr::var(v.clone(), line),
+                _ => continue,
+            };
+            map.insert(p.name.clone(), value);
+        }
+        crate::ctor::each_type_in(body, &mut |t| *t = crate::types::substitute(t, &solved));
+    }
 }
 
 /// Inlines `f` at an access site. The indices of the receiver and then the
@@ -645,14 +679,15 @@ fn member<'a>(
 /// cannot tell apart is substituted: it calls nothing, nothing after it does, and
 /// the body uses it exactly once. Any other binds a temporary. So does the root of
 /// a receiver that is a value, as in `make(4)[0]`: a place needs one to lie in.
-pub fn inline(
-    f: &Function,
+fn inline(
+    m: &Member,
     recv: &Expr,
     args: &[Expr],
     line: usize,
     tag: &str,
 ) -> Result<Projection, String> {
-    let (mut prologue, body) = substituted(f, recv, args, line, tag)?;
+    let f = m.f;
+    let (mut prologue, body) = substituted(m, recv, args, line, tag)?;
     let mut stmts = body;
     let Some(Stmt::Return {
         value: Some(place), ..
@@ -681,12 +716,13 @@ pub fn inline(
 /// Renames the body's own bindings, substitutes the receiver and arguments,
 /// and returns the argument-temporary prologue and the substituted statements.
 fn substituted(
-    f: &Function,
+    m: &Member,
     recv: &Expr,
     args: &[Expr],
     line: usize,
     tag: &str,
 ) -> Result<(Vec<Stmt>, Vec<Stmt>), String> {
+    let f = m.f;
     if args.len() + 1 != f.params.len() {
         return Err(format!(
             "line {line}: projection `{}` takes {} argument(s), got {}",
@@ -708,6 +744,9 @@ fn substituted(
         rename_bindings(&mut body, &rename);
     }
 
+    let mut map: HashMap<String, Expr> = HashMap::new();
+    m.fix(&mut body, &mut map, line);
+
     // A use under a lambda or a loop runs once per call or turn, so only an
     // eager use outside both counts as exactly once.
     let once = |name: &str| {
@@ -716,7 +755,6 @@ fn substituted(
             && !is_under_loop(&body, name)
     };
     let mut prologue = Vec::new();
-    let mut map: HashMap<String, Expr> = HashMap::new();
     let mut place = recv.clone();
     let later = args.iter().any(calls);
     settle(&mut place, once("self"), later, tag, line, &mut prologue);
@@ -796,14 +834,15 @@ pub fn is_optional(f: &Function) -> bool {
 /// the one `if <miss> { return None }`, the hit statements, and the trailing
 /// `return Some(<place>)`. The checker (`check_places`) enforces the shape, so
 /// a mismatch here is its defect and errs rather than mis-lowers.
-pub fn optional_inline(
-    f: &Function,
+fn optional_inline(
+    m: &Member,
     recv: &Expr,
     args: &[Expr],
     line: usize,
     tag: &str,
 ) -> Result<OptionalProjection, String> {
-    let (mut prologue, mut stmts) = substituted(f, recv, args, line, tag)?;
+    let f = m.f;
+    let (mut prologue, mut stmts) = substituted(m, recv, args, line, tag)?;
     let bad = || {
         format!(
             "line {line}: optional projection `{}` must end with \
@@ -1331,7 +1370,14 @@ mod tests {
             rhs: Box::new(Expr::int(1)),
             line: 1,
         };
-        let pr = inline(f, &recv, std::slice::from_ref(&idx), 1, "t").unwrap();
+        let pr = inline(
+            &Member { f, of: None },
+            &recv,
+            std::slice::from_ref(&idx),
+            1,
+            "t",
+        )
+        .unwrap();
         assert!(pr.prologue.is_empty(), "no temp for a single use");
         let Expr::Call { name, args, .. } = &pr.place else {
             panic!("expected the yielded place to stay a call")
@@ -1354,7 +1400,14 @@ mod tests {
              fn main() { print(1) }\n",
         );
         let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
-        let pr = inline(f, &Expr::var("r", 5), &[Expr::var("side", 5)], 5, "t").unwrap();
+        let pr = inline(
+            &Member { f, of: None },
+            &Expr::var("r", 5),
+            &[Expr::var("side", 5)],
+            5,
+            "t",
+        )
+        .unwrap();
         assert!(
             pr.prologue
                 .iter()
@@ -1414,7 +1467,14 @@ mod tests {
              fn main() { print(1) }\n",
         );
         let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
-        let pr = inline(f, &Expr::var("r", 1), &[Expr::int(3)], 1, "t").unwrap();
+        let pr = inline(
+            &Member { f, of: None },
+            &Expr::var("r", 1),
+            &[Expr::int(3)],
+            1,
+            "t",
+        )
+        .unwrap();
         assert_eq!(pr.prologue.len(), 1);
         assert!(
             matches!(&pr.prologue[0], Stmt::Let { name, .. } if name.starts_with("@b") && name.ends_with(".j"))
@@ -1434,7 +1494,14 @@ mod tests {
              fn main() { print(1) }\n",
         );
         let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
-        let mut pr = inline(f, &Expr::var("r", 1), &[Expr::int(1)], 1, "t").unwrap();
+        let mut pr = inline(
+            &Member { f, of: None },
+            &Expr::var("r", 1),
+            &[Expr::int(1)],
+            1,
+            "t",
+        )
+        .unwrap();
         // After renaming, `i` has no use outside the lambda, so the argument
         // binds a temporary.
         assert!(

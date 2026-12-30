@@ -2903,8 +2903,14 @@ impl<'a> Checker<'a> {
                 got = args.len() - 1
             ));
         }
+        // The receiver may name the caller's own `N`, which is not the impl's.
+        let pairs = self.rename_apart(&imp.type_params);
+        let head = crate::types::substitute(&imp.ty, pairs.as_slice());
         let mut subst: HashMap<String, Bound> = HashMap::new();
-        self.unify(&imp.ty, recv, &mut subst, line)?;
+        self.unify(&head, recv, &mut subst, line)?;
+        let subst: HashMap<String, Bound> = (pairs.iter())
+            .filter_map(|(tp, f)| Some((tp.name.clone(), subst.remove(f)?)))
+            .collect();
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
             let got = self.expr(arg, scope, Some(&want), fn_ret)?;

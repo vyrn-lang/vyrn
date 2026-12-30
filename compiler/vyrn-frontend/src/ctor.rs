@@ -3007,6 +3007,24 @@ pub(crate) fn each_type_of(f: &mut Function, ty: &mut dyn FnMut(&mut Type, usize
     sites.function(f);
 }
 
+/// Calls `f` on every type that `b` writes, a whole type at a time.
+pub(crate) fn each_type_in(b: &mut Block, f: &mut dyn FnMut(&mut Type)) {
+    struct Whole<'f>(&'f mut dyn FnMut(&mut Type));
+    impl TypeSites for Whole<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if let Stmt::Let { ty: Some(t), .. } = s {
+                (self.0)(t);
+            }
+        }
+        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+            e.types_mut().into_iter().for_each(|t| (self.0)(t));
+            true
+        }
+    }
+    sites_block(b, &mut HashSet::new(), &mut Whole(f));
+}
+
 /// Calls `f` on every type `program` writes, and on each part of it, outer
 /// first, with the line of its site, 0 where the site has none: a
 /// declaration's base, a signature, an annotation, and a call's type
