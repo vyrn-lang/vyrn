@@ -2,11 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { asset } from "./out.mjs";
 import { instantiatePlay } from "../public/play-wasm.js";
 import { runVyrn } from "../../web/wasi-min.js";
 
 const root = new URL("../../", import.meta.url);
-const bytes = await readFile(fileURLToPath(new URL("out/play.wasm", root)));
+const bytes = await readFile(asset("play.wasm"));
 
 const gen = `export gen fn fieldsOf(t: TypeCode, iface: ModuleInterface) -> Code {
     let n = t.info.shape[0]

@@ -1,6 +1,4 @@
-import { $, $$ } from "./dom.js";
-
-const SITE = new URL(".", import.meta.url);
+import { $, $$, ROOT } from "./dom.js";
 
 export function matchingExports(row, q, limit) {
   const names = (row.dataset.e || "").split(" ").filter(Boolean);
@@ -14,7 +12,7 @@ function exportHits(row, names) {
     let chip;
     if (row.dataset.m) {
       chip = document.createElement("a");
-      chip.href = new URL("docs/std/" + row.dataset.m + ".html#e-" + name, SITE).href;
+      chip.href = new URL("docs/std/" + row.dataset.m + ".html#e-" + name, ROOT).href;
     } else {
       chip = document.createElement("span");
     }

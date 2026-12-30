@@ -232,7 +232,7 @@ fn graphPlate() -> Plate {
 
 /// The one page `scripts/site-cards.mjs` photographs, an element per card.
 export fn cardSheet(cards: Array<Card>, css: String, js: String) -> String {
-    let mut out = "<!doctype html>\n<html lang=\"en\" data-landing data-theme=\"dark\"><head><meta charset=\"utf-8\"><title>Cards</title><link rel=\"stylesheet\" href=\"style.css\"><style>\{css}</style></head><body>"
+    let mut out = "<!doctype html>\n<html lang=\"en\" data-landing data-theme=\"dark\"><head><meta charset=\"utf-8\"><title>Cards</title><link rel=\"stylesheet\" href=\"/style.css\"><style>\{css}</style></head><body>"
     for c in cards {
         out = out + cardHtml(c)
     }

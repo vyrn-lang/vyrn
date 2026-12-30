@@ -50,9 +50,27 @@ fn between(html: String, open: String, close: String) -> String {
     return ""
 }
 
-/// The files of the site that are no page. A file built by another program, such
-/// as `play.wasm`, is written by `.github/workflows/site.yml`.
+/// The files of the site that are no page and that a reader or a crawler asks for by name.
 fn siteFiles() -> Array<StaticFile> {
+    let mut out: Array<StaticFile> = [
+        written(feedName(), feedXml()),
+        // `scripts/site-cards.mjs` photographs this page and deletes it.
+        written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
+    ]
+    for t in installTargets() {
+        out.push(copied(t.script, t.script))
+        // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
+        out.push(copied(t.script + ".txt", t.script))
+    }
+    for path in mdPaths() {
+        out.push(written(mdName(path), markdownOf(path)))
+    }
+    return out
+}
+
+/// What the pages load. `site/built` holds what another program builds, such as
+/// `play.wasm`; `.github/workflows/site.yml` fills it.
+fn siteAssets() -> Array<StaticFile> {
     let mut out: Array<StaticFile> = [
         copied("wasi-min.js", "web/wasi-min.js"),
         copied("vyrn-nav.js", "web/vyrn-nav.js"),
@@ -63,25 +81,19 @@ fn siteFiles() -> Array<StaticFile> {
         written("play.css", playSheet() ?? ""),
         written("kit.css", kitSheet()),
         written(indexName(), indexJsonOf(rows())),
-        written(feedName(), feedXml()),
         written("play-examples.json", examplesJson()),
         copied("play-hosts.json", "site/play/hosts.json"),
-        // `scripts/site-cards.mjs` photographs this page and deletes it.
-        written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
     ]
-    for t in installTargets() {
-        out.push(copied(t.script, t.script))
-        // GitHub Pages serves `.txt` as `text/plain`, so the link shows the script.
-        out.push(copied(t.script + ".txt", t.script))
-    }
-    let public = listDir("site/public") ?? []
-    for name in consume public {
+    for name in listDir("site/public") ?? [] {
         if name.endsWith(".js") {
             out.push(copied(name, "site/public/\{name}"))
         }
     }
-    for path in mdPaths() {
-        out.push(written(mdName(path), markdownOf(path)))
+    for name in listDir("site/fonts") ?? [] {
+        out.push(copied("fonts/\{name}", "site/fonts/\{name}"))
+    }
+    for name in listDir("site/built") ?? [] {
+        out.push(copied(name, "site/built/\{name}"))
     }
     return out
 }
@@ -109,7 +121,7 @@ fn written(name: String, body: String) -> StaticFile {
 }
 
 fn site() -> StaticSite {
-    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), moved: moved(), stateful: [playPath()] }
+    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), assets: siteAssets(), moved: moved(), stateful: [playPath()] }
 }
 
 test "the export finds nothing wrong with the site" {
@@ -180,7 +192,7 @@ fn main() -> Int64 {
     if problems.length > 0 {
         return 1
     }
-    print("exported \{made.paths.length} page(s) and \{made.files.length} file(s) to \{outDir}")
+    print("exported \{made.paths.length} page(s) and \{made.files.length + made.assets.length} file(s) to \{outDir}")
     return 0
 }
 
