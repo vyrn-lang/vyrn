@@ -1,7 +1,7 @@
 /// The pictures of `site/pictures.von`, as HTML in the site's own colours and as Markdown.
 import { von } from "std/content"
 import { document } from von("../pictures.von")
-import { Bar, Bars, BarSet, Box, Flow, Life, Line, Lives, Picture, Shape, Stage } from "./shape"
+import { Bar, Bars, BarSet, Box, Flow, HeapBlock, Life, Line, Lives, Picture, Shape, Stage, Store, Stores } from "./shape"
 import { lineHtml, pageHtml } from "./markdown"
 import { siteLink } from "./say"
 import { escapeHtml } from "./code"
@@ -33,6 +33,7 @@ export fn pictureHtml(id: String, caption: String) -> String {
         Bars(sets) => barsHtml(sets),
         Lives(steps, lives) => livesHtml(steps, lives),
         Flow(stages) => flowHtml(stages),
+        Stores(rows) => storesHtml(rows),
     }
     return "<figure class=\"pic\">\{drawn}<figcaption>\{lineHtml(caption, siteLink)}</figcaption></figure>"
 }
@@ -43,6 +44,7 @@ export fn pictureMarkdown(id: String, caption: String) -> String {
         Bars(sets) => barsText(sets),
         Lives(steps, lives) => livesText(steps, lives),
         Flow(stages) => flowText(stages),
+        Stores(rows) => storesText(rows),
     }
     return "\{caption}\n\n\{said}\n"
 }
@@ -147,6 +149,46 @@ fn flowText(stages: Array<Stage>) -> String {
         let by = if s.by.byteLength > 0 { "\{s.by} to " } else { "" }
         out = out + "\{n}. \{by}\{String.join(boxes, " or ")}\n"
         n = n + 1
+    }
+    return out
+}
+
+fn cellsHtml(cells: Array<Line>, class: String) -> String {
+    let mut out = "<span class=\"\{class}\">"
+    for c in cells {
+        out = out + "<span>\{lineHtml(c, siteLink)}</span>"
+    }
+    return out + "</span>"
+}
+
+/// A row for each variable. A screen reader gets the list.
+fn storesHtml(rows: Array<Store>) -> String {
+    let mut out = "<div class=\"sr-only\">\{pageHtml(storesText(rows), siteLink)}</div>"
+    out = out + "<div class=\"pic-stores\" aria-hidden=\"true\">"
+    out = out + "<p class=\"head\"><span>Type</span><span>In the variable</span><span>On the heap</span></p>"
+    for r in rows {
+        out = out + "<div class=\"store\"><b>\{lineHtml(r.name, siteLink)}</b>\{cellsHtml(r.cells, "own")}<span class=\"blocks\">"
+        for b in r.blocks {
+            out = out + cellsHtml(b.cells, "heap")
+        }
+        if r.blocks.length == 0 {
+            out = out + "<i>nothing</i>"
+        }
+        out = out + "</span></div>"
+    }
+    return out + "</div>"
+}
+
+fn cellsText(cells: Array<Line>) -> String {
+    return String.join(cells.map(c -> c.toString()), ", ")
+}
+
+fn storesText(rows: Array<Store>) -> String {
+    let mut out = ""
+    for r in rows {
+        let blocks = r.blocks.map(b -> cellsText(b.cells))
+        let heap = if blocks.length == 0 { "nothing" } else { String.join(blocks, "; then ") }
+        out = out + "- \{r.name}: in the variable \{cellsText(r.cells)}; on the heap \{heap}\n"
     }
     return out
 }

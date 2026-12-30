@@ -1,6 +1,6 @@
 /// The pictures of the documentation, each drawn from the data here. The times of `gpu-times` are those of
 /// docs/design/devices.md, "What it costs".
-import type { Pictures, Picture, Bars, BarSet, Bar, Lives, Life, Flow, Stage, Box } from "./app/shape"
+import type { Pictures, Picture, Bars, BarSet, Bar, Lives, Life, Flow, HeapBlock, Stage, Store, Stores, Box } from "./app/shape"
 
 Pictures {
     all: [
