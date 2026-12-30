@@ -1,0 +1,19 @@
+import { print } from "std/io"
+
+type Vec4 = Simd<Float32, 4>
+
+fn total<N: UInt32>(v: Simd<UInt8, N>) -> Int64 {
+    let mut sum = 0
+    for i in 0..Int64(N) { sum += Int64(v.lane(i)) }
+    return sum
+}
+fn below<N: UInt32>(v: Simd<Int32, N>, x: Int32) -> Bool {
+    return (v < Simd.splat(x)).allTrue()
+}
+
+fn main() -> Int64 {
+    print(total(Simd<UInt8, 16>.splat(2)))
+    print(below(I32x4.splat(3), 4))
+    print((Vec4.splat(1.0) + Simd.splat(2.0)).lane(1))
+    return 0
+}

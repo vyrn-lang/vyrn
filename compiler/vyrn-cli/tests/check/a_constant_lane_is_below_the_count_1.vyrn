@@ -1,0 +1,9 @@
+// A constant lane is one instruction with no check, so one past the vector's
+// count is refused. A lane the program computes is checked as an array index is.
+fn main() -> Int64 {
+    let v = F32x4(1.0, 2.0, 3.0, 4.0)
+    for i in 0..4 { print(v.lane(i)) }
+    print(v.lane(3))
+    return 0
+}
+import { print } from "std/io"

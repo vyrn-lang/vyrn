@@ -167,9 +167,7 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         }),
         Type::Float => leaf(Leaf::F64),
         Type::Float32 => leaf(Leaf::F32),
-        // `I32x4` and `Mask32x4` share one representation, so an `I32x4`
-        // comparison yields a `Mask32x4` with no conversion.
-        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => leaf(Leaf::V128),
+        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => leaf(Leaf::V128),
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
         Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),
@@ -491,8 +489,8 @@ fn sum_variants(ty: &Type) -> Option<Vec<String>> {
 /// The middle rungs' guards are disjoint except for an integer pair that shares
 /// one leaf (`I8` for `Int8` and `UInt8`), which is why the resize comes before
 /// [`Rung::Identity`]. Equal shapes are one representation, so the rungs that
-/// move bytes unchanged test shape equality. The five SIMD types share `V128`:
-/// the checker, not this plan, keeps an `F32x4` out of an `F64x2`.
+/// move bytes unchanged test shape equality. Every vector shares `V128`:
+/// the checker, not this plan, keeps a `Simd<Float32, 4>` out of a `Simd<Float64, 2>`.
 pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {
     let (rf, rt) = (resolved(from, types), resolved(to, types));
     // Integers compare by resolved spelling: `Int` and `Int64` are one type,
@@ -617,7 +615,7 @@ mod tests {
             (Type::Float, 8, 8, &[]),
             (Type::Float32, 4, 4, &[]),
             (Type::string(), 4, 4, &[]),
-            (Type::F32X4, 16, 16, &[]),
+            (Type::simd(Type::Float32, 4), 16, 16, &[]),
             (Type::Unit, 0, 1, &[]),
             // The built-in sums: an `i64` tag plus one slot per payload word.
             (Type::option(Type::Int), 16, 8, &[0, 8]),
@@ -649,8 +647,18 @@ mod tests {
                 &[0, 8, 16, 20, 21],
             ),
             // The vector goes first; the byte after it pads the size to 32.
-            (rec(&[u8t.clone(), Type::F64X2]), 32, 16, &[0, 16]),
-            (Type::inline(Intrinsic::ArrayN, Type::I32X4, 3), 48, 16, &[]),
+            (
+                rec(&[u8t.clone(), Type::simd(Type::Float, 2)]),
+                32,
+                16,
+                &[0, 16],
+            ),
+            (
+                Type::inline(Intrinsic::ArrayN, Type::simd(crate::types::INT32, 4), 3),
+                48,
+                16,
+                &[],
+            ),
             (Type::inline(Intrinsic::ArrayN, Type::Int, 4), 32, 8, &[]),
             (Type::inline(Intrinsic::ArrayN, u8t.clone(), 3), 3, 1, &[]),
             (
@@ -769,11 +777,11 @@ mod tests {
             },
             Type::Float,
             Type::Float32,
-            Type::F32X4,
-            Type::I32X4,
-            Type::F64X2,
-            Type::MASK32X4,
-            Type::MASK64X2,
+            Type::simd(Type::Float32, 4),
+            Type::simd(crate::types::INT32, 4),
+            Type::simd(Type::Float, 2),
+            Type::simd(Type::Bool, 4),
+            Type::simd(Type::Bool, 2),
             Type::Bool,
             Type::string(),
             Type::Unit,

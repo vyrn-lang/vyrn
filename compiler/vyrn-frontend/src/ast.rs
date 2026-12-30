@@ -2337,8 +2337,8 @@ pub enum Head {
 }
 
 /// A constructor the compiler supplies: an inline array, applied as
-/// `Name<T, N>` (the element type, then the const length), or a SIMD type,
-/// which takes no argument.
+/// `Name<T, N>` (the element type, then the const length), or a vector, which
+/// takes the same two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
@@ -2363,24 +2363,11 @@ pub enum Intrinsic {
     /// answers `T`: the right to its result, owned by one holder and joined,
     /// cancelled or released by `std/task`. Lowers to a `ptr` to the task's block.
     Task,
-    /// Four `Float32` lanes as one value, with nothing to drop. Each
-    /// lane-wise operation is an independent IEEE-754 operation, so no
-    /// reassociation happens.
-    F32x4,
-    /// Four signed `Int32` lanes; arithmetic wraps at 32 bits. It has no `/`, no
-    /// `sqrt` and no rounding, and it has `& | ^ ~` directly. Unsigned lanes
-    /// would need a second type, because the choice belongs to the operand.
-    I32x4,
-    /// Two `Float64` lanes, with every [`Intrinsic::F32x4`] operation.
-    F64x2,
-    /// Four `Bool` lanes: a lane-wise comparison of two [`Intrinsic::F32x4`]s or
-    /// [`Intrinsic::I32x4`]s. A type of its own, although its bits are an `I32x4` of
-    /// all-ones or all-zeros, so no program can hand `select` other lane values.
-    Mask32x4,
-    /// Two `Bool` lanes: a comparison of two [`Intrinsic::F64x2`]s. A mask is
-    /// characterized by lane count and width, and Vyrn has no const generics for
-    /// a `Mask<N>`.
-    Mask64x2,
+    /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
+    /// lane-wise operation is an independent operation of `T`, so no
+    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
+    /// are all-ones or all-zeros and as wide as the operands'.
+    Simd,
     /// `Prop`: the type of a claim, the logic's sort of propositions. A
     /// function returning one is a logic function, whose body is a claim;
     /// no run-time value has it, as no run-time value has a std/logic type.
@@ -2732,11 +2719,11 @@ impl TypeParam {
 
 impl Intrinsic {
     /// The parameters the constructor takes: an inline array's element type,
-    /// then its length, a `UInt32` constant; a task's result type; none for
-    /// a SIMD type.
+    /// or a vector's lane type, then its length, a `UInt32` constant; a task's
+    /// result type.
     pub fn params(self) -> &'static [TypeParam] {
         match self {
-            Intrinsic::ArrayN | Intrinsic::SmallArray => {}
+            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Simd => {}
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
@@ -2791,11 +2778,7 @@ impl Intrinsic {
             Intrinsic::Map => "Map",
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
-            Intrinsic::F32x4 => "F32x4",
-            Intrinsic::I32x4 => "I32x4",
-            Intrinsic::F64x2 => "F64x2",
-            Intrinsic::Mask32x4 => "Mask32x4",
-            Intrinsic::Mask64x2 => "Mask64x2",
+            Intrinsic::Simd => "Simd",
             Intrinsic::Prop => "Prop",
         }
     }
@@ -2807,28 +2790,6 @@ impl Intrinsic {
         use Intrinsic::*;
         matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
     }
-
-    /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
-    pub fn lanes(self) -> Option<(u8, Type)> {
-        let int32 = Type::IntN {
-            bits: 32,
-            signed: true,
-        };
-        Some(match self {
-            Intrinsic::F32x4 => (4, Type::Float32),
-            Intrinsic::I32x4 => (4, int32),
-            Intrinsic::F64x2 => (2, Type::Float),
-            Intrinsic::Mask32x4 => (4, Type::Bool),
-            Intrinsic::Mask64x2 => (2, Type::Bool),
-            Intrinsic::Array
-            | Intrinsic::ArrayN
-            | Intrinsic::SmallArray
-            | Intrinsic::Map
-            | Intrinsic::Stream
-            | Intrinsic::Task
-            | Intrinsic::Prop => return None,
-        })
-    }
 }
 
 impl std::fmt::Display for Intrinsic {
@@ -2838,13 +2799,7 @@ impl std::fmt::Display for Intrinsic {
     }
 }
 
-/// The SIMD types: each constructor applied to no argument.
 impl Type {
-    pub const F32X4: Type = Type::App(Head::Intrinsic(Intrinsic::F32x4), Vec::new());
-    pub const I32X4: Type = Type::App(Head::Intrinsic(Intrinsic::I32x4), Vec::new());
-    pub const F64X2: Type = Type::App(Head::Intrinsic(Intrinsic::F64x2), Vec::new());
-    pub const MASK32X4: Type = Type::App(Head::Intrinsic(Intrinsic::Mask32x4), Vec::new());
-    pub const MASK64X2: Type = Type::App(Head::Intrinsic(Intrinsic::Mask64x2), Vec::new());
     pub const PROP: Type = Type::App(Head::Intrinsic(Intrinsic::Prop), Vec::new());
 }
 
@@ -2945,7 +2900,12 @@ impl Type {
         )
     }
 
-    /// Returns `Array<T, N>` or `SmallArray<T, N>`.
+    /// Returns `Simd<lane, n>`.
+    pub fn simd(lane: Type, n: usize) -> Type {
+        Type::inline(Intrinsic::Simd, lane, n)
+    }
+
+    /// Returns `Array<T, N>`, `SmallArray<T, N>` or `Simd<T, N>`.
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
@@ -2996,7 +2956,10 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        self.intrinsic()?.lanes()
+        match self.as_inline()? {
+            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
+            _ => None,
+        }
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over

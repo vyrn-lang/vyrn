@@ -1,0 +1,305 @@
+// Every operation of every vector of numbers, against the same one on each lane.
+
+import { print } from "std/io"
+
+fn checkInt8() -> Int64 {
+    let xs: Array<Int8> = [-128, 127, 0, 1, 126, -127, 64, 3, 118, 119, -83, 48, -94, 82, -51, -118, 22, 90, 84, -68, -106, -105, 65, 41, 14, -8, -110, 30, -125, -89, -73, 127]
+    let ys: Array<Int8> = [0, 3, -95, 112, 1, 3, 115, 0, 0, 71, -96, -128, -128, 9, 64, 90, 3, -60, -79, 3, 64, 26, 64, 80, 44, -114, -45, 39, -75, -20, 8, 127]
+    let mut bad = 0
+    let mut i = 0
+    while i + 16 <= xs.length {
+        let a = Simd<Int8, 16>.load(xs, i)
+        let b = Simd<Int8, 16>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..16 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 16
+    }
+    return bad
+}
+
+fn checkInt16() -> Int64 {
+    let xs: Array<Int16> = [-32768, 32767, 0, 1, 32766, -32767, 16384, 3, 15619, 147, 27041, 6374, 9178, -9514, 14936, -29983]
+    let ys: Array<Int16> = [0, 16749, 16384, -19324, 2791, 1, 24568, 6945, -31267, 8503, 0, -32767, -32767, 3791, -29861, -29983]
+    let mut bad = 0
+    let mut i = 0
+    while i + 8 <= xs.length {
+        let a = Simd<Int16, 8>.load(xs, i)
+        let b = Simd<Int16, 8>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..8 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 8
+    }
+    return bad
+}
+
+fn checkInt32() -> Int64 {
+    let xs: Array<Int32> = [-2147483648, 2147483647, 0, 1, 2147483646, -2147483647, 1073741824, 3, -900230478, 293484822, -372521263, -1290332456, 43554156, 933119044, 1990142168, 1073741824]
+    let ys: Array<Int32> = [1, -990513371, 1073741824, -1730775644, 1929080558, -1183433717, 1978651700, 1, -210014505, 2147483647, 1, 0, 512527203, -338132483, 1503119095, 1073741824]
+    let mut bad = 0
+    let mut i = 0
+    while i + 4 <= xs.length {
+        let a = Simd<Int32, 4>.load(xs, i)
+        let b = Simd<Int32, 4>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..4 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 4
+    }
+    return bad
+}
+
+fn checkInt64() -> Int64 {
+    let xs: Array<Int64> = [-9223372036854775807, 9223372036854775807, 0, 1, 9223372036854775806, -9223372036854775807, 4611686018427387904, 3, -3613381134933801210, -1315259172355657975, 1024272902333861409, 4114352018629235972, -8430871164620514555, 762287089866368909, 5555438259061733849, 4611686018427387904]
+    let ys: Array<Int64> = [9223372036854775807, 9223372036854775806, -8091329979821427350, 9223372036854775807, -7024326117547146236, 9223372036854775806, -9084934362092897868, -1839554267496554416, 362884864300214935, -9223372036854775807, 6585901631923456023, -6924423704083249839, -9223372036854775807, -3396114785841965572, -9223372036854775807, 4611686018427387904]
+    let mut bad = 0
+    let mut i = 0
+    while i + 2 <= xs.length {
+        let a = Simd<Int64, 2>.load(xs, i)
+        let b = Simd<Int64, 2>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..2 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 2
+    }
+    return bad
+}
+
+fn checkUInt8() -> Int64 {
+    let xs: Array<UInt8> = [0, 255, 0, 1, 254, 1, 128, 3, 111, 157, 11, 137, 245, 195, 102, 88, 184, 122, 164, 247, 73, 214, 245, 105, 239, 14, 246, 37, 204, 23, 239, 136]
+    let ys: Array<UInt8> = [1, 22, 50, 192, 0, 255, 255, 145, 45, 1, 255, 31, 92, 123, 127, 128, 128, 214, 192, 211, 82, 3, 128, 76, 3, 226, 95, 1, 1, 151, 211, 136]
+    let mut bad = 0
+    let mut i = 0
+    while i + 16 <= xs.length {
+        let a = Simd<UInt8, 16>.load(xs, i)
+        let b = Simd<UInt8, 16>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..16 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 16
+    }
+    return bad
+}
+
+fn checkUInt16() -> Int64 {
+    let xs: Array<UInt16> = [0, 65535, 0, 1, 65534, 1, 32768, 3, 14749, 57464, 32889, 12701, 49050, 48291, 59036, 32768]
+    let ys: Array<UInt16> = [0, 33424, 0, 32768, 65535, 65534, 38242, 3, 44124, 1, 32768, 1, 64223, 1, 65534, 32768]
+    let mut bad = 0
+    let mut i = 0
+    while i + 8 <= xs.length {
+        let a = Simd<UInt16, 8>.load(xs, i)
+        let b = Simd<UInt16, 8>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..8 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 8
+    }
+    return bad
+}
+
+fn checkUInt32() -> Int64 {
+    let xs: Array<UInt32> = [0, 4294967295, 0, 1, 4294967294, 1, 2147483648, 3, 2610885092, 3691620737, 3428224187, 768321843, 3730473728, 1258499724, 3498300622, 2435640584]
+    let ys: Array<UInt32> = [2709628061, 3, 0, 802741986, 0, 1683001190, 4294967294, 0, 4294967294, 1, 4058930299, 4294967295, 4294967295, 4294967295, 481434917, 2435640584]
+    let mut bad = 0
+    let mut i = 0
+    while i + 4 <= xs.length {
+        let a = Simd<UInt32, 4>.load(xs, i)
+        let b = Simd<UInt32, 4>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..4 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 4
+    }
+    return bad
+}
+
+fn checkUInt64() -> Int64 {
+    let xs: Array<UInt64> = [0, 18446744073709551615, 0, 1, 18446744073709551614, 1, 9223372036854775808, 3, 6843247516067703731, 14834753526419225535, 14447125874286815895, 15779427331761433455, 3602640663489316483, 410016751709051997, 11745369875941695393, 4733954055284309101]
+    let ys: Array<UInt64> = [18446744073709551615, 470707774246130814, 1435826664650453471, 6265193125087074877, 1, 17187568755572494941, 8946703322770584992, 0, 1, 9170615009619277423, 15712673354011206316, 3, 3, 9223372036854775808, 3, 4733954055284309101]
+    let mut bad = 0
+    let mut i = 0
+    while i + 2 <= xs.length {
+        let a = Simd<UInt64, 2>.load(xs, i)
+        let b = Simd<UInt64, 2>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let (both, either, one, not) = (a & b, a | b, a ^ b, ~a)
+        for k in 0..2 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if both.lane(k) != (x & y) || either.lane(k) != (x | y) { bad += 1 }
+            if one.lane(k) != (x ^ y) || not.lane(k) != ~x { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 2
+    }
+    return bad
+}
+
+fn checkFloat32() -> Int64 {
+    let xs: Array<Float32> = [1.5, -2.25, 0.0, 1000000.0, -0.5, 3.0, 7.75, -8.0]
+    let ys: Array<Float32> = [2.0, -2.25, 4.0, -0.125, 8.0, 3.0, -1.0, 0.5]
+    let mut bad = 0
+    let mut i = 0
+    while i + 4 <= xs.length {
+        let a = Simd<Float32, 4>.load(xs, i)
+        let b = Simd<Float32, 4>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let over = a / b
+        for k in 0..4 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if over.lane(k) != x / y { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 4
+    }
+    return bad
+}
+
+fn checkFloat64() -> Int64 {
+    let xs: Array<Float64> = [1.5, -2.25, 0.0, 1000000.0, -0.5, 3.0, 7.75, -8.0]
+    let ys: Array<Float64> = [2.0, -2.25, 4.0, -0.125, 8.0, 3.0, -1.0, 0.5]
+    let mut bad = 0
+    let mut i = 0
+    while i + 2 <= xs.length {
+        let a = Simd<Float64, 2>.load(xs, i)
+        let b = Simd<Float64, 2>.load(ys, i)
+        let (sum, less, times, back) = (a + b, a - b, a * b, -a)
+        let (lt, le, gt, ge, eq, ne) = (a < b, a <= b, a > b, a >= b, a == b, a != b)
+        let (lo, hi) = (Simd.min(a, b), Simd.max(a, b))
+        let over = a / b
+        for k in 0..2 {
+            let (x, y) = (xs[i + k], ys[i + k])
+            if sum.lane(k) != x + y || less.lane(k) != x - y || times.lane(k) != x * y { bad += 1 }
+            if back.lane(k) != -x { bad += 1 }
+            if lt.lane(k) != (x < y) || le.lane(k) != (x <= y) || gt.lane(k) != (x > y) { bad += 1 }
+            if ge.lane(k) != (x >= y) || eq.lane(k) != (x == y) || ne.lane(k) != (x != y) { bad += 1 }
+            let (least, most) = if x < y { (x, y) } else { (y, x) }
+            if lo.lane(k) != least || hi.lane(k) != most { bad += 1 }
+            if over.lane(k) != x / y { bad += 1 }
+            if a.replaceLane(k, y).lane(k) != y { bad += 1 }
+        }
+        i += 2
+    }
+    return bad
+}
+
+fn main() -> Int64 {
+    print("Int8 \{checkInt8()}")
+    print("Int16 \{checkInt16()}")
+    print("Int32 \{checkInt32()}")
+    print("Int64 \{checkInt64()}")
+    print("UInt8 \{checkUInt8()}")
+    print("UInt16 \{checkUInt16()}")
+    print("UInt32 \{checkUInt32()}")
+    print("UInt64 \{checkUInt64()}")
+    print("Float32 \{checkFloat32()}")
+    print("Float64 \{checkFloat64()}")
+    return 0
+}

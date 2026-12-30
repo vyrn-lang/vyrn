@@ -1083,7 +1083,7 @@ impl<'m, 'p, 'b> Frame<'m, 'p, 'b> {
                 let bool = self.m.out.held(Scalar::Bool);
                 self.value(spv::LOGICAL_OR, bool, &[a, b])
             }
-            Guard::Shift(v, bits) => {
+            Guard::Below(v, bits) => {
                 let bits = Val::Lit(Lit::Int((*bits).into()));
                 let from = self.binary(BinOp::GtEq, v, &zero)?.0;
                 let to = self.binary(BinOp::Lt, v, &bits)?.0;

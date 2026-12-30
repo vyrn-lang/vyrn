@@ -430,6 +430,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "Task",
     "Array",
     "SmallArray",
+    "Simd",
     "Map",
     "Option",
     "Result",

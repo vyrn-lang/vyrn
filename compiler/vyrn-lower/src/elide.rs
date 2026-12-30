@@ -118,9 +118,10 @@ pub fn proofs(
     let mut out = Vec::new();
     walk(&mut b, decls, sums.into(), Some(&mut out));
     // A check the body's proof covers rests on the proof alone.
-    for (site, guard) in crate::vcgen::mark(&mut b, covered) {
+    for (site, rule, guard) in crate::vcgen::mark(&mut b, covered) {
         out.push(Proof {
             site,
+            rule,
             guard,
             goal: Some("it holds by the body's proof".into()),
             tree: vec![Line {
@@ -165,6 +166,7 @@ pub fn proofs(
 #[derive(Debug, Clone)]
 pub struct Proof {
     pub site: Site,
+    pub rule: Raises,
     pub guard: Guard,
     /// `None` where no path reaches the check.
     pub goal: Option<Arc<str>>,
@@ -4630,6 +4632,7 @@ impl<'a> Walk<'a> {
             };
             out.push(Proof {
                 site: c.site,
+                rule: c.rule,
                 guard: c.guard.clone(),
                 goal,
                 tree: self.tree(&nodes, &roots),
@@ -4650,6 +4653,7 @@ impl<'a> Walk<'a> {
     fn unreached(&self, c: &Check, nodes: &[Node], roots: &[u32]) -> Proof {
         Proof {
             site: c.site,
+            rule: c.rule,
             guard: c.guard.clone(),
             goal: None,
             tree: self.tree(nodes, roots),
@@ -5740,7 +5744,7 @@ impl<'a> Walk<'a> {
                     Guard::Index(..)
                         | Guard::Span(..)
                         | Guard::Range(..)
-                        | Guard::Shift(..)
+                        | Guard::Below(..)
                         | Guard::Rule(..)
                 ) {
                     for g in goals.into_iter().flatten() {
@@ -5845,7 +5849,7 @@ impl<'a> Walk<'a> {
                 let i = self.lin(i)?;
                 vec![i.clone(), len(p)?.sub(&i)?.plus(-n)?]
             }
-            Guard::Shift(k, bits) => {
+            Guard::Below(k, bits) => {
                 let k = self.lin(k)?;
                 vec![k.clone(), Lin::k(i64::from(*bits) - 1).sub(&k)?]
             }
@@ -7660,7 +7664,7 @@ impl<'a> Walk<'a> {
                 }
                 [place_root(p), val_name(i)]
             }
-            (None, Guard::NonZero(k) | Guard::Shift(k, _)) => [val_name(k), None],
+            (None, Guard::NonZero(k) | Guard::Below(k, _)) => [val_name(k), None],
             (None, Guard::NoOverflow(a, d, _)) => [val_name(a), val_name(d)],
             (None, Guard::Rule(r) | Guard::Scalar(r, _)) => [Some(*r), None],
             (None, Guard::Clause { .. }) => [None, None],
@@ -8547,7 +8551,7 @@ fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
             place_root(p).map(Val::Name).iter().for_each(&mut val);
             val(i);
         }
-        Guard::Shift(k, _) | Guard::NonZero(k) | Guard::NoOverflow(_, k, _) => val(k),
+        Guard::Below(k, _) | Guard::NonZero(k) | Guard::NoOverflow(_, k, _) => val(k),
         Guard::Range(s, a, b) => [s, a, b].into_iter().for_each(val),
         Guard::Rule(r) | Guard::Scalar(r, _) => val(&Val::Name(*r)),
         Guard::Clause { atoms, or, .. } => (atoms.iter().chain(or.iter().flatten()))

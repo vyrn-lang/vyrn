@@ -10,11 +10,12 @@ use std::collections::BTreeMap;
 
 use vyrn_frontend::ast::BinOp;
 use vyrn_frontend::ast::{FnId, Program};
-use vyrn_frontend::core::check::{Guard, Why};
+use vyrn_frontend::core::check::{Guard, Raises, Why};
 use vyrn_frontend::core::{
     rows, Body, BorrowKind, Callee, Copied, Ctor, Lit, Made, Name, NameInfo, Op, Place, Rhs, Span,
     St, Val,
 };
+use vyrn_frontend::trap::Rule;
 
 use vyrn_frontend::symbols::{ContractNote, CostItem, CostLine, FnCost};
 
@@ -228,7 +229,7 @@ pub fn row(s: &St, body: &Body, world: &World, erased: &Erased) -> Option<(u32, 
         St::Check(c) => (
             c.site.line,
             Some(Kind::Check {
-                what: guarded(&c.guard),
+                what: guarded(&c.guard, c.rule),
                 kept: c.runs(),
                 refused: c.runs() && world.proves(body),
                 why: match c.runs() {
@@ -302,12 +303,13 @@ fn unstated(
 }
 
 /// What `guard` protects, in the words the hints use.
-pub(crate) fn guarded(guard: &Guard) -> &'static str {
+pub(crate) fn guarded(guard: &Guard, rule: Raises) -> &'static str {
     match guard {
         Guard::Index(..) | Guard::Span(..) => "index",
         Guard::Range(..) => "slice",
         Guard::NonZero(_) | Guard::NoOverflow(..) => "division",
-        Guard::Shift(..) => "shift",
+        Guard::Below(..) if rule == Raises::Row(Rule::ShiftRange) => "shift",
+        Guard::Below(..) => "index",
         Guard::Rule(_) | Guard::Scalar(..) => "where rule",
         Guard::Clause { .. } => "where clause",
     }
@@ -506,7 +508,7 @@ pub fn proof_lines(program: &Program, world: &World, body: &Body, proofs: &[Proo
     sorted.sort_by_key(|p| (p.site.line, p.site.ordinal));
     let mut out = Vec::new();
     for p in sorted {
-        let what = guarded(&p.guard);
+        let what = guarded(&p.guard, p.rule);
         let goal = p.goal.as_deref().unwrap_or("no path reaches it");
         out.push(format!("{:>5}  {what} check: {goal}", p.site.line));
         for l in &p.tree {

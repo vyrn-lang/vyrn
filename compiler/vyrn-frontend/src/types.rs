@@ -66,22 +66,11 @@ pub fn numeric_conv_target(name: &str) -> Option<Type> {
     }
 }
 
-/// `I32x4`'s lane type. Signed: the lane type, not the operation, picks the
-/// signed form of each wasm `min`/`max`/comparison pair.
+/// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
     signed: true,
 };
-
-/// The lane `v.lane(k)` reads, or `None` when `k` is not a compile-time constant
-/// in `0..lanes`. The checker refuses `None`, so no backend emits a bounds
-/// check.
-pub fn const_lane(idx: &Expr, lanes: i64) -> Option<u8> {
-    match crate::consteval::eval(idx, &HashMap::new()) {
-        Some(crate::consteval::ConstVal::Int(k)) if k >= 0 && k < lanes => Some(k as u8),
-        _ => None,
-    }
-}
 
 /// The key a type has as a protocol-impl target, or `None` for a structural
 /// type. A generic type keys on its constructor alone, so one impl serves every
@@ -147,7 +136,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(k), _) if k.lanes().is_some() => k.name(),
+        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
         Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
@@ -2041,8 +2030,8 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
     }
 }
 
-/// The first [`const_fault`] of a constant argument in `ty`: an instance's
-/// type, whose constants a substitution folded.
+/// The first [`const_fault`] of a constant argument in `ty`, or the vector in
+/// it that is none: an instance's type, whose constants a substitution folded.
 pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
     let mut fault = None;
     walk_type(ty, &mut |t| {
@@ -2058,6 +2047,12 @@ pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Ru
         for (tp, a) in params.iter().zip(args) {
             if let (None, Arg::Const(n)) = (&fault, a) {
                 fault = const_fault(n, tp, types);
+            }
+        }
+        if let (None, Some((lane, n))) = (&fault, crate::vector::of(t)) {
+            let lane = resolve(lane, types);
+            if n.size().is_some_and(|n| !crate::vector::exists(&lane, n)) {
+                fault = Some(crate::rules::rule!(VectorShape, ty = t));
             }
         }
     });

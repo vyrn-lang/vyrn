@@ -49,6 +49,7 @@ use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 use crate::debug;
 use crate::session::{self, Left, Link};
+use crate::vector::Vector;
 use crate::wasm::{
     self, mem_arg, BlockType, Frame, Imports, Instruction, MemArg, Module, ValType, MEMORY_COPY,
     SITE, STATICS_LIMIT,
@@ -6258,24 +6259,11 @@ impl<'p> Fn_<'_, 'p> {
                     &Instruction::F64Neg
                 });
             }
-            // A sign-bit flip, not `splat(0.0) - v`, so a zero keeps its sign.
-            (UnOp::Neg, None) if rt == Type::F32X4 => {
-                b.ins(&Instruction::F32x4Neg);
-            }
-            (UnOp::Neg, None) if rt == Type::F64X2 => {
-                b.ins(&Instruction::F64x2Neg);
-            }
-            // Wraps: `-Int32.min` is `Int32.min`, as at scalar width.
-            (UnOp::Neg, None) if rt == Type::I32X4 => {
-                b.ins(&Instruction::I32x4Neg);
+            (UnOp::Neg, None) if let Some(v) = Vector::of(&rt) => {
+                b.ins(&v.neg());
             }
             // `v128.not` has no lane width, and a mask lane is all-ones or all-zeros.
-            (UnOp::BitNot, None)
-                if matches!(
-                    rt.intrinsic(),
-                    Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2 | Intrinsic::I32x4)
-                ) =>
-            {
+            (UnOp::BitNot, None) if rt.lanes().is_some() => {
                 b.ins(&Instruction::V128Not);
             }
             (UnOp::Not, _) if rt == Type::Bool => {
@@ -6304,7 +6292,7 @@ impl<'p> Fn_<'_, 'p> {
     /// Traps where the row's divisor `d` is zero or its shift amount is outside `0..bits`.
     fn divisor_check(&mut self, m: &mut Log, b: &mut Frame, n: Num, d: u32, row: &Check) {
         b.ins(&Instruction::LocalGet(d));
-        if let Guard::Shift(_, bits) = row.guard {
+        if let Guard::Below(_, bits) = row.guard {
             // A shift by `>= bits` or a negative amount traps. One unsigned `>=` covers
             // both, because a negative amount reads as a huge unsigned.
             if n.wide() {
@@ -6348,76 +6336,14 @@ impl<'p> Fn_<'_, 'p> {
             b.ins(&cmp_i32(op).ok_or_else(|| gap(&format!("`{op:?}` on booleans"), line))?);
             return Ok(Type::Bool);
         }
-        // wasm's `f32x4.lt`..`ge` and `eq` are ordered (false on NaN) and `ne` is unordered,
-        // the pairing scalar floats use.
-        if lt == Type::F32X4 {
-            let mask = op.compare().is_some();
-            b.ins(&match op {
-                BinOp::Add => Instruction::F32x4Add,
-                BinOp::Sub => Instruction::F32x4Sub,
-                BinOp::Mul => Instruction::F32x4Mul,
-                BinOp::Div => Instruction::F32x4Div,
-                BinOp::Lt => Instruction::F32x4Lt,
-                BinOp::LtEq => Instruction::F32x4Le,
-                BinOp::Gt => Instruction::F32x4Gt,
-                BinOp::GtEq => Instruction::F32x4Ge,
-                BinOp::Eq => Instruction::F32x4Eq,
-                BinOp::NotEq => Instruction::F32x4Ne,
-                _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
+        if let Some(v) = Vector::of(&lt) {
+            if !v.binary(b, op) {
+                return unsupported(&format!("`{op:?}` on `{l}`"), line);
+            }
+            return Ok(match op.compare() {
+                Some(_) => Type::simd(Type::Bool, v.n as usize),
+                None => lt,
             });
-            return Ok(if mask { Type::MASK32X4 } else { lt });
-        }
-        if lt == Type::F64X2 {
-            let mask = op.compare().is_some();
-            b.ins(&match op {
-                BinOp::Add => Instruction::F64x2Add,
-                BinOp::Sub => Instruction::F64x2Sub,
-                BinOp::Mul => Instruction::F64x2Mul,
-                BinOp::Div => Instruction::F64x2Div,
-                BinOp::Lt => Instruction::F64x2Lt,
-                BinOp::LtEq => Instruction::F64x2Le,
-                BinOp::Gt => Instruction::F64x2Gt,
-                BinOp::GtEq => Instruction::F64x2Ge,
-                BinOp::Eq => Instruction::F64x2Eq,
-                BinOp::NotEq => Instruction::F64x2Ne,
-                _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
-            });
-            return Ok(if mask { Type::MASK64X2 } else { lt });
-        }
-        // Width-agnostic `v128` bit ops are exact on masks, because a mask lane is all-ones or
-        // all-zeros.
-        if matches!(
-            lt.intrinsic(),
-            Some(Intrinsic::Mask32x4 | Intrinsic::Mask64x2)
-        ) {
-            b.ins(&match op {
-                BinOp::BitAnd => Instruction::V128And,
-                BinOp::BitOr => Instruction::V128Or,
-                BinOp::BitXor => Instruction::V128Xor,
-                _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
-            });
-            return Ok(lt);
-        }
-        // No `Div`: wasm has no SIMD integer divide. Comparisons are signed, for the `Int32`
-        // lane. Arithmetic wraps, as scalar `Int32` does.
-        if lt == Type::I32X4 {
-            let mask = op.compare().is_some();
-            b.ins(&match op {
-                BinOp::Add => Instruction::I32x4Add,
-                BinOp::Sub => Instruction::I32x4Sub,
-                BinOp::Mul => Instruction::I32x4Mul,
-                BinOp::Lt => Instruction::I32x4LtS,
-                BinOp::LtEq => Instruction::I32x4LeS,
-                BinOp::Gt => Instruction::I32x4GtS,
-                BinOp::GtEq => Instruction::I32x4GeS,
-                BinOp::Eq => Instruction::I32x4Eq,
-                BinOp::NotEq => Instruction::I32x4Ne,
-                BinOp::BitAnd => Instruction::V128And,
-                BinOp::BitOr => Instruction::V128Or,
-                BinOp::BitXor => Instruction::V128Xor,
-                _ => return unsupported(&format!("`{op:?}` on `{l}`"), line),
-            });
-            return Ok(if mask { Type::MASK32X4 } else { lt });
         }
         if matches!(lt, Type::Float | Type::Float32) {
             let wide = lt == Type::Float;
@@ -8491,7 +8417,7 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Traps unless all of `idx..idx+span-1` are in `0..len`, with one branch per vector.
-    /// `span` is 4 for the four-lane shapes and 2 for `@f64x2`. It needs two compares:
+    /// `span` is the lane count of the vector. It needs two compares:
     /// `idx + span` wraps for a huge `idx`, but `len - span` cannot, because `len >= 0`.
     fn bounds_check_span(&mut self, m: &mut Log, b: &mut Frame, w: &Walk, idx: u32, row: &Check) {
         let Guard::Span(_, _, span) = row.guard else {
@@ -11385,8 +11311,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(Type::Unit)
     }
 
-    /// A SIMD builtin: a lane constructor, a lane read or write at
-    /// a constant index, a mask reduction, or a load or store of consecutive
+    /// A SIMD builtin: a lane constructor, a lane read or write, a mask reduction, or a load or store of consecutive
     /// array elements. The vector operand's own type chooses the opcode.
     fn lanes(
         &mut self,
@@ -11395,154 +11320,184 @@ impl<'p> Fn_<'_, 'p> {
         name: &str,
         args: &[(Val, Capability)],
         span: Result<Option<Check>, String>,
+        ret: Option<&Type>,
         line: usize,
     ) -> Result<Type, String> {
         match name {
-            // Construction starts from `v128.const 0` and replaces each lane in order.
-            "F32x4" | "I32x4" | "F64x2" if !args.is_empty() => {
-                let wide = name == "F64x2";
-                let int = name == "I32x4";
-                let (vec, lane) = if int {
-                    (Type::I32X4, INT32)
-                } else if wide {
-                    (Type::F64X2, Type::Float)
-                } else {
-                    (Type::F32X4, Type::Float32)
+            // A constant index in range is an immediate with no check. Any other goes
+            // through memory, where a lane has an address.
+            "@lane" | "@replaceLane" if args.len() == 2 + usize::from(name != "@lane") => {
+                let v = self.vector_arg(m, b, name, args, 0, line)?;
+                let Some(k) = core_lane(args, 1, v.n.into()) else {
+                    return self.lane_at(m, b, name, v, args, line);
                 };
-                b.ins(&Instruction::V128Const(0));
-                for i in 0..args.len() {
-                    self.core_arg(m, b, name, args, i, Some(&lane), line)?;
-                    b.ins(&if int {
-                        Instruction::I32x4ReplaceLane(i as u8)
-                    } else if wide {
-                        Instruction::F64x2ReplaceLane(i as u8)
-                    } else {
-                        Instruction::F32x4ReplaceLane(i as u8)
-                    });
+                if name == "@lane" {
+                    v.extract(b, k);
+                    return Ok(v.lane);
                 }
-                return Ok(vec);
+                self.core_arg(m, b, name, args, 2, Some(&v.lane), line)?;
+                b.ins(&v.replace(k));
+                return Ok(v.ty);
             }
-            // The lane index was proven constant and in range by the checker, so
-            // this is a plain immediate and there is no bounds check to emit.
-            "@lane" if args.len() == 2 => {
-                let vt = self.core_arg(m, b, name, args, 0, None, line)?;
-                let vt = self.cx.resolve(&vt);
-                let lanes =
-                    if matches!(vt.intrinsic(), Some(Intrinsic::F64x2 | Intrinsic::Mask64x2)) {
-                        2
-                    } else {
-                        4
-                    };
-                let Some(k) = core_lane(args, 1, lanes) else {
-                    return internal("a lane index that is not a constant", line);
-                };
-                // A mask lane is all-ones or all-zeros and `Bool` must be 0 or 1, so
-                // two `eqz` normalise it. The wide mask's first `eqz` is `i64.eqz`.
-                if vt == Type::MASK64X2 {
-                    b.ins(&Instruction::I64x2ExtractLane(k));
-                    b.ins(&Instruction::I64Eqz);
-                    b.ins(&Instruction::I32Eqz);
-                    return Ok(Type::Bool);
-                }
-                if vt == Type::MASK32X4 {
-                    b.ins(&Instruction::I32x4ExtractLane(k));
-                    b.ins(&Instruction::I32Eqz);
-                    b.ins(&Instruction::I32Eqz);
-                    return Ok(Type::Bool);
-                }
-                // An `Int32` lane needs no normalising: `i32x4.extract_lane` is
-                // already the whole 32-bit value, and `Int32` rides an `i32`.
-                if vt == Type::I32X4 {
-                    b.ins(&Instruction::I32x4ExtractLane(k));
-                    return Ok(INT32);
-                }
-                if vt == Type::F64X2 {
-                    b.ins(&Instruction::F64x2ExtractLane(k));
-                    return Ok(Type::Float);
-                }
-                b.ins(&Instruction::F32x4ExtractLane(k));
-                return Ok(Type::Float32);
-            }
-            // `v.replaceLane(k, x)`: vectors only; the checker refuses a mask receiver.
-            "@replaceLane" if args.len() == 3 => {
-                let vt = self.core_arg(m, b, name, args, 0, None, line)?;
-                let vt = self.cx.resolve(&vt);
-                let int = vt == Type::I32X4;
-                let wide = vt == Type::F64X2;
-                let Some(k) = core_lane(args, 1, if wide { 2 } else { 4 }) else {
-                    return internal("a lane index that is not a constant", line);
-                };
-                let lane = if int {
-                    &INT32
-                } else if wide {
-                    &Type::Float
-                } else {
-                    &Type::Float32
-                };
-                self.core_arg(m, b, name, args, 2, Some(lane), line)?;
-                b.ins(&if int {
-                    Instruction::I32x4ReplaceLane(k)
-                } else if wide {
-                    Instruction::F64x2ReplaceLane(k)
-                } else {
-                    Instruction::F32x4ReplaceLane(k)
-                });
-                return Ok(vt);
-            }
-            // Mask reductions push an `i32` that is already 0 or 1. `v128.any_true` tests
-            // any bit, which equals per-lane any-true because a mask lane is all-ones or
-            // all-zeros. `all_true` needs the lane width: `i32x4.all_true` on a
-            // `Mask64x2` differs on a mixed mask.
+            // `v128.any_true` tests any bit, which equals per-lane any-true because a
+            // mask lane is all-ones or all-zeros. Both push an `i32` that is 0 or 1.
             "@anyTrue" | "@allTrue" if args.len() == 1 => {
-                let mt = self.core_arg(m, b, name, args, 0, None, line)?;
-                let mt = self.cx.resolve(&mt);
-                let wide = mt == Type::MASK64X2;
-                b.ins(&if name == "@anyTrue" {
-                    Instruction::V128AnyTrue
-                } else if wide {
-                    Instruction::I64x2AllTrue
-                } else {
-                    Instruction::I32x4AllTrue
+                let v = self.vector_arg(m, b, name, args, 0, line)?;
+                b.ins(&match name {
+                    "@anyTrue" => Instruction::V128AnyTrue,
+                    _ => v.all_true(),
                 });
                 return Ok(Type::Bool);
             }
-            // Four consecutive elements (two for `F64x2`) as one 16-byte access behind one
-            // bounds check. `elem_addr` scales by the array's element size, so it needs no
-            // lane knowledge.
-            "@f32x4Load" | "@f32x4Store" | "@i32x4Load" | "@i32x4Store" | "@f64x2Load"
-            | "@f64x2Store"
-                if args.len() == 2 + usize::from(name.ends_with("Store")) =>
-            {
-                let span = span?;
-                let vec = if name.starts_with("@i32x4") {
-                    Type::I32X4
-                } else if name.starts_with("@f64x2") {
-                    Type::F64X2
-                } else {
-                    Type::F32X4
-                };
-                let aty = self.core_arg(m, b, name, args, 0, None, line)?;
-                let w = self.walk(b, &aty, line)?;
-                self.core_arg(m, b, name, args, 1, Some(&Type::Int), line)?;
-                let idx = b.local(ValType::I64);
-                b.ins(&Instruction::LocalSet(idx));
-                if let Some(row) = span {
-                    self.bounds_check_span(m, b, &w, idx, &row);
-                }
-                if name.ends_with("Load") {
-                    self.elem_addr(b, &w, idx);
-                    // `align: 0` is a log2 exponent: one byte. Nothing guarantees 16-byte
-                    // alignment, and an overstated hint lets the engine assume it.
-                    b.ins(&Instruction::V128Load(mem_arg(0, 0)));
-                    return Ok(vec);
-                }
-                self.elem_addr(b, &w, idx);
+            // Consecutive elements as one 16-byte access behind one bounds check.
+            // `elem_addr` scales by the array's element size, so it needs no lane
+            // knowledge.
+            "@simdStore" if args.len() == 3 => {
+                let vec = self.core_ty(&args[2].0, &Type::Unit);
+                self.vector_at(m, b, name, args, span?, line)?;
                 self.core_arg(m, b, name, args, 2, Some(&vec), line)?;
                 b.ins(&Instruction::V128Store(mem_arg(0, 0)));
                 return Ok(Type::Unit);
             }
-            _ => internal(&format!("`{name}` at this arity"), line),
+            _ => {}
         }
+        let vec = ret.map(|t| self.cx.resolve(t));
+        let Some(v) = vec.as_ref().and_then(Vector::of) else {
+            return internal(&format!("`{name}` of no vector"), line);
+        };
+        match name {
+            // Construction starts from `v128.const 0` and replaces each lane in order.
+            "@simdOf" => {
+                b.ins(&Instruction::V128Const(0));
+                for i in 0..args.len() {
+                    self.core_arg(m, b, name, args, i, Some(&v.lane), line)?;
+                    b.ins(&v.replace(i as u8));
+                }
+            }
+            "@simdSplat" => {
+                self.core_arg(m, b, name, args, 0, Some(&v.lane), line)?;
+                b.ins(&v.splat());
+            }
+            "@simdLoad" => {
+                self.vector_at(m, b, name, args, span?, line)?;
+                // `align: 0` is a log2 exponent: one byte. Nothing guarantees 16-byte
+                // alignment, and an overstated hint lets the engine assume it.
+                b.ins(&Instruction::V128Load(mem_arg(0, 0)));
+            }
+            _ => {
+                let op = vyrn_frontend::vector::op(name).unwrap_or_default();
+                for i in 0..args.len() {
+                    self.core_arg(m, b, name, args, i, Some(&v.ty), line)?;
+                }
+                if !v.lane_wise(b, &op) {
+                    return internal(&format!("`{name}` on `{}`", v.ty), line);
+                }
+            }
+        }
+        Ok(v.ty)
+    }
+
+    /// Lane `args[1]` of the vector on the stack, or that vector with the lane set
+    /// to `args[2]`, at an index the program computes.
+    fn lane_at(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        name: &str,
+        v: Vector,
+        args: &[(Val, Capability)],
+        line: usize,
+    ) -> Result<Type, String> {
+        let row = core_check(
+            &mut self.core_w,
+            line,
+            |g| matches!(g, Guard::Below(k, _) if *k == args[1].0),
+        )?;
+        let row = self.row(m, b, row);
+        let vec = b.local(ValType::V128);
+        b.ins(&Instruction::LocalSet(vec));
+        self.core_arg(m, b, name, args, 1, Some(&Type::Int), line)?;
+        let idx = b.local(ValType::I64);
+        b.ins(&Instruction::LocalSet(idx));
+        if let Some(row) = row {
+            b.ins(&Instruction::LocalGet(idx));
+            b.ins(&Instruction::I64Const(v.n.into()));
+            b.ins(&Instruction::I64GeU);
+            b.ins(&Instruction::If(BlockType::Empty));
+            self.depth += 1;
+            self.check_trap(m, b, &row, Some(idx));
+            self.depth -= 1;
+            b.ins(&Instruction::End);
+        }
+        let slot = b.alloc(16, 16);
+        b.slot(slot);
+        b.ins(&Instruction::LocalGet(vec));
+        b.ins(&Instruction::V128Store(mem_arg(0, 0)));
+        b.slot(slot);
+        b.ins(&Instruction::LocalGet(idx));
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::I32Const(
+            (vyrn_frontend::vector::BYTES / v.n) as i32,
+        ));
+        b.ins(&Instruction::I32Mul);
+        b.ins(&Instruction::I32Add);
+        if name == "@replaceLane" {
+            self.core_arg(m, b, name, args, 2, Some(&v.lane), line)?;
+            b.ins(&self.cx.store(&v.lane, 0));
+            b.slot(slot);
+            b.ins(&Instruction::V128Load(mem_arg(0, 0)));
+            return Ok(v.ty);
+        }
+        // Every byte of a mask's lane is all ones or all zeros.
+        match v.lane {
+            Type::Bool => {
+                b.ins(&Instruction::I32Load8U(byte()));
+                b.ins(&Instruction::I32Const(1));
+                b.ins(&Instruction::I32And);
+            }
+            _ => _ = b.ins(&self.cx.load(&v.lane, 0)),
+        }
+        Ok(v.lane)
+    }
+
+    /// Argument `i`, a vector, on the stack.
+    fn vector_arg(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        name: &str,
+        args: &[(Val, Capability)],
+        i: usize,
+        line: usize,
+    ) -> Result<Vector, String> {
+        let t = self.core_arg(m, b, name, args, i, None, line)?;
+        match Vector::of(&self.cx.resolve(&t)) {
+            Some(v) => Ok(v),
+            None => internal(&format!("`{name}` of no vector"), line),
+        }
+    }
+
+    /// The address of the vector that starts at element `args[1]` of the array
+    /// `args[0]`, past the bounds check `span` keeps.
+    fn vector_at(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        name: &str,
+        args: &[(Val, Capability)],
+        span: Option<Check>,
+        line: usize,
+    ) -> Result<(), String> {
+        let aty = self.core_arg(m, b, name, args, 0, None, line)?;
+        let w = self.walk(b, &aty, line)?;
+        self.core_arg(m, b, name, args, 1, Some(&Type::Int), line)?;
+        let idx = b.local(ValType::I64);
+        b.ins(&Instruction::LocalSet(idx));
+        if let Some(row) = span {
+            self.bounds_check_span(m, b, &w, idx, &row);
+        }
+        self.elem_addr(b, &w, idx);
+        Ok(())
     }
 
     /// `m.keys()` with the map's address in `hdr`: a snapshot `Array<K>` in its own buffer.
@@ -12337,21 +12292,6 @@ fn builtin_spec(
         "num$float32FromBits" => Instruction::F32ReinterpretI32,
         "num$float64Bits" => Instruction::I64ReinterpretF64,
         "num$float64FromBits" => Instruction::F64ReinterpretI64,
-        "@f32x4Splat" => Instruction::F32x4Splat,
-        "@i32x4Splat" => Instruction::I32x4Splat,
-        "@f64x2Splat" => Instruction::F64x2Splat,
-        // wasm's `min` and `max` propagate a NaN in either operand and order `-0.0` below
-        // `+0.0`; `f32x4.nearest` rounds ties to even. The other engines follow these rules.
-        "@f32x4Min" => Instruction::F32x4Min,
-        "@f32x4Max" => Instruction::F32x4Max,
-        "@f32x4Sqrt" => Instruction::F32x4Sqrt,
-        "@f32x4Ceil" => Instruction::F32x4Ceil,
-        "@f32x4Floor" => Instruction::F32x4Floor,
-        "@f32x4Trunc" => Instruction::F32x4Trunc,
-        "@f32x4Nearest" => Instruction::F32x4Nearest,
-        "@f64x2Min" => Instruction::F64x2Min,
-        "@f64x2Max" => Instruction::F64x2Max,
-        "@f64x2Sqrt" => Instruction::F64x2Sqrt,
         _ => return None,
     };
     Some((params.as_slice(), ins, ret))
@@ -14153,8 +14093,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let proved = |s: &St| match s {
             St::Check(k) => match k.guard {
-                Guard::Shift(Val::Name(d), bits) => {
+                Guard::Below(Val::Name(d), bits) => {
                     d == n
+                        && k.rule == Raises::Row(vyrn_frontend::trap::Rule::ShiftRange)
                         && k.verdict == Verdict::Proved
                         && matches!(bits, 32 | 64)
                         && *c == i64::from(bits) - 1
@@ -14827,7 +14768,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return self.arr_rebuild(m, b, callee, &aty, rest, line);
             }
-            // A SIMD builtin's lane index is the literal the row carries.
             Some(Spec::Lanes) => {
                 let span = match args {
                     [(Val::Name(x), _), (i, _), ..] => core_check(
@@ -14838,7 +14778,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .map(|c| self.row(m, b, c)),
                     _ => internal("a runtime check the core did not state", line),
                 };
-                return self.lanes(m, b, callee, args, span, line);
+                return self.lanes(m, b, callee, args, span, ret, line);
             }
             // A generator host import: a quote's hole takes its tag from the type the row put
             // on its operand.
@@ -17335,7 +17275,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let mut rows = [None, None];
                 if !o.row().traps.is_empty() && Num::of(&opty).is_some() {
                     let Some(k) = self.core_w.checks.iter().rposition(|(c, _)| {
-                        matches!(&c.guard, Guard::NonZero(d) | Guard::Shift(d, _) if d == r)
+                        matches!(&c.guard, Guard::NonZero(d) | Guard::Below(d, _) if d == r)
                     }) else {
                         return internal("a runtime check the core did not state", line);
                     };
@@ -18149,11 +18089,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
             // hands back a word, an `Array`, leaves it on the stack.
             Some(Spec::Builds) => true,
-            // A lane index is an immediate, so the row carries it as a literal.
-            Some(Spec::Lanes) => {
-                !matches!(callee, "@lane" | "@replaceLane")
-                    || arg_vals(args).is_some_and(|vs| core_lane(&vs, 1, 4).is_some())
-            }
+            Some(Spec::Lanes) => true,
             Some(Spec::Host) => self.cx.gen.is_some(),
             // A removal that hands back a scalar leaves it on the stack; one
             // that hands back an aggregate is an aggregate call.

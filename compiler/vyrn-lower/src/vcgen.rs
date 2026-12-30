@@ -499,15 +499,15 @@ pub fn covered(body: &Body, types: &Types, cases: &[ProofCase]) -> Vec<Site> {
 }
 
 /// Marks each kept check of `body` at a site of `covered` proved, and
-/// returns each with its guard.
-pub fn mark(body: &mut Body, covered: &[Site]) -> Vec<(Site, Guard)> {
-    fn walk(ss: &mut [St], covered: &[Site], out: &mut Vec<(Site, Guard)>) {
+/// returns each with its rule and guard.
+pub fn mark(body: &mut Body, covered: &[Site]) -> Vec<(Site, Raises, Guard)> {
+    fn walk(ss: &mut [St], covered: &[Site], out: &mut Vec<(Site, Raises, Guard)>) {
         for s in ss {
             if let St::Check(c) = s {
                 if c.runs() && covered.contains(&c.site) {
                     c.verdict = Verdict::Proved;
                     c.why = Why::default();
-                    out.push((c.site, c.guard.clone()));
+                    out.push((c.site, c.rule, c.guard.clone()));
                 }
             }
             for l in s.lists_mut() {

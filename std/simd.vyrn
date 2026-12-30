@@ -1,63 +1,23 @@
-/// The home of the SIMD vector types and the comparison masks: their builtin
-/// methods, which the machine supplies. The rest of the vector surface is on
-/// the type name (`F32x4.splat(x)`), because `min`, `max` and `abs` are
-/// `std/math` exports. A lane index `k` is a compile-time constant inside the
-/// width, which the checker refuses otherwise.
+/// The home of `Simd<T, N>`, `N` lanes of the number type `T` that the machine
+/// computes with at once, and `Simd<Bool, N>`, the mask a comparison of two
+/// vectors gives: their builtin methods, which the machine supplies. The rest of
+/// the vector surface is on the type name (`Simd<Float32, 4>.splat(x)`), because
+/// `min`, `max` and `abs` are `std/math` exports. A lane index `k` is a
+/// compile-time constant below `N`, which the checker refuses otherwise.
 
-/// Four `Float32` lanes.
-export intrinsic type F32x4
+/// `N` lanes of `T`, which fill 16 bytes: `Simd<Float32, 4>`, `Simd<UInt8, 16>`.
+/// `Simd<Bool, N>` has 2, 4, 8 or 16 lanes.
+export intrinsic type Simd<T, N: UInt32>
 
-/// Four `Int32` lanes.
-export intrinsic type I32x4
-
-/// Two `Float64` lanes.
-export intrinsic type F64x2
-
-/// The mask a comparison of two four-lane vectors gives.
-export intrinsic type Mask32x4
-
-/// The mask a comparison of two `F64x2` gives.
-export intrinsic type Mask64x2
-
-impl F32x4 {
-    /// Lane `k`.
-    intrinsic fn lane(self, k: Int64) -> Float32
+impl<T, N: UInt32> Simd<T, N> {
+    /// Lane `k`. In a mask, whether the comparison held there.
+    intrinsic fn lane(self, k: Int64) -> T
 
     /// The same vector with lane `k` set to `x`.
-    intrinsic fn replaceLane(self, k: Int64, x: Float32) -> F32x4
+    intrinsic fn replaceLane(self, k: Int64, x: T) -> Simd<T, N>
 }
 
-impl I32x4 {
-    /// Lane `k`.
-    intrinsic fn lane(self, k: Int64) -> Int32
-
-    /// The same vector with lane `k` set to `x`.
-    intrinsic fn replaceLane(self, k: Int64, x: Int32) -> I32x4
-}
-
-impl F64x2 {
-    /// Lane `k`.
-    intrinsic fn lane(self, k: Int64) -> Float64
-
-    /// The same vector with lane `k` set to `x`.
-    intrinsic fn replaceLane(self, k: Int64, x: Float64) -> F64x2
-}
-
-impl Mask32x4 {
-    /// Lane `k`: whether the comparison held there.
-    intrinsic fn lane(self, k: Int64) -> Bool
-
-    /// Whether any lane is set.
-    intrinsic fn anyTrue(self) -> Bool
-
-    /// Whether every lane is set.
-    intrinsic fn allTrue(self) -> Bool
-}
-
-impl Mask64x2 {
-    /// Lane `k`: whether the comparison held there.
-    intrinsic fn lane(self, k: Int64) -> Bool
-
+impl<N: UInt32> Simd<Bool, N> {
     /// Whether any lane is set.
     intrinsic fn anyTrue(self) -> Bool
 

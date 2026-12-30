@@ -1,0 +1,2 @@
+a_call_that_makes_no_vector_is_refused.vyrn:3:0: `Simd<Float32, 3>` is no vector: the lanes of a vector are numbers that fill 16 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8 or 16 lanes
+  fix: `first<3>` makes this type: give `first` another argument

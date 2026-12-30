@@ -92,7 +92,7 @@ pub fn load(l: Leaf, off: u32, signed: bool) -> Instruction<'static> {
         Leaf::I16 => Instruction::I32Load16U(m(1)),
         Leaf::I8 if signed => Instruction::I32Load8S(m(0)),
         Leaf::I8 | Leaf::I1 => Instruction::I32Load8U(m(0)),
-        // `align: 0` understates on purpose, as `@f32x4Load` does: a frame is
+        // `align: 0` understates on purpose, as `@simdLoad` does: a frame is
         // only 8-aligned, and an overstated hint is a lie the engine may act on.
         Leaf::V128 => Instruction::V128Load(m(0)),
     }
