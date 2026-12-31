@@ -1046,6 +1046,14 @@ kernel has such an integer. The second (`Module.plain`) needs none of them: an i
 a store clears its bits and sets them by two atomic steps. `gpu.c` runs the first form whose
 capabilities the device has (`pick_form`).
 
+`matmul` of `std/gpu` calls `translated<NoFloats>(f, matrixProduct)`, where `f` computes one
+element of the product. `matrixProduct` of `std/spirv` puts one more form first
+(`writeProduct`), whose lanes do not run `f`: a group of them loads tiles of both matrices,
+multiplies them with the device's matrix unit and stores a tile (`SPV_KHR_cooperative_matrix`).
+The sizes of a tile are constants `gpu.c` sets from what the driver lists (`find_tile`).
+`matmul` first fills the matrices with zeros up to multiples of 16 rows, 16 columns and 32
+products, which the tiles divide.
+
 `spirv` takes integers and `Bool`, and also `Float32` if the call is
 `translated<Float32>(f, spirv)`. `CheckedCode.given` holds that type as data. A module
 written for `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and

@@ -10,6 +10,7 @@
 /// or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
 /// A kernel for a GPU that computes `Float16` has two more forms before them, which use the
 /// device's own instructions for it. The others compute a `Float16` as `std/narrow` does.
+/// A matrix product has one form before them, for a device with a matrix unit.
 
 import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, Func, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
@@ -50,6 +51,7 @@ fn CONSTANT_FALSE() -> Int64 { return 42 }
 fn CONSTANT() -> Int64 { return 43 }
 fn CONSTANT_COMPOSITE() -> Int64 { return 44 }
 fn CONSTANT_NULL() -> Int64 { return 46 }
+fn SPEC_CONSTANT() -> Int64 { return 50 }
 fn FUNCTION() -> Int64 { return 54 }
 fn FUNCTION_PARAMETER() -> Int64 { return 55 }
 fn FUNCTION_END() -> Int64 { return 56 }
@@ -121,6 +123,7 @@ fn UNREACHABLE() -> Int64 { return 255 }
 fn MODULE_PROCESSED() -> Int64 { return 330 }
 fn LOGICAL() -> Int64 { return 0 }
 fn GLSL450() -> Int64 { return 1 }
+fn VULKAN() -> Int64 { return 3 }
 
 /// Of the extended instructions `GLSL.std.450`: the smaller word, and the number of a word's
 /// lowest 1 or of its highest, all ones for 0.
@@ -154,6 +157,23 @@ fn DESCRIPTOR_SET() -> Int64 { return 34 }
 fn OFFSET() -> Int64 { return 35 }
 fn NO_CONTRACTION() -> Int64 { return 42 }
 fn GLOBAL_INVOCATION_ID() -> Int64 { return 28 }
+
+// What a matrix unit adds. A matrix is one value of a subgroup, the lanes that run in step.
+fn TYPE_MATRIX() -> Int64 { return 4456 }
+fn MATRIX_LOAD() -> Int64 { return 4457 }
+fn MATRIX_STORE() -> Int64 { return 4458 }
+fn MATRIX_MULTIPLY_ADD() -> Int64 { return 4459 }
+fn MATRICES() -> Int64 { return 6022 }
+fn INT8() -> Int64 { return 39 }
+fn SUBGROUPS() -> Int64 { return 61 }
+fn VULKAN_MEMORY_MODEL() -> Int64 { return 5345 }
+fn SPEC_ID() -> Int64 { return 1 }
+fn WORKGROUP_ID() -> Int64 { return 26 }
+fn SUBGROUP_COUNT() -> Int64 { return 38 }
+fn SUBGROUP_ID() -> Int64 { return 40 }
+fn SUBGROUP_SCOPE() -> Int64 { return 3 }
+fn ROW_MAJOR() -> Int64 { return 0 }
+fn ALL_SIGNED() -> Int64 { return 15 }
 
 type Buffer = { var: Int64, element: Layout, slot: Int64, total: Bool }
 
@@ -1758,14 +1778,19 @@ fn totalsOf(code: CheckedCode) -> Map<Int64, Bool> {
     return totals
 }
 
-/// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
-fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, halves: Bool, plain: Bool) -> Option<Translation> {
-    let mut m = Module {
+/// A module that promises nothing yet.
+fn module(floats: Bool, halves: Bool, plain: Bool) -> Module {
+    return Module {
         ids: 0, floats: floats, halves: halves, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
         buffers: [], slots: 0, failed: 0, extended: 0
     }
+}
+
+/// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
+fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, halves: Bool, plain: Bool) -> Option<Translation> {
+    let mut m = module(floats, halves, plain)
     if !floats {
         let mut met: Map<Int64, Bool> = [0: true]
         meet(m, code, 0, code.fns[0].rows, met)
@@ -1791,9 +1816,17 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, halves: Bool
         Some(why) => { return Some(why.copy()) }
         None => {}
     }
+    finish(out, m, main, [input])
+    return None
+}
+
+/// Appends `m` with its entry point `main`, which reads `inputs`, to `out`, after its number of
+/// words.
+fn finish(out: modify Array<Int64>, m: modify Module, main: Int64, inputs: Array<Int64>) {
     let mut words = [MAGIC(), VERSION_1_3(), 0, m.ids + 1, 0]
     let mut modes: Array<Int64> = []
     put(modes, EXECUTION_MODE(), [main, LOCAL_SIZE(), GROUP(), 1, 1])
+    let matrices = m.capabilities.has(MATRICES())
     if m.halves {
         m.capabilities[FLOAT16()] = true
     }
@@ -1820,18 +1853,151 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, halves: Bool
     if m.floats || m.halves {
         put(words, EXTENSION(), text("SPV_KHR_float_controls"))
     }
+    if matrices {
+        put(words, EXTENSION(), text("SPV_KHR_cooperative_matrix"))
+        put(words, EXTENSION(), text("SPV_KHR_vulkan_memory_model"))
+    }
     if m.extended > 0 {
         put(words, EXTENDED_IMPORT(), joined([m.extended], text("GLSL.std.450")))
     }
-    put(words, MEMORY_MODEL(), [LOGICAL(), GLSL450()])
-    put(words, ENTRY_POINT(), joined(joined([GL_COMPUTE(), main], text("main")), [input]))
+    put(words, MEMORY_MODEL(), [LOGICAL(), if matrices { VULKAN() } else { GLSL450() }])
+    put(words, ENTRY_POINT(), joined(joined([GL_COMPUTE(), main], text("main")), inputs))
     words.append(modes)
     words.append(m.decorations.copy())
     words.append(m.globals.copy())
     words.append(m.functions.copy())
     out.push(words.length)
     out.append(words)
-    return None
+}
+
+/// A value of the module that the device gives each lane.
+fn given(m: modify Module, what: Int64, ty: Int64) -> Int64 {
+    let pointer = m.pointer(INPUT(), ty)
+    let id = m.id()
+    put(m.globals, VARIABLE(), [pointer, id, INPUT()])
+    put(m.decorations, DECORATE(), [id, BUILT_IN(), what])
+    return id
+}
+
+/// Appends a module that computes a matrix product by a device's matrix unit. Constants 0 to 2
+/// are the rows and the columns of the tile of the product that a subgroup computes, and how
+/// many products of a sum one step adds. They divide the sizes of the matrices, and a run
+/// computes the whole product.
+fn writeProduct(out: modify Array<Int64>) {
+    let mut m = module(false, false, false)
+    for c in [MATRICES(), INT8(), SUBGROUPS(), VULKAN_MEMORY_MODEL()] {
+        m.capabilities[c] = true
+    }
+    let int = m.held(unsigned(32))
+    let byte = IntKind { bits: 8, signed: true }
+    let sum = IntKind { bits: 32, signed: true }
+    // The lengths of both arrays, `inner`, `columns`, the first lane, the lanes, the check.
+    m.slots = m.buffer(m.block([int, int, int, int, int, int, int]), 0, false)
+    let ofByte = Layout { parts: [Part { kind: byte, at: 0 }], size: 1 }
+    let ofSum = Layout { parts: [Part { kind: sum, at: 0 }], size: 4 }
+    let results = m.buffer(m.array(ofSum), 1, true)
+    let a = m.buffer(m.array(ofByte), 2, false)
+    let b = m.buffer(m.array(ofByte), 3, false)
+    let mut sizes: Array<Int64> = []
+    for n in [16, 16, 32] {
+        let id = m.id()
+        put(m.globals, SPEC_CONSTANT(), [int, id, n])
+        put(m.decorations, DECORATE(), [id, SPEC_ID(), sizes.length])
+        sizes.push(id)
+    }
+    let scope = m.index(SUBGROUP_SCOPE())
+    let byteType = m.stored(byte, 8)
+    let sumType = m.held(sum)
+    let left = m.ty(TYPE_MATRIX(), [byteType, scope, sizes[0], sizes[2], m.index(0)])
+    let right = m.ty(TYPE_MATRIX(), [byteType, scope, sizes[2], sizes[1], m.index(1)])
+    let tile = m.ty(TYPE_MATRIX(), [sumType, scope, sizes[0], sizes[1], m.index(2)])
+    let none = m.shared(CONSTANT_COMPOSITE(), [tile], [m.constant(sum, 0)])
+    let vector = m.ty(TYPE_VECTOR(), [int, 3])
+    let group = given(m, WORKGROUP_ID(), vector)
+    let count = given(m, SUBGROUP_COUNT(), int)
+    let number = given(m, SUBGROUP_ID(), int)
+
+    let mut f = frame(0, [], [], [])
+    let total = m.id()
+    put(f.vars, VARIABLE(), [m.pointer(LOCAL(), tile), total, LOCAL()])
+    let step = f.local(m, unsigned(32))
+    let inner = f.slot(m, 2, unsigned(32))
+    let columns = f.slot(m, 3, unsigned(32))
+    let lanes = f.slot(m, 5, unsigned(32))
+    let at = f.value(m, LOAD(), vector, [group])
+    let rows = f.word32(m, I_MUL(), f.value(m, COMPOSITE_EXTRACT(), int, [at, 1]), m.index(ROW()))
+    let place = f.word32(m, I_ADD(), rows, f.value(m, COMPOSITE_EXTRACT(), int, [at, 0]))
+    let before = f.word32(m, I_MUL(), place, f.value(m, LOAD(), int, [count]))
+    let mine = f.word32(m, I_ADD(), before, f.value(m, LOAD(), int, [number]))
+    let tiles = f.word32(m, U_DIV(), lanes, f.word32(m, I_MUL(), sizes[0], sizes[1]))
+    let has = f.value(m, U_LESS(), m.bool(), [mine, tiles])
+    let works = m.id()
+    let end = m.id()
+    f.ins(SELECTION_MERGE(), [end, 0])
+    f.ins(BRANCH_CONDITIONAL(), [has, works, end])
+    f.ins(LABEL(), [works])
+    let across = f.word32(m, U_DIV(), columns, sizes[1])
+    let row = f.word32(m, I_MUL(), f.word32(m, U_DIV(), mine, across), sizes[0])
+    let column = f.word32(m, I_MUL(), f.word32(m, U_MOD(), mine, across), sizes[1])
+    let rowOfA = f.word32(m, I_MUL(), row, inner)
+    f.ins(STORE(), [total, none])
+    f.ins(STORE(), [step, m.index(0)])
+    let head = m.id()
+    let test = m.id()
+    let body = m.id()
+    let again = m.id()
+    let after = m.id()
+    f.ins(BRANCH(), [head])
+    f.ins(LABEL(), [head])
+    f.ins(LOOP_MERGE(), [after, again, 0])
+    f.ins(BRANCH(), [test])
+    f.ins(LABEL(), [test])
+    let k = f.value(m, LOAD(), int, [step])
+    f.ins(BRANCH_CONDITIONAL(), [f.value(m, U_LESS(), m.bool(), [k, inner]), body, after])
+    f.ins(LABEL(), [body])
+    let toA = f.part(m, a, ofByte, f.word32(m, I_ADD(), rowOfA, k), 0)
+    let x = f.value(m, MATRIX_LOAD(), left, [toA, m.index(ROW_MAJOR()), inner])
+    let toB = f.part(m, b, ofByte, f.word32(m, I_ADD(), f.word32(m, I_MUL(), k, columns), column), 0)
+    let y = f.value(m, MATRIX_LOAD(), right, [toB, m.index(ROW_MAJOR()), columns])
+    let was = f.value(m, LOAD(), tile, [total])
+    f.ins(STORE(), [total, f.value(m, MATRIX_MULTIPLY_ADD(), tile, [x, y, was, ALL_SIGNED()])])
+    f.ins(BRANCH(), [again])
+    f.ins(LABEL(), [again])
+    f.ins(STORE(), [step, f.word32(m, I_ADD(), k, sizes[2])])
+    f.ins(BRANCH(), [head])
+    f.ins(LABEL(), [after])
+    let to = f.part(m, results, ofSum, f.word32(m, I_ADD(), f.word32(m, I_MUL(), row, columns), column), 0)
+    f.ins(MATRIX_STORE(), [to, f.value(m, LOAD(), tile, [total]), m.index(ROW_MAJOR()), columns])
+    f.ins(BRANCH(), [end])
+    f.ins(LABEL(), [end])
+    f.ins(RETURN(), [])
+    let main = m.close(f, m.answers([]), [], [])
+    finish(out, m, main, [group, count, number])
+}
+
+/// The forms of `code`, element `at` of a matrix product of `std/gpu`, with one before them that a
+/// device with a matrix unit runs. `code` takes both matrices, `inner`, the columns and `at`.
+export gen fn matrixProduct(code: CheckedCode) -> Translation {
+    let mut arrays = 0
+    for p in code.fns[0].params {
+        match p {
+            ByArray(_, _) => { arrays = arrays + 1 }
+            ByValue(_) => {}
+            ByPlace(_) => {}
+        }
+    }
+    if arrays != 2 || code.fns[0].params.length != 5 {
+        return refused(0, 0, "what is no element of a matrix product")
+    }
+    let mut words: Array<Int64> = []
+    writeProduct(words)
+    for plain in [false, true] {
+        match write(words, code, false, false, plain) {
+            Some(why) => { return why.copy() }
+            None => {}
+        }
+    }
+    return bytesOf(words)
 }
 
 /// The forms of the kernel `code`, the fastest first. A device runs the first whose capabilities
@@ -1868,6 +2034,10 @@ export gen fn spirv(code: CheckedCode) -> Translation {
             None => {}
         }
     }
+    return bytesOf(words)
+}
+
+fn bytesOf(words: Array<Int64>) -> Translation {
     let mut out: Array<UInt8> = []
     out.reserve(words.length * 4)
     for w in words {

@@ -41,6 +41,8 @@
 #define X(f) static PFN_##f f;
 INSTANCE_FUNCTIONS
 #undef X
+/* NULL where no device has a matrix unit. */
+static PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR matrix_sizes;
 
 #define VULKAN_1_2 ((1u << 22) | (2u << 12))
 #define MOST_KERNELS 64
@@ -65,6 +67,8 @@ struct gpu {
     struct vyrn_gpu_floats floats[2];
     /* Whether it has integers of 64 bits, floats of 16, and arrays of 16 and 8. */
     VkBool32 int64, float16, small16, small8;
+    /* The constants of a module for its matrix unit, 0 where it has none. */
+    uint32_t tile[3];
     uint32_t family;
     /* 0 unopened, 1 open, -1 refused or lost. */
     int state;
@@ -206,6 +210,7 @@ static void find(void) {
 #define X(f) if (!(f = (PFN_##f)get(instance, #f))) return;
     INSTANCE_FUNCTIONS
 #undef X
+    matrix_sizes = (PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR)get(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR");
     VkPhysicalDevice all[VYRN_MOST_DEVICES];
     uint32_t n = VYRN_MOST_DEVICES;
     /* VK_INCOMPLETE still fills the array. */
@@ -226,6 +231,48 @@ static int offers(VkPhysicalDevice physical, const char* name) {
     return 0;
 }
 
+/* Fills the sizes of the tile that the matrix unit of `g` multiplies, if it has one for `Int8`
+   whose sums wrap as the CPU's do. */
+static void find_tile(struct gpu* g) {
+    if (!matrix_sizes || !g->small8 || !offers(g->physical, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) || !offers(g->physical, VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME)) return;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices = {0};
+    matrices.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    VkPhysicalDeviceSubgroupSizeControlFeatures full = {0};
+    full.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    full.pNext = &matrices;
+    VkPhysicalDeviceVulkan12Features v12 = {0};
+    v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    v12.pNext = &full;
+    VkPhysicalDeviceFeatures2 has = {0};
+    has.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    has.pNext = &v12;
+    vkGetPhysicalDeviceFeatures2(g->physical, &has);
+    VkPhysicalDeviceSubgroupProperties subgroup = {0};
+    subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDeviceProperties2 props = {0};
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props.pNext = &subgroup;
+    vkGetPhysicalDeviceProperties2(g->physical, &props);
+    if (!matrices.cooperativeMatrix || !full.computeFullSubgroups || !v12.vulkanMemoryModel || !v12.shaderInt8) return;
+    if (!subgroup.subgroupSize || VYRN_GROUP % subgroup.subgroupSize) return;
+    VkCooperativeMatrixPropertiesKHR some[64];
+    uint32_t n = 64;
+    memset(some, 0, sizeof some);
+    for (uint32_t i = 0; i < n; i++) some[i].sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+    VkResult got = matrix_sizes(g->physical, &n, some);
+    if (got != VK_SUCCESS && got != VK_INCOMPLETE) return;
+    for (uint32_t i = 0; i < n; i++) {
+        const VkCooperativeMatrixPropertiesKHR* m = &some[i];
+        if (m->AType != VK_COMPONENT_TYPE_SINT8_KHR || m->BType != VK_COMPONENT_TYPE_SINT8_KHR || m->CType != VK_COMPONENT_TYPE_SINT32_KHR || m->ResultType != VK_COMPONENT_TYPE_SINT32_KHR) continue;
+        if (m->saturatingAccumulation || m->scope != VK_SCOPE_SUBGROUP_KHR || !m->MSize || !m->NSize || !m->KSize) continue;
+        if (VYRN_TILE_SIDE % m->MSize || VYRN_TILE_SIDE % m->NSize || VYRN_TILE_DEPTH % m->KSize) continue;
+        g->tile[0] = m->MSize;
+        g->tile[1] = m->NSize;
+        g->tile[2] = m->KSize;
+        return;
+    }
+}
+
 static int open_device(struct gpu* g) {
     if (g->state) return g->state > 0;
     g->state = -1;
@@ -240,6 +287,19 @@ static int open_device(struct gpu* g) {
     v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     v12.storageBuffer8BitAccess = g->small8;
     v12.shaderFloat16 = g->float16;
+    find_tile(g);
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices = {0};
+    matrices.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    matrices.cooperativeMatrix = VK_TRUE;
+    VkPhysicalDeviceSubgroupSizeControlFeatures full = {0};
+    full.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    full.pNext = &matrices;
+    full.computeFullSubgroups = VK_TRUE;
+    if (g->tile[0]) {
+        v12.pNext = &full;
+        v12.shaderInt8 = VK_TRUE;
+        v12.vulkanMemoryModel = VK_TRUE;
+    }
     VkPhysicalDeviceVulkan11Features v11 = {0};
     v11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     v11.pNext = &v12;
@@ -250,14 +310,21 @@ static int open_device(struct gpu* g) {
     base.robustBufferAccess = VK_TRUE;
     /* A device on another API than Vulkan must be asked for this. */
     const char* subset = "VK_KHR_portability_subset";
+    const char* names[3];
+    uint32_t named = 0;
+    if (offers(g->physical, subset)) names[named++] = subset;
+    if (g->tile[0]) {
+        names[named++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
+        names[named++] = VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME;
+    }
     VkDeviceCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     info.pNext = &v11;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
     info.pEnabledFeatures = &base;
-    info.enabledExtensionCount = (uint32_t)offers(g->physical, subset);
-    info.ppEnabledExtensionNames = &subset;
+    info.enabledExtensionCount = named;
+    info.ppEnabledExtensionNames = names;
     if (vkCreateDevice(g->physical, &info, NULL, &g->device) != VK_SUCCESS) return 0;
 #define X(f) if (!(g->f = (PFN_##f)vkGetDeviceProcAddr(g->device, #f))) return 0;
     DEVICE_FUNCTIONS
@@ -314,19 +381,25 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats f
     return native || !dropped;
 }
 
-/* Whether `g` has each capability the module `code` of `words` words names. */
-static int is_able(const struct gpu* g, const uint8_t* code, size_t words) {
-    const struct {
-        uint32_t capability, has;
-    } needs[] = {{VYRN_INT64, g->int64}, {VYRN_FLOAT16, g->float16}, {VYRN_STORAGE_16, g->small16}, {VYRN_STORAGE_8, g->small8}};
+/* Whether the module `code` of `words` words names the capability `c`. */
+static int asks_for(const uint8_t* code, size_t words, uint32_t c) {
     /* The capabilities come first. */
     for (size_t at = 5; at + 2 <= words; at += 2) {
         uint32_t op[2];
         memcpy(op, code + 4 * at, sizeof op);
-        if (op[0] != (2u << 16 | OP_CAPABILITY)) break;
-        for (size_t n = 0; n < sizeof needs / sizeof *needs; n++)
-            if (op[1] == needs[n].capability && !needs[n].has) return 0;
+        if (op[0] != (2u << 16 | OP_CAPABILITY)) return 0;
+        if (op[1] == c) return 1;
     }
+    return 0;
+}
+
+/* Whether `g` has each capability the module `code` of `words` words names. */
+static int is_able(const struct gpu* g, const uint8_t* code, size_t words) {
+    const struct {
+        uint32_t capability, has;
+    } needs[] = {{VYRN_INT64, g->int64}, {VYRN_FLOAT16, g->float16}, {VYRN_STORAGE_16, g->small16}, {VYRN_STORAGE_8, g->small8}, {VYRN_MATRICES, g->tile[0]}};
+    for (size_t n = 0; n < sizeof needs / sizeof *needs; n++)
+        if (!needs[n].has && asks_for(code, words, needs[n].capability)) return 0;
     return 1;
 }
 
@@ -429,6 +502,13 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
         info.stage.module = module;
         info.stage.pName = VYRN_ENTRY;
         info.layout = k->layout;
+        VkSpecializationMapEntry constants[3];
+        for (uint32_t i = 0; i < 3; i++) constants[i] = (VkSpecializationMapEntry){i, 4 * i, 4};
+        const VkSpecializationInfo tile = {3, constants, sizeof g->tile, g->tile};
+        if (asks_for(code, len / 4, VYRN_MATRICES)) {
+            info.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+            info.stage.pSpecializationInfo = &tile;
+        }
         if (g->vkCreateComputePipelines(g->device, VK_NULL_HANDLE, 1, &info, NULL, &k->pipeline) != VK_SUCCESS)
             k->pipeline = VK_NULL_HANDLE;
         g->vkDestroyShaderModule(g->device, module, NULL);

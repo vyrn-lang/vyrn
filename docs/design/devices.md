@@ -1,8 +1,8 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill`, `map`, `reduce` and arrays that stay on the device, on `Gpu` and `Cpu.threads()`
-(`std/kernels`, `std/gpu`). Everything under "Not built" waits
+`fill`, `map`, `reduce` and arrays that stay on the device, and `Tensors` with `matmul` of
+`Int8`, on `Gpu` and `Cpu.threads()` (`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
@@ -275,5 +275,5 @@ a lambda:
 
 ## Not built
 
-`Npu` and `Tensors`, `Digest` and other fixed-function protocols, and every host
+`Npu`, the other members of `Tensors`, `Digest` and other fixed-function protocols, and every host
 API but Vulkan.

@@ -154,6 +154,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "narrow.vyrn",
         "half.vyrn",
         "both.vyrn",
+        "matrices.vyrn",
     ] {
         for words in modules(
             &dir,
@@ -245,6 +246,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("narrow.vyrn", 3, 6, ""),
         ("half.vyrn", 0, 3, ""),
         ("both.vyrn", 0, 3, ""),
+        (
+            "matrices.vyrn",
+            34,
+            0,
+            "error: `matmul` of 6 and 6 elements",
+        ),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);
@@ -350,8 +357,9 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
     for entry in std::fs::read_dir(program("")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // One measures time, and one asks what a device does with a subnormal.
-        if ["speed.vyrn", "subnormals.vyrn"].contains(&name.as_str()) {
+        // One measures time, one asks what a device does with a subnormal, and a group multiplies
+        // no matrices.
+        if ["speed.vyrn", "subnormals.vyrn", "matrices.vyrn"].contains(&name.as_str()) {
             continue;
         }
         let (file, exe) = (on_a_group(&dir, &name), dir.join(format!("{name}-exe")));
