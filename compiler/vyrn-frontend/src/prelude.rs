@@ -3312,9 +3312,10 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A pass that removes a bounds check reads the shape map; an array row
-    /// that resizes and states none makes it forget every length. A copy
-    /// states that it keeps its receiver's positions, but for one that runs an
-    /// `impl Copy`, which may answer anything.
+    /// that resizes and states none makes it forget every length. A row that
+    /// says it changes its array states one too. A copy states that it keeps
+    /// its receiver's positions, but for one that runs an `impl Copy`, which
+    /// may answer anything.
     #[test]
     fn every_array_resizing_row_states_its_shape_map() {
         let answered = ["@copyParts", "@copyFromParts"];
@@ -3327,7 +3328,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                         matches!(p.ty, Type::App(Head::Intrinsic(Intrinsic::Array), _))
                     });
             assert_eq!(
-                resizes || b.spec == Some(Spec::OwnType),
+                resizes || b.spec == Some(Spec::OwnType) || b.changes == Some(0),
                 b.shape() != ShapeMap::Unknown,
                 "`{}` resizes an array: {resizes}",
                 b.name
