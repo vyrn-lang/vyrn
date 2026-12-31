@@ -9,6 +9,7 @@ compiler/vyrn-cli/tests/check/a_literal_past_its_type_is_refused_in_a_theorem.vy
 compiler/vyrn-cli/tests/check/a_logic_function_matches_true_and_false.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_module_proves_of_an_imported_proposition.vyrn	exported	2	5	11
 compiler/vyrn-cli/tests/check/a_module_proves_of_an_imported_proposition_lib.vyrn	exported	1	3	9
+compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_does_not_leak_into_a_theorem.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_premise_over_every_fixed_width_integer_is_refused.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_programs_nat_module_names_no_kernel_operation.vyrn	refused	-	-	-
 compiler/vyrn-cli/tests/check/a_programs_own_nat_is_its_own_type_in_the_logic.vyrn	exported	1	4	9

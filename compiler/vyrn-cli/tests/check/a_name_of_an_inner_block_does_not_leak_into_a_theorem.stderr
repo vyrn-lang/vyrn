@@ -1,0 +1,1 @@
+a_name_of_an_inner_block_does_not_leak_into_a_theorem.vyrn:10:9: theorem `leaks` is not proved: `f` binds `n` at line 6 in a block it goes on from, and the logic reads such a block only where it returns

@@ -3538,6 +3538,18 @@ impl<'a> Elab<'a> {
                 else_block,
                 ..
             }, rest @ ..] => {
+                // The statements after the `if` are read in each branch's scope, so a name a
+                // branch declares and goes on with would stand for the outer one there.
+                let blocks = std::iter::once(then_block).chain(else_block);
+                let kept = blocks.filter(|b| !matches!(b.stmts.last(), Some(Stmt::Return { .. })));
+                for s in kept.flat_map(|b| &b.stmts) {
+                    if let (Stmt::Let { name, line, .. }, false) = (s, rest.is_empty()) {
+                        return Err(format!(
+                            "`{}` binds `{name}` at line {line} in a block it goes on from, and the logic reads such a block only where it returns",
+                            f.name.as_str()
+                        ));
+                    }
+                }
                 let then: Vec<Stmt> = then_block.stmts.iter().chain(rest).cloned().collect();
                 let other = else_block.iter().flat_map(|b| &b.stmts);
                 let other: Vec<Stmt> = other.chain(rest).cloned().collect();
