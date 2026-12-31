@@ -13,16 +13,23 @@ gen fn offsetOf(starts: Array<Int64>, t: Token) -> Int64 {
     return starts[t.line - 1] + t.col - 1
 }
 
-/// The brace rule goes first: a record's closing `}` is itself in column 1. A
-/// signature with no body, an `intrinsic fn`'s, ends at the next line that
-/// starts in column 1.
+/// The brace rule goes first: a record's closing `}` is itself in column 1. A brace between a
+/// function's parentheses is of a default value, not the body. A signature with no body, an
+/// `intrinsic fn`'s, ends at the next line that starts in column 1.
 gen fn sigEnd(toks: Array<Token>, from: Int64, head: String) -> Int64 {
     let mut depth = 0
+    let mut parens = 0
     let mut i = from
     while i < toks.length {
         let t = toks[i]
+        if t.kind == "punct" && t.text == "(" {
+            parens = parens + 1
+        }
+        if t.kind == "punct" && t.text == ")" {
+            parens = parens - 1
+        }
         if t.kind == "punct" && t.text == "{" {
-            if depth == 0 && head == "fn" {
+            if depth == 0 && parens == 0 && head == "fn" {
                 return i
             }
             depth = depth + 1
