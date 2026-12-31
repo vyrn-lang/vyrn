@@ -13,7 +13,7 @@ const path = require("path");
 const fs = require("fs");
 
 // The language ids this extension contributes.
-const OWN_LANGUAGES = new Set(["vyrn", "vyx", "von", "syntax", "vyrn-dsl"]);
+const OWN_LANGUAGES = new Set(require("./package.json").contributes.languages.map((l) => l.id));
 
 // The profile commands: the verb that runs the program, the flag that measures it, and the
 // format VS Code's own profile viewer opens as a table and a flame graph.
@@ -237,106 +237,55 @@ function registerRun(context, vsc, lspState) {
   // appear without the user having to edit the file first.
   const onDidChangeCodeLenses = new vsc.EventEmitter();
 
-  // CodeLenses: "▶ Run" over each `fn main`, and — for tests — a
-  // "▶ Run test" over each `test "name" { .. }` plus a "▶ Run all tests" over
-  // the first one. A fresh regex per pass (the `g` flag makes `lastIndex`
-  // stateful — never share it across calls).
+  // CodeLenses: "▶ Run" over `fn main`, "▶ Run test" and "▶ Run bench" over each block, and
+  // "▶ Run all ..." over the first of each kind. The server reads the blocks from the
+  // compiler's own parse (`vyrn/runLenses`), so there are none before it is up.
   const provider = {
     onDidChangeCodeLenses: onDidChangeCodeLenses.event,
     async provideCodeLenses(document) {
       const lenses = [];
-      const text = document.getText();
-      const mainRe = /^[ \t]*fn\s+main\s*\(/gm;
-      let m;
-      while ((m = mainRe.exec(text)) !== null) {
-        const pos = document.positionAt(m.index);
-        const range = new vsc.Range(pos, pos);
-        lenses.push(
-          new vsc.CodeLens(range, {
-            title: "▶ Run",
-            command: "vyrn.run",
-            arguments: [document.uri],
-          }),
-          new vsc.CodeLens(range, {
-            title: "◆ Debug",
-            command: "vyrn.debug",
-            arguments: [document.uri],
-          })
-        );
-        // Beside it: "why is this slow" arrives while the reader looks at the code.
-        for (const [command, p] of Object.entries(PROFILES).filter(([, p]) => p.verb === "run")) {
-          lenses.push(
-            new vsc.CodeLens(range, { title: p.title, command, arguments: [document.uri] })
-          );
+      // A server that is down or not ready answers nothing: no lens, no error noise.
+      const ask = async (method) => {
+        if (!lspState.client) return null;
+        try {
+          return await lspState.client.sendRequest(method, {
+            textDocument: { uri: document.uri.toString() },
+          });
+        } catch (_e) {
+          return null;
         }
-        // A zero-width match can't happen here (the pattern consumes `fn main(`),
-        // but guard against an accidental infinite loop regardless.
-        if (mainRe.lastIndex === m.index) mainRe.lastIndex++;
-      }
-
-      // `test "name"` blocks. The name is captured so the lens can filter to it
-      // with `vyrn test --name "<name>"`. Mirrors the parser's contextual
-      // recognition: `test` directly before a string literal.
-      const testRe = /^[ \t]*test\s+"((?:[^"\\]|\\.)*)"/gm;
-      let first = true;
-      let t;
-      while ((t = testRe.exec(text)) !== null) {
-        const pos = document.positionAt(t.index);
-        const range = new vsc.Range(pos, pos);
-        const name = t[1];
-        if (first) {
-          lenses.push(
-            new vsc.CodeLens(range, {
-              title: "▶ Run all tests",
-              command: "vyrn.testAll",
-              arguments: [document.uri],
-            })
-          );
-          // A suite is where a slow test hides, so the lenses profile the whole run.
-          for (const [command, p] of Object.entries(PROFILES).filter(([, p]) => p.verb === "test")) {
-            lenses.push(
-              new vsc.CodeLens(range, { title: p.title, command, arguments: [document.uri] })
-            );
+      };
+      const over = (line, title, command, ...args) => {
+        const pos = new vsc.Position(line, 0);
+        const at = { title, command, arguments: [document.uri, ...args] };
+        lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), at));
+      };
+      // "Why is this slow" arrives while the reader looks at the code, so the profiles of a
+      // verb stand beside its lens.
+      const profiles = (line, verb) => {
+        for (const [command, p] of Object.entries(PROFILES).filter(([, p]) => p.verb === verb)) {
+          over(line, p.title, command);
+        }
+      };
+      const runs = (await ask("vyrn/runLenses")) || [];
+      const seen = new Set();
+      for (const { line, act, name } of runs) {
+        const first = !seen.has(act);
+        seen.add(act);
+        if (act === "run") {
+          over(line, "▶ Run", "vyrn.run");
+          over(line, "◆ Debug", "vyrn.debug");
+          profiles(line, act);
+        } else if (act === "test") {
+          if (first) {
+            over(line, "▶ Run all tests", "vyrn.testAll");
+            profiles(line, act);
           }
-          first = false;
+          over(line, "▶ Run test", "vyrn.test", name);
+        } else if (act === "bench") {
+          if (first) over(line, "▶ Run all benches", "vyrn.benchAll");
+          over(line, "▶ Run bench", "vyrn.bench", name);
         }
-        lenses.push(
-          new vsc.CodeLens(range, {
-            title: "▶ Run test",
-            command: "vyrn.test",
-            arguments: [document.uri, name],
-          })
-        );
-        if (testRe.lastIndex === t.index) testRe.lastIndex++;
-      }
-
-      // `bench "name"` blocks: "▶ Run bench" over each, "▶ Run all
-      // benches" over the first. Same contextual shape as `test`.
-      const benchRe = /^[ \t]*bench\s+"((?:[^"\\]|\\.)*)"/gm;
-      let firstBench = true;
-      let b;
-      while ((b = benchRe.exec(text)) !== null) {
-        const pos = document.positionAt(b.index);
-        const range = new vsc.Range(pos, pos);
-        const name = b[1];
-        if (firstBench) {
-          lenses.push(
-            new vsc.CodeLens(range, {
-              title: "▶ Run all benches",
-              command: "vyrn.benchAll",
-              arguments: [document.uri],
-            })
-          );
-          firstBench = false;
-        }
-        lenses.push(
-          new vsc.CodeLens(range, {
-            title: "▶ Run bench",
-            command: "vyrn.bench",
-            arguments: [document.uri, name],
-          })
-        );
-        if (benchRe.lastIndex === b.index) benchRe.lastIndex++;
       }
 
       // The derived wire path above each procedure a generator mounts, and what the
@@ -354,53 +303,23 @@ function registerRun(context, vsc, lspState) {
       // and the lens exists to make a derived fact visible rather than to do
       // anything. `command: ""` is VS Code's own spelling for a lens that is
       // text.
-      if (lspState.client) {
-        for (const method of ["vyrn/routeLenses", "vyrn/costLenses", "vyrn/theoremLenses"]) {
-          let answered = [];
-          try {
-            answered = await lspState.client.sendRequest(method, {
-              textDocument: { uri: document.uri.toString() },
-            });
-          } catch (_e) {
-            answered = []; // server down / not ready: no such lenses, no error noise.
-          }
-          for (const r of answered || []) {
-            const pos = new vsc.Position(r.line, 0);
-            // A theorem's lens, the one with a name, prints the axioms it rests on.
-            const command = r.name
-              ? { command: "vyrn.axioms", arguments: [document.uri, r.name] }
-              : { command: "" };
-            lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, ...command }));
-          }
+      for (const method of ["vyrn/routeLenses", "vyrn/costLenses", "vyrn/theoremLenses"]) {
+        for (const r of (await ask(method)) || []) {
+          const pos = new vsc.Position(r.line, 0);
+          // A theorem's lens, the one with a name, prints the axioms it rests on.
+          const command = r.name
+            ? { command: "vyrn.axioms", arguments: [document.uri, r.name] }
+            : { command: "" };
+          lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, ...command }));
         }
       }
 
-      // "▶ Run dev server": shown ONLY on a dev-server entry — a root
-      // that imports `std/rpc` and has an `rpcServer(...)` call site. That
-      // predicate is semantic, so the language server answers it (`vyrn/isDevEntry`)
-      // rather than a brittle client-side regex. The lens sits above `fn main`
-      // (or line 1 if there is none), alongside the "▶ Run" lens.
-      if (lspState.client) {
-        let isDev = false;
-        try {
-          isDev = await lspState.client.sendRequest("vyrn/isDevEntry", {
-            textDocument: { uri: document.uri.toString() },
-          });
-        } catch (_e) {
-          isDev = false; // server down / not ready: no dev lens, no error noise.
-        }
-        if (isDev) {
-          const mainMatch = /^[ \t]*fn\s+main\s*\(/m.exec(text);
-          const pos = document.positionAt(mainMatch ? mainMatch.index : 0);
-          const range = new vsc.Range(pos, pos);
-          lenses.push(
-            new vsc.CodeLens(range, {
-              title: "▶ Run dev server",
-              command: "vyrn.dev",
-              arguments: [document.uri],
-            })
-          );
-        }
+      // "▶ Run dev server": shown ONLY on a dev-server entry — a root that imports `std/rpc`
+      // and has an `rpcServer(...)` call site (`vyrn/isDevEntry`). It sits above `fn main`,
+      // or on line 1 if there is none.
+      if (await ask("vyrn/isDevEntry")) {
+        const main = runs.find((r) => r.act === "run");
+        over(main ? main.line : 0, "▶ Run dev server", "vyrn.dev");
       }
       return lenses;
     },
@@ -418,10 +337,8 @@ function registerRun(context, vsc, lspState) {
     vsc.commands.registerCommand("vyrn.testAll", (uri) =>
       runVyrn(vsc, uri, (file) => ["test", file])
     ),
-    // The name is the JSON-string body as it appears in source (with escapes);
-    // unescape it so `vyrn test --name` matches the runtime test name.
     vsc.commands.registerCommand("vyrn.test", (uri, name) =>
-      runVyrn(vsc, uri, (file) => ["test", file, "--name", unescapeTestName(name)])
+      runVyrn(vsc, uri, (file) => ["test", file, "--name", name])
     ),
     // Benches: `vyrn bench` compiles native and times; a single-bench
     // lens filters with `--name` exactly like `vyrn.test`.
@@ -429,7 +346,7 @@ function registerRun(context, vsc, lspState) {
       runVyrn(vsc, uri, (file) => ["bench", file])
     ),
     vsc.commands.registerCommand("vyrn.bench", (uri, name) =>
-      runVyrn(vsc, uri, (file) => ["bench", file, "--name", unescapeTestName(name)])
+      runVyrn(vsc, uri, (file) => ["bench", file, "--name", name])
     ),
     ...Object.entries(PROFILES).map(([command, p]) =>
       vsc.commands.registerCommand(command, (uri) => runProfile(vsc, uri, p))
@@ -564,17 +481,6 @@ function goalsHtml(answer) {
     : `<h3>Before</h3>${goals(answer.before)}` +
       (answer.after ? `<h3>After</h3>${goals(answer.after)}` : "");
   return `<!DOCTYPE html><html><body>${body}</body></html>`;
-}
-
-/**
- * Turn the source spelling of a test name (the characters between the quotes,
- * with `\"`/`\\` escapes) into its runtime value, so `--name` matches.
- *
- * @param {string} s
- * @returns {string}
- */
-function unescapeTestName(s) {
-  return String(s).replace(/\\(["\\])/g, "$1");
 }
 
 /**

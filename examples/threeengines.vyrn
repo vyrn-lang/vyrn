@@ -1,4 +1,5 @@
 // One program for `vyrn run`, standalone wasm and native.
+import { args } from "std/env"
 import { sha1Hex } from "std/hash"
 import { parseInt64 } from "std/num"
 import { print } from "std/io"

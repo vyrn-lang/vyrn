@@ -373,13 +373,12 @@ what the program computes without that machine, and the two may round differentl
 ## CheckedCode
 
 ```vyrn
-type CheckedCode = { fns: Array<Func>, answer: Option<Layout>, settings: Array<String> }
+type CheckedCode = { fns: Array<Func>, answer: Option<Layout> }
 ```
 
 The functions a function calls and itself, the entry, at 0. The entry's parameters are what it
 captures and then its own. `answer` says how an array holds what the entry answers, a part for
-each result, and is `None` if it answers nothing. `settings` are the names `vyrn build --set`
-gives the build.
+each result, and is `None` if it answers nothing.
 
 ## Translation
 
@@ -388,15 +387,6 @@ type Translation = { text: String }
 ```
 
 What a translator answers.
-
-## Translation.reading
-
-```vyrn
-fn Translation.reading(self: Translation, setting: String) -> Translation
-```
-
-The answer, and that the translator reads `setting`. `vyrn build --set` refuses a name no
-translator of the program states.
 
 ## translated
 

@@ -1,0 +1,1 @@
+a_setting_is_exported.vyrn:1:1: a build sets a `setting` from outside its module, so it is exported: `export setting name: Bool = false`

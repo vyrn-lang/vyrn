@@ -65,6 +65,12 @@ fn main() -> Int64 {
     show(all, "site.yaml", siteYaml())
     show(all, "count.sql", countSql())
     print(inkHtml("a < \"b\"", inksOf(all, "js", "a < \"b\"")))
+    // Type arguments may stand before the `(` of a call. A `<` that compares opens none.
+    for lang in ["vyrn", "ts", "rust", "java", "cpp", "js"] {
+        for src in ["fn f<T>(a: T)", "a.g<A<T>, fn(T) -> T>(1)", "k::<T>(1)", "a<b && c>(d)", "h(a<b) > (c)", "for a<b; c>(d)"] {
+            print("\{lang}: \{inkHtml(src, inksOf(all, lang, src))}")
+        }
+    }
     // Unfinished text, no text and an unknown language are coloured as far as they go.
     print(inkHtml("f(\"a", inksOf(all, "js", "f(\"a")))
     print("[\{inkHtml("", inksOf(all, "js", ""))}] \{inkHtml("a & b", inksOf(all, "cobol", "a & b"))} \{hasLanguage(all, "cobol")} [\{languageOf(all, "a/README")}]")

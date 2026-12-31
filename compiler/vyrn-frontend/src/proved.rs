@@ -87,6 +87,60 @@ pub fn unmet<'b>(
     f: &Function,
     arg_of: &dyn Fn(&str) -> Option<&'b Bound>,
 ) -> Option<(Type, String)> {
+    unmet_by(f, arg_of, &|b, key| {
+        (program.impls.iter()).any(|i| {
+            crate::types::owner_key(&i.ty).as_deref() == Some(key)
+                && crate::prelude::grants(&program.protocols, &i.protocol, b)
+        }) || (program.proved_impls.iter()).any(|(p, k)| p == b && k == key)
+    })
+}
+
+/// The program's own impls that the clauses of [`crate::prelude::items`] ask for:
+/// what a reader without the program needs to say whether such a clause holds.
+#[derive(Debug, Default)]
+pub struct Walks(Vec<(String, String)>);
+
+impl Walks {
+    pub fn of(program: &Program) -> Walks {
+        let mut met = Vec::new();
+        for b in crate::prelude::item_bounds() {
+            let own = (program.impls.iter())
+                .filter(|i| crate::prelude::grants(&program.protocols, &i.protocol, b))
+                .filter_map(|i| crate::types::owner_key(&i.ty).map(|k| k.to_string()));
+            let proved = program.proved_impls.iter().filter(|(p, _)| p == b);
+            let keys = own.chain(proved.map(|(_, k)| k.to_string()));
+            met.extend(keys.map(|k| (b.to_string(), k)));
+        }
+        Walks(met)
+    }
+
+    /// Whether a call of the builtin `internal` on a value of type `ty` answers the items
+    /// a walk of the value meets.
+    pub fn items(&self, internal: &str, ty: &Type) -> bool {
+        let Some(f) = crate::prelude::method_decl(internal) else {
+            return false;
+        };
+        let Type::App(_, args) = ty else {
+            return false;
+        };
+        // The receiver binds the parameters of its impl, the last of the member's.
+        let at = f.type_params.len().saturating_sub(args.len());
+        let solved = f.type_params[at..].iter().zip(args);
+        let solved: Vec<_> = solved
+            .filter_map(|(p, a)| Some((&p.name, Bound::Type(a.ty()?.clone()))))
+            .collect();
+        let arg_of = |tp: &str| solved.iter().find(|(p, _)| *p == tp).map(|(_, b)| b);
+        let own = |b: &str, key: &str| self.0.iter().any(|(p, k)| p == b && k == key);
+        crate::prelude::items(internal) == Some(0) && unmet_by(f, &arg_of, &own).is_none()
+    }
+}
+
+/// [`unmet`], where `own` says whether the program itself gives a type the protocol.
+fn unmet_by<'b>(
+    f: &Function,
+    arg_of: &dyn Fn(&str) -> Option<&'b Bound>,
+    own: &dyn Fn(&str, &str) -> bool,
+) -> Option<(Type, String)> {
     for (tp, bs) in f.clause_bounds.iter() {
         let ty = arg_of(tp).and_then(|b| b.ty());
         let ty = ty
@@ -94,13 +148,7 @@ pub fn unmet<'b>(
             .unwrap_or_else(|| Type::Param(tp.as_str().into()));
         let key = crate::types::type_key(&ty);
         for b in bs.iter().map(|b| &b.protocol) {
-            let met = key.as_deref().is_some_and(|key| {
-                (program.impls.iter()).any(|i| {
-                    crate::types::owner_key(&i.ty).as_deref() == Some(key)
-                        && crate::prelude::grants(&program.protocols, &i.protocol, b)
-                }) || std_proves(b, key)
-                    || (program.proved_impls.iter()).any(|(p, k)| p == b && k == key)
-            });
+            let met = (key.as_deref()).is_some_and(|key| std_proves(b, key) || own(b, key));
             if !met {
                 return Some((ty, b.clone()));
             }

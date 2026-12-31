@@ -1,0 +1,20 @@
+import { print } from "std/io"
+
+// `Name?(v)` checks a value of any scalar the type narrows, not `Int64` alone.
+type Port = UInt16 where value >= 1024
+type Share = Float64 where value <= 1.0
+type Low = Int8 where value < 0
+type Half = Float32 where value > 0.5
+
+fn main() -> Int64 {
+    let ports: Array<UInt16> = [80, 8080]
+    for p in ports {
+        print(match Port?(p) { Some(v) => "port \{v}", None => "no port \{p}" })
+    }
+    print(match Share?(0.25) { Some(v) => "share \{v}", None => "no share" })
+    print(match Share?(1.5) { Some(v) => "share \{v}", None => "no share" })
+    print(match Low?(-128) { Some(v) => "low \{v}", None => "not low" })
+    print(match Low?(3) { Some(v) => "low \{v}", None => "not low" })
+    print(match Half?(0.75) { Some(v) => "half \{v}", None => "no half" })
+    return 0
+}

@@ -50,7 +50,7 @@ This creates a native executable and needs `clang` on your machine.
 | Option | Effect |
 | --- | --- |
 | `--target wasm` | a WebAssembly module. No other tool is needed |
-| `--set native-float` | `Float32` on a GPU that [rounds differently](/guide/gpu.html#floats) |
+| `--set std/log.lowest=Warn` | a [build setting](/tooling/projects.html#settings) of a module |
 | `--wasm-opt` | a smaller module, and a longer build |
 | `--native-target v3` | instructions of newer x86-64 processors |
 | `--native-target native` | all instructions of this machine's processor |

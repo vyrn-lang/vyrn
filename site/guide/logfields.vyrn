@@ -1,6 +1,7 @@
-logging { level: info, sink: stdout }
+import { logger, setLogging, Info, Stdout } from "std/log"
 
 fn main() -> Int64 {
+    setLogging(Info, Stdout)
     let log = logger("api").with("user", 42)
     log.info("signed in")
     log.with("file", "my notes.txt").warn("upload refused")

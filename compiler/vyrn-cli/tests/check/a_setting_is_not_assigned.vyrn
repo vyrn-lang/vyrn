@@ -1,0 +1,6 @@
+export setting rows: Int64 = 1
+
+fn main() -> Int64 {
+    rows = 2
+    return rows
+}

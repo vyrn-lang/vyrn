@@ -631,6 +631,13 @@ mod tests {
     /// Vyrn's naming conventions. The server's semantic tokens colour these names by
     /// what each resolves to.
     fn vyrn() -> Naming {
+        // Type arguments, up to three deep. The `>` of a function type's `->` closes none.
+        let args = (0..3).fold(String::new(), |inner, _| {
+            let held = format!("->|[^()<>{{}}&;\\x0a]{inner}");
+            format!("|<(?>(?:{held}|\\((?>(?:{held})*)\\))*)>")
+        });
+        let args = &args[1..];
+        let called = format!("\\b[a-z_][A-Za-z0-9_]*(?=(?>(?:{args})?)\\s*\\(|\")");
         let own =
             |list: &[(&str, Scope)]| list.iter().map(|(re, s)| (re.to_string(), *s)).collect();
         Naming {
@@ -640,7 +647,7 @@ mod tests {
             ]),
             after_words: own(&[
                 ("(?<=\\bfn\\s)[a-z_][A-Za-z0-9_]*", Scope::Function),
-                ("\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\(|\")", Scope::Function),
+                (&called, Scope::Function),
                 ("\\b[A-Za-z_][A-Za-z0-9_]*\\b", Scope::Variable),
             ]),
         }

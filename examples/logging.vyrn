@@ -1,8 +1,7 @@
-// A leveled console logger with a threshold.
+// A logger whose program chooses the lowest level.
 
 import { print } from "std/io"
-
-logging { level: debug, sink: stderr }
+import { logger, setLogging, Debug, Stderr } from "std/log"
 
 fn factorial(n: Int64) -> Int64 {
     if n < 2 { return 1 }
@@ -10,6 +9,7 @@ fn factorial(n: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
+    setLogging(Debug, Stderr)
     let log = logger("factorial")
     let n = 5
 

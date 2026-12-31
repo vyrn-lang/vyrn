@@ -1,4 +1,4 @@
-import { print } from "std/io"
+import { print, readLine } from "std/io"
 
 fn main() -> Int64 {
     let mut lines = 0

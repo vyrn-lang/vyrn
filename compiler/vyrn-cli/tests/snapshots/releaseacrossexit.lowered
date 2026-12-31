@@ -154,14 +154,12 @@ fn overMatch()
 fn overReturn()
   {
     let outer! = fn ringOf(read lit "outer")
-    if lit true
-      {
-        let inner! = fn ringOf(read lit "inner")
-        drop inner! minus []
-        drop outer! minus []
-        return lit 5
-      }
-    else
+    {
+      let inner! = fn ringOf(read lit "inner")
+      drop inner! minus []
+      drop outer! minus []
+      return lit 5
+    }
     drop outer! minus []
     return lit 0
   }

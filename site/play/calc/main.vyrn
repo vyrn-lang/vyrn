@@ -1,5 +1,5 @@
 // A calculator in three files. Run it, then open parser.vyrn and run its tests with the flask.
-import { print } from "std/io"
+import { print, readLine } from "std/io"
 import { evaluate } from "./parser"
 
 fn main() -> Int64 {

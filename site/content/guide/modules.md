@@ -42,6 +42,7 @@ Another file can call `freezing` and pass the result on. It cannot read the fiel
 | `export fn f()` | all modules |
 | `export celsius: Int64` | all modules, for a field |
 | `export to "./editor" fn f()` | one module |
+| `export module to "./editor"`, at the top of a file | one module, for the whole file |
 
 ## State of a module {#state}
 
@@ -56,7 +57,7 @@ Module state has a price:
 
 - A function that uses it can return different results for the same arguments.
 - Tests of such a function depend on their order.
-- A server with module state is limited to one worker.
+- A server whose `handle` changes module state is limited to one worker.
 
 For a constant, use `let` without `mut`.
 

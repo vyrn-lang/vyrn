@@ -24,11 +24,86 @@ const ROOTS: &[&str] = &[
 /// `(VYRN_THREADS, VYRN_SHUFFLE)`. The first run is the reference.
 const RUNS: &[(&str, Option<&str>)] = &[("1", None), ("8", None), ("8", Some("7"))];
 
+/// A program of three generators, one more than a load runs before it runs the
+/// rest ahead. `wrap` writes a module that itself imports one, and `bad` stops
+/// where `main` asks it to.
+const GENERATORS: &[(&str, &str)] = &[
+    (
+        "kit.vyrn",
+        "export gen fn kit(n: String) -> Code {\n\
+         \x20   return vyrn\"export fn value() -> String { return \\{n} }\\n\"\n\
+         }\n",
+    ),
+    (
+        "wrap.vyrn",
+        "export gen fn wrap(n: String) -> Code {\n\
+         \x20   return vyrn\"import { kit } from \\\"./kit\\\"\\nimport { value } from kit(\\{n})\\nexport fn wrapped() -> String { return value() }\\n\"\n\
+         }\n",
+    ),
+    (
+        "bad.vyrn",
+        "import { panic } from \"std/assert\"\n\
+         export gen fn bad(n: String) -> Code {\n\
+         \x20   if n == \"stop\" { panic(\"bad was asked to stop\") }\n\
+         \x20   return vyrn\"export fn fine() -> String { return \\{n} }\\n\"\n\
+         }\n",
+    ),
+];
+
+/// `main` of [`GENERATORS`], which gives `bad` the text `ask`.
+fn asks(ask: &str) -> String {
+    format!(
+        "import {{ print }} from \"std/io\"\n\
+         import {{ kit }} from \"./kit\"\n\
+         import {{ wrap }} from \"./wrap\"\n\
+         import {{ bad }} from \"./bad\"\n\
+         import {{ value }} from kit(\"one\")\n\
+         import {{ wrapped }} from wrap(\"two\")\n\
+         import {{ fine }} from bad(\"{ask}\")\n\
+         import * as four from wrap(\"four\")\n\
+         fn main() -> Int64 {{\n\
+         \x20   print(value() + wrapped() + fine())\n\
+         \x20   return 0\n\
+         }}\n"
+    )
+}
+
+/// A load with threads runs its generators before it reaches them, so what
+/// they write, and what a failing one says, must be the one-thread load's.
+#[test]
+fn generators_run_side_by_side_write_and_refuse_as_one_after_another() {
+    for (ask, says) in [("three", "onetwothree"), ("stop", "bad was asked to stop")] {
+        let dir = scratch("generators");
+        for (name, text) in GENERATORS {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        std::fs::write(dir.join("main.vyrn"), asks(ask)).unwrap();
+        let run = |threads: &str, cmd: &str| {
+            let out = vyrn()
+                .current_dir(&*dir)
+                .args([cmd, "main.vyrn"])
+                .env("VYRN_THREADS", threads)
+                .env("VYRN_GEN_CACHE_DIR", dir.join(format!("{cmd}{threads}")))
+                .output()
+                .expect("run vyrn");
+            let text = norm(&out.stdout) + &norm(&out.stderr);
+            (text, out.status.code())
+        };
+        for cmd in ["run", "emit-gen"] {
+            let one = run("1", cmd);
+            assert_eq!(one, run("4", cmd), "{cmd} with \"{ask}\"");
+            assert!(cmd != "run" || one.0.contains(says), "{}", one.0);
+        }
+    }
+}
+
 /// The transcript of every command over `file`, and the wasm it built to
 /// `wasm`, a path every run shares: `vyrn build` prints it.
 fn outputs(file: &str, wasm: &Path, (threads, shuffle): (&str, Option<&str>)) -> (String, Vec<u8>) {
     let root = examples_dir().parent().unwrap().to_path_buf();
     let _ = std::fs::remove_file(wasm);
+    // Each run writes its own generator cache, so each runs the generators.
+    let cache = wasm.with_extension(format!("cache-{threads}-{}", shuffle.unwrap_or("0")));
     let wasm_arg = wasm.to_string_lossy().into_owned();
     let mut text = String::new();
     for args in [
@@ -40,6 +115,7 @@ fn outputs(file: &str, wasm: &Path, (threads, shuffle): (&str, Option<&str>)) ->
         let mut cmd = vyrn();
         cmd.current_dir(&root)
             .args(&args)
+            .env("VYRN_GEN_CACHE_DIR", &cache)
             .env("VYRN_THREADS", threads);
         match shuffle {
             Some(seed) => cmd.env("VYRN_SHUFFLE", seed),

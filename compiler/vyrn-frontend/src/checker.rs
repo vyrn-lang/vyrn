@@ -1553,12 +1553,9 @@ fn check_accum_inner(
     }
 
     // 4. `main`, a whole-program error at line 0. A library (any export), a
-    // file with tests or benches, and a served module (exactly
-    // `fn handle(req: Request) -> Response`) need none.
+    // file with tests or benches, and a server need
+    // none.
     let sig = |name: &str| fn_decls.get(name).map(|d| sigs.get(d.index()));
-    let has_served_handle = sig("handle").is_some_and(|(params, ret)| {
-        params == [Type::Named("Request".into())] && *ret == Type::Named("Response".into())
-    });
     let is_library = program.functions.iter().map(|f| f.exported).any(|e| e)
         || program.type_decls.iter().any(|t| t.exported)
         || program.protocols.iter().any(|p| p.exported)
@@ -1566,7 +1563,7 @@ fn check_accum_inner(
         || !program.tests.is_empty()
         || !program.benches.is_empty()
         || !program.theorems.is_empty()
-        || has_served_handle;
+        || program.functions.iter().any(Function::is_served);
     match sig("main") {
         None if !is_library => out.push(cerr!(0, NoMain)),
         None => {}
@@ -3393,7 +3390,7 @@ impl<'a> Checker<'a> {
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
-            Type::Named(n) if crate::ast::is_gen_record(n) && self.decl(n).is_none() => {
+            Type::Named(n) if crate::prelude::is_gen_record(n) && self.decl(n).is_none() => {
                 if !self.frame.borrow().in_gen {
                     return Err(cerr!(line, GenOnlyType, name = n));
                 }
@@ -4096,7 +4093,7 @@ impl<'a> Checker<'a> {
                 // makes or reads one.
                 let mut gen_record = false;
                 crate::loader::type_heads(&f.ty, &mut |n| {
-                    gen_record |= crate::ast::is_gen_record(n) && self.decl(n).is_none()
+                    gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
                 });
                 let gen = gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len());
                 if !(t.line == 0 && gen) {
@@ -4712,6 +4709,18 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     self.prove_coercion(&g.init, declared, g.line)?;
+                    if g.setting {
+                        let types = self.types;
+                        if !crate::settings::settable(declared, &|n| {
+                            Some(types.get(n)?.1.base.clone())
+                        }) {
+                            let ty = declared;
+                            return Err(cerr!(g.line, SettingType, name = DeclName(&g.name), ty));
+                        }
+                        if !crate::settings::constant(&g.init) {
+                            return Err(cerr!(g.line, SettingDefault, name = DeclName(&g.name)));
+                        }
+                    }
                 }
                 Ok(g.ty.clone().unwrap_or_else(|| self.slot(vty, g.mutable)))
             });
@@ -6582,12 +6591,7 @@ impl<'a> Checker<'a> {
                         let (want, got) = (d.type_params.len(), type_args.len());
                         return Err(cerr!(*line, TypeArity, name = DeclName(&d.name), want, got));
                     }
-                    Some(d)
-                        if d.members.is_empty()
-                            && (matches!(d.base, Type::Int | Type::Bool) || d.base.is_string()) =>
-                    {
-                        d.base.clone()
-                    }
+                    Some(d) if d.members.is_empty() && d.base.is_scalar() => d.base.clone(),
                     _ => return self.judged(),
                 };
                 if args.len() != 1 {
@@ -6844,10 +6848,9 @@ impl<'a> Checker<'a> {
         if let Some(f) = private.filter(|_| !self.in_derived(scope)) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
-        // A generation record has no declaration; `types::record_fields` states its
-        // fields. A synthesized decoder builds one in generation code
+        // No program declares a generation record; `prelude::gen_record` does. A synthesized decoder builds one in generation code
         // (`vyrn_genwasm`'s `Decoders::materialize`).
-        if decl.is_none() && !(crate::ast::is_gen_record(name) && self.frame.borrow().in_gen) {
+        if decl.is_none() && !(crate::prelude::is_gen_record(name) && self.frame.borrow().in_gen) {
             return self.judged();
         }
         let named = Type::Named(name.into());
@@ -9447,36 +9450,6 @@ impl<'a> Checker<'a> {
             }
             return Ok(item.clone());
         }
-        // `boxStream(s)` moves a stream into a heap box and answers its address,
-        // `unboxStream(a)` takes it back out, `pullAt(a)` pulls one element;
-        // `std/stream` builds its lazy combinators on them. The address is an
-        // `Int64` (no pointers), and `unboxStream` of anything else traps.
-        // `movecheck` reads box as a disposal and unbox as an acquisition, so
-        // a chain that fails to close its source does not compile.
-        if name == "unboxStream" || name == "pullAt" {
-            let at = self.expr(&args[0], scope, Some(&Type::Int), fn_ret)?;
-            let at = self.base(&at);
-            if !matches!(at, Type::Err) && at != Type::Int {
-                return Err(cerr!(line, StreamAddress, name, at));
-            }
-            // The address says nothing of its element type, so the context must.
-            let want = if name == "unboxStream" {
-                "Stream<T>"
-            } else {
-                "Option<T>"
-            };
-            let Some(exp) = expected else {
-                return Err(cerr!(line, StreamElementContext, name, want));
-            };
-            let ok = match name {
-                "unboxStream" => self.base(exp).stream_of().is_some(),
-                _ => crate::types::option_payload(&self.base(exp)).is_some(),
-            };
-            if !ok {
-                return Err(cerr!(line, StreamElementMismatch, name, want, exp));
-            }
-            return Ok(exp.clone());
-        }
         if name == "@pop" {
             let elem = self.mut_array_receiver(&args[0], scope, line, "pop", fn_ret)?;
             self.record_modify_place(&args[0], scope, fn_ret, line);
@@ -9883,7 +9856,7 @@ impl<'a> Checker<'a> {
         let seeded = match self.sig(name).is_some() {
             true => None,
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
-                .or_else(|| crate::prelude::checkable(name)),
+                .or_else(|| crate::prelude::checkable(name).filter(|_| !member)),
         };
         let seeded_sig = seeded.map(|f| {
             (
@@ -11733,8 +11706,8 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 }
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,
-/// through any call chain, an `extern`, module state, or an atom
-/// [`crate::effects::gen_refusal`] refuses, naming the effect and the chain.
+/// through any call chain, module state or a declaration
+/// [`crate::effects::decl_gen_refusal`] refuses, naming the effect and the chain.
 /// Every `gen fn` is checked, even one called only at run time, because any
 /// may be an import target.
 fn check_comptime_purity<'a>(
@@ -11895,7 +11868,10 @@ impl<'p, 'm> FenceCx<'p, 'm> {
                     ))
                 })
                 .collect(),
-            globals: program.globals.iter().map(|g| g.name.clone()).collect(),
+            // A setting is one constant for the whole build, so a generator may read it.
+            globals: (program.globals.iter().filter(|g| !g.setting))
+                .map(|g| g.name.clone())
+                .collect(),
             through,
             impls_called,
             owned,
@@ -11911,10 +11887,7 @@ impl<'p, 'm> FenceCx<'p, 'm> {
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
-            false => (calls.iter()).find_map(|c| {
-                let why = self.extern_refusals.get(c.as_str()).cloned();
-                why.or_else(|| crate::effects::gen_refusal(c))
-            }),
+            false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
         };
         // A method call edge reaches the impl the check dispatched it to.
         calls.extend(
@@ -12354,19 +12327,6 @@ fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Resul
 #[cfg(test)]
 mod tests {
 
-    /// `logging { level: .. }` compares against the ordinal, so reordering the
-    /// table would change which calls a threshold suppresses.
-    #[test]
-    fn the_log_level_ordinals_are_the_table_order() {
-        use crate::ast::{log_level_ordinal, DEFAULT_LOG_LEVEL};
-        assert_eq!(log_level_ordinal("trace"), Some(0));
-        assert_eq!(log_level_ordinal("debug"), Some(1));
-        assert_eq!(log_level_ordinal("info"), Some(2));
-        assert_eq!(log_level_ordinal("warn"), Some(3));
-        assert_eq!(log_level_ordinal("error"), Some(4));
-        assert_eq!(log_level_ordinal("shout"), None);
-        assert_eq!(log_level_ordinal("info"), Some(DEFAULT_LOG_LEVEL));
-    }
     use super::*;
     use crate::{lexer::lex, parser::parse};
 
@@ -12503,16 +12463,6 @@ mod tests {
         ))
         .unwrap_err();
         assert!(e.contains("`Age`"), "{e}");
-    }
-
-    #[test]
-    fn io_builtins_have_their_signatures() {
-        // Types flow: args() -> Array<String>, readLine() -> Option<String>.
-        let src = "fn main() -> Int64 { \
-                       let a: Array<String> = args() \
-                       let l: Option<String> = readLine() \
-                       return a.length }";
-        assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }
 
     /// A file with exports is a library and needs no `main`; a file with

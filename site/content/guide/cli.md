@@ -18,7 +18,7 @@ order: 4
 5. `loud: Bool` A switch.
 6. `parseGreet(argv)` The generated parser.
 
-An `Array<String>` field collects the arguments that are not options.
+An `Array` field collects the arguments that are not options.
 
 ```console
 $ vyrn run site/guide/greetcli.vyrn --name Ada -n 2 --loud
@@ -31,7 +31,7 @@ All problems are reported together:
 ```console
 $ vyrn run site/guide/greetcli.vyrn --times 9
 name: required option `--name` is missing
-times: option `--times` expects a whole number, 1 to 5
+times: option `--times` expects a number, 1 to 5
 ```
 
 The help text uses the doc comments of the fields:
@@ -51,6 +51,26 @@ Options:
 
 [std/cli](/docs/std/cli.html) has the other annotations.
 
+## Options of your own type {#types}
+
+An option can be any number type, a `String`, or your own type if it implements [Parse](/docs/std/parse.html):
+
+```vyrn
+type Level = { rank: Int64 }
+
+impl Parse for Level {
+    fn parse(s: String) -> Option<Level> {
+        return if s == "low" { Some(Level { rank: 1 }) } else if s == "high" { Some(Level { rank: 2 }) } else { None }
+    }
+
+    fn expects() -> String {
+        return "`low` or `high`"
+    }
+}
+```
+
+With a field `level: Level`, the value `mid` is refused, and the message names the two it can be: low or high.
+
 ## Read the arguments yourself {#args}
 
 For one or two options, [std/args](/docs/std/args.html) is shorter:
@@ -62,7 +82,7 @@ For one or two options, [std/args](/docs/std/args.html) is shorter:
 3. `opt(args` The value of an option, or `None`.
 4. `positionals(args)` The arguments that are not options.
 
-`args()` returns the arguments as they were typed, without the name of the program.
+`args()`, from `std/env`, returns the arguments as they were typed, without the name of the program.
 
 ## Standard input {#stdin}
 

@@ -75,7 +75,7 @@ fn FloatGpu.open() -> Option<FloatGpu>
 ```
 
 The machine's best GPU whose driver promises exact `Float32`, or its best GPU if
-the program was built with `--set native-float`.
+the program was built with `--set std/spirv.nativeFloat=true`.
 
 ## FloatGpu.all
 
