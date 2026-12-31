@@ -5,8 +5,13 @@ A checked function as data, for a library that turns it into code of another mac
 The compiler hands a `CheckedCode` to a translator, a `gen fn` a library exports, while the
 program compiles:
 
-  import { CheckedCode, Translation, translation } from "std/fncode"
-  export gen fn count(code: CheckedCode) -> Translation { return translation([UInt8(code.fns.length)]) }
+```vyrn
+import { CheckedCode, Translation, translation } from "std/fncode"
+
+export gen fn count(code: CheckedCode) -> Translation {
+    return translation([UInt8(code.fns.length)])
+}
+```
 
 Each check of the function is spelled out as a comparison and a `Fail`, each generic
 function is one per type, and a record is a value or an array per field. No row

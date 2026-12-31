@@ -3,7 +3,7 @@
 What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
 a tree of files.
 
-```text
+```vyrn
 import { componentsWith } from "std/vyx"
 import { review } from componentsWith("./components", "std/codekit")
 ```

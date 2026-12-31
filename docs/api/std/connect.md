@@ -5,9 +5,26 @@ generator imports. `connectServer` emits the `connectHandle` router
 and `connectClient` the in-Vyrn caller, for Connect's unary JSON flavor over
 HTTP/1 only: no gRPC, streaming, GET flavor or compression.
 
-  POST /<Service>.<Procedure>
-  content-type: application/json
-  errors: {"code": "...", "message": "...", "details": [...]}
+A call is a `POST` to the contract's name and the procedure's:
+
+```http
+POST /shop.addToCart
+Content-Type: application/json
+
+{ "book": 7 }
+```
+
+A refused argument is answered with status 400 and this body:
+
+```json
+{
+  "code": "invalid_argument",
+  "message": "request validation failed",
+  "details": [
+    { "key": "json.type", "path": "book", "message": "expected integer, found string" }
+  ]
+}
+```
 
 Wire semantics:
   - success: 200, body `toJson(result)`;
