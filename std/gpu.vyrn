@@ -183,7 +183,7 @@ impl Gpu {
 
     /// The GPUs of `each` as one device. They share the lanes of each kernel, and a faster GPU
     /// takes more of them. The results are those of one GPU.
-    fn of(each: Array<Gpu>) -> Gpu where each.length > 0 {
+    fn of(each: Array<Gpu> where value.length > 0) -> Gpu {
         let mut id = 0
         for g in each {
             id = id | g.id
@@ -221,7 +221,7 @@ impl FloatGpu {
     }
 
     /// The GPUs of `each` as one device, as `Gpu.of` gives it.
-    fn of(each: Array<FloatGpu>) -> FloatGpu where each.length > 0 {
+    fn of(each: Array<FloatGpu> where value.length > 0) -> FloatGpu {
         let mut id = 0
         for g in each {
             id = id | g.id
