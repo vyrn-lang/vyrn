@@ -12,4 +12,7 @@ fi
 # may mask one: on a Xeon with no avx512_fp16, lavapipe emitted `vmovsh`.
 export GALLIUM_OVERRIDE_CPU_CAPS=avx
 cd compiler
-VYRN_REQUIRE_TOOLS=1 cargo test --quiet --release -p vyrn-cli --test gpu -- --ignored --nocapture
+[ -n "${VYRN_TESTS:-}" ] || cargo build --quiet --release -p vyrn-cli
+export VYRN_REQUIRE_TOOLS=1
+sh ../scripts/ci/nextest.sh release run --success-output final --run-ignored only \
+  -E 'package(vyrn-cli) & binary(gpu)'

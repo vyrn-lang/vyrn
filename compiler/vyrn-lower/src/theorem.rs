@@ -484,6 +484,14 @@ struct Scope<'s> {
     rec: Option<&'s Rec>,
 }
 
+/// The statements after a block, read in the scope the block stands in: a name
+/// the block declares ends with it.
+struct Rest<'a> {
+    stmts: &'a [Stmt],
+    scope: &'a Scope<'a>,
+    then: Option<&'a Rest<'a>>,
+}
+
 /// A structural recursion: the function's name, its parameters' names, the
 /// one it recurses on, those some recursive call changes, which the motive
 /// generalizes, and each field local of the matched constructor with its

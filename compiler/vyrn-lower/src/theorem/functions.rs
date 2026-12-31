@@ -78,7 +78,7 @@ impl<'a> Elab<'a> {
                 }),
                 ..
             }] => self.matched(f, scrutinee, arms, ret, &scope, true),
-            _ => self.block(f, stmts, ret, &scope),
+            _ => self.block(f, stmts, None, ret, &scope),
         };
         self.open.pop();
         // A body the logic has no meaning for makes the function opaque, as
@@ -458,7 +458,7 @@ impl<'a> Elab<'a> {
             }
             let v = match &arm.body {
                 ast::ArmBody::Expr(e) => self.body(f, e, ret, &inner)?,
-                ast::ArmBody::Block(b) => self.block(f, &b.stmts, ret, &inner)?,
+                ast::ArmBody::Block(b) => self.block(f, &b.stmts, None, ret, &inner)?,
             };
             let bound: Vec<ExprId> = (fields.iter().copied())
                 .chain(ihs.iter().map(|p| p.1))
@@ -476,9 +476,21 @@ impl<'a> Elab<'a> {
 
     /// The value of `f`'s statements `stmts`, of type `ret`: `return e`
     /// ends it, `let` puts its value in place of its name in the statements
-    /// after it, and `if` is std/logic's `choose`, each branch followed by the statements after the `if`.
-    fn block(&mut self, f: &Function, stmts: &[Stmt], ret: ExprId, scope: &Scope) -> Res<ExprId> {
+    /// after it, and `if` is std/logic's `choose`, each branch followed by
+    /// `then`, the statements after the `if`.
+    fn block(
+        &mut self,
+        f: &Function,
+        stmts: &[Stmt],
+        then: Option<&Rest>,
+        ret: ExprId,
+        scope: &Scope,
+    ) -> Res<ExprId> {
         match stmts {
+            [] if then.is_some() => {
+                let a = then.expect("the statements after the block");
+                self.block(f, a.stmts, a.then, ret, a.scope)
+            }
             [Stmt::Return { value: Some(e), .. }, ..] => self.body(f, e, ret, scope),
             // A `match` that ends the body: each arm's block returns.
             [Stmt::Expr(
@@ -486,18 +498,22 @@ impl<'a> Elab<'a> {
                     scrutinee, arms, ..
                 },
                 _,
-            )] => self.matched(f, scrutinee, arms, ret, scope, false),
+            )] if then.is_none() => self.matched(f, scrutinee, arms, ret, scope, false),
             [Stmt::If {
                 cond,
                 then_block,
                 else_block,
                 ..
             }, rest @ ..] => {
-                let then: Vec<Stmt> = then_block.stmts.iter().chain(rest).cloned().collect();
-                let other = else_block.iter().flat_map(|b| &b.stmts);
-                let other: Vec<Stmt> = other.chain(rest).cloned().collect();
-                let x = self.block(f, &then, ret, scope)?;
-                let y = self.block(f, &other, ret, scope)?;
+                let next = Rest {
+                    stmts: rest,
+                    scope,
+                    then,
+                };
+                let next = if rest.is_empty() { then } else { Some(&next) };
+                let other = else_block.as_ref().map_or(&[][..], |b| &b.stmts);
+                let x = self.block(f, &then_block.stmts, next, ret, scope)?;
+                let y = self.block(f, other, next, ret, scope)?;
                 self.ite(cond, x, y, ret, scope)
             }
             [Stmt::Let {
@@ -516,12 +532,12 @@ impl<'a> Elab<'a> {
                 if let Some(w) = want.filter(|w| self.type_of(x).is_ok_and(|t| t != *w)) {
                     let y = self.local(w);
                     inner.locals.push((name.clone(), y));
-                    let body = self.block(f, rest, ret, &inner)?;
+                    let body = self.block(f, rest, then, ret, &inner)?;
                     let lam = self.s().bind(false, &[y], body);
                     return Ok(self.env.store.app(lam, x));
                 }
                 inner.locals.push((name.clone(), x));
-                self.block(f, rest, ret, &inner)
+                self.block(f, rest, then, ret, &inner)
             }
             [Stmt::Let { name, line, .. }, ..] => Err(format!(
                 "`{}` binds `{name}` with `let mut` at line {line}, and the logic binds each name once",
