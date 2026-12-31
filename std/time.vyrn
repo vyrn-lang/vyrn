@@ -407,5 +407,6 @@ export fn parseHttp(s: String) -> Option<Instant> {
         c.at = c.at + 3
         return finished(c, t, 0)
     }
-    return finished(c, t, offsetAt(c))
+    let offset = offsetAt(c)
+    return finished(c, t, offset)
 }

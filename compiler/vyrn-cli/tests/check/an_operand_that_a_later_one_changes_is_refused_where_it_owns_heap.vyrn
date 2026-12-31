@@ -1,0 +1,30 @@
+// The parts of an expression run in written order. A text or an array is not
+// copied unless the program says so, so a change under it is refused.
+type R = { s: String, n: Int64 }
+fn app(s: modify String) -> Int64 { s = s + "z" return 2 }
+fn show(s: String, n: Int64) -> String { return "\{s}\{n}" }
+fn total(xs: Array<Int64>, n: Int64) -> Int64 { return xs.length + n }
+
+fn argument(s: modify String) -> String { return show(s, app(s)) }
+fn hole(s: modify String) -> String { return "\{s}\{app(s)}" }
+fn compared(s: modify String) -> Bool { return s == "\{app(s)}" }
+fn receiver() -> Int64 {
+    let mut xs: Array<Int64> = [1, 2]
+    return total(xs, xs.pop() ?? 0)
+}
+fn grown() -> String {
+    let mut s = "a"
+    s += "\{app(s)}"
+    return s
+}
+fn field() -> String {
+    let mut s = "a\{1}"
+    let r = R { s: s, n: app(s) }
+    return "\{r.s}\{r.n}"
+}
+fn change(f: modify fn(Int64) -> Int64) -> Int64 { f = x -> x + 100 return 1 }
+fn through() -> Int64 {
+    let mut f: fn(Int64) -> Int64 = x -> x + 1
+    return f(change(f))
+}
+fn copied(s: modify String) -> String { return show(s.copy(), app(s)) }
