@@ -679,6 +679,8 @@ pub(super) fn leaves(ss: &[Stmt]) -> bool {
 pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     use std::collections::BTreeSet;
     type Defs = std::collections::HashMap<Unit, BTreeSet<Unit>>;
+    // What is set from each unit.
+    type Reach = std::collections::HashMap<Unit, Vec<Unit>>;
     // What each name is set from, over every row that sets it: the value's
     // units and those of each test the row runs under.
     fn defs(ss: &[Stmt], under: &BTreeSet<Unit>, out: &mut Defs) {
@@ -700,7 +702,7 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
             }
         }
     }
-    fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, all: bool, defs: &Defs) {
+    fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, all: bool, near: &BTreeSet<Unit>) {
         for s in ss {
             match s {
                 Stmt::Check(ps, Raises::Where, _) => ps.iter().for_each(|p| poly_units(p, need)),
@@ -746,14 +748,7 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                     // still is.
                     let mut read = BTreeSet::new();
                     ex_units(c, &mut read);
-                    let mut todo: Vec<Unit> = read.iter().copied().collect();
-                    while let Some(x) = todo.pop() {
-                        for y in defs.get(&x).into_iter().flatten() {
-                            if read.insert(*y) {
-                                todo.push(*y);
-                            }
-                        }
-                    }
+                    let reads = !read.is_disjoint(near);
                     let mut w = BTreeSet::new();
                     a.iter().chain(b).for_each(|s| writes(s, &mut w));
                     let matters =
@@ -768,15 +763,11 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                         }),
                         _ => false,
                     });
-                    if leaves(a)
-                        || leaves(b)
-                        || known
-                        || (matters && read.iter().any(|u| need.contains(u)))
-                    {
+                    if leaves(a) || leaves(b) || known || matters && reads {
                         ex_units(c, need);
                     }
-                    grow(a, need, all, defs);
-                    grow(b, need, all, defs);
+                    grow(a, need, all, near);
+                    grow(b, need, all, near);
                 }
                 Stmt::Loop { inv, body, .. } => {
                     // That a length lies in its range is true of any array, so
@@ -786,12 +777,26 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                             .filter(|p| !p.of_a_length())
                             .for_each(|p| poly_units(p, need));
                     }
-                    grow(body, need, all, defs);
+                    grow(body, need, all, near);
                 }
-                Stmt::Block(b) => grow(b, need, all, defs),
+                Stmt::Block(b) => grow(b, need, all, near),
                 _ => {}
             }
         }
+    }
+    // The needed units and those that are set, through any number of others,
+    // from one.
+    fn near(need: &BTreeSet<Unit>, reach: &Reach) -> BTreeSet<Unit> {
+        let mut near = need.clone();
+        let mut todo: Vec<Unit> = need.iter().copied().collect();
+        while let Some(x) = todo.pop() {
+            for y in reach.get(&x).into_iter().flatten() {
+                if near.insert(*y) {
+                    todo.push(*y);
+                }
+            }
+        }
+        near
     }
     fn cut(ss: Vec<Stmt>, need: &BTreeSet<Unit>, test: usize) -> Vec<Stmt> {
         let keep = |p: &Poly| {
@@ -863,10 +868,15 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     }
     let mut sets = Defs::new();
     defs(&ss, &BTreeSet::new(), &mut sets);
+    let mut reach = Reach::new();
+    for (x, from) in &sets {
+        (from.iter()).for_each(|y| reach.entry(*y).or_default().push(*x));
+    }
     let mut need = BTreeSet::new();
     loop {
         let before = need.len();
-        grow(&ss, &mut need, all, &sets);
+        let near = near(&need, &reach);
+        grow(&ss, &mut need, all, &near);
         if need.len() == before {
             break;
         }
