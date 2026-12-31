@@ -5093,6 +5093,31 @@ fn the_indices_of_a_place_run_in_order() {
     }
 }
 
+/// A conversion to the type a value already has is no step, but one of a mutable name is its
+/// value from before what stands after it writes the name.
+#[test]
+fn a_conversion_to_its_own_type_reads_before_a_later_write() {
+    let source = r#"import { print } from "std/io"
+
+fn inc(n: modify Int64) -> Int64 {
+    n += 1
+    return n
+}
+
+fn add(a: Int64, b: Int64) -> Int64 { return a * 100 + b }
+
+fn main() -> Int64 {
+    let mut m = 5
+    let sum = add(Int64(m), inc(m))
+    let pair = [Int64(m), inc(m)]
+    print("\{sum} \{pair[0]} \{pair[1]} \{Int64(m) * 10 + inc(m)}")
+    return 0
+}
+"#;
+    let dir = common::scratch("conversion-before-write");
+    prints(&dir.join("s.vyrn"), source, "a conversion", "506 6 7 78\n");
+}
+
 /// `blackBox` of a name is that name: a statement, an operand or an arm of it
 /// frees nothing, and `blackBox` of a new value frees that value once.
 const HANDED_BACK: &str = r#"type Row = { s: String, xs: Array<String> }

@@ -9062,6 +9062,15 @@ impl<'a> Builder<'a> {
             if !from.is_ok_and(|t| *vyrn_frontend::types::resolved(&t, self.proto.types()) == to) {
                 break;
             }
+            // What stands beside it may write a local that is mutable, and the conversion is
+            // its value from before.
+            let local = match of {
+                Expr::Var { name, .. } => self.lookup(name),
+                _ => None,
+            };
+            if local.is_some_and(|n| self.body.names[n.index()].mutable) {
+                break;
+            }
             e = of;
         }
         e
