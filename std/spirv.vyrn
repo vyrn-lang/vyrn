@@ -8,6 +8,8 @@
 ///
 /// A kernel has two forms, each after its number of words. A device without integers of 64 bits,
 /// or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
+///
+/// [`shaders`] writes the two shaders of a pipeline of `std/scene` instead.
 
 import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
@@ -149,6 +151,26 @@ fn DESCRIPTOR_SET() -> Int64 { return 34 }
 fn OFFSET() -> Int64 { return 35 }
 fn NO_CONTRACTION() -> Int64 { return 42 }
 fn GLOBAL_INVOCATION_ID() -> Int64 { return 28 }
+fn F_DIV() -> Int64 { return 136 }
+fn F_EQUAL() -> Int64 { return 180 }
+fn F_UNEQUAL() -> Int64 { return 183 }
+fn F_LESS() -> Int64 { return 184 }
+fn F_LESS_EQUAL() -> Int64 { return 188 }
+fn SLOPE_X() -> Int64 { return 207 }
+fn SLOPE_Y() -> Int64 { return 208 }
+fn KILL() -> Int64 { return 252 }
+fn SQRT() -> Int64 { return 31 }
+fn OUTPUT() -> Int64 { return 3 }
+fn LOCATION() -> Int64 { return 30 }
+fn FLAT() -> Int64 { return 14 }
+fn VERTEX() -> Int64 { return 0 }
+fn FRAGMENT() -> Int64 { return 4 }
+fn ORIGIN_UPPER_LEFT() -> Int64 { return 7 }
+fn POSITION() -> Int64 { return 0 }
+fn FRAGMENT_COORD() -> Int64 { return 15 }
+fn FRONT_FACING() -> Int64 { return 17 }
+fn VERTEX_INDEX() -> Int64 { return 42 }
+fn COMPONENT() -> Int64 { return 31 }
 
 type Buffer = { var: Int64, element: Layout, slot: Int64, total: Bool }
 
@@ -158,7 +180,17 @@ type Module = {
     ids: Int64, floats: Bool, plain: Bool, refusal: Option<Translation>,
     capabilities: Map<Int64, Bool>, known: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>,
     decorations: Array<Int64>, globals: Array<Int64>, functions: Array<Int64>,
-    buffers: Array<Buffer>, slots: Int64, failed: Int64, extended: Int64
+    buffers: Array<Buffer>, slots: Int64, failed: Int64, extended: Int64, draws: Bool, stage: Stage
+}
+
+/// What only a shader has, 0 where the module has none of it: the ids of its inputs, where the pixel
+/// is and whether it shows the front. `inside` is how many branches
+/// the row being written is in, which the pixels beside may not take, and `slopes` whether the
+/// function being written compares pixels. `sloped` holds the written functions that do.
+type Stage = { coord: Int64, front: Int64, inside: Int64, slopes: Bool, sloped: Map<Int64, Bool> }
+
+fn noStage() -> Stage {
+    return Stage { coord: 0, front: 0, inside: 0, slopes: false, sloped: [:] }
 }
 
 type Open = { again: Int64, end: Int64, goes: Bool }
@@ -514,6 +546,15 @@ impl Module {
             self.extended = self.id()
         }
         return self.extended
+    }
+
+    /// An input or an output of a shader.
+    fn port(modify self, class: Int64, ty: Int64, how: Int64, which: Int64) -> Int64 {
+        let to = self.pointer(class, ty)
+        let id = self.id()
+        put(self.globals, VARIABLE(), [to, id, class])
+        put(self.decorations, DECORATE(), [id, how, which])
+        return id
     }
 
     /// Writes a function of `types` whose first block is `f`.
@@ -1029,6 +1070,10 @@ impl Frame {
         if isBool(kind) {
             return self.value(m, op.bool, bool, [a, b])
         }
+        if isFloat(kind) && m.draws {
+            let near = if op.float == I_EQUAL() { F_EQUAL() } else if op.float == I_NOT_EQUAL() { F_UNEQUAL() } else if op.float == S_LESS() { F_LESS() } else { F_LESS_EQUAL() }
+            return self.value(m, near, bool, [a, b])
+        }
         if !isFloat(kind) {
             return self.value(m, if signed(kind) { op.sign } else { op.plain }, bool, [a, b])
         }
@@ -1052,6 +1097,9 @@ impl Frame {
         let ty = m.held(kind)
         if isBool(kind) {
             return self.value(m, op.bool, ty, [a, b])
+        }
+        if isFloat(kind) && m.draws {
+            return self.value(m, if op.float == 0 { F_DIV() } else { op.float }, ty, [a, b])
         }
         if isFloat(kind) {
             if op.float == 0 {
@@ -1114,6 +1162,9 @@ impl Frame {
     fn unary(modify self, m: modify Module, op: UnaryOp, kind: Kind, a: Int64) -> Int64 {
         let ty = m.held(kind)
         if let Root = op {
+            if m.draws {
+                return self.value(m, EXTENDED(), ty, [m.glsl(), SQRT(), a])
+            }
             m.refuse(refused(self.at, self.line, "a square root of a `Float32`, which a GPU rounds in its own way"))
         }
         return match op {
@@ -1285,8 +1336,42 @@ impl Frame {
         return if results.length == 1 { v } else { self.value(m, COMPOSITE_EXTRACT(), m.held(results[i]), [v, i]) }
     }
 
+    /// Notes that the row compares this pixel with those beside, and refuses it in a branch: Vulkan
+    /// leaves the answer undefined if one of the four pixels goes another way.
+    fn compares(modify self, m: modify Module) {
+        m.stage.slopes = true
+        if m.stage.inside > 0 {
+            m.refuse(refused(self.at, self.line, "a slope inside an `if`, or after one that returns, where the pixels beside this one may be elsewhere. Take it before that `if`"))
+        }
+    }
+
+    /// The machine's own instructions for the function `callee` if it is one that `std/scene` leaves to
+    /// the GPU.
+    fn own(modify self, m: modify Module, code: CheckedCode, callee: Int64, given: Array<Int64>) -> Option<Int64> {
+        let float: Kind = Float32Kind {}
+        if isScene(code, callee, "slopeX") || isScene(code, callee, "slopeY") {
+            self.compares(m)
+            let op = if isScene(code, callee, "slopeX") { SLOPE_X() } else { SLOPE_Y() }
+            return Some(self.value(m, op, m.held(float), [self.read(m, given[0])]))
+        }
+        if isScene(code, callee, "pixel") {
+            // The parts of a `Pixel` in the order of a record's fields.
+            let at = self.value(m, LOAD(), m.ty(TYPE_VECTOR(), [m.held(float), 4]), [m.stage.coord])
+            let x = self.value(m, COMPOSITE_EXTRACT(), m.held(float), [at, 0])
+            let y = self.value(m, COMPOSITE_EXTRACT(), m.held(float), [at, 1])
+            let front = self.value(m, LOAD(), m.bool(), [m.stage.front])
+            return Some(self.value(m, COMPOSITE_CONSTRUCT(), m.answers(code.fns[callee].results), [x, y, front]))
+        }
+        return None
+    }
+
     /// Calls the function `callee` of `code` with `given`, a value or an array per parameter.
     fn call(modify self, m: modify Module, code: CheckedCode, callee: Int64, given: Array<Int64>) -> Int64 {
+        if m.draws {
+            if let Some(v) = self.own(m, code, callee, given) {
+                return v
+            }
+        }
         let mut buffers: Array<Int64> = []
         let mut args: Array<Int64> = []
         for i in 0..given.length {
@@ -1297,6 +1382,9 @@ impl Frame {
             }
         }
         let f = written(m, code, callee, buffers)
+        if m.stage.sloped[f] ?? false {
+            self.compares(m)
+        }
         let v = self.value(m, FUNCTION_CALL(), m.answers(code.fns[callee].results), joined([f], args))
         if m.failing[f] ?? false {
             let pass = self.failed(m)
@@ -1366,6 +1454,7 @@ impl Frame {
                 let end = m.id()
                 self.ins(SELECTION_MERGE(), [end, 0])
                 self.ins(BRANCH_CONDITIONAL(), [v, yes, no])
+                m.stage.inside += 1
                 self.ins(LABEL(), [yes])
                 let first = self.rows(m, code, then)
                 if first {
@@ -1375,6 +1464,10 @@ impl Frame {
                 let second = self.rows(m, code, other)
                 if second {
                     self.ins(BRANCH(), [end])
+                }
+                // Past a branch that returns, only some of the pixels still run.
+                if !returns(then) && !returns(other) {
+                    m.stage.inside -= 1
                 }
                 return self.meet(end, first || second)
             }
@@ -1388,6 +1481,7 @@ impl Frame {
                 self.ins(LOOP_MERGE(), [end, again, 0])
                 self.ins(BRANCH(), [first])
                 self.ins(LABEL(), [first])
+                m.stage.inside += 1
                 self.loops.push(Open { again: again, end: end, goes: false })
                 if self.rows(m, code, body) {
                     self.ins(BRANCH(), [again])
@@ -1395,6 +1489,9 @@ impl Frame {
                 self.ins(LABEL(), [again])
                 self.ins(BRANCH(), [head])
                 let open = self.loops.pop()
+                if !returns(body) {
+                    m.stage.inside -= 1
+                }
                 return self.meet(end, match open {
                     Some(o) => o.goes,
                     None => false,
@@ -1443,6 +1540,26 @@ impl Frame {
     }
 }
 
+/// Whether `rows` may leave the function by a `return`. A failed check is none: it ends the program.
+fn returns(rows: Array<Row>) -> Bool {
+    for r in rows {
+        if let Return(_) = r.does {
+            return true
+        }
+        if let If(_, then, other) = r.does {
+            if returns(then) || returns(other) {
+                return true
+            }
+        }
+        if let Cycle(body) = r.does {
+            if returns(body) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 /// The function `at` of `code` whose array parameters are `buffers`: a buffer is no value a
 /// SPIR-V function takes, so each set of them has a function.
 fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>) -> Int64 {
@@ -1454,6 +1571,9 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
     if had > 0 {
         return had
     }
+    let (inside, slopes) = (m.stage.inside, m.stage.slopes)
+    m.stage.inside = 0
+    m.stage.slopes = false
     let mut f = frame(at, code.fns[at].results, code.fns[at].values, buffers)
     let mut types: Array<Int64> = []
     let mut params: Array<Int64> = []
@@ -1480,6 +1600,11 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
     if f.fails {
         m.failing[id] = true
     }
+    if m.stage.slopes {
+        m.stage.sloped[id] = true
+    }
+    m.stage.inside = inside
+    m.stage.slopes = slopes
     m.made[key] = id
     return id
 }
@@ -1732,7 +1857,7 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
         ids: 0, floats: false, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
-        buffers: [], slots: 0, failed: 0, extended: 0
+        buffers: [], slots: 0, failed: 0, extended: 0, draws: false, stage: noStage()
     }
     if !floats {
         for i in 0..code.fns.length {
@@ -1800,6 +1925,10 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
             None => {}
         }
     }
+    return translation(bytesOf(words))
+}
+
+fn bytesOf(words: Array<Int64>) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
     out.reserve(words.length * 4)
     for w in words {
@@ -1807,7 +1936,7 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
             out.push(UInt8(w >> i * 8 & 255))
         }
     }
-    return translation(out)
+    return out
 }
 
 /// The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
@@ -1819,4 +1948,225 @@ export gen fn spirv(code: CheckedCode) -> Translation {
 /// and signed zeros and rounds to nearest even. Under `--set std/spirv.nativeFloat=true` any device may.
 export gen fn floatSpirv(code: CheckedCode) -> Translation {
     return module(code, true)
+}
+
+// The two shaders of a pipeline. `std/scene` writes them as one function, `drawn`: the corner
+// function, then a call of `across`, then the color function. The rows before that call become
+// the vertex shader, whose outputs are the call's arguments, and those after it the fragment
+// shader, whose inputs are the call's results.
+
+/// The arrays a shader reads beside its slots (`MOST_ARRAYS` of `scene.c`).
+fn MOST_READ() -> Int64 { return 14 }
+
+/// Whether function `at` of `code` is `name` of `std/scene`, for any type it is generic over.
+fn isScene(code: CheckedCode, at: Int64, name: String) -> Bool {
+    let has = code.fns[at].name.copy()
+    return code.fns[at].file == "std/scene.vyrn" && (has == name || has.startsWith("\{name}<"))
+}
+
+/// A shader that is written: its execution model, its function and the inputs and outputs.
+type Shader = { model: Int64, name: String, main: Int64, ports: Array<Int64> }
+
+/// Gives `f`, a shader of the function `at`, its parameters: `lane` for the last, and what the
+/// slots hold for each other.
+fn give(m: modify Module, f: modify Frame, code: CheckedCode, at: Int64, lane: Int64) {
+    let last = code.fns[at].params.length - 1
+    for i in 0..last + 1 {
+        if let ByValue(v) = code.fns[at].params[i] {
+            let kind = f.values[v].kind.copy()
+            if i == last {
+                f.make(m, v, lane)
+            } else {
+                let got = f.slot(m, i, kind)
+                f.make(m, v, if isBool(kind) { f.truth(m, got) } else { f.narrowed(m, got, kind) })
+            }
+        }
+    }
+}
+
+/// The kind a value of `kind` has between two shaders, where there is no `Bool`.
+fn between(kind: Kind) -> Kind {
+    return if isBool(kind) { unsigned(32) } else { kind.copy() }
+}
+
+/// The inputs or outputs `class` of a shader for values of `kinds`: floats share a location by fours,
+/// and each other value has its own, which no pixel mixes.
+fn ports(m: modify Module, class: Int64, kinds: Array<Kind>) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut floats = 0
+    let mut others = 0
+    for kind in kinds {
+        if isFloat(kind) {
+            others += 1
+        }
+    }
+    others = (others + 3) / 4
+    for kind in kinds {
+        let ty = m.held(between(kind))
+        if isFloat(kind) {
+            let id = m.port(class, ty, LOCATION(), floats / 4)
+            put(m.decorations, DECORATE(), [id, COMPONENT(), floats % 4])
+            floats += 1
+            out.push(id)
+        } else {
+            let id = m.port(class, ty, LOCATION(), others)
+            if class == INPUT() {
+                put(m.decorations, DECORATE(), [id, FLAT()])
+            }
+            others += 1
+            out.push(id)
+        }
+    }
+    return out
+}
+
+/// The slots and arrays of `code.fns[at]`, which no shader writes, and the number of each array.
+fn bind(m: modify Module, code: CheckedCode, at: Int64) -> Array<Int64> {
+    let mut members: Array<Int64> = []
+    for p in code.fns[at].params {
+        let kind = match p {
+            ByArray(_, _) => unsigned(32),
+            ByValue(v) => code.fns[at].values[v].kind.copy(),
+            ByPlace(v) => code.fns[at].values[v].kind.copy(),
+        }
+        members.push(m.stored(kind, heldBits(kind)))
+    }
+    m.slots = m.buffer(m.block(members), 0, false)
+    let mut buffers: Array<Int64> = []
+    for i in 0..code.fns[at].params.length {
+        if let ByArray(element, _) = code.fns[at].params[i] {
+            let var = m.buffer(m.array(element.copy()), buffers.length + 1, false)
+            buffers.push(m.buffers.length)
+            m.buffers.push(Buffer { var: var, element: element.copy(), slot: i, total: false })
+        }
+    }
+    if buffers.length > MOST_READ() {
+        m.refuse(refused(at, 0, "\{buffers.length} arrays, and a shader reads at most \{MOST_READ()}"))
+    }
+    return buffers
+}
+
+/// Writes the two shaders of the function `at` of `code`, whose row `over` calls `across`.
+fn halves(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Array<Int64>, taken: Array<Int64>) -> Array<Shader> {
+    let buffers = bind(m, code, at)
+    let rows = code.fns[at].rows.copy()
+    let float = m.held(Float32Kind {})
+    let four = m.ty(TYPE_VECTOR(), [float, 4])
+    let int = m.held(unsigned(32))
+    let mut kinds: Array<Kind> = []
+    for v in taken {
+        kinds.push(code.fns[at].values[v].kind.copy())
+    }
+
+    let mut f = frame(at, [], code.fns[at].values, buffers)
+    let index = m.port(INPUT(), int, BUILT_IN(), VERTEX_INDEX())
+    let corner = f.value(m, LOAD(), int, [index])
+    give(m, f, code, at, f.converted(m, corner, unsigned(32), int64()))
+    f.rows(m, code, rows.slice(0, over))
+    // The last four arguments are the place, whose fields go by name: w, x, y, z.
+    let n = taken.length
+    let xyzw = [f.read(m, given[n + 1]), f.read(m, given[n + 2]), f.read(m, given[n + 3]), f.read(m, given[n])]
+    let place = m.port(OUTPUT(), four, BUILT_IN(), POSITION())
+    f.ins(STORE(), [place, f.value(m, COMPOSITE_CONSTRUCT(), four, xyzw)])
+    let outs = ports(m, OUTPUT(), kinds)
+    for i in 0..n {
+        let v = f.read(m, given[i])
+        f.ins(STORE(), [outs[i], if isBool(kinds[i]) { f.value(m, SELECT(), int, [v, m.index(1), m.index(0)]) } else { v }])
+    }
+    f.ins(RETURN(), [])
+    let first = Shader { model: VERTEX(), name: "corner", main: m.close(f, m.answers([]), [], []), ports: joined([index, place], outs) }
+
+    let mut g = frame(at, [], code.fns[at].values, buffers)
+    give(m, g, code, at, m.constant(int64(), 0))
+    let ins = ports(m, INPUT(), kinds)
+    for i in 0..n {
+        let v = g.value(m, LOAD(), m.held(between(kinds[i])), [ins[i]])
+        g.make(m, taken[i], if isBool(kinds[i]) { g.truth(m, v) } else { v })
+    }
+    m.stage.coord = m.port(INPUT(), four, BUILT_IN(), FRAGMENT_COORD())
+    m.stage.front = m.port(INPUT(), m.bool(), BUILT_IN(), FRONT_FACING())
+    let last = rows.length - 1
+    g.rows(m, code, rows.slice(over + 1, last))
+    let mut ink: Array<Int64> = []
+    if let Return(values) = rows[last].does {
+        ink = values.copy()
+    }
+    // The parts of an `Ink`: alpha, then red, green and blue, and whether the pixel is kept.
+    let kept = g.read(m, ink[4])
+    let gone = m.id()
+    let keep = m.id()
+    g.ins(SELECTION_MERGE(), [keep, 0])
+    g.ins(BRANCH_CONDITIONAL(), [kept, keep, gone])
+    g.ins(LABEL(), [gone])
+    g.ins(KILL(), [])
+    g.ins(LABEL(), [keep])
+    let color = m.port(OUTPUT(), four, LOCATION(), 0)
+    let rgba = [g.read(m, ink[1]), g.read(m, ink[2]), g.read(m, ink[3]), g.read(m, ink[0])]
+    g.ins(STORE(), [color, g.value(m, COMPOSITE_CONSTRUCT(), four, rgba)])
+    g.ins(RETURN(), [])
+    let second = Shader { model: FRAGMENT(), name: "pixel", main: m.close(g, m.answers([]), [], []), ports: joined([m.stage.coord, m.stage.front, color], ins) }
+    return [first, second]
+}
+
+/// Appends the module of the two shaders of `code` to `out`, after its number of words, or answers
+/// why there is none.
+fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Translation> {
+    let mut m = Module {
+        ids: 0, floats: false, plain: plain, refusal: None,
+        capabilities: [:], known: [:], made: [:], failing: [:],
+        decorations: [], globals: [], functions: [],
+        buffers: [], slots: 0, failed: 0, extended: 0, draws: true, stage: noStage()
+    }
+    let mut all: Array<Shader> = []
+    for at in 0..code.fns.length {
+        if isScene(code, at, "drawn") {
+            for i in 0..code.fns[at].rows.length {
+                if let Call(callee, to, args) = code.fns[at].rows[i].does {
+                    if isScene(code, callee, "across") {
+                        all = halves(m, code, at, i, args.copy(), to.copy())
+                    }
+                }
+            }
+        }
+    }
+    if all.length == 0 {
+        return Some(refused(0, 0, "no pipeline of `std/scene`"))
+    }
+    if let Some(why) = m.refusal {
+        return Some(why.copy())
+    }
+    let mut words = [MAGIC(), VERSION_1_3(), 0, m.ids + 1, 0]
+    put(words, CAPABILITY(), [SHADER()])
+    for c in m.capabilities {
+        put(words, CAPABILITY(), [c])
+    }
+    if m.capabilities.has(STORAGE_8()) {
+        put(words, EXTENSION(), text("SPV_KHR_8bit_storage"))
+    }
+    if m.extended > 0 {
+        put(words, EXTENDED_IMPORT(), joined([m.extended], text("GLSL.std.450")))
+    }
+    put(words, MEMORY_MODEL(), [LOGICAL(), GLSL450()])
+    for one in all {
+        put(words, ENTRY_POINT(), joined(joined([one.model, one.main], text(one.name)), one.ports))
+    }
+    put(words, EXECUTION_MODE(), [all[1].main, ORIGIN_UPPER_LEFT()])
+    words.append(m.decorations.copy())
+    words.append(m.globals.copy())
+    words.append(m.functions.copy())
+    out.push(words.length)
+    out.append(words)
+    return None
+}
+
+/// The forms of a pipeline of `std/scene`, for `scene.c`, as [`spirv`] has those of a kernel. A GPU
+/// rounds a `Float32` in a shader in its own way, so two GPUs may draw a pixel a little differently.
+export gen fn shaders(code: CheckedCode) -> Translation {
+    let mut words: Array<Int64> = []
+    for plain in [false, true] {
+        if let Some(why) = draws(words, code, plain) {
+            return why
+        }
+    }
+    return translation(bytesOf(words))
 }
