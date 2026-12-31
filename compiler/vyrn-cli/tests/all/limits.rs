@@ -619,3 +619,33 @@ fn a_catastrophic_backtracking_pattern_traps_at_its_budget() {
     );
     assert_eq!(over.status.code(), Some(1), "a trap exits 1:\n{got}");
 }
+
+/// A metric says one thing: a second declaration that differs traps, and so do
+/// a counter that falls and buckets out of order.
+#[test]
+fn a_metric_that_contradicts_itself_traps() {
+    for (name, body, says) in [
+        (
+            "metrictwice",
+            "    let a = Counter.of(\"x\", \"one\")\n    let b = Gauge.of(\"x\", \"one\")\n",
+            "the metric x is declared twice, each time differently",
+        ),
+        (
+            "metricfalls",
+            "    Counter.of(\"x\", \"one\").add(0.0 - 1.0)\n",
+            "the counter x cannot fall",
+        ),
+        (
+            "metricbounds",
+            "    let h = Histogram.of(\"x\", \"one\", [2.0, 1.0])\n",
+            "the bounds of the histogram x do not rise",
+        ),
+    ] {
+        let src = format!(
+            "import {{ Counter, Gauge, Histogram }} from \"std/metrics\"\n\nfn main() -> Int64 {{\n{body}    return 0\n}}\n"
+        );
+        let out = run("run", &src, name);
+        assert!(text(&out).contains(says), "{name}: {}", text(&out));
+        assert_eq!(out.status.code(), Some(1), "{name}");
+    }
+}

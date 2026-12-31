@@ -1461,7 +1461,8 @@ impl World {
         let Some(id) = self.fn_id(name) else {
             return false;
         };
-        let may = |u: &crate::effects::StateUse| u.effects.has(vyrn_frontend::effects::Effect::Waits);
+        let may =
+            |u: &crate::effects::StateUse| u.effects.has(vyrn_frontend::effects::Effect::Waits);
         self.state_use(id).is_none_or(may) && self.body_at(id).is_some_and(Body::waits)
     }
 

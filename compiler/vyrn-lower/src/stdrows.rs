@@ -537,7 +537,8 @@ impl Entry {
             }
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
             let key = (k.to_string(), hash.to_string(), f.name.to_string());
-            let (Some(mut judgment), Some(fenced)) = (judged.remove(&key), fenced.get(f.name.as_str()))
+            let (Some(mut judgment), Some(fenced)) =
+                (judged.remove(&key), fenced.get(f.name.as_str()))
             else {
                 continue;
             };

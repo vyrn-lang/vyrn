@@ -2174,7 +2174,10 @@ fn w(i: Int64) -> Int64 {{
         )
     };
     assert_eq!(verdicts(&w("s = 1"), "w"), ["unproven array-index"]);
-    assert_eq!(verdicts(&w("await sleep(Duration.millis(1))"), "w"), ["proved where-arg", "check array-index"]);
+    assert_eq!(
+        verdicts(&w("await sleep(Duration.millis(1))"), "w"),
+        ["proved where-arg", "check array-index"]
+    );
 }
 
 /// A loop header on a global is not hoisted when a call in the loop writes the
