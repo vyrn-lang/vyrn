@@ -3,10 +3,11 @@
 //! empty, and the values made only for that call. A value whose making does more than
 //! allocate stays, so the program does what it did.
 
-use vyrn_frontend::ast::{BinOp, Capability, FnId, NodeId, Type};
-use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Val};
+use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
+use vyrn_frontend::core::{rows, Arg, Body, Callee, Ctor, Name, Op, Place, Rhs, St, Val};
 use vyrn_frontend::effects::{atom, Effect, Effects};
 
+use crate::decide::{branches, written_if, Known};
 use crate::World;
 
 /// How many calls deep a body is looked for that does nothing.
@@ -15,8 +16,12 @@ const DEPTH: u8 = 4;
 /// Leaves out of every frame of `body` what does nothing.
 pub(crate) fn leave_out(world: &World, body: &mut Body) {
     body.each_frame_mut(&mut |f| {
-        take_branches(&mut f.stmts);
         let mut unread = Vec::new();
+        if branches(&f.stmts) {
+            let mut ss = std::mem::take(&mut f.stmts);
+            take_branches(world, f, &mut ss, &mut Known::default(), &mut unread);
+            f.stmts = ss;
+        }
         drop_calls(world, &mut f.stmts, &mut unread);
         while let Some(n) = unread.pop() {
             drop_value(world, f, n, &mut unread);
@@ -24,30 +29,48 @@ pub(crate) fn leave_out(world: &World, body: &mut Body) {
     });
 }
 
-/// The branch the row `s` always takes. A `while`'s own exit has no site and stays, since
-/// an emitter reads a loop by it.
-fn taken(s: &St) -> Option<&[St]> {
-    match s {
-        St::If {
-            cond: Val::Lit(Lit::Bool(b)),
-            then,
-            els,
-            site,
-        } if *site != NodeId::NONE => Some(if *b { then } else { els }),
-        _ => None,
-    }
-}
-
-/// Writes each `if` a constant decides as the branch it takes.
-fn take_branches(ss: &mut Vec<St>) {
+/// Writes each `if` of `body` that a constant decides as the branch it takes, and adds the
+/// name it read to `unread`. `ss` are rows of the body, taken out of it.
+fn take_branches(
+    world: &World,
+    body: &Body,
+    ss: &mut Vec<St>,
+    known: &mut Known,
+    unread: &mut Vec<Name>,
+) {
     let mut at = 0;
     while at < ss.len() {
-        if let Some(branch) = taken(&ss[at]) {
-            let branch = branch.to_vec();
-            ss.splice(at..=at, branch);
-            continue;
+        // A check is of the row after it, so an `if` with one stays.
+        let checked = at > 0 && matches!(ss[at - 1], St::Check(_));
+        if let (
+            true,
+            false,
+            St::If {
+                cond, then, els, ..
+            },
+        ) = (written_if(&ss[at]), checked, &mut ss[at])
+        {
+            if let Some(holds) = known.holds(cond) {
+                if let Val::Name(n) = cond {
+                    unread.push(*n);
+                }
+                let branch = std::mem::take(if holds { then } else { els });
+                ss.splice(at..=at, branch);
+                continue;
+            }
         }
-        ss[at].lists_mut().into_iter().for_each(take_branches);
+        if let St::Block { body: inner, .. } = &mut ss[at] {
+            take_branches(world, body, inner, known, unread);
+        } else {
+            // A turn of a loop starts with what the last one left.
+            if let St::Loop { .. } = &ss[at] {
+                world.decider().row(body, &ss[at], known);
+            }
+            for inner in ss[at].lists_mut() {
+                take_branches(world, body, inner, &mut known.clone(), unread);
+            }
+            world.decider().row(body, &ss[at], known);
+        }
         // What follows an exit never runs.
         if let St::Return { .. } | St::Break { .. } | St::Continue { .. } | St::Trap = ss[at] {
             ss.truncate(at + 1);
@@ -59,15 +82,33 @@ fn take_branches(ss: &mut Vec<St>) {
 /// Whether a call of `id` does nothing.
 fn idle(world: &World, id: FnId, depth: u8) -> bool {
     let body = world.bodies.get(&id).and_then(|b| b.as_ref());
-    depth < DEPTH && body.is_some_and(|b| nothing(world, &b.body.stmts, depth))
+    depth < DEPTH
+        && body
+            .is_some_and(|b| nothing(world, &b.body, &b.body.stmts, &mut Known::default(), depth))
 }
 
-fn nothing(world: &World, ss: &[St], depth: u8) -> bool {
+fn nothing(world: &World, body: &Body, ss: &[St], known: &mut Known, depth: u8) -> bool {
     ss.iter().all(|s| match s {
-        St::If { .. } => taken(s).is_some_and(|b| nothing(world, b, depth)),
-        St::Block { body, .. } => nothing(world, body, depth),
+        St::If {
+            cond, then, els, ..
+        } => (known.holds(cond))
+            .is_some_and(|b| nothing(world, body, if b { then } else { els }, known, depth)),
+        St::Block { body: ss, .. } => nothing(world, body, ss, known, depth),
         St::Do { rhs, .. } => idle_call(world, rhs, depth + 1).is_some(),
         St::Return { value, .. } => value.is_none(),
+        St::Let(_, rhs) => {
+            world.decider().row(body, s, known);
+            makes_only(world, rhs)
+        }
+        St::Store {
+            place: Place::Name(n),
+            value,
+            ..
+        } => {
+            world.decider().row(body, s, known);
+            known.val(value).is_some() && !body.names[n.index()].heap
+        }
+        St::Drop(n, ..) => plain(&body.names[n.index()].ty),
         _ => false,
     })
 }
@@ -120,6 +161,15 @@ fn drop_calls(world: &World, ss: &mut Vec<St>, unread: &mut Vec<Name>) {
 /// Removes the value `n` of `body` where nothing reads it any more and making and
 /// releasing it do nothing else, and adds the names it was made of to `unread`.
 fn drop_value(world: &World, body: &mut Body, n: Name, unread: &mut Vec<Name>) {
+    // A temporary that only rows of a taken branch store into.
+    let stores = |s: &St| matches!(s, St::Store { place: Place::Name(m), .. } if *m == n);
+    let stored = rows(&body.stmts).filter(|(s, _)| stores(s)).count();
+    if stored > 0 && stored == body.occurrences()[n.index()] as usize {
+        if !body.names[n.index()].heap {
+            unstore(&mut body.stmts, n, unread);
+        }
+        return;
+    }
     let made = making(&body.stmts, n);
     let Some(made) = made.filter(|r| makes_only(world, r)) else {
         return;
@@ -204,4 +254,28 @@ fn remove(ss: &mut Vec<St>, n: Name) {
     for s in ss {
         s.lists_mut().into_iter().for_each(|ss| remove(ss, n));
     }
+}
+
+/// Removes every store into `n`, and adds the names stored to `unread`.
+fn unstore(ss: &mut Vec<St>, n: Name, unread: &mut Vec<Name>) {
+    let mut checked = false;
+    ss.retain_mut(|s| {
+        let own = std::mem::replace(&mut checked, matches!(s, St::Check(_)));
+        for ss in s.lists_mut() {
+            unstore(ss, n, unread);
+        }
+        match s {
+            St::Store {
+                place: Place::Name(m),
+                value,
+                ..
+            } if *m == n && !own => {
+                if let Val::Name(v) = value {
+                    unread.push(*v);
+                }
+                false
+            }
+            _ => true,
+        }
+    });
 }

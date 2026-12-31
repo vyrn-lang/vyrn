@@ -750,6 +750,67 @@ import { Request, Response } from "std/message"
     );
 }
 
+/// State that differs per run, and state only `main` sets, are the same in every worker.
+#[test]
+fn workers_all_have_the_state_main_left() {
+    let s = start_server_on(
+        r#"
+let secret = randomBytes(8)
+let mut greeting: String = "unset"
+
+fn main() -> Int64 {
+    greeting = "set by main"
+    return 0
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "\{greeting} \{hexEncodeBytes(secret)}")
+}
+import { randomBytes } from "std/crypto"
+import { hexEncodeBytes } from "std/codecs"
+import { Request, Response } from "std/message"
+"#,
+        &["--workers", "4"],
+    );
+    wait_for(&s.stderr, "with 4 workers", Duration::from_secs(10));
+    let port = s.server.port;
+    // Held open together, so several workers answer.
+    let asked: Vec<_> = (0..16)
+        .map(|_| std::thread::spawn(move || get(port, "/").1))
+        .collect();
+    let said: Vec<String> = asked.into_iter().map(|h| h.join().unwrap()).collect();
+    assert!(said[0].starts_with("set by main "), "{said:?}");
+    assert!(said.iter().all(|b| *b == said[0]), "{said:?}");
+}
+
+/// A socket is not in the memory each worker starts from a copy of.
+#[test]
+fn workers_are_refused_when_main_leaves_a_connection_open() {
+    let err = workers_refusal(
+        r#"
+let mut doors: Array<Listener> = []
+
+fn main() -> Int64 {
+    match await Listener.open("127.0.0.1", 0) {
+        Ok(door) => { doors.push(door) }
+        Err(_) => { return 1 }
+    }
+    return 0
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "ok")
+}
+import { Listener } from "std/net"
+import { Request, Response } from "std/message"
+"#,
+    );
+    assert!(
+        err.contains("leaves a connection open before it serves"),
+        "{err}"
+    );
+}
+
 /// The stderr of `vyrn serve --workers 2` on `src`, which the gate refuses.
 fn workers_refusal(src: &str) -> String {
     let file = write_temp_source(src);

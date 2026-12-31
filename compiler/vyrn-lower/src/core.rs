@@ -6349,22 +6349,7 @@ impl<'a> Builder<'a> {
             let refusal = rule!(ConditionNotBool, word, t);
             self.body.mistyped.push(Said::of(line, cond, refusal));
         }
-        if let Some(b) = self.constant_condition(cond) {
-            return Ok(Val::Lit(Lit::Bool(b)));
-        }
         self.read_val(cond, out)
-    }
-
-    /// The value of the condition `e` where only constants decide it. Both branches are
-    /// still judged, and the body an emitter reads keeps the one taken ([`crate::idle`]).
-    fn constant_condition(&self, e: &Expr) -> Option<bool> {
-        let decide = crate::decide::Decide {
-            program: self.program,
-            types: self.proto.types(),
-        };
-        decide.condition(e, &|n| {
-            self.lookup(n).is_some() || self.consts.contains_key(n)
-        })
     }
 
     /// Whether the argument `a`, read as `v`, is a value of a built-in type that owns no
@@ -10083,10 +10068,7 @@ impl<'a> Builder<'a> {
         // The left operand runs where the expression does, and the emitter
         // drains its temporaries at the operator (`Fn_::binary`).
         self.frame.drain += 1;
-        let cond = match self.constant_condition(lhs) {
-            Some(b) => Val::Lit(Lit::Bool(b)),
-            None => self.read_val(lhs, out)?,
-        };
+        let cond = self.read_val(lhs, out)?;
         let (mark, scope) = (self.frame.after.len(), self.frame.scope.len());
         let mut taken = Vec::new();
         let v = self.read_val(rhs, &mut taken)?;
@@ -14727,8 +14709,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // worklist below still places its rows. A generator compiled during the
     // load still needs its facts.
     let folds = !judging || vyrn_frontend::movecheck::emitting();
+    let mut init = None;
     if folds {
         let state = module_state_in(program, own, &w.fns, &lowered.globals);
+        let filled = state.is_ok();
         let mut tops: Vec<Body> = state.into_iter().collect();
         // Rebuilt only where the pass above wrote a row for the function; the
         // rest fold the body that pass already built. The rebuilds read `own`
@@ -14773,6 +14757,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut w.fns,
             &mut w.bodies,
         );
+        init = tops.into_iter().next().filter(|_| filled);
     }
     // A worklist to a fixpoint. Each body is built, placed, and built again,
     // because the first build read the plan before the rows its own placement
@@ -14830,6 +14815,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     w.calls.replace(calls);
     if folds {
         w.unreached = crate::world::unreached(program, w);
+        w.constants = (init.as_ref())
+            .map(|b| crate::decide::module_state(program, w, b))
+            .unwrap_or_default();
     }
     w.facts = folds.then_some(facts);
     (w.refusals, w.typed) = (r.kernel, r.typed);

@@ -4508,9 +4508,9 @@ fn with_server_main(source: String) -> String {
 enum Served {
     /// The sequential loop's one resident instance.
     One(wasmrun::Resident),
-    /// The `--workers` module, whose `main` returns 0 at once, and the run
-    /// each worker starts its own instance of it with.
-    Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run)>),
+    /// The `--workers` module, the run of each worker's instance, and what `main` left,
+    /// which each goes on from.
+    Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run, wasmrun::Left)>),
 }
 
 /// The run every instance of a served `root` starts with.
@@ -4527,10 +4527,10 @@ fn serve_run(root: &str) -> wasmrun::Run {
 ///
 /// Without `workers`, `main` runs on the instance that answers every request,
 /// so each request sees what `main` wrote. With it, `main` runs on a setup
-/// instance that is then dropped, and the workers run a copy whose `main`
-/// returns 0: each still initializes its module state and none repeats
-/// `main`'s effects. Sound only because [`refuse_workers_if_stateful`] proved
-/// `handle` touches no module state.
+/// instance that is then dropped, and each worker goes on from a copy of its
+/// memory: the state is the same in all, a random initializer's included, and
+/// `main`'s effects happen once. It stays the same because
+/// [`refuse_workers_if_stateful`] showed that `handle` stores into none.
 ///
 /// # Errors
 ///
@@ -4542,7 +4542,6 @@ fn serve_build(
     (workers, how): (bool, Option<Instrument>),
     what: &str,
 ) -> Result<Served, String> {
-    use vyrn_frontend::ast::{Block, Expr, Id, Stmt};
     let (handle, main) = serves(source);
     if !handle {
         // The load's own errors come first: they may be why.
@@ -4574,29 +4573,25 @@ fn serve_build(
         ));
     }
     let bytes = p.compile(root, &program, world).map_err(said)?;
-    let (res, code) = wasmrun::start(&bytes, &run, None).map_err(said)?;
+    let module = wasmrun::compile(&bytes, run.gauge()).map_err(said)?;
+    let (res, code) = wasmrun::start_on(&module, &run, None).map_err(said)?;
     if code != 0 {
         return Err(said(format!("main returned {code}, aborting {what}")));
     }
     if !workers {
         return Ok(Served::One(res));
     }
-    let mut quiet = program;
-    if let Some(main) = quiet
-        .functions
-        .iter_mut()
-        .find(|f| f.name == "main" && f.module.is_none())
-    {
-        main.body = vyrn_frontend::ast::Body::Written(Block {
-            id: Id::NEW,
-            stmts: vec![Stmt::ret(Expr::int(0), main.line)],
-        });
-    }
-    quiet.number();
-    let quiet_world = vyrn_lower::analyze(&quiet);
-    let bytes = p.compile(root, &quiet, quiet_world).map_err(said)?;
-    let module = wasmrun::compile(&bytes, wasmrun::Gauge::None).map_err(said)?;
-    Ok(Served::Pool(std::sync::Arc::new((module, serve_run(root)))))
+    let left = res.left().map_err(|why| {
+        said(format!(
+            "`--workers` starts each worker from a copy of the memory `main` leaves, and this \
+             program {why} before it serves, which no copy holds \u{2014} run without `--workers`"
+        ))
+    })?;
+    Ok(Served::Pool(std::sync::Arc::new((
+        module,
+        serve_run(root),
+        left,
+    ))))
 }
 
 /// The one serving path of `vyrn serve` and `vyrn dev`: binds `--port`, builds
@@ -4666,12 +4661,8 @@ fn serve_loop(
         let mut all = Vec::new();
         for i in 0..n {
             let (pool, hosted) = (&pool, &hosted);
-            let start = move |(m, run): &(_, _)| match wasmrun::start_on(m, run, None) {
-                Ok((res, 0)) => Some(res),
-                Ok((_, code)) => {
-                    eprintln!("error: worker {i}: main returned {code}");
-                    None
-                }
+            let start = move |(m, run, left): &(_, _, _)| match wasmrun::resume(m, run, left) {
+                Ok(res) => Some(res),
                 Err(e) => {
                     eprintln!("error: worker {i}: {e}");
                     None
@@ -4752,7 +4743,8 @@ fn serve_instance(
 }
 
 /// The `--workers` gate: `handle` must store into no module state, transitively,
-/// by the effect judgment. State it only reads is the same in every worker. Returns the refusal with
+/// by the effect judgment. State it only reads is the same in every worker ([`wasmrun::resume`]).
+/// Returns the refusal with
 /// the call path, or `None` when workers are sound. Other effects (`print`,
 /// file I/O) are allowed: each output line stays atomic.
 fn refuse_workers_if_stateful(
