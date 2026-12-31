@@ -6,6 +6,10 @@
 #include "gpu_vk.h"
 
 #ifdef _WIN32
+/* Without it `windows.h` brings the sockets of Windows, whose `send` is not the one below. */
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #else
 #include <dlfcn.h>
