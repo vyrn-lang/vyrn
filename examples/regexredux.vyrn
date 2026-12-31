@@ -1,5 +1,5 @@
 // regex-redux, from the Computer Language Benchmarks Game.
-import { compile, countMatches, replaceAll, Regex } from "std/regex"
+import { Regex } from "std/regex"
 import { print } from "std/io"
 import { panic } from "std/assert"
 
@@ -36,7 +36,7 @@ fn substitutions() -> Array<Array<String>> {
 }
 
 fn compiled(pattern: String) -> Regex {
-    return match compile(pattern) {
+    return match Regex.compile(pattern) {
         Ok(re) => re,
         Err(why) => panic("`\{pattern}`: \{why}"),
     }
@@ -46,16 +46,16 @@ fn main() -> Int64 {
     let input = readAll()
     let inputLength = input.byteLength
 
-    let sequence = replaceAll(compiled(">[^\n]*\n|\n"), input, "")
+    let sequence = compiled(">[^\n]*\n|\n").replaceAll(input, "")
     let cleanLength = sequence.byteLength
 
     for pattern in variants() {
-        print("\{pattern} \{countMatches(compiled(pattern), sequence)}")
+        print("\{pattern} \{compiled(pattern).count(sequence)}")
     }
 
     let mut rewritten = sequence.copy()
     for pair in substitutions() {
-        rewritten = replaceAll(compiled(pair[0]), rewritten, pair[1])
+        rewritten = compiled(pair[0]).replaceAll(rewritten, pair[1])
     }
 
     print("")

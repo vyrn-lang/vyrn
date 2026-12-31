@@ -1,11 +1,11 @@
-import { compile } from "std/regex"
+import { Regex } from "std/regex"
 type Match = {}
 
 type Miss = {}
 
 type Coll = Match | Miss
 fn main() -> Int64 {
-    match compile("a+") { Ok(re) => print("compiled"), Err(e) => print(e) }
+    match Regex.compile("a+") { Ok(re) => print("compiled"), Err(e) => print(e) }
     return 0
 }
 import { print } from "std/io"
