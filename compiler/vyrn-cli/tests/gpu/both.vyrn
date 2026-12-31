@@ -11,8 +11,10 @@ fn rounded(i: Int64) -> Float16 {
     return toFloat16(x) + toFloat16(x * 0.37 + 1.0)
 }
 
+/// A square near or below the least normal `Float16` counts as 0, as a GPU may take it.
 fn widened(h: Float16) -> Float32 {
-    return (h * h).toFloat32() * 1.1
+    let square = (h * h).toFloat32()
+    return if square < 0.0001 { 0.0 } else { square * 1.1 }
 }
 
 fn show(name: String, xs: Array<Float32>) {

@@ -153,6 +153,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "wide.vyrn",
         "narrow.vyrn",
         "half.vyrn",
+        "halfsubnormals.vyrn",
         "both.vyrn",
         "matrices.vyrn",
     ] {
@@ -245,6 +246,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("wide.vyrn", 5, 3, ""),
         ("narrow.vyrn", 3, 6, ""),
         ("half.vyrn", 0, 3, ""),
+        ("halfsubnormals.vyrn", 0, 2, ""),
         ("both.vyrn", 0, 3, ""),
         (
             "matrices.vyrn",
@@ -274,7 +276,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             let all = (cpu.clone(), ints + floats, ints + floats);
             // What `Float32` needs, or for these programs `Float16` too or alone.
             let exact = match name {
-                "half.vyrn" => promises[1] == ALL,
+                "half.vyrn" | "halfsubnormals.vyrn" => promises[1] == ALL,
                 "both.vyrn" => *promises == [ALL; 2],
                 _ => promises[0] == ALL,
             };
@@ -292,7 +294,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             );
             assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
             // A device that takes a subnormal as a zero gives something else for one.
-            if name != "subnormals.vyrn" || promises[0].subnormals == 1 {
+            let keeps = match name {
+                "subnormals.vyrn" => promises[0].subnormals == 1,
+                "halfsubnormals.vyrn" => promises[1].subnormals == 1,
+                _ => true,
+            };
+            if keeps {
                 assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
             }
         }
@@ -357,9 +364,15 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
     for entry in std::fs::read_dir(program("")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // One measures time, one asks what a device does with a subnormal, and a group multiplies
+        // One measures time, two ask what a device does with a subnormal, and a group multiplies
         // no matrices.
-        if ["speed.vyrn", "subnormals.vyrn", "matrices.vyrn"].contains(&name.as_str()) {
+        let alone = [
+            "speed.vyrn",
+            "subnormals.vyrn",
+            "halfsubnormals.vyrn",
+            "matrices.vyrn",
+        ];
+        if alone.contains(&name.as_str()) {
             continue;
         }
         let (file, exe) = (on_a_group(&dir, &name), dir.join(format!("{name}-exe")));
