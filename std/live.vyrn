@@ -4,7 +4,7 @@
 /// A module of its own, because a stream needs the server's half of `std/answer`,
 /// and with it the run queue: a program that has only routes loads neither.
 
-import { Live, Socket, httpEvents, httpSocket } from "std/http"
+import { Live, SocketRoute, httpEvents, httpSocket } from "std/http"
 import { serveStream } from "std/answer"
 import { Talk, openSocket } from "std/websocket"
 import { Request } from "std/message"
@@ -23,6 +23,6 @@ export fn sse(pattern: String, feed: consume Feed) -> Live {
 
 /// Mounts `talk` as a WebSocket at `pattern`: it runs in a task of its own for
 /// each client (`std/websocket`). Its policy is `std/http`'s `Frames`.
-export fn ws(pattern: String, talk: consume Talk) -> Socket {
+export fn ws(pattern: String, talk: consume Talk) -> SocketRoute {
     return httpSocket(pattern, (req, ps, seed) -> openSocket(talk, req, ps))
 }

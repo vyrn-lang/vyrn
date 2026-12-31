@@ -1121,7 +1121,7 @@ fn a_mapped_feed_streams_and_its_release_walks_the_chain() {
 // WebSockets as a program mounts them (`std/live`, `std/websocket`).
 const WS_SRC: &str = r#"
 import { Request, Response } from "std/message"
-import { Frames, Live, Route, Socket, mount } from "std/http"
+import { Frames, Live, Route, SocketRoute, mount } from "std/http"
 import { ws } from "std/live"
 import { WebSocket, publishTo } from "std/websocket"
 import { panic } from "std/assert"
@@ -1176,7 +1176,7 @@ fn broken(client: WebSocket, req: Request, ps: Map<String, String>) {
     panic("no more")
 }
 
-fn sockets() -> Array<Socket> {
+fn sockets() -> Array<SocketRoute> {
     return [
         ws("/socket", tick),
         ws("/echo", echo),

@@ -5,7 +5,7 @@ and the server is who its certificate names.
 
 ```vyrn
 import { print } from "std/io"
-import { NetError } from "std/net"
+import { NetError, Socket } from "std/net"
 import { TlsConnection } from "std/tls"
 
 fn greet() -> Result<String, NetError> {
@@ -58,110 +58,3 @@ fn TlsConnection.over(c: consume Connection, host: String, roots: String) -> Res
 Speaks TLS on `c` from here. The certificate has to name `host` and lead
 to one of the PEM certificates `roots`, or to a public authority's root
 if `roots` is "". `NotTrusted` if it does not.
-
-## TlsConnection.read
-
-```vyrn
-fn TlsConnection.read(self: TlsConnection, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError>
-```
-
-The next bytes that came, at most `most` of them. The array is empty when the
-other side said that it sends no more. One that is cut off is `ConnectionClosed`.
-
-## TlsConnection.readWithin
-
-```vyrn
-fn TlsConnection.readWithin(self: TlsConnection, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
-```
-
-`read`, or `None` if nothing came within `limit`.
-
-## TlsConnection.readExactly
-
-```vyrn
-fn TlsConnection.readExactly(self: TlsConnection, n: Int64) -> Result<Array<UInt8>, NetError>
-```
-
-Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
-
-## TlsConnection.write
-
-```vyrn
-fn TlsConnection.write(self: TlsConnection, b: Array<UInt8>) -> Result<Bool, NetError>
-```
-
-Sends `b` whole.
-
-## TlsConnection.finish
-
-```vyrn
-fn TlsConnection.finish(self: TlsConnection) -> Result<Bool, NetError>
-```
-
-Says that no more bytes follow. The other side's still come.
-
-## TlsConnection.directions
-
-```vyrn
-fn TlsConnection.directions(consume self: TlsConnection) -> TlsDirections
-```
-
-The two directions as values of their own, so a task may read while
-another writes.
-
-## TlsDirections
-
-```vyrn
-type TlsDirections = { input: TlsInput, output: TlsOutput }
-```
-
-The two directions of a TLS connection that was split. It closes when both
-are released.
-
-## TlsInput
-
-```vyrn
-type TlsInput = { channel: Channel }
-```
-
-What the other side sends.
-
-## TlsOutput
-
-```vyrn
-type TlsOutput = { channel: Channel }
-```
-
-What the other side gets. Its release says that no more bytes follow.
-
-## TlsInput.read
-
-```vyrn
-fn TlsInput.read(self: TlsInput, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError>
-```
-
-`TlsConnection.read`.
-
-## TlsInput.readWithin
-
-```vyrn
-fn TlsInput.readWithin(self: TlsInput, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
-```
-
-`read`, or `None` if nothing came within `limit`.
-
-## TlsInput.readExactly
-
-```vyrn
-fn TlsInput.readExactly(self: TlsInput, n: Int64) -> Result<Array<UInt8>, NetError>
-```
-
-`TlsConnection.readExactly`.
-
-## TlsOutput.write
-
-```vyrn
-fn TlsOutput.write(self: TlsOutput, b: Array<UInt8>) -> Result<Bool, NetError>
-```
-
-`TlsConnection.write`.

@@ -2,9 +2,9 @@
 // its port and its root here.
 import { Duration } from "std/duration"
 import { print } from "std/io"
-import { Connection, NetError, NotTrusted } from "std/net"
+import { Connection, NetError, NotTrusted, Output, Socket } from "std/net"
 import { join } from "std/task"
-import { TlsConnection, TlsOutput } from "std/tls"
+import { TlsConnection } from "std/tls"
 
 fn port() -> Int64 {
     return 1
@@ -31,7 +31,7 @@ fn same(a: Array<UInt8>, b: Array<UInt8>) -> Bool {
     return i == a.length && i == b.length
 }
 
-fn pour(o: consume TlsOutput, n: Int64) -> Result<Bool, NetError> {
+fn pour(o: consume any Output, n: Int64) -> Result<Bool, NetError> {
     return await o.write(full(n))
 }
 

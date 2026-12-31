@@ -392,7 +392,7 @@ fn sseOneLine(s: String) -> String {
 
 /// A mounted WebSocket; not a `Route`. `std/serve` asks a client that is silent
 /// for 30 seconds for a sign of life.
-export type Socket = {
+export type SocketRoute = {
     pattern: String,
     opens: Opens,
     // The close code the server sends when the function returns (`closeCode`); 1000 is
@@ -409,8 +409,8 @@ export type Socket = {
 
 /// A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
 /// to call.
-export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
-    return Socket {
+export fn httpSocket(pattern: String, opens: consume Opens) -> SocketRoute {
+    return SocketRoute {
         pattern: httpTidy(pattern),
         opens: opens,
         closing: 1000,
@@ -422,14 +422,14 @@ export fn httpSocket(pattern: String, opens: consume Opens) -> Socket {
 
 /// A socket's policy.
 export protocol Frames {
-    fn closeCode(self, code: CloseCode) -> Socket
-    fn subprotocol(self, name: String) -> Socket
-    fn maxFrame(self, size: Int64) -> Socket
+    fn closeCode(self, code: CloseCode) -> SocketRoute
+    fn subprotocol(self, name: String) -> SocketRoute
+    fn maxFrame(self, size: Int64) -> SocketRoute
 }
 
-impl Frames for Socket {
-    fn closeCode(self, code: CloseCode) -> Socket {
-        return Socket {
+impl Frames for SocketRoute {
+    fn closeCode(self, code: CloseCode) -> SocketRoute {
+        return SocketRoute {
             pattern: self.pattern.copy(),
             opens: self.opens.copy(),
             closing: code,
@@ -439,8 +439,8 @@ impl Frames for Socket {
         }
     }
 
-    fn subprotocol(self, name: String) -> Socket {
-        return Socket {
+    fn subprotocol(self, name: String) -> SocketRoute {
+        return SocketRoute {
             pattern: self.pattern.copy(),
             opens: self.opens.copy(),
             closing: self.closing,
@@ -450,8 +450,8 @@ impl Frames for Socket {
         }
     }
 
-    fn maxFrame(self, size: Int64) -> Socket {
-        return Socket {
+    fn maxFrame(self, size: Int64) -> SocketRoute {
+        return SocketRoute {
             pattern: self.pattern.copy(),
             opens: self.opens.copy(),
             closing: self.closing,
@@ -465,7 +465,7 @@ impl Frames for Socket {
 /// The handshake response, with the producer handed to the host. A bad upgrade
 /// answers 426 for another version and 400 otherwise. A 101's `body` carries
 /// the close code and the fragment limit for the host, which writes none of it.
-fn httpOpenSocket(w: Socket, req: Request, ps: Map<String, String>) -> Response {
+fn httpOpenSocket(w: SocketRoute, req: Request, ps: Map<String, String>) -> Response {
     if httpHeader(req, "sec-websocket-version") != "13" {
         return Response.text(426, "text/plain", "this endpoint speaks WebSocket version 13").with("Sec-WebSocket-Version", "13")
     }
@@ -508,11 +508,11 @@ fn httpHasToken(value: String, token: String) -> Bool {
 }
 
 /// The route a socket shadows, for the mount audit.
-fn httpSocketRoute(w: Socket) -> Route {
+fn httpSocketRoute(w: SocketRoute) -> Route {
     return httpRoute(w.pattern, httpNoRun, w.derived)
 }
 
-fn httpSocketMatch(w: Socket, req: Request) -> Option<Map<String, String>> {
+fn httpSocketMatch(w: SocketRoute, req: Request) -> Option<Map<String, String>> {
     if req.method != "GET" {
         return None
     }
@@ -552,7 +552,7 @@ fn httpLastEventId(req: Request) -> Int64 {
 /// The audit runs once per process, so `vyrn serve` reports it at startup; an
 /// app that changes its groups between requests is outside it. Streams and
 /// sockets are separate lists, because Vyrn has no sum over two record types.
-export fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<Socket>) -> Option<Response> {
+export fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> Option<Response> {
     httpCheckMount(groups, live, sockets)
     // A malformed escape is a fault in the request: 400, as `httpOpenSocket`
     // answers an unreadable upgrade. Checked once, before every route.
@@ -898,7 +898,7 @@ fn httpLiveMatch(l: Live, req: Request) -> Option<Map<String, String>> {
 let mut httpMountAudited = false
 
 /// Traps on a route that never got a method or that an earlier mount already answers.
-fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<Socket>) {
+fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) {
     if httpMountAudited {
         return
     }
@@ -1297,7 +1297,7 @@ test "two mounts on one pattern shadow within their own list" {
 /// Every `derived` row a `mount(..)` argument list carries, one per line, for
 /// `vyrn routes`. The first word is the kind: `SSE`, `WS`, `*` for a subsystem,
 /// or the HTTP method of a route, whose third word is its procedure.
-export fn mountedRows(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<Socket>) -> String {
+export fn mountedRows(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> String {
     let mut out = ""
     for g in groups {
         for r in g {

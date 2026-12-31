@@ -221,10 +221,10 @@ argument may end one: `data` splits at every break into further `data:`
 lines, and `id` and `name` lose their CR, LF and NUL bytes, so an untrusted id
 cannot inject an event, and a browser keeps the id: it drops one that holds a NUL.
 
-## Socket
+## SocketRoute
 
 ```vyrn
-type Socket = { pattern: String, opens: Opens, closing: CloseCode, subproto: String, fragment: Int64, derived: String }
+type SocketRoute = { pattern: String, opens: Opens, closing: CloseCode, subproto: String, fragment: Int64, derived: String }
 ```
 
 A mounted WebSocket; not a `Route`. `std/serve` asks a client that is silent
@@ -233,7 +233,7 @@ for 30 seconds for a sign of life.
 ## httpSocket
 
 ```vyrn
-fn httpSocket(pattern: String, opens: consume Opens) -> Socket
+fn httpSocket(pattern: String, opens: consume Opens) -> SocketRoute
 ```
 
 A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
@@ -242,7 +242,7 @@ to call.
 ## Frames
 
 ```vyrn
-protocol Frames { fn closeCode(self, code: CloseCode) -> Socket; fn subprotocol(self, name: String) -> Socket; fn maxFrame(self, size: Int64) -> Socket }
+protocol Frames { fn closeCode(self, code: CloseCode) -> SocketRoute; fn subprotocol(self, name: String) -> SocketRoute; fn maxFrame(self, size: Int64) -> SocketRoute }
 ```
 
 A socket's policy.
@@ -250,7 +250,7 @@ A socket's policy.
 ## mount
 
 ```vyrn
-fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<Socket>) -> Option<Response>
+fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> Option<Response>
 ```
 
 Resolves `req` against the mounted groups, in order; the first match wins.
@@ -271,7 +271,7 @@ constructor per procedure, under the base path its stem derives.
 ## mountedRows
 
 ```vyrn
-fn mountedRows(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<Socket>) -> String
+fn mountedRows(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> String
 ```
 
 Every `derived` row a `mount(..)` argument list carries, one per line, for

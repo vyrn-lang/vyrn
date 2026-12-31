@@ -682,7 +682,7 @@ import { Request, Response } from "std/message"
 /// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
-import { Duration } from \"std/duration\"\nimport { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { Duration } from \"std/duration\"\nimport { mount, surface, event, Frames, Live, Route, SocketRoute, Wire } from \"std/http\"
 import { sse, ws } from \"std/live\"
 import { WebSocket } from \"std/websocket\"
 import * as api from \"./notes.http\"
@@ -713,7 +713,7 @@ fn feeds() -> Array<Live> {
     return [sse(\"/notes/live\", feed).retryAfter(Duration.millis(2500)).resumable()]
 }
 
-fn sockets() -> Array<Socket> {
+fn sockets() -> Array<SocketRoute> {
     return [ws(\"/notes/socket\", talk).closeCode(1001).subprotocol(\"notes.v1\").maxFrame(4096)]
 }
 
@@ -747,7 +747,7 @@ fn a_stream_carries_its_own_vocabulary_and_never_policys() {
         out.contains("SSE /notes/live retry=2500 resumable"),
         "{out}"
     );
-    // The `Socket` line beside it: a `Live` has no close code and a `Socket` has no retry
+    // The `SocketRoute` line beside it: a `Live` has no close code and a `SocketRoute` has no retry
     // hint; an option meaningless to a transport is absent, not ignored.
     assert!(
         out.contains("WS /notes/socket close=1001 subprotocol=notes.v1 max-frame=4096"),

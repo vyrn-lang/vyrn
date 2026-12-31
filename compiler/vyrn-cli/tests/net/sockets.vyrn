@@ -1,7 +1,7 @@
 // Every kind of socket of std/net against this program's own other end.
 import { Duration } from "std/duration"
 import { print } from "std/io"
-import { Connection, Datagrams, Input, Listener, NetError, Output, lookupHost } from "std/net"
+import { Connection, Datagrams, Input, Listener, NetError, Output, Socket, lookupHost } from "std/net"
 import { join, sleep } from "std/task"
 
 /// Sends back what comes on each connection, one after another, `times` times.
@@ -39,7 +39,7 @@ fn same(a: Array<UInt8>, b: Array<UInt8>) -> Bool {
 }
 
 /// Writes `n` bytes, which no socket holds at once, and says that no more come.
-fn pour(o: consume Output, n: Int64) -> Result<Bool, NetError> {
+fn pour(o: consume any Output, n: Int64) -> Result<Bool, NetError> {
     return await o.write(pattern(n))
 }
 

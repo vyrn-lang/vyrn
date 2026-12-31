@@ -4,57 +4,45 @@
 import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
 import { urlDecode } from "std/codecs"
-import { Connection, NetError, NetworkFault } from "std/net"
+import { Connection, NetError, NetworkFault, Socket } from "std/net"
 import { Permit, Permits, permits } from "std/permit"
 import { timeout } from "std/task"
 import { monotonic } from "std/time"
 import { TlsConnection } from "std/tls"
 
-/// A connection that is not encrypted.
-type Plain = { c: Connection }
-
-/// A connection that TLS encrypts.
-type Secure = { c: TlsConnection }
-
-/// A connection to a server.
-export to "./postgres", "./mysql", "./sqlpool", "./redis" type Wire = Plain | Secure
-
-impl Wire {
-    /// Connects to `port` of `host`, or to the Unix socket at `host` if that
-    /// is a path.
-    fn open(host: String, port: Int64) -> Result<Wire, NetError> {
-        let c = if host.startsWith("/") { await Connection.openPath(host) } else { await Connection.open(host, port) }
-        return Ok(Plain { c: c? })
-    }
-
+/// A connection to a server, which may be encrypted after its first messages.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" protocol Wire: Socket {
     /// Speaks TLS from here, as `TlsConnection.over` does.
-    fn encrypted(consume self, host: String, roots: String) -> Result<Wire, NetError> {
-        return match consume self {
-            Plain(c) => match await TlsConnection.over(c, host, roots) {
-                Ok(t) => Ok(Secure { c: t }),
-                Err(e) => Err(e),
-            },
-            Secure(c) => Ok(Secure { c: c }),
-        }
+    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError>
+
+    fn isEncrypted(self) -> Bool
+}
+
+impl Wire for Connection {
+    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError> {
+        return Ok(await TlsConnection.over(self, host, roots)?)
     }
 
     fn isEncrypted(self) -> Bool {
-        return match self { Plain(_) => false, Secure(_) => true }
+        return false
+    }
+}
+
+impl Wire for TlsConnection {
+    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError> {
+        return Ok(self)
     }
 
-    fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
-        return match self {
-            Plain(c) => await c.write(b),
-            Secure(c) => await c.write(b),
-        }
+    fn isEncrypted(self) -> Bool {
+        return true
     }
+}
 
-    fn read(self) -> Result<Array<UInt8>, NetError> {
-        return match self {
-            Plain(c) => await c.read(65536),
-            Secure(c) => await c.read(65536),
-        }
-    }
+/// Connects to `port` of `host`, or to the Unix socket at `host` if that is a
+/// path.
+export to "./postgres", "./mysql", "./sqlpool", "./redis" fn openWire(host: String, port: Int64) -> Result<any Wire, NetError> {
+    let c = if host.startsWith("/") { await Connection.openPath(host) } else { await Connection.open(host, port) }
+    return Ok(c?)
 }
 
 /// What a server sent: `bytes` holds it, read up to `at`.
@@ -67,13 +55,13 @@ impl Inbox {
 
     /// Waits until `n` bytes past `at` are there. What was read leaves the
     /// buffer first, so no message moves while it is read.
-    fn need(modify self, wire: Wire, n: Int64) -> Result<Bool, NetError> {
+    fn need(modify self, wire: any Wire, n: Int64) -> Result<Bool, NetError> {
         while self.bytes.length - self.at < n {
             if self.at > 0 {
                 self.bytes = self.bytes.slice(self.at)
                 self.at = 0
             }
-            let more = await wire.read()?
+            let more = await wire.read(65536)?
             if more.length == 0 {
                 return Err(NetworkFault("the server closed the connection"))
             }
@@ -194,7 +182,7 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" type Place = {
 /// a transaction, `T` in one, `E` in one that failed, and 0 while an answer is
 /// under way, so a connection whose answer was cut off is never used again.
 export to "./postgres", "./mysql", "./sqlpool", "./redis" type Line = {
-    export wire: Wire,
+    export wire: any Wire,
     export came: Inbox,
     export known: Map<String, Int64>,
     export state: UInt8,

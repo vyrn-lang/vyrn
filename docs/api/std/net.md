@@ -5,7 +5,7 @@ lookup, for protocols that std does not speak yet.
 
 ```vyrn
 import { print } from "std/io"
-import { Connection, NetError } from "std/net"
+import { Connection, NetError, Socket } from "std/net"
 
 fn greet() -> Result<String, NetError> {
     let c = await Connection.open("127.0.0.1", 6379)?
@@ -138,6 +138,83 @@ fn lookupHost(host: String) -> Result<Array<String>, NetError>
 The addresses of `host` as digits, such as `93.184.216.34` or `::1`, in the
 order the system would try them. An address is its own.
 
+## ReadLimit
+
+```vyrn
+type ReadLimit = Int64 where value > 0
+```
+
+The most bytes one read takes.
+
+## Input
+
+```vyrn
+protocol Input { fn read(self, most: ReadLimit) -> Result<Array<UInt8>, NetError>; fn readWithin(self, limit: Duration, most: ReadLimit) -> Result<Option<Array<UInt8>>, NetError>; fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> }
+```
+
+What another program sends.
+
+### `fn read(self, most: ReadLimit) -> Result<Array<UInt8>, NetError>`
+
+The next bytes that came, at most `most` of them. The array is empty when the
+other side sends no more. An encrypted connection that is cut off is `ConnectionClosed`.
+
+### `fn readWithin(self, limit: Duration, most: ReadLimit) -> Result<Option<Array<UInt8>>, NetError>`
+
+`read`, or `None` if nothing came within `limit`.
+
+### `fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError>`
+
+Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
+
+## Output
+
+```vyrn
+protocol Output { fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> }
+```
+
+What another program gets.
+
+### `fn write(self, b: Array<UInt8>) -> Result<Bool, NetError>`
+
+Sends `b` whole.
+
+## Socket
+
+```vyrn
+protocol Socket { fn finish(self) -> Result<Bool, NetError>; fn directions(consume self) -> Directions }
+```
+
+A connection to another program: a `Connection`, or a `TlsConnection` of
+`std/tls`. `any Socket` holds either, and an import of `Socket` brings what it
+reads and writes with.
+
+```vyrn
+fn greet(c: any Socket) -> Result<Array<UInt8>, NetError> {
+    await c.write(bytes("PING\r\n"))?
+    return await c.read(1024)
+}
+```
+
+### `fn finish(self) -> Result<Bool, NetError>`
+
+Says that no more bytes follow. The other side's still come.
+
+### `fn directions(consume self) -> Directions`
+
+The two directions as values of their own, so a task may read while
+another writes.
+
+## Directions
+
+```vyrn
+type Directions = { input: any Input, output: any Output }
+```
+
+The two directions of a connection that was split. The connection closes
+when both are released, and the release of `output` says that no more bytes
+follow.
+
 ## Connection
 
 ```vyrn
@@ -163,113 +240,6 @@ fn Connection.openPath(path: String) -> Result<Connection, NetError>
 ```
 
 Connects to the Unix socket at `path`.
-
-## Connection.read
-
-```vyrn
-fn Connection.read(self: Connection, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError>
-```
-
-The next bytes that came, at most `most` of them. The array is empty when the
-other side sends no more.
-
-## Connection.readWithin
-
-```vyrn
-fn Connection.readWithin(self: Connection, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
-```
-
-`read`, or `None` if nothing came within `limit`.
-
-## Connection.readExactly
-
-```vyrn
-fn Connection.readExactly(self: Connection, n: Int64) -> Result<Array<UInt8>, NetError>
-```
-
-Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
-
-## Connection.write
-
-```vyrn
-fn Connection.write(self: Connection, b: Array<UInt8>) -> Result<Bool, NetError>
-```
-
-Sends `b` whole.
-
-## Connection.finish
-
-```vyrn
-fn Connection.finish(self: Connection) -> Result<Bool, NetError>
-```
-
-Says that no more bytes follow. The other side's still come.
-
-## Connection.directions
-
-```vyrn
-fn Connection.directions(consume self: Connection) -> Directions
-```
-
-The two directions as values of their own, so a task may read while
-another writes.
-
-## Directions
-
-```vyrn
-type Directions = { input: Input, output: Output }
-```
-
-The two directions of a connection that was split. The connection closes
-when both are released.
-
-## Input
-
-```vyrn
-type Input = { socket: Held }
-```
-
-What the other side sends.
-
-## Output
-
-```vyrn
-type Output = { socket: Held }
-```
-
-What the other side gets. Its release says that no more bytes follow.
-
-## Input.read
-
-```vyrn
-fn Input.read(self: Input, most: Int64 where value > 0) -> Result<Array<UInt8>, NetError>
-```
-
-`Connection.read`.
-
-## Input.readWithin
-
-```vyrn
-fn Input.readWithin(self: Input, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
-```
-
-`read`, or `None` if nothing came within `limit`.
-
-## Input.readExactly
-
-```vyrn
-fn Input.readExactly(self: Input, n: Int64) -> Result<Array<UInt8>, NetError>
-```
-
-`Connection.readExactly`.
-
-## Output.write
-
-```vyrn
-fn Output.write(self: Output, b: Array<UInt8>) -> Result<Bool, NetError>
-```
-
-`Connection.write`.
 
 ## Listener
 

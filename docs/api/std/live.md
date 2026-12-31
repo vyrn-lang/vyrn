@@ -29,7 +29,7 @@ Mounts `feed` as an event stream at `pattern`. Its policy is `std/http`'s
 ## ws
 
 ```vyrn
-fn ws(pattern: String, talk: consume Talk) -> Socket
+fn ws(pattern: String, talk: consume Talk) -> SocketRoute
 ```
 
 Mounts `talk` as a WebSocket at `pattern`: it runs in a task of its own for

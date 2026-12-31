@@ -11,13 +11,14 @@
 import { Duration } from "std/duration"
 import { assertEq } from "std/assert"
 import { NoReply, lengthOf, lists, part } from "std/http1"
-import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/httpwire"
+import { Address, Reader, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/httpwire"
+import { Socket } from "std/net"
 import { Header, HeaderValue, Response, headerOf } from "std/message"
 import { isNone } from "std/option"
 import { monotonic } from "std/time"
 
 /// A connection that waits for its next request, and since when.
-type Idle = { origin: String, wire: Wire, since: Duration }
+type Idle = { origin: String, wire: any Socket, since: Duration }
 
 let mut idle: Array<Idle> = []
 
@@ -65,12 +66,8 @@ fn isRepeatable(method: String) -> Bool {
 
 /// Whether `w`, which waited, is open and silent. One that ended has its end to
 /// read, and bytes nobody asked for belong to no request.
-fn isQuiet(w: Wire) -> Bool {
-    let got = match w {
-        Plain(c) => await c.readWithin(Duration.nanos(0), 1),
-        Secure(c) => await c.readWithin(Duration.nanos(0), 1),
-    }
-    return match got {
+fn isQuiet(w: any Socket) -> Bool {
+    return match await w.readWithin(Duration.nanos(0), 1) {
         Ok(None) => true,
         Ok(Some(_)) => false,
         Err(_) => false,
@@ -79,10 +76,10 @@ fn isQuiet(w: Wire) -> Bool {
 
 /// The connection to `origin` that waited least, taken out of `idle`; the ones
 /// that waited too long are closed.
-fn takeIdle(origin: String) -> Option<Wire> {
+fn takeIdle(origin: String) -> Option<any Socket> {
     let now = monotonic()
     let mut i = idle.length
-    let mut found: Option<Wire> = None
+    let mut found: Option<any Socket> = None
     let mut newest = -1
     while i > 0 {
         i = i - 1

@@ -9,7 +9,7 @@
 /// stays exactly as it was; it is what the pages call, and it needed no file.
 import { Duration } from "std/duration"
 import { Request } from "std/message"
-import { event, http, Frames, Live, Policy, Route, Socket, Wire, GET, POST } from "std/http"
+import { event, http, Frames, Live, Policy, Route, SocketRoute, Wire, GET, POST } from "std/http"
 import { sse, ws } from "std/live"
 import { recent, byId, create } from http("./pastes")
 import { WebSocket } from "std/websocket"
@@ -81,6 +81,6 @@ fn socketTail(client: WebSocket, req: Request, ps: Map<String, String>) {
 /// 1001 ("going away") rather than 1000, because this feed ends by catching up
 /// and the client is meant to come back — the same statement `retryAfter` makes
 /// on the SSE side, in the vocabulary this transport has for it.
-export fn sockets() -> Array<Socket> {
+export fn sockets() -> Array<SocketRoute> {
     return [ws("/pastes/socket", socketTail).closeCode(1001).maxFrame(65536)]
 }

@@ -28,7 +28,7 @@ import { Listener, NetError } from "std/net"
 import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
-    Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool,
+    Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool, openWire,
     parseAddress, seatIn, textOf,
 } from "std/wire"
 
@@ -226,7 +226,7 @@ fn exchanged(line: modify Line, out: Array<UInt8>, n: Int64) -> Result<Array<Red
 
 /// Connects to `p`, logs in and chooses the database.
 fn entered(p: consume Place) -> Result<Line, RedisError> {
-    let mut wire = online(await Wire.open(p.host, p.port))?
+    let mut wire = online(await openWire(p.host, p.port))?
     if p.encrypted == "always" {
         wire = online(await wire.encrypted(p.host, p.roots))?
     }
