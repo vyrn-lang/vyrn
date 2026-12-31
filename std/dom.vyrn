@@ -67,13 +67,13 @@ fn firedBy(report: String) -> Fired {
 /// component that `next` leaves out loses its state.
 export fn patchView(next: consume Html) -> String {
     let ops = patchJson(diff(shown, next))
-    showView(next)
+    holdView(next)
     return ops
 }
 
 /// Makes `next` the view whose handlers [`fireEvent`] runs, for a program that shows it by
 /// itself. A component that `next` leaves out loses its state.
-export fn showView(next: consume Html) {
+export fn holdView(next: consume Html) {
     shown = next
     dropUnshown()
 }

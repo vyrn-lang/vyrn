@@ -50,10 +50,10 @@ fn patchView(next: consume Html) -> String
 Makes `next` the view and returns the ops that take the page to it, as JSON. A
 component that `next` leaves out loses its state.
 
-## showView
+## holdView
 
 ```vyrn
-fn showView(next: consume Html) -> Unit
+fn holdView(next: consume Html) -> Unit
 ```
 
 Makes `next` the view whose handlers [`fireEvent`](#fireevent) runs, for a program that shows it by

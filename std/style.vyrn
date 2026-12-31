@@ -93,15 +93,15 @@ impl Style {
 
 /// An element as selectors see it. `states` are the pseudo-classes it has now, such as
 /// `"hover"`.
-export type Element = { export tag: String, export classes: Array<String>, export attrs: Array < (String, String) >, export states: Array<String> }
+export type Styled = { export tag: String, export classes: Array<String>, export attrs: Array < (String, String) >, export states: Array<String> }
 
 /// The element `tag` with `attrs`, whose `class` gives its classes.
-export fn elementOf(tag: String, attrs: Array < (String, String) >) -> Element {
+export fn elementOf(tag: String, attrs: Array < (String, String) >) -> Styled {
     let mut classes: Array<String> = []
     for (name, value) in attrs {
         if name == "class" { for c in value.split(" ") { if c != "" { classes.push(c.copy()) } } }
     }
-    return Element { tag: tag.copy(), classes: classes, attrs: attrs.copy(), states: [] }
+    return Styled { tag: tag.copy(), classes: classes, attrs: attrs.copy(), states: [] }
 }
 
 /// A compound selector and how it hangs on the one before it: `>` by its parent, a space by
@@ -264,7 +264,7 @@ impl Sheet {
 
     /// The style of the last element of `path`, which leads to it from the root. `around` is its
     /// parent's.
-    fn styleOf(self, path: Array<Element>, around: Style, screen: Screen) -> Style {
+    fn styleOf(self, path: Array<Styled>, around: Style, screen: Screen) -> Style {
         // By weight, and among equals in order. An `!important` one is heavier than any other.
         let mut found: Array < (Int64, Int64, Int64) > = []
         for r in 0..self.rules.length {
@@ -426,7 +426,7 @@ fn heft(p: Compound) -> Int64 {
     return w
 }
 
-fn has(p: Compound, e: Element) -> Bool {
+fn has(p: Compound, e: Styled) -> Bool {
     if p.tag != "" && p.tag != e.tag { return false }
     for c in p.classes { if e.classes.indexOf(c) == None { return false } }
     for s in p.states { if e.states.indexOf(s) == None { return false } }
@@ -446,7 +446,7 @@ fn has(p: Compound, e: Element) -> Bool {
 }
 
 /// Whether the compounds up to `k` lead to the element `at` of `path`.
-fn fits(picks: Array<Compound>, k: Int64, path: Array<Element>, at: Int64) -> Bool {
+fn fits(picks: Array<Compound>, k: Int64, path: Array<Styled>, at: Int64) -> Bool {
     if at < 0 || !has(picks[k], path[at]) { return false }
     if k == 0 { return true }
     if picks[k].child { return fits(picks, k - 1, path, at - 1) }

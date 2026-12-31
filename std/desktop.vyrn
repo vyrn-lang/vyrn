@@ -17,7 +17,7 @@
 
 import { assertEq } from "std/assert"
 import { urlEncode } from "std/codecs"
-import { fireEvent, showView } from "std/dom"
+import { fireEvent, holdView } from "std/dom"
 import { Area, Canvas, Color } from "std/draw"
 import { Font } from "std/font"
 import { readFileBytes } from "std/fs"
@@ -25,7 +25,7 @@ import { Device, Gpu } from "std/gpu"
 import { Html } from "std/html"
 import { printError } from "std/io"
 import { Cpu, Kernels } from "std/kernels"
-import { Layout, Pointed, Weighted, attrOf, leadsTo, lineReach, pathName } from "std/layout"
+import { PlacedView, Pointed, Weighted, attrOf, leadsTo, lineReach, pathName } from "std/layout"
 import { floor } from "std/math"
 import { Screen, Sheet } from "std/style"
 import {
@@ -79,7 +79,7 @@ type Edit = { value: String, caret: Int64, anchor: Int64, before: String, compos
 
 /// An app without a window: a view, where its elements stand, and what the user did to them.
 export type AppPage = {
-    sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: Layout, screen: Screen, scale: Float64,
+    sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64,
     over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64,
     edit: Edit, written: Map<String, String>
 }
@@ -132,7 +132,7 @@ impl AppPage {
         let mut rules = [usual()]
         for c in css { rules.push(c.copy()) }
         return AppPage {
-            sheet: Sheet.read(rules), canvas: canvas, fonts: faces, layout: Layout.of(), screen: Screen { wide: 0.0, high: 0.0, dark: false }, scale: 1.0,
+            sheet: Sheet.read(rules), canvas: canvas, fonts: faces, layout: PlacedView.of(), screen: Screen { wide: 0.0, high: 0.0, dark: false }, scale: 1.0,
             over: None, focus: None, held: None, keys: false, x: -1.0, y: -1.0, edit: Edit { value: "", caret: 0, anchor: 0, before: "", composing: "" }, written: [:]
         }
     }
@@ -155,7 +155,7 @@ impl AppPage {
             self.over = over
             self.place(view)
         }
-        showView(view)
+        holdView(view)
         if let Some(path) = self.focus.copy() {
             let b = self.boxAt(path)
             if b < 0 { self.focus = None } else if self.writes(b) {

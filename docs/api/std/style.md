@@ -83,10 +83,10 @@ fn Style.below(self: Style) -> Style
 
 What a child of an element of this style starts from.
 
-## Element
+## Styled
 
 ```vyrn
-type Element = { tag: String, classes: Array<String>, attrs: Array<(String, String)>, states: Array<String> }
+type Styled = { tag: String, classes: Array<String>, attrs: Array<(String, String)>, states: Array<String> }
 ```
 
 An element as selectors see it. `states` are the pseudo-classes it has now, such as
@@ -95,7 +95,7 @@ An element as selectors see it. `states` are the pseudo-classes it has now, such
 ## elementOf
 
 ```vyrn
-fn elementOf(tag: String, attrs: Array<(String, String)>) -> Element
+fn elementOf(tag: String, attrs: Array<(String, String)>) -> Styled
 ```
 
 The element `tag` with `attrs`, whose `class` gives its classes.
@@ -139,7 +139,7 @@ fn Sheet.rule(modify self: Sheet, head: String, body: String, only: Array<String
 ## Sheet.styleOf
 
 ```vyrn
-fn Sheet.styleOf(self: Sheet, path: Array<Element>, around: Style, screen: Screen) -> Style
+fn Sheet.styleOf(self: Sheet, path: Array<Styled>, around: Style, screen: Screen) -> Style
 ```
 
 The style of the last element of `path`, which leads to it from the root. `around` is its

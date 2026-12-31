@@ -8,7 +8,7 @@ import { Area, Canvas, Face } from "std/draw"
 import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text } from "std/html"
 import { floor, round } from "std/math"
 import { Line, Paragraph } from "std/paragraph"
-import { Element, Length, Screen, Sheet, Style, elementOf } from "std/style"
+import { Styled, Length, Screen, Sheet, Style, elementOf } from "std/style"
 
 /// A font of an app: its family, how bold it is as `font-weight` counts, and its place in the canvas.
 export type Weighted = { export family: String, export weight: Int64, export face: Face }
@@ -28,7 +28,7 @@ export type Box = {
 export type Seen = { export box: Int64, export clip: Area, export opacity: Float64 }
 
 /// The boxes of a view. `scrolled` says how far each element is scrolled, by its path.
-export type Layout = {
+export type PlacedView = {
     export boxes: Array<Box>, export order: Array<Seen>, export scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64>
 }
 
@@ -106,8 +106,8 @@ fn asked(size: Option<Length>, whole: Float64, rim: Float64, borderBox: Bool) ->
     return bigger(l.within(whole) + (if borderBox { 0.0 } else { rim }), rim)
 }
 
-impl Layout {
-    fn of() -> Layout { return Layout { boxes: [], order: [], scrolled: [:], spread: [], paragraphs: [], known: [:] } }
+impl PlacedView {
+    fn of() -> PlacedView { return PlacedView { boxes: [], order: [], scrolled: [:], spread: [], paragraphs: [], known: [:] } }
 
     /// Places `view` in a window of the size of `screen`.
     fn show(modify self, view: Html, sheet: Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) {
@@ -118,7 +118,7 @@ impl Layout {
             self.paragraphs = []
             self.known = [:]
         }
-        let mut path: Array<Element> = []
+        let mut path: Array<Styled> = []
         let mut place: Array<Int64> = []
         let root = self.build(view, sheet, Style.of(), path, place, 0, 1, screen, at, fonts, page)
         if root < 0 { return }
@@ -155,7 +155,7 @@ impl Layout {
     }
 
     /// The box of `node`, or -1 if it shows nothing. `place` leads to it, and `path` to its parent.
-    fn build(modify self, node: Html, sheet: Sheet, around: Style, path: modify Array<Element>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64 {
+    fn build(modify self, node: Html, sheet: Sheet, around: Style, path: modify Array<Styled>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64 {
         if let El(tag, given, kids) = node {
             let attrs = attrsOf(given)
             let mut e = elementOf(tag, attrs)

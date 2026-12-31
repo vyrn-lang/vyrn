@@ -36,7 +36,7 @@ The fonts in the files `paths`, each of weight 400. A file that is no font is le
 ## AppPage
 
 ```vyrn
-type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: Layout, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String> }
+type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String> }
 ```
 
 An app without a window: a view, where its elements stand, and what the user did to them.

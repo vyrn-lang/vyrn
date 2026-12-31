@@ -39,10 +39,10 @@ type Seen = { box: Int64, clip: Area, opacity: Float64 }
 
 A box in the order of drawing: what of the window it may color, and how much of it is seen.
 
-## Layout
+## PlacedView
 
 ```vyrn
-type Layout = { boxes: Array<Box>, order: Array<Seen>, scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64> }
+type PlacedView = { boxes: Array<Box>, order: Array<Seen>, scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64> }
 ```
 
 The boxes of a view. `scrolled` says how far each element is scrolled, by its path.
@@ -79,187 +79,187 @@ fn attrOf(attrs: Array<(String, String)>, name: String) -> Option<String>
 
 The value of attribute `name`.
 
-## Layout.of
+## PlacedView.of
 
 ```vyrn
-fn Layout.of() -> Layout
+fn PlacedView.of() -> PlacedView
 ```
 
-## Layout.show
+## PlacedView.show
 
 ```vyrn
-fn Layout.show(modify self: Layout, view: Html, sheet: Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Unit
+fn PlacedView.show(modify self: PlacedView, view: Html, sheet: Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Unit
 ```
 
 Places `view` in a window of the size of `screen`.
 
-## Layout.gather
+## PlacedView.gather
 
 ```vyrn
-fn Layout.gather(modify self: Layout, page: Canvas) -> Unit
+fn PlacedView.gather(modify self: PlacedView, page: Canvas) -> Unit
 ```
 
 Gives each element whose words stand in the row around it the area of those words.
 
-## Layout.build
+## PlacedView.build
 
 ```vyrn
-fn Layout.build(modify self: Layout, node: Html, sheet: Sheet, around: Style, path: modify Array<Element>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64
+fn PlacedView.build(modify self: PlacedView, node: Html, sheet: Sheet, around: Style, path: modify Array<Styled>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64
 ```
 
 The box of `node`, or -1 if it shows nothing. `place` leads to it, and `path` to its parent.
 
-## Layout.worded
+## PlacedView.worded
 
 ```vyrn
-fn Layout.worded(modify self: Layout, said: String, around: Style, face: Face, place: Array<Int64>, page: Canvas) -> Int64
+fn PlacedView.worded(modify self: PlacedView, said: String, around: Style, face: Face, place: Array<Int64>, page: Canvas) -> Int64
 ```
 
 The box of a text in an element of `style`.
 
-## Layout.blank
+## PlacedView.blank
 
 ```vyrn
-fn Layout.blank(self: Layout, k: Int64) -> Bool
+fn PlacedView.blank(self: PlacedView, k: Int64) -> Bool
 ```
 
-## Layout.grouped
+## PlacedView.grouped
 
 ```vyrn
-fn Layout.grouped(modify self: Layout, inside: Array<Int64>, style: Style, face: Face, place: Array<Int64>, page: Canvas) -> Array<Int64>
+fn PlacedView.grouped(modify self: PlacedView, inside: Array<Int64>, style: Style, face: Face, place: Array<Int64>, page: Canvas) -> Array<Int64>
 ```
 
 `inside` with each run of texts and inline elements in a row of its own, as a block holds
 them. In a flexbox each stands by itself, and white space between them is nothing.
 
-## Layout.flowing
+## PlacedView.flowing
 
 ```vyrn
-fn Layout.flowing(modify self: Layout, k: Int64, out: modify Array<Int64>, page: Canvas) -> Unit
+fn PlacedView.flowing(modify self: PlacedView, k: Int64, out: modify Array<Int64>, page: Canvas) -> Unit
 ```
 
 Adds box `k` of a row to `out`: a text and plain inline elements word by word, so that a
 line may end in them.
 
-## Layout.flows
+## PlacedView.flows
 
 ```vyrn
-fn Layout.flows(self: Layout, i: Int64) -> Array<Int64>
+fn PlacedView.flows(self: PlacedView, i: Int64) -> Array<Int64>
 ```
 
-## Layout.natural
+## PlacedView.natural
 
 ```vyrn
-fn Layout.natural(self: Layout, i: Int64, most: Bool) -> Float64
+fn PlacedView.natural(self: PlacedView, i: Int64, most: Bool) -> Float64
 ```
 
 How wide box `i` is by what it holds: on one line if `most`, else with each line as
 short as it goes.
 
-## Layout.ends
+## PlacedView.ends
 
 ```vyrn
-fn Layout.ends(self: Layout, i: Int64) -> Float64
+fn PlacedView.ends(self: PlacedView, i: Int64) -> Float64
 ```
 
 How wide the spaces at the ends of a text are.
 
-## Layout.fit
+## PlacedView.fit
 
 ```vyrn
-fn Layout.fit(modify self: Layout, i: Int64, wide: Float64, high: Float64, whole: Float64, page: Canvas) -> Unit
+fn PlacedView.fit(modify self: PlacedView, i: Int64, wide: Float64, high: Float64, whole: Float64, page: Canvas) -> Unit
 ```
 
 Gives box `i` the width `wide` and places what is in it. `high` is its height, or -1 if what
 it holds says so. `whole` is the height a part is measured against, or -1.
 
-## Layout.corner
+## PlacedView.corner
 
 ```vyrn
-fn Layout.corner(self: Layout, i: Int64) -> (Float64, Float64)
+fn PlacedView.corner(self: PlacedView, i: Int64) -> (Float64, Float64)
 ```
 
 Where the content of box `i` starts.
 
-## Layout.across
+## PlacedView.across
 
 ```vyrn
-fn Layout.across(self: Layout, k: Int64, inner: Float64, stretch: Bool) -> Float64
+fn PlacedView.across(self: PlacedView, k: Int64, inner: Float64, stretch: Bool) -> Float64
 ```
 
 The width of box `k` in a column `inner` wide: all of it if `stretch`.
 
-## Layout.aside
+## PlacedView.aside
 
 ```vyrn
-fn Layout.aside(modify self: Layout, k: Int64, x: Float64, free: Float64, inner: Float64, how: String) -> Unit
+fn PlacedView.aside(modify self: PlacedView, k: Int64, x: Float64, free: Float64, inner: Float64, how: String) -> Unit
 ```
 
 Moves box `k` to `x`, where margins of `auto` share the `free` units beside it.
 
-## Layout.stack
+## PlacedView.stack
 
 ```vyrn
-fn Layout.stack(modify self: Layout, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64
+fn PlacedView.stack(modify self: PlacedView, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64
 ```
 
 Places the boxes in `i` one below the other. The margins between two are one: the larger.
 
-## Layout.column
+## PlacedView.column
 
 ```vyrn
-fn Layout.column(modify self: Layout, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64
+fn PlacedView.column(modify self: PlacedView, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64
 ```
 
-## Layout.share
+## PlacedView.share
 
 ```vyrn
-fn Layout.share(self: Layout, kids: Array<Int64>, lengths: modify Array<Float64>, least: Array<Float64>, room: Float64, a: Int64, b: Int64, whole: Float64) -> Unit
+fn PlacedView.share(self: PlacedView, kids: Array<Int64>, lengths: modify Array<Float64>, least: Array<Float64>, room: Float64, a: Int64, b: Int64, whole: Float64) -> Unit
 ```
 
 Lets each of `kids` grow into `free` units of room, or shrink out of them.
 
-## Layout.row
+## PlacedView.row
 
 ```vyrn
-fn Layout.row(modify self: Layout, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64
+fn PlacedView.row(modify self: PlacedView, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64
 ```
 
-## Layout.leans
+## PlacedView.leans
 
 ```vyrn
-fn Layout.leans(self: Layout, k: Int64, items: String) -> String
+fn PlacedView.leans(self: PlacedView, k: Int64, items: String) -> String
 ```
 
-## Layout.baseline
+## PlacedView.baseline
 
 ```vyrn
-fn Layout.baseline(self: Layout, i: Int64, page: Canvas) -> Float64
+fn PlacedView.baseline(self: PlacedView, i: Int64, page: Canvas) -> Float64
 ```
 
 How far below its top the first line of box `i` stands.
 
-## Layout.settle
+## PlacedView.settle
 
 ```vyrn
-fn Layout.settle(modify self: Layout, i: Int64, x: Float64, y: Float64, clip: Area, held: Area, opacity: Float64, page: Canvas) -> Unit
+fn PlacedView.settle(modify self: PlacedView, i: Int64, x: Float64, y: Float64, clip: Area, held: Area, opacity: Float64, page: Canvas) -> Unit
 ```
 
 Moves box `i` and all in it to their places in the window, and puts them in order. `held` is
 the box that those with a place of their own in it are measured by.
 
-## Layout.pinned
+## PlacedView.pinned
 
 ```vyrn
-fn Layout.pinned(modify self: Layout, k: Int64, held: Area, page: Canvas) -> Unit
+fn PlacedView.pinned(modify self: PlacedView, k: Int64, held: Area, page: Canvas) -> Unit
 ```
 
 Gives box `k` its place in `held` by its `inset`.
 
-## Layout.hit
+## PlacedView.hit
 
 ```vyrn
-fn Layout.hit(self: Layout, x: Float64, y: Float64) -> Int64
+fn PlacedView.hit(self: PlacedView, x: Float64, y: Float64) -> Int64
 ```
 
 The topmost box at a place, or -1.
