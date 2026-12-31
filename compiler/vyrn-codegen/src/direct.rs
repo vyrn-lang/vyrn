@@ -13880,15 +13880,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.core_bind(b, *n, place, info.ty.clone());
                 }
                 // A move of a layout: the name takes the moved name's place and slot extent.
-                St::Let(n, Rhs::Val(Val::Name(x))) if self.core_renames(*n).is_some() => {
+                St::Let(n, rhs) if self.core_renames(*n).is_some() => {
                     let info = &body.names[n.index()];
-                    let Some((place, _)) = self.core_place(*x) else {
+                    let x = self.core_renames(*n).expect("the guard's");
+                    let Some((place, _)) = self.core_place(x) else {
                         return internal("a move of a name with no place", info.line);
                     };
-                    self.core_hand_slot(&ends, *x, *n);
+                    self.core_hand_slot(&ends, x, *n);
                     self.core_bind(b, *n, place, info.ty.clone());
+                    self.core_cross_check(m, b, *n, rhs)?;
                 }
-                St::Let(n, _) if self.core_copies(*n).is_some() => {
+                St::Let(n, rhs) if self.core_copies(*n).is_some() => {
                     let line = body.names[n.index()].line;
                     let Some(p) = self.core_copies(*n) else {
                         return internal("a copy of no place", line);
@@ -13904,6 +13906,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.core_step(b, off);
                     agg_landed(b, l.size, false);
                     self.core_bind(b, *n, Place::Slot(slot), ty);
+                    self.core_cross_check(m, b, *n, rhs)?;
                 }
                 // An aggregate call result, written through the out-pointer ([`Fn_::out_ptr`])
                 // into the binding's slot, into the caller's storage when the next `return`
@@ -16523,6 +16526,59 @@ impl<'a, 'p> Fn_<'a, 'p> {
         None
     }
 
+    /// The name a row binds whole, and the type it is bound as: a move, or the constructor
+    /// `T(x)` of a type with a `where` over a layout that is no record, such as a `Map`. `T`
+    /// is held as its base is, so the row binds `x` and then checks it
+    /// ([`Fn_::core_cross_check`]).
+    fn core_bound<'t>(&'t self, rhs: &Rhs, ty: &'t Type) -> Option<(Name, &'t Type)> {
+        match rhs {
+            Rhs::Val(Val::Name(x)) => Some((*x, ty)),
+            Rhs::Call {
+                callee, args, kind, ..
+            } if matches!(kind, Callee::Named | Callee::Proven) => {
+                let [(Arg::Val(Val::Name(x)), vyrn_frontend::ast::Capability::Consume)] =
+                    args.as_slice()
+                else {
+                    return None;
+                };
+                let decl = self.cx.types.get(callee)?;
+                let crosses = decl.predicate.is_some()
+                    && !matches!(decl.base, Type::Record(_))
+                    && matches!(self.cx.repr(&decl.base, 0), Ok(Repr::Agg(_)));
+                crosses.then_some((*x, &decl.base))
+            }
+            _ => None,
+        }
+    }
+
+    /// Checks the layout `n` that the constructor `rhs` made ([`Fn_::core_bound`]); a move,
+    /// or a crossing the checker proved, checks nothing.
+    fn core_cross_check(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        n: Name,
+        rhs: &Rhs,
+    ) -> Result<(), String> {
+        let Rhs::Call {
+            callee,
+            kind: Callee::Named,
+            ..
+        } = rhs
+        else {
+            return Ok(());
+        };
+        let Some(decl) = self.cx.types.get(callee).cloned() else {
+            return Ok(());
+        };
+        let info = &self.body().names[n.index()];
+        let (ty, line) = (info.ty.clone(), info.line);
+        self.core_val(m, b, &Val::Name(n), &ty, line)?;
+        self.emit_validation(m, b, &decl, &ty, line)?;
+        b.ins(&Instruction::Drop);
+        Ok(())
+    }
+
     /// The place the layout name `n` holds a copy of: a layout that owns no heap, a take,
     /// or a move that is no rename. A store may fill that place while the name lives
     /// ([`Fn_::core_alias`]), so the name takes a slot and the bytes.
@@ -16533,21 +16589,24 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return None;
         }
         let value = !info.heap && !self.owns_heap(&info.ty);
+        let mut to = &info.ty;
         let p = match self.one_let(n) {
             Some(Rhs::Take(p)) => p.clone(),
             Some(Rhs::Read(p)) if value => p.clone(),
             // A move [`Fn_::core_renames`] refuses takes the bytes, as a take
             // does: the kernel refuses a read of `x` before its next store. `x` may be a
             // payload read out of a value that is kept, whose release walks around it.
-            Some(Rhs::Val(Val::Name(x))) if value || (info.heap && !info.borrow) => {
-                vyrn_frontend::core::Place::Name(*x)
+            Some(rhs) if value || (info.heap && !info.borrow) => {
+                let (x, at) = self.core_bound(rhs, &info.ty)?;
+                to = at;
+                vyrn_frontend::core::Place::Name(x)
             }
             _ => return None,
         };
         (!matches!(p, vyrn_frontend::core::Place::Key(..))
             && self
                 .core_place_ty(&p)
-                .is_some_and(|t| self.core_as_is(&t, &info.ty)))
+                .is_some_and(|t| self.core_as_is(&t, to)))
         .then_some(p)
     }
 
@@ -16564,9 +16623,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return None;
         }
         // Only a move is a rename, so only a move pays for the rows after it.
-        let Some(Rhs::Val(Val::Name(x))) = self.one_let(n) else {
-            return None;
-        };
+        let (x, to) = self.core_bound(self.one_let(n)?, &info.ty)?;
+        let x = &x;
         let mut written = Vec::new();
         match core_after(&body.stmts, n) {
             Some(after) => after
@@ -16600,7 +16658,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 || self.core_alias(*x).is_some()
                 || self.core_renames(*x).is_some());
         ((joins || param || borrow || (!info.borrow && self.owns_heap(&info.ty) && !from.borrow))
-            && self.core_as_is(&from.ty, &info.ty)
+            && self.core_as_is(&from.ty, to)
             && (joins || unwritten(*x)))
         .then_some(*x)
     }
