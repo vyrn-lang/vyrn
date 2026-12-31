@@ -108,6 +108,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         proved: false,
         written: None,
         sum: None,
+        limit: None,
         released: false,
         line,
     }

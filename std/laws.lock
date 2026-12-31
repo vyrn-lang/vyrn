@@ -777,9 +777,10 @@ serve	clientAddress
 simd	Simd.lane
 simd	Simd.replaceLane
 simd	Simd.total
-simd	Simd.anyTrue
-simd	Simd.allTrue
-simd	Simd.select
+simd	SimdMask.lane
+simd	SimdMask.anyTrue
+simd	SimdMask.allTrue
+simd	SimdMask.select
 slots	newSlots
 slots	insert
 slots	alive
