@@ -683,6 +683,8 @@ examples/fnvalstore.vyrn	showResult	yes	no, its effect set is alloc, write-outpu
 examples/fnvalstore.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output, module-state
 examples/fnvalstore.vyrn	defer	yes	no, its effect set is alloc
 examples/fnvalstore.vyrn	force	no, it calls a function value	no, its effect set is alloc
+examples/fonts.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output, fs-read, module-state
+examples/fonts.vyrn	show	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/foreach.vyrn	sumFixed	yes	no, `squares` is Array<Int64, 5>, not an integer, Float32, Bool or a read array or record of them
 examples/foreach.vyrn	countLongWords	yes	no, its effect set is alloc, write-output
 examples/foreach.vyrn	main	yes	no, its effect set is alloc, write-output
@@ -2593,6 +2595,7 @@ site/app/apidoc.vyrn	sigEnd	no, it keeps an index check	no, `toks` is Array<Toke
 site/app/apidoc.vyrn	trimTail	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	declAt	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	implOwner	no, it keeps an index check	no, its effect set is alloc
+site/app/apidoc.vyrn	privateTypes	yes	no, its effect set is alloc
 site/app/apidoc.vyrn	exportsOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	isInternal	yes	no, `toks` is Array<Token>, not an integer, Float32, Bool or a read array or record of them
 site/app/apidoc.vyrn	statesLanguage	yes	no, `toks` is Array<Token>, not an integer, Float32, Bool or a read array or record of them
@@ -3976,6 +3979,52 @@ std/fncode.vyrn	Translation.reading	yes	no, its effect set is alloc
 std/fncode.vyrn	digit	yes	yes, packed UInt8
 std/fncode.vyrn	translation	yes	no, its effect set is alloc
 std/fncode.vyrn	refused	yes	no, its effect set is alloc
+std/font.vyrn	Font.read	yes	no, its effect set is alloc
+std/font.vyrn	Font.glyph	yes	no, `self` is Font, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Font.advance	yes	no, `self` is Font, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Font.kern	yes	no, `self` is Font, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Font.draw	no, it calls `Tables.outline`, which is not trap-free	no, its effect set is alloc
+std/font.vyrn	Tables.u8	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.u16	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.i16	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.u32	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.named	yes	no, its effect set is alloc
+std/font.vyrn	Tables.table	yes	no, its effect set is alloc
+std/font.vyrn	Tables.entry	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.sized	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.past	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.operand	yes	no, its effect set is alloc
+std/font.vyrn	Tables.subroutines	yes	no, its effect set is alloc
+std/font.vyrn	Tables.glyph	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.advance	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.trace	no, it keeps a division check	no, its effect set is alloc
+std/font.vyrn	Tables.deltas	no, it keeps an index check	no, its effect set is alloc
+std/font.vyrn	Tables.parts	no, it calls `Tables.trace`, which is not trap-free	no, its effect set is alloc
+std/font.vyrn	Tables.part	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.run	yes	no, its effect set is alloc
+std/font.vyrn	Tables.outline	no, it keeps an index check	no, its effect set is alloc
+std/font.vyrn	Tables.localOf	yes	no, its effect set is alloc
+std/font.vyrn	Tables.readPairs	yes	no, its effect set is alloc
+std/font.vyrn	Tables.covered	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.classOf	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.row	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Tables.kern	yes	no, `self` is Tables, not an integer, Float32, Bool or a read array or record of them
+std/font.vyrn	Path.move	yes	no, its effect set is alloc
+std/font.vyrn	Path.close	yes	no, its effect set is alloc
+std/font.vyrn	Path.line	yes	no, its effect set is alloc
+std/font.vyrn	Path.pieces	yes	no, `self` is Path, and WGSL has no 64-bit float
+std/font.vyrn	Path.quad	yes	no, its effect set is alloc
+std/font.vyrn	Path.curve	yes	no, its effect set is alloc
+std/font.vyrn	Machine.at	yes	no, `self` is Machine, and WGSL has no 64-bit float
+std/font.vyrn	Machine.curve	yes	no, its effect set is alloc
+std/font.vyrn	Machine.flex	yes	no, its effect set is alloc
+std/font.vyrn	Machine.step	yes	no, its effect set is alloc
+std/font.vyrn	bits	yes	yes, emulated Int64
+std/font.vyrn	fewer	yes	yes, emulated Int64
+std/font.vyrn	floor	yes	no, `x` is Float64, and WGSL has no 64-bit float
+std/font.vyrn	least	yes	no, `a` is Float64, and WGSL has no 64-bit float
+std/font.vyrn	most	yes	no, `a` is Float64, and WGSL has no 64-bit float
+std/font.vyrn	filled	no, it keeps an index check	no, its effect set is alloc
 std/forms.vyrn	Form.field	yes	no, its effect set is alloc
 std/forms.vyrn	Form.file	yes	no, its effect set is alloc
 std/forms.vyrn	formOf	no, it calls `formWithin`, which is not trap-free	no, its effect set is alloc, trap
@@ -5219,6 +5268,14 @@ std/par.vyrn	workers	yes	yes, emulated Int64
 std/par.vyrn	hands	no, it calls `load32`	no, it calls `load32`
 std/par.vyrn	share	no, it keeps a division check	no, it calls `hands`, which is not a kernel
 std/par.vyrn	min	yes	yes, emulated Int64
+std/paragraph.vyrn	Paragraph.of	yes	no, its effect set is alloc, module-state
+std/paragraph.vyrn	Paragraph.lines	no, it keeps an index check	no, its effect set is alloc
+std/paragraph.vyrn	blank	yes	yes, emulated Int64
+std/paragraph.vyrn	joins	yes	yes, emulated Int64
+std/paragraph.vyrn	stands	yes	yes, emulated Int64
+std/paragraph.vyrn	letter	yes	yes, emulated Int64
+std/paragraph.vyrn	digit	yes	yes, emulated Int64
+std/paragraph.vyrn	mayBreak	yes	no, its effect set is module-state
 std/password.vyrn	hashCost	yes	no, the value of line 32 is HashCost, not an integer, Float32, Bool or a read array or record of them
 std/password.vyrn	hashPassword	no, it calls `hashPasswordAt`, which is not trap-free	no, its effect set is alloc, random, module-state, trap
 std/password.vyrn	hashPasswordAt	no, it calls `argon2id`, which is not trap-free	no, its effect set is alloc, random, module-state, trap
