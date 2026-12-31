@@ -471,15 +471,41 @@ pub(crate) const GEN_SEP: &str = "\u{1f}";
 /// control character (#589), and each file under `std_root` spelled `std/<name>.vyrn` as a
 /// panic site spells it, so a refusal in std reads the same on every machine.
 pub fn shown_key(key: &str, std_root: Option<&str>) -> String {
-    let root = std_root.map(|r| format!("{}/", normalize(r)));
-    let shown = |part: &str| match root.as_deref().and_then(|r| part.strip_prefix(r)) {
-        Some(rest) => format!("std/{rest}"),
-        None => part.to_string(),
-    };
-    key.split(GEN_SEP)
-        .map(shown)
-        .collect::<Vec<_>>()
-        .join(" at ")
+    let mut out = String::with_capacity(key.len() + 4);
+    push_shown_key(&mut out, key, std_root);
+    out
+}
+
+/// Appends [`shown_key`] of `key` to `out`.
+fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
+    let root = std_root.map(normal);
+    for (i, part) in key.split(GEN_SEP).enumerate() {
+        if i > 0 {
+            out.push_str(" at ");
+        }
+        match root.as_deref().and_then(|r| under(part, r)) {
+            Some(rest) => {
+                out.push_str("std/");
+                out.push_str(rest);
+            }
+            None => out.push_str(part),
+        }
+    }
+}
+
+/// `path` below the folder `dir`, which ends in no slash.
+fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    path.strip_prefix(dir)?.strip_prefix('/')
+}
+
+/// [`normalize`], borrowing a path that is in that form already.
+fn normal(path: &str) -> Cow<'_, str> {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    let kept = |seg: &str| !matches!(seg, "" | "." | "..") && !seg.contains('\\');
+    match rest.split('/').all(kept) {
+        true => Cow::Borrowed(path),
+        false => Cow::Owned(normalize(path)),
+    }
 }
 
 /// Returns the importer file a generated module's banner key names
@@ -4020,7 +4046,13 @@ fn interface_parse(
         return Ok(p);
     }
     let entry = (!gen_cache_off()).then(|| {
-        let seed = format!("{INTERFACE_TAG}\0{key}\0{hash}");
+        let room = INTERFACE_TAG.len() + key.len() + hash.len() + 8;
+        let mut seed = String::with_capacity(room);
+        seed.push_str(INTERFACE_TAG);
+        seed.push('\0');
+        push_shown_key(&mut seed, key, opts.std_root.as_deref());
+        seed.push('\0');
+        seed.push_str(&hash);
         format!("interface-{}", crate::hash::sha256_hex(seed.as_bytes()))
     });
     let stored = (entry.as_deref())
@@ -4719,10 +4751,8 @@ fn recorded_gens(
         .collect();
     let consts = consts?;
     let call = gen_call(key, &consts, root_key, opts);
-    let entry_key = generator_cache_key(target, name, &call, opts);
-    cached(&entry_key, target, opts, resolver, read)?
-        .gens
-        .clone()
+    let keys = generator_cache_keys(target, name, &call, opts);
+    cached(&keys, target, opts, resolver, read)?.gens.clone()
 }
 
 /// A generator cache entry: its recorded `(input, hash)` pairs, the stamps
@@ -5528,7 +5558,7 @@ pub(crate) enum GenFault {
 /// ([`generator_opts`]): the cache, the load and check of the generator's
 /// program, and the run. An import line's generator, an annotation's and a
 /// `toJson` generator share this path and its cache. The key names the module,
-/// the gen fn, the arguments and the input roots ([`generator_cache_key`]); the
+/// the gen fn, the arguments and the input roots ([`generator_cache_keys`]); the
 /// entry records every input the run read and the generator's sources, and a
 /// hit checks each one by its stamp or its hash. `(cache, memo)`: with `cache`
 /// false the output is neither looked up nor stored; with `memo` a checked
@@ -5545,9 +5575,9 @@ pub(crate) fn generation(
     engine: Option<&crate::gen::GenEngine>,
     (read, checked): (&mut HashMap<String, Option<String>>, &mut CheckedGens),
 ) -> Result<Generated, GenFault> {
-    let sources_hash =
-        (cache && !gen_cache_off()).then(|| generator_cache_key(gen_mod_key, name, &call, inner));
-    let hit = (sources_hash.as_deref()).and_then(|k| cached(k, gen_mod_key, inner, resolver, read));
+    let keys =
+        (cache && !gen_cache_off()).then(|| generator_cache_keys(gen_mod_key, name, &call, inner));
+    let hit = (keys.as_ref()).and_then(|k| cached(k, gen_mod_key, inner, resolver, read));
     if let Some(entry) = hit {
         return Ok(Generated {
             written: entry.written.clone(),
@@ -5632,19 +5662,12 @@ pub(crate) fn generation(
     }
     // Cache the output under its recorded inputs, for the next load and the
     // LSP's per-keystroke re-analysis.
-    if let Some(sources_hash) = sources_hash.filter(|_| checked.describable) {
+    if let Some(keys) = keys.filter(|_| checked.describable) {
         let stamps = vouched_stamps(&inputs, resolver);
         let gens = in_std(gen_mod_key, inner)
             .then(|| declared_gens(gen_mod_key, &inputs, inner, resolver))
             .flatten();
-        let entry = render_cache_entry(
-            &sources_hash,
-            &inputs,
-            &stamps,
-            gens.as_deref(),
-            &out.written,
-        );
-        resolver.gen_cache_put(&sources_hash, &entry);
+        keys.put(resolver, &inputs, &stamps, gens.as_deref(), &out.written);
     }
     Ok(Generated {
         written: out.written,
@@ -5663,7 +5686,7 @@ pub fn gen_cache_off() -> bool {
 /// records still has its stamp or hashes the same. An input recorded as absent
 /// must still be absent. A hit is the thread's entry for the key from then on.
 fn cached(
-    key: &str,
+    keys: &EntryKeys<'_>,
     gen_mod_key: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
@@ -5679,11 +5702,13 @@ fn cached(
     // The entry this thread last read for the key, then the resolver's. A
     // remembered entry is validated like a read one, and skips the read and
     // the tag check, the cost of a warm keystroke's generator import.
-    let remembered = GEN_ENTRIES.with(|m| m.borrow().get(key).cloned());
+    let remembered = GEN_ENTRIES.with(|m| m.borrow().get(&keys.own).cloned());
     let hit = remembered.filter(|e| valid(e, read)).or_else(|| {
-        let text = resolver.gen_cache_get(key)?;
-        let entry = read_cache_entry(key, &text, opts.session.as_deref())?;
-        valid(&entry, read).then(|| Rc::new(entry))
+        keys.each().find_map(|(key, roots)| {
+            let text = resolver.gen_cache_get(key)?;
+            let entry = read_cache_entry(key, &text, roots, opts.session.as_deref())?;
+            valid(&entry, read).then(|| Rc::new(entry))
+        })
     })?;
     GEN_ENTRIES.with(|m| {
         let mut m = m.borrow_mut();
@@ -5692,7 +5717,7 @@ fn cached(
         if m.len() > 512 {
             m.clear();
         }
-        m.insert(key.to_string(), hit.clone());
+        m.insert(keys.own.clone(), hit.clone());
     });
     Some(hit)
 }
@@ -5968,40 +5993,161 @@ fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<
 /// generator graph on every hit. The entry records them among its inputs, so a
 /// hit checks them and misses if any changed. Two versions of a generator
 /// share one key and take turns owning the entry.
-fn generator_cache_key(
+fn generator_cache_keys<'a>(
     gen_mod_key: &str,
     name: &str,
-    call: &GenCall<'_>,
-    opts: &LoadOptions,
-) -> String {
-    let mut blob: Vec<u8> = Vec::new();
+    call: &'a GenCall<'_>,
+    opts: &'a LoadOptions,
+) -> EntryKeys<'a> {
     let mut aliases: Vec<_> = opts.aliases.iter().collect();
     aliases.sort();
     let mut inputs: Vec<&String> = call.allowed.iter().collect();
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
-    let std_root = opts.std_root.as_deref().unwrap_or("");
+    let std_root = normal(opts.std_root.as_deref().unwrap_or(""));
+    let project = normal(&call.project);
+    // A folder ends in its slash, so that `hide` finds it as it finds a path.
+    let slash = |d: &str| if d.is_empty() { "" } else { "/" };
     let parts = [
-        gen_mod_key,
-        name,
-        &call.arg_repr,
-        &call.project,
-        std_root,
-        &count,
+        [gen_mod_key, ""],
+        [name, ""],
+        [&call.arg_repr, ""],
+        [&project, slash(&project)],
+        [&std_root, slash(&std_root)],
+        [&count, ""],
     ]
     .into_iter()
-    .chain(inputs.into_iter().map(String::as_str))
+    .chain(inputs.iter().map(|i| [i.as_str(), ""]))
     .chain(
         aliases
-            .into_iter()
-            .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
+            .iter()
+            .flat_map(|(a, t)| [[a.as_str(), ""], [t.as_str(), ""]]),
     );
-    for part in parts {
-        blob.extend_from_slice(part.as_bytes());
-        blob.push(0);
+    let mut blob = String::with_capacity(1024);
+    for [part, end] in parts {
+        blob.push_str(part);
+        blob.push_str(end);
+        blob.push('\0');
     }
-    crate::hash::sha256_hex(&blob)
+    let roots = Roots::of(opts, &call.project);
+    let key = |blob: &str| crate::hash::sha256_hex(blob.as_bytes());
+    EntryKeys {
+        own: key(&blob),
+        shared: roots.hide(&blob).map(|b| key(&b)),
+        roots,
+    }
+}
+
+/// The absolute folders a load's paths start with, each without its last slash:
+/// the std tree, then the project. A shared cache entry names them by number, so
+/// two worktrees read one entry.
+#[derive(Default)]
+struct Roots<'a>([Option<Cow<'a, str>>; 2]);
+
+/// Opens a root's number in a shared entry. No path and no key holds it.
+const ROOT_MARK: char = '\u{1}';
+
+impl<'a> Roots<'a> {
+    fn of(opts: &'a LoadOptions, project: &'a str) -> Roots<'a> {
+        Roots([opts.std_root.as_deref(), Some(project)].map(|d| {
+            d.filter(|d| std::path::Path::new(d).is_absolute())
+                .map(normal)
+        }))
+    }
+
+    /// The folders with their numbers.
+    fn each(&self) -> impl Iterator<Item = (char, &str)> {
+        ('0'..)
+            .zip(&self.0)
+            .filter_map(|(i, d)| Some((i, d.as_deref()?)))
+    }
+
+    /// `text` with each root that starts a path replaced by its number. `None`
+    /// where no path starts with one, or the text holds the mark itself. A path
+    /// starts a line, a field or a quoted text; elsewhere the match is the tail
+    /// of another path.
+    fn hide(&self, text: &str) -> Option<String> {
+        if text.contains(ROOT_MARK) {
+            return None;
+        }
+        let mut out = String::new();
+        let mut from = 0;
+        let starts = text.match_indices(['\0', '\n', '\t', ':', '"', '\u{1f}']);
+        for at in std::iter::once(0).chain(starts.map(|(at, _)| at + 1)) {
+            let path = &text[at..];
+            let Some((i, rest)) = self.each().find_map(|(i, d)| Some((i, under(path, d)?))) else {
+                continue;
+            };
+            if out.is_empty() {
+                out.reserve(text.len());
+            }
+            out.push_str(&text[from..at]);
+            out.extend([ROOT_MARK, i, '/']);
+            from = text.len() - rest.len();
+        }
+        (from > 0).then(|| out + &text[from..])
+    }
+
+    /// Inverse of [`Roots::hide`] under this load's roots.
+    fn show<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let mut parts = text.split(ROOT_MARK);
+        let first = parts.next().unwrap_or_default();
+        if first.len() == text.len() {
+            return Cow::Borrowed(text);
+        }
+        let mut out = String::with_capacity(2 * text.len());
+        out.push_str(first);
+        for part in parts {
+            let root = self.each().find(|(i, _)| part.starts_with(*i));
+            out.push_str(root.map_or("", |(_, d)| d));
+            out.push_str(root.map_or(part, |_| &part[1..]));
+        }
+        Cow::Owned(out)
+    }
+}
+
+/// Where a generation's entry lies. `own` names the load's folders. `shared`
+/// has them hidden ([`Roots`]) and is `None` where the call names none.
+struct EntryKeys<'a> {
+    own: String,
+    shared: Option<String>,
+    roots: Roots<'a>,
+}
+
+impl EntryKeys<'_> {
+    /// The keys a lookup tries, each with the roots its entry hides. The own one
+    /// goes first: a worktree whose std or input differs from another's keeps
+    /// its entry, however often the other writes the shared one.
+    fn each(&self) -> impl Iterator<Item = (&str, &Roots<'_>)> {
+        const NONE: &Roots = &Roots([None, None]);
+        let shared = self.shared.as_deref().map(|k| (k, &self.roots));
+        std::iter::once((self.own.as_str(), NONE)).chain(shared)
+    }
+
+    /// Stores a generation: under the shared key, and under the own one where a
+    /// shared entry existed that this load could not use. An output that spells
+    /// one of the folders is this worktree's alone, because the generator read
+    /// the folder's name, so it goes under the own key only.
+    fn put(
+        &self,
+        resolver: &dyn ModuleResolver,
+        inputs: &[(String, String)],
+        stamps: &Stamps,
+        gens: Option<&[GenFn]>,
+        output: &Written,
+    ) {
+        let entry = |key: &str, roots: &Roots| {
+            let text = render_cache_entry(key, inputs, stamps, gens, output, roots)?;
+            Some(resolver.gen_cache_put(key, &text))
+        };
+        let taken = |k: &str| resolver.gen_cache_get(k).is_some();
+        let own = self.shared.as_deref().is_none_or(taken);
+        let shared = (self.shared.as_deref()).and_then(|k| entry(k, &self.roots));
+        if own || shared.is_none() {
+            entry(&self.own, &Roots::default());
+        }
+    }
 }
 
 /// The current hash of a recorded generation input: a file (`resolver.read_bytes`) or
@@ -6067,26 +6213,28 @@ const ABSENT: &str = "absent";
 /// The cache entry format tag, bumped when an entry's meaning changes.
 /// [`read_cache_entry`] rejects any other tag as a miss, so the generator re-runs
 /// and overwrites the entry.
-const CACHE_ENTRY_TAG: &str = "v9";
+const CACHE_ENTRY_TAG: &str = "v10";
 
 /// Formats this compiler wrote before [`CACHE_ENTRY_TAG`]. Such an entry is
 /// stale, not foreign, so it is ignored without a warning.
-const SUPERSEDED_ENTRY_TAGS: &[&str] = &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
+const SUPERSEDED_ENTRY_TAGS: &[&str] = &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"];
 
-/// Serializes a cache entry: `v9 <tag> <N>`, then `path<TAB>hash` lines, each
+/// Serializes a cache entry: `v10 <tag> <N>`, then `path<TAB>hash` lines, each
 /// with `<TAB>stamp` where `stamps` holds one; then `-`, or the count of `gens`
 /// and one `name<TAB>params<TAB>ret` line per gen fn, `ret` `-` for `Code`, each
 /// `export to` path after another tab; then the span table and the reports
 /// ([`written_table`]), then the generated source verbatim. The tag
 /// authenticates everything after it, and [`entry_tag`] binds the lookup key
-/// into it.
+/// into it. The lines before the source name `roots` by number; `None` where
+/// the source spells one of them or a line cannot be written so.
 fn render_cache_entry(
     key: &str,
     inputs: &[(String, String)],
     stamps: &Stamps,
     gens: Option<&[GenFn]>,
     output: &Written,
-) -> String {
+    roots: &Roots<'_>,
+) -> Option<String> {
     let mut body = format!("{}\n", inputs.len());
     for (p, h) in inputs {
         input_line(&mut body, p, h, stamps);
@@ -6104,8 +6252,18 @@ fn render_cache_entry(
         body.push('\n');
     }
     body.push_str(&written_table(output));
+    if roots.each().next().is_some() {
+        body = roots.hide(&body)?;
+        let spells = |(_, dir): (char, &str)| output.source.contains(dir) || body.contains(dir);
+        if roots.each().any(spells) || output.source.contains(ROOT_MARK) {
+            return None;
+        }
+    }
     body.push_str(&output.source);
-    format!("{CACHE_ENTRY_TAG} {} {body}", entry_tag(key, &body))
+    Some(format!(
+        "{CACHE_ENTRY_TAG} {} {body}",
+        entry_tag(key, &body)
+    ))
 }
 
 /// A span table, the reports, the grammars and the islands as cache lines: the row
@@ -6250,6 +6408,7 @@ fn read_written_table<'a>(
 fn read_cache_entry(
     key: &str,
     text: &str,
+    roots: &Roots<'_>,
     session: Option<&crate::session::Session>,
 ) -> Option<CacheEntry> {
     let warn = || warn_foreign_entry(key, session);
@@ -6294,7 +6453,8 @@ fn read_cache_entry(
         warn();
         return None;
     }
-    let mut idx = first_nl + 1;
+    let text = roots.show(&text[first_nl + 1..]);
+    let mut idx = 0;
     let mut line = || {
         let nl = text[idx..].find('\n')? + idx;
         let l = &text[idx..nl];
@@ -11481,8 +11641,16 @@ mod tests {
         let key = "k";
         let inputs = [("data/a.txt".to_string(), "deadbeef".to_string())];
         let output = text("export fn n() -> Int64 { return 1 }");
-        let current = render_cache_entry(key, &inputs, &Stamps::new(), None, &output);
-        assert!(read_cache_entry(key, &current, None).is_some());
+        let current = render_cache_entry(
+            key,
+            &inputs,
+            &Stamps::new(),
+            None,
+            &output,
+            &Roots::default(),
+        )
+        .unwrap();
+        assert!(read_cache_entry(key, &current, &Roots::default(), None).is_some());
         let body = "1\ndata/a.txt\tdeadbeef\n0\n0\nx";
         let v5 = format!("v5 {} {body}", entry_tag(key, body));
         for older in [
@@ -11493,7 +11661,7 @@ mod tests {
             "v1\ndata/a.txt\tdeadbeef\nx",
         ] {
             assert!(
-                read_cache_entry(key, older, None).is_none(),
+                read_cache_entry(key, older, &Roots::default(), None).is_none(),
                 "an entry in an older format must not parse: {older:?}"
             );
         }
@@ -11557,23 +11725,99 @@ mod tests {
                 export_to: Vec::new(),
             },
         ];
-        let entry = render_cache_entry("k", &inputs, &stamps, Some(&gens), &written);
-        let read = read_cache_entry("k", &entry, None).unwrap();
+        let entry = render_cache_entry(
+            "k",
+            &inputs,
+            &stamps,
+            Some(&gens),
+            &written,
+            &Roots::default(),
+        )
+        .unwrap();
+        let read = read_cache_entry("k", &entry, &Roots::default(), None).unwrap();
         assert_eq!(*read.inputs, inputs);
         assert_eq!(read.stamps, stamps);
         assert_eq!(read.gens, Some(gens));
         assert_eq!(read.written, written);
     }
 
+    /// Two worktrees share a generation: its key and its entry name the std tree
+    /// and the project by number, and each load reads its own folders back.
+    #[test]
+    fn a_shared_entry_reads_back_under_another_folder() {
+        let consts = [crate::consteval::ConstVal::Str("./in".into())];
+        let opts = DIRS.map(|dir| LoadOptions {
+            std_root: Some(format!("{dir}/std")),
+            alias_base: Some(format!("{dir}/app")),
+            ..Default::default()
+        });
+        let calls = [0, 1].map(|i| {
+            let importer = format!("{}/app/m.vyrn", DIRS[i]);
+            gen_call(&importer, &consts, &importer, &opts[i])
+        });
+        let [one, two] = [0, 1].map(|i| {
+            let module = format!("{}/std/g.vyrn", DIRS[i]);
+            generator_cache_keys(&module, "mk", &calls[i], &opts[i])
+        });
+        assert_ne!(one.own, two.own);
+        assert_eq!(one.shared, two.shared);
+        let key = one.shared.as_deref().unwrap();
+
+        let written = |dir: &str| Written {
+            spans: vec![SpanRow {
+                offset: 0,
+                author: Author::File {
+                    key: format!("{dir}/std/g.vyrn").into(),
+                    at: Pos { line: 1, col: 1 },
+                },
+                shown: None,
+            }],
+            grammars: vec![format!("{dir}/app/a.syntax")],
+            ..text("export fn n() -> Int64 { return 1 }")
+        };
+        let inputs = |dir: &str| [(format!("{dir}/std/g.vyrn"), "deadbeef".to_string())];
+        let render = |w: &Written| {
+            render_cache_entry(key, &inputs(DIRS[0]), &Stamps::new(), None, w, &one.roots)
+        };
+        let entry = render(&written(DIRS[0])).unwrap();
+        assert!(!entry.contains(DIRS[0]));
+        let read = read_cache_entry(key, &entry, &two.roots, None).unwrap();
+        assert_eq!(*read.inputs, inputs(DIRS[1]));
+        assert_eq!(read.written, written(DIRS[1]));
+
+        // An output or a report that spells the folder is not shared.
+        let mut spelled = written(DIRS[0]);
+        spelled.source = format!("// {}/app\n", DIRS[0]);
+        assert!(render(&spelled).is_none());
+        let mut reported = written(DIRS[0]);
+        let line = format!("warning {}/app/a.txt:1:1 x", DIRS[0]);
+        reported.reports = vec![Report { offset: 0, line }];
+        assert!(render(&reported).is_none());
+    }
+
+    /// Two absolute folders of this host.
+    const DIRS: [&str; 2] = match cfg!(windows) {
+        true => ["C:/w/one", "D:/two"],
+        false => ["/w/one", "/two"],
+    };
+
     /// A torn write or a flipped byte reads as a miss, with no panic.
     #[test]
     fn a_damaged_cache_entry_reads_as_a_miss() {
         let inputs = [("data/a.txt".to_string(), "deadbeef".to_string())];
         let output = text("export fn n() -> Int64 { return 1 }");
-        let entry = render_cache_entry("k", &inputs, &Stamps::new(), None, &output);
+        let entry = render_cache_entry(
+            "k",
+            &inputs,
+            &Stamps::new(),
+            None,
+            &output,
+            &Roots::default(),
+        )
+        .unwrap();
         for cut in 0..entry.len() {
             assert!(
-                read_cache_entry("k", &entry[..cut], None).is_none(),
+                read_cache_entry("k", &entry[..cut], &Roots::default(), None).is_none(),
                 "cut at {cut}"
             );
         }
@@ -11581,7 +11825,10 @@ mod tests {
             let mut bytes = entry.clone().into_bytes();
             bytes[at] ^= 1;
             let flipped = String::from_utf8(bytes).expect("an ASCII entry");
-            assert!(read_cache_entry("k", &flipped, None).is_none(), "byte {at}");
+            assert!(
+                read_cache_entry("k", &flipped, &Roots::default(), None).is_none(),
+                "byte {at}"
+            );
         }
     }
 
@@ -11592,9 +11839,17 @@ mod tests {
         let key = "k";
         let inputs = [("data/a.txt".to_string(), "deadbeef".to_string())];
         let output = text("export fn n() -> Int64 { return 1 }");
-        let honest = render_cache_entry(key, &inputs, &Stamps::new(), None, &output);
+        let honest = render_cache_entry(
+            key,
+            &inputs,
+            &Stamps::new(),
+            None,
+            &output,
+            &Roots::default(),
+        )
+        .unwrap();
         assert!(
-            read_cache_entry(key, &honest, None).is_some(),
+            read_cache_entry(key, &honest, &Roots::default(), None).is_some(),
             "the control"
         );
 
@@ -11607,34 +11862,34 @@ mod tests {
             }
         );
         assert!(
-            read_cache_entry(key, &vacuous, None).is_none(),
+            read_cache_entry(key, &vacuous, &Roots::default(), None).is_none(),
             "an entry recording no inputs describes no generation"
         );
 
         // The output swapped under an otherwise honest record.
         let swapped = honest.replace("return 1", "return 999");
         assert!(
-            read_cache_entry(key, &swapped, None).is_none(),
+            read_cache_entry(key, &swapped, &Roots::default(), None).is_none(),
             "the tag covers the generated source"
         );
 
         // The recorded inputs rewritten to files that happen to match.
         let relabelled = honest.replace("data/a.txt", "data/z.txt");
         assert!(
-            read_cache_entry(key, &relabelled, None).is_none(),
+            read_cache_entry(key, &relabelled, &Roots::default(), None).is_none(),
             "the tag covers the recorded inputs"
         );
 
         // A valid entry moved to another lookup key.
         assert!(
-            read_cache_entry("other-key", &honest, None).is_none(),
+            read_cache_entry("other-key", &honest, &Roots::default(), None).is_none(),
             "the tag covers the lookup key"
         );
 
         // A file in no format at all.
         for junk in ["", "\n", "v3\n", "v3 x y\n", "not an entry at all\n"] {
             assert!(
-                read_cache_entry(key, junk, None).is_none(),
+                read_cache_entry(key, junk, &Roots::default(), None).is_none(),
                 "junk: {junk:?}"
             );
         }
@@ -11647,7 +11902,7 @@ mod tests {
         let key = "k";
         let body = format!("{}\ndata/a.txt\tdeadbeef\nout", u64::MAX);
         let entry = format!("{CACHE_ENTRY_TAG} {} {body}", entry_tag(key, &body));
-        assert!(read_cache_entry(key, &entry, None).is_none());
+        assert!(read_cache_entry(key, &entry, &Roots::default(), None).is_none());
     }
 
     /// A re-pinned dependency alias misses: the generator's recorded sources
@@ -11659,7 +11914,7 @@ mod tests {
             ..Default::default()
         };
         let call = gen_call("m.vyrn", &[], "m.vyrn", &LoadOptions::default());
-        let key = |o: &LoadOptions| generator_cache_key("g.vyrn", "mk", &call, o);
+        let key = |o: &LoadOptions| generator_cache_keys("g.vyrn", "mk", &call, o).own;
         assert_ne!(key(&pinned("./a.vyrn")), key(&pinned("./b.vyrn")));
     }
 }
