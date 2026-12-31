@@ -44,6 +44,7 @@ extern "window" fn vyrn_window_error() -> Array<UInt8>
 extern "window" fn vyrn_window_open(title: String, w: Int32, h: Int32, resizable: Bool) -> Int64
 extern "window" fn vyrn_window_close(id: Int64)
 extern "window" fn vyrn_window_show(id: Int64, pixels: Array<UInt32>, w: Int32, h: Int32) -> Bool
+extern "window" fn vyrn_window_native(id: Int64, at: modify Array<Int64>) -> Int32
 extern "window" fn vyrn_window_tell(id: Int64, what: Int32) -> Float64
 extern "window" fn vyrn_window_title(id: Int64, title: String) -> Bool
 extern "window" fn vyrn_window_full(id: Int64, on: Bool) -> Bool
@@ -225,6 +226,23 @@ let shapes: Array<String> = [
 fn why() -> String {
     return String.fromBytesOr(vyrn_window_error(), "the system's reason is not UTF-8")
 }
+
+/// The system `window` is one of, its display and its number there, for a renderer that shows its own
+/// pictures in it: from here on `show` is false. The system is 0 if none can.
+export to "std/scene" fn native(window: Window) -> (Int32, Int64, Int64) {
+    let mut at = [0, 0]
+    let system = vyrn_window_native(window.at, at)
+    return (system, at[0], at[1])
+}
+
+/// How many pixels the inside of the window `id` is wide and high.
+export to "std/scene" fn pixelsOf(id: Int64) -> (Int64, Int64) {
+    let scale = vyrn_window_tell(id, 2)
+    return (Int64(vyrn_window_tell(id, 0) * scale + 0.5), Int64(vyrn_window_tell(id, 1) * scale + 0.5))
+}
+
+/// Why the last call failed.
+export to "std/scene" fn windowReason() -> String { return why() }
 
 impl Window {
     /// A window titled `title`, whose inside is `wide` by `high` units. The window appears with its first picture.

@@ -20,6 +20,11 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t w, 
 /* What the window is asked. */
 enum { VYRN_WINDOW_WIDE, VYRN_WINDOW_HIGH, VYRN_WINDOW_SCALE };
 double vyrn_window_tell(int64_t id, int32_t what);
+/* The window as its system names it, for a library that shows its own pictures there (`scene.c`).
+   Answers the kind of the system, and puts its numbers into `at`: the display or, on macOS, the
+   layer, and then the window, which is seen from here on. From here on `vyrn_window_show` fails. 0 where it cannot. */
+enum { VYRN_SYSTEM_WINDOWS = 1, VYRN_SYSTEM_X11, VYRN_SYSTEM_WAYLAND, VYRN_SYSTEM_MACOS };
+int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n);
 bool vyrn_window_title(int64_t id, const char* title);
 bool vyrn_window_full(int64_t id, bool on);
 bool vyrn_window_typing(int64_t id, bool on);

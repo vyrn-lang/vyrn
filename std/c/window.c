@@ -28,7 +28,11 @@ struct window {
     struct window* next;
     uint32_t id;
     SDL_Window* on;
+    /* What shows the program's pictures, from the first on, or the view another library shows
+       its own in. */
     SDL_Renderer* renderer;
+    void* view;
+    bool lent;
     /* The picture it shows, and its size. */
     SDL_Texture* picture;
     int32_t wide, high;
@@ -126,6 +130,7 @@ static struct window* find(int64_t id) {
 static void destroy(struct window* w) {
     if (w->picture) SDL_DestroyTexture(w->picture);
     if (w->renderer) SDL_DestroyRenderer(w->renderer);
+    if (w->view) SDL_Metal_DestroyView(w->view);
     if (w->on) SDL_DestroyWindow(w->on);
     free(w);
 }
@@ -136,13 +141,10 @@ int64_t vyrn_window_open(const char* title, int32_t w, int32_t h, bool resizable
     struct window* it = calloc(1, sizeof *it);
     if (!it) return 0;
     it->on = SDL_CreateWindow(title, w, h, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | (resizable ? SDL_WINDOW_RESIZABLE : 0));
-    it->renderer = it->on ? SDL_CreateRenderer(it->on, NULL) : NULL;
-    if (!ok(it->renderer != NULL)) {
+    if (!ok(it->on != NULL)) {
         destroy(it);
         return 0;
     }
-    /* A picture waits for the screen, so an animation runs at its speed. */
-    SDL_SetRenderVSync(it->renderer, 1);
     SDL_StartTextInput(it->on);
     const double per = units(it);
     if (per != 1) SDL_SetWindowSize(it->on, (int)(w / per + 0.5), (int)(h / per + 0.5));
@@ -170,6 +172,7 @@ static double units(const struct window* w) {
 }
 
 static bool present(struct window* w) {
+    if (!w->renderer) return true;
     return SDL_RenderClear(w->renderer) && (!w->picture || SDL_RenderTexture(w->renderer, w->picture, NULL, NULL)) &&
            SDL_RenderPresent(w->renderer);
 }
@@ -180,6 +183,16 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
         g_why = "the picture has too few pixels";
         return false;
     }
+    if (w->lent) {
+        g_why = "a renderer of `std/scene` shows its pictures in this window";
+        return false;
+    }
+    if (!w->renderer) {
+        w->renderer = SDL_CreateRenderer(w->on, NULL);
+        if (!ok(w->renderer != NULL)) return false;
+        /* A picture waits for the screen, so an animation runs at its speed. */
+        SDL_SetRenderVSync(w->renderer, 1);
+    }
     if (!w->picture || w->wide != wide || w->high != high) {
         if (w->picture) SDL_DestroyTexture(w->picture);
         w->picture = SDL_CreateTexture(w->renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, wide, high);
@@ -188,6 +201,41 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
     }
     /* Showing a window that is seen does nothing. */
     return ok(w->picture && SDL_UpdateTexture(w->picture, NULL, pixels, wide * 4) && present(w) && SDL_ShowWindow(w->on));
+}
+
+int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n) {
+    static const struct {
+        int32_t system;
+        const char *display, *window;
+    } of[] = {{VYRN_SYSTEM_WINDOWS, "SDL.window.win32.instance", "SDL.window.win32.hwnd"},
+              {VYRN_SYSTEM_WAYLAND, "SDL.window.wayland.display", "SDL.window.wayland.surface"},
+              {VYRN_SYSTEM_X11, "SDL.window.x11.display", NULL}};
+    struct window* w = find(id);
+    if (!w || n < 2 || w->renderer) {
+        g_why = "the window already shows the program's own pictures";
+        return 0;
+    }
+    /* Wayland has no surface before the window is shown. */
+    if (!ok(SDL_ShowWindow(w->on))) return 0;
+    const uint32_t props = SDL_GetWindowProperties(w->on);
+    w->lent = true;
+    for (size_t i = 0; i < sizeof of / sizeof *of; i++) {
+        void* display = SDL_GetPointerProperty(props, of[i].display, NULL);
+        if (!display) continue;
+        at[0] = (int64_t)(intptr_t)display;
+        /* A window of X11 is a number. */
+        at[1] = of[i].window ? (int64_t)(intptr_t)SDL_GetPointerProperty(props, of[i].window, NULL) : SDL_GetNumberProperty(props, "SDL.window.x11.window", 0);
+        return of[i].system;
+    }
+    if (SDL_GetPointerProperty(props, "SDL.window.cocoa.window", NULL)) {
+        if (!w->view) w->view = SDL_Metal_CreateView(w->on);
+        at[0] = w->view ? (int64_t)(intptr_t)SDL_Metal_GetLayer(w->view) : 0;
+        at[1] = 0;
+        if (at[0]) return VYRN_SYSTEM_MACOS;
+    }
+    w->lent = false;
+    g_why = "this window system shows no picture of a GPU";
+    return 0;
 }
 
 double vyrn_window_tell(int64_t id, int32_t what) {
