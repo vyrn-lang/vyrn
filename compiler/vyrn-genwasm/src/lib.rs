@@ -2049,6 +2049,9 @@ fn wasm_engine() -> &'static wasmtime::Engine {
         // Fuel, not epochs: an epoch is wall-clock, and the same generator must
         // pass or fail on every machine.
         cfg.consume_fuel(true);
+        // A generator runs for milliseconds: the optimizer takes a quarter of the
+        // compile and its runs measure the same.
+        cfg.cranelift_opt_level(wasmtime::OptLevel::None);
         wasmtime::Engine::new(&cfg).unwrap_or_default()
     })
 }
