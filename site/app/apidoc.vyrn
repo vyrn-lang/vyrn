@@ -1,4 +1,4 @@
-import { highlightSrc, lineStarts } from "./hl"
+import { lineStarts } from "./hl"
 import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
 import { join } from "std/code"
 import { markdownLine, plainLook } from "std/markdown"
@@ -261,11 +261,6 @@ fn summaryOf(doc: String) -> String {
     return markdownLine(linked(flat.substring(0, cut), []), plainLook())
 }
 
-/// A `Markup` holding `html`, which this file rendered.
-gen fn trusted(html: String) -> Code {
-    return vyrn"TrustedMarkup(\{html})"
-}
-
 export gen fn apiDocs(stdDir: String) -> Code {
     let mut mods: Array<Mod> = []
     for name in vyrnStems(stdDir) {
@@ -306,9 +301,8 @@ export gen fn apiDocs(stdDir: String) -> Code {
         intros.push(branch("m", m.name, vyrn"\{docMarkdown(m.doc, exported)}"))
         let mut es: Array<Code> = []
         for e in m.entries {
-            let sig = trusted(highlightSrc(e.sig))
             let doc = docMarkdown(e.doc, exported)
-            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{sig}, doc: \{doc}, line: \{e.line} }")
+            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{e.sig}, doc: \{doc}, line: \{e.line} }")
         }
         let entries = join(es, vyrn", ")
         entryLists.push(branch("m", m.name, vyrn"[\{entries}]"))
@@ -324,7 +318,6 @@ export gen fn apiDocs(stdDir: String) -> Code {
     let testsFn = lookup("docTests", "m", vyrn"Array<String>", testLists, vyrn"[]")
     let countFn = lookup("docCount", "m", vyrn"Int64", counts, vyrn"0")
     return vyrn"""
-        import { Markup, TrustedMarkup } from "std/html"
         /// Every documented module, sorted.
         export fn docModules() -> Array<String> { return \{modules} }
         /// The modules that state a language, or export to modules they name: one may export nothing to a program.
@@ -333,8 +326,8 @@ export gen fn apiDocs(stdDir: String) -> Code {
         \{summaryFn}
         /// A module's header block, as Markdown.
         \{introFn}
-        export type DocEntry = { name: String, kind: String, sig: Markup, doc: String, line: Int64 }
-        /// A module's exports in declaration order, each signature coloured by the compiler's classifier and its doc comment as Markdown.
+        export type DocEntry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
+        /// A module's exports in declaration order, each doc comment as Markdown.
         \{entriesFn}
         /// The name of every `test` block the module keeps, in source order.
         \{testsFn}
