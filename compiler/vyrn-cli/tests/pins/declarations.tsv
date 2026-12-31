@@ -1,7 +1,7 @@
 declaration	parser	loader	checker	project	shared	editor	cli	all
 imports	2	54	0	0	0	7	1	64
 type_decls	3	30	7	1	0	15	1	57
-intrinsic_types	1	1	0	0	0	3	0	5
+intrinsic_types	1	1	0	0	0	4	0	6
 functions	9	76	33	2	0	11	18	149
 protocols	1	25	41	0	0	8	0	75
 contracts	1	14	4	0	0	1	1	21
@@ -12,4 +12,4 @@ tests	1	13	2	1	0	1	2	20
 benches	1	13	2	1	0	1	5	23
 theorems	2	16	3	0	0	3	3	27
 lemmas	4	16	0	0	0	0	0	20
-all	31	321	171	9	0	61	31	624
+all	31	321	171	9	0	62	31	625

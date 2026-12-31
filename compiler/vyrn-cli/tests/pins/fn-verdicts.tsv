@@ -2036,9 +2036,9 @@ examples/simdbench.vyrn	ceilV	yes	no, the value of line 171 is Simd<Float32, 4>,
 examples/simdbench.vyrn	floorV	yes	no, the value of line 175 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/simdbench.vyrn	truncV	yes	no, the value of line 179 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/simdbench.vyrn	nearestV	yes	no, the value of line 183 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	selectV	yes	no, the value of line 192 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
-examples/simdbench.vyrn	anyV	yes	yes, native
-examples/simdbench.vyrn	allV	yes	yes, native
+examples/simdbench.vyrn	selectV	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	anyV	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
+examples/simdbench.vyrn	allV	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
 examples/simdbench.vyrn	sum	yes	yes, emulated Float32
 examples/simdbench.vyrn	minWv	yes	no, `a` is F64x2, and WGSL has no 64-bit float
 examples/simdbench.vyrn	maxWv	yes	no, `a` is F64x2, and WGSL has no 64-bit float
@@ -2089,7 +2089,7 @@ examples/simdlanes.vyrn	main	no, it calls `checkInt8`, which is not trap-free	no
 examples/simdmem.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdmem.vyrn	mlanes	yes	no, its effect set is write-output
 examples/simdmem.vyrn	reduce	yes	no, its effect set is write-output
-examples/simdmem.vyrn	select	yes	no, the value of line 28 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/simdmem.vyrn	select	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
 examples/simdmem.vyrn	abs	yes	no, the value of line 39 is Float64, and WGSL has no 64-bit float
 examples/simdmem.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/simdmem2.vyrn	lanes	yes	no, its effect set is write-output
