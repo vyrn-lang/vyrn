@@ -1,8 +1,9 @@
 /// Two fonts of five shapes each, one of each kind of outline: their letters drawn, the
-/// distance between them, and a damaged file.
+/// distance between them, a damaged file, and a text broken into lines.
 import { print } from "std/io"
 import { readFileBytes } from "std/fs"
 import { Drawn, Font } from "std/font"
+import { Paragraph } from "std/paragraph"
 
 fn main() -> Int64 {
     for name in ["shapes.ttf", "shapes.otf"] {
@@ -21,6 +22,13 @@ fn main() -> Int64 {
         print("A is \{font.advance(a)} wide, and V after it stands \{font.kern(a, v)} from there")
         print("a character it lacks is glyph \{font.glyph(0x5a)}")
         print("the first 200 bytes alone: \{match Font.read(cut) { Some(_) => "a font", None => "no font" }}")
+        let text = "AVO OVA-VOVA\nOOOOOO"
+        let p = Paragraph.of(text, font)
+        for width in [40.0, 80.0] {
+            for l in p.lines(width, 14.0) {
+                print("at \{width}: [\{text.slice(l.from, l.to) ?? ""}] \{l.width}")
+            }
+        }
     }
     return 0
 }

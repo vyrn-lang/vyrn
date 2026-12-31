@@ -89,6 +89,7 @@
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/paragraph](std/paragraph.md) — Breaks a text into lines at any width. The text is measured once, and `lines` is
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
