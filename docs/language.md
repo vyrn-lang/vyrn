@@ -264,7 +264,7 @@ let ada = scores["ada"]    // Option<Int64>
 - A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or union with an `impl Hashable`, written or [implied](#implied-impls). The map hashes a record of scalars or a union of records with no fields by its bytes and never calls the impl. For a key that owns heap or a payload the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
-On the wire a map is a JSON object.
+On the wire a map is a JSON object. A key that is an integer or a `Bool` is the text it prints as, and no other text for it is read: `"07"` is an issue. A key of a refinement type keeps its rule. A map keyed by a record or a union of records has no JSON form.
 
 ### Records
 

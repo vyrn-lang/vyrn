@@ -65,11 +65,10 @@ pub enum Wire {
     /// `Array<T, N>`: a JSON array, encode-only, because its length is unknown
     /// until the data arrives.
     FixedArray(Type, usize),
-    /// `Map<String, V>`: a JSON object. Carries `V`.
-    Map(Type),
-    /// `Map<Int64, V>`: a JSON object keyed by the decimal texts of the keys,
-    /// `{"7": 1}`. The decoder accepts canonical text only.
-    MapI(Type),
+    /// `Map<K, V>`: a JSON object keyed by the texts of the keys, `{"7": 1}` for an
+    /// integer. The decoder accepts only the text `toString` writes. Carries `K`
+    /// and `V`.
+    Map(Type, Type),
     Record(Vec<Field>),
     /// `Result<T, E>`: `{"Ok":..}` or `{"Err":..}`. Carries `T` and `E`.
     Result(Type, Type),
@@ -143,16 +142,14 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         Type::Bool => Ok(Wire::Bool),
         ref t if t.is_string() => Ok(Wire::Str),
         t if t.array_of().is_some() => Ok(Wire::Array(t.into_array().expect("an array"))),
-        // A map is a JSON object; the key type picks the spelling: `String` keys as
-        // they are, `Int64` keys as decimal text. Checked programs reach no
-        // other key type, but `wire` is also asked about imported and reflected types.
-        ref map_ty if let Some((key, val)) = map_ty.map_of() => {
-            match crate::types::resolve(key, types) {
-                ref t if t.is_string() => Ok(Wire::Map(val.clone())),
-                Type::Int => Ok(Wire::MapI(val.clone())),
-                _ => Err(r),
+        // A map is a JSON object, so a key is a text or a value with one text: a
+        // record has none.
+        ref map_ty if let Some((key, val)) = map_ty.map_of() => match wire(key, types, decode) {
+            Ok(Wire::Str | Wire::Bool | Wire::Int | Wire::IntN { .. }) => {
+                Ok(Wire::Map(key.clone(), val.clone()))
             }
-        }
+            _ => Err(r),
+        },
         Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
         // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
         // `BoundedArray`, `Template`, `Fn`, `Param`, `Unit`, `Never`,
@@ -199,7 +196,7 @@ pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
             }
             _ => None,
         },
-        Wire::Map(value) | Wire::MapI(value) => match e {
+        Wire::Map(_, value) => match e {
             Expr::MapLit { entries, .. } => {
                 let mut xs = entries.iter().map(|(k, v)| {
                     let k = match consteval::eval(k, &HashMap::new())? {
@@ -387,8 +384,7 @@ fn codable_wire(
             Wire::Option(inner)
             | Wire::Array(inner)
             | Wire::FixedArray(inner, _)
-            | Wire::Map(inner)
-            | Wire::MapI(inner),
+            | Wire::Map(_, inner),
         ) => codable(&inner, types, decode, seen),
         Ok(Wire::Record(fields)) => {
             for f in &fields {
@@ -717,13 +713,24 @@ mod tests {
         }
     }
 
-    /// A `Map<String, V>` is codable exactly when `V` is.
+    /// A `Map<K, V>` of a key with one text is codable exactly when `V` is.
     #[test]
     fn map_codability_follows_the_value_type() {
         let types = HashMap::new();
         let ok = Type::map(Type::string(), Type::Int);
         assert!(encodable(&ok, &types).is_ok());
         assert!(decodable(&ok, &types).is_ok());
+
+        let small = Type::IntN {
+            bits: 8,
+            signed: false,
+        };
+        for key in [Type::Int, small, Type::Bool] {
+            let ok = Type::map(key, Type::Int);
+            assert!(encodable(&ok, &types).is_ok() && decodable(&ok, &types).is_ok());
+        }
+        let list = Type::map(Type::array(Type::Int), Type::Int);
+        assert!(encodable(&list, &types).is_err());
 
         let nested = Type::map(Type::string(), Type::array(Type::Int));
         assert!(encodable(&nested, &types).is_ok());

@@ -1131,18 +1131,18 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
                 type_schema(&inner, cx)
             )
         }
-        Ok(Wire::Map(val)) => {
-            format!(
-                "{{\"type\":\"object\",\"additionalProperties\":{}}}",
-                type_schema(&val, cx)
-            )
-        }
-        // Keys are canonical decimal texts.
-        Ok(Wire::MapI(val)) => {
-            format!(
-                    "{{\"type\":\"object\",\"propertyNames\":{{\"pattern\":\"^-?(0|[1-9][0-9]*)$\"}},\"additionalProperties\":{}}}",
-                    type_schema(&val, cx)
-                )
+        Ok(Wire::Map(key, val)) => {
+            // The texts a key is written as.
+            let names = match crate::codec::wire(&key, cx.types, false) {
+                Ok(Wire::Int | Wire::IntN { signed: true, .. }) => {
+                    r#""propertyNames":{"pattern":"^-?(0|[1-9][0-9]*)$"},"#
+                }
+                Ok(Wire::IntN { .. }) => r#""propertyNames":{"pattern":"^(0|[1-9][0-9]*)$"},"#,
+                Ok(Wire::Bool) => r#""propertyNames":{"enum":["true","false"]},"#,
+                _ => "",
+            };
+            let val = type_schema(&val, cx);
+            format!(r#"{{"type":"object",{names}"additionalProperties":{val}}}"#)
         }
         Ok(Wire::Record(fields)) => record_schema(&fields, docs, cx),
         Ok(Wire::Result(ok, err)) => {

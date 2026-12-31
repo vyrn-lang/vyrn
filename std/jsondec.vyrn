@@ -19,7 +19,8 @@
 import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
-import { parseInt64, parseFloat32Range, parseUInt64Range } from "std/num"
+import { parseFloat32Range, parseUInt64Range } from "std/num"
+import { Parse } from "std/parse"
 import { arm, ifChain, ifChainOr } from "std/code"
 import { assertEq } from "std/assert"
 
@@ -471,18 +472,18 @@ impl Scalar for Float32 {
     }
 }
 
-/// An object key read as an `Int64`, the wire form of `Map<Int64, V>`, in the
-/// map at `path`. Only the canonical text (`n.toString()`) passes: `"007"`
-/// and `"+7"` would otherwise collapse into the key `"7"` with no Issue.
-export fn dIntKey(key: String, path: String, iss: modify Array<Issue>) -> Array<Int64> {
-    let mut out: Array<Int64> = []
-    if let Some(n) = parseInt64(key) {
-        if n.toString() == key {
-            out.push(n)
+/// An object key read as a `K`, in the map at `path`. Only the text `toString`
+/// writes passes: `"007"` and `"+7"` would otherwise collapse into the key `7`
+/// with no Issue.
+export fn dKey<K: Parse + Show>(key: String, path: String, iss: modify Array<Issue>) -> Array<K> {
+    let mut out: Array<K> = []
+    if let Some(k) = K.parse(key) {
+        if k.toString() == key {
+            out.push(k)
             return out
         }
     }
-    pushType(iss, fieldPath(path, key), "an integer key", "\"" + key + "\"")
+    pushType(iss, fieldPath(path, key), "\{K.expects()} as a key", "\"" + key + "\"")
     return out
 }
 
@@ -572,35 +573,41 @@ gen fn expectLine(kind: Code, what: String) -> Code {
         """
 }
 
+/// Whether the base value `b` keeps the rule of the type `n`: its declaration's
+/// predicate, or one of a union's members' predicates.
+gen fn jsonHolds(n: TypeNode) -> Code {
+    let mut holds = vyrn""
+    let mut binds = vyrn"b"
+    let mut first = true
+    for m in n.members {
+        let sep = if first { vyrn"" } else { vyrn", " }
+        if n.kind == "union" {
+            let or = if first { vyrn"" } else { vyrn" || " }
+            holds = holds + or + vyrn"VyrnWp_\{name(m.name)}(b)"
+        } else if n.kind == "literal" {
+            // Its member is the value, which the rule reads whole.
+        } else if first {
+            binds = vyrn"b.\{name(m.name)}"
+        } else {
+            binds = binds + sep + vyrn"b.\{name(m.name)}"
+        }
+        first = false
+    }
+    if n.kind == "union" {
+        return holds
+    }
+    return vyrn"VyrnWp_\{name(n.name)}(\{binds})"
+}
+
 /// A decoder's body. A composite constructs only when every part produced a
 /// value; each part's issues are already recorded.
 gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     let ty = t.nodes[i].code
-    // Decode the base, then run the declaration's predicate, or a union's
-    // members' predicates until one holds. The push into `Array<T>` is the
+    // Decode the base, then test the rule. The push into `Array<T>` is the
     // construction, and it holds for a record base too.
     if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
-        let mut holds = vyrn""
-        let mut binds = vyrn"b"
-        let mut first = true
-        for m in n.members {
-            let sep = if first { vyrn"" } else { vyrn", " }
-            if n.kind == "union" {
-                let or = if first { vyrn"" } else { vyrn" || " }
-                holds = holds + or + vyrn"VyrnWp_\{name(m.name)}(b)"
-            } else if n.kind == "literal" {
-                // Its member is the value, which the rule reads whole.
-            } else if first {
-                binds = vyrn"b.\{name(m.name)}"
-            } else {
-                binds = binds + sep + vyrn"b.\{name(m.name)}"
-            }
-            first = false
-        }
-        if n.kind != "union" {
-            holds = vyrn"VyrnWp_\{name(n.name)}(\{binds})"
-        }
+        let holds = jsonHolds(n)
         return vyrn"""
             let mut out: Array<\{ty}> = []
             for b in \{jsonDecoder(t, n.args[0])}(p, path, seg, idx, iss) {
@@ -647,8 +654,8 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             """
     }
     // Document order becomes insertion order; the reader refuses a repeated
-    // key. An `Int64` key must be canonical decimal text, and a refused key's
-    // value is read past.
+    // key. Any other key than a `String` must be the text its value writes, and a
+    // refused key's value is read past.
     if n.kind == "map" {
         let val = jsonDecoder(t, n.args[1])
         let mut put = vyrn"""
@@ -656,12 +663,26 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                 m[key.copy()] = x
             }
             """
-        if t.nodes[n.args[0]].shape.kind != "String" {
+        let kind = t.nodes[n.args[0]].shape
+        if kind.kind != "String" {
+            let mut read = vyrn"let kn = VyrnRd_dKey<\{t.nodes[n.args[0]].code}>(key, here, iss)"
+            if kind.args.length > 0 {
+                read = vyrn"""
+                    let mut kn: Array<\{t.nodes[n.args[0]].code}> = []
+                    for b in VyrnRd_dKey<\{t.nodes[kind.args[0]].code}>(key, here, iss) {
+                        if \{jsonHolds(kind)} {
+                            kn.push(b)
+                        } else {
+                            VyrnRd_pushValidate(iss, VyrnRd_fieldPath(here, key), \{kind.predicate})
+                        }
+                    }
+                    """
+            }
             put = vyrn"""
-                let kn = VyrnRd_dIntKey(key, here, iss)
+                \{read}
                 if kn.length == 1 {
                     for x in \{val}(p, here, key, 0 - 1, iss) {
-                        m[kn[0]] = x
+                        m[kn[0].copy()] = x
                     }
                 } else {
                     VyrnRd_skipValue(p)
