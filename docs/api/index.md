@@ -29,6 +29,7 @@
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
+- [std/draw](std/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
@@ -147,6 +148,7 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
 - [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
 - [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`
 - [std/wsclient](std/wsclient.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the

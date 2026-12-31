@@ -156,7 +156,7 @@ export type FileDropped = { export path: String, export x: Float64, export y: Fl
 
 export type TextDropped = { export text: String, export x: Float64, export y: Float64 }
 
-/// A gamepad is there. `pad` is its number in every event of it.
+/// A gamepad was connected. `pad` is its number in every event of it.
 export type PadAdded = { export pad: Int64, export name: String }
 
 export type PadRemoved = { export pad: Int64 }
@@ -182,7 +182,7 @@ export type PadTurned = { export pad: Int64, export x: Float64, export y: Float6
 /// What pushes a gamepad along its three axes, in meters a second squared, gravity included.
 export type PadPushed = { export pad: Int64, export x: Float64, export y: Float64, export z: Float64 }
 
-/// The answer to `askFiles`, `askSave` or `askFolder`: no path if the user chose none.
+/// The answer to `askFiles`, `askSave` or `askFolder`: an empty list if the user cancelled.
 export type FilesChosen = { export paths: Array<String> }
 
 /// The system could show no dialog for files.
@@ -344,7 +344,7 @@ impl Tray {
     fn setEntries(self, entries: Array<TrayEntry>) -> Bool { return vyrn_window_tray_menu(marked(entries)) }
 }
 
-/// Tells of gamepads in `windowEvents` from here on, first with a `PadAdded` for each there is.
+/// Adds gamepads to `windowEvents` from here on, first a `PadAdded` for each connected one.
 export fn useGamepads() -> Bool { return vyrn_window_start() == 1 && vyrn_window_pads() }
 
 /// Shakes gamepad `pad` for `ms` milliseconds with its heavy and its light motor, each 0 to 1.
@@ -352,13 +352,13 @@ export fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool 
     return vyrn_window_start() == 1 && vyrn_window_rumble(pad, heavy, light, ms)
 }
 
-/// Tells how gamepad `pad` is moved, by `PadTurned` and `PadPushed`, or no longer. It is false
-/// for a pad that cannot tell.
+/// Turns the events `PadTurned` and `PadPushed` of gamepad `pad` on or off. It is false for a pad
+/// without motion sensors.
 export fn setMotion(pad: Int64, on: Bool) -> Bool { return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on) }
 
 /// What happened in the program's windows since the last call. If nothing did, it waits for up
 /// to `within` milliseconds, or without an end if `within` is below 0. Of moves and sizes that
-/// follow each other only the last is told.
+/// follow each other only the last is kept.
 export fn windowEvents(within: Int64 = -1) -> Array<WindowEvent> {
     let mut out: Array<WindowEvent> = []
     if vyrn_window_start() < 1 {
@@ -527,6 +527,24 @@ export fn pastedText() -> String {
         return ""
     }
     return String.fromBytesOr(vyrn_window_paste(), "")
+}
+
+test "a gamepad, a dialog and the tray arrive as events" {
+    let none = [0.0, 0.0, 0.0]
+    assertEq("\{inputOf(18, [0, 3, 9, 1], none)}", "PadPressed { pad: 3, button: left-shoulder, down: true }")
+    assertEq("\{inputOf(18, [0, 3, 25, 0], none)}", "PadPressed { pad: 3, button: other, down: false }")
+    assertEq("\{inputOf(19, [0, 3, 5, 0], [0.5, 0.0, 0.0])}", "PadMoved { pad: 3, axis: right-trigger, to: 0.5 }")
+    assertEq("\{inputOf(21, [0, 3, 1, 0], none)}", "PadTurned { pad: 3, x: 0.0, y: 0.0, z: 0.0 }")
+    assertEq("\{inputOf(22, [2, -1, 0, 0], none)}", "NoFileDialog")
+    assertEq("\{inputOf(23, [0, 3, 1, 0], none)}", "TrayChosen { entry: 3, on: true }")
+}
+
+test "names with a tab or an end of line stay one entry" {
+    assertEq(listed([FileKind { name: "All\tfiles", endings: ["png", "jpg"] }]), "All files\tpng;jpg\n")
+    let on = TrayEntry { label: "Sound\non", checked: Some(true), enabled: true }
+    let rule = TrayEntry { label: "", checked: None, enabled: true }
+    let grey = TrayEntry { label: "Quit", checked: None, enabled: false }
+    assertEq(marked([on, rule, grey]), "xSound on\n-\n.Quit\n")
 }
 
 test "a key has the names a page gives it" {
