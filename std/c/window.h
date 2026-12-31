@@ -38,7 +38,7 @@ bool vyrn_window_caret(int64_t id, double x, double y, double w, double h);
 /* Pixels of `0xAARRGGBB`. */
 bool vyrn_window_icon(int64_t id, const uint32_t* pixels, int64_t n, int32_t w, int32_t h);
 
-/* The next event within `wait` milliseconds, or whenever one comes if `wait` is below 0: its
+/* The next event within `wait` milliseconds: its
    kind, or 0. Its window and its numbers go to `words` and `at`, as the kinds below say. */
 enum { VYRN_WINDOW_WORDS = 6, VYRN_WINDOW_PLACES = 5 };
 enum {

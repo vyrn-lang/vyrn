@@ -38,6 +38,7 @@
 /// windows, a page and a wasm module do not.
 
 import { assertEq } from "std/assert"
+import { Duration } from "std/duration"
 
 extern "window" fn vyrn_window_start() -> Int32
 extern "window" fn vyrn_window_error() -> Array<UInt8>
@@ -393,9 +394,9 @@ impl Tray {
 /// Adds gamepads to `windowEvents` from here on, first a `PadAdded` for each connected one.
 export fn useGamepads() -> Bool { return vyrn_window_start() == 1 && vyrn_window_pads() }
 
-/// Shakes gamepad `pad` for `ms` milliseconds with its heavy and its light motor, each 0 to 1.
-export fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool {
-    return vyrn_window_start() == 1 && vyrn_window_rumble(pad, heavy, light, ms)
+/// Shakes gamepad `pad` for `time` with its heavy and its light motor, each 0 to 1.
+export fn rumble(pad: Int64, heavy: Float64, light: Float64, time: Duration) -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_rumble(pad, heavy, light, time.atLeastMillis())
 }
 
 /// Turns the events `PadTurned` and `PadPushed` of gamepad `pad` on or off. It is false for a pad
@@ -403,16 +404,19 @@ export fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool 
 export fn setMotion(pad: Int64, on: Bool) -> Bool { return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on) }
 
 /// What happened in the program's windows since the last call. If nothing did, it waits for up
-/// to `within` milliseconds, or without an end if `within` is below 0. Of moves and sizes that
-/// follow each other only the last is kept.
-export fn windowEvents(within: Int64 = -1) -> Array<WindowEvent> {
+/// to `within`, and without one until something does. Of moves and sizes that follow each other
+/// only the last is kept.
+export fn windowEvents(within: Duration = Duration.days(106751)) -> Array<WindowEvent> {
     let mut out: Array<WindowEvent> = []
     if vyrn_window_start() < 1 {
         return out
     }
     let mut words = [0, 0, 0, 0, 0, 0]
     let mut at = [0.0, 0.0, 0.0, 0.0, 0.0]
-    let mut wait = within
+    let mut wait = within.atLeastMillis()
+    if wait < 0 {
+        wait = 0
+    }
     while true {
         let kind = vyrn_window_next(wait, words, at)
         if kind == 0 {

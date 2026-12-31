@@ -19,7 +19,6 @@
 
 import { assertEq } from "std/assert"
 import { Color } from "std/draw"
-import { parseFloat64 } from "std/num"
 
 /// A length: `px` units and `part` of the length it is measured against, 1 for `100%`.
 export type Length = { export px: Float64, export part: Float64 }
@@ -625,7 +624,7 @@ fn number(text: String) -> Option < (Float64, String) > {
     if digits.startsWith(".") {
         digits = "0" + digits
     }
-    let Some(n) = parseFloat64(digits) else { return None }
+    let Some(n) = Float64.parse(digits) else { return None }
     return Some((if under { 0.0 - n } else { n }, part(text, i, raw.length)))
 }
 

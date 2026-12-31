@@ -538,9 +538,13 @@ int32_t vyrn_window_next(int64_t wait, int64_t* words, int64_t n, double* at, in
         }
         words[0] = 0;
         SDL_Event e;
-        /* An event the program is not told does not end the wait of one that has no end. */
-        const int32_t most = wait < 0 ? -1 : wait > INT32_MAX ? INT32_MAX : (int32_t)wait;
-        if (!(most ? SDL_WaitEventTimeout(&e, most) : SDL_PollEvent(&e))) return 0;
+        /* SDL waits 24 days at most, and the program may ask for more. */
+        const int32_t most = wait > INT32_MAX ? INT32_MAX : (int32_t)wait;
+        if (!(most > 0 ? SDL_WaitEventTimeout(&e, most) : SDL_PollEvent(&e))) {
+            if (wait <= INT32_MAX) return 0;
+            wait -= INT32_MAX;
+            continue;
+        }
         const int32_t kind = told(&e, words, at);
         if (kind) return kind;
     }

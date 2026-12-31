@@ -44,7 +44,7 @@ export fn readFonts(paths: Array<String>) -> Array<AppFont> {
     let mut out: Array<AppFont> = []
     for p in paths {
         match readFileBytes(p) {
-            Err(e) => printError(e),
+            Err(e) => printError(e.toString()),
             Ok(file) => {
                 if let Some(font) = Font.read(file) {
                     out.push(AppFont { family: "", weight: 400, font: font })
