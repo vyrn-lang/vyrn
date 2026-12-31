@@ -34,9 +34,14 @@ mod gpu {
         fn vyrn_gpu_adapt(code: *mut u32, words: *mut usize, floats: *const Floats) -> c_int;
     }
 
-    /// Each device that runs every kernel, by name, with what it promises. One test calls it,
-    /// because the C takes one thread at a time.
-    pub fn devices() -> Vec<(String, Floats)> {
+    /// Each device that runs every kernel, by name, with what it promises. The C takes one thread
+    /// at a time.
+    pub fn devices() -> &'static [(String, Floats)] {
+        static ALL: std::sync::OnceLock<Vec<(String, Floats)>> = std::sync::OnceLock::new();
+        ALL.get_or_init(ask)
+    }
+
+    fn ask() -> Vec<(String, Floats)> {
         let mut out = Vec::new();
         loop {
             let mut floats = Floats::default();
@@ -184,7 +189,10 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
         // An array that crosses by itself has a line of its own.
         let tried = gpu.iter().filter(|l| l.contains(" lanes, ")).count();
-        let ran = gpu.iter().filter(|l| l.contains(" ran ")).count();
+        let ran = gpu
+            .iter()
+            .filter(|l| l.contains(" ran ") || l.contains(" started "))
+            .count();
         let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
         (printed, ran, tried)
     };
@@ -213,6 +221,8 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
         ("jobs.vyrn", 5, 0, ""),
+        ("started.vyrn", 8, 0, ""),
+        ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
     ];
     for (name, ints, floats, says) in programs {
@@ -229,14 +239,17 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         let (exe, any) = (built(&[]), built(&["--set", "native-float"]));
         let (cpu, ran, tried) = run(vyrn().arg("run").arg(&src), "off");
         let opened = |n: usize| usize::from(n > 0);
-        assert_eq!((ran, tried), (0, opened(ints) + opened(floats)), "{name}");
+        assert_eq!((ran, tried), (0, 0), "{name}");
         assert!(cpu.1.starts_with(says), "{name}: {}", cpu.1);
         assert_eq!(cpu.1.is_empty(), says.is_empty(), "{name}: {}", cpu.1);
-        for (gpu, promises) in &devices {
+        for (gpu, promises) in devices {
             let all = (cpu.clone(), ints + floats, ints + floats);
             let want = match *promises == ALL {
                 true => all.clone(),
-                false => (cpu.clone(), ints, ints + opened(floats)),
+                false => {
+                    let named = devices.iter().filter(|d| d.0.contains(gpu.as_str()));
+                    (cpu.clone(), ints, ints + opened(floats) * named.count())
+                }
             };
             assert_eq!(
                 run(vyrn().arg("run").arg(&src), gpu),
@@ -250,6 +263,90 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             }
         }
     }
+}
+
+/// Each program that opens a group of every device instead of one prints the same there. The
+/// lanes of a kernel are shared, so the log has a line for each device that ran some.
+#[test]
+#[ignore = "needs two Vulkan devices and clang (scripts/ci/gpu.sh)"]
+fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
+    let dir = scratch("gpu-group");
+    let run = |cmd: &mut Command, gpu: &str| {
+        let out = (cmd.env("VYRN_GPU", gpu).env("VYRN_GPU_LOG", "1"))
+            .output()
+            .expect("the program runs");
+        let log = norm(&out.stderr);
+        let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
+        let ran: Vec<String> = (gpu.iter())
+            .filter_map(|l| Some(l["gpu: ".len()..].split_once(" ran ")?.0.to_owned()))
+            .collect();
+        assert!(!log.contains(" did not "), "{log}");
+        let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
+        (printed, ran)
+    };
+    // The first of two devices of one name, which the name of the second begins with.
+    let names = || gpu::devices().iter().map(|d| &d.0);
+    let pair = names()
+        .find(|n| names().filter(|m| m.contains(n.as_str())).count() > 1)
+        .expect("two devices of one name");
+    let mut shared = 0;
+    for entry in std::fs::read_dir(program("")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // One measures time, and one asks what a device does with a subnormal.
+        if ["speed.vyrn", "subnormals.vyrn"].contains(&name.as_str()) {
+            continue;
+        }
+        let mut src = std::fs::read_to_string(&path).unwrap();
+        for of in ["FloatGpu", "Gpu"] {
+            src = src.replace(
+                &format!(" {of}.open()"),
+                &format!(
+                    " (if {of}.all().length > 0 {{ Some({of}.of({of}.all())) }} else {{ None }})"
+                ),
+            );
+        }
+        let (file, exe) = (dir.join(&name), dir.join(format!("{name}-exe")));
+        std::fs::write(&file, src).unwrap();
+        let out = (vyrn().args(["build", "--set", "native-float", "-o"]))
+            .args([&exe, &file])
+            .output()
+            .expect("vyrn build");
+        assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
+        let (cpu, none) = run(&mut Command::new(&exe), "off");
+        assert_eq!(none.len(), 0, "{name}");
+        let (group, ran) = run(&mut Command::new(&exe), pair);
+        assert_eq!(group, cpu, "{name}");
+        let first = ran.first().unwrap_or_else(|| panic!("{name} ran nowhere"));
+        shared += ran.iter().filter(|d| *d != first).count();
+    }
+    assert!(shared > 100, "the second device ran {shared} kernels");
+}
+
+/// A kernel that fails a check after `start` returned stops the program where it asks for the
+/// elements.
+#[test]
+#[ignore = "needs a Vulkan driver (scripts/ci/gpu.sh)"]
+fn a_started_kernel_that_fails_a_check_stops_at_finish() {
+    let dir = scratch("gpu-started");
+    let file = dir.join("late.vyrn");
+    let src = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\n\
+               import { Kernels } from \"std/kernels\"\n\nfn main() -> Int64 {\n    \
+               let Some(dev) = Gpu.open() else { return 9 }\n    let xs = [5, 2, 0]\n    \
+               let last = dev.start(3, i -> 10 / xs[i])\n    print(\"started\")\n    \
+               return last.finish()[0]\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let out = (vyrn().arg("run").arg(&file))
+        .env("VYRN_GPU", &gpu::devices()[0].0)
+        .output()
+        .expect("vyrn run");
+    assert_eq!(norm(&out.stdout), "started\n");
+    assert_eq!(out.status.code(), Some(1));
+    let said = norm(&out.stderr);
+    assert!(
+        said.starts_with("error: a kernel that `start` ran failed a check"),
+        "{said}"
+    );
 }
 
 #[test]

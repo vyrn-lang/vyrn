@@ -16,9 +16,15 @@
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */
 #define VYRN_SLOTS 0
 #define VYRN_RESULTS 1
-/* How a kernel runs: with this bit its results stay on the device. Bit `b` above it says that
-   the kernel changes the array of binding `b` in place; one with such an array has no results. */
-#define VYRN_KEEP 1
+/* How a kernel runs: its results come back when it ends, or stay on the device, or the program
+   goes on while it runs and asks for them later. */
+enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER };
+/* What a kernel does with a span, in the low four bits of its third word: reads it, answers it,
+   or changes it in place. A kernel that changes one answers none. Of one whose elements are
+   totals the next four bits name the operator that joins two updates, and the next eight the
+   bytes of an element. */
+enum { VYRN_SPAN_READ, VYRN_SPAN_RESULTS, VYRN_SPAN_CHANGED };
+enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XOR };
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16
 /* The lanes of one group. */
@@ -43,16 +49,18 @@ struct vyrn_gpu_floats {
 struct vyrn_gpu_span {
     uint8_t* at;
     uint32_t len;
+    uint32_t role;
     uint64_t key;
 };
 
 /* The words of the table that says what a device is asked (`std/kernels`): where the table
-   is in the program's memory, what is asked, the lanes, how they run, where the module is
-   and its size, and where the memory's number is, 0 until this file gives it one. Then two
-   words for each span: where its bytes are and how many. */
+   is in the program's memory, what is asked, the devices, a bit for each, the lanes, how they
+   run, where the module is and its size, and where the memory's number is, 0 until this file
+   gives it one. Then three words for each span: where its bytes are, how many, and its role. */
 enum {
     VYRN_WORK_AT,
     VYRN_WORK_ASKED,
+    VYRN_WORK_DEVICE,
     VYRN_WORK_LANES,
     VYRN_WORK_HOW,
     VYRN_WORK_CODE,
@@ -60,12 +68,19 @@ enum {
     VYRN_WORK_NUMBER,
     VYRN_WORK_SPANS
 };
+/* The most devices, and the words of a table that asks about one: what is asked, the device,
+   then the answer: whether there is one, 2 for a discrete GPU, 1 for another and 0 for a CPU,
+   and the bytes of the name and then the name, four to a word. */
+#define VYRN_MOST_DEVICES 16
+#define VYRN_NAME_BYTES 256
+enum { VYRN_TELL_KNOWN = 3, VYRN_TELL_KIND, VYRN_TELL_LENGTH, VYRN_TELL_NAME, VYRN_TELL_WORDS = VYRN_TELL_NAME + VYRN_NAME_BYTES / 4 };
 /* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
-   it; to forget each array whose bytes begin at the span or above, and below its second word. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP };
+   it; to forget each array whose bytes begin at the span or above, and below its second word;
+   to tell of a device; to tell what `VYRN_GPU` holds, as a device's name. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_TELL, VYRN_ASKED_NAMED };
 
-/* Does what the table of `words` words at `work` asks; 0 where no device could. One thread at
-   a time, here and below. */
+/* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
+   writes its answer into the table. One thread at a time, here and below. */
 int32_t vyrn_gpu_work(const int32_t* work, int32_t words);
 
 /* The name of a device and what it offers; NULL past the last. */

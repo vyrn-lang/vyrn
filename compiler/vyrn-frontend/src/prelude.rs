@@ -2001,6 +2001,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
+            op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
@@ -2204,6 +2205,9 @@ pub enum Away {
     Count,
     /// Ends the device's hold.
     Forget,
+    /// The array itself, a table of words the library's host has read and may have changed. It
+    /// names no array a device holds.
+    Ask,
 }
 
 /// What a builtin's specification row states about its operands and its
@@ -2301,12 +2305,13 @@ pub enum Spec {
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
-    /// `std/gpu`'s `runLanes(n, keep, f, code, host)`: the results of a device's lanes of `f`,
+    /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
     /// which `code` computes, or an empty array with room for them where none ran it. `host` is
     /// the library's function that passes the work to the device.
     Kernels,
-    /// `std/gpu`'s `laneTurns(with, host)`: the `jobs` of a loop whose turns are a device's lanes,
-    /// a number below 0 that says which translator writes them.
+    /// `std/gpu`'s `laneTurns(device, with, host)`: the `jobs` of a loop whose turns are a
+    /// device's lanes, a number below 0 that says which device's and which translator writes
+    /// them.
     DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),

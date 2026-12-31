@@ -28,6 +28,26 @@ let weights = dev.fill(1000000, i -> weigh(xs, k, i))
   (`docs/compiler.md`), as `std/spirv` and `std/c/gpu.c` do for Vulkan.
 - `VYRN_GPU_LOG=1` says which device ran each call.
 
+## Several GPUs
+
+```vyrn
+let gpus = Gpu.all()                       // the best first
+print(gpus[0].name())
+let a = gpus[0].start(n, i -> weigh(xs, i))   // returns at once
+let b = gpus[1].start(n, i -> price(ys, i))
+let (weights, prices) = (a.finish(), b.finish())
+
+let both = Gpu.of(gpus)                    // one device, for one long kernel
+let all = both.fill(n, i -> weigh(xs, i))
+```
+
+- A group gives the results of one GPU. It hands out parts of the lanes, and a faster GPU
+  takes more of them.
+- Each GPU of a group gets a copy of every array the kernel reads. A `parallel` loop also
+  copies each array it writes to all of them and back.
+- A `DeviceArray` is on the GPU that made it, and `keep` and `send` on a group put it on
+  each. A kernel on another GPU gets it copied once, through the program's memory.
+
 ## What a kernel may run
 
 The effect judgment decides, with one rule for every device: no allocation, no

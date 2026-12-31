@@ -9,6 +9,7 @@
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <time.h>
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,14 +30,14 @@
     X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCreateCommandPool) \
     X(vkAllocateCommandBuffers) X(vkResetCommandPool) X(vkBeginCommandBuffer) \
     X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdDispatch) \
-    X(vkCmdCopyBuffer) X(vkCmdPipelineBarrier) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle)
+    X(vkCmdCopyBuffer) X(vkCmdPipelineBarrier) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle) \
+    X(vkCreateFence) X(vkResetFences) X(vkGetFenceStatus) X(vkWaitForFences)
 
 #define X(f) static PFN_##f f;
 INSTANCE_FUNCTIONS
 #undef X
 
 #define VULKAN_1_2 ((1u << 22) | (2u << 12))
-#define MOST_DEVICES 16
 #define MOST_KERNELS 64
 
 /* A kernel made ready on a device, by the bytes it was made from. */
@@ -59,9 +60,10 @@ struct gpu {
     int state;
     VkDevice device;
     VkQueue queue;
-    VkDescriptorPool sets;
-    VkCommandPool commands;
-    VkCommandBuffer run;
+    /* The jobs no one waits for, and how many run. */
+    struct job* spare;
+    uint32_t running;
+    char name[VYRN_NAME_BYTES];
     struct kernel kernels[MOST_KERNELS];
     uint32_t made;
 #define X(f) PFN_##f f;
@@ -69,7 +71,7 @@ struct gpu {
 #undef X
 };
 
-static struct gpu g_gpus[MOST_DEVICES];
+static struct gpu g_gpus[VYRN_MOST_DEVICES];
 static uint32_t g_gpu_count;
 
 static PFN_vkGetInstanceProcAddr loader(void) {
@@ -124,6 +126,14 @@ static int suits(struct gpu* g, VkPhysicalDevice physical) {
     return 1;
 }
 
+/* Names device `i`: as its driver does, and with a number from the second of one name on. */
+static void name_device(uint32_t i) {
+    uint32_t same = 1;
+    for (uint32_t k = 0; k < i; k++) same += !strcmp(g_gpus[k].of.deviceName, g_gpus[i].of.deviceName);
+    struct gpu* g = &g_gpus[i];
+    snprintf(g->name, sizeof g->name, same > 1 ? "%.*s (%u)" : "%.*s", (int)sizeof g->name - 16, g->of.deviceName, same);
+}
+
 /* Finds the devices, once. */
 static void find(void) {
     static int looked;
@@ -144,13 +154,13 @@ static void find(void) {
 #define X(f) if (!(f = (PFN_##f)get(instance, #f))) return;
     INSTANCE_FUNCTIONS
 #undef X
-    VkPhysicalDevice all[MOST_DEVICES];
-    uint32_t n = MOST_DEVICES;
+    VkPhysicalDevice all[VYRN_MOST_DEVICES];
+    uint32_t n = VYRN_MOST_DEVICES;
     /* VK_INCOMPLETE still fills the array. */
     VkResult got = vkEnumeratePhysicalDevices(instance, &n, all);
     if (got != VK_SUCCESS && got != VK_INCOMPLETE) return;
     for (uint32_t i = 0; i < n; i++)
-        if (suits(&g_gpus[g_gpu_count], all[i])) g_gpu_count++;
+        if (suits(&g_gpus[g_gpu_count], all[i])) name_device(g_gpu_count++);
 }
 
 /* A device that must be told of a portability layer names its extension. */
@@ -182,6 +192,8 @@ static int open_device(struct gpu* g) {
     v11.storageBuffer16BitAccess = VK_TRUE;
     VkPhysicalDeviceFeatures base = {0};
     base.shaderInt64 = VK_TRUE;
+    /* A module that reads past an array then reads a value of this program or 0. */
+    base.robustBufferAccess = VK_TRUE;
     const char* subset = "VK_KHR_portability_subset";
     VkDeviceCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -197,22 +209,6 @@ static int open_device(struct gpu* g) {
 #undef X
     g->vkGetDeviceQueue(g->device, g->family, 0, &g->queue);
 
-    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VYRN_MOST_SPANS};
-    VkDescriptorPoolCreateInfo sets = {0};
-    sets.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    sets.maxSets = 1;
-    sets.poolSizeCount = 1;
-    sets.pPoolSizes = &size;
-    if (g->vkCreateDescriptorPool(g->device, &sets, NULL, &g->sets) != VK_SUCCESS) return 0;
-    VkCommandPoolCreateInfo commands = {0};
-    commands.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    commands.queueFamilyIndex = g->family;
-    if (g->vkCreateCommandPool(g->device, &commands, NULL, &g->commands) != VK_SUCCESS) return 0;
-    VkCommandBufferAllocateInfo one = {0};
-    one.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    one.commandPool = g->commands;
-    one.commandBufferCount = 1;
-    if (g->vkAllocateCommandBuffers(g->device, &one, &g->run) != VK_SUCCESS) return 0;
     g->state = 1;
     return 1;
 }
@@ -346,6 +342,8 @@ static VkDeviceSize g_idle_bytes;
 static void destroy_room(struct gpu* g, struct room* r) {
     /* A lost device may still use it. */
     if (g->state > 0) {
+        /* A job that runs may read a buffer no one else holds. */
+        if (g->running) g->vkQueueWaitIdle(g->queue);
         g->vkDestroyBuffer(g->device, r->buffer, NULL);
         g->vkFreeMemory(g->device, r->memory, NULL);
     }
@@ -440,77 +438,198 @@ static int make_room(struct gpu* g, struct room* r, uint32_t len, enum use use) 
     return new_room(g, r, size, use);
 }
 
-/* Starts recording what `submit` runs. */
-static int begin(struct gpu* g) {
+/* Work a device has been given, and what it needs until it is done. */
+struct job {
+    struct job* next;
+    struct gpu* on;
+    VkCommandPool commands;
+    VkCommandBuffer run;
+    VkDescriptorPool sets;
+    VkFence done;
+    /* The buffers the job alone uses, by binding, and how many bytes the slots have. */
+    struct room rooms[VYRN_MOST_SPANS];
+    uint32_t slots;
+    uint64_t began;
+};
+
+/* Microseconds. */
+static uint64_t now(void) {
+#ifdef _WIN32
+    LARGE_INTEGER at, per;
+    QueryPerformanceCounter(&at);
+    QueryPerformanceFrequency(&per);
+    return (uint64_t)(at.QuadPart / per.QuadPart * 1000000 + at.QuadPart % per.QuadPart * 1000000 / per.QuadPart);
+#else
+    struct timespec at;
+    clock_gettime(CLOCK_MONOTONIC, &at);
+    return (uint64_t)at.tv_sec * 1000000 + (uint64_t)at.tv_nsec / 1000;
+#endif
+}
+
+/* Lets another thread run while a device works. */
+static void rest(void) {
+#ifdef _WIN32
+    Sleep(0);
+#else
+    const struct timespec some = {0, 20000};
+    nanosleep(&some, NULL);
+#endif
+}
+
+/* A job of `g` that records; NULL where the device refuses one. */
+static struct job* begin(struct gpu* g) {
+    struct job* j = g->spare;
+    if (j) {
+        g->spare = j->next;
+    } else {
+        j = calloc(1, sizeof *j);
+        if (!j) return NULL;
+        j->on = g;
+        VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VYRN_MOST_SPANS};
+        VkDescriptorPoolCreateInfo sets = {0};
+        sets.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        sets.maxSets = 1;
+        sets.poolSizeCount = 1;
+        sets.pPoolSizes = &size;
+        VkCommandPoolCreateInfo commands = {0};
+        commands.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        commands.queueFamilyIndex = g->family;
+        VkFenceCreateInfo done = {0};
+        done.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        VkCommandBufferAllocateInfo one = {0};
+        one.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        one.commandBufferCount = 1;
+        /* What a full device leaves half made is its loss: it runs nothing more. */
+        if (g->vkCreateDescriptorPool(g->device, &sets, NULL, &j->sets) != VK_SUCCESS ||
+            g->vkCreateFence(g->device, &done, NULL, &j->done) != VK_SUCCESS ||
+            g->vkCreateCommandPool(g->device, &commands, NULL, &j->commands) != VK_SUCCESS ||
+            (one.commandPool = j->commands, g->vkAllocateCommandBuffers(g->device, &one, &j->run) != VK_SUCCESS)) {
+            free(j);
+            return NULL;
+        }
+    }
     VkCommandBufferBeginInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    return g->vkResetCommandPool(g->device, g->commands, 0) == VK_SUCCESS &&
-           g->vkBeginCommandBuffer(g->run, &info) == VK_SUCCESS;
+    if (g->vkResetCommandPool(g->device, j->commands, 0) == VK_SUCCESS &&
+        g->vkBeginCommandBuffer(j->run, &info) == VK_SUCCESS)
+        return j;
+    j->next = g->spare;
+    g->spare = j;
+    return NULL;
 }
 
-/* Runs what was recorded, and shows what it wrote to the host and to each later run; 0 where
+/* Releases a job that does not run, and its buffers. */
+static void end(struct job* j) {
+    struct gpu* g = j->on;
+    for (uint32_t b = 0; b < VYRN_MOST_SPANS; b++)
+        if (j->rooms[b].size) free_room(g, &j->rooms[b]);
+    j->next = g->spare;
+    g->spare = j;
+}
+
+/* Runs what was recorded, which shows what it wrote to the host and to each later job; 0 where
    the device failed. */
-static int submit(struct gpu* g) {
+static int submit(struct job* j) {
+    struct gpu* g = j->on;
     const VkPipelineStageFlags works = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkMemoryBarrier wrote = {0};
     wrote.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     wrote.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    wrote.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-    g->vkCmdPipelineBarrier(g->run, works, works | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &wrote, 0, NULL, 0, NULL);
-    if (g->vkEndCommandBuffer(g->run) != VK_SUCCESS) return 0;
+    wrote.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    g->vkCmdPipelineBarrier(j->run, works, works | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &wrote, 0, NULL, 0, NULL);
+    if (g->vkEndCommandBuffer(j->run) != VK_SUCCESS || g->vkResetFences(g->device, 1, &j->done) != VK_SUCCESS) return 0;
     VkSubmitInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     info.commandBufferCount = 1;
-    info.pCommandBuffers = &g->run;
-    if (g->vkQueueSubmit(g->queue, 1, &info, VK_NULL_HANDLE) != VK_SUCCESS ||
-        g->vkQueueWaitIdle(g->queue) != VK_SUCCESS) {
+    info.pCommandBuffers = &j->run;
+    j->began = now();
+    if (g->vkQueueSubmit(g->queue, 1, &info, j->done) != VK_SUCCESS) {
         /* A lost device runs nothing again, and may still hold the buffers. */
         g->state = -1;
         return 0;
     }
+    g->running++;
     return 1;
+}
+
+/* Whether a job that was submitted is done, which it waits for with `wait`: 1, or 0 while it
+   runs, or -1 where the device was lost. */
+static int is_done(struct job* j, int wait) {
+    struct gpu* g = j->on;
+    VkResult is = wait ? g->vkWaitForFences(g->device, 1, &j->done, VK_TRUE, UINT64_MAX) : g->vkGetFenceStatus(g->device, j->done);
+    if (is == VK_NOT_READY) return 0;
+    g->running--;
+    if (is == VK_SUCCESS) return 1;
+    g->state = -1;
+    return -1;
 }
 
 /* Copies `len` bytes between `host` and the kept buffer of `r`, to the host where `back`. */
 static int carry(struct gpu* g, struct room* r, uint8_t* host, uint32_t len, int back) {
-    struct room seen = {0};
-    int done = make_room(g, &seen, len, back ? BACK : SENT);
-    if (done && !back) memcpy(seen.at, host, len);
-    if (done) done = begin(g);
+    struct job* j = begin(g);
+    if (!j) return 0;
+    struct room* seen = &j->rooms[0];
+    int done = make_room(g, seen, len, back ? BACK : SENT);
     if (done) {
-        VkBufferCopy all = {0, 0, ((VkDeviceSize)len + 3) & ~(VkDeviceSize)3};
-        g->vkCmdCopyBuffer(g->run, back ? r->buffer : seen.buffer, back ? seen.buffer : r->buffer, 1, &all);
-        done = submit(g);
+        if (!back) memcpy(seen->at, host, len);
+        VkBufferCopy all = {0, 0, ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3};
+        g->vkCmdCopyBuffer(j->run, back ? r->buffer : seen->buffer, back ? seen->buffer : r->buffer, 1, &all);
+        done = submit(j) && is_done(j, 1) > 0;
     }
-    if (done && back) memcpy(host, seen.at, len);
-    free_room(g, &seen);
+    if (done && back) memcpy(host, seen->at, len);
+    end(j);
     return done;
 }
 
-/* The arrays the device holds, each under the key of the bytes it stands for. */
+/* The arrays the devices hold, each under the key of the bytes it stands for. Two devices may
+   hold one array, and hold the same elements, because it never changes. */
 static struct held {
     uint64_t key;
     uint32_t len;
     struct gpu* on;
     struct room room;
+    /* The job that makes the elements, until someone waited for it. */
+    struct job* made_by;
 }* g_held;
 static uint32_t g_held_count, g_held_room;
 
-/* What the device holds under `key`; NULL if nothing. */
-static struct held* held(uint64_t key) {
+/* What `on` holds under `key`, or with NULL what any device does; NULL if nothing. */
+static struct held* held(uint64_t key, const struct gpu* on) {
     for (uint32_t i = g_held_count; key && i-- > 0;)
-        if (g_held[i].key == key) return &g_held[i];
+        if (g_held[i].key == key && (!on || g_held[i].on == on)) return &g_held[i];
     return NULL;
 }
 
+/* Whether a lane of `j` failed a check. */
+static int failed(const struct job* j) {
+    uint32_t word;
+    memcpy(&word, j->rooms[VYRN_SLOTS].at + j->slots - 8, sizeof word);
+    return word != 0;
+}
+
+/* Waits for the job that makes `h`; 0 where it made nothing. */
+static int settle(struct held* h) {
+    struct job* j = h->made_by;
+    if (!j) return 1;
+    h->made_by = NULL;
+    int made = is_done(j, 1) > 0 && !failed(j);
+    end(j);
+    /* No one takes an array of another length for this one. */
+    if (!made) h->len = UINT32_MAX;
+    return made;
+}
+
 static void forget(struct held* h) {
+    settle(h);
+    /* A job that runs may still read the buffer. What takes it next writes it from the same
+       queue, after that job. */
     free_room(h->on, &h->room);
     *h = g_held[--g_held_count];
 }
 
 /* Holds `r` under `span`'s key, and takes it; 0 where the host has no memory for the row. */
-static int hold(struct gpu* g, const struct vyrn_gpu_span* span, struct room* r) {
+static int hold(struct gpu* g, const struct vyrn_gpu_span* span, struct room* r, struct job* made_by) {
     if (g_held_count == g_held_room) {
         uint32_t room = g_held_room ? g_held_room * 2 : 16;
         struct held* more = realloc(g_held, room * sizeof *more);
@@ -518,26 +637,125 @@ static int hold(struct gpu* g, const struct vyrn_gpu_span* span, struct room* r)
         g_held = more;
         g_held_room = room;
     }
-    g_held[g_held_count++] = (struct held){span->key, span->len, g, *r};
+    g_held[g_held_count++] = (struct held){span->key, span->len, g, *r, made_by};
     memset(r, 0, sizeof *r);
     return 1;
 }
 
-/* Records and runs `k` over the buffers of `rooms`; 0 where the device failed. */
-static int dispatch(struct gpu* g, struct kernel* k, struct room* const* rooms, uint32_t groups) {
-    if (g->vkResetDescriptorPool(g->device, g->sets, 0) != VK_SUCCESS || !begin(g)) return 0;
-    VkDescriptorSetAllocateInfo info = {0};
-    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    info.descriptorPool = g->sets;
-    info.descriptorSetCount = 1;
-    info.pSetLayouts = &k->set;
-    VkDescriptorSet set;
-    if (g->vkAllocateDescriptorSets(g->device, &info, &set) != VK_SUCCESS) return 0;
+/* Whether `VYRN_GPU_LOG` asks for a line per call. */
+static int logs(void) {
+    const char* log = getenv("VYRN_GPU_LOG");
+    return log && !strcmp(log, "1");
+}
+
+/* Holds a copy of `span`, which another device holds as `h`, on `g`. The copy goes through this
+   program's memory: two devices share none. */
+static int cross(struct gpu* g, const struct vyrn_gpu_span* span, struct held* h) {
+    struct gpu* from = h->on;
+    uint8_t* bytes = malloc(span->len ? span->len : 1);
+    struct room kept = {0};
+    int crossed = bytes && carry(from, &h->room, bytes, span->len, 1) && make_room(g, &kept, span->len, KEPT) &&
+                  carry(g, &kept, bytes, span->len, 0) && hold(g, span, &kept, NULL);
+    free(bytes);
+    if (kept.buffer) free_room(g, &kept);
+    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes from %s\n", g->name, crossed ? "took" : "did not take", span->len, from->name);
+    return crossed;
+}
+
+/* What one device does of a run. */
+struct part {
+    struct gpu* on;
+    struct kernel* kernel;
+    /* The buffers all its jobs share, by binding, and those the kernel gets. */
+    struct room rooms[VYRN_MOST_SPANS];
+    VkBuffer bound[VYRN_MOST_SPANS];
+    struct job* job;
+    /* The lanes of the job, and of all jobs; how long all took, in microseconds. */
+    uint32_t from, lanes, done;
+    uint64_t took;
+    /* The bytes copied to the device and back. */
+    uint64_t in, out;
+    int bound_all;
+};
+
+/* What a run is. */
+struct run {
+    const uint8_t* code;
+    size_t len;
+    const struct vyrn_gpu_span* spans;
+    uint32_t count, lanes, how;
+};
+
+static uint32_t does(const struct vyrn_gpu_span* span) { return span->role & 15; }
+
+/* Gives `p` the arrays each of its jobs reads or changes; 0 where the device could not. */
+static int bind(struct part* p, const struct run* r) {
+    struct gpu* g = p->on;
+    for (uint32_t b = VYRN_SLOTS + 1; b < r->count; b++) {
+        const struct vyrn_gpu_span* span = &r->spans[b];
+        if (does(span) == VYRN_SPAN_RESULTS) continue;
+        if (does(span) == VYRN_SPAN_READ) {
+            struct held* h = held(span->key, g);
+            struct held* there = h ? h : held(span->key, NULL);
+            if (there) {
+                /* An array's length is part of its value, so one of another length is no array held. */
+                if (!settle(there) || there->len != span->len) return 0;
+                if (!h && (!cross(g, span, there) || !(h = held(span->key, g)))) return 0;
+                p->bound[b] = h->room.buffer;
+                continue;
+            }
+        }
+        if (!make_room(g, &p->rooms[b], span->len, does(span) == VYRN_SPAN_READ ? SENT : BACK)) return 0;
+        memcpy(p->rooms[b].at, span->at, span->len);
+        p->in += span->len;
+        p->bound[b] = p->rooms[b].buffer;
+    }
+    return 1;
+}
+
+/* Starts the lanes of `r` from `from` on, `lanes` of them; 0 where the device could not. */
+static int start(struct part* p, const struct run* r, uint32_t from, uint32_t lanes) {
+    struct gpu* g = p->on;
+    if (!p->bound_all && !bind(p, r)) return 0;
+    p->bound_all = 1;
+    struct job* j = begin(g);
+    if (!j) return 0;
+    const struct vyrn_gpu_span* slots = &r->spans[VYRN_SLOTS];
+    int ready = make_room(g, &j->rooms[VYRN_SLOTS], slots->len, BACK);
+    if (ready) {
+        uint8_t* at = j->rooms[VYRN_SLOTS].at;
+        const uint64_t first = from, many = lanes;
+        memcpy(at, slots->at, slots->len);
+        memcpy(at + slots->len - 24, &first, sizeof first);
+        memcpy(at + slots->len - 16, &many, sizeof many);
+        j->slots = slots->len;
+        p->in += slots->len;
+        p->bound[VYRN_SLOTS] = j->rooms[VYRN_SLOTS].buffer;
+    }
+    if (ready && r->count > VYRN_RESULTS && does(&r->spans[VYRN_RESULTS]) == VYRN_SPAN_RESULTS) {
+        struct room* results = &j->rooms[VYRN_RESULTS];
+        ready = make_room(g, results, r->spans[VYRN_RESULTS].len / r->lanes * lanes, r->how == VYRN_HOW_KEEP ? KEPT : BACK);
+        p->bound[VYRN_RESULTS] = results->buffer;
+    }
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    if (ready) {
+        VkDescriptorSetAllocateInfo info = {0};
+        info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        info.descriptorPool = j->sets;
+        info.descriptorSetCount = 1;
+        info.pSetLayouts = &p->kernel->set;
+        ready = g->vkResetDescriptorPool(g->device, j->sets, 0) == VK_SUCCESS &&
+                g->vkAllocateDescriptorSets(g->device, &info, &set) == VK_SUCCESS;
+    }
+    if (!ready) {
+        end(j);
+        return 0;
+    }
     VkDescriptorBufferInfo whole[VYRN_MOST_SPANS];
     VkWriteDescriptorSet writes[VYRN_MOST_SPANS];
     memset(writes, 0, sizeof writes);
-    for (uint32_t b = 0; b < k->buffers; b++) {
-        whole[b].buffer = rooms[b]->buffer;
+    for (uint32_t b = 0; b < r->count; b++) {
+        whole[b].buffer = p->bound[b];
         whole[b].offset = 0;
         whole[b].range = VK_WHOLE_SIZE;
         writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -547,145 +765,235 @@ static int dispatch(struct gpu* g, struct kernel* k, struct room* const* rooms, 
         writes[b].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         writes[b].pBufferInfo = &whole[b];
     }
-    g->vkUpdateDescriptorSets(g->device, k->buffers, writes, 0, NULL);
-
-    g->vkCmdBindPipeline(g->run, VK_PIPELINE_BIND_POINT_COMPUTE, k->pipeline);
-    g->vkCmdBindDescriptorSets(g->run, VK_PIPELINE_BIND_POINT_COMPUTE, k->layout, 0, 1, &set, 0, NULL);
+    g->vkUpdateDescriptorSets(g->device, r->count, writes, 0, NULL);
+    g->vkCmdBindPipeline(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, p->kernel->pipeline);
+    g->vkCmdBindDescriptorSets(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, p->kernel->layout, 0, 1, &set, 0, NULL);
     /* A row of groups is as long as every device allows; the kernel counts the rows. */
-    uint32_t row = groups < VYRN_ROW ? groups : VYRN_ROW;
-    g->vkCmdDispatch(g->run, row, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
-    return submit(g);
-}
-
-/* What one run did beside its lanes: the bytes it copied to the device and back. */
-struct copied {
-    uint64_t in, out;
-};
-
-/* What a kernel run as `how` does with binding `b`. */
-enum role { READ, RESULTS, CHANGED };
-static enum role role(uint32_t how, uint32_t b) {
-    if (b && how >> b & 1) return CHANGED;
-    return b == VYRN_RESULTS && how <= VYRN_KEEP ? RESULTS : READ;
-}
-
-/* Runs `lanes` lanes of the module `code` with `spans` bound in order, and writes the
-   results back, or with VYRN_KEEP in `how` holds them on the device under their key; 0 where
-   no device could, and then nothing is written. An array changed in place is written back
-   unless a lane failed. A span the device holds is not copied. */
-static int run(uint32_t device, const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how, struct copied* copied) {
-    const int keep = how & VYRN_KEEP;
-    find();
-    if (device >= g_gpu_count || count > VYRN_MOST_SPANS || count > g_gpus[device].of.limits.maxPerStageDescriptorStorageBuffers) return 0;
-    struct gpu* g = &g_gpus[device];
-    uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
-    if (!groups) return 1;
-    if (!open_device(g)) return 0;
-    struct kernel* k = kernel(g, code, len, count);
-    if (!k) return 0;
-    struct room rooms[VYRN_MOST_SPANS];
-    struct room* bound[VYRN_MOST_SPANS];
-    memset(rooms, 0, sizeof rooms);
-    int ran = 1;
-    for (uint32_t b = 0; ran && b < count; b++) {
-        const enum role is = role(how, b);
-        struct held* h = b != VYRN_SLOTS && is == READ ? held(spans[b].key) : NULL;
-        bound[b] = h ? &h->room : &rooms[b];
-        /* An array's length is part of its value, so one of another length is no array held. */
-        if (h && h->len != spans[b].len) ran = 0;
-        if (h || !ran) continue;
-        ran = make_room(g, &rooms[b], spans[b].len, is == READ ? SENT : keep ? KEPT : BACK);
-        if (ran && is != RESULTS) {
-            memcpy(rooms[b].at, spans[b].at, spans[b].len);
-            copied->in += spans[b].len;
-        }
+    const uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
+    g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
+    if (!submit(j)) {
+        end(j);
+        return 0;
     }
-    ran = ran && dispatch(g, k, bound, groups);
-    if (ran) {
-        const struct vyrn_gpu_span* slots = &spans[VYRN_SLOTS];
-        memcpy(slots->at, rooms[VYRN_SLOTS].at, slots->len);
-        copied->out += slots->len;
-        uint32_t failed = 0;
-        if (how) memcpy(&failed, slots->at + slots->len - 8, sizeof failed);
-        if (keep) {
-            ran = failed || hold(g, &spans[VYRN_RESULTS], &rooms[VYRN_RESULTS]);
-        } else {
-            for (uint32_t b = 0; !failed && b < count; b++) {
-                if (role(how, b) == READ) continue;
-                memcpy(spans[b].at, rooms[b].at, spans[b].len);
-                copied->out += spans[b].len;
+    p->job = j;
+    p->from = from;
+    p->lanes = lanes;
+    return 1;
+}
+
+/* How many of the `left` lanes `p`, one of `of` parts, starts with now. A part alone takes all.
+   Otherwise it first takes a few, to find out how fast it is, and then half of its share of
+   the lanes left, so that all end at about the same time. */
+static uint32_t share(const struct part* p, const struct part* parts, uint32_t of, uint32_t lanes, uint32_t left) {
+    if (of == 1) return left;
+    double all = 0;
+    for (uint32_t i = 0; i < of; i++)
+        if (parts[i].done) all += (double)parts[i].done / (double)(parts[i].took + 1);
+    double take = (double)lanes / (32.0 * of);
+    if (p->done) {
+        const double speed = (double)p->done / (double)(p->took + 1);
+        /* A job too short costs more to start than to run. */
+        const double least = speed * 200;
+        take = left * (speed / all) / 2;
+        if (take < least) take = least;
+    }
+    if (take >= left) return left;
+    const uint32_t groups = (uint32_t)take / VYRN_GROUP + 1;
+    return groups < left / VYRN_GROUP ? groups * VYRN_GROUP : left;
+}
+
+/* Gives each element of `span` what the lanes of the `of` devices made of it. A device changed
+   its own copy of the whole array, and only the elements of its lanes. */
+static void merge(const struct vyrn_gpu_span* span, uint32_t b, struct part* parts, uint32_t of) {
+    const uint8_t* made[VYRN_MOST_DEVICES];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < of; i++) {
+        if (!parts[i].done) continue;
+        made[n++] = parts[i].rooms[b].at;
+        parts[i].out += span->len;
+    }
+    if (n == 1) {
+        memcpy(span->at, made[0], span->len);
+        return;
+    }
+    const uint32_t join = span->role >> 4 & 15, bytes = join == VYRN_JOIN_PLUS ? span->role >> 8 & 255 : 1;
+    const uint32_t step = join == VYRN_JOIN_PLUS ? bytes : 8;
+    for (uint32_t at = 0; at < span->len; at += step) {
+        const uint32_t size = span->len - at < step ? span->len - at : step;
+        uint64_t was = 0, is;
+        memcpy(&was, span->at + at, size);
+        is = was;
+        for (uint32_t k = 0; k < n; k++) {
+            uint64_t one = 0;
+            memcpy(&one, made[k] + at, size);
+            switch (join) {
+            case VYRN_JOIN_PLUS: is += one - was; break;
+            case VYRN_JOIN_AND: is &= one; break;
+            case VYRN_JOIN_OR: is |= one; break;
+            /* The bits a device changed: no two changed one element. */
+            default: is ^= one ^ was;
             }
         }
+        memcpy(span->at + at, &is, size);
     }
-    for (uint32_t b = 0; b < count; b++) free_room(g, &rooms[b]);
-    return ran;
+}
+
+/* Takes in what the job of `p` made; 0 where a lane failed or the device was lost. */
+static int take_in(struct part* p, struct job* j, const struct run* r, uint32_t from, uint32_t lanes) {
+    const struct vyrn_gpu_span* slots = &r->spans[VYRN_SLOTS];
+    p->out += slots->len;
+    int good = !failed(j);
+    if (!good) memcpy(slots->at + slots->len - 8, j->rooms[VYRN_SLOTS].at + slots->len - 8, 8);
+    if (good && r->count > VYRN_RESULTS && does(&r->spans[VYRN_RESULTS]) == VYRN_SPAN_RESULTS) {
+        const struct vyrn_gpu_span* results = &r->spans[VYRN_RESULTS];
+        const uint32_t size = results->len / r->lanes;
+        if (r->how == VYRN_HOW_KEEP) {
+            good = hold(p->on, results, &j->rooms[VYRN_RESULTS], NULL);
+        } else {
+            memcpy(results->at + (size_t)from * size, j->rooms[VYRN_RESULTS].at, (size_t)lanes * size);
+            p->out += (uint64_t)lanes * size;
+        }
+    }
+    return good;
+}
+
+/* Runs `r` on the devices of `parts`, `of` of them, and writes the results back, or holds them;
+   0 where no device could or a lane failed a check, and then no array the program sees has
+   changed. Such a lane leaves the last slot set. */
+static int run(struct part* parts, uint32_t of, const struct run* r) {
+    uint32_t next = 0, busy = 0;
+    int good = 1;
+    for (;;) {
+        for (uint32_t i = 0; i < of && good && next < r->lanes; i++) {
+            struct part* p = &parts[i];
+            if (p->job || !p->on) continue;
+            const uint32_t lanes = share(p, parts, of, r->lanes, r->lanes - next);
+            if (start(p, r, next, lanes)) {
+                next += lanes;
+                busy++;
+            } else if (p->done) {
+                good = 0;
+            } else {
+                p->on = NULL;
+            }
+        }
+        if (!busy) break;
+        if (r->how == VYRN_HOW_LATER && of == 1) {
+            struct job* j = parts[0].job;
+            /* The arrays it reads are its own from here on. */
+            for (uint32_t b = VYRN_RESULTS; b < r->count; b++) {
+                if (!parts[0].rooms[b].buffer) continue;
+                j->rooms[b] = parts[0].rooms[b];
+                memset(&parts[0].rooms[b], 0, sizeof parts[0].rooms[b]);
+            }
+            if (hold(parts[0].on, &r->spans[VYRN_RESULTS], &j->rooms[VYRN_RESULTS], j)) return 1;
+            is_done(j, 1);
+            end(j);
+            return 0;
+        }
+        struct part* p = NULL;
+        int is = 0;
+        for (uint64_t since = now(); !p;) {
+            for (uint32_t i = 0; i < of && !p; i++)
+                if (parts[i].job && (is = is_done(parts[i].job, busy == 1))) p = &parts[i];
+            /* A short job ends before a sleep would. */
+            if (!p && now() - since > 200) rest();
+        }
+        struct job* j = p->job;
+        const uint32_t from = p->from, lanes = p->lanes;
+        p->job = NULL;
+        busy--;
+        p->took += now() - j->began;
+        if (is < 0) {
+            good = 0;
+        } else {
+            p->done += lanes;
+            /* The device goes on while this copies. */
+            if (of > 1 && good && next < r->lanes && !failed(j)) {
+                const uint32_t more = share(p, parts, of, r->lanes, r->lanes - next);
+                if (start(p, r, next, more)) {
+                    next += more;
+                    busy++;
+                }
+            }
+            good = take_in(p, j, r, from, lanes) && good;
+        }
+        end(j);
+    }
+    if (next < r->lanes) good = 0;
+    for (uint32_t b = VYRN_SLOTS + 1; good && b < r->count; b++)
+        if (does(&r->spans[b]) == VYRN_SPAN_CHANGED) merge(&r->spans[b], b, parts, of);
+    return good;
 }
 
 const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats) {
     find();
     if (device >= g_gpu_count) return NULL;
     *floats = g_gpus[device].floats;
-    return g_gpus[device].of.deviceName;
+    return g_gpus[device].name;
 }
 
-/* The device `VYRN_GPU` names by a part of its name, or else the best one that is no CPU
-   in disguise: a discrete GPU, then any other. */
-static uint32_t chosen(void) {
-    static int looked;
-    static uint32_t best;
-    if (looked) return best;
-    looked = 1;
-    best = MOST_DEVICES;
-    const char* named = getenv("VYRN_GPU");
-    if (named && !strcmp(named, "off")) return best;
+/* Whether a part of the devices of `mask` runs the kernel, and how much each did of it. */
+static int run_kernel(uint32_t mask, const struct run* r) {
+    struct part parts[VYRN_MOST_DEVICES];
+    uint32_t of = 0;
+    memset(parts, 0, sizeof parts);
     find();
-    int score = 0;
+    if (!r->lanes) return 1;
     for (uint32_t i = 0; i < g_gpu_count; i++) {
-        VkPhysicalDeviceType type = g_gpus[i].of.deviceType;
-        int s = type == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
-        if (named && *named) s = strstr(g_gpus[i].of.deviceName, named) != NULL;
-        if (s > score) {
-            score = s;
-            best = i;
-        }
+        struct gpu* g = &g_gpus[i];
+        if (!(mask >> i & 1) || r->count > g->of.limits.maxPerStageDescriptorStorageBuffers || !open_device(g)) continue;
+        struct kernel* k = kernel(g, r->code, r->len, r->count);
+        if (!k) continue;
+        parts[of].on = g;
+        parts[of++].kernel = k;
     }
-    return best;
-}
-
-/* Whether `VYRN_GPU_LOG` asks for a line per call. */
-static int logs(void) {
-    const char* log = getenv("VYRN_GPU_LOG");
-    return log && !strcmp(log, "1");
-}
-
-static const char* name_of(uint32_t device) {
-    return device < g_gpu_count ? g_gpus[device].of.deviceName : "no device";
-}
-
-static int run_kernel(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how) {
-    uint32_t device = chosen();
-    struct copied copied = {0};
-    int ran = run(device, code, len, spans, count, lanes, how, &copied);
-    if (logs())
-        fprintf(stderr, "gpu: %s %s %u lanes, copied %llu bytes in and %llu out\n", name_of(device), ran ? "ran" : "did not run", lanes, (unsigned long long)copied.in, (unsigned long long)copied.out);
+    struct gpu* on[VYRN_MOST_DEVICES];
+    for (uint32_t i = 0; i < of; i++) on[i] = parts[i].on;
+    int later = r->how == VYRN_HOW_LATER;
+    /* Only a device by itself holds what it makes. */
+    int ran = of && (of == 1 || !r->how) && run(parts, of, r);
+    if (!ran) later = 0;
+    /* A device that found a failed check ran the kernel; the caller looks at the slot. */
+    uint64_t check = 0;
+    if (of) memcpy(&check, r->spans[VYRN_SLOTS].at + r->spans[VYRN_SLOTS].len - 8, sizeof check);
+    if (check) ran = 1;
+    for (uint32_t i = 0; i < of; i++)
+        for (uint32_t b = 0; b < r->count; b++)
+            if (parts[i].rooms[b].buffer) free_room(on[i], &parts[i].rooms[b]);
+    if (!logs()) return ran;
+    if (!of) fprintf(stderr, "gpu: no device did not run %u lanes, copied 0 bytes in and 0 out\n", r->lanes);
+    for (uint32_t i = 0; i < of; i++)
+        if (!ran || parts[i].done || later) fprintf(stderr, "gpu: %s %s %u lanes, copied %llu bytes in and %llu out\n", on[i]->name, !ran ? "did not run" : later ? "started" : "ran",
+                                                    ran && !later ? parts[i].done : r->lanes, (unsigned long long)parts[i].in, (unsigned long long)parts[i].out);
     return ran;
 }
 
-static int send(const struct vyrn_gpu_span* span) {
-    uint32_t device = chosen();
-    struct gpu* g = &g_gpus[device];
-    if (device >= g_gpu_count || !open_device(g)) return 0;
-    struct room kept = {0};
-    int sent = make_room(g, &kept, span->len, KEPT) && carry(g, &kept, span->at, span->len, 0) && hold(g, span, &kept);
-    free_room(g, &kept);
-    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes\n", name_of(device), sent ? "took" : "did not take", span->len);
-    return sent;
+/* Holds a copy of `span` on each device of `mask`; 0 where one could not. */
+static int send(uint32_t mask, const struct vyrn_gpu_span* span) {
+    int all = 1;
+    find();
+    for (uint32_t i = 0; i < g_gpu_count; i++) {
+        struct gpu* g = &g_gpus[i];
+        if (!(mask >> i & 1)) continue;
+        struct room kept = {0};
+        int sent = open_device(g) && make_room(g, &kept, span->len, KEPT) && carry(g, &kept, span->at, span->len, 0) && hold(g, span, &kept, NULL);
+        if (kept.buffer) free_room(g, &kept);
+        if (logs()) fprintf(stderr, "gpu: %s %s %u bytes\n", g->name, sent ? "took" : "did not take", span->len);
+        all &= sent;
+    }
+    return all;
 }
 
 static int bring_home(const struct vyrn_gpu_span* span) {
-    struct held* h = held(span->key);
-    int back = h && h->len == span->len && carry(h->on, &h->room, span->at, span->len, 1);
-    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->of.deviceName : "no device", back ? "gave" : "did not give", span->len);
+    struct held* h = held(span->key, NULL);
+    int back = h && settle(h) && h->len == span->len;
+    if (back) {
+        /* One a program asked for later is in memory it sees. */
+        if (h->room.at) memcpy(span->at, h->room.at, span->len);
+        else back = carry(h->on, &h->room, span->at, span->len, 1);
+    }
+    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->name : "no device", back ? "gave" : "did not give", span->len);
     return back;
 }
 
@@ -694,15 +1002,34 @@ static void drop(uint64_t from, uint64_t end) {
         if (g_held[i].key >= from && g_held[i].key < end) forget(&g_held[i]);
 }
 
-/* The bytes of span `k` of `work`, in the memory that starts at `memory` and has the number
-   `number`. */
-static struct vyrn_gpu_span span_of(uint8_t* memory, uint32_t number, const int32_t* work, uint32_t k) {
-    const uint32_t at = (uint32_t)work[VYRN_WORK_SPANS + 2 * k];
-    return (struct vyrn_gpu_span){memory + at, (uint32_t)work[VYRN_WORK_SPANS + 2 * k + 1], (uint64_t)number << 32 | at};
+/* Writes `name` into the answer of a table that asks for one. */
+static int tell(int32_t* work, int32_t words, const char* name, int32_t kind) {
+    if (words < VYRN_TELL_WORDS) return 0;
+    work[VYRN_TELL_KNOWN] = name != NULL;
+    if (!name) return 1;
+    const size_t len = strlen(name);
+    work[VYRN_TELL_KIND] = kind;
+    work[VYRN_TELL_LENGTH] = len < VYRN_NAME_BYTES ? (int32_t)len : VYRN_NAME_BYTES;
+    memcpy(&work[VYRN_TELL_NAME], name, (size_t)work[VYRN_TELL_LENGTH]);
+    return 1;
 }
 
-int32_t vyrn_gpu_work(const int32_t* work, int32_t words) {
-    uint8_t* memory = (uint8_t*)(uintptr_t)work - (uint32_t)work[VYRN_WORK_AT];
+static int tell_device(int32_t* work, int32_t words) {
+    const uint32_t i = (uint32_t)work[VYRN_WORK_DEVICE];
+    find();
+    if (i >= g_gpu_count) return tell(work, words, NULL, 0);
+    const VkPhysicalDeviceType is = g_gpus[i].of.deviceType;
+    return tell(work, words, g_gpus[i].name, is == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : is == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1);
+}
+
+int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
+    /* A table that asks for an answer is the program's to change. */
+    int32_t* work = (int32_t*)(uintptr_t)table;
+    if (words <= VYRN_WORK_DEVICE) return 0;
+    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_TELL) return tell_device(work, words);
+    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_NAMED) return tell(work, words, getenv("VYRN_GPU"), 0);
+    if (words < VYRN_WORK_SPANS + 3) return 0;
+    uint8_t* memory = (uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
     /* An array is held by its address, so each memory needs a number of its own. */
     static uint32_t numbers;
     uint32_t number;
@@ -711,15 +1038,20 @@ int32_t vyrn_gpu_work(const int32_t* work, int32_t words) {
         number = ++numbers;
         memcpy(memory + (uint32_t)work[VYRN_WORK_NUMBER], &number, sizeof number);
     }
-    const uint32_t count = ((uint32_t)words - VYRN_WORK_SPANS) / 2;
-    if (!count || count > VYRN_MOST_SPANS) return 0;
+    const uint32_t count = ((uint32_t)words - VYRN_WORK_SPANS) / 3;
+    if (count > VYRN_MOST_SPANS) return 0;
     struct vyrn_gpu_span spans[VYRN_MOST_SPANS];
-    for (uint32_t k = 0; k < count; k++) spans[k] = span_of(memory, number, work, k);
+    for (uint32_t k = 0; k < count; k++) {
+        const uint32_t* of = (const uint32_t*)&work[VYRN_WORK_SPANS + 3 * k];
+        spans[k] = (struct vyrn_gpu_span){memory + of[0], of[1], of[2], (uint64_t)number << 32 | of[0]};
+    }
+    const uint32_t mask = (uint32_t)work[VYRN_WORK_DEVICE];
     switch (work[VYRN_WORK_ASKED]) {
-    case VYRN_ASKED_RUN:
-        return run_kernel(memory + (uint32_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count,
-                          (uint32_t)work[VYRN_WORK_LANES], (uint32_t)work[VYRN_WORK_HOW]);
-    case VYRN_ASKED_SEND: return send(&spans[0]);
+    case VYRN_ASKED_RUN: {
+        const struct run r = {memory + (uint32_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], (uint32_t)work[VYRN_WORK_HOW]};
+        return run_kernel(mask, &r);
+    }
+    case VYRN_ASKED_SEND: return send(mask, &spans[0]);
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);
     /* The second word of this one is where the addresses to forget end. */
     case VYRN_ASKED_DROP: drop(spans[0].key, (uint64_t)number << 32 | spans[0].len); return 1;

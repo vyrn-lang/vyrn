@@ -95,6 +95,8 @@ pub struct Capture {
     /// Whether it is an array, which is bound, and whether the lanes write it.
     pub array: bool,
     pub written: bool,
+    /// What joins two updates of an element that several lanes may update.
+    pub total: Option<BinOp>,
 }
 
 /// A parameter of a loop's body.
@@ -477,7 +479,7 @@ impl<'p> Writer<'p> {
                         why.trim_start_matches("a ")
                     )
                 })?;
-                let mut written = false;
+                let (mut written, mut total) = (false, None);
                 if let Some(kind) = element {
                     if let Some(i) = known.iter().position(|k| *k == whole) {
                         args.push(i);
@@ -485,7 +487,7 @@ impl<'p> Writer<'p> {
                         continue;
                     }
                     written = writes.contains(&whole);
-                    let total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
+                    total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
                     args.push(known.len());
                     known.push(whole);
                     let array = Array {
@@ -507,6 +509,7 @@ impl<'p> Writer<'p> {
                     ty,
                     array: element.is_some(),
                     written,
+                    total,
                 });
             }
         }
