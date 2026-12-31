@@ -1,0 +1,46 @@
+kind: pr
+head: loops-without-arrays
+base: main
+title: perf(lower): a loop that makes an array and the loop that reads it are one loop
+
+A loop that makes an array and the loop that reads it run as one loop, with no array between them, also if a called function makes the array.
+
+## What changed
+
+- `vyrn_lower::join` runs on a body after its checks are decided and its releases are placed. Each push runs one turn of the reader. The law is `keepsWhatIsRead`, a theorem in tests/check. The pass checks that a body meets the law's premises, and no proof covers that check.
+- A call that makes the array has its body placed at the call, if every parameter is `read` and none is a function. `split` and `lines` are such calls.
+- The ownership kernel judges each joined body, and a body it refuses is built as written.
+- `vyrn debug` runs without the pass, so every array can be shown. Proofs, `vyrn why` and all refusals read the body as written.
+- A function that a loop calls is read for checks that can fail, if the other loop prints, writes or may not end. A maker that may fail is not joined with a reader that prints.
+- If both loops may fail, the program still fails, but the message may be the other loop's.
+- docs/compiler.md has a section "Joined loops". examples/joinedloops.vyrn and examples/joinedcalls.vyrn say of each function what stays.
+
+Not joined: a maker with a function parameter (`map`, `filter`), a generic maker, `Map.keys`, and a reader with `break` or `return`.
+
+## Numbers
+
+| | loops as written | joined |
+|---|---|---|
+| three programs with both loops in one function | 162, 69, 76 ms | 13, 26, 24 ms |
+| a loop over `split`, 10, 1,000 and 100,000 parts | 52, 44, 55 ms | 47, 42, 43 ms |
+| a loop over `lines`, 10, 1,000 and 100,000 lines | 46, 37, 55 ms | 37, 36, 35 ms |
+| wasm build of site/export.vyrn | 2,438 ms | 2,466 ms |
+| size of that wasm | 3,068,095 bytes | 3,070,451 bytes |
+| allocations of that build | 10,496,489 | 0.8% more |
+
+The build times are of one compiler with the pass off and on. Two separate compilers differ by more than that from run to run. `vyrn check` allocates the same. In a build of the site's exporter 35 functions have a joined loop. In about 330 programs, no two loops inside one function could be joined, so the join across a call is what real code uses.
+
+Allocs-Budget: 0.9%
+
+## Gates
+
+- [x] joined with `sizes-in-the-declaration` (PR 643): 156 recorded-result tests, with canon, fn-verdicts, emitter-census, emitter-reads and parse-diagnostics written again
+- [x] 1,800 random programs with makers and readers, run with the leak check on this head and on an older main: the same output, answer and exit code each time; in a sample of 60, 47 of 162 calls that make an array were joined away
+- [x] `cargo fmt --all --check`
+- [x] `cargo nextest run --release --workspace`: 2,438 passed on the last head
+- [x] vyrn-lower, joins, pages and debugger with debug assertions: 93 passed. All 417 examples lower with the assertion that a joined body keeps its ownership
+- [x] wasm manifest, censuses, fixtures, fnverdicts, residue, canon, modelgate and refusaldoc on the last head: all passed. The wasm of argsdemo, container, foreach and ranges moves, and what they print does not
+- [x] before the last commit: verdicts and leanexport
+- [x] editor server: 197 passed, before the join with main
+- [x] scripts/check-allocs.sh against array-values-in-the-logic, with the budget above
+- [x] two bugs planted in the pass, a second release and a missing one, never reach a program
