@@ -1,6 +1,6 @@
 // Benchmarks of the common operations.
 
-import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { print } from "std/io"
 
@@ -99,7 +99,7 @@ fn doc(n: Int64) -> Json {
     let mut fs: Array<JsonField> = []
     let mut i = 0
     while i < n {
-        fs.push(JsonField { key: "field\{i}", value: JNum(i.toString()) })
+        fs.push(JsonField { key: "field\{i}", value: JNum(JsonNumber.of(i)) })
         i = i + 1
     }
     return JObj(fs)
@@ -109,7 +109,7 @@ fn size(j: Json) -> Int64 {
     return match j {
         JNull => 0,
         JBool(b) => if b { 1 } else { 0 },
-        JNum(s) => Int64(s.byteLength),
+        JNum(n) => n.toString().byteLength,
         JStr(s) => Int64(s.byteLength),
         JArr(xs) => xs.length,
         JObj(fs) => fs.length,
