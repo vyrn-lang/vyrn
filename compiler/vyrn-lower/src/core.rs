@@ -2884,8 +2884,9 @@ impl<'a> Builder<'a> {
                     // An unnamed receiver hands back a copy.
                     return (is_place_read(recv) && !self.forces(recv)) || self.lends(recv);
                 }
-                (self.lends_name(name) && !self.copies_a_part(e))
-                    || self.hands_back_a_borrow(name, args)
+                !self.by_dot(name, args, e)
+                    && (self.lends_name(name) && !self.copies_a_part(e)
+                        || self.hands_back_a_borrow(name, args))
             }
             _ => false,
         }
@@ -10435,14 +10436,15 @@ impl<'a> Builder<'a> {
                     vyrn_frontend::loader::routed_callee(name, type_args, args, |a| {
                         self.ty_of(a).ok().map(Cow::into_owned)
                     })
-                    .filter(|(f, _)| self.declared(f).is_some())
+                    .filter(|(f, _)| self.declared(f).is_some() && !self.by_dot(name, args, e))
                 {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
                 // A render of a type the language does not render calls its
                 // `impl Show`. `print` releases the String after; `@value`
                 // takes it.
-                if let Some(f) = self.render_callee(name, args) {
+                let rendered = self.render_callee(name, args);
+                if let Some(f) = rendered.filter(|_| !self.by_dot(name, args, e)) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
                     if name == "@str" {
                         return Ok(r);
@@ -11287,6 +11289,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether the call `e` of `name`, which a built-in has too, is one of a protocol's
+    /// member: a dot call on a receiver whose type answers it.
+    fn by_dot(&self, name: &str, args: &[Expr], e: &Expr) -> bool {
+        matches!(e, Expr::Call { form, .. } if form.has_receiver())
+            && prelude::plain_row(name, self.program.intrinsics())
+            && (self.program.protocols.iter()).any(|p| p.methods.iter().any(|m| m.name == name))
+            && self.by_receiver(name, args, e)
+    }
+
     /// Whether the call `e` of `name` is one of a method: `recv.name(..)` is the method and
     /// `name(..)` the function, where the module reaches both and the receiver's type answers
     /// the method (`Checker::calls_method`).
@@ -11450,6 +11461,8 @@ impl<'a> Builder<'a> {
         // buffer back through the result, so the receiver is taken by the
         // call.
         let rebuilds = prelude::rebuilds(name);
+        // `x.name(..)` never means the built-in that `name(x)` calls.
+        let called_by_dot = dest.is_some_and(|d| self.by_dot(name, args, d));
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
         let mut member = None;
@@ -11481,6 +11494,18 @@ impl<'a> Builder<'a> {
             // The receiver's type declares it, so it comes before a built-in of the name.
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
+        } else if let Some((id, ..)) = method.as_ref().filter(|_| called_by_dot) {
+            // So does a member an impl of that type writes.
+            kind = Callee::Method;
+            let m = &self.program.functions[id.index()];
+            m.params.iter().map(|p| p.capability).collect()
+        } else if let Some((id, sig)) = (args.first().filter(|_| called_by_dot))
+            .and_then(|r| self.protocol_member(name, r, via))
+        {
+            // And one a bound of its parameter names, in a generic read as written.
+            kind = Callee::Method;
+            member = Some(id);
+            sig.caps()
         } else if prelude::signature(name).is_some() {
             kind = Callee::Builtin;
             // The emitter turns a routed builtin into a call to its target, so
@@ -11693,8 +11718,10 @@ impl<'a> Builder<'a> {
         // A call drains its arguments' temporaries after it runs, unless its
         // result points into one of them: a lending call leaves them to the
         // call or operator above (both backends' `call` drain).
-        let lends_here = self.lends_name(name) || self.hands_back_a_borrow(name, args);
+        let lends_here =
+            !called_by_dot && (self.lends_name(name) || self.hands_back_a_borrow(name, args));
         if vyrn_frontend::movecheck::hands_back(name)
+            && !called_by_dot
             && !lends_here
             && !caps.is_empty()
             && args

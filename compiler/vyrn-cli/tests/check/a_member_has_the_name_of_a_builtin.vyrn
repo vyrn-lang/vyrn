@@ -1,0 +1,90 @@
+// A dot call of a protocol's member is that member, whatever built-in has its name. The
+// built-in keeps `name(x)`, beside it in one program.
+
+import { print } from "std/io"
+
+protocol Named {
+    fn name(self) -> String
+    fn at(self, i: Int64) -> String
+    fn toJson(self) -> String
+    fn schemaOf(self) -> String
+    fn print(self, times: Int64) -> String
+    fn bytes(self) -> Int64
+}
+
+protocol Keyed {
+    fn keys() -> String
+}
+
+protocol Ends {
+    fn close(consume self) -> String
+    fn lex(modify self, more: String)
+}
+
+type Dog = { called: String }
+
+impl Named for Dog {
+    fn name(self) -> String {
+        return self.called.copy()
+    }
+    fn at(self, i: Int64) -> String {
+        return "\{self.called} at \{i}"
+    }
+    fn toJson(self) -> String {
+        return "dog"
+    }
+    fn schemaOf(self) -> String {
+        return "a dog"
+    }
+    fn print(self, times: Int64) -> String {
+        return "\{self.called} \{times}"
+    }
+    fn bytes(self) -> Int64 {
+        return self.called.bytes().length
+    }
+}
+
+impl Keyed for Dog {
+    fn keys() -> String {
+        return "called"
+    }
+}
+
+impl Ends for Dog {
+    fn close(consume self) -> String {
+        return "\{self.called} ends"
+    }
+    fn lex(modify self, more: String) {
+        self.called = "\{self.called}\{more}"
+    }
+}
+
+fn all<T: Named + Keyed>(x: T) -> String {
+    let y: Array<String> = [x.name(), x.at(1), x.toJson(), x.schemaOf(), x.print(2), T.keys()]
+    return "\{y} \{x.bytes()}"
+}
+
+fn end<T: Ends>(x: consume T) -> String {
+    return x.close()
+}
+
+fn longer<T: Ends>(x: modify T) {
+    x.lex("!")
+}
+
+fn main() -> Int64 {
+    let mut d = Dog { called: "Rex" }
+    print(all(d))
+    print("\{d.name()} \{d.at(2)} \{d.toJson()} \{d.schemaOf()} \{d.print(3)} \{d.bytes()}")
+    print(Dog.keys())
+    print(toJson(d))
+    print(schemaOf<Dog>().name)
+    d.lex("?")
+    longer(d)
+    print(d)
+    let k: any Named = d.copy()
+    print("\{k.name()} \{k.toJson()}")
+    print(end(d.copy()))
+    print(d.close())
+    return 0
+}

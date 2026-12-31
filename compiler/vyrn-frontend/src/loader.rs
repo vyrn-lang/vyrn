@@ -8151,6 +8151,9 @@ impl BodyVisitMut for NsResolver<'_> {
                             || alias.is_some_and(|a| a.contains(written))
                         {
                             *form = CallForm::Static(head.clone());
+                            if member != name {
+                                *name = member.to_string();
+                            }
                             args.remove(0);
                             return true;
                         }

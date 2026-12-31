@@ -8562,6 +8562,21 @@ impl<'a> Checker<'a> {
             self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
+        // A built-in function of the same name is no candidate for a dot call that a
+        // protocol's member answers.
+        if *form == CallForm::Method
+            && written.is_empty()
+            && self.protocol_methods.contains(name)
+            && crate::prelude::plain_row(name, self.intrinsics)
+        {
+            let recv = self.receiver(&args[0], scope, fn_ret)?;
+            // The language's own member of the type is the built-in: `"x".bytes()`.
+            let own = crate::prelude::gives(&crate::types::resolved(&recv, self), name)
+                && self.protocol_methods.get(name).nth(1).is_none();
+            if !own && self.calls_method(name, dot, Some(&recv)) {
+                return self.method_call(name, None, args, scope, expected, fn_ret, line);
+            }
+        }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
     }
 
@@ -9223,7 +9238,8 @@ impl<'a> Checker<'a> {
             let recv = receiver_text(args.first());
             return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
         }
-        if matches!(name, "assert" | "assertEq")
+        if !dot
+            && matches!(name, "assert" | "assertEq")
             && self
                 .resolve_fn(name)
                 .is_some_and(|d| self.functions[d.index()].caller_line)
@@ -9790,7 +9806,9 @@ impl<'a> Checker<'a> {
         let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
             .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
             .flatten();
-        if self.calls_method(name, dot, recv.as_ref()) {
+        // A member takes no type argument, so `schemaOf<T>()` is the built-in.
+        let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
+        if !built_in && self.calls_method(name, dot, recv.as_ref()) {
             return self.method_call(name, None, args, scope, expected, fn_ret, line);
         }
 

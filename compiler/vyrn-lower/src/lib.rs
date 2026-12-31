@@ -1016,7 +1016,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
             // `schemaOf<T>()` lowers through the literal the checker expanded
             // for it, and has no arguments of its own to walk.
-            Expr::Call { name, .. } if name == "schemaOf" => {
+            Expr::Call {
+                name,
+                form: CallForm::Plain,
+                ..
+            } if name == "schemaOf" => {
                 if let Some(lit) = self.expansions.schema_at(e) {
                     facts_expr(lit, locals, self);
                 }

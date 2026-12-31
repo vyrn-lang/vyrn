@@ -2023,6 +2023,12 @@ pub fn builtins() -> &'static [Builtin] {
     ROWS.get_or_init(table)
 }
 
+/// Whether `name` is a built-in or one of the program's `intrinsics`, called by that name,
+/// `name(x)`: a method's row has an internal spelling (`@push`), which no member shares.
+pub fn plain_row(name: &str, intrinsics: &[Function]) -> bool {
+    !name.starts_with('@') && (builtin(name).is_some() || intrinsics.iter().any(|f| f.name == name))
+}
+
 /// The row a call site's name keys, in constant time: every call expression
 /// asks.
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
