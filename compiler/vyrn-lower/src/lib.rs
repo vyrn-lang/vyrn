@@ -161,7 +161,8 @@ pub fn spell(name: &str, type_args: &[Bound]) -> String {
 /// type of its signature or body names one, so the body reads it as a hidden
 /// `Int64` argument after the written ones. Every other const parameter
 /// sets a layout or a callee's type argument, and has an instance per
-/// constant. A function that takes a `fn` value shares none, because its
+/// constant, and so does one a `where` clause of `f` names: the clause holds
+/// its number, and a check of it runs in the caller. A function that takes a `fn` value shares none, because its
 /// specializations are keyed by the solution too. A parameter passed bare to
 /// a callee's shared one stays shared: the call passes it on.
 pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
@@ -181,7 +182,7 @@ fn shared_in<'a>(
     let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
     let sig = || (f.params.iter().map(|p| &p.ty)).chain([&f.ret]);
     let mut shared: Vec<String> = consts
-        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)))
+        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)) && !in_clause(f, &tp.name))
         .map(|tp| tp.name.clone())
         .collect();
     let Some(body) = f.body.written() else {
@@ -213,6 +214,19 @@ fn shared_in<'a>(
     });
     open.pop();
     shared
+}
+
+/// Whether a `where` clause of a parameter or of the result of `f` reads `n`.
+fn in_clause(f: &Function, n: &str) -> bool {
+    let mut clauses = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
+    clauses.any(|e| {
+        let mut found = false;
+        vyrn_frontend::ast::each_expr_in(e, &mut |x| {
+            found |= matches!(x, Expr::Var { name, .. } if name.as_str() == n);
+            !found
+        });
+        found
+    })
 }
 
 /// Whether a constant argument in `ty` names the const parameter `n`.

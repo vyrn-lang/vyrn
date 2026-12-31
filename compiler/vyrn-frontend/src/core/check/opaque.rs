@@ -568,7 +568,8 @@ impl Atom {
     }
 
     /// The atom in an instance of its function: an `Int<N>` at the size `subst`
-    /// gives.
+    /// gives, and each constant its number. One that has no number there, `8 / N`
+    /// where `N` is 0, or is no `Int64`, makes a comparison that never holds.
     pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
         if self.ty.open_int().is_some() {
             self.ty = crate::types::substitute(&self.ty, subst);
@@ -577,6 +578,12 @@ impl Atom {
             if let Val::Lit(l) = &mut o.of {
                 l.closed(subst);
             }
+        }
+        let numberless =
+            |o: &Operand| matches!(&o.of, Val::Lit(Lit::Const(n)) if !n.mentions_param());
+        if (self.l.terms().chain(self.r.terms())).any(|(_, o)| numberless(o)) {
+            let zero = || Side::sum((1, Operand::of(Val::Lit(Lit::Int(0)))), []);
+            (self.l, self.op, self.r) = (zero(), BinOp::Lt, zero());
         }
     }
 

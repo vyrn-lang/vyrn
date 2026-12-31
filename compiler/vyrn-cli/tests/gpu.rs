@@ -152,6 +152,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("subnormals.vyrn", 0, 17, ""),
         ("records.vyrn", 4, 0, "error: array index 5 out of bounds"),
         ("shrinks.vyrn", 232, 0, ""),
+        ("bytes.vyrn", 2, 0, ""),
         ("kept.vyrn", 57, 0, "error: division by zero"),
         ("lanes.vyrn", 44, 0, "error: division by zero"),
         ("totals.vyrn", 50, 0, "error: array index 9 out of bounds"),
