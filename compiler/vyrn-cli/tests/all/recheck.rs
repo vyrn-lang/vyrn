@@ -426,3 +426,104 @@ fn a_generator_input_edit_rechecks_as_a_fresh_check() {
         "the generator's input edit reached no body"
     );
 }
+
+/// A module the root imports, open in the editor beside it.
+const KIT: &str = r#"
+export type KitPoint = { export a: Int64, export b: Int64 }
+
+export protocol KitSized {
+    fn kitSize(self) -> Int64
+}
+
+impl KitSized for KitPoint {
+    fn kitSize(self) -> Int64 {
+        return self.a
+    }
+}
+
+let kitSeed = 3
+
+/// The sum of `p`.
+export fn kitSum(p: KitPoint) -> Int64 {
+    return kitInner(p.a) + p.b + kitSeed
+}
+
+fn kitInner(x: Int64) -> Int64 {
+    return x * 2
+}
+
+export fn kitOther(x: Int64) -> Int64 {
+    return x - 1
+}
+"#;
+
+/// The edits of an imported module, each after the last: a body, a head its
+/// readers read, a line above every body, a type and a protocol. An edit inside
+/// one body checks that body and those checked on every check, and no other.
+#[test]
+fn an_edit_of_an_imported_module_rechecks_what_it_changed() {
+    let path = common::examples_dir().join("fib.vyrn");
+    let path = std::path::PathBuf::from(path.canonicalize().unwrap());
+    let path = std::path::PathBuf::from(path.to_string_lossy().trim_start_matches(r"\\?\"));
+    let kit = path.with_file_name("recheckKit.vyrn");
+    let kit = OriginMaps::norm_path_key(&kit.to_string_lossy());
+    let root = r#"import { print } from "std/io"
+import { KitPoint, KitSized, kitSum, kitOther } from "./recheckKit"
+
+fn both(p: KitPoint) -> Int64 {
+    return kitSum(p) + p.kitSize()
+}
+
+fn main() -> Int64 {
+    print("\{both(KitPoint { a: 1, b: 2 })} \{kitOther(4)}")
+    return 0
+}
+"#;
+    let step = |what, (from, to): (&str, &str), refused| {
+        assert!(KIT.contains(from), "{what}");
+        Edit {
+            what,
+            root: root.to_string(),
+            overlays: HashMap::from([(kit.clone(), KIT.replacen(from, to, 1))]),
+            refused,
+        }
+    };
+    let rechecked = replay(
+        &path,
+        vec![
+            step("the module", ("", ""), false),
+            step("the module again", ("", ""), false),
+            step("a body", ("x * 2", "x * 3"), false),
+            step(
+                "move every line",
+                ("\nexport type", "\n\n\nexport type"),
+                false,
+            ),
+            step("a doc", ("The sum", "The whole sum"), false),
+            step(
+                "a private head",
+                ("kitInner(x: Int64)", "kitInner(x: Int32)"),
+                true,
+            ),
+            step(
+                "an exported head",
+                ("kitOther(x: Int64)", "kitOther(x: String)"),
+                true,
+            ),
+            step("a field", ("export b: Int64", "export b: String"), true),
+            step("a state", ("kitSeed = 3", "kitSeed = \"3\""), true),
+            step(
+                "a member",
+                ("kitSize(self) -> Int64\n}", "kitSize(self) -> Int32\n}"),
+                true,
+            ),
+            step("the module back", ("", ""), false),
+        ],
+    );
+    let (always, replayed) = rechecked[1];
+    assert!(replayed > always, "unedited: {:?}", rechecked[1]);
+    assert_eq!(rechecked[2].0, always + 1, "the body: {:?}", rechecked[2]);
+    // The move also puts the edited body back, and a doc is no body's text.
+    assert_eq!(rechecked[3].0, always + 1, "moved: {:?}", rechecked[3]);
+    assert_eq!(rechecked[4].0, always, "a doc: {:?}", rechecked[4]);
+}

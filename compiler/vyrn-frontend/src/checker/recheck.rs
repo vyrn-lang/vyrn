@@ -21,19 +21,19 @@
 //! check.
 //!
 //! What no read row records, [`world`] fingerprints, and an entry answers
-//! only under the same fingerprint: the other modules' texts, which also
-//! decide how the linker rewrites their bodies, the names of their protocols
-//! and contracts, the root's protocols and contracts, every union of records
-//! and `impl` head, the
-//! root's projection bodies and the host. The root's
-//! parts are written without their positions and docs ([`unplaced`]): each
+//! only under the same fingerprint: every protocol and contract, every union
+//! of records and `impl` head, every projection body and the host. Another
+//! module's text is no part of it: its bodies are keyed by what the linker
+//! made of them, as the root's are, so an edit of one module checks the bodies
+//! it changed and those that read a declaration it changed. The parts are
+//! written without their positions and docs ([`unplaced`]): each
 //! is checked on its own, so no body's result holds one of its lines, and no
 //! check reads a doc. A rename apart of another module's declaration changes
 //! a name its readers read, so their reads answer differently. A body whose
 //! record rows name a node of another unit (an inlined projection's
 //! expansion, numbered in [`crate::ast::NodeId::expansion_unit`]) is checked
 //! on every check, for two reasons: a replay moves rows into the body's own
-//! unit alone ([`in_unit`]), and the world writes a root projection without
+//! unit alone ([`in_unit`]), and the world writes a projection without
 //! the lines its expansion keeps. No read row names a protocol
 //! (`Checker::read` records functions, types and module state), so
 //! what a body reads of a protocol or an `impl` is in the world.
@@ -83,10 +83,22 @@ pub(crate) struct Cache {
     sessions: u64,
     /// Per [`world`], the session that last opened it and how many did.
     worlds: HashMap<u64, (u64, u64)>,
+    /// Per [`world`], the [`Linked`] keys of the last program checked under it.
+    linked: HashMap<u64, Linked>,
     entries: HashMap<u64, Entry>,
     /// `(checked, replayed)` bodies since
     /// [`crate::session::Session::recheck_tally`] last read it.
     pub(crate) tally: (u64, u64),
+}
+
+/// The keys of the bodies of the modules with a content hash, by module, name and
+/// position, under the hash of all those modules' texts. The linker made the
+/// bodies of these texts, so a program of the same texts under the same world has
+/// them as they were: an edit of the root writes only the root's.
+#[derive(Default)]
+struct Linked {
+    texts: u64,
+    keys: HashMap<u64, u64>,
 }
 
 /// What one check of a body's text read and gave.
@@ -153,6 +165,8 @@ pub(super) struct Session<'a> {
     cache: &'a Mutex<Cache>,
     /// [`world`] of the program.
     world: u64,
+    /// The key of each of the program's functions, by its index.
+    fns: Vec<u64>,
     /// Each answer by [`Read::id`], fingerprinted once per check.
     answers: RefCell<HashMap<u64, Option<u64>>>,
     /// Each read's row in this check by [`Read::id`].
@@ -170,50 +184,28 @@ impl<'a> Session<'a> {
             *last = c.sessions;
             *opens += 1;
         }
+        let fns = keys(program, world, cache);
         Session {
             program,
             cache,
             world,
+            fns,
             answers: RefCell::default(),
             keys: RefCell::default(),
         }
     }
 
-    /// The key of `body`: its kind and its text under this [`world`]. A body
-    /// of a module with a content hash is keyed by that hash and its name
-    /// and position; a body of the root, or one synthesis wrote, by its
-    /// whole text, its lines counted from its first ([`Unplaced`]).
+    /// The [`key`] of `body`, whose text is `text`.
     fn key(&self, body: SourceBody, text: Text<'_>) -> u64 {
-        let mut h = Sip::default();
         let tag = match body {
-            SourceBody::Fn(_) => 'f',
+            SourceBody::Fn(i) => return self.fns[i as usize],
             SourceBody::Place(_) => 'p',
             SourceBody::Test(_) => 't',
             SourceBody::Bench(_) => 'b',
             SourceBody::Global(_) => 'g',
             SourceBody::TypeDecl(_) => 'd',
         };
-        let hashed = |m: &Option<Name>| {
-            m.as_ref()
-                .and_then(|m| self.program.module_hashes.get(m.as_str()))
-        };
-        let _ = write!(h, "{}|{tag}|", self.world);
-        let _ = match text {
-            Text::Fn(f) => match hashed(&f.module) {
-                Some(mh) => write!(h, "{:?}|{mh}|{}|{}|{}", f.module, f.name, f.line, f.col),
-                None => {
-                    head(&mut h, f);
-                    let _ = write!(h, "{}|", f.col);
-                    let mut w = Unplaced::new(&mut h, Some(f.line));
-                    write!(w, "{:?}|{:?}", f.params, f.body)
-                }
-            },
-            Text::Block(b) => {
-                let _ = write!(h, "{:?}|", b.name);
-                write!(Unplaced::new(&mut h, Some(b.line)), "{:?}", b.body)
-            }
-        };
-        h.0.finish()
+        key(self.world, tag, text)
     }
 
     /// The fingerprint of what looking up `looked`, whose hash is `id`,
@@ -333,6 +325,7 @@ impl Drop for Session<'_> {
         let now = c.sessions;
         c.worlds.retain(|_, (last, _)| *last + KEEP >= now);
         let worlds = &c.worlds;
+        c.linked.retain(|w, _| worlds.contains_key(w));
         (c.entries).retain(|_, e| worlds.get(&e.world).is_some_and(|w| w.1 <= e.seen + STALE));
     }
 }
@@ -499,22 +492,68 @@ fn moved(t: &mut Typed, by: isize) {
     }
 }
 
+/// The [`key`] of each function of `program`, by its index. Writing a body's text
+/// is the most of it, so every thread does a part, and [`Linked`] answers where no
+/// module but the root moved.
+fn keys(program: &Program, world: u64, cache: &Mutex<Cache>) -> Vec<u64> {
+    let mut h = Sip::default();
+    let _ = write!(h, "{:?}", program.module_hashes);
+    let texts = h.0.finish();
+    let held = (locked(cache).linked.remove(&world)).filter(|l| l.texts == texts);
+    let found = crate::par::in_parallel(
+        &program.functions,
+        |_| 1,
+        || (),
+        |(), f| {
+            let of = (f.module.as_ref()).filter(|m| program.module_hashes.contains_key(m.as_str()));
+            let id = of.map(|m| {
+                let mut h = Sip::default();
+                let _ = write!(h, "{m:?}|{}|{}|{}", f.name, f.line, f.col);
+                h.0.finish()
+            });
+            let known = id.and_then(|id| held.as_ref()?.keys.get(&id).copied());
+            (id, known.unwrap_or_else(|| key(world, 'f', Text::Fn(f))))
+        },
+    );
+    let linked = held.unwrap_or_else(|| Linked {
+        texts,
+        keys: (found.iter())
+            .filter_map(|(id, key)| Some(((*id)?, *key)))
+            .collect(),
+    });
+    locked(cache).linked.insert(world, linked);
+    found.into_iter().map(|(_, key)| key).collect()
+}
+
+/// The key of a body of kind `tag` under `world`: its whole text as linked, its
+/// lines counted from its first ([`Unplaced`]).
+fn key(world: u64, tag: char, text: Text<'_>) -> u64 {
+    let mut h = Sip::default();
+    let _ = write!(h, "{world}|{tag}|");
+    let _ = match text {
+        Text::Fn(f) => {
+            head(&mut h, f);
+            let _ = write!(h, "{}|", f.col);
+            let mut w = Unplaced::new(&mut h, Some(f.line));
+            write!(w, "{:?}|{:?}", f.params, f.body)
+        }
+        Text::Block(b) => {
+            let _ = write!(h, "{:?}|", b.name);
+            write!(Unplaced::new(&mut h, Some(b.line)), "{:?}", b.body)
+        }
+    };
+    h.0.finish()
+}
+
 /// The fingerprint of what a body reads that no read row records.
 fn world(p: &Program) -> u64 {
     let mut h = Sip::default();
-    let (hashes, host) = (&p.module_hashes, p.host);
-    let _ = write!(h, "{hashes:?}|{host:?}|{:?}|", p.islands);
+    let _ = write!(h, "{:?}|{:?}|", p.host, p.islands);
     for x in &p.protocols {
-        let _ = match x.module {
-            Some(_) => write!(h, "{}|", x.name),
-            None => write!(h, "{}|", unplaced(x)),
-        };
+        let _ = write!(h, "{}|", unplaced(x));
     }
     for x in &p.contracts {
-        let _ = match x.module {
-            Some(_) => write!(h, "{}|", x.name),
-            None => write!(h, "{}|", unplaced(x)),
-        };
+        let _ = write!(h, "{}|", unplaced(x));
     }
     // A join reads which unions declare its members, and names none it missed.
     let union = |d: &&crate::ast::TypeDecl| matches!(d.base, crate::ast::Type::Union(_));
@@ -529,7 +568,7 @@ fn world(p: &Program) -> u64 {
         for f in &i.methods {
             head(&mut h, f);
         }
-        for f in i.places.iter().filter(|f| f.module.is_none()) {
+        for f in &i.places {
             head(&mut h, f);
             let _ = write!(h, "{}|{}", unplaced(&f.params), unplaced(&f.body));
         }
