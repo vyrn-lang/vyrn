@@ -9,6 +9,7 @@
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
+- [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/c](std/c.md) — Text and pointers a C library hands back, for the code the compiler writes.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.

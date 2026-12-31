@@ -36,6 +36,12 @@ bench	formatDuration
 bench	benchMeasure
 bench	benchOne
 bench	benchJson
+bytes	numberAt
+bytes	readUInt	at: value >= 0	at: value + N / 8 <= b.length
+bytes	readUIntBig	at: value >= 0	at: value + N / 8 <= b.length
+bytes	swapped
+bytes	writeUInt	at: value >= 0	at: value + N / 8 <= b.length	-> b.length == old(b.length)
+bytes	writeUIntBig	at: value >= 0	at: value + N / 8 <= b.length	-> b.length == old(b.length)
 c	textForC
 c	bytesForC
 c	bytesFromC

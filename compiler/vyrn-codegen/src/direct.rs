@@ -14978,9 +14978,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 })),
                 Some(Spec::Claims) => Ok(Type::Unit),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
-                    .clone()
-                    .ok_or_else(|| defect("a block the checker did not type", line)),
+                Some(Spec::Tasks | Spec::Blocks | Spec::Loads | Spec::Kernels | Spec::Away(_)) => {
+                    at.clone()
+                        .ok_or_else(|| defect("a block the checker did not type", line))
+                }
                 Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
                 Some(Spec::Logs) => Ok(Type::Unit),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
@@ -15517,6 +15518,37 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(bytes)
     }
 
+    /// `std/bytes`'s `numberAt(b, at)`: one load at the address of byte `at`, of the size of
+    /// the result type and of no alignment.
+    fn number_at(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        args: &[(Val, Capability)],
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let ty = ret.map(|t| self.cx.resolve(t));
+        let Some((ty, (bits, _))) =
+            ty.and_then(|t| Some((t.clone(), vyrn_frontend::validate::width(&t)?)))
+        else {
+            return internal("a load of no integer", line);
+        };
+        self.core_arg(m, b, "a load", args, 0, None, line)?;
+        self.core_arg(m, b, "a load", args, 1, Some(&Type::Int), line)?;
+        let at = mem_arg(arr_data_at(), 0);
+        b.ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::I32Add)
+            .ins(&match bits {
+                8 => Instruction::I32Load8U(at),
+                16 => Instruction::I32Load16U(at),
+                32 => Instruction::I32Load(at),
+                64 => Instruction::I64Load(at),
+                _ => return unsupported(&format!("a load of `{ty}`"), line),
+            });
+        Ok(ty)
+    }
+
     /// `std/gpu`'s `runLanes(n, keep, f, code)`: an `Array` with room for `n` results, filled by a
     /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
     /// check. With `keep` the results stay on the GPU, and the array is away
@@ -15964,6 +15996,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
+            Some(Spec::Loads) => return self.number_at(m, b, args, ret, line),
             Some(Spec::Translated) => return self.translated(m, b, targets, solved),
             Some(Spec::Kernels) => return self.run_lanes(m, b, args, ret, line),
             Some(Spec::DeviceTurns) => {
@@ -19759,6 +19792,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Blocks
+                | Spec::Loads
                 | Spec::Kernels
                 | Spec::DeviceTurns
                 | Spec::Translated

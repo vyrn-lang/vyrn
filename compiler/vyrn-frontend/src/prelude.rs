@@ -1968,6 +1968,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
+            op("numberAt", Spec::Loads),
             op("num$float32Bits", Spec::Typed(vec![Float32], uint(32))),
             op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
             op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
@@ -2298,6 +2299,10 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
+    /// `std/bytes`'s `numberAt(b, at)`: the little-endian number at byte `at` of `b`, in one
+    /// load of the result type's size. It checks nothing: the clause of `readUInt`, its one
+    /// caller, holds the bytes inside `b`.
+    Loads,
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
