@@ -2346,6 +2346,8 @@ enum Asked {
     Send,
     Home,
     Drop,
+    /// For a text that says why it did not run (`std/turns`, `textOf`).
+    Why,
 }
 
 /// The words of the table before its spans: where its own first word is, what is asked, the
@@ -2371,6 +2373,8 @@ fn span_role(total: Option<BinOp>, bytes: u32) -> i32 {
 }
 const SPAN_RESULTS: i32 = 1;
 const SPAN_CHANGED: i32 = 2;
+/// Added to either where an element has several parts, which a kernel stores one by one.
+const SPAN_PARTS: i32 = 1 << 16;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -2584,17 +2588,20 @@ impl Made<'_> {
     }
 }
 
-/// Runs the translator a program names over the functions of a [`crate::fncode::Code`], while the
+/// Runs the translator a program names over the fields of a [`crate::fncode::Code`], while the
 /// program compiles, and returns the bytes it answers ([`vyrn_frontend::gen::translate`]).
 pub type Translate<'a> =
-    &'a dyn Fn(&str, &Expr) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated>;
+    &'a dyn Fn(&str, &[(String, Expr)]) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated>;
 
 /// The [`Translate`] of a compile that runs no generator.
 ///
 /// # Errors
 ///
 /// Always.
-pub fn no_translator(with: &str, _: &Expr) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated> {
+pub fn no_translator(
+    with: &str,
+    _: &[(String, Expr)],
+) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated> {
     Err(vyrn_frontend::gen::Untranslated::Failed {
         with: with.to_string(),
         why: "nothing here runs it".to_string(),
@@ -12751,33 +12758,19 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
     .then_some(Type::Int)
 }
 
-/// A core-row builtin's operand types, instruction and result type, or `None` where the name
-/// has no row or `argc` is not the row's arity.
+/// The instruction of a [`Spec::Bits`] row, or `None` for a pair of types it has none for.
 ///
-/// `vyrn_lower::core::builtin_row` states the types; this states the instruction.
-/// `builtin_rows_all_emit` refuses a row with no instruction.
-fn builtin_spec(
-    name: &str,
-    argc: usize,
-    gen: bool,
-) -> Option<(&'static [Type], Instruction<'static>, &'static Type)> {
-    let Some(Spec::Typed(params, ret)) = vyrn_lower::core::builtin_row(name, gen) else {
-        return None;
-    };
-    if params.len() != argc {
-        return None;
+/// A float and the unsigned integer of its width are the same bits on this backend's value
+/// stack, so a reinterpretation is free where a conversion rounds.
+fn bits_ins(from: &Type, to: &Type) -> Option<Instruction<'static>> {
+    let bits = |ty| vyrn_frontend::validate::width(ty).map(|(bits, _)| bits);
+    match (from, to) {
+        (Type::Float32, to) if bits(to) == Some(32) => Some(Instruction::I32ReinterpretF32),
+        (from, Type::Float32) if bits(from) == Some(32) => Some(Instruction::F32ReinterpretI32),
+        (Type::Float, to) if bits(to) == Some(64) => Some(Instruction::I64ReinterpretF64),
+        (from, Type::Float) if bits(from) == Some(64) => Some(Instruction::F64ReinterpretI64),
+        _ => None,
     }
-    let ins = match name {
-        // A float and the unsigned integer of its width are the same bits on
-        // this backend's value stack, so a reinterpretation is free where a
-        // conversion rounds.
-        "num$float32Bits" => Instruction::I32ReinterpretF32,
-        "num$float32FromBits" => Instruction::F32ReinterpretI32,
-        "num$float64Bits" => Instruction::I64ReinterpretF64,
-        "num$float64FromBits" => Instruction::F64ReinterpretI64,
-        _ => return None,
-    };
-    Some((params.as_slice(), ins, ret))
 }
 
 /// A [`Spec::Unary`] row's instructions at the operand's type, or `None` at a type the row
@@ -14220,8 +14213,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                     }
                 }
-                // `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue`
-                // the loop. `St::Loop` is infinite, so the back edge is unconditional.
                 St::Loop {
                     body: inner, lanes, ..
                 } => {
@@ -14246,26 +14237,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     let picks = self.core_w.picks.len();
                     self.core_pick_once(b, inner);
-                    let brk = self.depth;
-                    b.ins(&Instruction::Block(BlockType::Empty));
-                    self.depth += 1;
-                    let cont = self.depth;
-                    b.ins(&Instruction::Loop(BlockType::Empty));
-                    self.depth += 1;
-                    self.loops.push((brk, cont, self.regions.len()));
-                    let scope = self.scope.len();
-                    let r = self.core_stmts(m, b, inner, first);
-                    self.leave(b, scope);
-                    self.loops.pop();
+                    let r = self.core_loops(m, b, inner, first);
                     self.core_w.over.truncate(over);
                     self.core_w.picks.truncate(picks);
                     r?;
-                    let back = self.br_to(cont);
-                    b.ins(&Instruction::Br(back));
-                    self.depth -= 1;
-                    b.ins(&Instruction::End);
-                    self.depth -= 1;
-                    b.ins(&Instruction::End);
                     if out {
                         self.depth -= 1;
                         b.ins(&Instruction::End);
@@ -14766,7 +14741,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 targets,
                 ..
             } => match core_builtin(self.cx, callee, *kind) {
-                Some(Spec::Typed(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
+                Some(Spec::Bits(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
                     Ok(ret.clone())
                 }
                 Some(Spec::Traps(_)) => Ok(Type::Never),
@@ -15505,7 +15480,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::I32WrapI64);
             },
             &types,
-            Some((out, size)),
+            Some((out, size, SPAN_RESULTS | self.span_parts(&of))),
             n,
             line,
             &mut |f, m, b, i| {
@@ -15540,11 +15515,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(aty)
     }
 
+    /// What the role of a span says of elements of `elem`: [`SPAN_PARTS`] or nothing.
+    fn span_parts(&self, elem: &Type) -> i32 {
+        match vyrn_lower::verdict::leaves(elem, self.cx.types).len() {
+            0 | 1 => 0,
+            _ => SPAN_PARTS,
+        }
+    }
+
     /// Runs the kernel `code` over `n` lanes on the device of `host`, and pushes whether it ran
     /// and no lane failed. `push` pushes the capture of an index of `types`, `role` says what the
     /// kernel does with it if it is an array of so many bytes an element, and `device` and
-    /// `how` push those words of the table. The results of a kernel that answers any go to the array `results`, by
-    /// their size.
+    /// `how` push those words of the table. The results of a kernel that answers any go to the
+    /// array of `results`, by their size and with that role.
     #[allow(clippy::too_many_arguments)]
     fn kernel(
         &mut self,
@@ -15553,7 +15536,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         host: u32,
         code: &dyn Fn(&mut Log, &mut Frame),
         types: &[Type],
-        results: Option<(u32, u32)>,
+        results: Option<(u32, u32, i32)>,
         n: u32,
         line: usize,
         push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
@@ -15610,7 +15593,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         .ins(&Instruction::I32Const(w.stride as i32))
                         .ins(&Instruction::I32Mul);
                 });
-                let is = role(i, w.stride);
+                let is = match role(i, w.stride) {
+                    0 => 0,
+                    is => is | self.span_parts(&w.elem),
+                };
                 word(b, span + 8, &|b| _ = b.ins(&Instruction::I32Const(is)));
                 bound += 1;
                 continue;
@@ -15634,7 +15620,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
         });
         word(b, spans + 8, &|b| _ = b.ins(&Instruction::I32Const(0)));
-        if let Some((out, size)) = results {
+        if let Some((out, size, is)) = results {
             let span = spans + 4 * WORK_SPAN;
             word(b, span, &|b| arr_data(b, out));
             word(b, span + 4, &|b| {
@@ -15644,7 +15630,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Mul);
             });
             word(b, span + 8, &|b| {
-                b.ins(&Instruction::I32Const(SPAN_RESULTS));
+                b.ins(&Instruction::I32Const(is));
             });
         }
         let (code_at, size) = (b.local(ValType::I32), b.local(ValType::I32));
@@ -15691,17 +15677,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
         // Every [`Spec`] kind is answered here, so a kind added to it fails to compile
         // until this match handles it.
         match core_builtin(self.cx, callee, kind) {
-            Some(Spec::Typed(..)) => {
-                let Some((params, ins, ret)) =
-                    builtin_spec(callee, args.len(), self.cx.gen.is_some())
-                else {
-                    return internal("a specified builtin at another arity", line);
+            Some(Spec::Bits(from, to)) => {
+                let ([(v, _)], Some(ins)) = (args, bits_ins(from, to)) else {
+                    return internal(&format!("`{callee}` of other than one value"), line);
                 };
-                for ((v, _), p) in args.iter().zip(params) {
-                    self.core_val(m, b, v, p, line)?;
-                }
+                self.core_val(m, b, v, from, line)?;
                 b.ins(&ins);
-                return Ok(ret.clone());
+                return Ok(to.clone());
             }
             Some(Spec::Unary(_)) => {
                 let [(v, _)] = args else {
@@ -16403,8 +16385,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
     }
 
-    /// Whether `n` is a header a loop walks: a borrow of an array, a small array or a
-    /// String that a `for` binds, or that a `while` indexes and never rebuilds.
+    /// Whether `n` is a header a loop walks: a borrow of an array, a small array or a map
+    /// that a `for` binds, or that a `while` indexes and never rebuilds.
     fn core_walked(&self, n: Name) -> bool {
         let body = self.body();
         let info = &body.names[n.index()];
@@ -16414,6 +16396,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.cx.represented(&info.ty),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             )
     }
 
@@ -16948,6 +16931,115 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalSet(l));
             }
         }
+        Ok(())
+    }
+
+    /// The loop `body`. A read of a container that may have holes asks at each turn whether
+    /// it has any, and clang vectorizes no loop that asks. A loop of plain rows
+    /// ([`Fn_::core_plain`]) asks once instead and is written twice, the second time for
+    /// containers without holes.
+    fn core_loops(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        body: &'a [St],
+        first: u32,
+    ) -> Result<(), String> {
+        let mut holed = Vec::new();
+        if !self.core_plain(body, &mut holed) || holed.is_empty() {
+            return self.core_loop(m, b, body, first);
+        }
+        for (i, (_, h)) in holed.iter().enumerate() {
+            b.ins(&Instruction::LocalGet(*h));
+            if i > 0 {
+                b.ins(&Instruction::I32Or);
+            }
+        }
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        self.core_loop(m, b, body, first)?;
+        b.ins(&Instruction::Else);
+        let walks = self.core_w.walks.clone();
+        for (n, _) in &holed {
+            if let Some(w) = &mut self.core_w.walks[n.index()] {
+                w.holes = None;
+            }
+        }
+        let r = self.core_loop(m, b, body, first);
+        self.core_w.walks = walks;
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        r
+    }
+
+    /// Whether the rows `ss` of a loop only move and compute values of one local: no call,
+    /// no loop, no check that runs and nothing to release. `holed` takes each header they read an
+    /// element of that may have holes, and the local that says whether it has.
+    fn core_plain(&self, ss: &[St], holed: &mut Vec<(Name, u32)>) -> bool {
+        use vyrn_frontend::core::Place as At;
+        if self.resume.is_some() || self.cx.oracle.is_some() || self.cx.debug {
+            return false;
+        }
+        let framed = |n: Name| self.core_framed(&self.body().names[n.index()].ty);
+        ss.iter().all(|s| match s {
+            St::Let(n, rhs) => {
+                if let Rhs::Read(At::Elem(of, _)) = rhs {
+                    if let At::Name(of) = **of {
+                        let walk = self.core_w.walks[of.index()].as_ref();
+                        if let Some((_, h)) = walk.and_then(|w| w.holes) {
+                            if !holed.contains(&(of, h)) {
+                                holed.push((of, h));
+                            }
+                        }
+                    }
+                }
+                let moves = match rhs {
+                    Rhs::Read(_) | Rhs::Val(_) => true,
+                    Rhs::Prim(op, ..) => !matches!(op, Op::Closure(_)),
+                    _ => false,
+                };
+                moves && framed(*n)
+            }
+            St::Store {
+                place: At::Name(n), ..
+            } => framed(*n),
+            St::Check(k) => !k.runs(),
+            St::If { then, els, .. } => self.core_plain(then, holed) && self.core_plain(els, holed),
+            St::Block { body, memory, .. } => {
+                *memory == Memory::Around && self.core_plain(body, holed)
+            }
+            St::Break { .. } | St::Continue { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue` the
+    /// loop. `St::Loop` is infinite, so the back edge is unconditional.
+    fn core_loop(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        body: &'a [St],
+        first: u32,
+    ) -> Result<(), String> {
+        let brk = self.depth;
+        b.ins(&Instruction::Block(BlockType::Empty));
+        self.depth += 1;
+        let cont = self.depth;
+        b.ins(&Instruction::Loop(BlockType::Empty));
+        self.depth += 1;
+        self.loops.push((brk, cont, self.regions.len()));
+        let scope = self.scope.len();
+        let r = self.core_stmts(m, b, body, first);
+        self.leave(b, scope);
+        self.loops.pop();
+        r?;
+        let back = self.br_to(cont);
+        b.ins(&Instruction::Br(back));
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        b.ins(&Instruction::End);
         Ok(())
     }
 
@@ -19715,7 +19807,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let body = self.body();
         match core_builtin(self.cx, callee, kind) {
             Some(
-                Spec::Typed(..)
+                Spec::Bits(..)
                 | Spec::Unary(_)
                 | Spec::OwnType
                 | Spec::Barrier
@@ -20448,16 +20540,15 @@ mod tests {
         );
     }
 
-    /// The two halves of a specified builtin are keyed by the same name: the
-    /// core's row states the types and [`builtin_spec`] states the
-    /// instruction, so a row with no instruction would be a call the gap
+    /// The core's row states the types of a specified builtin and [`bits_ins`] or [`unary_ins`]
+    /// the instruction, so a row with no instruction would be a call the gap
     /// screen promises this walk reads and it cannot.
     #[test]
     fn builtin_rows_all_emit() {
         for (name, spec) in vyrn_lower::core::builtin_rows() {
             match spec {
-                Spec::Typed(params, _) => assert!(
-                    builtin_spec(name, params.len(), false).is_some(),
+                Spec::Bits(from, to) => assert!(
+                    bits_ins(from, to).is_some(),
                     "`{name}` has a row and no instruction"
                 ),
                 Spec::Unary(admits) => {

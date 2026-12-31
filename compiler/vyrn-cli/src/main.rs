@@ -949,9 +949,9 @@ impl Project {
         compile: impl FnOnce(vyrn_codegen::direct::Translate<'_>) -> T,
     ) -> T {
         let (engine, root) = (engine(), dos_to_slash(root));
-        compile(&|with, fns| {
+        compile(&|with, code| {
             let linker = (root.as_str(), &self.opts, &self.resolver as _);
-            vyrn_frontend::gen::translate(program, with, fns, Some(&*engine), Some(linker))
+            vyrn_frontend::gen::translate(program, with, code, Some(&*engine), Some(linker))
         })
     }
 
@@ -1008,7 +1008,7 @@ impl Project {
             None => dir.join("vyrn.lock"),
         };
         let mut resolver = remote::RemoteResolver {
-            lock: std::cell::RefCell::new(remote::Lock::load(lock)?),
+            lock: std::sync::Mutex::new(remote::Lock::load(lock)?),
             project_dir: manifest.as_ref().map(|m| m.dir.clone()),
             offline: flags.offline,
             seen: None,
@@ -1045,7 +1045,7 @@ impl Project {
     /// Saves the pins added since the last save. A failed write is an error:
     /// an unpinned build is not reproducible.
     fn save_lock(&self) -> Result<(), ExitCode> {
-        let mut lock = self.resolver.lock.borrow_mut();
+        let mut lock = remote::held(&self.resolver.lock);
         if lock.dirty {
             if let Err(e) = lock.save() {
                 eprintln!("error: cannot write {}: {e}", lock.path.display());
@@ -1937,6 +1937,12 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
     );
     for v in vyrn_lower::verdict::table(&program, &world) {
         let f = &program.functions[v.id.index()];
+        // The compiler declares the type of a literal, such as `"on"`: no one wrote its rule.
+        let made = |ty: &str| (program.type_decls.iter()).any(|d| d.name == ty && d.line == 0);
+        if ruled(&f.name).is_some_and(|(_, ty)| made(ty)) {
+            continue;
+        }
+        let rule = rule_of(&program, &f.name);
         let proved = |n: usize| match n {
             1 => "yes, the logic kernel proves its removed check".to_string(),
             n => format!("yes, the logic kernel proves its {n} removed checks"),
@@ -1949,8 +1955,7 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
             Ok(form) => format!("yes, {}", form.text()),
             Err(u) => format!("no, {}", u.text(true)),
         };
-        let name = (rule_of(&program, &f.name))
-            .unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
+        let name = rule.unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
         for note in world.contract_notes(v.id) {
             println!("    {}", note.text());
@@ -2243,12 +2248,17 @@ fn fn_head(program: &vyrn_frontend::ast::Program, id: vyrn_frontend::ast::FnId) 
 /// A `where` type's predicate or check function as a reader names it: `the rule of `T``,
 /// `the check of `T``; `None` for any other function.
 fn rule_of(program: &vyrn_frontend::ast::Program, name: &str) -> Option<String> {
-    use vyrn_frontend::ctor;
-    let (what, ty) = match name.strip_prefix(ctor::PRED_PREFIX) {
-        Some(ty) => ("rule", ty),
-        None => ("check", name.strip_prefix(&ctor::ctor_name(""))?),
-    };
+    let (what, ty) = ruled(name)?;
     Some(format!("the {what} of `{}`", program.spellings.written(ty)))
+}
+
+/// The `where` type whose predicate or check function is `name`, with which of the two it is.
+fn ruled(name: &str) -> Option<(&'static str, &str)> {
+    use vyrn_frontend::ctor;
+    match name.strip_prefix(ctor::PRED_PREFIX) {
+        Some(ty) => Some(("rule", ty)),
+        None => Some(("check", name.strip_prefix(ctor::CTOR_PREFIX)?)),
+    }
 }
 
 /// `vyrn why --provenance <file>`: per function of the file that returns an
@@ -3774,7 +3784,7 @@ fn update(call: &Call) -> Outcome {
     }
     let dir = Some(manifest.dir.as_str());
     for (name, version) in &tools {
-        let mut lock = p.resolver.lock.borrow_mut();
+        let mut lock = remote::held(&p.resolver.lock);
         failed(if locked {
             verify_tool(name, version, &lock, dir, flags.offline)
         } else {
@@ -3782,7 +3792,7 @@ fn update(call: &Call) -> Outcome {
         })?;
     }
     for (name, spec) in &targets {
-        let mut lock = p.resolver.lock.borrow_mut();
+        let mut lock = remote::held(&p.resolver.lock);
         // Removing the entry makes a normal run re-resolve it; a locked run
         // reads through the existing pin, which verifies the hash.
         if !locked {
@@ -3852,7 +3862,7 @@ fn vendor(call: &Call) -> Outcome {
         eprintln!("error: no vyrn.json found");
         return Err(ExitCode::FAILURE);
     };
-    let lock = p.resolver.lock.borrow();
+    let lock = remote::held(&p.resolver.lock);
     let vend = remote::vendor_dir(&manifest.dir);
     let cache = remote::cache_dir();
     let mut missing = 0;
@@ -4912,7 +4922,7 @@ impl Watch {
             Ok(p) => p,
             Err(e) => return (Err(said(e)), roots.into()),
         };
-        p.resolver.seen = Some(std::cell::RefCell::new(roots.into()));
+        p.resolver.seen = Some(std::sync::Mutex::new(roots.into()));
         let read = |root: &str| {
             std::fs::read_to_string(root).map_err(|e| said(format!("cannot read {root}: {e}")))
         };
@@ -4935,7 +4945,8 @@ impl Watch {
             });
         (
             built,
-            p.resolver.seen.take().unwrap_or_default().into_inner(),
+            (p.resolver.seen.take())
+                .map_or_else(Default::default, |s| std::mem::take(&mut *remote::held(&s))),
         )
     }
 }

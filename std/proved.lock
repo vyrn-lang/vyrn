@@ -15,6 +15,13 @@ lawful	LawfulEq	UInt8	reflexive sound
 lawful	LawfulEq	UInt16	reflexive sound
 lawful	LawfulEq	UInt32	reflexive sound
 lawful	LawfulEq	UInt64	reflexive sound
+lawful	LawfulHash	Int8	respects
+lawful	LawfulHash	Int16	respects
+lawful	LawfulHash	Int32	respects
 lawful	LawfulHash	Int64	respects
+lawful	LawfulHash	UInt8	respects
+lawful	LawfulHash	UInt16	respects
+lawful	LawfulHash	UInt32	respects
+lawful	LawfulHash	UInt64	respects
 lawful	LawfulEq	String	reflexive sound
 lawful	LawfulHash	String	respects

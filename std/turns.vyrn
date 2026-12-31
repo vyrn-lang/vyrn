@@ -66,7 +66,31 @@ export to "std/kernels" fn runClose(saved: Int32) {
     putBack(saved, false)
 }
 
-/// Ends a program whose GPU ran no lane of a loop no lane of which failed.
-export to "std/kernels" fn unrun() {
-    panic("the GPU did not run a kernel")
+/// The words of a table that asks a device's host for a text: whether there is one, its bytes, and
+/// the text, four bytes to a word, and where it ends.
+let textKnown = 4
+let textLength = 5
+let textAt = 6
+
+export to "std/gpu" fn textEnd() -> Int64 {
+    return 70
+}
+
+/// The text a host wrote into `table`; `None` if it has none.
+export to "std/gpu" fn textOf(table: Array<Int32>) -> Option<String> {
+    if table[textKnown] == 0 {
+        return None
+    }
+    let mut bytes: Array<UInt8> = []
+    for k in 0..Int64(table[textLength]) {
+        bytes.push(UInt8(table[textAt + k / 4] >> Int32(k % 4 * 8) & 255))
+    }
+    return Some(String.fromBytesOr(bytes, "?"))
+}
+
+/// Ends a program whose device ran no lane of a kernel no lane of which failed. The host wrote
+/// why into `table`.
+export to "std/kernels", "std/gpu" fn unrun(table: Array<Int32>) {
+    let why = textOf(table) ?? "its library does not say why"
+    panic("the GPU did not run a kernel: \{why}")
 }

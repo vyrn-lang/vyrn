@@ -22,7 +22,7 @@ fn fixed3(x: Float64) -> String
    95  loop 1   allocates `String`: joining Strings  last run: 3 blocks, 72 bytes
    97           allocates `String`: rendering a value as text, `String`: joining Strings  last run: 60 blocks, 1,440 bytes
 fn ranked(m: Map<Int64, Int64>) -> Array<Entry>
-  102           allocates `Array<Int64>`  last run: 2 blocks, 208 bytes
+  102           allocates `Array<Int64>`  last run: 0 blocks, 0 bytes
   107  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 12 blocks, 1,664 bytes
 fn report(seq: Array<UInt8>, k: Int64) -> Unit
   116  loop 1   allocates `String`: joining Strings  last run: 20 blocks, 480 bytes

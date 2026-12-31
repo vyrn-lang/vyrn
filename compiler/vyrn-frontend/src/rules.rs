@@ -1741,6 +1741,11 @@ rules! {
         "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here"
         fix "`{src}.copy()` on line {at}, so `{s}` is a value of its own";
+    // An operand that a later operand of its expression writes, at the operand.
+    OperandChanged { s, what }
+        "`{s}` is {what} here, but a later part of the same expression changes it first"
+        fix "`{s}.copy()`, so the value from before the change is used"
+        fix "a `let` before this line for the part that changes `{s}`, so the changed value is used";
     // A `consume` argument and a place overlapping it, handed to one call.
     ConsumedAndPassed { s, by, o }
         "`{s}` is consumed by {by}, and `{o}` is passed to the same call, so the callee could \

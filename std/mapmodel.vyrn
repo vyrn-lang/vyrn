@@ -6,6 +6,7 @@
 /// theorems here.
 
 import { List, Nil, Cons } from "std/logic"
+import { lengthOf } from "std/seqmodel"
 
 /// An entry of a map: its key and its value.
 export type Entry<K, V> = { key: K, value: V }
@@ -170,7 +171,15 @@ theorem inKeyList<K: Eq, V>(m: List<Entry<K, V>>, k: K) where inList(keyList(m),
     }
 }
 
-/// `m.keys()`'s clause in std/map: the map holds each of its keys ...
+/// `m.keys()`'s clause in std/map: there are as many keys as entries, ...
+theorem keyCount<K: Eq, V>(m: List<Entry<K, V>>) where lengthOf(keyList(m)) == lengthOf(m) {
+    induction m {
+        Nil => simp(keyList, lengthOf),
+        Cons(e, t), ih => simp(keyList, lengthOf, ih),
+    }
+}
+
+/// ... the map holds each of its keys ...
 theorem hasEachKey<K: Eq, V>(m: List<Entry<K, V>>) where forall j: K, inList(keyList(m), j) == true ==> has(m, j) == true {
     intro(j) simp(inKeyList)
 }

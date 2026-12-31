@@ -9,8 +9,8 @@ fn most(a: Simd<Int64, 4>, b: Simd<Int64, 4>) -> Int64
 fn sum(v: Simd<Float32, 4>) -> Float32
    17  loop 1   `lane` takes several instructions: the program computes the index, so the lane is reached through memory
 summary: allocating rows 0 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 1 (1 in loops)
-  scale: trap-free: yes; kernel: no, the value of line 5 is Simd<UInt8, 16>, not an integer, Float32, Bool or a read array or record of them
-  less: trap-free: yes; kernel: no, the value of line 8 is SimdMask<2>, not an integer, Float32, Bool or a read array or record of them
-  most: trap-free: yes; kernel: no, `m` is Simd<Int64, 4>, not an integer, Float32, Bool or a read array or record of them
+  scale: trap-free: yes; kernel: no, the value of line 5 is Simd<UInt8, 16>, no integer, Float32, Bool, record of them or read array of either
+  less: trap-free: yes; kernel: no, the value of line 8 is SimdMask<2>, no integer, Float32, Bool, record of them or read array of either
+  most: trap-free: yes; kernel: no, `m` is Simd<Int64, 4>, no integer, Float32, Bool, record of them or read array of either
   sum: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Float32
   main: trap-free: yes; kernel: no, its effect set is write-output

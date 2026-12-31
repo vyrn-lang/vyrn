@@ -131,6 +131,8 @@ pub struct Recognized {
     /// The tokens a rule consumed as a word, sorted, with those of text a recovery
     /// dropped.
     pub words: Vec<usize>,
+    /// The `<` of each list of type arguments a call gives, sorted.
+    pub type_args: Vec<usize>,
 }
 
 /// Recognizes a file. `tokens` ends in `Eof`, as [`lexer::lex`] leaves it.
@@ -162,7 +164,18 @@ fn run<'t>(
     });
     words.extend(run_words);
     words.sort_unstable();
-    Recognized { errors, words }
+    let mut type_args: Vec<usize> = (r.events.iter())
+        .filter_map(|e| match e {
+            Event::Open(Kind::TypeArgs, i) => Some(*i as usize),
+            _ => None,
+        })
+        .collect();
+    type_args.sort_unstable();
+    Recognized {
+        errors,
+        words,
+        type_args,
+    }
 }
 
 /// What a reader starts from.

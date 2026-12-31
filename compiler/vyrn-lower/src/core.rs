@@ -799,7 +799,7 @@ fn refused<T>(d: Diagnostic) -> Result<T, Gap> {
 /// The emitter answers each from the row alone
 /// (`vyrn_codegen::direct::Fn_::core_call`), so a name added here needs an
 /// emission there. The codegen test `builtin_rows_all_emit` refuses a
-/// [`Spec::Typed`] row with no instruction.
+/// [`Spec::Bits`] row with no instruction.
 pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
     static ROWS: std::sync::OnceLock<Vec<(&'static str, Spec)>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
@@ -2153,6 +2153,51 @@ struct Builder<'a> {
     written: bool,
 }
 
+/// An operand that reads a place at the row that uses it, which stands after
+/// every later operand's rows ([`Builder::in_order`]).
+#[derive(Clone, Copy)]
+struct Operand<'a> {
+    /// Which of the lists handed to [`Builder::in_order`] holds it, and where.
+    slot: (usize, usize),
+    /// How many rows stood before the next operand's.
+    at: usize,
+    e: &'a Expr,
+    /// Whether the use takes the value rather than reads it.
+    takes: bool,
+}
+
+/// What an operand list holds: a value, or an argument.
+trait Holds {
+    /// The value it reads.
+    fn val(&mut self) -> Option<&mut Val>;
+    /// The place it passes.
+    fn place(&mut self) -> Option<&mut Place>;
+}
+
+impl Holds for Val {
+    fn val(&mut self) -> Option<&mut Val> {
+        Some(self)
+    }
+    fn place(&mut self) -> Option<&mut Place> {
+        None
+    }
+}
+
+impl Holds for (Arg, Capability) {
+    fn val(&mut self) -> Option<&mut Val> {
+        match &mut self.0 {
+            Arg::Val(v) => Some(v),
+            Arg::Place(_) => None,
+        }
+    }
+    fn place(&mut self) -> Option<&mut Place> {
+        match &mut self.0 {
+            Arg::Place(p) => Some(p),
+            Arg::Val(_) => None,
+        }
+    }
+}
+
 /// The state of the body a [`Builder`] is building: its scopes, loops,
 /// pending temporaries and names. A lambda's body is built in a frame of its
 /// own, which [`Builder::lambda_frame`] swaps in whole and swaps back.
@@ -2251,6 +2296,9 @@ struct Frame<'a> {
     /// The slots [`Builder::lends_owned`] bound that no row of the builder
     /// releases yet.
     kept: Vec<Name>,
+    /// The operands lowered so far of the expressions being built that a later
+    /// operand could write ([`Builder::operand`]), innermost last.
+    operands: Vec<Operand<'a>>,
     /// The receivers of the projections being inlined, innermost last. A
     /// projection declares `read self`, so no construct of its body is its
     /// receiver's last owner ([`Builder::takes_scrutinee`]).
@@ -2488,7 +2536,20 @@ impl<'a> Builder<'a> {
         let [a, b] = args else {
             return gap("an order comparison of other than two values", line);
         };
-        let (Val::Name(a), Val::Name(b)) = (self.val(a, out)?, self.val(b, out)?) else {
+        let (mut x, at) = (self.val(a, out)?, out.len());
+        let y = self.val(b, out)?;
+        let (slot, takes) = ((0, 0), false);
+        self.settle(
+            &mut x,
+            Operand {
+                slot,
+                at,
+                e: a,
+                takes,
+            },
+            out,
+        );
+        let (Val::Name(a), Val::Name(b)) = (x, y) else {
             return gap("an order comparison of a literal", line);
         };
         let r = self.temp(Type::Bool, line);
@@ -5111,7 +5172,7 @@ impl<'a> Builder<'a> {
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, [].iter()));
                 let v = match (check, grown) {
-                    (_, Some((n, parts))) => self.str_append(n, &parts, *line, out),
+                    (_, Some((n, parts))) => self.str_append(n, value, &parts, *line, out),
                     (Some(to), None) => self.checked_temp(&to, value, *line, out).map(Val::Name),
                     _ => self
                         .val(value, out)
@@ -5823,6 +5884,7 @@ impl<'a> Builder<'a> {
     fn join(&mut self, e: &'a Expr, pieces: &'a [Expr], out: &mut Vec<St>) -> Result<Rhs, Gap> {
         self.frame.drain += 1;
         let mut args = Vec::with_capacity(pieces.len());
+        let from = self.frame.operands.len();
         for p in pieces {
             let p = match p {
                 Expr::Call { name, args, .. } if name == "@str" => match args.as_slice() {
@@ -5836,11 +5898,11 @@ impl<'a> Builder<'a> {
                 },
                 _ => p,
             };
-            args.push((
-                Arg::Val(self.read_arg(p, out, OPERANDS, 0)?),
-                Capability::Read,
-            ));
+            let v = self.read_arg(p, out, OPERANDS, 0)?;
+            self.operand((0, args.len()), p, &v, false, out.len());
+            args.push((Arg::Val(v), Capability::Read));
         }
+        self.in_order(from, [&mut args], out);
         self.frame.drain -= 1;
         Ok(Rhs::Call {
             callee: OPERANDS.into(),
@@ -5861,6 +5923,7 @@ impl<'a> Builder<'a> {
     fn str_append(
         &mut self,
         s: Name,
+        value: &'a Expr,
         parts: &[&'a Expr],
         line: usize,
         out: &mut Vec<St>,
@@ -5868,13 +5931,19 @@ impl<'a> Builder<'a> {
         let outer = std::mem::take(&mut self.frame.after);
         self.frame.drain += 1;
         let mut args = vec![(Arg::Val(Val::Name(s)), Capability::Read)];
+        let from = self.frame.operands.len();
+        let mut first = value;
+        while let Expr::Binary { lhs, .. } = first {
+            first = lhs;
+        }
+        self.operand((0, 0), first, &Val::Name(s), false, out.len());
         let read = parts.iter().try_for_each(|p| {
-            args.push((
-                Arg::Val(self.read_arg(p, out, OPERANDS, 1)?),
-                Capability::Read,
-            ));
+            let v = self.read_arg(p, out, OPERANDS, 1)?;
+            self.operand((0, args.len()), p, &v, false, out.len());
+            args.push((Arg::Val(v), Capability::Read));
             Ok(())
         });
+        self.in_order(from, [&mut args], out);
         self.frame.drain -= 1;
         self.frame.after_of_rhs = std::mem::replace(&mut self.frame.after, outer);
         read?;
@@ -6240,21 +6309,15 @@ impl<'a> Builder<'a> {
     ) -> Result<(), Gap> {
         self.index_store(&base.1, quoted, index, value, line)?;
         let (base, bty) = base;
-        // A name the value can change is read before the value runs.
-        let pinned = match self.changed_by(index, value) {
-            true => Some(self.bind_temp(&format!("{quoted}[]idx"), index, line, out)?),
-            false => None,
-        };
-        let place = match whole {
+        let mut place = match whole {
             Some(p) => p,
             None if nested && self.projected(&bty) => {
                 return gap("a user container below the root of a store", line);
             }
             None => {
-                let at = match pinned {
-                    Some(at) => at,
-                    None if self.by_entry(&bty) => self.val(index, out)?,
-                    None => self.read_val(index, out)?,
+                let at = match self.by_entry(&bty) {
+                    true => self.val(index, out)?,
+                    false => self.read_val(index, out)?,
                 };
                 match self.by_entry(&bty) {
                     true => Place::Key(Box::new(base), at),
@@ -6280,11 +6343,15 @@ impl<'a> Builder<'a> {
         // A key that owns heap is moved into the map by the store, so it is
         // read after the value; no copy of it exists to read before. Refused
         // where the value changes it, as a scalar index is read first.
-        if let (Place::Key(_, Val::Name(k)), Expr::Var { name: key, .. }) = (&place, index) {
-            if crate::kernel::modifies(&out[mark..], Root::N(*k), "", &self.body.names) {
+        match (&place, index) {
+            (Place::Key(_, Val::Name(k)), Expr::Var { name: key, .. })
+                if self.owns(&self.body.names[k.index()].ty)
+                    && crate::kernel::modifies(&out[mark..], Root::N(*k), "", &self.body.names) =>
+            {
                 let refusal = rule!(MapKeyChanged, name, key);
                 self.body.refused.push(Said::of(line, index, refusal));
             }
+            _ => self.pin(&mut place, mark, index, out),
         }
         let site = Site::Node(sid);
         let releases = self.own.placed.stores.contains_key(&sid);
@@ -6303,33 +6370,6 @@ impl<'a> Builder<'a> {
             },
         });
         Ok(())
-    }
-
-    /// Whether the store's `value` can change `index`, a `mut` name of a scalar
-    /// type, before the store reads it: a call is passed the name, or a call
-    /// reaches module state.
-    fn changed_by(&self, index: &Expr, value: &Expr) -> bool {
-        let Expr::Var { name, .. } = index else {
-            return false;
-        };
-        let by: Box<dyn Fn(&[Expr]) -> bool> = match self.lookup(name) {
-            Some(n) if self.body.names[n.index()].mutable => Box::new(|args| {
-                args.iter()
-                    .any(|a| matches!(a, Expr::Var { name: n, .. } if n == name))
-            }),
-            Some(_) => return false,
-            None if self
-                .program
-                .globals
-                .iter()
-                .any(|g| g.name == *name && g.mutable) =>
-            {
-                Box::new(|_| true)
-            }
-            None => return false,
-        };
-        vyrn_frontend::ast::calls_with(value, &*by)
-            && self.ty_of(index).is_ok_and(|t| !self.owns(&t))
     }
 
     /// Whether a binding or module state answers `name`. Where none does,
@@ -8310,12 +8350,16 @@ impl<'a> Builder<'a> {
     ) -> Result<Rhs, Gap> {
         let of = Type::Named(name.into());
         let mut args = vec![held(Val::Lit(Lit::Opaque(Opaque::Unbound))); case.len()];
+        let from = self.frame.operands.len();
         for (f, a) in fields {
             let at = vyrn_frontend::types::stored_at(&of, f, self.proto.types());
             if let Some(k) = at {
-                args[k] = held(self.val_at(a, Some(&case[k]), line, out)?);
+                let v = self.val_at(a, Some(&case[k]), line, out)?;
+                self.operand((0, k), a, &v, true, out.len());
+                args[k] = held(v);
             }
         }
+        self.in_order(from, [&mut args], out);
         Ok(case_value(name, args, to))
     }
 
@@ -9603,20 +9647,81 @@ impl<'a> Builder<'a> {
         .then(|| (self.body.names[m].source.clone(), self.spelled(e)))
     }
 
-    /// Pins the indices of `place`, which the statements before `at` read: a
-    /// name that a later one changes is read into a temporary there.
-    fn pin(&mut self, place: &mut Place, at: usize, line: usize, out: &mut Vec<St>) {
+    /// Notes the operand `e`, lowered to `v`, at `slot`. Only a `mut` name or a
+    /// place stands as itself; every other operand has a value of its own.
+    fn operand(&mut self, slot: (usize, usize), e: &'a Expr, v: &Val, takes: bool, at: usize) {
+        if matches!(v, Val::Name(n) if self.body.names[n.index()].mutable) {
+            self.frame.operands.push(Operand { slot, at, e, takes });
+        }
+    }
+
+    /// Ends the operand lists `lists`, whose operands stand in the frame from
+    /// `from` on. The operands of an expression are evaluated in written
+    /// order, so one that names what the rows of a later one write takes its
+    /// value before them. Where nothing writes it, the use reads it in place.
+    fn in_order<T: Holds, const N: usize>(
+        &mut self,
+        from: usize,
+        lists: [&mut [T]; N],
+        out: &mut Vec<St>,
+    ) {
+        let first = self.frame.operands.get(from).map_or(out.len(), |o| o.at);
+        if crate::kernel::lends(&out[first..]) {
+            for k in from..self.frame.operands.len() {
+                let o = self.frame.operands[k];
+                let (rows, to) = (out.len(), &mut lists[o.slot.0][o.slot.1]);
+                if let Some(v) = to.val() {
+                    self.settle(v, o, out);
+                } else if let Some(p) = to.place() {
+                    self.pin(p, o.at, o.e, out);
+                }
+                let more = out.len() - rows;
+                (self.frame.operands[k + 1..].iter_mut()).for_each(|o| o.at += more);
+            }
+        }
+        self.frame.operands.truncate(from);
+    }
+
+    /// Names the value the operand `v` has at `o.at` where a later row writes
+    /// it. A value that owns heap is not copied: the name borrows it, or takes
+    /// it where the use does, and the judgment refuses the write under it.
+    fn settle(&mut self, v: &mut Val, o: Operand<'a>, out: &mut Vec<St>) {
+        let Val::Name(n) = *v else { return };
+        let rows = &out[o.at..];
+        if !self.body.names[n.index()].mutable
+            || !crate::kernel::lends(rows)
+            || !crate::kernel::modifies(rows, Root::N(n), "", &self.body.names)
+        {
+            return;
+        }
+        let ty = self.body.names[n.index()].ty.clone();
+        let (t, read) = match self.owns(&ty) && !o.takes {
+            true => {
+                let t = self.borrow_temp(ty, o.e.line());
+                let source = self.body.names[n.index()].source.clone();
+                if matches!(o.e, Expr::Var { name, .. } if *name == source) {
+                    self.spell_take(o.e, t);
+                }
+                self.body.names[t.index()].path = Some(source);
+                (t, Rhs::Read(Place::Name(n)))
+            }
+            false => (self.temp(ty, o.e.line()), Rhs::Val(Val::Name(n))),
+        };
+        self.note_read(t, &read);
+        out.insert(o.at, St::Let(t, read));
+        *v = Val::Name(t);
+    }
+
+    /// Settles the indices and keys of `place`, the place of `e`, which the
+    /// rows from `at` on may write ([`Builder::settle`]).
+    fn pin(&mut self, place: &mut Place, at: usize, e: &'a Expr, out: &mut Vec<St>) {
         let (Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _)) = &mut *place else {
             return;
         };
-        self.pin(b, at, line, out);
-        let Place::Elem(_, i) = place else { return };
-        if let Val::Name(n) = *i {
-            if crate::kernel::modifies(&out[at..], Root::N(n), "", &self.body.names) {
-                let t = self.temp(self.body.names[n.index()].ty.clone(), line);
-                out.insert(at, St::Let(t, Rhs::Val(Val::Name(n))));
-                *i = Val::Name(t);
-            }
+        self.pin(b, at, e, out);
+        if let Place::Elem(_, i) | Place::Key(_, i) = place {
+            let (slot, takes) = ((0, 0), false);
+            self.settle(i, Operand { slot, at, e, takes }, out);
         }
     }
 
@@ -10219,16 +10324,28 @@ impl<'a> Builder<'a> {
                 let sign = Sign::Bin(*op);
                 let by = self.operator_impl(prelude::operator(sign), lhs, rhs);
                 let compares = op.compare().is_some() || by.is_some();
-                let a = if concat || compares || matches!(op, BinOp::Match) {
+                let mut a = if concat || compares || matches!(op, BinOp::Match) {
                     self.read_arg(lhs, out, OPERANDS, 0)?
                 } else {
                     self.read_val(lhs, out)?
                 };
+                let at = out.len();
                 let b = if concat || compares {
                     self.read_arg(rhs, out, OPERANDS, 1)?
                 } else {
                     self.read_val(rhs, out)?
                 };
+                let (slot, takes) = ((0, 0), false);
+                self.settle(
+                    &mut a,
+                    Operand {
+                        slot,
+                        at,
+                        e: lhs,
+                        takes,
+                    },
+                    out,
+                );
                 self.frame.drain -= 1;
                 if let Some(by) = by {
                     if let Some(at) = self.operator_impl(prelude::in_place(sign), lhs, rhs) {
@@ -10481,9 +10598,13 @@ impl<'a> Builder<'a> {
             Expr::TryConstruct { name, args, .. } => {
                 self.unknown_at(e);
                 let mut vs = Vec::new();
+                let from = self.frame.operands.len();
                 for a in args {
-                    vs.push(self.val(a, out)?);
+                    let v = self.val(a, out)?;
+                    self.operand((0, vs.len()), a, &v, true, out.len());
+                    vs.push(v);
                 }
+                self.in_order(from, [&mut vs], out);
                 Ok(Rhs::Make(Ctor::Try(name.clone()), vs))
             }
             // A part crosses into its slot's type as a stored value does.
@@ -10496,9 +10617,13 @@ impl<'a> Builder<'a> {
                     .ok()
                     .and_then(|t| self.elem_ty(&t, *line).ok());
                 let mut vs = Vec::new();
+                let from = self.frame.operands.len();
                 for a in elems {
-                    vs.push(self.val_at(a, ety.as_ref(), *line, out)?);
+                    let v = self.val_at(a, ety.as_ref(), *line, out)?;
+                    self.operand((0, vs.len()), a, &v, true, out.len());
+                    vs.push(v);
                 }
+                self.in_order(from, [&mut vs], out);
                 Ok(Rhs::Make(Ctor::Array, vs))
             }
             Expr::StructLit {
@@ -10515,10 +10640,14 @@ impl<'a> Builder<'a> {
                     }
                 }
                 let mut vs = Vec::new();
+                let from = self.frame.operands.len();
                 for (f, a) in fields {
                     let fty = ty.as_ref().and_then(|t| self.field_ty(t, f, *line).ok());
-                    vs.push(self.val_at(a, fty.as_ref(), *line, out)?);
+                    let v = self.val_at(a, fty.as_ref(), *line, out)?;
+                    self.operand((0, vs.len()), a, &v, true, out.len());
+                    vs.push(v);
                 }
+                self.in_order(from, [&mut vs], out);
                 let to = Type::Named(name.clone().into());
                 // A tuple's constructor is its type, which has no name.
                 let name = match (name.as_str(), &ty) {
@@ -10557,10 +10686,15 @@ impl<'a> Builder<'a> {
                     _ => (None, None),
                 };
                 let mut vs = Vec::new();
+                let from = self.frame.operands.len();
                 for (k, v) in entries {
-                    vs.push(self.val_at(k, kty.as_ref(), *line, out)?);
-                    vs.push(self.val_at(v, vty.as_ref(), *line, out)?);
+                    for (e, ty) in [(k, &kty), (v, &vty)] {
+                        let v = self.val_at(e, ty.as_ref(), *line, out)?;
+                        self.operand((0, vs.len()), e, &v, true, out.len());
+                        vs.push(v);
+                    }
                 }
+                self.in_order(from, [&mut vs], out);
                 Ok(Rhs::Make(Ctor::Map, vs))
             }
             Expr::IfExpr {
@@ -11128,11 +11262,13 @@ impl<'a> Builder<'a> {
                     return Ok(p);
                 }
                 let bty = self.ty_of(&args[0])?;
-                let base = self.place(&args[0], out)?;
+                let mut base = self.place(&args[0], out)?;
                 // The receiver is this read's; a field read in the index would
                 // release it as its own.
                 let receiver = self.frame.pending_receiver.take();
+                let at = out.len();
                 let i = self.read_val(&args[1], out)?;
+                self.pin(&mut base, at, &args[0], out);
                 self.frame.pending_receiver = receiver;
                 if self.by_entry(&bty) {
                     Ok(Place::Key(Box::new(base), i))
@@ -11141,8 +11277,10 @@ impl<'a> Builder<'a> {
                 }
             }
             Expr::Call { name, args, .. } if name == vyrn_frontend::project::ELEM => {
-                let base = self.place(&args[0], out)?;
+                let mut base = self.place(&args[0], out)?;
+                let at = out.len();
                 let i = self.read_val(&args[1], out)?;
+                self.pin(&mut base, at, &args[0], out);
                 Ok(Place::Elem(Box::new(base), i))
             }
             _ => {
@@ -11232,12 +11370,15 @@ impl<'a> Builder<'a> {
                 self.bind(t, Rhs::Prim(Op::Bin(op), vec![addr, k], Some(int32)), out);
                 addr = Val::Name(t);
             }
+            let from = self.frame.operands.len();
+            self.operand((0, 0), base, &addr, false, out.len());
             let mut args = vec![(Arg::Val(addr), Capability::Read)];
             if let Some(v) = v {
                 let of = self.own.arg_caps.named(&callee);
                 let v = self.read_at(v, out, Some((&callee, of, 1)))?;
                 args.push((Arg::Val(v), Capability::Read));
             }
+            self.in_order(from, [&mut args], out);
             self.frame.drain -= 1;
             return Ok(Rhs::Call {
                 callee,
@@ -11410,9 +11551,14 @@ impl<'a> Builder<'a> {
                 Sign::Bin(op) => Op::Bin(op),
             };
             self.frame.drain += 1;
-            let vals = (args.iter().enumerate())
-                .map(|(i, a)| self.read_arg(a, out, OPERANDS, i))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut vals = Vec::with_capacity(args.len());
+            let from = self.frame.operands.len();
+            for (i, a) in args.iter().enumerate() {
+                let v = self.read_arg(a, out, OPERANDS, i)?;
+                self.operand((0, i), a, &v, false, out.len());
+                vals.push(v);
+            }
+            self.in_order(from, [&mut vals], out);
             self.frame.drain -= 1;
             return Ok(self.operated(op, vals, ret, line, out));
         } else if let Some(recv) = self.measured(name, args) {
@@ -11662,7 +11808,10 @@ impl<'a> Builder<'a> {
         // A lambda target's captures and a stored value follow the call's own
         // arguments, where [`specialize`] puts a forwarded target's.
         let mut forwarded = Vec::new();
+        let (from, start) = (self.frame.operands.len(), out.len());
         for (k, (a, cap)) in args.iter().zip(caps.iter()).enumerate() {
+            // Nothing follows the last, so it is read in place.
+            let last = k + 1 == args.len();
             let forwards = match bound.get(k) {
                 Some(Some(t @ Target::Value(_))) => {
                     targets.push(t.clone());
@@ -11672,7 +11821,12 @@ impl<'a> Builder<'a> {
                     if let Target::Lambda(..) = t {
                         let vals = self.captures(a);
                         self.lambda_frame(a, &vals)?;
-                        forwarded.extend(vals.into_iter().map(|v| (Arg::Val(v), Capability::Read)));
+                        for v in vals {
+                            if !last {
+                                self.operand((1, forwarded.len()), a, &v, false, out.len());
+                            }
+                            forwarded.push((Arg::Val(v), Capability::Read));
+                        }
                     }
                     targets.push(t.clone());
                     continue;
@@ -11694,7 +11848,11 @@ impl<'a> Builder<'a> {
             // it would be written through.
             if *cap == Capability::Modify && (global || !matches!(a, Expr::Var { .. })) {
                 let at = self.modify_place(a, line, out)?;
-                vs.push((Arg::Place(at.0), *cap));
+                let (slot, at, takes) = ((0, vs.len()), at.0, false);
+                vs.push((Arg::Place(at), *cap));
+                let at = out.len();
+                let e = a;
+                self.frame.operands.push(Operand { slot, at, e, takes });
                 continue;
             }
             let crossing = param_ty(k).and_then(|to| self.crossing(a, to));
@@ -11712,7 +11870,7 @@ impl<'a> Builder<'a> {
                 // with no store too, and the kernel keeps the hole. Any other
                 // place keeps its value, so a take of it is refused.
                 if k == 0 && back && a.as_or_default().is_some() {
-                    entry = Some(a);
+                    entry = Some((a, out.len()));
                     continue;
                 }
                 if k == 0
@@ -11769,22 +11927,71 @@ impl<'a> Builder<'a> {
                 true => Capability::Read,
                 false => *cap,
             };
-            match forwards {
-                true => forwarded.push((Arg::Val(v), cap)),
-                false => vs.push((Arg::Val(v), cap)),
+            let to = match forwards {
+                true => &mut forwarded,
+                false => &mut vs,
+            };
+            // A `modify` argument is the place, and so is the receiver a
+            // rebuilding call hands back: the call reads it after the others.
+            if cap != Capability::Modify && !(k == 0 && rebuilds) && !last {
+                let slot = (usize::from(forwards), to.len());
+                self.operand(slot, a, &v, cap == Capability::Consume, out.len());
+            }
+            to.push((Arg::Val(v), cap));
+        }
+        self.in_order(from, [&mut vs, &mut forwarded], out);
+        // The function value a call goes through was read before its arguments.
+        if let (Callee::Value(n), Some(a)) = (kind, args.first()) {
+            let (slot, takes, mut v) = ((0, 0), false, Val::Name(n));
+            let o = Operand {
+                slot,
+                at: start,
+                e: a,
+                takes,
+            };
+            self.settle(&mut v, o, out);
+            if let Val::Name(t) = v {
+                kind = Callee::Value(t);
             }
         }
         if let (Some((mut place, at)), Some(a)) = (left, args.first()) {
             if at < out.len() {
-                self.pin(&mut place, at, a.line(), out);
+                self.pin(&mut place, at, a, out);
             }
             let t = self.temp(self.ty_of(a)?.into_owned(), a.line());
             out.push(St::Let(t, Rhs::Take(place)));
             self.hold(t);
             vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
         }
-        if let Some(a) = entry {
+        if let Some((a, at)) = entry {
+            // Its key was written before the arguments that may write it.
+            let scope = self.frame.scope.len();
+            let names = match crate::kernel::lends(&out[at..]) {
+                true => self.clause_names(a),
+                false => Vec::new(),
+            };
+            for (name, n) in names {
+                let (slot, takes, mut v) = ((0, 0), false, Val::Name(n));
+                if !self.owns(&self.body.names[n.index()].ty) {
+                    self.settle(
+                        &mut v,
+                        Operand {
+                            slot,
+                            at,
+                            e: a,
+                            takes,
+                        },
+                        out,
+                    );
+                }
+                if let Val::Name(t) = v {
+                    if t != n {
+                        self.enter(name, t);
+                    }
+                }
+            }
             let v = self.val(a, out)?;
+            self.frame.scope.truncate(scope);
             vs.insert(0, (Arg::Val(v), Capability::Consume));
         }
         // The caller's line, which the call does not write
@@ -12522,6 +12729,13 @@ fn bind_targets(ss: &mut [St], bound: &[(Name, Target)], caps: &[(Name, Vec<Name
         let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
             return;
         };
+        // A second name for a parameter is its value, as in a written `let g = f`: the
+        // names of a place are not counted as reads ([`count_reads`]).
+        if let Rhs::Read(Place::Name(n)) = *rhs {
+            if bound.iter().any(|(b, _)| *b == n) {
+                *rhs = Rhs::Val(Val::Name(n));
+            }
+        }
         let Rhs::Call {
             callee,
             args,

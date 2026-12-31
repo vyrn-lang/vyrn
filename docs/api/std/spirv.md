@@ -8,6 +8,9 @@ binding 1 if the function answers a value, and then each array. A slot is 8 byte
 parameter, where an array's is its length and the last is the first lane, then the number of
 lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` runs it.
 
+A kernel has two forms, each after its number of words. A device without integers of 64 bits,
+or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
+
 ## spirv
 
 ```vyrn

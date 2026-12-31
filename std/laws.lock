@@ -419,6 +419,8 @@ kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
 kernels	reduceEnd
+kernels	reduceThere
+kernels	fullRun
 kerneltests	integerKernels
 kerneltests	floatKernels
 kerneltests	subnormalKernels
@@ -429,7 +431,7 @@ log	logger
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
-map	Map.keys	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
+map	Map.keys	-> value.length == self.length	-> all(i in 0..value.length, value[i] == nth(self, i))	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
 map	Map.tallyBytes
 mapmodel	get
@@ -937,6 +939,8 @@ turns	runSend
 turns	runLand
 turns	runAnswer
 turns	runClose
+turns	textEnd
+turns	textOf
 turns	unrun
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw

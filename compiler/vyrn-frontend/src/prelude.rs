@@ -852,7 +852,8 @@ impl ShapeMap {
             | Flow::Truncate { .. }
             | Flow::Append { .. }
             | Flow::Write { .. }
-            | Flow::SwapOut { .. } => None,
+            | Flow::SwapOut { .. }
+            | Flow::Items { .. } => None,
         }
     }
 }
@@ -1055,8 +1056,7 @@ impl Builtin {
     /// Types a call's operands and result from the row. `refuse` is the
     /// refusal of an operand at another type than its parameter's, from the
     /// row's name, the operand's index, the parameter and the type found;
-    /// `None` refuses as a call to a declared function does. A row whose
-    /// spec no builder or declaration states gets [`Spec::Typed`] of them.
+    /// `None` refuses as a call to a declared function does.
     fn typed(self, params: Vec<Type>, ret: Type, wrong_type: Option<RefuseType>) -> Self {
         let stops = params.len();
         let typed = Typed {
@@ -1498,15 +1498,11 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
     rows = rows.into_iter().map(Builtin::declared).collect();
-    // A row's spec has one home: its builder, its first declaration in
-    // METHODS, or else the operand types `typed` states.
+    // A row's spec has one home: its builder or its first declaration in METHODS.
     for (i, row) in rows.iter_mut().enumerate() {
         if let Some(m) = METHODS.iter().find(|m| m.row == i) {
             assert!(row.spec.is_none(), "{} states its spec twice", row.name);
             row.spec = Some((m.spec)());
-        }
-        if row.spec.is_none() {
-            row.spec = (row.typed.as_ref()).map(|t| Spec::Typed(t.params.clone(), t.ret.clone()));
         }
     }
     rows
@@ -1822,6 +1818,20 @@ pub fn flows(internal: &str) -> &'static [Flow] {
         .map_or(&[], |(.., f)| *f)
 }
 
+/// The parameter whose items, in the order a walk meets them, the builtin
+/// `internal` answers a copy of, as its clause states ([`Flow::Items`]). The
+/// facts of such a clause are judged where it is called, so no flow is listed.
+pub fn items(internal: &str) -> Option<usize> {
+    let mut rows = resizes::ITEMS.iter();
+    rows.find(|(n, ..)| *n == internal).map(|(_, k, _)| *k)
+}
+
+/// The protocols the clauses of [`items`] stand under. They are in the table because
+/// reading them from the declarations costs a parse, which each check would pay.
+pub fn item_bounds() -> impl Iterator<Item = &'static str> {
+    resizes::ITEMS.iter().flat_map(|(.., bs)| *bs).copied()
+}
+
 /// The machine operation of one `intrinsic fn`: the row of the emitter's one
 /// table of them ([`intrinsic_ops`]).
 pub struct IntrinsicOp {
@@ -1886,10 +1896,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
-            op("num$float32Bits", Spec::Typed(vec![Float32], uint(32))),
-            op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
-            op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
-            op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
+            op("num$float32Bits", Spec::Bits(Float32, uint(32))),
+            op("num$float32FromBits", Spec::Bits(uint(32), Float32)),
+            op("num$float64Bits", Spec::Bits(Float, uint(64))),
+            op("num$float64FromBits", Spec::Bits(uint(64), Float)),
             op("text$stringFromBytes", Spec::Builds),
             // A copy with no UTF-8 check: a cut at two character boundaries is valid.
             IntrinsicOp {
@@ -2143,10 +2153,8 @@ pub enum Away {
 /// result. A builtin with such a row is a `call`, not a gap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spec {
-    /// Each operand at the stated type, in order, and a result at the stated
-    /// type. The emitter writes one instruction between them. A row with
-    /// [`Builtin::typed`] gets them from it.
-    Typed(Vec<Type>, Type),
+    /// The bits of an operand of the first type, read as the second, which has its size.
+    Bits(Type, Type),
     /// One operand, at whatever type the row put on the name it reads, and a
     /// result of that same type.
     OwnType,
@@ -2453,6 +2461,21 @@ mod tests {
                 None => {
                     fresh += &line;
                     written.push((row, line));
+                }
+            }
+        }
+        fresh += "];\n\n#[rustfmt::skip]\npub static ITEMS: &[(&str, usize, &[&str])] = &[\n";
+        for f in methods() {
+            let (decls, orders) = (
+                std::collections::HashMap::new(),
+                crate::order::Names::default(),
+            );
+            for flow in crate::core::check::flows(f, &decls, &orders) {
+                if let Flow::Items { from } = flow {
+                    let row = declared_row(&f.name).expect("a builtin's row");
+                    let bounds = f.clause_bounds.iter().flat_map(|(_, bs)| bs);
+                    let bounds: Vec<_> = bounds.map(|b| &b.protocol).collect();
+                    fresh += &format!("    ({row:?}, {from}, &{bounds:?}),\n");
                 }
             }
         }

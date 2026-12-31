@@ -232,6 +232,11 @@ stores a copy of a borrow, as a `let mut` name does; the caller owns what the
 slot holds after the call.
 A write to the place ends every alias that reads out of it; a later read of
 the alias is refused.
+The parts of an expression run in written order, and one that is a name aliases
+it until the expression ends. So `show(s, app(s))`, where `app` changes the text
+`s`, is refused. `show(s.copy(), app(s))` passes the text from before the
+change, and `let n = app(s)` before `show(s, n)` the text from after it. A value that owns no memory needs no copy: `m + inc(m)` adds the `m` from
+before the call.
 
 ## Module state is never taken
 
