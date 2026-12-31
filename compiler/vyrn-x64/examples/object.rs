@@ -7,7 +7,7 @@ fn main() -> Result<(), String> {
     };
     let wasm = std::fs::read(&from).map_err(|e| format!("{from}: {e}"))?;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let made = vyrn_x64::object::compile(&wasm, threads)?;
+    let made = vyrn_x64::object::compile(vyrn_x64::target::Arch::X64, &wasm, threads)?;
     let host = vyrn_codegen::toolchain::wasi_host_c(&made.header, &[]);
     for (end, bytes) in [("o", made.elf.as_slice()), ("c", host.as_bytes())] {
         std::fs::write(format!("{to}.{end}"), bytes).map_err(|e| format!("{to}.{end}: {e}"))?;

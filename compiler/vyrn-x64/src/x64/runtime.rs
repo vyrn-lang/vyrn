@@ -1,18 +1,12 @@
 //! The code between the module's functions and the host: calls of its imports, the
 //! functions the host calls, and the helpers one instruction is too short for.
 
-use crate::asm::{Alu, Asm, Cond, Lane, Mem, Narrow, Reg, Reloc, Size, Xmm};
-use crate::func::{enter, size, Code, Helper, Step, ARGS, INSTANCE, MEMORY};
+use super::asm::Asm;
+use super::enter;
+use crate::func::{size, Code, Step};
 use crate::homes::is_float;
+use crate::target::{Abi, Alu, Cond, Lane, Mem, Narrow, Reg, Reloc, Shift, Size, Target, Xmm};
 use wasmparser::{FuncType, ValType};
-
-/// How C passes arguments, and what a C function keeps.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Abi {
-    /// Linux and macOS.
-    SysV,
-    Windows,
-}
 
 impl Abi {
     /// The registers of the first whole arguments.
@@ -64,7 +58,7 @@ fn at(base: Reg, disp: i32) -> Mem {
 }
 
 fn code(a: Asm, frame: Vec<Step>) -> Code {
-    let (bytes, relocs): (Vec<u8>, Vec<Reloc>) = a.finish();
+    let (bytes, relocs): (Vec<u8>, Vec<Reloc>) = a.finish().expect("every jump reaches");
     Code {
         bytes,
         relocs,
@@ -116,7 +110,7 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<
         a.store(Size::B8, int(k), *r);
     }
     // From the last on: C's register for an argument is the module's for a later one.
-    for (to, from) in regs.iter().zip(ARGS).take(ints).rev() {
+    for (to, from) in regs.iter().zip(ARGS.iter().copied()).take(ints).rev() {
         if *to != from {
             a.mov(Size::B8, *to, from);
         }
@@ -166,7 +160,7 @@ pub fn from_c(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> {
     a.mov(Size::B8, INSTANCE, abi.args()[0]);
     a.load(Size::B8, MEMORY, at(INSTANCE, 0));
     // From the first on: the module's register for an argument is C's for an earlier one.
-    for ((t, from), to) in ints.zip(regs).zip(ARGS) {
+    for ((t, from), to) in ints.zip(regs).zip(ARGS.iter().copied()) {
         a.mov(size(*t), to, *from);
     }
     a.call(symbol);
@@ -184,7 +178,7 @@ pub fn from_c(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> {
 }
 
 /// Calls the C function `symbol`, which does not come back, with `number`.
-fn end(number: i64, symbol: u32, abi: Abi) -> Code {
+pub fn end(number: i64, symbol: u32, abi: Abi) -> Code {
     let mut a = Asm::new();
     let steps = enter(&mut a, &[], aligned(abi.shadow(), 0));
     a.mov_imm(abi.args()[0], number);
@@ -193,31 +187,9 @@ fn end(number: i64, symbol: u32, abi: Abi) -> Code {
     code(a, steps)
 }
 
-/// Ends the program with wasm-rt's trap `number`, which `symbol` takes.
-pub fn trap(number: i64, symbol: u32, abi: Abi) -> Code {
-    end(number, symbol, abi)
-}
-
-/// Ends the program with the text at `place`, for a function this machine has not.
-/// `symbol` takes the place.
-pub fn missing(place: u32, symbol: u32, abi: Abi) -> Code {
-    end(i64::from(place), symbol, abi)
-}
-
-/// Writes the code of a helper. Each takes its arguments as a function of the module
-/// does and changes only what a call may.
-pub fn helper(h: Helper, wide: bool, trap_symbol: u32, grow_symbol: u32, abi: Abi) -> Code {
-    let address = if wide { ValType::I64 } else { ValType::I32 };
-    match h {
-        Helper::Unreachable => trap(5, trap_symbol, abi),
-        Helper::DivideByZero => trap(3, trap_symbol, abi),
-        Helper::Overflow => trap(2, trap_symbol, abi),
-        Helper::Grow => to_c(&FuncType::new([address], [address]), grow_symbol, None, abi)
-            .expect("one argument and one result"),
-        Helper::Copy => copy(),
-        Helper::Fill => fill(),
-    }
-}
+const ARGS: &[Reg] = Asm::ARGS;
+const INSTANCE: Reg = Asm::INSTANCE;
+const MEMORY: Reg = Asm::MEMORY;
 
 const TO: Reg = Reg::Rsi;
 const FROM: Reg = Reg::Rdx;
@@ -226,7 +198,7 @@ const COUNT: Reg = Reg::Rcx;
 const LARGE: i32 = 1024;
 
 /// Copies `rcx` bytes from `rdx` to `rsi`, as if through a third place.
-fn copy() -> Code {
+pub fn copy() -> Code {
     let mut a = Asm::new();
     let end = |base: Reg, back: i32| at(base, -back).plus(COUNT, 0);
     let (x, y, z, w) = (Xmm(0), Xmm(1), Xmm(2), Xmm(3));
@@ -326,7 +298,7 @@ fn copy() -> Code {
     a.load_narrow(None, Narrow::B1, Reg::Rax, at(FROM, 0));
     a.load_narrow(None, Narrow::B1, Reg::R8, end(FROM, 1));
     a.mov(Size::B8, Reg::R9, COUNT);
-    a.shift_imm(crate::asm::Shift::Shr, Size::B8, Reg::R9, 1);
+    a.shift_imm(Shift::Shr, Size::B8, Reg::R9, 1);
     a.load_narrow(None, Narrow::B1, Reg::R11, at(FROM, 0).plus(Reg::R9, 0));
     a.store_narrow(Narrow::B1, at(TO, 0), Reg::Rax);
     a.store_narrow(Narrow::B1, at(TO, 0).plus(Reg::R9, 0), Reg::R11);
@@ -337,7 +309,7 @@ fn copy() -> Code {
 }
 
 /// Writes the low byte of `rdx` to `rcx` bytes from `rsi` up.
-fn fill() -> Code {
+pub fn fill() -> Code {
     let mut a = Asm::new();
     let (small, one, more, large, none) = (a.label(), a.label(), a.label(), a.label(), a.label());
     let byte = Reg::Rdx;

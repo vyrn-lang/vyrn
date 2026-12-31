@@ -9,7 +9,8 @@
 
 use crate::func::{Code, Helper};
 use crate::module::Module;
-use crate::runtime::{self, Abi};
+use crate::target::{helper, Abi, Target};
+use crate::x64::asm::Asm as X64;
 use crate::{elf, object, pe};
 use std::collections::HashMap;
 use wasmparser::ExternalKind;
@@ -49,9 +50,6 @@ fn symbol(space: &str, name: &str) -> String {
     }
 }
 
-/// What a loader maps at once.
-pub(crate) const PAGE_BYTES: u64 = 4096;
-
 /// Returns the program of the module `wasm` as an executable: a host with the module's
 /// code behind it, made on up to `threads` threads. The bytes do not depend on that number.
 /// Of each pair in `hosts`, the first is for addresses of 32 bits and the second for 64. The
@@ -76,12 +74,25 @@ pub fn finish(
     if m.imports.iter().any(lacks) {
         host = Host::read(hosts[1][usize::from(m.wide)])?;
     }
+    match host.cpu {
+        cpu if cpu == X64::ELF.0 => finish_for::<X64>(&host, &m, threads, stack, missing),
+        _ => Err("this machine".into()),
+    }
+}
+
+fn finish_for<T: Target>(
+    host: &Host,
+    m: &Module,
+    threads: usize,
+    stack: u64,
+    missing: impl Fn(&str) -> String,
+) -> Result<Vec<u8>, String> {
     let abi = host.abi();
     if m.globals.len() > WORDS {
         return Err(format!("{} globals", m.globals.len()));
     }
-    let bodies = object::bodies(&m, threads)?;
-    let mut data = object::data(&m);
+    let bodies = object::bodies::<T>(m, threads)?;
+    let mut data = object::data(m);
 
     // The symbols, as in `object::compile`: the module's functions, the helpers, and
     // from `first_c` the host's.
@@ -100,18 +111,18 @@ pub fn finish(
             let place = (HEAD + data.len()) as u32;
             data.extend(missing(i.name).as_bytes());
             data.push(0);
-            runtime::missing(place, find("vyrn_x64_missing")?, abi)
+            T::end(i64::from(place), find("vyrn_x64_missing")?, abi)
         } else {
             let symbol = find(&symbol(i.space, i.name))?;
             // The host's functions do not read their first argument.
-            let stub = runtime::to_c(m.func_type(k as u32), symbol, None, abi);
+            let stub = T::to_c(m.func_type(k as u32), symbol, None, abi);
             stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?
         });
     }
     code.extend(bodies);
     let (trap, grow) = (find(object::TRAP)?, find(object::GROW)?);
     for h in Helper::ALL {
-        code.push(runtime::helper(h, m.wide, trap, grow, abi));
+        code.push(helper::<T>(h, m.wide, trap, grow, abi));
     }
     let mut entries = [None; ENTRIES.len()];
     let (mut stack_pointer, mut nesting) = (0, 0);
@@ -119,7 +130,7 @@ pub fn finish(
         match kind {
             ExternalKind::Func => {
                 if let Some(e) = ENTRIES.iter().position(|e| e == name) {
-                    let stub = runtime::from_c(m.func_type(*index), *index, abi);
+                    let stub = T::from_c(m.func_type(*index), *index, abi);
                     entries[e] = Some(code.len());
                     code.push(stub.map_err(|e| format!("`{name}`: {e}"))?);
                 }
@@ -137,13 +148,13 @@ pub fn finish(
         starts.push(end);
         end = (end + c.bytes.len()).next_multiple_of(16);
     }
-    let mut own = head(&m, stack, stack_pointer, nesting, |e| {
+    let mut own = head(m, stack, stack_pointer, nesting, |e| {
         entries[e].map_or(0, |k| starts[k] as u32)
     });
     own.extend(data);
-    let base = host.end.next_multiple_of(PAGE_BYTES);
+    let base = host.end.next_multiple_of(T::PAGE);
     for (c, start) in code.iter().zip(&starts) {
-        own.resize(*start, 0xCC);
+        own.resize(*start, T::FILL);
         own.extend(&c.bytes);
         for r in &c.relocs {
             let at = start + r.at as usize;
@@ -151,21 +162,23 @@ pub fn finish(
                 None => base + starts[r.symbol as usize] as u64,
                 Some(k) => outside[k as usize],
             };
-            let by = to.wrapping_sub(base + at as u64 + 4) as i64;
-            let by = i32::try_from(by).map_err(|_| "more than 2 GiB of code".to_string())?;
-            own[at..at + 4].copy_from_slice(&by.to_le_bytes());
+            let by = to.wrapping_sub(base + at as u64) as i64;
+            if !T::patch(&mut own[at..], by) {
+                return Err("more code than a call reaches over".into());
+            }
         }
     }
     let functions = code.iter().zip(&starts).map(|(c, s)| (*s, c)).collect();
     let program = Program {
         base,
+        page: T::PAGE,
         bytes: own,
         functions,
         stack,
     };
     match host.form {
-        Form::Elf => elf::with(&host, &program),
-        Form::Pe => pe::with(&host, &program),
+        Form::Elf => elf::with(host, &program),
+        Form::Pe => pe::with(host, &program),
     }
 }
 
@@ -173,6 +186,8 @@ pub fn finish(
 pub(crate) struct Program<'a> {
     /// The address it is loaded at.
     pub base: u64,
+    /// What a loader maps at once.
+    pub page: u64,
     pub bytes: Vec<u8>,
     /// Each function and where in `bytes` it starts.
     pub functions: Vec<(usize, &'a Code)>,
@@ -188,6 +203,8 @@ pub(crate) enum Form {
 /// A host executable, read as far as another part to load needs.
 pub(crate) struct Host<'a> {
     pub form: Form,
+    /// Its processor, by the number an ELF file has for it.
+    pub cpu: u16,
     pub file: &'a [u8],
     /// The address behind everything it loads, from the start of the file in memory.
     pub end: u64,

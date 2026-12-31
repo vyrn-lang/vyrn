@@ -7,7 +7,8 @@
 
 use crate::func::{self, Code, Helper, GLOBALS, PAGES};
 use crate::module::Module;
-use crate::runtime::{self, Abi};
+use crate::target::{helper, Abi, Arch, Target};
+use crate::x64::asm::Asm as X64;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use wasmparser::{ExternalKind, FuncType, ValType};
@@ -24,11 +25,17 @@ pub(crate) const TRAP: &str = "wasm_rt_trap";
 pub(crate) const GROW: &str = "vyrn_x64_grow";
 const START: &str = "vyrn_x64_start";
 
-/// Compiles `wasm` on up to `threads` threads. The bytes do not depend on that number.
+/// Compiles `wasm` for `arch` on up to `threads` threads. The bytes do not depend on that number.
 /// `Err` says what in the module the generator does not take.
-pub fn compile(wasm: &[u8], threads: usize) -> Result<Object, String> {
+pub fn compile(arch: Arch, wasm: &[u8], threads: usize) -> Result<Object, String> {
+    match arch {
+        Arch::X64 => compile_for::<X64>(wasm, threads),
+    }
+}
+
+fn compile_for<T: Target>(wasm: &[u8], threads: usize) -> Result<Object, String> {
     let m = Module::read(wasm)?;
-    let bodies = bodies(&m, threads)?;
+    let bodies = bodies::<T>(&m, threads)?;
     let own = bodies.len();
     // The symbols: the module's functions by index, the helpers, then C's functions.
     let first_c = (m.imports.len() + own + Helper::ALL.len()) as u32;
@@ -46,31 +53,30 @@ pub fn compile(wasm: &[u8], threads: usize) -> Result<Object, String> {
         let space = spaces.iter().position(|s| *s == i.space);
         let word = instance_of(&m, space.expect("each import's namespace is listed"));
         let ty = m.func_type(k as u32);
-        let stub = runtime::to_c(ty, first_c + k as u32, Some(word), Abi::SysV);
+        let stub = T::to_c(ty, first_c + k as u32, Some(word), Abi::SysV);
         code.push(stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?);
     }
     code.extend(bodies);
     for h in Helper::ALL {
-        code.push(runtime::helper(h, m.wide, trap, trap + 1, Abi::SysV));
+        code.push(helper::<T>(h, m.wide, trap, trap + 1, Abi::SysV));
     }
     let mut defined: Vec<(String, usize)> = Vec::new();
     for (name, kind, index) in &m.exports {
         if *kind == ExternalKind::Func {
             let ty = m.func_type(*index);
-            let stub =
-                runtime::from_c(ty, *index, Abi::SysV).map_err(|e| format!("`{name}`: {e}"))?;
+            let stub = T::from_c(ty, *index, Abi::SysV).map_err(|e| format!("`{name}`: {e}"))?;
             defined.push((export_name(name), code.len()));
             code.push(stub);
         }
     }
     Ok(Object {
-        elf: elf(&m, &code, first_c, &undefined, &defined),
+        elf: elf::<T>(&m, &code, first_c, &undefined, &defined)?,
         header: header(&m, &spaces),
     })
 }
 
 /// The code of each function of `m`, made on up to `threads` threads.
-pub(crate) fn bodies(m: &Module, threads: usize) -> Result<Vec<Code>, String> {
+pub(crate) fn bodies<T: Target>(m: &Module, threads: usize) -> Result<Vec<Code>, String> {
     let own = m.funcs.len();
     let next = AtomicUsize::new(0);
     // One thread takes a few functions at a time, since their sizes differ widely.
@@ -83,7 +89,7 @@ pub(crate) fn bodies(m: &Module, threads: usize) -> Result<Vec<Code>, String> {
                 return done;
             }
             for k in k..(k + STEP).min(own) {
-                done.push((k, func::compile(m, k)));
+                done.push((k, func::compile::<T>(m, k)));
             }
         }
     };
@@ -277,20 +283,20 @@ impl Symbols {
 
 /// `code[k]` is the symbol `k`, those past `first_c` are `undefined`, and `defined`
 /// names the pieces of code C calls.
-fn elf(
+fn elf<T: Target>(
     m: &Module,
     code: &[Code],
     first_c: u32,
     undefined: &[String],
     defined: &[(String, usize)],
-) -> Vec<u8> {
+) -> Result<Vec<u8>, String> {
     const LOCAL_FUNC: u8 = 2;
     const GLOBAL_FUNC: u8 = 0x12;
     const GLOBAL_DATA: u8 = 0x11;
     let mut text: Vec<u8> = Vec::new();
     let mut starts = Vec::new();
     for c in code {
-        text.resize(text.len().next_multiple_of(16), 0xCC);
+        text.resize(text.len().next_multiple_of(16), T::FILL);
         starts.push(text.len());
         text.extend(&c.bytes);
     }
@@ -320,15 +326,15 @@ fn elf(
         for r in &c.relocs {
             let at = start + r.at as usize;
             if r.symbol < first_c {
-                let by = starts[r.symbol as usize] as i64 - (at as i64 + 4);
-                let by = i32::try_from(by).expect("a program of less than 2 GiB");
-                text[at..at + 4].copy_from_slice(&by.to_le_bytes());
+                let by = starts[r.symbol as usize] as i64 - at as i64;
+                if !T::patch(&mut text[at..], by) {
+                    return Err("more code than a call reaches over".into());
+                }
             } else {
-                const PLT32: u64 = 4;
                 relocs.extend((at as u64).to_le_bytes());
                 let symbol = outside[(r.symbol - first_c) as usize];
-                relocs.extend((symbol << 32 | PLT32).to_le_bytes());
-                relocs.extend((-4i64).to_le_bytes());
+                relocs.extend((symbol << 32 | T::ELF.1).to_le_bytes());
+                relocs.extend(T::ELF.2.to_le_bytes());
             }
         }
     }
@@ -385,7 +391,7 @@ fn elf(
     let mut head: Vec<u8> = b"\x7fELF\x02\x01\x01".to_vec();
     head.resize(16, 0);
     head.extend(1u16.to_le_bytes()); // relocatable
-    head.extend(62u16.to_le_bytes()); // x86-64
+    head.extend(T::ELF.0.to_le_bytes());
     head.extend(1u32.to_le_bytes());
     head.extend([0; 16]);
     head.extend(table.to_le_bytes());
@@ -396,5 +402,5 @@ fn elf(
     head.extend((SECTIONS.len() as u16).to_le_bytes());
     head.extend(5u16.to_le_bytes());
     out[..64].copy_from_slice(&head);
-    out
+    Ok(out)
 }

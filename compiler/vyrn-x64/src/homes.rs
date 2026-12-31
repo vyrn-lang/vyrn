@@ -4,35 +4,9 @@
 //! is used, a use inside a loop counting for more and one behind an `if` for less. The
 //! most used local then takes the first register that is free for its whole stretch.
 
-use crate::asm::{Reg, Xmm};
+use crate::target::{Locals, Reg, Xmm};
 use std::collections::BTreeMap;
 use wasmparser::{Operator, ValType};
-
-/// The registers of locals. A call may change the first [`LOST`], so only a local that no
-/// call crosses lives there, or one used so much that it is saved around each call. A
-/// function that uses one of the others saves it.
-pub const INTS: [Reg; 8] = [
-    Reg::R8,
-    Reg::R9,
-    Reg::Rdi,
-    Reg::R10,
-    Reg::Rbx,
-    Reg::Rbp,
-    Reg::R12,
-    Reg::R13,
-];
-/// How many whole registers, and how many vector registers, a call may change.
-pub const LOST: (usize, usize) = (4, 4);
-pub const FLOATS: [Xmm; 8] = [
-    Xmm(8),
-    Xmm(9),
-    Xmm(10),
-    Xmm(11),
-    Xmm(12),
-    Xmm(13),
-    Xmm(14),
-    Xmm(15),
-];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Home {
@@ -73,10 +47,10 @@ struct Life {
 struct Row(BTreeMap<u32, u32>);
 
 /// Whether a call may change the register of a local.
-pub fn is_lost(h: Home) -> bool {
+pub fn is_lost(of: &Locals, h: Home) -> bool {
     match h {
-        Home::Int(r) => INTS[..LOST.0].contains(&r),
-        Home::Float(x) => FLOATS[..LOST.1].contains(&x),
+        Home::Int(r) => of.ints[..of.lost.0].contains(&r),
+        Home::Float(x) => of.floats[..of.lost.1].contains(&x),
         _ => false,
     }
 }
@@ -108,9 +82,16 @@ fn weight(loops: usize, arms: usize) -> u64 {
 }
 
 /// Finds the home of each local. The first `params` hold a value at the start. `ends`
-/// gives the position of the `else` or `end` that closes what each position opens. If
-/// `few` arguments are passed, the first two registers may hold locals.
-pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize, few: bool) -> Homes {
+/// gives the position of the `else` or `end` that closes what each position opens. `of`
+/// are the registers, whole ones from `start` on.
+pub fn find(
+    ops: &[Operator],
+    ends: &[u32],
+    locals: &[ValType],
+    params: usize,
+    of: &Locals,
+    start: usize,
+) -> Homes {
     let last = ops.len() as u32;
     let mut lives: Vec<Option<Life>> = (0..locals.len())
         .map(|k| {
@@ -220,8 +201,8 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize, f
         order.push((k as u32, life));
     }
     order.sort_by_key(|(k, l)| (std::cmp::Reverse(l.weight), l.to - l.from, *k));
-    let mut ints: [Row; INTS.len()] = Default::default();
-    let mut floats: [Row; FLOATS.len()] = Default::default();
+    let rows = |n: usize| -> Vec<Row> { (0..n).map(|_| Row::default()).collect() };
+    let (mut ints, mut floats) = (rows(of.ints.len()), rows(of.floats.len()));
     let mut slots: Vec<Row> = Vec::new();
     for (k, l) in order {
         let first = calls.partition_point(|c| c.0 < l.from);
@@ -230,13 +211,12 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize, f
         let after = |lost: usize| if crossed.is_empty() { 0 } else { lost };
         let mut take = |ints_from, floats_from| {
             if is_float(locals[k as usize]) {
-                seat(&mut floats, floats_from, l.from, l.to).map(|r| Home::Float(FLOATS[r]))
+                seat(&mut floats, floats_from, l.from, l.to).map(|r| Home::Float(of.floats[r]))
             } else {
-                seat(&mut ints, ints_from, l.from, l.to).map(|r| Home::Int(INTS[r]))
+                seat(&mut ints, ints_from, l.from, l.to).map(|r| Home::Int(of.ints[r]))
             }
         };
-        let start = if few { 0 } else { 2 };
-        let kept = take(after(LOST.0).max(start), after(LOST.1));
+        let kept = take(after(of.lost.0).max(start), after(of.lost.1));
         // Saving takes a store and a load at each call, a slot one of them at each use.
         let worth = 2 * (calls[past].1 - calls[first].1) < l.weight;
         let saved = kept.is_none() && worth;

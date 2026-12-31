@@ -134,7 +134,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
             continue;
         }
         // `--quick` writes the machine code itself, on the machines `vyrn-x64` knows.
-        if vyrn_x64::HERE {
+        if vyrn_x64::target::Arch::HERE.is_some() {
             let quick = out_dir.join(format!("{name}.quick"));
             let build = (vyrn().args(["build", "--quick"]).arg(path))
                 .arg("-o")
@@ -348,7 +348,7 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
 /// neither on the folder nor on the number of threads.
 #[test]
 fn a_quick_build_needs_no_tools() {
-    if !vyrn_x64::HERE {
+    if vyrn_x64::target::Arch::HERE.is_none() {
         eprintln!("SKIP: vyrn-x64 writes no program for this machine");
         return;
     }

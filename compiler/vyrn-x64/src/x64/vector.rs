@@ -4,10 +4,12 @@
 //! 64 bits, and the smaller of two floats as WebAssembly defines it, which keeps a NaN
 //! and puts -0 below 0.
 
-use crate::asm::{Cond, Lane, Narrow, Reg, Shift, Size, Xmm};
-use crate::func::{At, Gen, Test, Value, FLOAT_ROOM, FLOAT_TEMPS};
+use super::asm::Asm;
+use super::packed::Packed::{self, *};
+use super::FLOAT_ROOM;
+use crate::func::{At, Gen, Test, Value};
 use crate::homes::Home;
-use crate::packed::Packed::{self, *};
+use crate::target::{Cond, Lane, Narrow, Reg, Shift, Size, Target, Xmm};
 use wasmparser::{Operator, ValType};
 
 const V: ValType = ValType::V128;
@@ -18,12 +20,12 @@ const LESS_OR_EQUAL: u8 = 2;
 const NO_ORDER: u8 = 3;
 const DIFFERENT: u8 = 4;
 
-impl Gen<'_, '_> {
+impl Gen<'_, '_, Asm> {
     /// The two operands, and the register of the result, which holds the first.
     fn two(&mut self, swaps: bool) -> (Xmm, Xmm) {
         let (y, x) = (self.pop(), self.pop());
         let (mut a, mut b) = (self.xmm(x), self.xmm(y));
-        let home = |x: Xmm| x.0 >= FLOAT_TEMPS;
+        let home = |x: Xmm| x.0 >= Asm::FLOAT_TEMPS;
         if swaps && self.hint != Home::Float(a) && (home(a) || self.hint == Home::Float(b)) {
             std::mem::swap(&mut a, &mut b);
         }

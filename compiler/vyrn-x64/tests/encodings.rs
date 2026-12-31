@@ -1,23 +1,36 @@
 //! Each form of the encoder, read back by LLVM's disassembler, and the forms whose
 //! bytes depend on more than their operands.
 
-use vyrn_x64::asm::*;
-use vyrn_x64::packed::Packed;
-use Reg::*;
+use vyrn_x64::target::*;
+use vyrn_x64::x64::asm::*;
+use vyrn_x64::x64::packed::Packed;
 
 /// Registers whose numbers are special somewhere: `rsp`/`r12` need an index byte,
 /// `rbp`/`r13` a displacement, `rsi` a prefix as a byte, 8 and up one bit more.
-const REGS: [Reg; 8] = [Rax, Rcx, Rsp, Rbp, Rsi, R8, R12, R13];
+const REGS: [Reg; 8] = [
+    Reg::Rax,
+    Reg::Rcx,
+    Reg::Rsp,
+    Reg::Rbp,
+    Reg::Rsi,
+    Reg::R8,
+    Reg::R12,
+    Reg::R13,
+];
 const XMMS: [Xmm; 3] = [Xmm(0), Xmm(7), Xmm(13)];
 const SIZES: [Size; 2] = [Size::B4, Size::B8];
 const FLOATS: [Float; 2] = [Float::F32, Float::F64];
 const IMMS: [i32; 6] = [0, 1, -1, 127, -129, i32::MAX];
 
 fn name(r: Reg, s: Size) -> String {
-    let n = format!("{r:?}").to_lowercase();
+    const NAMES: [&str; 8] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi"];
+    let n = match NAMES.get(usize::from(r.0)) {
+        Some(n) => n.to_string(),
+        None => format!("r{}", r.0),
+    };
     match s {
         Size::B8 => n,
-        Size::B4 if r as u8 > 7 => format!("{n}d"),
+        Size::B4 if r.0 > 7 => format!("{n}d"),
         Size::B4 => n.replacen('r', "e", 1),
     }
 }
@@ -25,7 +38,7 @@ fn name(r: Reg, s: Size) -> String {
 /// The low `n` bytes of `r`.
 fn part(r: Reg, n: Narrow) -> String {
     let full = name(r, Size::B8);
-    match (n, r as u8) {
+    match (n, r.0) {
         (Narrow::B4, _) => name(r, Size::B4),
         (Narrow::B2, 8..) => format!("{full}w"),
         (Narrow::B2, _) => full[1..].to_string(),
@@ -47,8 +60,8 @@ fn mems() -> Vec<Mem> {
     for base in REGS {
         for disp in [0, 8, -128, 128, i32::MIN] {
             out.push(Mem::at(base, disp));
-            out.push(Mem::at(base, disp).plus(Rbp, 0));
-            out.push(Mem::at(base, disp).plus(R12, 3));
+            out.push(Mem::at(base, disp).plus(Reg::Rbp, 0));
+            out.push(Mem::at(base, disp).plus(Reg::R12, 3));
         }
     }
     out
@@ -80,7 +93,7 @@ impl Seen {
     fn one(&mut self, text: String, f: impl FnOnce(&mut Asm)) {
         let mut a = Asm::new();
         f(&mut a);
-        self.0.push((text, a.finish().0));
+        self.0.push((text, a.finish().unwrap().0));
     }
 }
 
@@ -172,7 +185,7 @@ const ALUS: [(Alu, &str); 6] = [
 fn memory(o: &mut Seen) {
     for m in mems() {
         let p = place(m);
-        for r in [Rax, Rsi, R13] {
+        for r in [Reg::Rax, Reg::Rsi, Reg::R13] {
             for s in SIZES {
                 let (n, w) = (name(r, s), wide(s));
                 o.one(format!("mov {n}, {w} ptr {p}"), |x| x.load(s, r, m));
@@ -432,32 +445,37 @@ fn vectors(o: &mut Seen) {
 fn hex(f: impl FnOnce(&mut Asm)) -> String {
     let mut a = Asm::new();
     f(&mut a);
-    a.finish().0.iter().map(|b| format!("{b:02x}")).collect()
+    a.finish()
+        .unwrap()
+        .0
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The registers whose number has a second meaning in the operand byte.
 #[test]
 fn a_special_base_takes_its_longer_form() {
-    let load = |m: Mem| hex(|a| a.load(Size::B8, Rax, m));
-    assert_eq!(load(Mem::at(Rcx, 0)), "488b01");
-    assert_eq!(load(Mem::at(Rsp, 0)), "488b0424");
-    assert_eq!(load(Mem::at(R12, 0)), "498b0424");
-    assert_eq!(load(Mem::at(Rbp, 0)), "488b4500");
-    assert_eq!(load(Mem::at(R13, 0)), "498b4500");
-    assert_eq!(load(Mem::at(Rcx, 128)), "488b8180000000");
-    assert_eq!(load(Mem::at(Rcx, 0).plus(R12, 3)), "4a8b04e1");
+    let load = |m: Mem| hex(|a| a.load(Size::B8, Reg::Rax, m));
+    assert_eq!(load(Mem::at(Reg::Rcx, 0)), "488b01");
+    assert_eq!(load(Mem::at(Reg::Rsp, 0)), "488b0424");
+    assert_eq!(load(Mem::at(Reg::R12, 0)), "498b0424");
+    assert_eq!(load(Mem::at(Reg::Rbp, 0)), "488b4500");
+    assert_eq!(load(Mem::at(Reg::R13, 0)), "498b4500");
+    assert_eq!(load(Mem::at(Reg::Rcx, 128)), "488b8180000000");
+    assert_eq!(load(Mem::at(Reg::Rcx, 0).plus(Reg::R12, 3)), "4a8b04e1");
     // `dh` without the prefix.
     assert_eq!(
-        hex(|a| a.store_narrow(Narrow::B1, Mem::at(Rax, 0), Rsi)),
+        hex(|a| a.store_narrow(Narrow::B1, Mem::at(Reg::Rax, 0), Reg::Rsi)),
         "408830"
     );
 }
 
 #[test]
 fn a_constant_takes_its_shortest_form() {
-    assert_eq!(hex(|a| a.mov_imm(Rax, 5)), "b805000000");
-    assert_eq!(hex(|a| a.mov_imm(Rax, -1)), "48c7c0ffffffff");
-    assert_eq!(hex(|a| a.mov_imm(R9, 1 << 40)), "49b90000000000010000");
+    assert_eq!(hex(|a| a.mov_imm(Reg::Rax, 5)), "b805000000");
+    assert_eq!(hex(|a| a.mov_imm(Reg::Rax, -1)), "48c7c0ffffffff");
+    assert_eq!(hex(|a| a.mov_imm(Reg::R9, 1 << 40)), "49b90000000000010000");
 }
 
 #[test]
@@ -470,7 +488,7 @@ fn a_jump_back_is_short_where_it_reaches() {
             a.ret();
         }
         a.jcc(Cond::Ne, top);
-        a.finish().0.split_off(n)
+        a.finish().unwrap().0.split_off(n)
     };
     assert_eq!(back(126), [0x75, 0x80]);
     assert_eq!(back(127), [0x0F, 0x85, 0x7B, 0xFF, 0xFF, 0xFF]);
@@ -479,15 +497,15 @@ fn a_jump_back_is_short_where_it_reaches() {
     a.jmp(end);
     a.ret();
     a.bind(end);
-    assert_eq!(a.finish().0, [0xE9, 1, 0, 0, 0, 0xC3]);
+    assert_eq!(a.finish().unwrap().0, [0xE9, 1, 0, 0, 0, 0xC3]);
 }
 
 #[test]
 fn a_symbol_leaves_a_field_to_fill() {
     let mut a = Asm::new();
     a.call(7);
-    a.lea_symbol(R9, 8);
-    let (code, relocs) = a.finish();
+    a.lea_symbol(Reg::R9, 8);
+    let (code, relocs) = a.finish().unwrap();
     assert_eq!(code, [0xE8, 0, 0, 0, 0, 0x4C, 0x8D, 0x0D, 0, 0, 0, 0]);
     let at = |at, symbol| Reloc { at, symbol };
     assert_eq!(relocs, [at(1, 7), at(8, 8)]);

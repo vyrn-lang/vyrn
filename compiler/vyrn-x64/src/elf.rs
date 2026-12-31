@@ -1,6 +1,6 @@
 //! The Linux form of a program: the host's ELF file with one more part to load.
 
-use crate::program::{number, Form, Host, Program, PAGE_BYTES};
+use crate::program::{number, Form, Host, Program};
 use std::collections::HashMap;
 
 const LOAD: u32 = 1;
@@ -51,6 +51,7 @@ pub fn read(file: &[u8]) -> Host<'_> {
     }
     Host {
         form: Form::Elf,
+        cpu: number(file, 18, 2) as u16,
         file,
         end,
         loaded,
@@ -69,7 +70,7 @@ fn parts(file: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// The host's file with `program` loaded, to read and to run.
 pub fn with(host: &Host, program: &Program) -> Result<Vec<u8>, String> {
     let (base, own) = (program.base, &program.bytes);
-    let place = (host.loaded as u64).next_multiple_of(PAGE_BYTES);
+    let place = (host.loaded as u64).next_multiple_of(program.page);
     // The new part takes the place of the notes, which nothing reads at run time. A
     // loader wants the parts by address, and this one is the last.
     let mut all: Vec<Vec<u8>> = parts(host.file)
@@ -90,7 +91,7 @@ pub fn with(host: &Host, program: &Program) -> Result<Vec<u8>, String> {
         base,
         own.len() as u64,
         own.len() as u64,
-        PAGE_BYTES,
+        program.page,
     ] {
         new.extend(x.to_le_bytes());
     }

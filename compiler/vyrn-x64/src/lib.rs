@@ -5,27 +5,19 @@
 //! instructions of one function and [`homes`] the registers of its locals; [`asm`]
 //! encodes them.
 
-pub mod asm;
 mod divide;
 mod elf;
-mod func;
+pub mod func;
 mod homes;
 mod inline;
 mod module;
 pub mod object;
 mod once;
-pub mod packed;
 mod pe;
 pub mod program;
-mod runtime;
+pub mod target;
 mod tidy;
-mod vector;
+pub mod x64;
 
 /// The C the object of a module links with: it reserves the memory and grows it.
 pub const MEMORY_C: &str = include_str!("memory.c");
-
-/// Whether a program of this machine can hold what the generator writes.
-pub const HERE: bool = cfg!(all(
-    any(target_os = "linux", target_os = "windows"),
-    target_arch = "x86_64"
-));

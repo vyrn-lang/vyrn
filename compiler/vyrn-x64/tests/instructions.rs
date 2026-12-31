@@ -1067,7 +1067,7 @@ fn wabt_include() -> PathBuf {
 #[ignore = "needs clang and wabt"]
 fn each_instruction_gives_what_wasmtime_gives() {
     let c = module();
-    let made = vyrn_x64::object::compile(&c.wasm, 4).unwrap();
+    let made = vyrn_x64::object::compile(vyrn_x64::target::Arch::X64, &c.wasm, 4).unwrap();
     let dir = std::env::temp_dir().join(format!("vyrn-x64-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let at = |n: &str| dir.join(n);

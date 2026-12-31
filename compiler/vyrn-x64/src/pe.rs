@@ -5,9 +5,9 @@
 //! moved the stack. Those rows have to stand in one sorted table with the host's own, so
 //! the table is written again, with the program's rows last.
 
-use crate::asm::Reg;
 use crate::func::{Stack, Step};
-use crate::program::{number, Form, Host, Program, PAGE_BYTES};
+use crate::program::{number, Form, Host, Program};
+use crate::target::Reg;
 use std::collections::HashMap;
 
 /// What stands in the host before the address of each function by its name
@@ -74,6 +74,7 @@ pub fn read(file: &[u8]) -> Option<Host<'_>> {
     }
     Some(Host {
         form: Form::Pe,
+        cpu: 62,
         file,
         end,
         loaded,
@@ -83,7 +84,7 @@ pub fn read(file: &[u8]) -> Option<Host<'_>> {
 
 /// The number of a register where Windows describes a function.
 fn numbered(r: Reg) -> u16 {
-    r as u16
+    u16::from(r.0)
 }
 
 /// How a function whose start is `steps` moved the stack: the steps from the last to the
@@ -167,7 +168,7 @@ pub fn with(host: &Host, program: &Program) -> Result<Vec<u8>, String> {
     const CODE_TO_READ_AND_RUN: u64 = 0x6000_0020;
     put(row + 36, CODE_TO_READ_AND_RUN, 4);
     put(head + SECTIONS, count as u64 + 1, 2);
-    let end = (program.base + size).next_multiple_of(PAGE_BYTES);
+    let end = (program.base + size).next_multiple_of(program.page);
     put(head + IMAGE_SIZE, end, 4);
     // Windows tests it for drivers only.
     put(head + CHECKSUM, 0, 4);
