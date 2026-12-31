@@ -15,3 +15,8 @@ pub static RESIZES: &[(&str, &[super::Resize], &[super::Flow])] = &[
     ("@copy", &[], &[super::Flow::Same { from: 0 }]),
     ("bytes", &[((None, None), (0, Some(0)))], &[]),
 ];
+
+#[rustfmt::skip]
+pub static ITEMS: &[(&str, usize, &[&str])] = &[
+    ("@keys", 0, &["LawfulHash"]),
+];

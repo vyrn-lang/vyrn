@@ -12455,6 +12455,13 @@ fn bind_targets(ss: &mut [St], bound: &[(Name, Target)], caps: &[(Name, Vec<Name
         let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
             return;
         };
+        // A second name for a parameter is its value, as in a written `let g = f`: the
+        // names of a place are not counted as reads ([`count_reads`]).
+        if let Rhs::Read(Place::Name(n)) = *rhs {
+            if bound.iter().any(|(b, _)| *b == n) {
+                *rhs = Rhs::Val(Val::Name(n));
+            }
+        }
         let Rhs::Call {
             callee,
             args,

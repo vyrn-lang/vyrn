@@ -23,6 +23,10 @@ pub enum Flow {
     /// The result is parameter `from`, element for element:
     /// `value.length == xs.length && same(value, xs)`.
     Copy { from: usize },
+    /// The result is the items a walk of parameter `from` meets, in order:
+    /// `value.length == m.length && all(k in 0..value.length, value[k] ==
+    /// m.nth(k))`.
+    Items { from: usize },
     /// The result is parameter `from`, of any type: `value == x`. The
     /// fact judgment reads it as a substitution, so what holds of `x` holds
     /// of the result.
@@ -54,6 +58,15 @@ impl Flow {
         let starts = |k: usize| same_window(0, None, k + 1);
         match self {
             Flow::Copy { from } => vec![starts(from)],
+            Flow::Items { from } => vec![{
+                let window = |arr| Term::Window {
+                    arr,
+                    from: None,
+                    len: length(0),
+                    skip: None,
+                };
+                eq(window(named(0, None)), window(named(from + 1, Some(ITEMS))))
+            }],
             Flow::Same { from } => vec![eq(Term::Side(one(0)), Term::Side(one(from + 1)))],
             Flow::Extend { from, elem } => vec![
                 starts(from),
@@ -142,6 +155,7 @@ pub fn flows(f: &Function, decls: &dyn Decls, orders: &crate::order::Names) -> V
         let mut shapes = Vec::new();
         if span(0, Some(k + 1)) == exact {
             shapes.push(Flow::Copy { from: k });
+            shapes.push(Flow::Items { from: k });
         }
         shapes.push(Flow::Same { from: k });
         for j in (0..params).filter(|j| *j != k) {

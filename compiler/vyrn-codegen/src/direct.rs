@@ -16488,8 +16488,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
     }
 
-    /// Whether `n` is a header a loop walks: a borrow of an array, a small array or a
-    /// String that a `for` binds, or that a `while` indexes and never rebuilds.
+    /// Whether `n` is a header a loop walks: a borrow of an array, a small array or a map
+    /// that a `for` binds, or that a `while` indexes and never rebuilds.
     fn core_walked(&self, n: Name) -> bool {
         let body = self.body();
         let info = &body.names[n.index()];
@@ -16499,6 +16499,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.cx.represented(&info.ty),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             )
     }
 

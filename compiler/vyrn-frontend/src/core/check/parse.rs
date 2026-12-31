@@ -536,11 +536,18 @@ fn payload_read(e: &Expr, orders: &crate::order::Names) -> bool {
     op.compare().is_some() && read && !is_opaque(e, orders)
 }
 
+/// The part of a container that stands for the items a walk of it meets: item
+/// `i` of `m.nth()` is `m.nth(i)`. No field has such a name.
+pub(super) const ITEMS: &str = "nth()";
+
+/// A container, the index it is read at, and whether the read is of a walk.
+type Read<'e> = (&'e Expr, &'e Expr, bool);
+
 /// The parts of `all(k in 0..n, k != i ==> l == r)`, the guard `k != i`
 /// (or `i != k`) optional, where `l` and `r` read an element each: `k`, `n`,
 /// `i`, and the arrays and indices of `l` and `r`. Allocates nothing.
 #[allow(clippy::type_complexity)]
-fn window_parts(e: &Expr) -> Option<(&str, &Expr, Option<&Expr>, [(&Expr, &Expr); 2])> {
+fn window_parts(e: &Expr) -> Option<(&str, &Expr, Option<&Expr>, [Read<'_>; 2])> {
     let Expr::Bounded {
         any: false,
         var,
@@ -582,7 +589,24 @@ fn window_parts(e: &Expr) -> Option<(&str, &Expr, Option<&Expr>, [(&Expr, &Expr)
     else {
         return None;
     };
-    Some((var, hi, skip, [element(lhs)?, element(rhs)?]))
+    let read = |x| {
+        let at = element(x).map(|(xs, i)| (xs, i, false));
+        at.or_else(|| walked(x).map(|(xs, i)| (xs, i, true)))
+    };
+    Some((var, hi, skip, [read(lhs)?, read(rhs)?]))
+}
+
+/// The container and the position of `x`, where it is a read of the item a
+/// walk of the container meets there, `xs.nth(i)`.
+fn walked(x: &Expr) -> Option<(&Expr, &Expr)> {
+    let nth = crate::prelude::Role::Iterate.member(1);
+    match x {
+        Expr::Call { name, args, .. } if name == nth => match args.as_slice() {
+            [xs, i] => Some((xs, i)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The array and the index of `x`, where it is an element read `xs[i]`.
@@ -599,7 +623,7 @@ pub(super) fn element(x: &Expr) -> Option<(&Expr, &Expr)> {
 /// `e`, a part of a clause of `of`, as the comparison of two windows of
 /// arrays ([`Term::Window`]): `all(k in 0..n, k != i ==> xs[from + k] ==
 /// ys[k])`, the guard optional, `from` (or `k + from`) on either side or
-/// neither, where `xs` and `ys` are arrays of any element type, names or
+/// neither, `ys.nth(k)` for the items a walk of `ys` meets ([`ITEMS`]), where `xs` and `ys` are arrays of any element type, names or
 /// `old(..)` of one, and `n`, `i` and `from` integer sums that do not read
 /// `k`. `None` where `e` has no such shape.
 pub(super) fn window(
@@ -623,7 +647,7 @@ fn window_shape(
     var: &str,
     n: &Expr,
     skip: Option<&Expr>,
-    [l, r]: [(&Expr, &Expr); 2],
+    [l, r]: [Read; 2],
     decls: &dyn Decls,
 ) -> Result<Opaque, crate::rules::Rule> {
     let reads_var = |x: &Expr| {
@@ -671,7 +695,12 @@ fn window_shape(
             _ => Err(of.form()),
         }
     };
-    let (mut a, mut b) = ((arr(l.0)?, offset(l.1)?), (arr(r.0)?, offset(r.1)?));
+    let side_of = |(xs, i, walk): (&Expr, &Expr, bool)| {
+        let mut xs = arr(xs)?;
+        xs.part = walk.then(|| ITEMS.to_string());
+        Ok::<_, crate::rules::Rule>((xs, offset(i)?))
+    };
+    let (mut a, mut b) = (side_of(l)?, side_of(r)?);
     if a.1.is_none() && b.1.is_some() {
         std::mem::swap(&mut a, &mut b);
     }

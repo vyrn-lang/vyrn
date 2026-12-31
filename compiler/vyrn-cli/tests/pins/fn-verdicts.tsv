@@ -1754,6 +1754,27 @@ examples/ranges.vyrn	end	yes	no, its effect set is alloc, write-output
 examples/ranges.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
 examples/ranges.vyrn	where$pIndex	yes	yes, emulated Int64
 examples/ranges.vyrn	where$cIndex	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
+examples/readinplace.vyrn	total	yes	no, its effect set is alloc
+examples/readinplace.vyrn	placeOf	yes	no, its effect set is alloc
+examples/readinplace.vyrn	untilLong	yes	no, its effect set is alloc
+examples/readinplace.vyrn	atPlace	no, it keeps an index check	no, its effect set is alloc
+examples/readinplace.vyrn	sum	yes	no, its effect set is alloc
+examples/readinplace.vyrn	lengths	yes	no, its effect set is alloc
+examples/readinplace.vyrn	about	yes	no, its effect set is alloc
+examples/readinplace.vyrn	handed	yes	no, its effect set is alloc
+examples/readinplace.vyrn	counted	yes	no, its effect set is alloc
+examples/readinplace.vyrn	doubled	yes	no, its effect set is alloc
+examples/readinplace.vyrn	emptied	yes	no, its effect set is alloc
+examples/readinplace.vyrn	before	yes	no, its effect set is alloc
+examples/readinplace.vyrn	filled	no, it keeps an index check	no, its effect set is alloc
+examples/readinplace.vyrn	twice	no, it calls a function value	no, its effect set is alloc
+examples/readinplace.vyrn	keysOf	yes	no, its effect set is alloc
+examples/readinplace.vyrn	withLast	yes	no, its effect set is alloc
+examples/readinplace.vyrn	kept	yes	no, its effect set is alloc
+examples/readinplace.vyrn	made	yes	no, its effect set is alloc
+examples/readinplace.vyrn	returned	yes	no, its effect set is alloc
+examples/readinplace.vyrn	taken	yes	no, its effect set is alloc
+examples/readinplace.vyrn	main	no, it calls `atPlace`, which is not trap-free	no, its effect set is alloc, write-output
 examples/recdepth.vyrn	down	yes	no, it is recursive
 examples/recdepth.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/record.vyrn	greet	yes	yes, emulated Int64

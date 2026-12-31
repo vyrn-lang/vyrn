@@ -1,0 +1,179 @@
+// A copy that is only read is not made: the loop reads the original in place. The line above
+// each function says how many copies the built program still makes in it, which
+// `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+type P = { name: String, tags: Array<String> }
+
+// 0 left: a loop over a map.
+fn total(m: Map<String, Int64>) -> Int64 {
+    let mut n = 0
+    for k in m { n = n + k.byteLength + (m[k] ?? 0) }
+    return n
+}
+
+// 0 left: the loop may stop early.
+fn placeOf(m: Map<String, Int64>, key: String) -> Int64 {
+    let mut i = 0
+    for k in m.keys() {
+        if k == key { return i }
+        i = i + 1
+    }
+    return 0 - 1
+}
+
+// 0 left: a `break`.
+fn untilLong(m: Map<String, Int64>) -> Int64 {
+    let mut n = 0
+    for k in m {
+        if k.byteLength > 2 { break }
+        n = n + 1
+    }
+    return n
+}
+
+// 0 left: the keys by their place.
+fn atPlace(m: Map<String, Int64>, i: Int64) -> Int64 {
+    let ks = m.keys()
+    return ks[i].byteLength + ks.length
+}
+
+// 0 left: integer keys.
+fn sum(m: Map<Int64, String>) -> Int64 {
+    let mut n = 0
+    for k in m.keys() { n = n + k }
+    return n
+}
+
+// 0 left: an array, whole.
+fn lengths(xs: Array<String>) -> Int64 {
+    let ys = xs.copy()
+    let mut n = ys.length
+    for y in ys { n = n * 10 + y.byteLength }
+    return n
+}
+
+// 0 left: a record and its parts.
+fn about(p: P) -> Int64 {
+    let q = p.copy()
+    let mut n = q.name.byteLength
+    for t in q.tags { n = n + t.byteLength }
+    return n
+}
+
+// 0 left: a call that reads the copy reads the original.
+fn handed(xs: Array<String>) -> Int64 {
+    let ys = xs.copy()
+    return lengths(ys) + 1
+}
+
+// 0 left: another map is written.
+fn counted(m: Map<String, Int64>, by: modify Map<Int64, Int64>) {
+    for k in m { by[k.byteLength] = (by[k.byteLength] ?? 0) + 1 }
+}
+
+// 1 left: the loop adds entries to the map it walks.
+fn doubled(m: modify Map<String, Int64>) -> Int64 {
+    let mut n = 0
+    for k in m {
+        m[k + k] = 0
+        n = n + 1
+    }
+    return n
+}
+
+// 1 left: the loop takes entries out.
+fn emptied(m: modify Map<String, Int64>) -> Int64 {
+    let mut n = 0
+    for k in m.keys() {
+        m.remove(k)
+        n = n + 1
+    }
+    return n * 10 + m.length
+}
+
+// 1 left: the original changes before the copy is read.
+fn before(xs: modify Array<String>) -> Int64 {
+    let old = xs.copy()
+    xs.push("new")
+    return old.length * 10 + xs.length
+}
+
+// 1 left: a vector is written into the copy.
+fn filled(xs: Array<Int64>) -> Int64 {
+    let mut out = xs.copy()
+    Simd<Int64, 2>.store(out, 0, Simd<Int64, 2>.splat(7))
+    return out[0] * 10 + xs[0]
+}
+
+// 0 left: a function that is only called.
+fn twice(f: fn(Int64) -> Int64) -> Int64 {
+    let g = f.copy()
+    return g(1) * 10 + g(2)
+}
+
+// 1 left: the copy is handed back.
+fn keysOf(m: Map<String, Int64>) -> Array<String> {
+    let ks = m.keys()
+    return ks
+}
+
+// 1 left: the copy changes.
+fn withLast(m: Map<String, Int64>, last: String) -> Int64 {
+    let mut ks = m.keys()
+    ks.push(last.toUpper())
+    let mut n = 0
+    for k in ks { n = n * 10 + k.byteLength }
+    return n
+}
+
+// 1 left: each element is kept.
+fn kept(m: Map<String, Int64>) -> Array<String> {
+    let ks = m.keys()
+    let mut out: Array<String> = []
+    for k in consume ks { out.push(k) }
+    return out
+}
+
+fn made(n: Int64) -> Map<String, Int64> {
+    let mut m: Map<String, Int64> = [:]
+    for i in 0..n { m["k\{i * i * i}"] = i }
+    return m
+}
+
+// 1 left: the map a call returns goes once its keys are copied.
+fn returned(n: Int64) -> Int64 {
+    let mut s = 0
+    for k in made(n) {
+        if k.byteLength > 3 { break }
+        s = s + k.byteLength
+    }
+    return s
+}
+
+// 1 left: a map the loop takes.
+fn taken(n: Int64) -> Array<String> {
+    let m = made(n)
+    let mut out: Array<String> = []
+    for k in consume m { out.push(k) }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut m = made(5)
+    m.remove("k1")
+    print("\{total(m)} \{placeOf(m, "k27")} \{placeOf(m, "none")} \{untilLong(m)}")
+    print("\{atPlace(m, 2)} \{sum([4: "a", 5: "b"])}")
+    let mut xs = ["a\{m.length}", "bcd"]
+    print("\{lengths(xs)} \{handed(xs)} \{about(P { name: "it\{m.length}", tags: xs.copy() })}")
+    let mut by: Map<Int64, Int64> = [:]
+    counted(m, by)
+    for k in by { print("\{k} \{by[k] ?? 0}") }
+    print("\{withLast(m, "end")} \{keysOf(m).length} \{before(xs)}")
+    for k in kept(m) { print(k) }
+    print("\{doubled(m)} \{m.length} \{emptied(m)}")
+    print("\{returned(9)} \{filled([1, 2])} \{twice(n -> n + m.length)} \{twice(n -> n)}")
+    for k in taken(3) { print(k) }
+    return 0
+}

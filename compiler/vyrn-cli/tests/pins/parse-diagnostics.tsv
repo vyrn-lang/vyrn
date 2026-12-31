@@ -2340,6 +2340,7 @@ examples/queues.vyrn	0	cbf29ce484222325	20	18	a25dd66a83f59e21
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	2ee08ee762f1e180
 examples/range_refined_fail.vyrn	0	cbf29ce484222325	20	16	985ae0850889c2d5
 examples/ranges.vyrn	0	cbf29ce484222325	20	15	71c210c5889f751c
+examples/readinplace.vyrn	0	cbf29ce484222325	20	16	47c7df2d9aed881c
 examples/recdepth.vyrn	0	cbf29ce484222325	20	14	427b7204a829ed7d
 examples/record.vyrn	0	cbf29ce484222325	20	16	7bf6920cd266da9d
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123
@@ -2759,8 +2760,8 @@ std/lawful.vyrn	0	cbf29ce484222325	20	20	1090b0d4d2f8cf9b
 std/live.vyrn	0	cbf29ce484222325	20	17	6ba74c3062ff30e7
 std/log.vyrn	0	cbf29ce484222325	20	15	54b4c3e9787c0b19
 std/logic.vyrn	0	cbf29ce484222325	20	17	4f42be8e94e3b22c
-std/map.vyrn	0	cbf29ce484222325	19	15	36ef0abb2bdf0979
-std/mapmodel.vyrn	0	cbf29ce484222325	20	18	632280a25dceed0b
+std/map.vyrn	0	cbf29ce484222325	20	20	d692eb2d27f13c43
+std/mapmodel.vyrn	0	cbf29ce484222325	20	18	7cc651d9a3437b01
 std/markdown.vyrn	0	cbf29ce484222325	20	17	d219ec2924beaa6c
 std/math.vyrn	0	cbf29ce484222325	20	17	2c5833a24fd1fa88
 std/mem.vyrn	0	cbf29ce484222325	20	17	d09ecdd8122bb41c

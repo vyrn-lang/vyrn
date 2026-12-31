@@ -831,7 +831,8 @@ impl ShapeMap {
             | Flow::Truncate { .. }
             | Flow::Append { .. }
             | Flow::Write { .. }
-            | Flow::SwapOut { .. } => None,
+            | Flow::SwapOut { .. }
+            | Flow::Items { .. } => None,
         }
     }
 }
@@ -1957,6 +1958,20 @@ pub fn flows(internal: &str) -> &'static [Flow] {
         .map_or(&[], |(.., f)| *f)
 }
 
+/// The parameter whose items, in the order a walk meets them, the builtin
+/// `internal` answers a copy of, as its clause states ([`Flow::Items`]). The
+/// facts of such a clause are judged where it is called, so no flow is listed.
+pub fn items(internal: &str) -> Option<usize> {
+    let mut rows = resizes::ITEMS.iter();
+    rows.find(|(n, ..)| *n == internal).map(|(_, k, _)| *k)
+}
+
+/// The protocols the clauses of [`items`] stand under. They are in the table because
+/// reading them from the declarations costs a parse, which each check would pay.
+pub fn item_bounds() -> impl Iterator<Item = &'static str> {
+    resizes::ITEMS.iter().flat_map(|(.., bs)| *bs).copied()
+}
+
 /// The machine operation of one `intrinsic fn`: the row of the emitter's one
 /// table of them ([`intrinsic_ops`]).
 pub struct IntrinsicOp {
@@ -2565,6 +2580,21 @@ mod tests {
                 None => {
                     fresh += &line;
                     written.push((row, line));
+                }
+            }
+        }
+        fresh += "];\n\n#[rustfmt::skip]\npub static ITEMS: &[(&str, usize, &[&str])] = &[\n";
+        for f in methods() {
+            let (decls, orders) = (
+                std::collections::HashMap::new(),
+                crate::order::Names::default(),
+            );
+            for flow in crate::core::check::flows(f, &decls, &orders) {
+                if let Flow::Items { from } = flow {
+                    let row = declared_row(&f.name).expect("a builtin's row");
+                    let bounds = f.clause_bounds.iter().flat_map(|(_, bs)| bs);
+                    let bounds: Vec<_> = bounds.map(|b| &b.protocol).collect();
+                    fresh += &format!("    ({row:?}, {from}, &{bounds:?}),\n");
                 }
             }
         }

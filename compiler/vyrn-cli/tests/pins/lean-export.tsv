@@ -113,6 +113,6 @@ std/arith.vyrn	exported	197	272	316
 std/bodymodel.vyrn	exported	228	577	676
 std/lawful.vyrn	exported	27	69	87
 std/logic.vyrn	exported	29	45	61
-std/mapmodel.vyrn	exported	12	39	55
+std/mapmodel.vyrn	exported	13	43	62
 std/perm.vyrn	exported	10	188	218
 std/seqmodel.vyrn	exported	91	296	335
