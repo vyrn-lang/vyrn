@@ -1223,6 +1223,10 @@ rules! {
         "`{name}` is generic, so its `where` clause cannot be about `{name}` itself: the compiler \
         settles such a part once, and each type of a call makes another function"
         fix "promise it of a function that calls `{name}` with its types";
+    ClaimOutside { callee }
+        "`{callee}` asks about a function while the program compiles, and only the `where` clause \
+        of that function can ask"
+        fix "write it after the result type of the function, as in `where {callee}(..)`";
     LaneApart { window, why }
         "two turns of this loop may meet at one element: a turn has {window} to itself, and \
         this index may be outside it: {why}"

@@ -5,12 +5,13 @@
 //! impl an operator calls, and each check a crossing makes. A row it does not know decides
 //! nothing. No arithmetic is folded, because a sum wraps at the width of its type.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, NodeId, Program, Type, UnOp};
 use vyrn_frontend::core::{
     rows, Arg, Arm, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Test, Val,
 };
+use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::prelude::{intrinsic_op, Spec};
 use vyrn_frontend::types::{resolved, Decls};
 
@@ -342,6 +343,78 @@ pub fn claims<'p>(
             };
             (f, holds)
         })
+}
+
+/// Each call outside the `where` clause of a function that asks whether a translator takes a
+/// function, refused at its line. A function that asks about its own parameter only hands the
+/// question on, so its caller is judged.
+pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
+    let asks = |o: &Function| {
+        matches!(
+            intrinsic_op(&o.name).map(|o| &o.spec),
+            Some(Spec::Translates)
+        )
+    };
+    if !program.intrinsics().iter().any(asks) {
+        return Vec::new();
+    }
+    let bodies = || {
+        let ids = (0..world.fn_rows().len()).map(FnId::nth);
+        ids.filter_map(|id| Some((id, world.body_at(id)?)))
+    };
+    let mut askers: HashSet<FnId> = HashSet::new();
+    let asks = |askers: &HashSet<FnId>, r: &Rhs| match r {
+        Rhs::Call { callee, .. } => match intrinsic_op(callee) {
+            Some(o) => matches!(o.spec, Spec::Translates),
+            None => (world.summaries().runs(r)).is_some_and(|f| askers.contains(&f)),
+        },
+        _ => false,
+    };
+    let row = |s: &St, b: &Body| match s {
+        St::Let(n, rhs) => Some((rhs.clone(), b.names[n.index()].line)),
+        St::Do { rhs, line, .. } => Some((rhs.clone(), *line)),
+        _ => None,
+    };
+    let passes = |r: &Rhs, of: &dyn Fn(Name) -> bool| match r {
+        Rhs::Call { args, .. } => (args.iter()).any(
+            |(a, _)| matches!(a, Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if of(*n)),
+        ),
+        _ => false,
+    };
+    loop {
+        let before = askers.len();
+        for (id, b) in bodies() {
+            let own = |n: Name| b.params.contains(&n);
+            if (rows(&b.stmts).filter_map(|(s, _)| row(s, b)))
+                .any(|(r, _)| asks(&askers, &r) && passes(&r, &own))
+            {
+                askers.insert(id);
+            }
+        }
+        if askers.len() == before {
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    for (_, b) in bodies().filter(|(_, b)| vyrn_frontend::ast::claimed(&b.name).is_none()) {
+        let made: Vec<Name> = rows(&b.stmts)
+            .filter_map(|(s, _)| match s {
+                St::Let(n, Rhs::Make(Ctor::Closure(_), _)) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        for (r, line) in rows(&b.stmts).filter_map(|(s, _)| row(s, b)) {
+            let Rhs::Call { callee, .. } = &r else {
+                continue;
+            };
+            if asks(&askers, &r) && passes(&r, &|n| made.contains(&n)) {
+                let callee = b.speech().name(callee);
+                let rule = vyrn_frontend::rule!(ClaimOutside, callee);
+                out.push(Diagnostic::refusal(line, 0, "check", rule).in_file(b.file.as_deref()));
+            }
+        }
+    }
+    out
 }
 
 /// The constants `init`, the body that fills module state, stores into a `let` nothing

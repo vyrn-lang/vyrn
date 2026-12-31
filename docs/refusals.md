@@ -2275,6 +2275,12 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_generic_function_promises_nothing_of_itself.vyrn)
 
+## ClaimOutside
+
+`{callee}` asks about a function while the program compiles, and only the `where` clause of that function can ask
+
+- Fix: write it after the result type of the function, as in `where {callee}(..)`
+
 ## LaneApart
 
 two turns of this loop may meet at one element: a turn has {window} to itself, and this index may be outside it: {why}

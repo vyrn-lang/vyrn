@@ -222,7 +222,8 @@ fn read(
 }
 
 /// Refuses each `where` clause of `program` about its own function that does not hold
-/// ([`vyrn_lower::decide::claims`]): what a translator says where it refuses the function.
+/// ([`vyrn_lower::decide::claims`]): what a translator says where it refuses the function. Also
+/// each question of that kind outside such a clause ([`vyrn_lower::decide::asked_outside`]).
 ///
 /// # Errors
 ///
@@ -248,7 +249,7 @@ pub fn settle(
         taken
     };
     let std = vyrn_frontend::manifest::std_root();
-    let mut out = Vec::new();
+    let mut out = vyrn_lower::decide::asked_outside(program, world);
     for (f, holds) in vyrn_lower::decide::claims(program, world, &ask) {
         let said = std::mem::take(&mut *why.borrow_mut());
         let name = program.spellings.written(&f.name);
