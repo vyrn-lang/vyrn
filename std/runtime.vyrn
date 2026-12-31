@@ -527,7 +527,7 @@ export fn regionExit(mark: Addr) {
     let base = heapBase()
     let mut c = loadAddrAt(base, "Heap.chunk")
     while c != 0 {
-        let holds = UAddr(mark) >= UAddr(c + 8) && UAddr(mark) <= UAddr(load32(c + 4))
+        let holds = UAddr(mark) >= UAddr(c + 8) && UAddr(mark) <= UAddr(loadAddrAt(c, "Chunk.end"))
         if holds {
             break
         }
