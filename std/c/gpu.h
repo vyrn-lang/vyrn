@@ -98,14 +98,21 @@ enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_A
 /* An open device, for another library of the program that uses it (`scene.c`): Vulkan's own
    handles, and `get`, its `vkGetInstanceProcAddr`. `draws` is whether the queue draws with
    VK_KHR_dynamic_rendering, `shows` whether it shows in a window, and `meshes` whether it has
-   mesh shaders. `pick`, called with `gpu`, finds the form of a module that runs there. */
+   mesh shaders. `pick`, called with `gpu`, finds the form of a module that runs there, and `kept`
+   the buffer of an array that a kernel left on the device. The library counts its
+   `renderers`, and the frames that are `open`, which have no place on the queue yet. It calls
+   `drawn` once the last of these has. */
 struct vyrn_gpu_shared {
     void *get, *instance, *physical, *device, *queue;
-    const void* gpu;
+    void* gpu;
     int (*pick)(const void* gpu, const uint8_t** code, size_t* len);
     uint32_t family;
     int32_t draws, shows, meshes;
+    uint64_t (*kept)(void* gpu, uint64_t key, uint32_t len);
+    void (*drawn)(void* gpu);
+    int32_t open, renderers;
 };
+#define VYRN_KEPT_LOST UINT64_MAX
 
 /* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
    writes its answer into the table. One thread at a time, here and below. */

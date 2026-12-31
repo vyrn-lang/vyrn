@@ -146,7 +146,7 @@ struct scene {
 };
 
 static struct scene* g_scenes;
-static struct vyrn_gpu_shared g_gpu;
+static struct vyrn_gpu_shared* g_gpu;
 static VkInstance g_instance;
 static VkPhysicalDevice g_physical;
 static VkDevice g_device;
@@ -204,12 +204,12 @@ static struct scene* find(int64_t id) {
 }
 
 /* Takes the device over from `gpu.c`, once. */
-static bool take(const struct vyrn_gpu_shared* from) {
+static bool take(struct vyrn_gpu_shared* from) {
     if (g_device) return g_device == (VkDevice)from->device || because("a program draws on one GPU");
     if (!from->device) return because("the GPU could not be opened");
     if (!from->draws) return because("the GPU's driver cannot draw (Vulkan 1.2 with VK_KHR_dynamic_rendering)");
     const PFN_vkGetInstanceProcAddr get = (PFN_vkGetInstanceProcAddr)from->get;
-    g_gpu = *from;
+    g_gpu = from;
     g_instance = (VkInstance)from->instance;
 #define X(f) if (!(f = (PFN_##f)get(g_instance, #f))) return because("the GPU's driver has no " #f);
     INSTANCE_FUNCTIONS
@@ -345,7 +345,7 @@ static bool filled_picture(const struct scene* s, struct picture* p, const uint3
     memcpy(r->at, pixels, size);
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer c;
-    const VkCommandPoolCreateInfo pools = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, g_gpu.family};
+    const VkCommandPoolCreateInfo pools = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, g_gpu->family};
     const VkCommandBufferBeginInfo once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
     bool made = new_image(s, &p->color, wide, high, 1, levels, colors ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM,
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
@@ -401,7 +401,7 @@ static VkSurfaceKHR surface_of(int32_t system, int64_t display, int64_t window) 
               {"vkCreateMetalSurfaceEXT", VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT}};
     VkSurfaceKHR made = VK_NULL_HANDLE;
     if (system < 1 || system > 4) return because("this window system shows no GPU's picture");
-    const PFN_vkGetInstanceProcAddr get = (PFN_vkGetInstanceProcAddr)g_gpu.get;
+    const PFN_vkGetInstanceProcAddr get = (PFN_vkGetInstanceProcAddr)g_gpu->get;
     typedef VkResult(VKAPI_PTR * create)(VkInstance, const void*, const VkAllocationCallbacks*, VkSurfaceKHR*);
     const create make = (create)get(g_instance, of[system].name);
     if (!make) return because("the GPU's driver shows nothing in a window of this system");
@@ -503,8 +503,16 @@ static void drop_sets(struct sets* d) {
     }
 }
 
+/* Says that the open frame of `s` is on the queue, or never will be. */
+static void settle(struct scene* s) {
+    s->open = false;
+    if (!--g_gpu->open) g_gpu->drawn(g_gpu->gpu);
+}
+
 static void close_scene(struct scene* s) {
     vkDeviceWaitIdle(g_device);
+    if (s->open) settle(s);
+    g_gpu->renderers--;
     for (int i = 0; i < AHEAD; i++) {
         struct frame* f = &s->frames[i];
         while (f->rooms) {
@@ -540,7 +548,7 @@ static void close_scene(struct scene* s) {
 }
 
 static bool new_frame(const struct scene* s, struct frame* f) {
-    const VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, g_gpu.family};
+    const VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, g_gpu->family};
     const VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
     const VkSemaphoreCreateInfo semaphore = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     if (!good(vkCreateCommandPool(g_device, &pool, NULL, &f->pool), "vkCreateCommandPool")) return false;
@@ -581,7 +589,7 @@ static bool new_layout(struct scene* s) {
     VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.setLayoutCount = 2;
     layout.pSetLayouts = both;
-    const VkPushConstantRange first = {g_gpu.meshes ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
+    const VkPushConstantRange first = {g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &first;
     return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout");
@@ -589,7 +597,7 @@ static bool new_layout(struct scene* s) {
 
 int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync) {
     static int64_t last;
-    if (!shared || wide < 0 || high < 0 || !take((const struct vyrn_gpu_shared*)(intptr_t)shared)) return 0;
+    if (!shared || wide < 0 || high < 0 || !take((struct vyrn_gpu_shared*)(intptr_t)shared)) return 0;
     struct scene* s = calloc(1, sizeof *s);
     if (!s) return 0;
     VkPhysicalDeviceProperties of;
@@ -606,14 +614,15 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     s->sync = sync;
     s->into = -2;
     static const uint32_t black = 0xff000000;
+    g_gpu->renderers++;
     bool made = new_layout(s) && filled_picture(s, &s->blank, &black, 1, 1, true);
     for (int i = 0; made && i < AHEAD; i++) made = new_frame(s, &s->frames[i]);
-    if (made && system && !g_gpu.shows) {
+    if (made && system && !g_gpu->shows) {
         made = because("the GPU's driver shows nothing in a window");
     } else if (made && system) {
         VkBool32 shows = VK_FALSE;
         s->surface = surface_of(system, display, window);
-        made = s->surface && good(vkGetPhysicalDeviceSurfaceSupportKHR(g_physical, g_gpu.family, s->surface, &shows), "the window");
+        made = s->surface && good(vkGetPhysicalDeviceSurfaceSupportKHR(g_physical, g_gpu->family, s->surface, &shows), "the window");
         if (made && !shows) made = because("the GPU shows nothing on this screen");
         made = made && new_chain(s, (uint32_t)wide, (uint32_t)high);
     } else if (made) {
@@ -653,7 +662,7 @@ double vyrn_scene_tell(int64_t id, int32_t what) {
     case VYRN_SCENE_SYNC: return s->got_sync;
     case VYRN_SCENE_SAMPLES: return s->samples;
     case VYRN_SCENE_FAILED: return s->failed;
-    case VYRN_SCENE_MESH: return g_gpu.meshes && vkCmdDrawMeshTasksEXT != NULL;
+    case VYRN_SCENE_MESH: return g_gpu->meshes && vkCmdDrawMeshTasksEXT != NULL;
     }
     return 0;
 }
@@ -664,7 +673,7 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     if (s->pipeline_count == MOST_PIPELINES) return because("a renderer has at most %d pipelines", MOST_PIPELINES) - 1;
     VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     size_t len = (size_t)n;
-    if (!g_gpu.pick(g_gpu.gpu, &code, &len)) return because("the GPU has no form of the shaders to run") - 1;
+    if (!g_gpu->pick(g_gpu->gpu, &code, &len)) return because("the GPU has no form of the shaders to run") - 1;
     /* A module is words, and the program's bytes may lie anywhere. */
     uint32_t* words = malloc(len + 4);
     if (!words) return -1;
@@ -766,6 +775,12 @@ int32_t vyrn_scene_filled(int64_t id, const uint32_t* pixels, int64_t n, int64_t
 
 /* A frame. */
 
+/* What the queue did before is done and seen before what comes next. */
+static void order(VkCommandBuffer to, VkPipelineStageFlags also) {
+    const VkMemoryBarrier all = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+    vkCmdPipelineBarrier(to, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | also, 0, 1, &all, 0, NULL, 0, NULL);
+}
+
 static void empty(struct sets* d) {
     for (; d; d = d->next) {
         vkResetDescriptorPool(g_device, d->pool, 0);
@@ -829,9 +844,11 @@ bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
     vkResetCommandPool(g_device, f->pool, 0);
     const VkCommandBufferBeginInfo once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
     if (!good(vkBeginCommandBuffer(f->commands, &once), "vkBeginCommandBuffer")) return false;
+    order(f->commands, 0);
     s->screen.drawn = false;
     s->into = -2;
     s->open = true;
+    g_gpu->open++;
     s->before = s->now;
     s->now = seconds();
     s->broken = false;
@@ -974,11 +991,19 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS + 1), list_of(s, f)};
     if (!sets[0] || !sets[1]) return 0;
     VkDescriptorBufferInfo arrays[MOST_ARRAYS];
-    uint32_t n = 0;
+    uint32_t n = 0, number;
+    memcpy(&number, memory + (uint32_t)work[VYRN_WORK_NUMBER], sizeof number);
     for (int64_t at = VYRN_WORK_SPANS; at + 3 <= words; at += 3) {
         const uint32_t *span = (const uint32_t*)&work[at], len = span[1];
         if ((span[2] & 15) == VYRN_SPAN_RESULTS) continue;
         if (n == MOST_ARRAYS) return because("a shader reads at most %d arrays", MOST_ARRAYS - 1);
+        /* What a kernel left on the device is there already. */
+        const uint64_t kept = number ? g_gpu->kept(g_gpu->gpu, (uint64_t)number << 32 | span[0], len) : 0;
+        if (kept == VYRN_KEPT_LOST) return because("the device lost an array");
+        if (kept) {
+            arrays[n++] = (VkDescriptorBufferInfo){(VkBuffer)kept, 0, VK_WHOLE_SIZE};
+            continue;
+        }
         struct room* r = room_for(s, f, len + 4);
         if (!r) return 0;
         memcpy(r->at + r->used, memory + span[0], len);
@@ -1009,9 +1034,8 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     return 1;
 }
 
-bool vyrn_scene_end(int64_t id) {
-    struct scene* s = find(id);
-    if (!s || !s->open) return because("there is no open frame");
+/* Puts the open frame of `s` on the queue. */
+static bool submit(struct scene* s) {
     static const float black[3];
     struct frame* f = &s->frames[s->turn % AHEAD];
     leave(s);
@@ -1020,7 +1044,6 @@ bool vyrn_scene_end(int64_t id) {
         s->into = -1;
         leave(s);
     }
-    s->open = false;
     s->turn++;
     s->broken = true;
     if (s->chain) {
@@ -1039,11 +1062,9 @@ bool vyrn_scene_end(int64_t id) {
         all.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         all.imageExtent = (VkExtent3D){s->screen.wide, s->screen.high, 1};
         vkCmdCopyImageToBuffer(f->commands, s->screen.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->back->buffer, 1, &all);
-        const VkMemoryBarrier host = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-        vkCmdPipelineBarrier(f->commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, NULL, 0, NULL);
     }
-    const VkMemoryBarrier reports = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
-    vkCmdPipelineBarrier(f->commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &reports, 0, NULL, 0, NULL);
+    /* The host reads the picture and the reports, and a kernel may write what a shader read. */
+    order(f->commands, VK_PIPELINE_STAGE_HOST_BIT);
     if (!good(vkEndCommandBuffer(f->commands), "vkEndCommandBuffer")) return false;
     const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -1065,6 +1086,14 @@ bool vyrn_scene_end(int64_t id) {
     s->stale = got == VK_SUBOPTIMAL_KHR || got == VK_ERROR_OUT_OF_DATE_KHR;
     s->broken = !s->stale && !good(got, "vkQueuePresentKHR");
     return !s->broken;
+}
+
+bool vyrn_scene_end(int64_t id) {
+    struct scene* s = find(id);
+    if (!s || !s->open) return because("there is no open frame");
+    const bool shown = submit(s);
+    settle(s);
+    return shown;
 }
 
 /* The value of a half float, from 0 to 1, as eight bits of sRGB. */

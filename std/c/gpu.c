@@ -524,7 +524,7 @@ static void destroy_room(struct gpu* g, struct room* r) {
     /* A lost device may still use it. */
     if (g->state > 0) {
         /* A job that runs may read a buffer no one else holds. */
-        if (g->running) g->vkQueueWaitIdle(g->queue);
+        if (g->running || g->shared.renderers) g->vkQueueWaitIdle(g->queue);
         g->vkDestroyBuffer(g->device, r->buffer, NULL);
         g->vkFreeMemory(g->device, r->memory, NULL);
     }
@@ -819,6 +819,11 @@ static int settle(struct held* h) {
 
 static void forget(struct held* h) {
     settle(h);
+    /* A frame that is not on the queue yet may draw with it. `drawn` forgets it then. */
+    if (h->on->shared.open) {
+        h->key = 0;
+        return;
+    }
     /* A job that runs may still read the buffer. What takes it next writes it from the same
        queue, after that job. */
     free_room(h->on, &h->room);
@@ -1300,6 +1305,25 @@ static int tell_device(int32_t* work, int32_t words) {
     return answer(work, words, which == VYRN_TEXT_DRIVER ? g->driver : which == VYRN_TEXT_ID ? g->id : g->name);
 }
 
+/* The buffer in which `gpu` holds the `len` bytes of `key`, after the job that makes them; 0 where no
+   device holds them, and `VYRN_KEPT_LOST` where they are gone. */
+static uint64_t kept_shared(void* gpu, uint64_t key, uint32_t len) {
+    struct gpu* g = gpu;
+    const struct vyrn_gpu_span span = {NULL, len, 0, key};
+    struct held* h = held(key, g);
+    struct held* there = h ? h : held(key, NULL);
+    if (!there) return 0;
+    if (!settle(there) || there->len != len) return VYRN_KEPT_LOST;
+    if (!h && (!cross(g, &span, there) || !(h = held(key, g)))) return VYRN_KEPT_LOST;
+    return (uint64_t)h->room.buffer;
+}
+
+/* Releases the arrays of `gpu` that a program let go of while a frame was open. */
+static void drawn_shared(void* gpu) {
+    for (uint32_t i = g_held_count; i-- > 0;)
+        if (!g_held[i].key && g_held[i].on == gpu) forget(&g_held[i]);
+}
+
 static int pick_shared(const void* gpu, const uint8_t** code, size_t* len) { return pick_form(gpu, code, len); }
 
 static int share_device(int32_t* work, int32_t words) {
@@ -1309,6 +1333,8 @@ static int share_device(int32_t* work, int32_t words) {
     const int64_t at = (int64_t)(intptr_t)&g_gpus[i].shared;
     g_gpus[i].shared.gpu = &g_gpus[i];
     g_gpus[i].shared.pick = pick_shared;
+    g_gpus[i].shared.kept = kept_shared;
+    g_gpus[i].shared.drawn = drawn_shared;
     memcpy(&work[VYRN_TEXT_AT], &at, sizeof at);
     return 1;
 }

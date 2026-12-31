@@ -447,6 +447,7 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
     ];
     for (name, says) in [
         ("shapes", "10 frames as they should be\n"),
+        ("kernels", "40 frames as they should be\n"),
         (
             "pictures",
             "a picture whose last row is short\n3 frames as they should be\n",
