@@ -362,7 +362,10 @@ read the verdicts the refusal read. A right-hand side (`core::Rhs`) is a value, 
 place, a `Call`, a `Prim` (one row of the primitive table), a `Make` of a
 record, array or variant, or a function name. A place (`core::Place`) is a
 name, a global, a field, an element or a map key. Evaluation order is left
-to right, and the naming fixes it.
+to right, and the naming fixes it. An operand that is a `mut` name keeps that
+name in the row, which reads it after every operand's rows. So where the rows of
+a later operand hand the name to a `modify` parameter, `Builder::in_order` binds
+the operand to a temporary before them; nowhere else does it add a row.
 
 `core::build_module_state` lowers the module-state initializers
 and `core::build_outside` a `test` or `bench` body. A module-state initializer or a

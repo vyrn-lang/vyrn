@@ -47,8 +47,8 @@ use std::sync::Arc;
 
 use vyrn_frontend::ast::{Capability, FnId, NodeId};
 use vyrn_frontend::core::{
-    Arg, Arm, Body, BorrowKind, Name, NameInfo, Old, Op, Payload, Place, Rhs, Site, Spelled, St,
-    Test, Use, Val, Walk,
+    Arg, Arm, Body, BorrowKind, Name, NameInfo, Old, Op, Payload, Place, ReadFrom, Rhs, Site,
+    Spelled, St, Test, Use, Val, Walk,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::diagnostics::Fix;
@@ -395,6 +395,21 @@ pub fn writes(
 /// place there. A field beside it is another place.
 pub fn modifies(ss: &[St], on: Root, path: &str, names: &[NameInfo]) -> bool {
     walk_writes(ss, on, path, names, None, &StateCallees::new(), true)
+}
+
+/// Whether a row of `ss` hands anything to a `modify` parameter.
+pub fn lends(ss: &[St]) -> bool {
+    ss.iter().any(|s| match s {
+        St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } => args.iter().any(|(_, c)| *c == Capability::Modify),
+        St::If { then, els, .. } => lends(then) || lends(els),
+        St::Block { body, .. } | St::Loop { body, .. } => lends(body),
+        St::Switch { arms, .. } => arms.iter().any(|a| lends(&a.body)),
+        _ => false,
+    })
 }
 
 fn walk_writes(
@@ -1476,6 +1491,14 @@ impl<'b> Kernel<'b> {
         // The way out copies the place the alias reads, where it was bound.
         let at = self.body.names[n.index()].line;
         let (s, here) = (self.src(n), self.here);
+        // An operand that is the written place itself ([`Builder::settle`]).
+        let info = &self.body.names[n.index()];
+        let operand = info.source.starts_with('@') && matches!(info.read_from, ReadFrom::Name(_));
+        if operand && s == place.as_str() && guard!(OperandChanged, true) {
+            let r = self.refuse(at, rule!(OperandChanged, s, what));
+            let r = self.on(self.body.names[n.index()].stmt, n, r);
+            return Err(Self::fixed(r, self.copy_at_binding(n)));
+        }
         let r = self.refuse(*l, rule!(AliasRead, place, s, here, what, src, at));
         Err(Self::fixed(r, self.copy_at_binding(n)))
     }
