@@ -1,7 +1,7 @@
 // SIMD memory, comparison and the total operations.
 
 type F32x4 = Simd<Float32, 4>
-type Mask32x4 = Simd<Bool, 4>
+type Mask32x4 = SimdMask<4>
 
 import { print } from "std/io"
 

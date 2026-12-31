@@ -1,0 +1,12 @@
+type Big<N: UInt32> = { v: Int64 }
+where N * 9223372036854775807 > 3
+type Huge<T, N: UInt64> = { v: T }
+where sizeOf<T>() * N <= 1024
+type Past<N: UInt64> = { v: Int64 }
+where N * N * N * N > 3
+type Zero<N: UInt32> = { v: Int64 }
+where N != 0 && 16 % N == 0
+fn a(x: Big<4>, y: Zero<0>) -> Int64 { return 0 }
+fn b(x: Huge<Int64, 2305843009213693953>) -> Int64 { return 0 }
+fn c(x: Past<4611686018427387904>) -> Int64 { return 0 }
+fn main() -> Int64 { return 0 }

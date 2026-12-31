@@ -23,9 +23,34 @@ use std::sync::OnceLock;
 mod built_in;
 #[rustfmt::skip]
 pub mod layouts;
+mod limits;
 mod methods;
 mod protocols;
 mod resizes;
+
+/// The declaration std states a `where` on its parameters with for the built-in
+/// type `k`, or `None` where it states none.
+pub fn stated(k: crate::ast::Intrinsic) -> Option<&'static TypeDecl> {
+    // Each is read at its first use, so a program pays for the types it names.
+    static READ: [OnceLock<TypeDecl>; limits::LIMITS.len()] =
+        [const { OnceLock::new() }; limits::LIMITS.len()];
+    let at = limits::LIMITS.iter().position(|(n, _)| *n == k.name())?;
+    Some(READ[at].get_or_init(|| {
+        let tokens = crate::lexer::lex(limits::LIMITS[at].1).expect("std's declaration lexes");
+        let program = crate::parser::parse(tokens).expect("std's declaration parses");
+        // The types every program has come after the row's own.
+        let mut decls = program.type_decls.into_iter();
+        (decls.find(|d| d.name == k.name())).expect("a row declares its type")
+    }))
+}
+
+/// The declaration of the built-in type `name` with its `where`, as std writes it:
+/// `UInt<N: UInt32> where N == 8 || ..`. `None` where it states none.
+pub fn stated_text(name: &str) -> Option<String> {
+    let (_, d) = limits::LIMITS.iter().find(|(n, _)| *n == name)?;
+    let (head, clause) = d.strip_prefix("type ")?.split_once(" = Int64")?;
+    Some([head, clause].concat())
+}
 
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
 /// std root still gets these declarations.
@@ -362,10 +387,12 @@ pub fn gives(ty: &Type, name: &str) -> bool {
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
-/// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
+/// [`BUILT_IN`] states. It allocates nothing past its first call, so a checker
+/// arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
-    let key = crate::types::built_in_key(ty);
-    (BUILT_IN.iter()).any(|&(p, k)| p == protocol && Some(k) == key)
+    static HELD: OnceLock<crate::hash::QuickMap<(&str, &str), ()>> = OnceLock::new();
+    let held = HELD.get_or_init(|| BUILT_IN.iter().map(|&row| (row, ())).collect());
+    crate::types::built_in_key(ty).is_some_and(|k| held.contains_key(&(protocol, k)))
 }
 
 /// A key or an item of a built-in container's `at` or `atSet`, as its impl
@@ -2079,7 +2106,7 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
 
 /// The index in [`builtins`] of the row `name` keys, in constant time.
 pub fn row_of(name: &str) -> Option<usize> {
-    static BY_NAME: OnceLock<std::collections::HashMap<&'static str, usize>> = OnceLock::new();
+    static BY_NAME: OnceLock<crate::hash::QuickMap<&'static str, usize>> = OnceLock::new();
     let at = BY_NAME.get_or_init(|| {
         builtins()
             .iter()
@@ -2847,6 +2874,44 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         );
         pin_table("src/prelude/built_in.rs", &fresh);
     }
+
+    /// [`limits`] is the `where` of each `intrinsic type` of std that states one,
+    /// read from source because the parser keeps none.
+    #[test]
+    fn the_limits_are_fresh() {
+        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut rows = Vec::new();
+        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
+            let src =
+                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+            let Ok(tokens) = crate::lexer::lex(&src) else {
+                continue;
+            };
+            let Ok(program) = crate::parser::parse(tokens) else {
+                continue;
+            };
+            for t in program.intrinsic_types {
+                let Some(limit) = &t.limit else { continue };
+                let params: Vec<String> = t.type_params.iter().map(|p| p.to_string()).collect();
+                let text = format!(
+                    "type {}<{}> = Int64 where {}",
+                    t.name,
+                    params.join(", "),
+                    crate::checker::pred_summary(limit)
+                );
+                rows.push((t.name, text));
+            }
+        }
+        rows.sort();
+        let mut out = String::from(LIMITS_HEADER);
+        for (name, text) in rows {
+            out.push_str(&format!("    ({name:?}, {text:?}),\n"));
+        }
+        out.push_str("];\n");
+        pin_table("src/prelude/limits.rs", &out);
+    }
+
+    const LIMITS_HEADER: &str = "// Written by prelude::tests::the_limits_are_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n/// Each `intrinsic type` whose declaration states a `where` on its parameters, by\n/// name, as the declaration a program would write.\n#[rustfmt::skip]\npub const LIMITS: &[(&str, &str)] = &[\n";
 
     /// [`layouts`] is the fields of each `intrinsic type` of std that states
     /// them, in declared order, with one index constant per field. They are

@@ -45,6 +45,10 @@ test "parse reads an optional minus and digits, and nothing else" {
 /// A whole number from -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807.
 export intrinsic type Int64
 
+/// A signed integer of `N` bits: `Int<64>` is `Int64`.
+export intrinsic type Int<N: UInt32>
+where N == 8 || N == 16 || N == 32 || N == 64
+
 /// The methods of every signed integer, each at the operand's size.
 impl<N: UInt32> Int<N> {
     /// How many zero bits come before the highest bit that is 1. For 0 it is all

@@ -1976,14 +1976,37 @@ pub const STRING_FAULT: &str = "text$stringFault";
 /// intrinsic answers to its linked name and to the spelling its module
 /// declares, which is what a call reads before the link renames it.
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
-    let row = crate::prelude::builtin(name).into_iter();
-    let op = (crate::prelude::intrinsic_ops().iter()).filter(move |o| {
-        o.name == name
-            || unprefixed(o.name) == name
-            || crate::types::impl_method_member(o.name) == Some(name)
+    // Every name a program spells asks, so the intrinsics are listed by each
+    // of their spellings once: the routes sorted by spelling, and where those
+    // of one spelling stand.
+    type Ops = (
+        Vec<(&'static str, &'static str)>,
+        crate::hash::QuickMap<&'static str, std::ops::Range<usize>>,
+    );
+    static OPS: std::sync::OnceLock<Ops> = std::sync::OnceLock::new();
+    let (routes, at) = OPS.get_or_init(|| {
+        let all = crate::prelude::intrinsic_ops();
+        let mut routes = Vec::with_capacity(all.len() * 6);
+        for o in all {
+            let (plain, member) = (unprefixed(o.name), crate::types::impl_method_member(o.name));
+            let plain = Some(plain).filter(|n| *n != o.name);
+            let member = member.filter(|n| *n != o.name && Some(*n) != plain);
+            for n in [Some(o.name), plain, member].into_iter().flatten() {
+                let of = o.route(false).into_iter().chain(o.gen_route);
+                routes.extend(of.map(|r| (n, r)));
+            }
+        }
+        routes.sort_by_key(|(n, _)| *n);
+        let mut at: crate::hash::QuickMap<&str, std::ops::Range<usize>> = Default::default();
+        at.reserve(routes.len());
+        for (i, (n, _)) in routes.iter().enumerate() {
+            at.entry(n).or_insert(i..i).end = i + 1;
+        }
+        (routes, at)
     });
+    let row = crate::prelude::builtin(name).into_iter();
     (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
-        .chain(op.flat_map(|o| o.route(false).into_iter().chain(o.gen_route)))
+        .chain((at.get(name).into_iter()).flat_map(|r| routes[r.clone()].iter().map(|(_, r)| *r)))
 }
 
 /// A reserved spelling as its module declares it: `runtime$argsV` is `argsV`.
@@ -8123,7 +8146,7 @@ impl NsResolver<'_> {
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
-            if let Some(pred) = &mut t.predicate {
+            for pred in t.predicate.iter_mut().chain(&mut t.limit) {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
@@ -11390,7 +11413,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-        for e in t.predicate.iter_mut().chain(anns) {
+        for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
             body_expr_mut(e, &HashSet::new(), rn);
         }
     }

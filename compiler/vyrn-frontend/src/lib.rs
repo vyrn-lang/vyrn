@@ -31,6 +31,7 @@ pub mod imports;
 pub mod laws;
 pub mod layout;
 pub mod lexer;
+pub mod limits;
 pub mod links;
 pub mod loader;
 pub mod manifest;
