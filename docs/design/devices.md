@@ -74,7 +74,7 @@ driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `Float32`, so `FloatGpu.open<Float16>()` finds it. There the operators of `Float16` are
 instructions of the GPU. On that T4 they made a kernel of 1,000 operations on each of
 4,000,000 numbers take 7 ms, against 112 ms as `std/narrow` computes them, and a sum of
-256 products 21 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256
+256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256
 elements from its first, then `zero` and the runs' answers in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
