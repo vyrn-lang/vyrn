@@ -1,14 +1,14 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill`, `map`, `reduce` and arrays that stay on the device, on `Gpu`, `FloatGpu` and `Cpu.threads()`
+`fill`, `map`, `reduce` and arrays that stay on the device, on `Gpu` and `Cpu.threads()`
 (`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
 
 ```vyrn
-protocol Kernels { fill, map, reduce, .. }  // Gpu, FloatGpu, Cpu.threads()
+protocol Kernels { fill, map, reduce, .. }  // Gpu, Cpu.threads()
 protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
 protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
 
@@ -68,10 +68,10 @@ A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
 `--set std/spirv.nativeFloat=true` gives that up for a build. A GPU may run integers exactly and
-not `Float32`, so a program names the float types it needs: `FloatGpu.open<Float32>()` is `None` where the
+not `Float32`, so a program names the float types it needs: `Gpu.open<Float32>()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `vyrn check`. `Float16` is a promise of its own: a Tesla T4 makes it and not the one of
-`Float32`, so `FloatGpu.open<Float16>()` finds it. There the operators of `Float16` are
+`Float32`, so `Gpu.open<Float16>()` finds it. There the operators of `Float16` are
 instructions of the GPU. On that T4 they made a kernel of 1,000 operations on each of
 4,000,000 numbers take 7 ms, against 112 ms as `std/narrow` computes them, and a sum of
 256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256

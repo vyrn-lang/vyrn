@@ -42,22 +42,16 @@ intrinsic fn arraySend<T>(xs: consume Array<T>, device: Int64, host: fn(Array<In
 /// `work`, a table of the library's own, with what `host` wrote into it.
 intrinsic fn askDevice(work: consume Array<Int32>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<Int32> effects device
 
-/// A GPU for kernels of integers, `Bool` and the float types `F`, one type or a tuple of them. It
-/// computes them as the CPU does: its driver promises to keep subnormals and signed zeros and to
-/// round to nearest even.
-export type FloatGpu<F> = { id: Int64 }
-
 /// What a GPU is opened for that computes no float.
 export type NoFloats = {}
 
-/// A GPU for kernels of integers and `Bool`.
-export type Gpu = FloatGpu<NoFloats>
-
-/// A GPU that computes `F` exactly, or the CPU's threads.
-export type FloatDevice<F> = FloatGpu<F> | Cpu
+/// A GPU for kernels of integers, `Bool` and the float types `F`, one type or a tuple of them. It
+/// computes them as the CPU does: its driver promises to keep subnormals and signed zeros and to
+/// round to nearest even. `Gpu` alone computes no float.
+export type Gpu<F = NoFloats> = { id: Int64 }
 
 /// A GPU if the machine has one, otherwise the CPU's threads.
-export type Device = FloatDevice<NoFloats>
+export type Device<F = NoFloats> = Gpu<F> | Cpu
 
 // The kernel that finds out if there is a GPU.
 fn same(i: Int64) -> Int64 {
@@ -180,16 +174,16 @@ fn listed() -> Array<Int64> {
 }
 
 /// Whether `gpu` runs a kernel written for `F`.
-fn runs<F>(gpu: FloatGpu<F>) -> Bool {
+fn runs<F>(gpu: Gpu<F>) -> Bool {
     return runLanes(1, gpu.id, back, same, translated<F>(same, spirv), vulkan).length == 1
 }
 
-impl<F> FloatGpu<F> {
+impl<F> Gpu<F> {
     /// The machine's best GPU that computes `F` exactly, or its best GPU if the program was built
     /// with `--set std/spirv.nativeFloat=true`; `None` if there is no such GPU.
-    fn open() -> Option<FloatGpu<F>> {
+    fn open() -> Option<Gpu<F>> {
         for id in listed() {
-            let gpu: FloatGpu<F> = FloatGpu { id: id }
+            let gpu: Gpu<F> = Gpu { id: id }
             if runs(gpu) {
                 return Some(gpu)
             }
@@ -198,10 +192,10 @@ impl<F> FloatGpu<F> {
     }
 
     /// Each GPU that `open` could give, the best first.
-    fn all() -> Array<FloatGpu<F>> {
-        let mut out: Array<FloatGpu<F>> = []
+    fn all() -> Array<Gpu<F>> {
+        let mut out: Array<Gpu<F>> = []
         for id in listed() {
-            let gpu: FloatGpu<F> = FloatGpu { id: id }
+            let gpu: Gpu<F> = Gpu { id: id }
             if runs(gpu) {
                 out.push(gpu)
             }
@@ -234,7 +228,7 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
     unrun(told(askWhy, 0, textName))
 }
 
-impl<F> Kernels for FloatGpu<F> {
+impl<F> Kernels for Gpu<F> {
     fn lanes(self, n: Int64) -> Turns where value.count == n {
         return turnsOf(n, laneTurns<F>(self.id, spirv, vulkan))
     }
@@ -292,26 +286,26 @@ impl<F> Kernels for FloatGpu<F> {
 }
 
 // The C shares a kernel among the devices whose bits are set.
-fn together<F>(each: Array<FloatGpu<F>>) -> FloatGpu<F> {
+fn together<F>(each: Array<Gpu<F>>) -> Gpu<F> {
     let mut ids = 0
     for gpu in each {
         ids = ids | gpu.id
     }
-    return FloatGpu { id: ids }
+    return Gpu { id: ids }
 }
 
-impl<F> Shares for FloatGpu<F> {
-    fn fillTogether<T>(each: Array<FloatGpu<F>>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+impl<F> Shares for Gpu<F> {
+    fn fillTogether<T>(each: Array<Gpu<F>>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         return together(each).fill(n, f)
     }
 
-    fn sendTogether<T>(each: Array<FloatGpu<F>>, xs: consume Array<T>) -> DeviceArray<T> {
+    fn sendTogether<T>(each: Array<Gpu<F>>, xs: consume Array<T>) -> DeviceArray<T> {
         return together(each).send(xs)
     }
 
-    fn lanesTogether(each: Array<FloatGpu<F>>, n: Int64) -> Turns where value.count == n {
+    fn lanesTogether(each: Array<Gpu<F>>, n: Int64) -> Turns where value.count == n {
         return together(each).lanes(n)
     }
 }
 
-impl<F> Kernels for FloatDevice<F> {}
+impl<F> Kernels for Device<F> {}

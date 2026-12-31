@@ -1,0 +1,45 @@
+// A type parameter may have a default: a type, which may name the parameters before
+// it, and may leave out arguments of its own. A type that leaves the argument out takes it,
+// and so does a call of a member that nothing else fixes.
+type Metres = {}
+
+type Length<U = Metres> = { n: Int64 }
+
+type Pair<A: Eq = Int64, B = Array<A>, N: UInt32 = 4> = { a: A, b: B }
+
+type Held<T = Length> = { t: T }
+
+type Rest = { left: Int64 }
+
+type Part<U = Metres> = Length<U> | Rest
+
+impl<U> Length<U> {
+    fn of(n: Int64) -> Length<U> {
+        let l: Length<U> = Length { n: n }
+        return l
+    }
+}
+
+impl<A: Eq, B, N: UInt32> Pair<A, B, N> {
+    fn made(a: consume A, b: consume B) -> Pair<A, B, N> {
+        let p: Pair<A, B, N> = Pair { a: a, b: b }
+        return p
+    }
+
+    fn size(read self) -> Int64 {
+        return N
+    }
+}
+
+fn metres(l: Length<Metres>) -> Int64 {
+    return l.n
+}
+
+fn main() -> Int64 {
+    let feet: Length<String> = Length.of(1)
+    let held: Held = Held { t: Length.of(2) }
+    let pair: Pair = Pair { a: 1, b: [2] }
+    let words: Pair<String> = Pair { a: "a", b: ["b"] }
+    let part: Part = Length.of(3)
+    return metres(Length.of(4)) + metres(held.t) + Pair.made(1, 2).size() + pair.b[0] + words.b.length
+}

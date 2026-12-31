@@ -4017,6 +4017,26 @@ impl<'a> Checker<'a> {
                 None => {}
             }
         }
+        // A default is an argument, held to its parameter's bounds as a
+        // written one is.
+        if tps
+            .iter()
+            .filter_map(|tp| tp.default.as_ref())
+            .any(|d| d.ty().is_some())
+        {
+            let mut args: Vec<Arg> = Vec::new();
+            for tp in tps {
+                let own: HashMap<String, Bound> = (tps.iter().zip(&args))
+                    .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
+                    .collect();
+                args.push(match &tp.default {
+                    Some(d) => crate::types::substitute_arg(d, &own),
+                    None => tp.bound().arg().expect("a parameter is an argument"),
+                });
+            }
+            let whole = Type::App(Head::Decl(name.to_string().into()), args.into());
+            self.ensure_type_exists(&whole, line)?;
+        }
         Ok(())
     }
 
@@ -10067,6 +10087,20 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
+            // An impl's parameter has the default of the parameter of its type
+            // it stands for. That one may name the type's other parameters, so
+            // it is read at the impl's.
+            let of = (d.key.rsplit_once('.')).and_then(|(of, _)| self.decl(of));
+            let default = |tp: &TypeParam| {
+                tp.default.clone().or_else(|| {
+                    let tps = &of?.type_params;
+                    let own: HashMap<String, Bound> = (type_params.iter())
+                        .filter_map(|p| Some((tps.get(p.of?)?.name.clone(), p.bound())))
+                        .collect();
+                    let d = tps.get(tp.of?)?.default.as_ref()?;
+                    Some(crate::types::substitute_arg(d, &own))
+                })
+            };
             // A parameter no argument mentions (`fn newSlots<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
@@ -10074,8 +10108,12 @@ impl<'a> Checker<'a> {
                     let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         let mut late: Vec<&String> = Vec::new();
-                        for (_, f) in &pairs {
-                            if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
+                        for (tp, f) in &pairs {
+                            // What an outer call still solves fixes nothing, so
+                            // the default stands: `size(made())`.
+                            let open = |t: &Bound| still_open(t) && default(tp).is_some();
+                            let t = from_ctx.get(f).filter(|t| !open(t));
+                            if let (false, Some(t)) = (subst.contains_key(f), t) {
                                 subst.insert(f.clone(), t.clone());
                                 late.push(f);
                             }
@@ -10126,10 +10164,13 @@ impl<'a> Checker<'a> {
                         .map_err(|d| argued(d, shown, i))?;
                 }
             }
-            // A const parameter nothing fixed takes its default.
+            // A parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
-                if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(d, &pairs[..]);
+                if subst.contains_key(f) {
+                    continue;
+                }
+                if let Some(d) = default(tp) {
+                    let d = crate::types::substitute_arg(&d, &pairs[..]);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }
@@ -11604,6 +11645,19 @@ fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
             found = true;
         }
     });
+    found
+}
+
+/// Whether `b` mentions a parameter that a call or a literal around it renamed
+/// apart ([`Checker::rename_apart`]) and has not solved.
+fn still_open(b: &Bound) -> bool {
+    let mut found = false;
+    let mut see = |n: &str| found |= n.contains('\'');
+    match b {
+        Bound::Type(t) => crate::types::each_param(t, &mut see),
+        Bound::Const(n) => n.each_param(&mut |p| see(p)),
+        _ => {}
+    }
     found
 }
 

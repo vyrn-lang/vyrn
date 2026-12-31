@@ -1,9 +1,9 @@
-import { FloatGpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { Float16 } from "std/narrow"
 
 fn ones(xs: Array<Float16>) -> Array<Float16> {
-    let dev = FloatGpu.open<Float16>() ?? Cpu.threads()
+    let dev = Gpu.open<Float16>() ?? Cpu.threads()
     return dev.map(xs, x -> x / x)
 }
 

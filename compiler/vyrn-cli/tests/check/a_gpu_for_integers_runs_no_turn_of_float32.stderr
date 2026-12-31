@@ -1,1 +1,1 @@
-error: a device cannot run the `parallel` loop of line 7: it has a `Float32`, which only a GPU opened by `FloatGpu.open<Float32>()` computes
+error: a device cannot run the `parallel` loop of line 7: it has a `Float32`, which only a GPU opened by `Gpu.open<Float32>()` computes

@@ -174,6 +174,7 @@ fn highBit<N: UInt32>(x: UInt<N>) -> Bool {
 - Integer arithmetic wraps at the type's width, `Int64` included: `Int64` max plus one is `Int64` min.
 - A literal must fit its type, its sign included: `let x: Int8 = -128` is accepted, and `let b: UInt8 = -1` is refused.
 - Division by zero traps. `%` is the truncated remainder with the sign of the dividend, so `a == (a / b) * b + a % b`.
+- The parts of an expression run in written order: operands, arguments, fields, elements, entries and indices. `m + inc(m)`, where `inc` changes `m`, adds the `m` from before the call. If the part owns memory, as a `String` does, the change is refused unless the part is a `.copy()` ([memory.md](memory.md)).
 - Operands of `+ - * / %`, comparisons and bitwise operators share one type. Nothing widens by itself: `Int32 + Int64` is refused.
 - A conversion is a call named after the target type: `Int64(x)` widens or sign-extends, `UInt8(300)` wraps to `44`, `Int64(2.9)` truncates to `2`, `Float64(n)` converts.
 - Bitwise operators are `& | ^ ~ << >>` on integers. `>>` is arithmetic on a signed operand and logical on an unsigned one. `~` stays within the width. A shift amount outside `0` to width minus one traps, and a constant one is refused.
@@ -807,7 +808,7 @@ The arrays the loop reads and writes are copied to the GPU, and those it writes
 are copied back. A `DeviceArray` the loop reads is there already. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
 elements it reads and writes are integers, `Bool` or, on a
-`FloatGpu<Float32>`, `Float32`. Any other loop that a GPU may run is refused, also if the machine has
+`Gpu<Float32>`, `Float32`. Any other loop that a GPU may run is refused, also if the machine has
 no GPU:
 
 ```
@@ -1095,6 +1096,26 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 ```
 
 A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type where it stands alone in a slot, then from the expected type, then from its default, or takes it written, `make<8>()`. A default trails: `type Pool<T, N: UInt32 = 64>`, so `Pool<String>` is `Pool<String, 64>`, and a parameter without one after one with one is refused.
+
+A type parameter may have a default too: a type, which may name the parameters before it.
+
+```vyrn
+type Metres = {}
+type Length<U = Metres> = { n: Int64 }
+
+impl<U> Length<U> {
+    fn of(n: Int64) -> Length<U> { .. }
+}
+
+fn show(l: Length) { .. }             // Length<Metres>
+let a = Length.of(3)                  // Length<Metres>
+let b = Length.of<Feet>(3)            // Length<Feet>
+let c: Length<Feet> = Length.of(3)    // Length<Feet>
+```
+
+- A type written without the argument takes the default. A call of a member takes it if no argument, expected type or written argument fixes the parameter.
+- A record written by its fields takes no default. The compiler asks for the type: `let l: Length = Length { n: 3 }`.
+- The default satisfies the parameter's bounds: `type Sorted<T: Ord = fn() -> Int64>` is refused. A default that leaves out its own declaration's argument, `type Node<T = Node>`, is refused.
 
 A constant argument is arithmetic over literals, const parameters and module `let`s that fold to an integer (`let SIZE: UInt32 = 8`, never a `let mut`), a parameter of the same name shadowing the `let`: `+`, `-`, `*`, `/` and `%` as on integers, `min(..)` and `max(..)`, with parentheses: `fn grow<T, N: UInt32>(xs: SmallArray<T, N>) -> SmallArray<T, N + 1>`. Its parameters share one integer type, and a type never reads a fact: two constants are equal when their polynomials are (`2 * (N + 1)` is `2 * N + 2`), and `(2 * N) / 2` is not `N`. Arithmetic solves no parameter, so a parameter that appears only under it is written at the call. A result outside the parameter's range, or a division by zero, refuses the instance at the call that builds it.
 
