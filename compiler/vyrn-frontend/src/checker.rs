@@ -4019,7 +4019,11 @@ impl<'a> Checker<'a> {
         }
         // A default is an argument, held to its parameter's bounds as a
         // written one is.
-        if tps.iter().filter_map(|tp| tp.default.as_ref()).any(|d| d.ty().is_some()) {
+        if tps
+            .iter()
+            .filter_map(|tp| tp.default.as_ref())
+            .any(|d| d.ty().is_some())
+        {
             let mut args: Vec<Arg> = Vec::new();
             for tp in tps {
                 let own: HashMap<String, Bound> = (tps.iter().zip(&args))

@@ -2,6 +2,6 @@ import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 
 fn main() -> Int64 {
-    let dev = Gpu.open < (Float32, Float64) > () ?? Cpu.threads()
+    let dev = Gpu.open<(Float32, Float64)>() ?? Cpu.threads()
     return dev.fill(4, i -> i).length
 }

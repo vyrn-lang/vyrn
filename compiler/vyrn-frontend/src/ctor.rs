@@ -755,8 +755,10 @@ fn refine_kinds(program: &mut Program) {
         let t = &mut program.type_decls[i];
         (t.type_params, t.type_bounds) = (tps, bounds);
         if !named.is_empty() {
-            (t.type_params.iter_mut().filter_map(|tp| tp.default.as_mut()))
-                .for_each(|d| const_args(std::slice::from_mut(d), &named));
+            (t.type_params
+                .iter_mut()
+                .filter_map(|tp| tp.default.as_mut()))
+            .for_each(|d| const_args(std::slice::from_mut(d), &named));
             for ty in t.types_mut() {
                 crate::types::walk_type_mut(ty, &mut |t| applied(t, &named));
             }
