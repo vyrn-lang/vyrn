@@ -2845,7 +2845,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The member `name` of a bound of the type or constructor parameter
-    /// `t`, only of `via` where the call names it.
+    /// `t`, or of a protocol a bound requires, only of `via` where the call names it.
     fn bounded_member(
         &self,
         name: &str,
@@ -2853,15 +2853,20 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        let named = |p: &str| bound.iter().any(|b| b.protocol == p) && via.is_none_or(|v| v == p);
-        self.program.every_protocol(named).find_map(|(i, p)| {
-            let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
-            let id = MethodId {
-                protocol: i,
-                member: j as u32,
-            };
-            Some((id, &p.methods[j]))
-        })
+        let of = |held: &dyn Fn(&str, &str) -> bool| {
+            let named =
+                |p: &str| via.is_none_or(|v| v == p) && bound.iter().any(|b| held(&b.protocol, p));
+            self.program.every_protocol(named).find_map(|(i, p)| {
+                let j =
+                    (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
+                let id = MethodId {
+                    protocol: i,
+                    member: j as u32,
+                };
+                Some((id, &p.methods[j]))
+            })
+        };
+        of(&|b, p| b == p).or_else(|| of(&|b, p| prelude::grants(&self.program.protocols, b, p)))
     }
 
     /// The projection `name` that `recv`'s type declares. Another type's
