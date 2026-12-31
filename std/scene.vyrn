@@ -198,8 +198,10 @@ impl Style {
         return Style { bits: (self.bits & 63) + (count - 1) * 64 }
     }
 
-    /// For `patches` whose `size` is mostly 0, such as those out of sight. The GPU asks for 64 sizes at
-    /// once before it starts a patch.
+    /// For `patches` of which fewer than one in ten has a triangle, such as those in sight of a large
+    /// world. The GPU then asks for 64 sizes at once before it starts a patch. With more triangles
+    /// it is slower: a frame of a million patches took 0.8 ms and not 1.9 ms on a Tesla T4 if one in
+    /// a hundred had triangles, and 30 ms and not 7 ms if all had.
     fn sparse(self) -> Style { return Style { bits: self.bits | 32 } }
 }
 
