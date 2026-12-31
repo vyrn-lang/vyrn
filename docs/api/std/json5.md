@@ -2,7 +2,9 @@
 
 A JSON5 reader that builds the `Json` tree of `std/json`.
 
-  import { parseJson5 } from "std/json5"
+```vyrn
+import { parseJson5 } from "std/json5"
+```
 
 The reader writes every number in its strict spelling (`0x1A` -> `26`,
 `.5` -> `0.5`, `+5` -> `5`), so `emit` writes strict JSON for any tree it

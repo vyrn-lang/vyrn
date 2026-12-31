@@ -1,5 +1,5 @@
 <script>
-import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiModules, apiSource, apiSourceLine, apiTests, apiHref, apiPath, docHtml, exportPhrase } from "../../../docs"
+import { ApiEntry, apiBlurb, apiEntries, apiIntro, apiKnown, apiModules, apiSource, apiSourceLine, apiTests, apiHref, apiPath, docHtml, exportPhrase, sigHtml } from "../../../docs"
 import { demosFor } from "../../../guide"
 import { examplesUsing, usesOfModule, usedByModule } from "../../../stdgraph"
 import { openHref } from "../../../github"
@@ -171,7 +171,7 @@ fn sections(entries: Array<ApiEntry>) -> Array<NavLink> {
                     <a class="iconlink" v-if="hasDemo(data.name, e)" :href="demoPlayHref(data.name, e)" title="Run it in the playground"><Icon name="bytesize:play"/><span class="sr-only">Run it in the playground</span></a>
                 </span>
             </div>
-            <pre class="code" v-html="e.sig"></pre>
+            <pre class="code" v-html="sigHtml(e)"></pre>
             <div class="prose" v-html="docHtml(e.doc)"></div>
         </article>
     </section>

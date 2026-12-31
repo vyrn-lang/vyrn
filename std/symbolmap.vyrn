@@ -1,17 +1,26 @@
 /// The symbol map of a generated module: for each
 /// exported symbol, the source declaration it stands for and any derived facts.
 ///
-///   import { symbol, strField, mapJson, symbolMapFn } from "std/symbolmap"
+/// ```vyrn
+/// import { symbol, strField, mapJson, symbolMapFn } from "std/symbolmap"
+/// ```
 ///
 /// The map is a `symbolMap<Slug>() -> String` export baked into the module, so
 /// the generator cache, keyed by content, cannot let it go stale. Third-party
 /// tools read this JSON:
 ///
-///   { "module": "client(./server/api)",
-///     "symbols": [ { "name": "pastes.list",
-///                    "origin": { "file": "server/api/pastes.vyrn", "line": 8,
-///                                "col": 11, "name": "list" },
-///                    "derived": { "kind": "rpc", "path": "/_/pastes/list" } } ] }
+/// ```json
+/// {
+///   "module": "client(./server/api)",
+///   "symbols": [
+///     {
+///       "name": "pastes.list",
+///       "origin": { "file": "server/api/pastes.vyrn", "line": 8, "col": 11, "name": "list" },
+///       "derived": { "kind": "rpc", "path": "/_/pastes/list" }
+///     }
+///   ]
+/// }
+/// ```
 ///
 /// `derived` is whatever `Json` the generator puts there; an empty one is
 /// omitted.

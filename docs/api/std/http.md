@@ -116,7 +116,7 @@ The route policy. Every method is `Route -> Route`, so the chain stays one
 nominal value to the checker:
 
 ```vyrn
-GET(byId("/{id}")).cacheFor(3600).etag().notFoundWhen(|why| why == "no such user")
+GET(byId("/{id}")).cacheFor(3600).etag().notFoundWhen(why -> why == "no such user")
 ```
 
 ### `fn cacheFor(self, seconds: Int64) -> Route`
@@ -155,7 +155,7 @@ closure over the output type would make `Route` generic. An unknown
 
 ### `fn notFoundWhen(self, isMissing: IsMissing) -> Route`
 
-Which `Err` payloads are an absence: `.notFoundWhen(|why| why == "no such
+Which `Err` payloads are an absence: `.notFoundWhen(why -> why == "no such
 paste")` makes that error a 404, and every other `Err` stays a 200.
 
 ## Opens

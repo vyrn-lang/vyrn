@@ -1,7 +1,9 @@
 /// The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 ///
-///   import { parseJson } from "std/jsonread"
-///   import { Json, JsonField, emit } from "std/json"
+/// ```vyrn
+/// import { parseJson } from "std/jsonread"
+/// import { Json, JsonField, emit } from "std/json"
+/// ```
 ///
 /// The reader imports the writer's tree, never the reverse, so a caller that
 /// only serializes links `std/json` alone. The name is `parseJson` because

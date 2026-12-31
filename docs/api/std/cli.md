@@ -2,10 +2,12 @@
 
 The command line is a record type, and `@cli` writes its parser and help.
 
-  import { cli } from "std/cli"
+```vyrn
+import { cli } from "std/cli"
 
-  @cli
-  export type Serve = { port: Port, verbose: Bool }
+@cli
+export type Serve = { port: Port, verbose: Bool }
+```
 
 `@cli` on a record type writes beside it `parse<Name>(argv) ->
 Validation<Name>` and `help<Name>() -> String`, exported when the record is.
