@@ -528,16 +528,26 @@ static void end(struct job* j) {
     g->spare = j;
 }
 
-/* Runs what was recorded, which shows what it wrote to the host and to each later job; 0 where
-   the device failed. */
-static int submit(struct job* j) {
-    struct gpu* g = j->on;
+/* What is recorded next, a later job and the host see what was written before. */
+static void order(struct job* j) {
     const VkPipelineStageFlags works = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkMemoryBarrier wrote = {0};
     wrote.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     wrote.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     wrote.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    g->vkCmdPipelineBarrier(j->run, works, works | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &wrote, 0, NULL, 0, NULL);
+    j->on->vkCmdPipelineBarrier(j->run, works, works | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &wrote, 0, NULL, 0, NULL);
+}
+
+/* Records a copy of `len` bytes. */
+static void copy(struct job* j, VkBuffer from, VkBuffer to, uint32_t len) {
+    const VkBufferCopy all = {0, 0, ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3};
+    j->on->vkCmdCopyBuffer(j->run, from, to, 1, &all);
+}
+
+/* Runs what was recorded; 0 where the device failed. */
+static int submit(struct job* j) {
+    struct gpu* g = j->on;
+    order(j);
     if (g->vkEndCommandBuffer(j->run) != VK_SUCCESS || g->vkResetFences(g->device, 1, &j->done) != VK_SUCCESS) return 0;
     VkSubmitInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -573,8 +583,7 @@ static int carry(struct gpu* g, struct room* r, uint8_t* host, uint32_t len, int
     int done = make_room(g, seen, len, back ? BACK : SENT);
     if (done) {
         if (!back) memcpy(seen->at, host, len);
-        VkBufferCopy all = {0, 0, ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3};
-        g->vkCmdCopyBuffer(j->run, back ? r->buffer : seen->buffer, back ? seen->buffer : r->buffer, 1, &all);
+        copy(j, back ? r->buffer : seen->buffer, back ? seen->buffer : r->buffer, len);
         done = submit(j) && is_done(j, 1) > 0;
     }
     if (done && back) memcpy(host, seen->at, len);
@@ -669,6 +678,9 @@ struct part {
     /* The buffers all its jobs share, by binding, and those the kernel gets. */
     struct room rooms[VYRN_MOST_SPANS];
     VkBuffer bound[VYRN_MOST_SPANS];
+    /* Where the device keeps an array of totals while it runs: many lanes update one element,
+       and each update of memory the host sees would cross to the host. */
+    struct room totals[VYRN_MOST_SPANS];
     struct job* job;
     /* The lanes of the job, and of all jobs; how long all took, in microseconds. */
     uint32_t from, lanes, done;
@@ -687,6 +699,24 @@ struct run {
 };
 
 static uint32_t does(const struct vyrn_gpu_span* span) { return span->role & 15; }
+
+/* Records the copies of the totals of `p` to the device, or `back`. */
+static void move_totals(struct part* p, struct job* j, const struct run* r, int back) {
+    for (uint32_t b = 0; b < r->count; b++) {
+        const VkBuffer here = p->rooms[b].buffer, there = p->totals[b].buffer;
+        if (there) copy(j, back ? there : here, back ? here : there, r->spans[b].len);
+    }
+}
+
+/* Copies the totals of `p` back, after its last job; 0 where the device failed. */
+static int fetch_totals(struct part* p, const struct run* r) {
+    struct job* j = begin(p->on);
+    if (!j) return 0;
+    move_totals(p, j, r, 1);
+    const int done = submit(j) && is_done(j, 1) > 0;
+    end(j);
+    return done;
+}
 
 /* Gives `p` the arrays each of its jobs reads or changes; 0 where the device could not. */
 static int bind(struct part* p, const struct run* r) {
@@ -709,6 +739,10 @@ static int bind(struct part* p, const struct run* r) {
         memcpy(p->rooms[b].at, span->at, span->len);
         p->in += span->len;
         p->bound[b] = p->rooms[b].buffer;
+        if (span->role >> 4 & 15) {
+            if (!make_room(g, &p->totals[b], span->len, KEPT)) return 0;
+            p->bound[b] = p->totals[b].buffer;
+        }
     }
     return 1;
 }
@@ -716,7 +750,8 @@ static int bind(struct part* p, const struct run* r) {
 /* Starts the lanes of `r` from `from` on, `lanes` of them; 0 where the device could not. */
 static int start(struct part* p, const struct run* r, uint32_t from, uint32_t lanes) {
     struct gpu* g = p->on;
-    if (!p->bound_all && !bind(p, r)) return 0;
+    const int first_job = !p->bound_all;
+    if (first_job && !bind(p, r)) return 0;
     p->bound_all = 1;
     struct job* j = begin(g);
     if (!j) return 0;
@@ -766,11 +801,19 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
         writes[b].pBufferInfo = &whole[b];
     }
     g->vkUpdateDescriptorSets(g->device, r->count, writes, 0, NULL);
+    if (first_job) {
+        move_totals(p, j, r, 0);
+        order(j);
+    }
     g->vkCmdBindPipeline(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, p->kernel->pipeline);
     g->vkCmdBindDescriptorSets(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, p->kernel->layout, 0, 1, &set, 0, NULL);
     /* A row of groups is as long as every device allows; the kernel counts the rows. */
     const uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
     g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
+    if (lanes == r->lanes) {
+        order(j);
+        move_totals(p, j, r, 1);
+    }
     if (!submit(j)) {
         end(j);
         return 0;
@@ -921,6 +964,8 @@ static int run(struct part* parts, uint32_t of, const struct run* r) {
         end(j);
     }
     if (next < r->lanes) good = 0;
+    for (uint32_t i = 0; good && i < of; i++)
+        if (parts[i].done && parts[i].done < r->lanes) good = fetch_totals(&parts[i], r);
     for (uint32_t b = VYRN_SLOTS + 1; good && b < r->count; b++)
         if (does(&r->spans[b]) == VYRN_SPAN_CHANGED) merge(&r->spans[b], b, parts, of);
     return good;
@@ -959,8 +1004,10 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     if (of) memcpy(&check, r->spans[VYRN_SLOTS].at + r->spans[VYRN_SLOTS].len - 8, sizeof check);
     if (check) ran = 1;
     for (uint32_t i = 0; i < of; i++)
-        for (uint32_t b = 0; b < r->count; b++)
+        for (uint32_t b = 0; b < r->count; b++) {
             if (parts[i].rooms[b].buffer) free_room(on[i], &parts[i].rooms[b]);
+            if (parts[i].totals[b].buffer) free_room(on[i], &parts[i].totals[b]);
+        }
     if (!logs()) return ran;
     if (!of) fprintf(stderr, "gpu: no device did not run %u lanes, copied 0 bytes in and 0 out\n", r->lanes);
     for (uint32_t i = 0; i < of; i++)
