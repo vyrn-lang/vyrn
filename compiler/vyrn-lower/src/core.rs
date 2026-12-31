@@ -11336,6 +11336,10 @@ impl<'a> Builder<'a> {
         {
             kind = Callee::Fn(id);
             f.params.iter().map(|p| p.capability).collect()
+        } else if let Some(p) = self.placed(name, args.first()) {
+            // The receiver's type declares it, so it comes before a built-in of the name.
+            kind = Callee::Projection;
+            p.params.iter().map(|p| p.capability).collect()
         } else if prelude::signature(name).is_some() {
             kind = Callee::Builtin;
             // The emitter turns a routed builtin into a call to its target, so
@@ -11366,9 +11370,6 @@ impl<'a> Builder<'a> {
             kind = Callee::Method;
             let m = &self.program.functions[id.index()];
             m.params.iter().map(|p| p.capability).collect()
-        } else if let Some(p) = self.placed(name, args.first()) {
-            kind = Callee::Projection;
-            p.params.iter().map(|p| p.capability).collect()
         } else if let Some(f) = self.routed_member(name, args) {
             // A built-in impl's member whose body `std/runtime` writes:
             // `x.hash()` on an `Int64` calls that body.
