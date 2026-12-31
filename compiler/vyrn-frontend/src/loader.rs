@@ -11623,13 +11623,13 @@ mod tests {
         let gens = vec![
             GenFn {
                 name: "mk".into(),
-                params: 1,
+                takes: Arity { least: 0, most: 1 },
                 ret: None,
                 export_to: vec!["./a:b.vyrn".into(), "./c.vyrn".into()],
             },
             GenFn {
                 name: "bad".into(),
-                params: 0,
+                takes: Arity { least: 0, most: 0 },
                 ret: Some("Array<String>".into()),
                 export_to: Vec::new(),
             },

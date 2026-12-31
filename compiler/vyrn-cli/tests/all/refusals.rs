@@ -3810,8 +3810,8 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
         "out.validator = true",
         "out.validator = 5",
     );
-    let import = "import { Route, Policy } from \"std/http\"\n\n";
-    let call = "fn tagged(r: Route) -> Route {\n    return r.etag()\n}\n\n";
+    let import = "import { Route } from \"std/http\"\n\n";
+    let call = "fn tagged(r: consume Route) -> Route {\n    return r.etag()\n}\n\n";
     let main = "fn main() -> Int64 {\n    return 0\n}\n";
     let quiet = format!("{import}{main}");
     let calls = format!("{import}{call}{main}");

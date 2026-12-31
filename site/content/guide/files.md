@@ -22,7 +22,13 @@ error: cannot find `missing.txt`
 
 `readFileBytes` reads any file as bytes.
 
-The error of every call is a `FileError`. It prints as a sentence, and `match` tells the cases apart: `NotFound`, `Denied`, `NotText`, `AcrossDevices` and `FileFault`.
+The error of every call is a `FileError`. It prints as a sentence, and `match` tells its cases apart:
+
+- `NotFound`
+- `Denied`
+- `NotText`
+- `AcrossDevices`
+- `FileFault`
 
 ## Writes that are interrupted {#atomic}
 
@@ -63,4 +69,6 @@ shop on port 8080
 corrupt: port validation failed for `Config.port`
 ```
 
-`Unreadable(why)` means that the file is there and could not be read. `loadFileOr` returns a default for every one of these cases. A program that then saves overwrites the file. If its content matters, use `loadFile`.
+`Unreadable(why)` means that the file is there and could not be read. `loadFileOr` returns a default for every one of these cases. A program that then saves overwrites the file.
+
+If its content matters, use `loadFile`.
