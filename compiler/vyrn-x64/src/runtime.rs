@@ -123,6 +123,17 @@ pub fn trap(number: i64, symbol: u32) -> Code {
     code(a)
 }
 
+/// Ends the program with the text at `place`, for a function this machine has not.
+/// `symbol` takes the place.
+pub fn missing(place: u32, symbol: u32) -> Code {
+    let mut a = Asm::new();
+    a.push(Reg::Rax);
+    a.mov_imm(Reg::Rdi, i64::from(place));
+    a.call(symbol);
+    a.ud2();
+    code(a)
+}
+
 /// Writes the code of a helper. Each takes its arguments as a function of the module
 /// does and changes only what a call may.
 pub fn helper(h: Helper, wide: bool, trap_symbol: u32, grow_symbol: u32) -> Code {

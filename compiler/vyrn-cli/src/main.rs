@@ -468,7 +468,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
-        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the machine code itself (x86-64 Linux; elsewhere clang does)"),
+        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the program itself, with no clang (x86-64 Linux; elsewhere clang builds it)"),
         Flag("--set", Some("name,.."), "settings the program's translators read, such as native-float for std/spirv"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
@@ -5669,22 +5669,21 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
     }
 }
 
-/// The native route: the program's wasm through wasm2c to C, compiled by clang
-/// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
-/// the module passes through [`wasm_opt`] first.
-///
-/// The module stays beside the output as `<out>.wasm`.
-fn build_wasm2c(
-    p: &Project,
-    path: &str,
-    program: &vyrn_frontend::ast::Program,
-    world: std::sync::Arc<vyrn_lower::World>,
-    out_path: &str,
-    native_target: NativeTarget,
-) -> Result<(), ()> {
-    let optimize = p.flags.wasm_opt;
-    let start = source_dir(path);
-    let w2c = match vyrn_codegen::toolchain::wasm2c_from(&start) {
+/// Writes `program` to `path` as a file this machine runs.
+fn write_program(path: &Path, program: &[u8]) -> Result<(), ()> {
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o777);
+    how.open(path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, program))
+        .map_err(|e| eprintln!("error: cannot write {}: {e}", path.display()))
+}
+
+/// What the clang build of a program needs: `wasm2c`, the folder of simde, and clang,
+/// looked for from `start`. Prints its own error.
+fn native_tools(start: &Path) -> Result<(vyrn_codegen::toolchain::Wasm2c, PathBuf, PathBuf), ()> {
+    let w2c = match vyrn_codegen::toolchain::wasm2c_from(start) {
         Ok(Some(t)) => t,
         Ok(None) => {
             eprintln!(
@@ -5698,7 +5697,7 @@ fn build_wasm2c(
             return Err(());
         }
     };
-    let Some((simde, _)) = vyrn_codegen::toolchain::simde_from(&start) else {
+    let Some((simde, _)) = vyrn_codegen::toolchain::simde_from(start) else {
         eprintln!(
             "error: could not find simde. Unpack a simde release under tools/ \
              (tools/simde/simde/wasm/simd128.h) or set VYRN_SIMDE to the directory that \
@@ -5715,6 +5714,29 @@ fn build_wasm2c(
             );
             return Err(());
         }
+    };
+    Ok((w2c, simde, clang))
+}
+
+/// The native route: the program's wasm through wasm2c to C, compiled by clang
+/// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
+/// the module passes through [`wasm_opt`] first.
+///
+/// The module stays beside the output as `<out>.wasm`.
+fn build_wasm2c(
+    p: &Project,
+    path: &str,
+    program: &vyrn_frontend::ast::Program,
+    world: std::sync::Arc<vyrn_lower::World>,
+    out_path: &str,
+    native_target: NativeTarget,
+) -> Result<(), ()> {
+    let optimize = p.flags.wasm_opt;
+    let start = source_dir(path);
+    // A quick build looks for them only where it needs one.
+    let tools = match p.quick {
+        true => None,
+        false => Some(native_tools(&start)?),
     };
 
     let mut bytes = match p.compile(path, program, world) {
@@ -5733,9 +5755,19 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
+    let foreign = vyrn_cli::clib::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
+    if p.quick {
+        if let Ok(program) = nativec::ready(&bytes, &foreign) {
+            let stage = vyrn_frontend::manifest::stage_beside(&out);
+            return place_built(&stage, &out, write_program(&stage, &program));
+        }
+    }
+    let (w2c, simde, clang) = match tools {
+        Some(t) => t,
+        None => native_tools(&start)?,
+    };
     let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
     let said = |e: String| eprintln!("error: {e}");
-    let foreign = vyrn_cli::clib::rows(&bytes).map_err(said)?;
     let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
     let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, p.quick)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);

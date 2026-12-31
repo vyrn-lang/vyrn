@@ -610,6 +610,28 @@ const TLS_LIB: &[u8] = include_bytes!(env!("VYRN_TLS_LIB"));
 const TLS_H: &str = include_str!(env!("VYRN_TLS_H"));
 const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
 
+/// The program of `module` as a finished executable, with no C and no linker, or why it
+/// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
+/// calls, which a linker has to add.
+pub fn ready(module: &[u8], foreign: &[vyrn_codegen::cglue::Row]) -> Result<Vec<u8>, String> {
+    const HOSTS: [&[u8]; 2] = [
+        include_bytes!(env!("VYRN_HOST_32")),
+        include_bytes!(env!("VYRN_HOST_64")),
+    ];
+    if let Some(row) = foreign.first() {
+        return Err(format!("the C library `{}`", row.library));
+    }
+    let threads = vyrn_frontend::par::threads();
+    let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
+    vyrn_x64::program::finish(HOSTS, module, threads, stack, |name| {
+        let prefix = vyrn_frontend::trap::PREFIX;
+        format!(
+            "{prefix}{}\n",
+            vyrn_frontend::trap::extern_unavailable(name)
+        )
+    })
+}
+
 /// Writes `bytes` to `path` whole, through a temporary and a rename, so a concurrent build
 /// reads all of it or none.
 fn place_file(path: &Path, bytes: &[u8]) -> Result<(), ()> {

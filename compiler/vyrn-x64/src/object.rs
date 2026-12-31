@@ -20,40 +20,16 @@ pub struct Object {
 }
 
 /// The functions of `host.c` that the code calls.
-const TRAP: &str = "wasm_rt_trap";
-const GROW: &str = "vyrn_x64_grow";
+pub(crate) const TRAP: &str = "wasm_rt_trap";
+pub(crate) const GROW: &str = "vyrn_x64_grow";
 const START: &str = "vyrn_x64_start";
 
 /// Compiles `wasm` on up to `threads` threads. The bytes do not depend on that number.
 /// `Err` says what in the module the generator does not take.
 pub fn compile(wasm: &[u8], threads: usize) -> Result<Object, String> {
     let m = Module::read(wasm)?;
-    let own = m.funcs.len();
-    let next = AtomicUsize::new(0);
-    // One thread takes a few functions at a time, since their sizes differ widely.
-    const STEP: usize = 16;
-    let work = || {
-        let mut done: Vec<(usize, Result<Code, String>)> = Vec::new();
-        loop {
-            let k = next.fetch_add(STEP, Ordering::Relaxed);
-            if k >= own {
-                return done;
-            }
-            for k in k..(k + STEP).min(own) {
-                done.push((k, func::compile(&m, k)));
-            }
-        }
-    };
-    let mut bodies: Vec<(usize, Result<Code, String>)> = std::thread::scope(|s| {
-        let others: Vec<_> = (1..threads.max(1)).map(|_| s.spawn(work)).collect();
-        let mut all = work();
-        for t in others {
-            all.extend(t.join().expect("a thread of the generator"));
-        }
-        all
-    });
-    bodies.sort_by_key(|b| b.0);
-
+    let bodies = bodies(&m, threads)?;
+    let own = bodies.len();
     // The symbols: the module's functions by index, the helpers, then C's functions.
     let first_c = (m.imports.len() + own + Helper::ALL.len()) as u32;
     let mut undefined: Vec<String> = Vec::new();
@@ -73,9 +49,7 @@ pub fn compile(wasm: &[u8], threads: usize) -> Result<Object, String> {
         let stub = runtime::to_c(ty, first_c + k as u32, Some(word));
         code.push(stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?);
     }
-    for (k, c) in bodies {
-        code.push(c.map_err(|e| format!("function {}: {e}", m.imports.len() + k))?);
-    }
+    code.extend(bodies);
     for h in Helper::ALL {
         code.push(runtime::helper(h, m.wide, trap, trap + 1));
     }
@@ -92,6 +66,38 @@ pub fn compile(wasm: &[u8], threads: usize) -> Result<Object, String> {
         elf: elf(&m, &code, first_c, &undefined, &defined),
         header: header(&m, &spaces),
     })
+}
+
+/// The code of each function of `m`, made on up to `threads` threads.
+pub(crate) fn bodies(m: &Module, threads: usize) -> Result<Vec<Code>, String> {
+    let own = m.funcs.len();
+    let next = AtomicUsize::new(0);
+    // One thread takes a few functions at a time, since their sizes differ widely.
+    const STEP: usize = 16;
+    let work = || {
+        let mut done: Vec<(usize, Result<Code, String>)> = Vec::new();
+        loop {
+            let k = next.fetch_add(STEP, Ordering::Relaxed);
+            if k >= own {
+                return done;
+            }
+            for k in k..(k + STEP).min(own) {
+                done.push((k, func::compile(m, k)));
+            }
+        }
+    };
+    let mut bodies: Vec<(usize, Result<Code, String>)> = std::thread::scope(|s| {
+        let others: Vec<_> = (1..threads.max(1)).map(|_| s.spawn(work)).collect();
+        let mut all = work();
+        for t in others {
+            all.extend(t.join().expect("a thread of the generator"));
+        }
+        all
+    });
+    bodies.sort_by_key(|b| b.0);
+    (bodies.into_iter())
+        .map(|(k, c)| c.map_err(|e| format!("function {}: {e}", m.imports.len() + k)))
+        .collect()
 }
 
 /// The namespaces of the imports, in the order the module names them.
@@ -125,7 +131,7 @@ fn mangle(name: &str, space: bool) -> String {
     out
 }
 
-fn import_name(space: &str, name: &str) -> String {
+pub(crate) fn import_name(space: &str, name: &str) -> String {
     format!("w2c_{}_{}", mangle(space, true), mangle(name, false))
 }
 
@@ -225,7 +231,7 @@ fn header(m: &Module, spaces: &[&str]) -> String {
 
 /// The data of the module: for each piece its address, its length and its bytes, and
 /// an address of all ones at the end.
-fn data(m: &Module) -> Vec<u8> {
+pub(crate) fn data(m: &Module) -> Vec<u8> {
     let mut out = Vec::new();
     for (at, bytes) in &m.data {
         out.extend(at.to_le_bytes());

@@ -22,6 +22,7 @@ const MACOS_MIN: &str = "11.0";
 
 fn main() {
     shared_hosts();
+    ready_hosts();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest.join("../Cargo.toml");
     let lock = manifest.join("../Cargo.lock");
@@ -112,6 +113,59 @@ fn built_in_library() {
     cc::Build::new()
         .file(from.join("gpu.c"))
         .compile("vyrn_gpu");
+}
+
+/// Builds the host that `vyrn build --quick` puts a program behind (`vyrn_x64::program`),
+/// for each width of an address, from the texts a native program's build compiles. On a
+/// machine `vyrn-x64` writes no program for, the two files are empty.
+fn ready_hosts() {
+    let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vyrn-codegen/src");
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vyrn-x64/src");
+    let read = |from: &Path, part: &str| {
+        let part = from.join(part);
+        println!("cargo:rerun-if-changed={}", part.display());
+        std::fs::read_to_string(&part).expect("read a part of the host")
+    };
+    let mark = "/* @VYRN_W2C_HEADER@ */";
+    let main = read(&host, "wasi_host.c");
+    assert!(
+        main.contains(mark),
+        "wasi_host.c has no place for a program"
+    );
+    let main = main.replace(mark, &read(&own.join("host"), "program.h"));
+    let ops = read(&host, "wasi_ops.h");
+    let process = ["process.h", "process.c", "wasi_process.c"].map(|p| read(&host, p));
+    let texts = [
+        ("host", main),
+        ("ops", ops.clone() + &read(&host, "wasi_ops.c")),
+        ("socket", ops.clone() + &read(&host, "wasi_socket.c")),
+        ("process", ops + &process.concat()),
+        ("memory", read(&own, "memory.c")),
+        ("runtime", read(&own.join("host"), "runtime.c")),
+    ];
+    for part in ["wasm-rt.h", "wasm-rt-impl.h"] {
+        read(&own.join("host"), part);
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+    for (width, define) in [("32", None), ("64", Some("-DVYRN_WIDE"))] {
+        let to = out.join(format!("ready-host-{width}"));
+        println!("cargo:rustc-env=VYRN_HOST_{width}={}", to.display());
+        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            std::fs::write(&to, "").expect("write no host");
+            continue;
+        }
+        let mut c = cc.to_command();
+        c.args(["-fPIE", "-pie", "-pthread"]).args(define);
+        c.arg("-I").arg(own.join("host"));
+        for (name, text) in &texts {
+            let file = out.join(format!("ready-{name}.c"));
+            std::fs::write(&file, text).expect("write a part of the host");
+            c.arg(file);
+        }
+        let built = c.arg("-o").arg(&to).status().expect("run the C compiler");
+        assert!(built.success(), "the C compiler could not build the host");
+    }
 }
 
 fn shared_host(name: &str, parts: &[&str]) {
