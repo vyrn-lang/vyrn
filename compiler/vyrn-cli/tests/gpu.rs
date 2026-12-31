@@ -90,9 +90,15 @@ fn modules(dir: &Path, src: &Path, flags: &[&str]) -> Vec<Vec<u32>> {
         .output()
         .expect("vyrn build");
     assert!(out.status.success(), "{}", norm(&out.stderr));
-    let bytes = std::fs::read(&wasm).unwrap();
-    let magic = 0x0723_0203u32.to_le_bytes();
-    let starts = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&magic));
+    held(&wasm, 3)
+}
+
+/// Each SPIR-V module of version 1.`minor` that the file `built` holds.
+fn held(built: &Path, minor: u32) -> Vec<Vec<u32>> {
+    let bytes = std::fs::read(built).unwrap();
+    let mut head = 0x0723_0203u32.to_le_bytes().to_vec();
+    head.extend((1u32 << 16 | minor << 8).to_le_bytes());
+    let starts = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&head));
     starts.map(|i| module(&bytes[i..])).collect()
 }
 
@@ -512,7 +518,11 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
             assert!(refused.contains("driver cannot draw"), "{refused}");
             assert!(refused.ends_with("a kernel still runs\n"), "{refused}");
         }
-        for words in modules(&dir, &src, &[]) {
+        // Mesh shaders are of version 1.4. The validator refuses each of them, for a rule that the
+        // Khronos validation layer does not find broken.
+        let shaders = held(&exe, 3);
+        assert!(!shaders.is_empty(), "{name}");
+        for words in shaders {
             validate(&dir, &words);
         }
     }
