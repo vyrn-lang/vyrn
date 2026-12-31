@@ -495,7 +495,9 @@ fn shuffle<T>(xs: &mut [T], seed: u64) {
 pub(super) fn test_cmd(call: &Call) -> Outcome {
     let asked = Asked::of(call)?;
     let project = match call.pos.is_empty() {
-        true => Project::of(None, call.flags)?.manifest.map(|m| m.dir),
+        true => Project::of(None, call.flags.clone())?
+            .manifest
+            .map(|m| m.dir),
         false => None,
     };
     let files = match (&call.pos[..], project) {
@@ -508,7 +510,7 @@ pub(super) fn test_cmd(call: &Call) -> Outcome {
 }
 
 fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
-    let p = Project::of(Some(path), call.flags)?;
+    let p = Project::of(Some(path), call.flags.clone())?;
     let source = read_source(path)?;
     let (program, _) = p.checked(path, &source)?;
     let named = |t: &&NamedBlock| asked.name.as_ref().is_none_or(|s| t.name.contains(s));

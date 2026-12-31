@@ -58,12 +58,18 @@ pub struct World {
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
     pub(crate) allocating: HashMap<FnId, Arc<str>>,
+    /// The functions that do nothing but allocate and return, as the effect judgment
+    /// found them: no trap, no output and no module state. What [`crate::idle`] may
+    /// leave out where nothing reads the result.
+    pub(crate) quiet: HashSet<FnId>,
+    /// The module state that holds one constant for the whole run ([`crate::decide`]).
+    pub(crate) constants: HashMap<String, crate::decide::Const>,
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
     pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
-    /// The effects each declaration without a body states: an intrinsic's
-    /// clause, and `extern` for a host import.
-    pub(crate) stated_effects: HashMap<Name, Effects>,
+    /// The effects each declaration without a body states, by its linked name: an
+    /// intrinsic's clause, and `extern` for a host import.
+    pub(crate) stated_effects: Arc<HashMap<Name, Effects>>,
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
@@ -375,7 +381,8 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// `w`'s calls ([`World::callees`]). An entry is a function of a module
 /// [`Program::lazy`] does not name, an `extern` or `export extern` function,
 /// a function the emitter, a desugar or dispatch enters by its reserved
-/// spelling ([`vyrn_frontend::loader::called_by_name`], and every one of
+/// spelling ([`vyrn_frontend::loader::called_by_name`] but an impl method of a
+/// protocol the program declares, and every one of
 /// `std/runtime`; the run queue's only where the program [`World::waits`]), a
 /// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
 /// and every row that is no function: a projection, a test, a bench, a
@@ -402,8 +409,20 @@ fn unreached_from(
     };
     let fns = program.functions.len();
     let queued = w.waits(program);
+    // A member of a protocol the program declares runs from a call alone: only a
+    // prelude protocol's is entered with no call that names it.
+    let declared: Vec<&str> = (program.protocols.iter())
+        .map(|p| p.name.as_str())
+        .filter(|p| {
+            vyrn_frontend::prelude::PROTOCOLS
+                .iter()
+                .all(|of| of.name != *p)
+        })
+        .collect();
+    let called =
+        |n: &str| (declared.iter()).any(|p| n.strip_prefix(p).is_some_and(|m| m.starts_with('$')));
     let reserved = |n: &str| {
-        (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
+        (n.starts_with(RUNTIME_PREFIX) || (vyrn_frontend::loader::called_by_name(n) && !called(n)))
             && (queued || !n.starts_with(TASK_PREFIX))
     };
     let gen = |f: &Function| f.is_gen && program.lazy.is_some();
@@ -511,6 +530,11 @@ impl World {
             private,
             records,
             proved: program.proved.clone(),
+            stated_effects: Arc::new(
+                (program.functions.iter().chain(program.intrinsics()))
+                    .filter_map(|f| Some((f.name.clone(), crate::effects::declared(f)?)))
+                    .collect(),
+            ),
             decides: crate::core::decides() && !program.host.gen,
             loops_kept: OnceLock::new(),
             ..World::default()
@@ -610,8 +634,19 @@ impl World {
             }
             // What the body's own proof shows holds whatever that one finds.
             crate::vcgen::mark(&mut body, self.covered(s));
+            if self.facts.is_some() {
+                crate::idle::leave_out(self, &mut body);
+            }
             body
         }))
+    }
+
+    /// What reads the program's constants.
+    pub(crate) fn decider(&self) -> crate::decide::Decide<'_> {
+        crate::decide::Decide {
+            world: self,
+            state: &self.constants,
+        }
     }
 
     /// Keeps each check the walk removed from `body` that the logic kernel
@@ -1386,7 +1421,9 @@ impl World {
                 .filter_map(|(f, s)| Some((*f, s.as_ref()?.body.ensures.clone()?)))
                 .collect();
             clauses.sort_by_key(|(f, _)| f.index());
-            crate::elide::Summaries::declared(clauses)
+            let mut sums = crate::elide::Summaries::declared(clauses);
+            sums.stated_effects = Arc::clone(&self.stated_effects);
+            sums
         })
     }
 
@@ -1473,7 +1510,8 @@ impl World {
             }
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
-            crate::elide::summaries(bodies, types, &closed, records, Arc::new(instances), state)
+            let (instances, stated) = (Arc::new(instances), Arc::clone(&self.stated_effects));
+            crate::elide::summaries(bodies, types, &closed, records, instances, state, stated)
         })
     }
 
@@ -1558,11 +1596,11 @@ impl World {
         self.waiting(program).next().is_some()
     }
 
-    /// The frames from `f` to one whose own statements read or store module
+    /// The frames from `f` to one whose own statements store into module
     /// state, on a shortest call path by the effect judgment, with the first
-    /// global that frame names. `None` when a call into `f` reaches no module
-    /// state but what each instance keeps for itself.
-    pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<&str>)> {
+    /// global that frame stores into. `None` when a call into `f` stores into no
+    /// module state but what each instance keeps for itself.
+    pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<String>)> {
         let mut path = vec![f];
         self.state_use(f)
             .filter(|u| u.effects.has(vyrn_frontend::effects::Effect::ModuleState))?;
@@ -1576,7 +1614,7 @@ impl World {
         }
         let own = &self.ownership.proto;
         let global = match self.body_at(path[path.len() - 1]) {
-            Some(b) => Some(crate::effects::first_global(b, own)?),
+            Some(b) => Some(crate::effects::first_stored(b, own)?),
             None => None,
         };
         Some((path, global))

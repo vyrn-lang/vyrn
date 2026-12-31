@@ -1,0 +1,49 @@
+import { print } from "std/io"
+
+// `T.name()` has no argument that says which `N` or `E` the impl runs at: the
+// type `T` stands for does.
+protocol Named {
+    fn name() -> String
+}
+
+type Grid<T, N: UInt32> = { cells: Array<T> }
+
+impl Named for String {
+    fn name() -> String {
+        return "text"
+    }
+}
+
+impl<N: UInt32> Named for Int<N> {
+    fn name() -> String {
+        return "Int\{N}"
+    }
+}
+
+impl<T: Named, N: UInt32> Named for Grid<T, N> {
+    fn name() -> String {
+        return "\{N} of " + T.name()
+    }
+}
+
+// An alias is what it names.
+type Small = Int32
+
+// The member's name is free for a function of any shape.
+fn name() -> Int64 {
+    return 7
+}
+
+fn of<T: Named>() -> String {
+    return T.name()
+}
+
+fn main() -> Int64 {
+    print(of<Int8>())
+    print(of<Int64>())
+    print(of<Small>())
+    print(of<Grid<String, 3>>())
+    print(of<Grid<Grid<Int16, 2>, 9>>())
+    print(name())
+    return 0
+}

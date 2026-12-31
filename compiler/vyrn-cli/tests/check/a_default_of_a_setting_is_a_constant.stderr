@@ -1,0 +1,1 @@
+a_default_of_a_setting_is_a_constant.vyrn:1:0: the default of the setting `rows` is not a constant: write `true`, `false`, an integer or the name of a member with no fields

@@ -1,0 +1,1 @@
+a_setting_is_not_assigned.vyrn:4:5: cannot assign to `rows` (declared without `mut`)

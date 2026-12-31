@@ -1,5 +1,6 @@
 // One field of many records, read row-wise and column-wise.
 
+import { args } from "std/env"
 import { Particle, ParticleColumns, particleColumns, pushParticle, particleAt } from "./lib/bodies"
 import { parseInt64 } from "std/num"
 import { print } from "std/io"

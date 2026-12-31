@@ -879,14 +879,9 @@ impl ArgWalk<'_> {
                 Wire::Array(t) | Wire::FixedArray(t, _) => {
                     ("array".into(), vec![self.node(&t)?], Vec::new())
                 }
-                Wire::Map(v) => (
+                Wire::Map(k, v) => (
                     "map".into(),
-                    vec![self.node(&Type::string())?, self.node(&v)?],
-                    Vec::new(),
-                ),
-                Wire::MapI(v) => (
-                    "map".into(),
-                    vec![self.node(&Type::Int)?, self.node(&v)?],
+                    vec![self.node(&k)?, self.node(&v)?],
                     Vec::new(),
                 ),
                 Wire::Record(fs) => {

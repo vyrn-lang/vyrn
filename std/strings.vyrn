@@ -12,6 +12,11 @@
 import { decodeUtf8, showCps, stringFault, stringFromBytes } from "std/text"
 import { panic, assertEq } from "std/assert"
 
+/// The bytes of `s` from `start` up to `end` as a String, with no UTF-8 check:
+/// `None` where either falls inside a character. `String.slice` is the one to
+/// call.
+intrinsic fn stringOf(s: String, start: Int64, end: Int64) -> Option<String>
+
 export type OutOfRange = { export value: Int64 }
 
 export type SplitsCharacter = { export value: Int64 }
