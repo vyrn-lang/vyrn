@@ -2395,10 +2395,9 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
                     .any(|a| go(a, types, at, seen))
                     || (!seen.contains(&n.as_str())
                         && types.decl(n).is_some_and(|d| {
+                            // Kept past the walk: a second way in has the same answer.
                             seen.push(n);
-                            let r = go(&d.base, types, at, seen);
-                            seen.pop();
-                            r
+                            go(&d.base, types, at, seen)
                         }))
             }
             Type::Fn(..) => false,
