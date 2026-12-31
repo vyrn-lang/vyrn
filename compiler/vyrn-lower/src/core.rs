@@ -13551,27 +13551,14 @@ fn ensured(
 /// The result clauses of the declared functions the frames of `body` call,
 /// which a demanded walk reads ([`crate::elide::Summaries::declared`]).
 fn declared(program: &Program, own: &Ownership, body: &Body) -> crate::elide::Summaries {
-    let mut called: Vec<FnId> = Vec::new();
-    for f in body.frames() {
-        for (s, _) in rows(&f.stmts) {
-            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
-                continue;
-            };
-            if let Rhs::Call {
-                kind: Callee::Fn(g),
-                ..
-            } = rhs
-            {
-                if !called.contains(g) {
-                    called.push(*g);
-                }
-            }
-        }
-    }
     let decls = own.proto.types();
-    crate::elide::Summaries::declared(called.into_iter().filter_map(|g| {
-        let f = program.functions.get(g.index())?;
-        Some((g, Ensures::of(f, decls, &program.orders, &f.name).ok()??))
+    let each = body
+        .frames()
+        .into_iter()
+        .flat_map(|f| ensured(program, decls, f));
+    crate::elide::Summaries::declared(each.map(|mut e| {
+        e.clause.instance(&e.solved.iter().cloned().collect());
+        e
     }))
 }
 
