@@ -1,0 +1,31 @@
+kind: pr
+head: inline-code-keeps-its-operators
+base: main
+title: fix(site): a line does not break inside a word of inline code
+
+Code inside a sentence no longer breaks inside `->`, `--flag` or `v-html` at the end of a line, on every page of the site.
+
+## What changed
+
+- A browser breaks a line after a `-`, and CSS alone cannot stop it only there. `wholeWords` in `site/app/code.vyrn` puts each word of inline code in a box that does not wrap. A word of letters and digits needs no box, and a word over 30 characters may still break.
+- The export applies it to each finished document, so it holds for every page and every way a page writes code. Code in a `pre` and code with a line end stay as they are.
+- `site/test/inlinecode.test.mjs` reads every page with inline code at 390 px in Chrome. It refuses a word on two lines and a page wider than the screen.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| breaks inside a word of inline code at 390 px, all pages | about 90 | 3, each in a word over 30 characters |
+| HTML of all pages, bytes | 11,931,237 | 11,998,305 (+0.56%) |
+| ceiling of `style.css`, bytes | 81,100 | 81,100 |
+
+Without the new boxes, all 301 HTML files equal those of the base, apart from the version in asset addresses.
+
+## Gates
+
+- [x] `cargo nextest run --release --workspace`: 2,431 passed
+- [x] fn-verdicts, canon and parse-diagnostics rewritten and read
+- [x] corpus diff against the base, 2,812 roots: empty
+- [x] `vyrn fmt --check` on both changed files, `vyrn test` on `site/export.vyrn` and each `site/app` file, 168 site tests
+- [ ] The other ignored suites and the editor server tests: CI runs them
+- [x] joined with main (4e307986): canon, fn-verdicts and parse-diagnostics written again, and the site exports 301 pages
