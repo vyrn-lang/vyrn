@@ -289,6 +289,9 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
     let pair = names()
         .find(|n| names().filter(|m| m.contains(n.as_str())).count() > 1)
         .expect("two devices of one name");
+    let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
+    let wasm2c = wasm2c.unwrap().expect("wasm2c");
+    let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
     let mut shared = 0;
     for entry in std::fs::read_dir(program("")).unwrap() {
         let path = entry.unwrap().path();
@@ -308,14 +311,18 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
         }
         let (file, exe) = (dir.join(&name), dir.join(format!("{name}-exe")));
         std::fs::write(&file, src).unwrap();
+        // The compiler looks for its tools from the program's directory, which is no project here.
         let out = (vyrn().args(["build", "--set", "native-float", "-o"]))
             .args([&exe, &file])
+            .env("VYRN_WASM2C", &wasm2c.exe)
+            .env("VYRN_SIMDE", &simde)
             .output()
             .expect("vyrn build");
         assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
-        let (cpu, none) = run(&mut Command::new(&exe), "off");
+        let on = |gpu| run(&mut Command::new(&exe), gpu);
+        let (cpu, none) = on("off");
         assert_eq!(none.len(), 0, "{name}");
-        let (group, ran) = run(&mut Command::new(&exe), pair);
+        let (group, ran) = on(pair);
         assert_eq!(group, cpu, "{name}");
         let first = ran.first().unwrap_or_else(|| panic!("{name} ran nowhere"));
         shared += ran.iter().filter(|d| *d != first).count();
