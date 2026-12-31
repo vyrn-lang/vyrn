@@ -4037,7 +4037,7 @@ std/deflate.vyrn	crc32	no, it calls `crcOf`, which is not trap-free	no, its effe
 std/deflate.vyrn	crcOf	no, it keeps an index check	no, its effect set is alloc
 std/deflate.vyrn	gzip	no, it calls `compress`, which is not trap-free	no, its effect set is alloc, module-state
 std/deflate.vyrn	gunzip	no, it calls `BitReader.take`, which is not trap-free	no, its effect set is alloc, module-state
-std/deflate.vyrn	header	no, it calls `BitReader.take`, which is not trap-free	no, the value of line 851 is Array<Int64, 2>, no integer, Float32, Bool, record of them or read array of either
+std/deflate.vyrn	header	no, it calls `BitReader.take`, which is not trap-free	no, the value of line 852 is Array<Int64, 2>, no integer, Float32, Bool, record of them or read array of either
 std/deflate.vyrn	back	no, it calls `gunzip`, which is not trap-free	no, its effect set is alloc, module-state
 std/deflate.vyrn	noise	yes	no, its effect set is alloc
 std/diag.vyrn	report	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, trap, gen-only
