@@ -19,9 +19,8 @@
 import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
-import { parseFloat32Range, parseUInt64Range } from "std/num"
-import { Parse } from "std/parse"
-import { arm, ifChain, ifChainOr } from "std/code"
+import { parseFloat32Range, parseInt64, parseInt64Range, parseUInt64, parseUInt64Range } from "std/num"
+import { arm, ifChain, ifChainOr, isIntegerKind } from "std/code"
 import { assertEq } from "std/assert"
 
 /// An object's fields in document order, or `[]` for anything else.
@@ -338,41 +337,40 @@ fn copyIssue(x: Issue) -> Issue {
     return Issue { key: x.key.copy(), path: x.path.copy(), message: x.message.copy() }
 }
 
-/// A value the wire writes as one JSON scalar. `read` decodes the one at the
-/// cursor into zero or one value, with an Issue for none.
-protocol Scalar {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Self>
-}
+// The readers of a scalar. An integer of any size is read by its family's, `dInt` or
+// `dUInt`, with its bits; any other kind by the one of its name ([`jsonRead`]).
+// None is generic: a program gets them ready made, and a generic body it builds itself.
 
-/// `T.read`, as generated code calls it.
-export fn scalar<T: Scalar>(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<T> {
-    return T.read(p, path, seg, idx, iss)
-}
-
-impl Scalar for String {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String> {
-        let mut out: Array<String> = []
-        if expect(p, path, seg, idx, iss, '"', "string") {
-            out.push(jr.readJsonString(p))
-        }
-        return out
+export fn dString(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String> {
+    let mut out: Array<String> = []
+    if expect(p, path, seg, idx, iss, '"', "string") {
+        out.push(jr.readJsonString(p))
     }
+    return out
 }
 
-impl Scalar for Bool {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Bool> {
-        let mut out: Array<Bool> = []
-        if expect(p, path, seg, idx, iss, 't', "boolean") {
-            out.push(jr.readJsonKeyword(p))
-        }
-        return out
+export fn dBool(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Bool> {
+    let mut out: Array<Bool> = []
+    if expect(p, path, seg, idx, iss, 't', "boolean") {
+        out.push(jr.readJsonKeyword(p))
     }
+    return out
+}
+
+/// Whether a signed integer of `bits` bits holds `n`.
+fn holdsInt(n: Int64, bits: Int64) -> Bool {
+    return n >> (bits - 1) == n >> 63
+}
+
+/// Whether an unsigned integer of `bits` bits holds `n`.
+fn holdsUInt(n: UInt64, bits: Int64) -> Bool {
+    return bits == 64 || n >> UInt64(bits) == 0
 }
 
 /// A JSON integer-syntax number, exact, that fits `bits` bits. A fraction, an
 /// exponent or a magnitude outside them is `expected integer`, never a rounded or
-/// wrapped value. Every size shares this one body.
-fn signed(
+/// wrapped value.
+export fn dInt(
     p: modify JsonReader,
     path: String,
     seg: String,
@@ -385,7 +383,7 @@ fn signed(
         return out
     }
     if let Some(n) = jr.readJsonNumber(p).toInt64() {
-        if n >> (bits - 1) == n >> 63 {
+        if holdsInt(n, bits) {
             out.push(n)
             return out
         }
@@ -394,9 +392,9 @@ fn signed(
     return out
 }
 
-/// [`signed`] of an integer of at least 0: `parseInt64` has no room above
+/// [`dInt`] of an integer of at least 0: `parseInt64` has no room above
 /// `Int64.max`.
-fn unsigned(
+export fn dUInt(
     p: modify JsonReader,
     path: String,
     seg: String,
@@ -411,7 +409,7 @@ fn unsigned(
     let start = p.pos
     if jr.skipJsonNumber(p) {
         if let Some(n) = parseUInt64Range(p.src, start, p.pos) {
-            if bits == 64 || n >> UInt64(bits) == 0 {
+            if holdsUInt(n, bits) {
                 out.push(n)
                 return out
             }
@@ -421,70 +419,66 @@ fn unsigned(
     return out
 }
 
-impl<N: UInt32> Scalar for Int<N> {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Int<N>> {
-        let mut out: Array<Int<N>> = []
-        for n in signed(p, path, seg, idx, iss, Int64(N)) {
-            out.push(Int<N>(n))
-        }
-        return out
-    }
-}
-
-impl<N: UInt32> Scalar for UInt<N> {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<UInt<N>> {
-        let mut out: Array<UInt<N>> = []
-        for n in unsigned(p, path, seg, idx, iss, Int64(N)) {
-            out.push(UInt<N>(n))
-        }
-        return out
-    }
-}
-
-// A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
-// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
-impl Scalar for Float64 {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float64> {
-        let mut out: Array<Float64> = []
-        if expect(p, path, seg, idx, iss, '0', "number") == false {
-            return out
-        }
+/// A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
+/// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
+export fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float64> {
+    let mut out: Array<Float64> = []
+    if expect(p, path, seg, idx, iss, '0', "number") {
         out.push(jr.readJsonNumber(p).toFloat64())
-        return out
     }
-}
-
-impl Scalar for Float32 {
-    fn read(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float32> {
-        let mut out: Array<Float32> = []
-        if expect(p, path, seg, idx, iss, '0', "number") == false {
-            return out
-        }
-        let start = p.pos
-        if jr.skipJsonNumber(p) {
-            if let Some(n) = parseFloat32Range(p.src, start, p.pos) {
-                out.push(n)
-                return out
-            }
-        }
-        pushType(iss, pathAt(path, seg, idx), "number", "number")
-        return out
-    }
-}
-
-/// An object key read as a `K`, in the map at `path`. Only the text `toString`
-/// writes passes: `"007"` and `"+7"` would otherwise collapse into the key `7`
-/// with no Issue.
-export fn dKey<K: Parse + Show>(key: String, path: String, iss: modify Array<Issue>) -> Array<K> {
-    let mut out: Array<K> = []
-    if let Some(k) = K.parse(key) {
-        if k.toString() == key {
-            out.push(k)
-            return out
-        }
-    }
-    pushType(iss, fieldPath(path, key), "\{K.expects()} as a key", "\"" + key + "\"")
     return out
+}
+
+export fn dFloat32(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float32> {
+    let mut out: Array<Float32> = []
+    if expect(p, path, seg, idx, iss, '0', "number") == false {
+        return out
+    }
+    let start = p.pos
+    if jr.skipJsonNumber(p) {
+        if let Some(n) = parseFloat32Range(p.src, start, p.pos) {
+            out.push(n)
+            return out
+        }
+    }
+    pushType(iss, pathAt(path, seg, idx), "number", "number")
+    return out
+}
+
+// The readers of an object's key, chosen as a scalar's are, for the map at `path`.
+// Only the text `toString` writes passes: `"007"` and `"+7"` would otherwise
+// collapse into the key `7` with no Issue.
+
+export fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<Int64> {
+    if let Some(n) = parseInt64(key) {
+        if holdsInt(n, bits) && n.toString() == key {
+            return [n]
+        }
+    }
+    pushType(iss, fieldPath(path, key), "an `Int\{bits}` as a key", "\"\{key}\"")
+    return []
+}
+
+export fn keyUInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64> {
+    if let Some(n) = parseUInt64(key) {
+        if holdsUInt(n, bits) && n.toString() == key {
+            return [n]
+        }
+    }
+    pushType(iss, fieldPath(path, key), "a `UInt\{bits}` as a key", "\"\{key}\"")
+    return []
+}
+
+export fn keyBool(key: String, path: String, iss: modify Array<Issue>) -> Array<Bool> {
+    if key == "true" || key == "false" {
+        return [key == "true"]
+    }
+    pushType(iss, fieldPath(path, key), "`true` or `false` as a key", "\"\{key}\"")
+    return []
+}
+
+export fn keyString(key: String, path: String, iss: modify Array<Issue>) -> Array<String> {
+    return [key.copy()]
 }
 
 // The typed half is generated; its tests live in `examples/jsondecbytes.vyrn`.
@@ -665,16 +659,25 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             """
         let kind = t.nodes[n.args[0]].shape
         if kind.kind != "String" {
-            let mut read = vyrn"let kn = VyrnRd_dKey<\{t.nodes[n.args[0]].code}>(key, here, iss)"
+            let mut read = vyrn"let kn = \{jsonReadKey(kind.kind)}"
             if kind.args.length > 0 {
+                let base = t.nodes[kind.args[0]]
                 read = vyrn"""
                     let mut kn: Array<\{t.nodes[n.args[0]].code}> = []
-                    for b in VyrnRd_dKey<\{t.nodes[kind.args[0]].code}>(key, here, iss) {
+                    for n in \{jsonReadKey(base.shape.kind)} {
+                        let b = \{jsonNarrow(base.shape.kind)}
                         if \{jsonHolds(kind)} {
                             kn.push(b)
                         } else {
                             VyrnRd_pushValidate(iss, VyrnRd_fieldPath(here, key), \{kind.predicate})
                         }
+                    }
+                    """
+            } else if isIntegerKind(kind.kind) {
+                read = vyrn"""
+                    let mut kn: Array<\{t.nodes[n.args[0]].code}> = []
+                    for n in \{jsonReadKey(kind.kind)} {
+                        kn.push(\{jsonNarrow(kind.kind)})
                     }
                     """
             }
@@ -733,9 +736,50 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             \{jsonVariantsBody(t, i)}
             """
     }
-    // Any other kind is a scalar, or a type with no wire form, which is refused
-    // because it has no `impl Scalar`.
-    return vyrn"return VyrnRd_scalar<\{ty}>(p, path, seg, idx, iss)"
+    // Any other kind is a scalar: a type with no wire form is refused before this runs.
+    let read = jsonRead(n.kind)
+    if isIntegerKind(n.kind) == false {
+        return vyrn"return \{read}"
+    }
+    return vyrn"""
+        let mut out: Array<\{ty}> = []
+        for n in \{read} {
+            out.push(\{jsonNarrow(n.kind)})
+        }
+        return out
+        """
+}
+
+/// The call that reads a value of the scalar `kind`. An integer comes back with
+/// all 64 bits, for [`jsonNarrow`].
+gen fn jsonRead(kind: String) -> Code {
+    if isIntegerKind(kind) {
+        return vyrn"\{name("VyrnRd_d\{family(kind)}")}(p, path, seg, idx, iss, \{sizeOfKind(kind)})"
+    }
+    return vyrn"\{name("VyrnRd_d\{kind}")}(p, path, seg, idx, iss)"
+}
+
+/// [`jsonRead`] for a key of the object at `here`.
+gen fn jsonReadKey(kind: String) -> Code {
+    if isIntegerKind(kind) {
+        return vyrn"\{name("VyrnRd_key\{family(kind)}")}(key, here, iss, \{sizeOfKind(kind)})"
+    }
+    return vyrn"\{name("VyrnRd_key\{kind}")}(key, here, iss)"
+}
+
+/// `Int` or `UInt`, the family of the integer `kind`.
+fn family(kind: String) -> String {
+    return if kind.startsWith("U") { "UInt" } else { "Int" }
+}
+
+/// The size in bits that ends the integer `kind`.
+fn sizeOfKind(kind: String) -> Int64 {
+    return parseInt64Range(kind, family(kind).byteLength, kind.byteLength) ?? 64
+}
+
+/// `n`, a scalar of `kind` as its reader gave it, in its own size.
+gen fn jsonNarrow(kind: String) -> Code {
+    return if isIntegerKind(kind) { vyrn"\{name(kind)}(n)" } else { vyrn"n.copy()" }
 }
 
 /// A record: each member decodes into its own slot in the document's key order,
@@ -1032,9 +1076,9 @@ gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, tag: Code, union: Bool) -> Code
 test "a decode result is zero or one element" {
     let mut iss: Array<Issue> = []
     let mut p = openDoc("42")
-    assertEq(scalar<Int64>(p, "", "", 0 - 2, iss).length, 1)
+    assertEq(dInt(p, "", "", 0 - 2, iss, 64).length, 1)
     let mut q = openDoc("1.5")
-    assertEq(scalar<Int64>(q, "", "", 0 - 2, iss).length, 0)
+    assertEq(dInt(q, "", "", 0 - 2, iss, 64).length, 0)
     assertEq(iss.length, 1)
     assertEq(iss[0].key, "json.type")
     assertEq(iss[0].message, "expected integer, found number")
@@ -1043,18 +1087,18 @@ test "a decode result is zero or one element" {
 test "integers decode exactly, never through a Float64" {
     let mut iss: Array<Issue> = []
     let mut p = openDoc("9007199254740993")
-    assertEq(scalar<Int64>(p, "", "", 0 - 2, iss)[0], 9007199254740993)
+    assertEq(dInt(p, "", "", 0 - 2, iss, 64)[0], 9007199254740993)
     let mut q = openDoc("18446744073709551615")
-    assertEq(scalar<UInt64>(q, "", "", 0 - 2, iss)[0], 18446744073709551615)
+    assertEq(dUInt(q, "", "", 0 - 2, iss, 64)[0], 18446744073709551615)
     assertEq(iss.length, 0)
 }
 
 test "a sized integer out of range is a type issue, not a wrap" {
     let mut iss: Array<Issue> = []
     let mut p = openDoc("128")
-    assertEq(scalar<Int8>(p, "i8v", "", 0 - 2, iss).length, 0)
+    assertEq(dInt(p, "i8v", "", 0 - 2, iss, 8).length, 0)
     let mut q = openDoc("-1")
-    assertEq(scalar<UInt32>(q, "u32v", "", 0 - 2, iss).length, 0)
+    assertEq(dUInt(q, "u32v", "", 0 - 2, iss, 32).length, 0)
     assertEq(iss.length, 2)
     assertEq(iss[0].path, "i8v")
     assertEq(iss[1].path, "u32v")
@@ -1063,7 +1107,7 @@ test "a sized integer out of range is a type issue, not a wrap" {
 test "a wrong kind is a type issue, and the value is read past" {
     let mut iss: Array<Issue> = []
     let mut p = openDoc("{\"a\":[1]} ")
-    assertEq(scalar<String>(p, "s", "", 0 - 2, iss).length, 0)
+    assertEq(dString(p, "s", "", 0 - 2, iss).length, 0)
     assertEq(iss[0].message, "expected string, found object")
     assertEq(closeDoc(p).length, 0)
 }

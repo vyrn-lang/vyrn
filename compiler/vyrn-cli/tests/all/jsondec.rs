@@ -586,7 +586,7 @@ fn the_decode_corpus_answers_exactly_this() {
     );
     let odd = row("keys", keyed.inputs[1]);
     for says in [
-        "expected a whole number from 0 to 255 as a key, found \"256\"",
+        "expected a `UInt8` as a key, found \"256\"",
         "found \"07\"",
         "expected `true` or `false` as a key, found \"yes\"",
         "n.a",
