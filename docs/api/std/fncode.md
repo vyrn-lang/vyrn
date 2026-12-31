@@ -432,6 +432,16 @@ type Translation = { text: String }
 
 What a translator answers.
 
+## Machine
+
+```vyrn
+type Machine = { name: String }
+```
+
+What a translator writes for: `@Machine { name: "the GPU" }` above its `gen fn`. The editor
+says the name above each function that a program hands to the translator, and above what such
+a function calls.
+
 ## translated
 
 ```vyrn
@@ -442,6 +452,16 @@ The bytes the translator `with` makes of `f`'s checked code while the program co
 `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
 `CheckedCode.given`, such as what a device was opened for.
+
+## translates
+
+```vyrn
+fn translates<T, A>(f: A effects trap, with: fn(CheckedCode) -> Translation) -> Bool
+```
+
+Whether the translator `with` takes `f`, a function of any parameters. Only a `where` clause asks
+it, through a function of the library that has `with`, and the compiler answers while the
+program compiles.
 
 ## translation
 

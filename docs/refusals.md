@@ -436,7 +436,7 @@ unknown type `{n}`
 
 `{n}` is generic; write `{n}<...>` with type arguments
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_generic_type_without_args.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_type_needs_no_default_of_its_own.vyrn)
 
 ## KindMismatch
 
@@ -1737,7 +1737,7 @@ call to unknown function `{name}`
 
 `{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_type_meets_the_bound.vyrn)
 
 ## ArgNotFn
 
@@ -1763,7 +1763,7 @@ this lambda takes {got} parameter(s), but the expected function type `{exp}` tak
 
 `{name}` is generic and cannot be used as a function value in v1
 
-[Example](../compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_promises_nothing_of_itself.vyrn)
 
 ## ExternFnValue
 
@@ -2250,6 +2250,22 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+
+## ClaimEffects
+
+`{name}` breaks its `where` clause: `{callee}` takes a function whose effects are at most {most}, and `{name}` also has {over}{why}
+
+- Fix: move that work out of `{name}`, or remove that part of its clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_promise_of_a_gpu_refuses_an_effect.vyrn)
+
+## ClaimOfValue
+
+`{value}` stands in a part of the `where` clause of `{name}` that is about `{name}` itself: the compiler settles that part, and no call gives it a value
+
+- Fix: join the two parts with `&&`
+
+[Example](../compiler/vyrn-cli/tests/check/a_promise_about_a_function_names_no_value.vyrn)
 
 ## LaneApart
 

@@ -146,6 +146,23 @@ type Triangle = { a: Int64, b: Int64, c: Int64 }
 
 The numbers of the three corners of a triangle in its patch, against the clock.
 
+## Shader
+
+```vyrn
+type Shader = {  }
+```
+
+The code that a GPU runs to draw. It rounds a `Float32` in its own way.
+
+## Shader.runs
+
+```vyrn
+fn Shader.runs<A>(f: A effects trap) -> Bool
+```
+
+Whether a shader may be `f` or call it: `where Shader.runs(f)` after the result type of `f` says so
+to its readers, and the compiler refuses a change that breaks it.
+
 ## Style
 
 ```vyrn
