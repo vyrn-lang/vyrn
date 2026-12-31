@@ -1184,8 +1184,8 @@ fn main() -> Int64 {
         let root = "import { C } from \"./c\" \
                     fn main() -> Int64 { let x = C { v: 1 } return x.area() }";
         let e = load_err(root, &[("a.vyrn", a), ("b.vyrn", b), ("c.vyrn", c)]);
-        assert!(e.contains("`area` is defined in"), "{e}");
-        assert!(e.contains("defined in `./a`, `./b`"), "{e}");
+        assert!(e.contains("`area` is a member of the protocol `P`"), "{e}");
+        assert!(e.contains("add `import { P } from \"./a\"`, or `Q` from `./b`"), "{e}");
     }
 
     #[test]

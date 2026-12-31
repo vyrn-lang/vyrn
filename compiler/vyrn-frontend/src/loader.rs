@@ -2440,6 +2440,7 @@ fn load_modules(
                     log_level: DEFAULT_LOG_LEVEL,
                     surface_shadows: std::collections::HashSet::new(),
                     keyed: false,
+                    anys: Default::default(),
                     words: Vec::new(),
                     log_sink: LogSink::Stderr,
                     units: 0,
@@ -4272,6 +4273,8 @@ impl Interface {
                 }
                 stateful.insert(f.name.to_string());
             }
+            let body = parsed.as_ref().or(f.body.written());
+            names.extend(body.filter(|b| b.writes_await()).map(|_| GivenNames::AWAIT));
             names.sort_unstable();
             names.dedup();
             spells.push_str(&f.name);
@@ -8514,6 +8517,11 @@ fn link(
         d.from_generated = true;
         d
     };
+    let requires: BTreeMap<&str, &Vec<String>> = (modules.iter())
+        .flat_map(|m| &m.program.protocols)
+        .filter(|p| !p.requires.is_empty())
+        .map(|p| (p.name.as_str(), &p.requires))
+        .collect();
     // The names `x.f()` spells that a type's own function answers.
     let owned_short: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
@@ -8643,6 +8651,19 @@ fn link(
                 surface_shadows.insert((home, b.to_string()));
             }
         }
+        // A protocol this module sees brings the members of each one it requires.
+        let mut granted: HashSet<&str> = HashSet::new();
+        let mut sees: Vec<&str> = (requires.keys())
+            .filter(|p| own.contains(**p) || visible.contains(**p))
+            .copied()
+            .collect();
+        while let Some(p) = sees.pop() {
+            for r in requires.get(p).into_iter().copied().flatten() {
+                if granted.insert(r) {
+                    sees.push(r);
+                }
+            }
+        }
         let mut check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
             let dot = what == "method";
             let what = if dot { "function" } else { what };
@@ -8726,25 +8747,37 @@ fn link(
             // or imported.
             if candidates.iter().any(|(decl, def_module)| {
                 in_scope(decl)
+                    || dot && granted.contains(decl.as_str())
                     || def_module == home(m)
                     || the_importers(name, line, def_module)
                     || !dot && imported_modules.binary_search(&def_module.as_str()).is_ok()
             }) {
                 return;
             }
-            // No candidate is imported. Several candidates are all listed, since
-            // naming one would be a guess.
-            let mut modules: Vec<String> = (candidates.iter())
-                .map(|(_, md)| spoken(&m.key, md, opts))
+            // No candidate is imported. One is named with its import and the rest
+            // after it, since choosing would be a guess. A protocol that requires
+            // the member's own brings it too, with the rest the type has.
+            let mut from: Vec<(&str, String)> = (candidates.iter())
+                .map(|(decl, md)| {
+                    let wider = (requires.iter())
+                        .find(|(p, rs)| {
+                            rs.contains(decl) && owner.get(**p) == Some(&(md.as_str(), true))
+                        })
+                        .map_or(decl.as_str(), |(p, _)| p);
+                    (unprefixed(wider), spoken(&m.key, md, opts))
+                })
                 .collect();
-            modules.sort_unstable();
-            modules.dedup();
-            let list = modules.join("`, `");
+            from.sort_unstable();
+            from.dedup();
+            let others: String = (from.iter().skip(1))
+                .map(|(p, md)| format!(", or `{p}` from `{md}`"))
+                .collect();
+            let (protocol, module) = from.swap_remove(0);
             errors.push(load_error(
                 &m.key,
                 root_key,
                 line,
-                rule!(NotImportedList, what, name, list),
+                rule!(MemberNotImported, name, protocol, module, others),
             ));
         };
 
@@ -9868,22 +9901,39 @@ fn parse_reached(
         place(&mut m.program.functions, fns);
     }
     // An impl block the interface cut whole joins its module where the root
-    // reaches its protocol: the walk reached a member's row, or a bound names
-    // the protocol. A joined block's members may name another bound.
+    // reaches its protocol: the walk reached a member's row, a bound or an
+    // `any P` names the protocol, or one that is reached requires it. A joined
+    // block's members may name another bound.
     let mut blocks: Vec<(usize, &str, &[usize])> = (bodies.iter().enumerate())
         .filter_map(|(mi, b)| Some((mi, (*b)?)))
         .flat_map(|(mi, b)| (b.deferred.iter()).map(move |(p, at)| (mi, p.as_str(), &at[..])))
+        .collect();
+    let required: HashMap<String, Vec<String>> = (modules.iter())
+        .flat_map(|m| &m.program.protocols)
+        .filter(|p| !p.requires.is_empty() && !blocks.is_empty())
+        .map(|p| (p.name.clone(), p.requires.clone()))
         .collect();
     while !blocks.is_empty() {
         let fns = (modules.iter().map(|m| &m.program)).flat_map(|p| {
             (p.functions.iter()).chain(p.impls.iter().flat_map(|i| i.methods.iter()))
         });
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
-        let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
-            .chain(impls.map(|i| &i.type_bounds))
+        let mut named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
+            .chain(impls.clone().map(|i| &i.type_bounds))
             .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
+            .chain(modules.iter().flat_map(anys))
             .collect();
+        let mut requiring: Vec<&str> = (named.iter().copied())
+            .chain(impls.map(|i| i.protocol.as_str()))
+            .collect();
+        while let Some(p) = requiring.pop() {
+            for q in required.get(p).into_iter().flatten() {
+                if named.insert(q) {
+                    requiring.push(q);
+                }
+            }
+        }
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
             named.contains(p) || at.iter().any(|&ri| reached.contains(&(*mi, ri)))
         });
@@ -9903,6 +9953,16 @@ fn parse_reached(
         m.unclosed = matches!(c, Some(None)) && !gen_cache_off();
     }
     Ok(())
+}
+
+/// The protocols `m` writes in an `any P`, by the names their modules declare.
+fn anys(m: &Module) -> impl Iterator<Item = &str> {
+    m.program.anys.iter().map(|p| {
+        let short = p.rsplit('.').next().unwrap_or(p);
+        (m.program.imports.iter().flat_map(|i| &i.names))
+            .find(|n| n.alias.as_deref() == Some(short))
+            .map_or(short, |n| n.original.as_str())
+    })
 }
 
 /// Whether the module keyed `key`, whose imports are `imports`, holds

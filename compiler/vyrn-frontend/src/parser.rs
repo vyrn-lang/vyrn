@@ -976,6 +976,7 @@ fn build(
         // The loader fills this once every module is linked.
         surface_shadows: std::collections::HashSet::new(),
         keyed: false,
+        anys: Default::default(),
         words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
@@ -1006,6 +1007,7 @@ fn build(
     }
     std::mem::take(&mut b.consts).release();
     program.keyed = b.keyed;
+    program.anys = b.anys;
     program.words = b.words;
     (program, bodies)
 }
@@ -1076,6 +1078,8 @@ struct Build<'a> {
     consts: Params,
     /// [`Program::keyed`].
     keyed: bool,
+    /// [`Program::anys`].
+    anys: std::collections::BTreeSet<String>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1212,6 +1216,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::lease(),
             keyed: false,
+            anys: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1234,6 +1239,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::default(),
             keyed: false,
+            anys: Default::default(),
             words: Vec::new(),
         }
     }
@@ -3492,7 +3498,9 @@ impl<'a> Build<'a> {
                 while self.eat(&Tok::Dot) {
                     of = format!("{of}.{}", self.ident());
                 }
-                return Type::Named(crate::any::name(&of).into());
+                let any = Type::Named(crate::any::name(&of).into());
+                self.anys.insert(of);
+                return any;
             }
             return self.named_type(&name);
         }
@@ -4780,10 +4788,12 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: std::mem::take(&mut self.consts),
             keyed: self.keyed,
+            anys: std::mem::take(&mut self.anys),
             words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
+        self.anys = std::mem::take(&mut sub.anys);
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e

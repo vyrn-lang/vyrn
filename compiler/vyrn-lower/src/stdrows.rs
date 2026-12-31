@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
+use vyrn_frontend::any;
 use vyrn_frontend::ast::{Arg, Body, Bound, Function, Head, Intrinsic, Name, Norm, Program, Type};
 use vyrn_frontend::checker::{Fenced, Recorded, StoredLambda, StoredSource};
 use vyrn_frontend::core::check::{Fact, Word};
@@ -43,7 +44,7 @@ use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows10";
+const TAG: &str = "stdrows11";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -54,6 +55,8 @@ pub struct Given {
     rows: HashMap<Name, Stored>,
     /// The function values the given bodies store and pass.
     pub(crate) sources: Vec<StoredSource>,
+    /// The types that enter an `any P` in the given bodies, with `P`.
+    pub(crate) entered: Vec<any::Entry>,
 }
 
 impl vyrn_frontend::ast::GivenRows for Given {
@@ -114,6 +117,12 @@ impl Given {
                     let mut s = s.clone();
                     source_names(&mut s, &mut |n| rename(&names, n));
                     out.sources.push(s);
+                }
+                for (p, ty) in &e.entered {
+                    let (mut p, mut ty) = (p.clone(), ty.clone());
+                    rename(&names, &mut p);
+                    type_names(&mut ty, &mut |n| rename(&names, n));
+                    out.entered.push((p, ty));
                 }
                 entries.insert(owner, (e, names));
             }
@@ -419,6 +428,8 @@ struct Written {
     rows: BTreeMap<String, BTreeMap<String, Stored>>,
     /// The function values the module's bodies store and pass, each once.
     sources: Vec<StoredSource>,
+    /// The types that enter an `any P` in the module's bodies, with `P`.
+    entered: Vec<any::Entry>,
     /// Each given function whose calls open nothing, by module key and
     /// written name ([`crate::effects::StateUse::opens`]); none where the
     /// module reaches an `any P`.
@@ -441,6 +452,8 @@ struct Entry {
     /// its bytes in `text`, in the order of module key then written name.
     rows: Vec<(usize, usize, Range<usize>)>,
     sources: Vec<StoredSource>,
+    /// [`Written::entered`].
+    entered: Vec<any::Entry>,
 }
 
 /// Reads a text a line at a time, keeping the offset of the next line.
@@ -540,6 +553,7 @@ impl Entry {
         let stored = &world.ownership.record.stored;
         let mut sources: Vec<StoredSource> = stored.every_source().cloned().collect();
         once_each(&mut sources);
+        let mut entered = world.ownership.record.entered.clone();
         // Every name the rows and sources hold that a declaration answers to.
         let decl = |n: &str| -> Option<(String, String)> {
             if let Some(d) = program.spellings.decls.get(n) {
@@ -575,6 +589,10 @@ impl Entry {
         for s in &mut sources {
             source_names(s, &mut note);
         }
+        for (p, ty) in &mut entered {
+            note(p);
+            type_names(ty, &mut note);
+        }
         // A generated module has no file; the program that reads the entry
         // holds it again, under the same key.
         let (generated, files): (Vec<_>, Vec<_>) = (program.module_hashes.iter())
@@ -590,6 +608,7 @@ impl Entry {
             homes,
             rows,
             sources,
+            entered,
             closed,
         })
     }
@@ -628,6 +647,7 @@ impl Entry {
         let homes = d.list(|d| Some([d.id()?, d.id()?, d.id()?]))?;
         let rows: Vec<_> = d.list(|d| Some((d.id()?, d.id()?, d.bytes()?)))?;
         let sources = d.list(Dec::source)?;
+        let entered = d.list(|d| Some((d.s()?, d.ty()?)))?;
         let end = d.at;
         let key = |(m, n, _): &(usize, usize, Range<usize>)| {
             (&text[names[*m].at.clone()], &text[names[*n].at.clone()])
@@ -640,6 +660,7 @@ impl Entry {
             homes,
             rows,
             sources,
+            entered,
             text,
         })
     }
@@ -759,7 +780,7 @@ fn mark_of(code: usize) -> (Mark, bool, bool) {
 impl Written {
     /// The entry's text after its tag line: [`Inputs::render`]'s lines, then
     /// the coded part ([`Enc`]): the name table, the generated modules, the
-    /// homes, each row after its length, and each source.
+    /// homes, each row after its length, each source and what enters an `any P`.
     fn encode(&self) -> String {
         let mut e = Enc::default();
         e.list(self.generated.iter(), |e, (k, h)| {
@@ -783,6 +804,10 @@ impl Written {
             e.out.push_str(&body);
         }
         e.list(self.sources.iter(), Enc::source);
+        e.list(self.entered.iter(), |e, (p, ty)| {
+            e.s(p);
+            e.ty(ty);
+        });
         let mut out = String::new();
         self.inputs.render(&mut out);
         let mut table = Enc::default();
@@ -1432,6 +1457,7 @@ mod tests {
                 .collect();
             assert_eq!(e.homes().collect::<Vec<_>>(), homes, "{m}");
             assert_eq!(e.sources, w.sources, "{m}");
+            assert_eq!(e.entered, w.entered, "{m}");
             let rows = (w.rows.iter()).flat_map(|(k, r)| r.iter().map(move |(n, s)| (k, n, s)));
             assert_eq!(e.rows.len(), rows.clone().count(), "{m}");
             for (k, n, s) in rows {

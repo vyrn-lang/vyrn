@@ -1675,9 +1675,9 @@ rules! {
     NotImported { what, name, def_module }
         "{what} `{name}` is defined in `{def_module}` but not \
         imported here: add it to an `import {{ .. }} from` list";
-    NotImportedList { what, name, list }
-        "{what} `{name}` is defined in `{list}` but not imported here: add \
-        it to an `import {{ .. }} from` list";
+    MemberNotImported { name, protocol, module, others }
+        "`{name}` is a member of the protocol `{protocol}`, which is not imported here: add \
+        `import {{ {protocol} }} from \"{module}\"`{others}";
     MockOutsideTest { verb, name }
         "`{verb}` is only available inside a `test` block, and `{name}` calls it";
     MockNoFunction { verb }
