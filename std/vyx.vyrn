@@ -165,7 +165,7 @@
 /// diagnostic.
 
 // `vyxSlice` stays private: it slices a byte array, so `substring` does not fit.
-import { fnv1aStr } from "std/hash"
+import { fnv1a } from "std/hash"
 // `components` checks its emitted surface against the `Component` contract.
 // `Html` is imported only for that contract; the generated module's
 // `std/html` import is separate, emitted text.
@@ -1683,7 +1683,7 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
     let mut classes: Array<VyxClassUse> = []
     if let Some(st) = file.style {
         let key = appPath(srcPath)
-        scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1aStr(key))), 0, 8)
+        scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1a(key))), 0, 8)
         css = "/* " + key + " */\n" + vyxScopeItems(st.body.items, ba, scope)
         classes.push(VyxClassUse { name: "<style>", file: srcPath.copy(), line: vyxLineAt(ba, st.start), col: 1, kind: "class-block" })
         if let Some(t) = file.template {

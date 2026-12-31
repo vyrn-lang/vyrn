@@ -458,7 +458,6 @@ const STD_IMPORTS: &[(&str, &[&str])] = &[
             "readFile",
             "readFileBytes",
             "writeFile",
-            "writeFileBytes",
             "renameFile",
             "fsyncFile",
             "listDir",

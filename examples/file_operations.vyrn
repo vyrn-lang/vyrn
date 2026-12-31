@@ -1,7 +1,6 @@
 import { print } from "std/io"
 import {
-    appendFile, appendFileBytes, copyFile, createDir, exists, FileError, fileInfo, readFile, removeDir,
-    removeFile, writeFile,
+    appendFile, copyFile, createDir, exists, FileError, fileInfo, readFile, removeDir, removeFile, writeFile,
 } from "std/fs"
 
 // Creating, appending to, copying, inspecting and removing files and
@@ -24,7 +23,7 @@ fn main() -> Int64 {
     show("create", createDir("data/ops/deep"))
     show("create again", createDir("data/ops/deep"))
     show("append", appendFile("data/ops/deep/log.txt", "one\n"))
-    show("append", appendFileBytes("data/ops/deep/log.txt", "two\n".bytes()))
+    show("append", appendFile("data/ops/deep/log.txt", "two\n".bytes()))
     show("copy", copyFile("data/ops/deep/log.txt", "data/ops/deep/copy.txt"))
     show("append", appendFile("data/ops/deep/log.txt", "three\n"))
     print(match readFile("data/ops/deep/log.txt") { Ok(s) => s, Err(why) => "\{why}" })

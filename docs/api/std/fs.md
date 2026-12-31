@@ -93,35 +93,19 @@ The bytes of the file at `p`.
 ## writeFile
 
 ```vyrn
-fn writeFile(p: String, s: String) -> Result<Bool, FileError>
+fn writeFile<B>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
 Creates or truncates the file at `p` and writes `s`; `Ok(true)` when every
 byte was written.
 
-## writeFileBytes
-
-```vyrn
-fn writeFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, FileError>
-```
-
-Creates or truncates the file at `p` and writes `b`.
-
 ## appendFile
 
 ```vyrn
-fn appendFile(p: String, s: String) -> Result<Bool, FileError>
+fn appendFile<B>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
 Writes `s` at the end of the file at `p`, which is created if it is missing.
-
-## appendFileBytes
-
-```vyrn
-fn appendFileBytes(p: String, b: Array<UInt8>) -> Result<Bool, FileError>
-```
-
-Writes `b` at the end of the file at `p`, which is created if it is missing.
 
 ## copyFile
 

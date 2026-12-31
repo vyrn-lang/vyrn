@@ -11,7 +11,7 @@
 /// }, "eu-central-1")
 ///
 /// fn keep(name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
-///     await photos.putBytes(name, photo, "image/jpeg")?
+///     await photos.put(name, photo, "image/jpeg")?
 ///     return Ok(photos.link(name, 3600))
 /// }
 /// ```
@@ -21,7 +21,7 @@
 /// times.
 
 import { assert, assertEq, panic } from "std/assert"
-import { hexEncodeBytes, urlDecode, urlEncode } from "std/codecs"
+import { hexEncode, urlDecode, urlEncode } from "std/codecs"
 import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
 import { BadResponse, BadUrl, FetchError, FetchRequest, TooManyRedirects, Unreachable, Untrusted, fetchOnce } from "std/fetch"
 import { Header, HeaderValue, Response, headerOf } from "std/message"
@@ -75,7 +75,7 @@ export type S3 = {
 }
 
 fn hex(data: Array<UInt8>) -> String {
-    return hexEncodeBytes(sha256(data))
+    return hexEncode(sha256(data))
 }
 
 fn sealed(key: Array<UInt8>, text: String) -> Array<UInt8> {
@@ -172,7 +172,7 @@ impl S3 {
         for s in [dayOf(stamp), self.zone.copy(), "s3", "aws4_request"] {
             key = sealed(key, s)
         }
-        return hexEncodeBytes(sealed(key, text))
+        return hexEncode(sealed(key, text))
     }
 
     /// The path of `key` on the host.
@@ -265,17 +265,12 @@ impl S3 {
         return if e.code == "NoSuchKey" { Ok(None) } else { Err(e) }
     }
 
-    /// Writes `text` as the file `key`, in the place of one that is there.
-    fn put(self, key: String, text: String, kind: String = "text/plain; charset=utf-8") -> Result<Bool, S3Error> {
-        return await self.putBytes(key, bytes(text), kind)
-    }
-
-    /// Writes `b` as the file `key`, in the place of one that is there. `kind`
-    /// is the content type a browser gets with it.
-    fn putBytes(self, key: String, b: Array<UInt8>, kind: String = "application/octet-stream") -> Result<Bool, S3Error> {
+    /// Writes `data`, text or bytes, as the file `key`, in the place of one
+    /// that is there. `kind` is the content type a browser gets with it.
+    fn put<B: Bytes>(self, key: String, data: B, kind: String = "application/octet-stream") -> Result<Bool, S3Error> {
         let mut a = wanted("PUT", self.place(key), "")
         a.kind = kind.copy()
-        a.body = b.copy()
+        a.body = data.bytes()
         return done(await self.sent(a))
     }
 

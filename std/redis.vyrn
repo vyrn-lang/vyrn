@@ -573,18 +573,13 @@ impl Redis {
         }
     }
 
-    /// Keeps `value` under `key`, for `seconds` if that is above 0.
-    fn set(self, key: String, value: String, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
-        return await self.setBytes(key, bytes(value), seconds)
-    }
-
-    /// Keeps the bytes `value` under `key`, for `seconds` if that is above 0.
-    fn setBytes(self, key: String, value: consume Array<UInt8>, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
+    /// Keeps `value`, text or bytes, under `key`, for `seconds` if that is above 0.
+    fn set<B: Bytes>(self, key: String, value: B, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
         let mut out: Array<UInt8> = []
         putCount(out, '*', if seconds > 0 { 5 } else { 3 })
         putPart(out, bytes("SET"))
         putPart(out, bytes(key))
-        putPart(out, value)
+        putPart(out, value.bytes())
         if seconds > 0 {
             putPart(out, bytes("EX"))
             putPart(out, bytes(seconds.toString()))

@@ -8,20 +8,15 @@
 
 import { assertEq } from "std/assert"
 
-/// The FNV-1a-64 hash of a byte array.
-export fn fnv1a(data: Array<UInt8>) -> UInt64 {
+/// The FNV-1a-64 hash of `data`, text or bytes.
+export fn fnv1a<B: Bytes>(data: B) -> UInt64 {
     let offset: UInt64 = 0xcbf2_9ce4_8422_2325
     let prime: UInt64 = 0x0100_0000_01b3
     let mut h: UInt64 = offset
-    for b in data {
+    for b in data.bytes() {
         h = (h ^ UInt64(b)) * prime
     }
     return h
-}
-
-/// The FNV-1a-64 hash of a String's UTF-8 bytes.
-export fn fnv1aStr(s: String) -> UInt64 {
-    return fnv1a(bytes(s))
 }
 
 /// What SHA-1 and SHA-256 hash after a message of `length` bytes, so that the
@@ -166,7 +161,7 @@ import { stringFromBytes } from "std/text"
 test "a built-in key's hash, called by name, is the mix its map uses" {
     // `String`'s is FNV-1a over the UTF-8 bytes, `Int64`'s SplitMix64's
     // finalizer (Steele, Lea and Flood 2014).
-    assertEq("ab".hash(), fnv1aStr("ab"))
+    assertEq("ab".hash(), fnv1a("ab"))
     let k: Int64 = 1
     assertEq(k.hash(), 6238072747940578789)
 }

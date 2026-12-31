@@ -25,7 +25,7 @@
 /// in `SELECT \{5}`, write it: `SELECT \{5}::int8`.
 
 import { assert, assertEq } from "std/assert"
-import { base64DecodeBytes, base64EncodeBytes } from "std/codecs"
+import { base64DecodeBytes, base64Encode } from "std/codecs"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/net"
 import { parseFloat64 } from "std/num"
@@ -426,7 +426,7 @@ let mut salteds: Map<String, Array<UInt8>> = [:]
 /// `password` hashed `turns` times with `salt` (PBKDF2 with HMAC-SHA-256), or what
 /// an earlier login made of the same three.
 fn saltedOnce(password: String, salt: Array<UInt8>, turns: Int64) -> Array<UInt8> {
-    let name = "\{turns},\{base64EncodeBytes(salt)},\{password}"
+    let name = "\{turns},\{base64Encode(salt)},\{password}"
     if let Some(kept) = salteds[name] {
         return kept.copy()
     }
@@ -483,7 +483,7 @@ fn proof(user: String, password: String, nonce: String, challenge: String) -> Re
         shown[k] = shown[k] ^ key[k]
     }
     return Ok(Proof {
-        says: bare + ",p=" + base64EncodeBytes(shown),
+        says: bare + ",p=" + base64Encode(shown),
         server: signed(signed(salted, bytes("Server Key")), whole),
     })
 }
@@ -497,7 +497,7 @@ fn signed(key: Array<UInt8>, data: Array<UInt8>) -> Array<UInt8> {
 /// Answers the server's questions about who asks, up to the word that it is
 /// ready for a query.
 fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
-    let nonce = base64EncodeBytes(randomBytes(18))
+    let nonce = base64Encode(randomBytes(18))
     let mut server: Array<UInt8> = []
     let mut proved = false
     while true {
@@ -718,7 +718,7 @@ test "a login proves the password as RFC 7677 shows" {
     let joint = nonce + "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
     let p = proof("user", "pencil", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
     assertEq(p.says, "c=biws,r=\{joint},p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
-    assertEq(base64EncodeBytes(p.server), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
+    assertEq(base64Encode(p.server), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
     // A server that answers another client's number, or adds nothing to it.
     assert(!proof("user", "pencil", nonce, "r=x\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
     assert(!proof("user", "pencil", nonce, "r=\{nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())

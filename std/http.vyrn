@@ -32,7 +32,7 @@ import { join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
 // alphabet `std/ui` uses.
-import { base64EncodeBytes, urlDecode, urlEncode } from "std/codecs"
+import { base64Encode, urlDecode, urlEncode } from "std/codecs"
 import { formatHttp, fromMillis } from "std/time"
 
 // A projection publishes the same procedures, so it applies the same rule.

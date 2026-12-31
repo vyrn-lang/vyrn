@@ -17,7 +17,7 @@
 /// omitted.
 
 import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
-import { fnv1aStr } from "std/hash"
+import { fnv1a } from "std/hash"
 import { assert, assertEq } from "std/assert"
 
 /// One mapped symbol. `origin` is the `Origin` reflection handed the generator,
@@ -98,7 +98,7 @@ fn mapSlug(module: String) -> String {
         Err(why) => "",
     }
     if lossy {
-        return base + "X" + fnv1aStr(module).toString()
+        return base + "X" + fnv1a(module).toString()
     }
     return base
 }

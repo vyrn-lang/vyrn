@@ -54,7 +54,7 @@ fn write_file_bytes_carries_every_byte() {
     let src = dir.join("hostile.vyrn");
     // A relative path, run in the scratch directory: the host preopens only the
     // working directory, so it refuses an absolute path.
-    let sink = "match writeFileBytes(\"hostile.bin\", raw) \
+    let sink = "match writeFile(\"hostile.bin\", raw) \
                 { Ok(d) => print(\"wrote\"), Err(w) => print(w) }";
     std::fs::write(&src, common::with_imports(&hostile_program(sink))).unwrap();
 

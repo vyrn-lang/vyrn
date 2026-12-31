@@ -18,7 +18,7 @@
 /// refuses nothing more, and returns.
 
 import { Json, JsonField, JsonReader, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { fnv1aStr } from "std/hash"
+import { fnv1a } from "std/hash"
 import { assert, assertEq } from "std/assert"
 
 /// The deepest nesting the reader accepts. Past the engine's call cap the
@@ -520,7 +520,7 @@ fn ksFind(s: JsonKeySet, key: String) -> Int64 {
     if s.keys.length == 0 {
         return -1
     }
-    let mut i = Int64(fnv1aStr(key)) & s.mask
+    let mut i = Int64(fnv1a(key)) & s.mask
     while true {
         if s.slots[i] == 0 {
             return -1
@@ -560,14 +560,14 @@ fn ksAdd(s: modify JsonKeySet, key: String) -> Unit {
         s.slots = slots
         let mut ki = 0
         while ki < s.keys.length {
-            let h = fnv1aStr(s.keys[ki])
+            let h = fnv1a(s.keys[ki])
             ksPlace(s, h, ki)
             ki = ki + 1
         }
         return
     }
     let last = s.keys.length - 1
-    ksPlace(s, fnv1aStr(key), last)
+    ksPlace(s, fnv1a(key), last)
 }
 
 /// Records `key` in `seen` and answers `true`, or refuses it as a duplicate

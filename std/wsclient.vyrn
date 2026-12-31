@@ -18,7 +18,7 @@
 /// `std/net`, so it is not for a page.
 
 import { assert, assertEq } from "std/assert"
-import { base64EncodeBytes } from "std/codecs"
+import { base64Encode } from "std/codecs"
 import { FetchError, errorOf } from "std/fetch"
 import { NoReply, inbound, lists, messageFrames, part } from "std/http1"
 import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, openWire, requestBytes, say, valueOf } from "std/httpwire"
@@ -76,7 +76,7 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     }
     let mut nonce = keyOf(randomSeed(), 8)
     nonce.append(keyOf(randomSeed(), 8))
-    let key = base64EncodeBytes(nonce)
+    let key = base64Encode(nonce)
     let own = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \{key}\r\n"
     let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
     await say(r.wire, requestBytes("GET", to, own, asked, []))?

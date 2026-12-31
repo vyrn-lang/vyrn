@@ -1645,27 +1645,15 @@ fn writeBytesAt(path: Int32, p: Int32, n: Int32, append: Bool) -> Result<Int64, 
     return Ok(1)
 }
 
-/// `writeFileBytes`: the array's elements and length.
+/// `std/fs`'s `writeFile`: the array's elements and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
     let h = addr(b)
     return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
 }
 
-/// `appendFileBytes`.
+/// `std/fs`'s `appendFile`.
 export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
-}
-
-/// `write_file`: a String's block is an `Array<UInt8>`'s.
-export fn writeFileV(path: String, s: String) -> Result<Bool, Int64> {
-    let h = addr(s)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
-}
-
-/// `appendFile`.
-export fn appendFileV(path: String, s: String) -> Result<Bool, Int64> {
-    let h = addr(s)
     return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
 }
 

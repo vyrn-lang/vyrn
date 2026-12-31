@@ -1,7 +1,7 @@
 // A structured-log CLI.
 
 import { fromMillis, hour, minute, second, format, Instant } from "std/time"
-import { fnv1aStr } from "std/hash"
+import { fnv1a } from "std/hash"
 import { cli, cliOf, flag, opt, positionals, Args } from "std/args"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
@@ -268,7 +268,7 @@ fn cmdStats(recs: Array<Rec>) -> Int64 {
     print("last:  \{format(fromMillis(maxTs))}")
     print("span:  \{humanizeDuration(maxTs - minTs)}")
     let corpus = String.join(raws, "\n")
-    print("fingerprint: \{String.toHex(fnv1aStr(corpus))}")
+    print("fingerprint: \{String.toHex(fnv1a(corpus))}")
     return 0
 }
 
