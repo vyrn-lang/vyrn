@@ -44,12 +44,16 @@ impl Font {
     fn read(data: consume Array<UInt8>, index: Int64 where value >= 0 = 0) -> Option<Font> {
         let mut f = Tables { data: data, base: 0, cmap: 0, loca: 0, glyf: 0, hmtx: 0, wide: 0, long: false, glyphs: 0, outlines: 0, global: 0, local: 0, cff: 0, dicts: 0, select: 0, pairs: [], kerns: 0 }
         if f.named(0, "ttcf") {
-            if index >= f.u32(8) { return None }
+            if index >= f.u32(8) {
+                return None
+            }
             f.base = f.u32(12 + index * 4)
         } else if index > 0 { return None }
         let head = f.table("head")
         let hhea = f.table("hhea")
-        if head == 0 || hhea == 0 { return None }
+        if head == 0 || hhea == 0 {
+            return None
+        }
         let perEm = f.u16(head + 18)
         f.long = f.i16(head + 50) == 1
         f.glyphs = f.u16(f.table("maxp") + 4)
@@ -61,7 +65,9 @@ impl Font {
         let map = f.table("cmap")
         for i in 0..f.u16(map + 2) {
             let at = map + f.u32(map + 4 + i * 8 + 4)
-            if f.u16(at) == 12 || (f.u16(at) == 4 && f.cmap == 0) { f.cmap = at }
+            if f.u16(at) == 12 || (f.u16(at) == 4 && f.cmap == 0) {
+                f.cmap = at
+            }
         }
         f.cff = f.table("CFF ")
         if f.cff > 0 {
@@ -77,7 +83,9 @@ impl Font {
             }
         }
         f.readPairs()
-        if perEm < 16 || perEm > 16384 || f.wide == 0 || (f.glyf == 0 && f.cff == 0) { return None }
+        if perEm < 16 || perEm > 16384 || f.wide == 0 || (f.glyf == 0 && f.cff == 0) {
+            return None
+        }
         let glyphs = f.glyphs
         return Some(Font { tables: f, perEm: perEm, glyphs: glyphs, ascent: ascent, descent: descent })
     }
@@ -119,7 +127,9 @@ impl Tables {
     fn named(self, at: Int64, name: String) -> Bool {
         let letters = name.bytes()
         for i in 0..letters.length {
-            if self.u8(at + i) != Int64(letters[i]) { return false }
+            if self.u8(at + i) != Int64(letters[i]) {
+                return false
+            }
         }
         return true
     }
@@ -128,7 +138,9 @@ impl Tables {
     fn table(self, name: String) -> Int64 {
         for i in 0..self.u16(self.base + 4) {
             let row = self.base + 12 + i * 16
-            if self.named(row, name) { return self.u32(row + 8) }
+            if self.named(row, name) {
+                return self.u32(row + 8)
+            }
         }
         return 0
     }
@@ -137,21 +149,27 @@ impl Tables {
     fn entry(self, at: Int64, n: Int64) -> (Int64, Int64) {
         let count = self.u16(at)
         let size = self.u8(at + 2)
-        if at == 0 || n < 0 || n >= count { return (0, 0) }
+        if at == 0 || n < 0 || n >= count {
+            return (0, 0)
+        }
         let base = at + 2 + (count + 1) * size
         return (base + self.sized(at + 3 + n * size, size), base + self.sized(at + 3 + (n + 1) * size, size))
     }
 
     fn sized(self, at: Int64, size: Int64) -> Int64 {
         let mut v = 0
-        for i in 0..size { v = v << 8 | self.u8(at + i) }
+        for i in 0..size {
+            v = v << 8 | self.u8(at + i)
+        }
         return v
     }
 
     /// Where the CFF index at `at` ends.
     fn past(self, at: Int64) -> Int64 {
         let count = self.u16(at)
-        if count == 0 { return at + 2 }
+        if count == 0 {
+            return at + 2
+        }
         let (_, end) = self.entry(at, count - 1)
         return end
     }
@@ -167,13 +185,19 @@ impl Tables {
             at += 1
             if b <= 21 {
                 let mut code = b
-                if b == 12 { code = 1200 + self.u8(at) at += 1 }
-                if code == op && nth < held.length { return held[nth] }
+                if b == 12 {
+                    code = 1200 + self.u8(at) at += 1
+                }
+                if code == op && nth < held.length {
+                    return held[nth]
+                }
                 held = []
             } else if b == 28 { held.push(self.i16(at)) at += 2
             } else if b == 29 { held.push((self.u32(at) ^ 0x80000000) - 0x80000000) at += 4
             } else if b == 30 {
-                while at < end && self.u8(at) & 15 != 15 { at += 1 }
+                while at < end && self.u8(at) & 15 != 15 {
+                    at += 1
+                }
                 at += 1
                 held.push(0)
             } else if b < 247 { held.push(b - 139)
@@ -199,7 +223,13 @@ impl Tables {
             while low < high {
                 let mid = (low + high) / 2
                 let g = at + 16 + mid * 12
-                if ch > self.u32(g + 4) { low = mid + 1 } else if ch < self.u32(g) { high = mid } else { return self.u32(g + 8) + ch - self.u32(g) }
+                if ch > self.u32(g + 4) {
+                    low = mid + 1
+                } else if ch < self.u32(g) {
+                    high = mid
+                } else {
+                    return self.u32(g + 8) + ch - self.u32(g)
+                }
             }
             return 0
         }
@@ -207,11 +237,15 @@ impl Tables {
         for i in 0..segs {
             if ch <= self.u16(at + 14 + i * 2) {
                 let start = self.u16(at + 16 + segs * 2 + i * 2)
-                if ch < start { return 0 }
+                if ch < start {
+                    return 0
+                }
                 let by = self.u16(at + 16 + segs * 4 + i * 2)
                 let place = at + 16 + segs * 6 + i * 2
                 let offset = self.u16(place)
-                if offset == 0 { return (ch + by) & 65535 }
+                if offset == 0 {
+                    return (ch + by) & 65535
+                }
                 let g = self.u16(place + offset + (ch - start) * 2)
                 return if g == 0 { 0 } else { (g + by) & 65535 }
             }
@@ -228,7 +262,9 @@ impl Tables {
         let from = if self.long { self.u32(self.loca + g * 4) } else { self.u16(self.loca + g * 2) * 2 }
         let end = if self.long { self.u32(self.loca + g * 4 + 4) } else { self.u16(self.loca + g * 2 + 2) * 2 }
         p.left -= 1
-        if end <= from || deep > 5 || g >= self.glyphs || p.left < 0 { return }
+        if end <= from || deep > 5 || g >= self.glyphs || p.left < 0 {
+            return
+        }
         let at = self.glyf + from
         let contours = self.i16(at)
         if contours < 0 {
@@ -248,7 +284,9 @@ impl Tables {
             read += 1
             flags.push(flag)
             if flag & 8 != 0 {
-                for i in 0..self.u8(read) { flags.push(flag) }
+                for i in 0..self.u8(read) {
+                    flags.push(flag)
+                }
                 read += 1
             }
         }
@@ -280,7 +318,9 @@ impl Tables {
                 }
                 let m = px.length
                 let mut s = 0
-                while s < m - 1 && !on[s] { s += 1 }
+                while s < m - 1 && !on[s] {
+                    s += 1
+                }
                 let mut i = 0
                 p.move(px[s] * a + py[s] * c + dx, px[s] * b + py[s] * d + dy)
                 while i < m {
@@ -288,7 +328,9 @@ impl Tables {
                     let v = (s + i + 2) % m
                     let x = px[u] * a + py[u] * c + dx
                     let y = px[u] * b + py[u] * d + dy
-                    if on[u] { p.line(x, y) i += 1 } else {
+                    if on[u] {
+                        p.line(x, y) i += 1
+                    } else {
                         p.quad(x, y, px[v] * a + py[v] * c + dx, px[v] * b + py[v] * d + dy)
                         i += 2
                     }
@@ -325,7 +367,9 @@ impl Tables {
             at += 4
             let mut x = 0
             let mut y = 0
-            if flags & 1 != 0 { x = self.i16(at) y = self.i16(at + 2) at += 4 } else {
+            if flags & 1 != 0 {
+                x = self.i16(at) y = self.i16(at + 2) at += 4
+            } else {
                 x = (self.u8(at) ^ 128) - 128
                 y = (self.u8(at + 1) ^ 128) - 128
                 at += 2
@@ -334,9 +378,15 @@ impl Tables {
             let mut mb = 0.0
             let mut mc = 0.0
             let mut md = 1.0
-            if flags & 8 != 0 { ma = self.part(at) md = ma at += 2 }
-            if flags & 64 != 0 { ma = self.part(at) md = self.part(at + 2) at += 4 }
-            if flags & 128 != 0 { ma = self.part(at) mb = self.part(at + 2) mc = self.part(at + 4) md = self.part(at + 6) at += 8 }
+            if flags & 8 != 0 {
+                ma = self.part(at) md = ma at += 2
+            }
+            if flags & 64 != 0 {
+                ma = self.part(at) md = self.part(at + 2) at += 4
+            }
+            if flags & 128 != 0 {
+                ma = self.part(at) mb = self.part(at + 2) mc = self.part(at + 4) md = self.part(at + 6) at += 8
+            }
             let ox = Float64(x)
             let oy = Float64(y)
             self.trace(g, p, ma * a + mb * c, ma * b + mb * d, mc * a + md * c, mc * b + md * d, ox * a + oy * c + dx, ox * b + oy * d + dy, deep + 1)
@@ -363,7 +413,9 @@ impl Tables {
                 let n = self.u16(index)
                 let bias = if n < 1240 { 107 } else if n < 33900 { 1131 } else { 32768 }
                 let (s, e) = self.entry(index, Int64(m.stack.pop() ?? 0.0) + bias)
-                if deep < 10 { self.run(m, s, e, deep + 1) }
+                if deep < 10 {
+                    self.run(m, s, e, deep + 1)
+                }
             } else if b == 11 { return
             } else if b == 12 { m.flex(self.u8(at)) at += 1
             } else { at += m.step(b) }
@@ -383,17 +435,25 @@ impl Tables {
         self.run(m, from, end, 0)
         m.path.close()
         let mut out: Array<Float64> = []
-        for i in 0..m.path.lines.length { out.push(m.path.lines[i] * (if i % 2 == 0 { scale } else { -scale })) }
+        for i in 0..m.path.lines.length {
+            out.push(m.path.lines[i] * (if i % 2 == 0 { scale } else { -scale }))
+        }
         return out
     }
 
     /// The local subroutines of glyph `g`.
     fn localOf(self, g: Int64) -> Int64 {
-        if self.dicts == 0 { return self.local }
+        if self.dicts == 0 {
+            return self.local
+        }
         let mut n = 0
-        if self.u8(self.select) == 0 { n = self.u8(self.select + 1 + g) } else {
+        if self.u8(self.select) == 0 {
+            n = self.u8(self.select + 1 + g)
+        } else {
             let mut i = 0
-            while i < self.u16(self.select + 1) && self.u16(self.select + 3 + i * 3) <= g { i += 1 }
+            while i < self.u16(self.select + 1) && self.u16(self.select + 3 + i * 3) <= g {
+                i += 1
+            }
             n = self.u8(self.select + 3 + i * 3 - 1)
         }
         let (from, end) = self.entry(self.dicts, n)
@@ -414,7 +474,9 @@ impl Tables {
                 for k in 0..fewer(self.u16(feature + 2), left) {
                     left -= 1
                     let n = self.u16(feature + 4 + k * 2)
-                    if !seen.includes(n) && seen.length < 64 { seen.push(n) }
+                    if !seen.includes(n) && seen.length < 64 {
+                        seen.push(n)
+                    }
                 }
             }
         }
@@ -423,12 +485,18 @@ impl Tables {
             for k in 0..fewer(self.u16(lookup + 4), 1024 - self.pairs.length) {
                 let mut at = lookup + self.u16(lookup + 6 + k * 2)
                 let mut kind = self.u16(lookup)
-                if kind == 9 { kind = self.u16(at + 2) at += self.u32(at + 4) }
-                if kind == 2 && n < self.u16(lookups) { self.pairs.push(Pairs { at: at, lookup: n }) }
+                if kind == 9 {
+                    kind = self.u16(at + 2) at += self.u32(at + 4)
+                }
+                if kind == 2 && n < self.u16(lookups) {
+                    self.pairs.push(Pairs { at: at, lookup: n })
+                }
             }
         }
         let old = self.table("kern")
-        if self.pairs.length == 0 && old > 0 && self.u16(old) == 0 && self.u16(old + 8) >> 8 == 0 { self.kerns = old + 10 }
+        if self.pairs.length == 0 && old > 0 && self.u16(old) == 0 && self.u16(old + 8) >> 8 == 0 {
+            self.kerns = old + 10
+        }
     }
 
     /// Which entry of the coverage table at `at` glyph `g` has, or -1.
@@ -441,7 +509,13 @@ impl Tables {
             let row = at + 4 + mid * (if ranges { 6 } else { 2 })
             let first = self.u16(row)
             let last = if ranges { self.u16(row + 2) } else { first }
-            if g > last { low = mid + 1 } else if g < first { high = mid } else { return if ranges { self.u16(row + 4) + g - first } else { mid } }
+            if g > last {
+                low = mid + 1
+            } else if g < first {
+                high = mid
+            } else {
+                return if ranges { self.u16(row + 4) + g - first } else { mid }
+            }
         }
         return -1
     }
@@ -457,7 +531,13 @@ impl Tables {
         while low < high {
             let mid = (low + high) / 2
             let row = at + 4 + mid * 6
-            if g > self.u16(row + 2) { low = mid + 1 } else if g < self.u16(row) { high = mid } else { return self.u16(row + 4) }
+            if g > self.u16(row + 2) {
+                low = mid + 1
+            } else if g < self.u16(row) {
+                high = mid
+            } else {
+                return self.u16(row + 4)
+            }
         }
         return 0
     }
@@ -472,7 +552,13 @@ impl Tables {
             let mid = (low + high) / 2
             let here = at + mid * size
             let held = if both { self.u32(here) } else { self.u16(here) }
-            if key > held { low = mid + 1 } else if key < held { high = mid } else { return here }
+            if key > held {
+                low = mid + 1
+            } else if key < held {
+                high = mid
+            } else {
+                return here
+            }
         }
         return 0
     }
@@ -495,7 +581,9 @@ impl Tables {
                 if self.u16(p.at) == 1 {
                     let set = p.at + self.u16(p.at + 10 + n * 2)
                     let found = self.row(set + 2, self.u16(set), size + 2, a, b, false)
-                    if found > 0 { held = found + 2 }
+                    if found > 0 {
+                        held = found + 2
+                    }
                 } else {
                     let x = self.classOf(p.at + self.u16(p.at + 8), a)
                     let y = self.classOf(p.at + self.u16(p.at + 10), b)
@@ -503,7 +591,9 @@ impl Tables {
                 }
                 if held > 0 {
                     done = p.lookup
-                    if first & 4 != 0 { by += self.i16(held + 2 * bits(first & 3)) }
+                    if first & 4 != 0 {
+                        by += self.i16(held + 2 * bits(first & 3))
+                    }
                 }
             }
         }
@@ -521,7 +611,9 @@ impl Path {
     }
 
     fn close(modify self) {
-        if self.x != self.sx || self.y != self.sy { self.line(self.sx, self.sy) }
+        if self.x != self.sx || self.y != self.sy {
+            self.line(self.sx, self.sy)
+        }
     }
 
     fn line(modify self, x: Float64, y: Float64) {
@@ -529,7 +621,9 @@ impl Path {
         if self.left < 0 {
             return
         }
-        for v in [self.x, self.y, x, y] { self.lines.push(v) }
+        for v in [self.x, self.y, x, y] {
+            self.lines.push(v)
+        }
         self.x = x
         self.y = y
     }
@@ -562,7 +656,11 @@ impl Path {
             let t = Float64(i) / Float64(n)
             let u = 1.0 - t
             let (p, q, r, s) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t)
-            if i < n { self.line(p * ax + q * bx + r * cx + s * x, p * ay + q * by + r * cy + s * y) } else { self.line(x, y) }
+            if i < n {
+                self.line(p * ax + q * bx + r * cx + s * x, p * ay + q * by + r * cy + s * y)
+            } else {
+                self.line(x, y)
+            }
         }
     }
 }
@@ -577,7 +675,9 @@ impl Machine {
 
     /// Two curves given with fewer numbers.
     fn flex(modify self, op: Int64) {
-        if op == 35 { self.curve(0) self.curve(6) }
+        if op == 35 {
+            self.curve(0) self.curve(6)
+        }
         if op == 34 {
             let (a, b, c, d, e, f, g) = (self.at(0), self.at(1), self.at(2), self.at(3), self.at(4), self.at(5), self.at(6))
             self.path.curve(a, 0.0, b, c, d, 0.0)
@@ -592,12 +692,18 @@ impl Machine {
         if op == 37 {
             let mut x = 0.0
             let mut y = 0.0
-            for i in 0..5 { x += self.at(i * 2) y += self.at(i * 2 + 1) }
+            for i in 0..5 {
+                x += self.at(i * 2) y += self.at(i * 2 + 1)
+            }
             let along = (if x < 0.0 { -x } else { x }) > (if y < 0.0 { -y } else { y })
             let last = self.at(10)
             self.curve(0)
             let (a, b, c, d) = (self.at(6), self.at(7), self.at(8), self.at(9))
-            if along { self.path.curve(a, b, c, d, last, -y) } else { self.path.curve(a, b, c, d, -x, last) }
+            if along {
+                self.path.curve(a, b, c, d, last, -y)
+            } else {
+                self.path.curve(a, b, c, d, -x, last)
+            }
         }
         self.stack = []
     }
@@ -610,7 +716,9 @@ impl Machine {
         if op == 1 || op == 3 || op == 18 || op == 23 || op == 19 || op == 20 {
             self.hints += n / 2
             self.first = false
-            if op == 19 || op == 20 { skip = (self.hints + 7) / 8 }
+            if op == 19 || op == 20 {
+                skip = (self.hints + 7) / 8
+            }
         } else if op == 21 || op == 22 || op == 4 || op == 14 {
             // The first of these may have the glyph's width before its own numbers.
             let own = if op == 21 { 2 } else if op == 14 { 0 } else { 1 }
@@ -618,28 +726,48 @@ impl Machine {
             self.first = false
             let x = self.path.x + (if op == 4 { 0.0 } else { self.at(k) })
             let y = self.path.y + (if op == 21 { self.at(k + 1) } else if op == 4 { self.at(k) } else { 0.0 })
-            if op == 14 { self.done = true } else { self.path.move(x, y) }
+            if op == 14 {
+                self.done = true
+            } else {
+                self.path.move(x, y)
+            }
         } else if op == 5 || op == 25 {
             let end = if op == 25 { n - 6 } else { n }
             while i + 1 < end {
                 self.path.line(self.path.x + self.at(i), self.path.y + self.at(i + 1))
                 i += 2
             }
-            if op == 25 { self.curve(i) }
+            if op == 25 {
+                self.curve(i)
+            }
         } else if op == 6 || op == 7 {
             while i < n {
-                if (i % 2 == 0) == (op == 6) { self.path.line(self.path.x + self.at(i), self.path.y) } else { self.path.line(self.path.x, self.path.y + self.at(i)) }
+                if (i % 2 == 0) == (op == 6) {
+                    self.path.line(self.path.x + self.at(i), self.path.y)
+                } else {
+                    self.path.line(self.path.x, self.path.y + self.at(i))
+                }
                 i += 1
             }
         } else if op == 8 || op == 24 {
-            while i + 5 < n { self.curve(i) i += 6 }
-            if op == 24 { self.path.line(self.path.x + self.at(i), self.path.y + self.at(i + 1)) }
+            while i + 5 < n {
+                self.curve(i) i += 6
+            }
+            if op == 24 {
+                self.path.line(self.path.x + self.at(i), self.path.y + self.at(i + 1))
+            }
         } else if op == 26 || op == 27 {
             let mut side = 0.0
-            if n % 4 == 1 { side = self.at(0) i = 1 }
+            if n % 4 == 1 {
+                side = self.at(0) i = 1
+            }
             while i + 3 < n {
                 let (a, b, c, d) = (self.at(i), self.at(i + 1), self.at(i + 2), self.at(i + 3))
-                if op == 26 { self.path.curve(side, a, b, c, 0.0, d) } else { self.path.curve(a, side, b, c, d, 0.0) }
+                if op == 26 {
+                    self.path.curve(side, a, b, c, 0.0, d)
+                } else {
+                    self.path.curve(a, side, b, c, d, 0.0)
+                }
                 side = 0.0
                 i += 4
             }
@@ -648,7 +776,11 @@ impl Machine {
             while i + 3 < n {
                 let (a, b, c, d) = (self.at(i), self.at(i + 1), self.at(i + 2), self.at(i + 3))
                 let last = if n - i == 5 { self.at(i + 4) } else { 0.0 }
-                if level { self.path.curve(a, 0.0, b, c, last, d) } else { self.path.curve(0.0, a, b, c, d, last) }
+                if level {
+                    self.path.curve(a, 0.0, b, c, last, d)
+                } else {
+                    self.path.curve(0.0, a, b, c, d, last)
+                }
                 level = !level
                 i += 4
             }
@@ -661,7 +793,9 @@ impl Machine {
 /// How many bits of `flags` are set.
 fn bits(flags: Int64) -> Int64 {
     let mut n = 0
-    for i in 0..16 { n += flags >> i & 1 }
+    for i in 0..16 {
+        n += flags >> i & 1
+    }
     return n
 }
 
@@ -682,7 +816,9 @@ fn most(a: Float64, b: Float64) -> Float64 { return if a > b { a } else { b } }
 /// each row it crosses, how much of the row lies right of it; a running sum fills the row.
 fn filled(lines: Array<Float64>, size: Float64, shift: Float64, step: Float64) -> Drawn {
     let n = lines.length / 4
-    if n == 0 { return Drawn { w: 0, h: 0, left: 0, top: 0, step: step, ink: [] } }
+    if n == 0 {
+        return Drawn { w: 0, h: 0, left: 0, top: 0, step: step, ink: [] }
+    }
     let mut l = lines[0]
     let mut t = lines[1]
     let mut r = l
@@ -698,10 +834,14 @@ fn filled(lines: Array<Float64>, size: Float64, shift: Float64, step: Float64) -
     let w = floor(r + shift) + 1 - left
     let h = floor(b) + 1 - top
     let side = 32.0 * size + 64.0
-    if Float64(w) > side || Float64(h) > side || w * h > 16777216 { return Drawn { w: 0, h: 0, left: 0, top: 0, step: step, ink: [] } }
+    if Float64(w) > side || Float64(h) > side || w * h > 16777216 {
+        return Drawn { w: 0, h: 0, left: 0, top: 0, step: step, ink: [] }
+    }
     let across = w + 2
     let mut sums: Array<Float64> = []
-    for i in 0..across * h { sums.push(0.0) }
+    for i in 0..across * h {
+        sums.push(0.0)
+    }
     for k in 0..n {
         let x0 = lines[k * 4] + shift - Float64(left)
         let y0 = lines[k * 4 + 1] - Float64(top)
