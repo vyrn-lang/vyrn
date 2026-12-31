@@ -9,7 +9,7 @@
 /// A kernel has two forms, each after its number of words. A device without integers of 64 bits,
 /// or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
 
-import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
 /// binds: the most each device allows.
@@ -59,6 +59,8 @@ fn DECORATE() -> Int64 { return 71 }
 fn MEMBER_DECORATE() -> Int64 { return 72 }
 fn COMPOSITE_CONSTRUCT() -> Int64 { return 80 }
 fn COMPOSITE_EXTRACT() -> Int64 { return 81 }
+fn F_TO_U() -> Int64 { return 109 }
+fn F_TO_S() -> Int64 { return 110 }
 fn S_TO_F() -> Int64 { return 111 }
 fn U_TO_F() -> Int64 { return 112 }
 fn U_CONVERT() -> Int64 { return 113 }
@@ -841,12 +843,73 @@ impl Frame {
         return self.value(m, if sign { S_CONVERT() } else { U_CONVERT() }, m.int(bits, sign), [v])
     }
 
+    /// The float `v` without its fraction as `to`, an integer of 64 bits. Vulkan leaves a value out
+    /// of range undefined, so the device converts 0 in its place.
+    fn cut(modify self, m: modify Module, v: Int64, to: Kind) -> Int64 {
+        let word: Kind = IntKind { bits: 32, signed: true }
+        let int = m.held(word)
+        let bool = m.bool()
+        let ty = m.held(to)
+        let bits = self.value(m, BITCAST(), int, [v])
+        let magnitude = self.value(m, BIT_AND(), int, [bits, m.constant(word, 0x7fffffff)])
+        let below = self.value(m, S_LESS(), bool, [bits, m.constant(word, 0)])
+        let number = self.value(m, S_LESS_EQUAL(), bool, [magnitude, m.constant(word, 0x7f800000)])
+        // The bits of 2^63 and of 2^64.
+        let mut fits = self.value(m, S_LESS(), bool, [magnitude, m.constant(word, if signed(to) { 0x5f000000 } else { 0x5f800000 })])
+        if !signed(to) {
+            fits = self.value(m, LOGICAL_AND(), bool, [fits, self.value(m, LOGICAL_NOT(), bool, [below])])
+        }
+        let inside = self.value(m, SELECT(), m.held(Float32Kind {}), [fits, v, m.constant(Float32Kind {}, 0)])
+        let made = self.value(m, if signed(to) { F_TO_S() } else { F_TO_U() }, ty, [inside])
+        let least = m.constant(to, if signed(to) { 1 << 63 } else { 0 })
+        let most = m.constant(to, if signed(to) { ~(1 << 63) } else { -1 })
+        let end = self.value(m, SELECT(), ty, [below, least, most])
+        let past = self.value(m, SELECT(), ty, [number, end, m.constant(to, 0)])
+        return self.value(m, SELECT(), ty, [fits, made, past])
+    }
+
+    /// [`Frame::cut`] into two words. Each product, difference and conversion here is exact.
+    fn cutWords(modify self, m: modify Module, v: Int64, to: Kind) -> Int64 {
+        let kind: Kind = Float32Kind {}
+        let float = m.held(kind)
+        let int = m.held(unsigned(32))
+        let bool = m.bool()
+        let bits = self.asWord(m, v, kind)
+        let magnitude = self.word32(m, BIT_AND(), bits, m.index(0x7fffffff))
+        let sign = self.signs(m, bits)
+        let below = self.value(m, I_NOT_EQUAL(), bool, [sign, m.index(0)])
+        let number = self.value(m, U_LESS_EQUAL(), bool, [magnitude, m.index(0x7f800000)])
+        // The bits of 2^63 and of 2^64.
+        let mut fits = self.value(m, U_LESS(), bool, [magnitude, m.index(if signed(to) { 0x5f000000 } else { 0x5f800000 })])
+        if !signed(to) {
+            fits = self.value(m, LOGICAL_AND(), bool, [fits, self.value(m, LOGICAL_NOT(), bool, [below])])
+        }
+        let size = self.value(m, BITCAST(), float, [self.pick(m, fits, magnitude, m.index(0))])
+        // Times 2^-32, and what the high word leaves, by the bits of 2^32.
+        let high = self.value(m, F_TO_U(), int, [self.value(m, F_MUL(), float, [size, m.constant(kind, 0x2f800000)])])
+        let whole = self.value(m, F_MUL(), float, [self.value(m, U_TO_F(), float, [high]), m.constant(kind, 0x4f800000)])
+        let low = self.value(m, F_TO_U(), int, [self.value(m, F_SUB(), float, [size, whole])])
+        let made = self.negated(m, to, self.pair(m, low, high), self.pair(m, sign, sign))
+        let mut words: Array<Int64> = []
+        for i in 0..2 {
+            let least = if signed(to) && i == 1 { 1 << 31 } else { 0 }
+            let most = if signed(to) && i == 1 { 0x7fffffff } else { 0xffffffff }
+            let end = self.pick(m, below, m.index(least), m.index(most))
+            let past = self.pick(m, number, end, m.index(0))
+            words.push(self.pick(m, fits, self.half(m, made, i), past))
+        }
+        return self.pair(m, words[0], words[1])
+    }
+
     fn converted(modify self, m: modify Module, v: Int64, from: Kind, to: Kind) -> Int64 {
         if isFloat(to) {
             if m.splits(from) {
                 return self.rounded(m, v, signed(from))
             }
             return if isFloat(from) { v } else { self.value(m, if signed(from) { S_TO_F() } else { U_TO_F() }, m.held(to), [v]) }
+        }
+        if isFloat(from) {
+            return if m.splits(to) { self.cutWords(m, v, to) } else { self.cut(m, v, to) }
         }
         if m.splits(from) && m.splits(to) {
             return v
@@ -1025,6 +1088,7 @@ impl Frame {
                 Ones => both,
                 Negate => both,
                 Not => both,
+                Root => both,
             }
         } else {
             let plain = self.asWord(m, a, kind)
@@ -1043,12 +1107,17 @@ impl Frame {
             Ones => self.value(m, BIT_COUNT(), int, [a]),
             Negate => a,
             Not => a,
+            Root => a,
         }
     }
 
     fn unary(modify self, m: modify Module, op: UnaryOp, kind: Kind, a: Int64) -> Int64 {
         let ty = m.held(kind)
+        if let Root = op {
+            m.refuse(refused(self.at, self.line, "a square root of a `Float32`, which a GPU rounds in its own way"))
+        }
         return match op {
+            Root => a,
             Not => self.narrowed(m, self.value(m, if isBool(kind) { LOGICAL_NOT() } else { BIT_NOT() }, ty, [a]), kind),
             Leading => self.counted(m, op, kind, a),
             Trailing => self.counted(m, op, kind, a),

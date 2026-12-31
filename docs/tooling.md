@@ -681,8 +681,7 @@ compile, except `--contract`.
   no effect but `trap`; it traps only by a kept check or a `panic`, which ends
   the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
-  and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
+  array or record of them, so `Float64` is a named reason; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
   integers and `Bool`, `packed` for 8- and 16-bit integers held in `u32`

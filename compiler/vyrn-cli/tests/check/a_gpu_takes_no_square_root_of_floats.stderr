@@ -1,0 +1,1 @@
+error: a device cannot run the lambda of line 6: it has a square root of a `Float32`, which a GPU rounds in its own way, at line 6
