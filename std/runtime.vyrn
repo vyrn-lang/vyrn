@@ -682,7 +682,9 @@ fn mapHash(p: Int32, n: Int32) -> UInt64 {
     } else if n > 0 {
         last = UInt64(load8(p)) << 16 | UInt64(load8(p + n / 2)) << 8 | UInt64(load8(p + n - 1))
     }
-    return mapMix(h ^ last)
+    // A bit of the text's high half reaches the low bits, which pick the bucket,
+    // only in the second step.
+    return mapMix(mapMix(h ^ last))
 }
 
 /// One step of `mapHash`: the product carries each bit up, and the shift brings
