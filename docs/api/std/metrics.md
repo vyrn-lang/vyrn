@@ -20,8 +20,9 @@ fn handle(req: Request) -> Response {
 
 A metric is declared once, by a `let` of a module, and shown from its first
 number on. A second declaration of a name is the same metric if it says the
-same, and otherwise traps. Each set of labels is a series of its own that stays until the program
-ends, so a label takes few values: a route, not a user's id.
+same, and otherwise traps. Each set of labels is a series of its own that
+stays until the program ends, so a label takes few values: a route, not a
+user's id.
 
 ## MetricName
 

@@ -96,8 +96,8 @@ The bytes of the file at `p`.
 fn writeFile<B>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
-Creates or truncates the file at `p` and writes `s`; `Ok(true)` when every
-byte was written.
+Creates or truncates the file at `p` and writes `b`, text or bytes.
+`Ok(true)` when every byte was written.
 
 ## appendFile
 
@@ -105,7 +105,8 @@ byte was written.
 fn appendFile<B>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
-Writes `s` at the end of the file at `p`, which is created if it is missing.
+Writes `b`, text or bytes, at the end of the file at `p`, which is created if
+it is missing.
 
 ## copyFile
 

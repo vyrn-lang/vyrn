@@ -121,13 +121,14 @@ export fn readFileBytes(p: String) -> Result<Array<UInt8>, FileError> {
     }
 }
 
-/// Creates or truncates the file at `p` and writes `s`; `Ok(true)` when every
-/// byte was written.
+/// Creates or truncates the file at `p` and writes `b`, text or bytes.
+/// `Ok(true)` when every byte was written.
 export fn writeFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
     return said(writeBytes(p, b.bytes()), "write", p)
 }
 
-/// Writes `s` at the end of the file at `p`, which is created if it is missing.
+/// Writes `b`, text or bytes, at the end of the file at `p`, which is created if
+/// it is missing.
 export fn appendFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
     return said(appendBytes(p, b.bytes()), "write", p)
 }
