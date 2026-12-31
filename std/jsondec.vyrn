@@ -19,7 +19,7 @@
 import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
-import { parseInt64, parseFloat32Range, parseFloat64Range, parseInt64Range, parseUInt64Range } from "std/num"
+import { digits, parseFloat32Range, parseFloat64Range, signed } from "std/num"
 import { arm, ifChain, ifChainOr } from "std/code"
 import { assertEq } from "std/assert"
 
@@ -364,7 +364,7 @@ export fn dInt64(p: modify JsonReader, path: String, seg: String, idx: Int64, is
 /// and `"+7"` would otherwise collapse into the key `"7"` with no Issue.
 export fn dIntKey(key: String, path: String, iss: modify Array<Issue>) -> Array<Int64> {
     let mut out: Array<Int64> = []
-    if let Some(n) = parseInt64(key) {
+    if let Some(n) = Int64.parse(key) {
         if n.toString() == key {
             out.push(n)
             return out
@@ -390,7 +390,7 @@ export fn dIntRange(
     }
     let start = p.pos
     if jr.skipJsonNumber(p) {
-        if let Some(n) = parseInt64Range(p.src, start, p.pos) {
+        if let Some(n) = signed(p.src, start, p.pos, 64) {
             if n >= lo && n <= hi {
                 out.push(n)
                 return out
@@ -402,7 +402,7 @@ export fn dIntRange(
 }
 
 /// A JSON integer-syntax number as an exact `UInt64` in `[0, hi]`.
-/// `parseInt64` cannot serve: it has no room above `Int64.max`.
+/// `Int64.parse` cannot serve: it has no room above `Int64.max`.
 export fn dUIntMax(
     p: modify JsonReader,
     path: String,
@@ -417,7 +417,7 @@ export fn dUIntMax(
     }
     let start = p.pos
     if jr.skipJsonNumber(p) {
-        if let Some(n) = parseUInt64Range(p.src, start, p.pos) {
+        if let Some(n) = digits(p.src, start, p.pos, 18446744073709551615) {
             if n <= hi {
                 out.push(n)
                 return out

@@ -31,7 +31,7 @@ import { assert, assertEq, panic } from "std/assert"
 import { base64DecodeBytes, hexEncodeBytes } from "std/codecs"
 import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
 import { Connection, Listener, NetError } from "std/net"
-import { float64Bits, float64FromBits, parseFloat64 } from "std/num"
+import { float64Bits, float64FromBits } from "std/num"
 import {
     Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
     SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
@@ -389,7 +389,7 @@ fn textValue(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
         }
     }
     if c.kind == 4 || c.kind == 5 {
-        if let Some(x) = parseFloat64(text) {
+        if let Some(x) = Float64.parse(text) {
             return SqlFloat(x)
         }
     }

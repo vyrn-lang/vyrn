@@ -10,8 +10,8 @@
 ///       fn expects() -> String { return "`low` or `high`" }
 ///   }
 
-import { parseFloat32, parseFloat64, parseInt64, parseUInt64 } from "std/num"
 import { assertEq } from "std/assert"
+import { digits, signed } from "std/num"
 
 export protocol Parse {
     /// The value `s` writes, all of it; `None` for any other text.
@@ -40,9 +40,8 @@ impl Parse for Bool {
 
 impl<N: UInt32> Parse for Int<N> {
     fn parse(s: String) -> Option<Int<N>> {
-        let Some(wide) = parseInt64(s) else { return None }
-        let n = Int<N>(wide)
-        return if Int64(n) == wide { Some(n) } else { None }
+        let Some(n) = signed(s, 0, s.byteLength, N) else { return None }
+        return Some(Int<N>(n))
     }
     fn expects() -> String {
         if N == 64 {
@@ -55,9 +54,9 @@ impl<N: UInt32> Parse for Int<N> {
 
 impl<N: UInt32> Parse for UInt<N> {
     fn parse(s: String) -> Option<UInt<N>> {
-        let Some(wide) = parseUInt64(s) else { return None }
-        let n = UInt<N>(wide)
-        return if UInt64(n) == wide { Some(n) } else { None }
+        let most: UInt64 = 0xffff_ffff_ffff_ffff
+        let Some(n) = digits(s, 0, s.byteLength, most >> UInt64(64 - N)) else { return None }
+        return Some(UInt<N>(n))
     }
     fn expects() -> String {
         if N == 64 {
@@ -69,7 +68,7 @@ impl<N: UInt32> Parse for UInt<N> {
 
 impl Parse for Float64 {
     fn parse(s: String) -> Option<Float64> {
-        return parseFloat64(s)
+        return Float64.parse(s)
     }
     fn expects() -> String {
         return "a number"
@@ -78,7 +77,7 @@ impl Parse for Float64 {
 
 impl Parse for Float32 {
     fn parse(s: String) -> Option<Float32> {
-        return parseFloat32(s)
+        return Float32.parse(s)
     }
     fn expects() -> String {
         return "a number"

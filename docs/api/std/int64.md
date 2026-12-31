@@ -9,9 +9,9 @@ needs no import.
 fn Int64.parse(s: String) -> Option<Int64>
 ```
 
-`s` as a decimal `Int64`: an optional `-`, then digits, all consumed;
-anything else is `None`. `acc * 10 + d` wraps, so `"9223372036854775808"`
-is `Int64.min` (`examples/numbytes.vyrn`). It reads no `+`.
+`s` as a decimal number: an optional `-`, then digits, and nothing else.
+`None` for any other text and for a number that does not fit. It reads
+no `+`.
 
 ## IntN.clz
 

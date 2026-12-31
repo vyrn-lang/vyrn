@@ -29,7 +29,6 @@ import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
 import { Parse } from "std/parse"
-import { parseInt64 } from "std/num"
 import { urlDecode } from "std/codecs"
 
 /// A page-load failure. The router renders the nearest `error.vyx`, or a
@@ -694,7 +693,7 @@ fn uiIsTypeName(spelling: String) -> Bool {
 /// Whether the scalar `spelling` is an integer: `Int` or `UInt`, then its size.
 fn uiIsInteger(spelling: String) -> Bool {
     let size = spelling.substring(if spelling.startsWith("U") { 1 } else { 0 }, spelling.byteLength)
-    return size.startsWith("Int") && parseInt64(size.substring(3, size.byteLength)) != None
+    return size.startsWith("Int") && Int64.parse(size.substring(3, size.byteLength)) != None
 }
 
 /// An integer's own digits, so a link to `/users/ada` is refused where it is

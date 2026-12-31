@@ -18,34 +18,15 @@ the same way; overflow is an exponent field past its maximum. At most 800
 significant digits are kept; a dropped nonzero digit sets a sticky flag
 that turns an exact tie into a round-up.
 
-## parseFloat64
-
-```vyrn
-fn parseFloat64(s: String) -> Option<Float64>
-```
-
-Decimal text as a correctly rounded `Float64`, or `None` if the text is not
-a number. The whole string must match. Too large is `inf` and too small is a
-signed zero, as in every IEEE-754 text conversion.
-
 ## parseFloat64Range
 
 ```vyrn
 fn parseFloat64Range(s: String, start: Int64 where value >= 0, end: Int64 where value >= start && value <= s.byteLength) -> Option<Float64>
 ```
 
-`parseFloat64` of the bytes `s[start..end]`, read in place: a reader parses
+`Float64.parse` of the bytes `s[start..end]`, read in place: a reader parses
 a number of its source without copying it out. `0 <= start <= end <=
 s.byteLength`, or an index traps.
-
-## parseFloat32
-
-```vyrn
-fn parseFloat32(s: String) -> Option<Float32>
-```
-
-Decimal text as a `Float32`, rounded once: decimal -> `Float64` ->
-`Float32` rounds twice and is wrong near a `Float32` tie.
 
 ## parseFloat32Range
 
@@ -53,41 +34,27 @@ Decimal text as a `Float32`, rounded once: decimal -> `Float64` ->
 fn parseFloat32Range(s: String, start: Int64 where value >= 0, end: Int64 where value >= start && value <= s.byteLength) -> Option<Float32>
 ```
 
-`parseFloat32` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+`Float32.parse` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+It rounds once: a `Float64` made a `Float32` rounds twice and is wrong near
+a `Float32` tie.
 
-## parseInt64
-
-```vyrn
-fn parseInt64(s: String) -> Option<Int64>
-```
-
-Decimal text as an exact `Int64`, or `None` if it is not an integer or does
-not fit. `"9223372036854775808"` is `None`; the `parse` builtin wraps it.
-
-## parseInt64Range
+## digits
 
 ```vyrn
-fn parseInt64Range(s: String, start: Int64 where value >= 0, end: Int64 where value >= start && value <= s.byteLength) -> Option<Int64>
+fn digits(s: String, start: Int64 where value >= 0, end: Int64 where value <= s.byteLength, most: UInt64) -> Option<UInt64>
 ```
 
-`parseInt64` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+The number that the decimal digits `s[start..end]` write, at most `most`;
+`None` for no digit, another character or a larger number.
 
-## parseUInt64
+## signed
 
 ```vyrn
-fn parseUInt64(s: String) -> Option<UInt64>
+fn signed(s: String, start: Int64 where value >= 0, end: Int64 where value <= s.byteLength, bits: Int64 where value >= 1 && value <= 64) -> Option<Int64>
 ```
 
-Decimal text as an exact `UInt64`, or `None`. No sign is accepted, not
-even `+`.
-
-## parseUInt64Range
-
-```vyrn
-fn parseUInt64Range(s: String, start: Int64 where value >= 0, end: Int64 where value >= start && value <= s.byteLength) -> Option<UInt64>
-```
-
-`parseUInt64` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+The number that `s[start..end]` writes, an optional `-` and then digits, if
+a signed integer of `bits` bits holds it.
 
 ## f64Str
 
@@ -95,7 +62,7 @@ fn parseUInt64Range(s: String, start: Int64 where value >= 0, end: Int64 where v
 fn f64Str(x: Float64) -> String
 ```
 
-The shortest decimal that `parseFloat64` reads back as `x`, and of those the
+The shortest decimal that `Float64.parse` reads back as `x`, and of those the
 nearest to it. `print` and `.toString()` on a `Float64` call it.
 
 The text always has a point, so it reads as a float: `1.0`. From 10^16 up
@@ -108,7 +75,7 @@ finite float is a Vyrn literal and a JSON number.
 fn f32Str(x: Float32) -> String
 ```
 
-The shortest decimal that `parseFloat32` reads back as `x`, written as
+The shortest decimal that `Float32.parse` reads back as `x`, written as
 `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
 
 ## toFixed

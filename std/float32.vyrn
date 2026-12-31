@@ -1,9 +1,24 @@
 /// The home of `Float32`: its builtin methods, which the machine supplies.
 
+import { assertEq } from "std/assert"
+import { parseFloat32Range } from "std/num"
+
 /// A 32-bit IEEE-754 float, whose operations are the compiler's.
 export intrinsic type Float32
 
 impl Float32 {
+    /// `s` as a decimal number, as `Float64.parse` reads it, rounded once to the
+    /// nearest `Float32`.
+    fn parse(s: String) -> Option<Float32> {
+        return parseFloat32Range(s, 0, s.byteLength)
+    }
+
     /// The correctly rounded square root; NaN below zero, and -0.0 at -0.0.
     intrinsic fn sqrt(self) -> Float32
+}
+
+test "single precision rounds once, not twice" {
+    assertEq(match Float32.parse("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
+    assertEq(match Float32.parse("1e40") { Some(v) => v.toString(), None => "None" }, "inf")
+    assertEq(match Float32.parse("1e-50") { Some(v) => v.toString(), None => "None" }, "0.0")
 }
