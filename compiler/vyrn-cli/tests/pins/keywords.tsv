@@ -17,9 +17,9 @@ return	Tok::Return	1	1	0	2
 true	Tok::True	1	9	1	11
 false	Tok::False	1	6	1	8
 type	Tok::Type	1	9	0	10
-where	Tok::Where	1	9	0	10
+where	Tok::Where	1	10	0	11
 match	Tok::Match	1	1	0	2
 region	Tok::Region	1	1	0	2
 break	Tok::Break	1	1	0	2
 continue	Tok::Continue	1	1	0	2
-all		23	85	8	116
+all		23	86	8	117

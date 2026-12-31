@@ -5,10 +5,16 @@
 /// an `impl`, and is then an option of `std/cli` and a route parameter of
 /// `std/ui`:
 ///
-///   impl Parse for Level {
-///       fn parse(s: String) -> Option<Level> { .. }
-///       fn expects() -> String { return "`low` or `high`" }
-///   }
+/// ```vyrn
+/// impl Parse for Level {
+///     fn parse(s: String) -> Option<Level> {
+///         return if s == "low" { Some(Low) } else if s == "high" { Some(High) } else { None }
+///     }
+///     fn expects() -> String {
+///         return "`low` or `high`"
+///     }
+/// }
+/// ```
 
 import { parseFloat32, parseFloat64, parseInt64, parseUInt64 } from "std/num"
 import { assertEq } from "std/assert"
