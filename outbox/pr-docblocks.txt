@@ -1,0 +1,36 @@
+kind: pr
+head: std-doc-blocks-name-their-language
+base: main
+title: fix(std): code on the std pages has the colours of its language
+
+Code on the std pages has the right colours: each block of a std doc comment names its language, and prose that stood in a code block is a list or a table.
+
+## What changed
+
+- std's doc comments held 38 blocks that were only indented, in 23 files. `site/app/apidoc.vyrn` coloured each one as Vyrn, `.vyx` files, JSON and columns of English among them. Code is now a fence with its language, and prose is a list or a table.
+- A form with a placeholder is an example with real names: `gen fn <TagName>(...)` in `std/vyx` is a small `Icon` provider, and `POST /<Service>.<Procedure>` in `std/connect` is a real call.
+- `docMarkdown` no longer makes Vyrn out of a block that is indented or has no language.
+- The test `doc::a_code_block_in_std_names_its_language_and_parses` refuses a block that is only indented, a fence without a language, and Vyrn or JSON that does not parse. It holds for every module of std, with no list of files. It found three examples in `std/ui` and `std/http` with the old `|x| ...` lambda.
+- `std/highlight` colours `contract`, `theorem`, `effects`, `extern`, `intrinsic`, `fork`, `as` and `test` as keywords where they are keywords, and `state` in a `.vyx` script. Its rule for `read` could not hold, because it asked for a letter and for no letter at the same place.
+- A signature on a std page has the colours of the examples below it, and a line that wraps does not break inside `->`.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| std blocks that name no language | 38 | 0 |
+| lines of `site/app/apidoc.vyrn` | 404 | 358 |
+| refusals lost / gained | | 0 / 0 |
+| allocations, 388 programs, worst case | | +0.065% (`examples/pagesdemo.vyrn`) |
+
+46 rows of the wasm manifest move, because a trap's text holds a line number of std. `examples/expected/htmlrefuse.stderr` and `slots.stderr` print such a number.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo nextest run --release --workspace`: 2,429 passed
+- [x] ignored suites: kernel, effects, typed, coretables, verdicts, given, syntaxgate, whyproofs, leanexport, refusaldoc, fuel and residue passed; canon, fn-verdicts, fixtures and the wasm manifest rewritten and read
+- [x] corpus diff against the base, 2,810 roots: empty
+- [x] `vyrn doc --std --verify`, `vyrn test` on `site/export.vyrn` and each `site/app` file, 167 site tests, 215 web and extension tests, 197 editor server tests
+- [x] `std/proofs.lock` holds as it is: `std_s_proofs_are_what_the_record_holds` passed
+- Not run: shapesweep, coredrive, modelgate, guardmut, compiler_scaling, gpu
