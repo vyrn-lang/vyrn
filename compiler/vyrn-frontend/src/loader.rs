@@ -5979,6 +5979,9 @@ fn generator_cache_key(
     call: &GenCall<'_>,
     opts: &LoadOptions,
 ) -> String {
+    // One entry for the call and what it runs ([`Arity::run`]): `call` holds the
+    // arguments the call writes.
+    let name = crate::ast::full_name(name).unwrap_or(name);
     let mut blob: Vec<u8> = Vec::new();
     let mut aliases: Vec<_> = opts.aliases.iter().collect();
     aliases.sort();

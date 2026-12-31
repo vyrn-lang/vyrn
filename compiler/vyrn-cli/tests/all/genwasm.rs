@@ -1286,6 +1286,48 @@ fn main() -> Int64 {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A cached call that leaves out its defaults reads what one that writes them
+/// reads: the generator's module, which the entry stands for, is not parsed.
+#[test]
+fn a_cached_call_with_defaults_does_not_read_its_generator() {
+    let dir = std::env::temp_dir().join(format!("vyrn_genwasm_warm_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("parts")).unwrap();
+    std::fs::write(
+        dir.join("parts/hello.vyx"),
+        "<template>\n<p>hello</p>\n</template>\n",
+    )
+    .unwrap();
+    let lines = |name: &str, call: &str| {
+        let file = dir.join(name);
+        let src = format!(
+            "import {{ components }} from \"std/vyx\"\nimport {{ hello }} from {call}\n\n\
+             fn main() -> Int64 {{\n    let h = hello()\n    return 0\n}}\n"
+        );
+        std::fs::write(&file, src).unwrap();
+        let check = || {
+            let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+                .env("VYRN_BUILD_PROFILE", "1")
+                .env("VYRN_GEN_CACHE_DIR", dir.join("cache"))
+                .arg("check")
+                .arg(&file)
+                .output()
+                .unwrap();
+            let table = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{table}");
+            let row = table.lines().find_map(|l| l.strip_prefix("lines read"));
+            row.and_then(|r| r.trim().parse::<usize>().ok())
+                .unwrap_or_else(|| panic!("no count of the lines read:\n{table}"))
+        };
+        check();
+        check()
+    };
+    let few = lines("few.vyrn", "components(\"./parts\")");
+    let all = lines("all.vyrn", "components(\"./parts\", \"\", \"\")");
+    assert_eq!(few, all);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_settled_generator_that_gained_a_default_still_takes_its_call() {
     let t = StdTool::new("tool_default_later");
