@@ -133,10 +133,20 @@ fn ready_hosts() {
         "wasi_host.c has no place for a program"
     );
     let main = main.replace(mark, &read(&own.join("host"), "program.h"));
+    let target = |of: &str| std::env::var(format!("CARGO_CFG_TARGET_{of}")).unwrap_or_default();
+    let names = read(&own.join("host"), "names.h");
     let ops = read(&host, "wasi_ops.h");
     let process = ["process.h", "process.c", "wasi_process.c"].map(|p| read(&host, p));
     let texts = [
-        ("host", main),
+        // A Windows executable names none of its functions, so a table names them.
+        (
+            "host",
+            if target("OS") == "windows" {
+                main + &names
+            } else {
+                main
+            },
+        ),
         ("ops", ops.clone() + &read(&host, "wasi_ops.c")),
         ("socket", ops.clone() + &read(&host, "wasi_socket.c")),
         ("process", ops + &process.concat()),
@@ -147,25 +157,59 @@ fn ready_hosts() {
         read(&own.join("host"), part);
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+    let compiler = match (target("OS").as_str(), target("ARCH").as_str()) {
+        ("linux", "x86_64") => {
+            let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+            Some((cc.to_command(), &["-fPIE", "-pie", "-pthread"][..]))
+        }
+        // The texts are written for clang, and `cc` finds Microsoft's compiler.
+        ("windows", "x86_64") => {
+            let clang = clang();
+            if clang.is_none() {
+                println!("cargo:warning=found no clang, so `vyrn build --quick` will need one");
+            }
+            clang.map(|exe| {
+                let mut c = Command::new(exe);
+                c.arg("-O2");
+                (c, &["-lbcrypt", "-lws2_32", "-Wl,/Brepro"][..])
+            })
+        }
+        _ => None,
+    };
+    for (name, text) in &texts {
+        std::fs::write(out.join(format!("ready-{name}.c")), text).expect("write a part");
+    }
     for (width, define) in [("32", None), ("64", Some("-DVYRN_WIDE"))] {
-        let to = out.join(format!("ready-host-{width}"));
+        let to = out.join(format!("ready-host-{width}.exe"));
         println!("cargo:rustc-env=VYRN_HOST_{width}={}", to.display());
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let Some((first, flags)) = &compiler else {
             std::fs::write(&to, "").expect("write no host");
             continue;
-        }
-        let mut c = cc.to_command();
-        c.args(["-fPIE", "-pie", "-pthread"]).args(define);
+        };
+        let mut c = Command::new(first.get_program());
+        c.args(first.get_args()).args(define);
+        c.envs(first.get_envs().filter_map(|(k, v)| Some((k, v?))));
         c.arg("-I").arg(own.join("host"));
-        for (name, text) in &texts {
-            let file = out.join(format!("ready-{name}.c"));
-            std::fs::write(&file, text).expect("write a part of the host");
-            c.arg(file);
-        }
-        let built = c.arg("-o").arg(&to).status().expect("run the C compiler");
+        c.args(
+            texts
+                .iter()
+                .map(|(name, _)| out.join(format!("ready-{name}.c"))),
+        );
+        let built = c.args(*flags).arg("-o").arg(&to).status();
+        let built = built.expect("run the C compiler");
         assert!(built.success(), "the C compiler could not build the host");
     }
+}
+
+/// The clang of a Windows machine, looked for where `vyrn build` looks for it.
+fn clang() -> Option<PathBuf> {
+    println!("cargo:rerun-if-env-changed=CLANG");
+    let named = std::env::var_os("CLANG").map(PathBuf::from);
+    let installed = PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe");
+    named
+        .into_iter()
+        .chain([PathBuf::from("clang"), installed])
+        .find(|exe| Command::new(exe).arg("--version").output().is_ok())
 }
 
 fn shared_host(name: &str, parts: &[&str]) {

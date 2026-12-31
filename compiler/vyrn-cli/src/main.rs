@@ -468,7 +468,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
-        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the program itself, with no clang (x86-64 Linux; elsewhere clang builds it)"),
+        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the program itself, with no clang (x86-64 Linux and Windows; elsewhere clang builds it)"),
         Flag("--set", Some("name,.."), "settings the program's translators read, such as native-float for std/spirv"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[

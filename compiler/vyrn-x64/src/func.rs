@@ -140,9 +140,58 @@ pub(crate) struct Gen<'m, 'a> {
 pub struct Code {
     pub bytes: Vec<u8>,
     pub relocs: Vec<Reloc>,
+    /// What its start does to the stack, in order; nothing for a function that calls
+    /// none and keeps nothing.
+    pub frame: Vec<Step>,
 }
 
-fn size(t: ValType) -> Size {
+/// One step of a function's start, and where the code behind it begins.
+#[derive(Clone, Copy)]
+pub struct Step {
+    pub end: u32,
+    pub what: Stack,
+}
+
+#[derive(Clone, Copy)]
+pub enum Stack {
+    Push(Reg),
+    Room(i32),
+}
+
+/// What one access of a stack may skip: behind a stack lies one closed page.
+const STACK_PAGE: i32 = 4096;
+
+/// Starts a function: keeps `pushed` and makes `room`. A larger room is touched page by
+/// page first, so that a stack that ends faults, and Windows gives it its next page.
+pub(crate) fn enter(a: &mut Asm, pushed: &[Reg], room: i32) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut step = |a: &Asm, what| {
+        let end = a.code().len() as u32;
+        steps.push(Step { end, what });
+    };
+    for r in pushed {
+        a.push(*r);
+        step(a, Stack::Push(*r));
+    }
+    if room >= STACK_PAGE {
+        let all = room / STACK_PAGE * STACK_PAGE;
+        let next = a.label();
+        a.mov_imm(ROOM, 0);
+        a.bind(next);
+        a.alu_imm(Alu::Sub, Size::B8, ROOM, STACK_PAGE);
+        let page = Mem::at(Reg::Rsp, 0).plus(ROOM, 0);
+        a.alu_mem_imm(Alu::Cmp, Size::B4, page, 0);
+        a.alu_imm(Alu::Cmp, Size::B8, ROOM, -all);
+        a.jcc(Cond::Ne, next);
+    }
+    if room > 0 {
+        a.alu_imm(Alu::Sub, Size::B8, Reg::Rsp, room);
+        step(a, Stack::Room(room));
+    }
+    steps
+}
+
+pub(crate) fn size(t: ValType) -> Size {
     if t == ValType::I32 {
         Size::B4
     } else {
@@ -304,7 +353,9 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     for (k, x) in kept.iter().enumerate() {
         g.a.vload(*x, keep(k));
     }
-    g.a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, frame);
+    if frame > 0 {
+        g.a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, frame);
+    }
     for r in saved.iter().rev() {
         g.a.pop(*r);
     }
@@ -317,10 +368,7 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let (body, relocs) = g.a.finish();
 
     let mut a = Asm::new();
-    for r in &saved {
-        a.push(*r);
-    }
-    a.alu_imm(Alu::Sub, Size::B8, Reg::Rsp, frame);
+    let steps = enter(&mut a, &saved, frame);
     for (k, x) in kept.iter().enumerate() {
         a.vstore(keep(k), *x);
     }
@@ -366,7 +414,11 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
             ..r
         })
         .collect();
-    Ok(Code { bytes, relocs })
+    Ok(Code {
+        bytes,
+        relocs,
+        frame: steps,
+    })
 }
 
 impl Gen<'_, '_> {

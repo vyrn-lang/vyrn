@@ -354,7 +354,7 @@ fn a_quick_build_needs_no_tools() {
     let path = examples_dir().join("nbody.vyrn");
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {
-        let exe = dir.join("built");
+        let exe = dir.join("built.exe");
         let built = vyrn()
             .args(["build", "--quick"])
             .arg(&path)

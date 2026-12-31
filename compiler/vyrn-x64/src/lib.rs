@@ -6,11 +6,13 @@
 //! encodes them.
 
 pub mod asm;
+mod elf;
 mod func;
 mod homes;
 mod module;
 pub mod object;
 pub mod packed;
+mod pe;
 pub mod program;
 mod runtime;
 mod vector;
@@ -19,4 +21,7 @@ mod vector;
 pub const MEMORY_C: &str = include_str!("memory.c");
 
 /// Whether a program of this machine can hold what the generator writes.
-pub const HERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+pub const HERE: bool = cfg!(all(
+    any(target_os = "linux", target_os = "windows"),
+    target_arch = "x86_64"
+));

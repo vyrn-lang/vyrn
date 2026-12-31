@@ -199,10 +199,10 @@ impl Native {
         quick: bool,
     ) -> Result<Objects, ()> {
         if quick {
-            let own = if vyrn_x64::HERE {
+            let own = if cfg!(target_os = "linux") && vyrn_x64::HERE {
                 vyrn_x64::object::compile(module, vyrn_frontend::par::threads())
             } else {
-                Err("`--quick` writes machine code for x86-64 Linux only".to_string())
+                Err("`--quick` writes machine code only for x86-64, and on Windows only for programs without C libraries".to_string())
             };
             match own {
                 Ok(object) => return self.linked_to(object, foreign),

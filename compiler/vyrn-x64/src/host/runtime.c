@@ -1,6 +1,10 @@
 /* Traps, for the host that is ready before any program is. An access outside the memory
    and a stack that ran out both fault. The handler runs on a stack of its own. */
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <signal.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +17,39 @@ void wasm_rt_trap(wasm_rt_trap_t code) {
     WASM_RT_LONGJMP(g_wasm_rt_jmp_buf, code);
 }
 
+#ifdef _WIN32
+/* The handler runs on the stack that ran out, and `longjmp` walks it, which takes more
+   room than may be left. So the thread goes on from the saved registers instead. */
+static LONG WINAPI fault(EXCEPTION_POINTERS* at) {
+    const _JUMP_BUFFER* to = (const _JUMP_BUFFER*)&g_wasm_rt_jmp_buf;
+    CONTEXT* c = at->ContextRecord;
+    switch (at->ExceptionRecord->ExceptionCode) {
+        case EXCEPTION_ACCESS_VIOLATION: c->Rax = WASM_RT_TRAP_OOB; break;
+        case EXCEPTION_STACK_OVERFLOW: c->Rax = WASM_RT_TRAP_EXHAUSTION; break;
+        default: return EXCEPTION_CONTINUE_SEARCH;
+    }
+    c->Rbx = to->Rbx;
+    c->Rsp = to->Rsp;
+    c->Rbp = to->Rbp;
+    c->Rsi = to->Rsi;
+    c->Rdi = to->Rdi;
+    c->R12 = to->R12;
+    c->R13 = to->R13;
+    c->R14 = to->R14;
+    c->R15 = to->R15;
+    c->Rip = to->Rip;
+    c->MxCsr = to->MxCsr;
+    memcpy(&c->Xmm6, &to->Xmm6, 10 * sizeof c->Xmm6);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* `wasi_host.c` leaves each thread's stack room for the handler. */
+void wasm_rt_init_thread(void) {}
+
+void wasm_rt_init(void) {
+    AddVectoredExceptionHandler(1, fault);
+}
+#else
 /* The room around the memory is mapped and closed. The page below a stack is not mapped. */
 static void fault(int sig, siginfo_t* at, void* unused) {
     (void)sig;
@@ -41,6 +78,7 @@ void wasm_rt_init(void) {
     sigaction(SIGSEGV, &a, NULL);
     sigaction(SIGBUS, &a, NULL);
 }
+#endif
 
 /* The words of wabt's runtime, which every route prints. */
 const char* wasm_rt_strerror(wasm_rt_trap_t trap) {

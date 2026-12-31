@@ -7,7 +7,7 @@
 
 use crate::func::{self, Code, Helper, GLOBALS, PAGES};
 use crate::module::Module;
-use crate::runtime;
+use crate::runtime::{self, Abi};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use wasmparser::{ExternalKind, FuncType, ValType};
@@ -46,18 +46,19 @@ pub fn compile(wasm: &[u8], threads: usize) -> Result<Object, String> {
         let space = spaces.iter().position(|s| *s == i.space);
         let word = instance_of(&m, space.expect("each import's namespace is listed"));
         let ty = m.func_type(k as u32);
-        let stub = runtime::to_c(ty, first_c + k as u32, Some(word));
+        let stub = runtime::to_c(ty, first_c + k as u32, Some(word), Abi::SysV);
         code.push(stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?);
     }
     code.extend(bodies);
     for h in Helper::ALL {
-        code.push(runtime::helper(h, m.wide, trap, trap + 1));
+        code.push(runtime::helper(h, m.wide, trap, trap + 1, Abi::SysV));
     }
     let mut defined: Vec<(String, usize)> = Vec::new();
     for (name, kind, index) in &m.exports {
         if *kind == ExternalKind::Func {
             let ty = m.func_type(*index);
-            let stub = runtime::from_c(ty, *index).map_err(|e| format!("`{name}`: {e}"))?;
+            let stub =
+                runtime::from_c(ty, *index, Abi::SysV).map_err(|e| format!("`{name}`: {e}"))?;
             defined.push((export_name(name), code.len()));
             code.push(stub);
         }

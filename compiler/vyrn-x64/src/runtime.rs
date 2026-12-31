@@ -2,71 +2,136 @@
 //! functions the host calls, and the helpers one instruction is too short for.
 
 use crate::asm::{Alu, Asm, Cond, Lane, Mem, Narrow, Reg, Reloc, Size, Xmm};
-use crate::func::{Code, Helper, ARGS, INSTANCE, MEMORY};
+use crate::func::{enter, size, Code, Helper, Step, ARGS, INSTANCE, MEMORY};
 use crate::homes::is_float;
 use wasmparser::{FuncType, ValType};
 
-/// The registers C may change and a function of the module may not.
-const LOST: [Reg; 2] = [Reg::Rdi, Reg::R10];
-const LOST_FLOATS: std::ops::Range<u8> = 8..16;
+/// How C passes arguments, and what a C function keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Abi {
+    /// Linux and macOS.
+    SysV,
+    Windows,
+}
+
+impl Abi {
+    /// The registers of the first whole arguments.
+    fn args(self) -> &'static [Reg] {
+        match self {
+            Abi::SysV => &[Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9],
+            Abi::Windows => &[Reg::Rcx, Reg::Rdx, Reg::R8, Reg::R9],
+        }
+    }
+
+    /// The bytes on the stack that a C function may use for its register arguments.
+    fn shadow(self) -> i32 {
+        match self {
+            Abi::SysV => 0,
+            Abi::Windows => 32,
+        }
+    }
+
+    /// The registers C may change and a function of the module may not.
+    fn lost(self) -> (&'static [Reg], std::ops::Range<u8>) {
+        match self {
+            Abi::SysV => (&[Reg::Rdi, Reg::R10], 8..16),
+            Abi::Windows => (&[Reg::R10], 0..0),
+        }
+    }
+
+    /// The registers C keeps and a function of the module may change.
+    fn kept(self) -> (&'static [Reg], std::ops::Range<u8>) {
+        const SYSV: &[Reg] = &[Reg::Rbx, Reg::Rbp, Reg::R12, Reg::R13, INSTANCE, MEMORY];
+        const WINDOWS: &[Reg] = &[
+            Reg::Rbx,
+            Reg::Rbp,
+            Reg::R12,
+            Reg::R13,
+            INSTANCE,
+            MEMORY,
+            Reg::Rdi,
+            Reg::Rsi,
+        ];
+        match self {
+            Abi::SysV => (SYSV, 0..0),
+            Abi::Windows => (WINDOWS, 6..16),
+        }
+    }
+}
 
 fn at(base: Reg, disp: i32) -> Mem {
     Mem::at(base, disp)
 }
 
-fn code(a: Asm) -> Code {
+fn code(a: Asm, frame: Vec<Step>) -> Code {
     let (bytes, relocs): (Vec<u8>, Vec<Reloc>) = a.finish();
-    Code { bytes, relocs }
+    Code {
+        bytes,
+        relocs,
+        frame,
+    }
+}
+
+/// `room` bytes, or the next number after which a call behind `pushed` registers finds
+/// the stack at a multiple of 16.
+fn aligned(room: i32, pushed: usize) -> i32 {
+    room + (8 + 16 - (room + 8 * pushed as i32) % 16) % 16
 }
 
 /// Calls the C function `symbol` with the word at `first` of the instance, or the
 /// instance itself, and then the arguments of `ty`.
-pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>) -> Result<Code, String> {
+pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
     let ints = ty.params().iter().filter(|t| !is_float(**t)).count();
-    // C passes one fewer of the module's arguments in registers.
-    let in_regs = ARGS.len() - 1;
-    let on_stack = ints.saturating_sub(in_regs) as i32;
-    let floats = LOST_FLOATS.len() as i32;
-    let kept = 8 * on_stack;
-    let mut frame = kept + 16 * floats + 8 * LOST.len() as i32;
-    if frame % 16 != 8 {
-        frame += 8;
+    if abi == Abi::Windows && ints != ty.params().len() {
+        return Err("an import that takes a float".into());
     }
+    let (lost, lost_floats) = abi.lost();
+    // The first of C's registers is the word's.
+    let regs = &abi.args()[1..];
+    let on_stack = ints.saturating_sub(regs.len()) as i32;
+    let kept = abi.shadow() + 8 * on_stack;
+    let floats = lost_floats.len() as i32;
+    let frame = aligned(kept + 16 * floats + 8 * lost.len() as i32, 0);
+    let float = |k: usize| at(Reg::Rsp, kept + 16 * k as i32);
+    let int = |k: usize| at(Reg::Rsp, kept + 16 * floats + 8 * k as i32);
     let mut a = Asm::new();
-    a.alu_imm(Alu::Sub, Size::B8, Reg::Rsp, frame);
-    for k in 0..on_stack {
-        let r = if k == 0 {
-            ARGS[in_regs]
-        } else {
-            a.load(Size::B8, Reg::R11, at(Reg::Rsp, frame + 8 * k));
-            Reg::R11
+    let steps = enter(&mut a, &[], frame);
+    // Those on the stack first, since the moves behind them take their registers.
+    for k in regs.len()..ints {
+        let r = match ARGS.get(k) {
+            Some(r) => *r,
+            None => {
+                let up = frame + 8 + 8 * (k - ARGS.len()) as i32;
+                a.load(Size::B8, Reg::R11, at(Reg::Rsp, up));
+                Reg::R11
+            }
         };
-        a.store(Size::B8, at(Reg::Rsp, 8 * k), r);
+        let to = abi.shadow() + 8 * (k - regs.len()) as i32;
+        a.store(Size::B8, at(Reg::Rsp, to), r);
     }
-    for (k, x) in LOST_FLOATS.enumerate() {
-        a.vstore(at(Reg::Rsp, kept + 16 * k as i32), Xmm(x));
+    for (k, x) in lost_floats.clone().enumerate() {
+        a.vstore(float(k), Xmm(x));
     }
-    for (k, r) in LOST.iter().enumerate() {
-        a.store(
-            Size::B8,
-            at(Reg::Rsp, kept + 16 * floats + 8 * k as i32),
-            *r,
-        );
+    for (k, r) in lost.iter().enumerate() {
+        a.store(Size::B8, int(k), *r);
     }
+    // From the last on: C's register for an argument is the module's for a later one.
+    for (to, from) in regs.iter().zip(ARGS).take(ints).rev() {
+        if *to != from {
+            a.mov(Size::B8, *to, from);
+        }
+    }
+    let word = abi.args()[0];
     match first {
-        Some(word) => a.load(Size::B8, Reg::Rdi, at(INSTANCE, word)),
-        None => a.mov(Size::B8, Reg::Rdi, INSTANCE),
+        Some(at_word) => a.load(Size::B8, word, at(INSTANCE, at_word)),
+        None => a.mov(Size::B8, word, INSTANCE),
     }
     a.call(symbol);
-    for (k, x) in LOST_FLOATS.enumerate() {
-        a.vload(Xmm(x), at(Reg::Rsp, kept + 16 * k as i32));
+    for (k, x) in lost_floats.enumerate() {
+        a.vload(Xmm(x), float(k));
     }
-    for (k, r) in LOST.iter().enumerate() {
-        a.load(
-            Size::B8,
-            *r,
-            at(Reg::Rsp, kept + 16 * floats + 8 * k as i32),
-        );
+    for (k, r) in lost.iter().enumerate() {
+        a.load(Size::B8, *r, int(k));
     }
     match ty.results() {
         [] | [ValType::I64 | ValType::F32 | ValType::F64] => {}
@@ -76,73 +141,78 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>) -> Result<Code, Stri
     }
     a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, frame);
     a.ret();
-    Ok(code(a))
+    Ok(code(a, steps))
 }
 
 /// The function `symbol` as C calls it, with the instance as the first argument.
-pub fn from_c(ty: &FuncType, symbol: u32) -> Result<Code, String> {
+pub fn from_c(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> {
     let ints = ty.params().iter().filter(|t| !is_float(**t));
-    if ints.clone().count() >= ARGS.len() || ty.results().len() > 1 {
+    let regs = &abi.args()[1..];
+    let few = ints.clone().count() <= regs.len();
+    if !few || ty.results().len() > 1 {
         return Err("an export with many arguments or results".into());
     }
-    let mut a = Asm::new();
-    let saved = [
-        Reg::Rbx,
-        Reg::Rbp,
-        Reg::R12,
-        Reg::R13,
-        INSTANCE,
-        MEMORY,
-        Reg::Rdi,
-    ];
-    for r in saved {
-        a.push(r);
+    if abi == Abi::Windows && ints.clone().count() != ty.params().len() {
+        return Err("an export that takes a float".into());
     }
-    a.mov(Size::B8, INSTANCE, Reg::Rdi);
+    let (kept, floats) = abi.kept();
+    let room = aligned(16 * floats.len() as i32, kept.len());
+    let float = |k: usize| at(Reg::Rsp, 16 * k as i32);
+    let mut a = Asm::new();
+    let steps = enter(&mut a, kept, room);
+    for (k, x) in floats.clone().enumerate() {
+        a.vstore(float(k), Xmm(x));
+    }
+    a.mov(Size::B8, INSTANCE, abi.args()[0]);
     a.load(Size::B8, MEMORY, at(INSTANCE, 0));
-    for (t, r) in ints.zip(ARGS) {
-        if *t == ValType::I32 {
-            a.mov(Size::B4, r, r);
-        }
+    // From the first on: the module's register for an argument is C's for an earlier one.
+    for ((t, from), to) in ints.zip(regs).zip(ARGS) {
+        a.mov(size(*t), to, *from);
     }
     a.call(symbol);
-    for r in saved.into_iter().rev() {
-        a.pop(r);
+    for (k, x) in floats.enumerate() {
+        a.vload(Xmm(x), float(k));
+    }
+    if room > 0 {
+        a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, room);
+    }
+    for r in kept.iter().rev() {
+        a.pop(*r);
     }
     a.ret();
-    Ok(code(a))
+    Ok(code(a, steps))
+}
+
+/// Calls the C function `symbol`, which does not come back, with `number`.
+fn end(number: i64, symbol: u32, abi: Abi) -> Code {
+    let mut a = Asm::new();
+    let steps = enter(&mut a, &[], aligned(abi.shadow(), 0));
+    a.mov_imm(abi.args()[0], number);
+    a.call(symbol);
+    a.ud2();
+    code(a, steps)
 }
 
 /// Ends the program with wasm-rt's trap `number`, which `symbol` takes.
-pub fn trap(number: i64, symbol: u32) -> Code {
-    let mut a = Asm::new();
-    a.push(Reg::Rax);
-    a.mov_imm(Reg::Rdi, number);
-    a.call(symbol);
-    a.ud2();
-    code(a)
+pub fn trap(number: i64, symbol: u32, abi: Abi) -> Code {
+    end(number, symbol, abi)
 }
 
 /// Ends the program with the text at `place`, for a function this machine has not.
 /// `symbol` takes the place.
-pub fn missing(place: u32, symbol: u32) -> Code {
-    let mut a = Asm::new();
-    a.push(Reg::Rax);
-    a.mov_imm(Reg::Rdi, i64::from(place));
-    a.call(symbol);
-    a.ud2();
-    code(a)
+pub fn missing(place: u32, symbol: u32, abi: Abi) -> Code {
+    end(i64::from(place), symbol, abi)
 }
 
 /// Writes the code of a helper. Each takes its arguments as a function of the module
 /// does and changes only what a call may.
-pub fn helper(h: Helper, wide: bool, trap_symbol: u32, grow_symbol: u32) -> Code {
+pub fn helper(h: Helper, wide: bool, trap_symbol: u32, grow_symbol: u32, abi: Abi) -> Code {
     let address = if wide { ValType::I64 } else { ValType::I32 };
     match h {
-        Helper::Unreachable => trap(5, trap_symbol),
-        Helper::DivideByZero => trap(3, trap_symbol),
-        Helper::Overflow => trap(2, trap_symbol),
-        Helper::Grow => to_c(&FuncType::new([address], [address]), grow_symbol, None)
+        Helper::Unreachable => trap(5, trap_symbol, abi),
+        Helper::DivideByZero => trap(3, trap_symbol, abi),
+        Helper::Overflow => trap(2, trap_symbol, abi),
+        Helper::Grow => to_c(&FuncType::new([address], [address]), grow_symbol, None, abi)
             .expect("one argument and one result"),
         Helper::Copy => copy(),
         Helper::Fill => fill(),
@@ -263,7 +333,7 @@ fn copy() -> Code {
     a.store_narrow(Narrow::B1, end(TO, 1), Reg::R8);
     a.bind(none);
     a.ret();
-    code(a)
+    code(a, Vec::new())
 }
 
 /// Writes the low byte of `rdx` to `rcx` bytes from `rsi` up.
@@ -317,5 +387,5 @@ fn fill() -> Code {
     a.rep_stosb();
     a.mov(Size::B8, Reg::Rdi, Reg::R8);
     a.ret();
-    code(a)
+    code(a, Vec::new())
 }

@@ -6,15 +6,43 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 
 #include "wasm-rt.h"
 
 #define PAGE 65536ull
 /* What a shadow stack that wraps below 0 may reach, and what an offset past the end. */
 #define ROOM (1ull << 32)
-/* The most a 64-bit program reserves; a machine with less gives what it can. */
+/* The most a 64-bit program reserves; a machine with less gives what it can. Windows
+   gives out no more memory than it can back, so there a smaller room is enough. */
+#ifdef _WIN32
+#define WIDEST (1ull << 40)
+#else
 #define WIDEST (1ull << 45)
+#endif
+
+/* Reserves `n` bytes that nothing may touch, or gives NULL. */
+static unsigned char* reserve(uint64_t n) {
+#ifdef _WIN32
+    return VirtualAlloc(NULL, n, MEM_RESERVE, PAGE_NOACCESS);
+#else
+    void* p = mmap(NULL, n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+#endif
+}
+
+/* Opens `n` reserved bytes at `p`, and gives whether it could. */
+static int open_up(unsigned char* p, uint64_t n) {
+#ifdef _WIN32
+    return !n || VirtualAlloc(p, n, MEM_COMMIT, PAGE_READWRITE);
+#else
+    return !n || !mprotect(p, n, PROT_READ | PROT_WRITE);
+#endif
+}
 
 static void fail(const char* what) {
     fprintf(stderr, "host: %s\n", what);
@@ -24,13 +52,12 @@ static void fail(const char* what) {
 void vyrn_x64_start(wasm_rt_memory_t* m, uint64_t pages, uint64_t most, int wide,
                     const unsigned char* data) {
     uint64_t bytes = wide ? (most > WIDEST / PAGE ? WIDEST : most * PAGE) : ROOM;
-    unsigned char* all = MAP_FAILED;
+    unsigned char* all = NULL;
     for (; bytes >= pages * PAGE; bytes /= 2) {
-        all = mmap(NULL, bytes + 2 * ROOM, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
-                   -1, 0);
-        if (all != MAP_FAILED) break;
+        all = reserve(bytes + 2 * ROOM);
+        if (all) break;
     }
-    if (all == MAP_FAILED || mprotect(all + ROOM, pages * PAGE, PROT_READ | PROT_WRITE))
+    if (!all || !open_up(all + ROOM, pages * PAGE))
         fail("out of memory");
     if (most > bytes / PAGE) most = bytes / PAGE;
     m->data = all + ROOM;
@@ -55,7 +82,7 @@ uint64_t vyrn_x64_grow(wasm_rt_memory_t* m, uint64_t more) {
     uint64_t old = m->pages;
     if (!m->is64) more = (uint32_t)more;
     if (more > m->max_pages - old) return ~0ull;
-    if (more && mprotect(m->data + m->size, more * PAGE, PROT_READ | PROT_WRITE)) return ~0ull;
+    if (!open_up(m->data + m->size, more * PAGE)) return ~0ull;
     m->pages = old + more;
     m->size = m->pages * PAGE;
     return old;
@@ -64,5 +91,9 @@ uint64_t vyrn_x64_grow(wasm_rt_memory_t* m, uint64_t more) {
 struct w2c_prog;
 void wasm2c_prog_free(struct w2c_prog* p) {
     wasm_rt_memory_t* m = (wasm_rt_memory_t*)p;
+#ifdef _WIN32
+    VirtualFree(m->data - ROOM, 0, MEM_RELEASE);
+#else
     munmap(m->data - ROOM, (size_t)(m->data_end - m->data) + 2 * ROOM);
+#endif
 }

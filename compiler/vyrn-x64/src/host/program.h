@@ -37,13 +37,18 @@ struct program {
     u32 entries[ENTRIES];  /* 0 for one the program does not have */
 };
 
-extern const char __ehdr_start[];
+#ifdef _WIN32
+#define FILE_START __ImageBase
+#else
+#define FILE_START __ehdr_start
+#endif
+extern const char FILE_START[];
 /* Where the head lies, counted from the start of the file in memory. The writer of the
    program fills it in, so the compiler may not assume its value. */
 const volatile u64 vyrn_x64_program = 1;
 
 static const struct program* program(void) {
-    return (const struct program*)(__ehdr_start + vyrn_x64_program);
+    return (const struct program*)(FILE_START + vyrn_x64_program);
 }
 
 #define CALL(entry, ...) ((__VA_ARGS__)((const char*)program() + program()->entries[entry]))
@@ -93,7 +98,7 @@ static void instantiate(w2c_prog* i) {
 }
 
 /* A function only a browser page has: its message, by its place. */
-_Noreturn void vyrn_x64_missing(u32 at) {
+void vyrn_x64_missing(u32 at) {
     fputs((const char*)program() + at, stderr);
     exit(1);
 }

@@ -29,12 +29,18 @@ typedef struct {
     bool is64;
 } wasm_rt_memory_t;
 
-typedef sigjmp_buf wasm_rt_jmp_buf;
-/* Where a trap of this thread goes. */
-extern WASM_RT_THREAD_LOCAL wasm_rt_jmp_buf g_wasm_rt_jmp_buf;
+#ifdef _WIN32
+typedef jmp_buf wasm_rt_jmp_buf;
+#define WASM_RT_SETJMP(buf) setjmp(buf)
+#define WASM_RT_LONGJMP(buf, code) longjmp(buf, code)
+#else
 /* The signals a trap's handler blocked are open again after the jump. */
+typedef sigjmp_buf wasm_rt_jmp_buf;
 #define WASM_RT_SETJMP(buf) sigsetjmp(buf, 1)
 #define WASM_RT_LONGJMP(buf, code) siglongjmp(buf, code)
+#endif
+/* Where a trap of this thread goes. */
+extern WASM_RT_THREAD_LOCAL wasm_rt_jmp_buf g_wasm_rt_jmp_buf;
 #define WASM_RT_SAVE_STACK_DEPTH() (void)0
 
 void wasm_rt_init(void);

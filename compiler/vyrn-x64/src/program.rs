@@ -4,11 +4,13 @@
 //! executable whose `main` starts the program behind it (`host/program.h`). [`finish`]
 //! writes that file again with one more part to load, which holds the program: a head
 //! that says where its entries are, its data and its code. A call from the code to the
-//! host goes straight to the function, whose place the host's symbols give.
+//! host goes straight to the function, whose place the host's symbols give. [`elf`] and
+//! [`pe`] are the two forms of the file.
 
 use crate::func::{Code, Helper};
 use crate::module::Module;
-use crate::{object, runtime};
+use crate::runtime::{self, Abi};
+use crate::{elf, object, pe};
 use std::collections::HashMap;
 use wasmparser::ExternalKind;
 
@@ -33,7 +35,7 @@ const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len();
 const PAGE: &str = "vyrn";
 
 /// What a loader maps at once.
-const PAGE_BYTES: u64 = 4096;
+pub(crate) const PAGE_BYTES: u64 = 4096;
 
 /// Returns the program of the module `wasm` as an executable: a host with the module's
 /// code behind it, the first of `hosts` for addresses of 32 bits and the second for 64, made on up to `threads` threads. The bytes do not depend on that
@@ -52,6 +54,7 @@ pub fn finish(
 ) -> Result<Vec<u8>, String> {
     let m = Module::read(wasm)?;
     let host = Host::read(hosts[usize::from(m.wide)])?;
+    let abi = host.abi();
     if m.globals.len() > WORDS {
         return Err(format!("{} globals", m.globals.len()));
     }
@@ -75,18 +78,18 @@ pub fn finish(
             let place = (HEAD + data.len()) as u32;
             data.extend(missing(i.name).as_bytes());
             data.push(0);
-            runtime::missing(place, find("vyrn_x64_missing")?)
+            runtime::missing(place, find("vyrn_x64_missing")?, abi)
         } else {
             let symbol = find(&object::import_name(i.space, i.name))?;
             // The host's functions do not read their first argument.
-            let stub = runtime::to_c(m.func_type(k as u32), symbol, None);
+            let stub = runtime::to_c(m.func_type(k as u32), symbol, None, abi);
             stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?
         });
     }
     code.extend(bodies);
     let (trap, grow) = (find(object::TRAP)?, find(object::GROW)?);
     for h in Helper::ALL {
-        code.push(runtime::helper(h, m.wide, trap, grow));
+        code.push(runtime::helper(h, m.wide, trap, grow, abi));
     }
     let mut entries = [None; ENTRIES.len()];
     let (mut stack_pointer, mut nesting) = (0, 0);
@@ -94,7 +97,7 @@ pub fn finish(
         match kind {
             ExternalKind::Func => {
                 if let Some(e) = ENTRIES.iter().position(|e| e == name) {
-                    let stub = runtime::from_c(m.func_type(*index), *index);
+                    let stub = runtime::from_c(m.func_type(*index), *index, abi);
                     entries[e] = Some(code.len());
                     code.push(stub.map_err(|e| format!("`{name}`: {e}"))?);
                 }
@@ -131,7 +134,80 @@ pub fn finish(
             own[at..at + 4].copy_from_slice(&by.to_le_bytes());
         }
     }
-    host.with(base, &own)
+    let functions = code.iter().zip(&starts).map(|(c, s)| (*s, c)).collect();
+    let program = Program {
+        base,
+        bytes: own,
+        functions,
+        stack,
+    };
+    match host.form {
+        Form::Elf => elf::with(&host, &program),
+        Form::Pe => pe::with(&host, &program),
+    }
+}
+
+/// A program, ready to go behind its host.
+pub(crate) struct Program<'a> {
+    /// The address it is loaded at.
+    pub base: u64,
+    pub bytes: Vec<u8>,
+    /// Each function and where in `bytes` it starts.
+    pub functions: Vec<(usize, &'a Code)>,
+    /// What the stack of the program holds, where its file says so.
+    pub stack: u64,
+}
+
+pub(crate) enum Form {
+    Elf,
+    Pe,
+}
+
+/// A host executable, read as far as another part to load needs.
+pub(crate) struct Host<'a> {
+    pub form: Form,
+    pub file: &'a [u8],
+    /// The address behind everything it loads, from the start of the file in memory.
+    pub end: u64,
+    /// The bytes of the file it loads. A program leaves out what is behind them.
+    pub loaded: usize,
+    /// The addresses of its functions, and of the word that says where the program is.
+    pub symbols: HashMap<&'a str, u64>,
+}
+
+impl<'a> Host<'a> {
+    fn read(file: &'a [u8]) -> Result<Host<'a>, String> {
+        if file.starts_with(b"\x7fELF\x02\x01") {
+            Ok(elf::read(file))
+        } else if file.starts_with(b"MZ") {
+            pe::read(file).ok_or("this host, which names no functions".into())
+        } else {
+            Err("this machine, which has no ready host".into())
+        }
+    }
+
+    fn abi(&self) -> Abi {
+        match self.form {
+            Form::Elf => Abi::SysV,
+            Form::Pe => Abi::Windows,
+        }
+    }
+
+    /// The address of the word that says where the program is.
+    pub fn slot(&self) -> Result<u64, String> {
+        let at = self.symbols.get("vyrn_x64_program");
+        at.copied()
+            .ok_or("this host, which looks for no program".into())
+    }
+}
+
+/// The unsigned number of `n` bytes at `at`, or 0 behind the end, which no file has.
+pub(crate) fn number(b: &[u8], at: usize, n: usize) -> u64 {
+    let mut x = [0; 8];
+    if let Some(from) = b.get(at..at + n) {
+        x[..n].copy_from_slice(from);
+    }
+    u64::from_le_bytes(x)
 }
 
 /// The `struct program` of `program.h`. `entry` gives the place of an entry.
@@ -158,158 +234,4 @@ fn head(
         out.extend(entry(e).to_le_bytes());
     }
     out
-}
-
-/// A host executable, read as far as another part to load needs.
-struct Host<'a> {
-    file: &'a [u8],
-    /// The address behind everything it loads.
-    end: u64,
-    /// The bytes of the file it loads. Behind them are its symbols, which a program
-    /// leaves out.
-    loaded: usize,
-    symbols: HashMap<&'a str, u64>,
-}
-
-const LOAD: u32 = 1;
-const NOTE: u32 = 4;
-const TABLE: u32 = 6;
-const PROPERTY: u32 = 0x6474_e553;
-/// The size of a program header, and of a section header.
-const PART: usize = 56;
-const SECTION: usize = 64;
-
-/// The unsigned number of `n` bytes at `at`, or 0 behind the end, which no part has.
-fn number(b: &[u8], at: usize, n: usize) -> u64 {
-    let mut x = [0; 8];
-    if let Some(from) = b.get(at..at + n) {
-        x[..n].copy_from_slice(from);
-    }
-    u64::from_le_bytes(x)
-}
-
-impl<'a> Host<'a> {
-    fn read(file: &'a [u8]) -> Result<Host<'a>, String> {
-        if !file.starts_with(b"\x7fELF\x02\x01") {
-            return Err("this machine, which has no ready host".into());
-        }
-        let (mut end, mut loaded) = (0, 0);
-        for p in Host::parts(file).filter(|p| number(p, 0, 4) == u64::from(LOAD)) {
-            end = end.max(number(p, 16, 8) + number(p, 40, 8));
-            loaded = loaded.max((number(p, 8, 8) + number(p, 32, 8)) as usize);
-        }
-        let mut symbols = HashMap::new();
-        let sections = number(file, 40, 8) as usize;
-        let section = |k: usize| {
-            let at = sections + k * SECTION;
-            let of = number(file, at + 24, 8) as usize;
-            let bytes = file.get(of..of + number(file, at + 32, 8) as usize);
-            (
-                number(file, at + 4, 4),
-                number(file, at + 40, 4) as usize,
-                bytes,
-            )
-        };
-        const SYMBOLS: u64 = 2;
-        for k in 0..number(file, 60, 2) as usize {
-            let (SYMBOLS, names, Some(table)) = section(k) else {
-                continue;
-            };
-            let names = section(names).2.unwrap_or_default();
-            for s in table
-                .as_chunks::<24>()
-                .0
-                .iter()
-                .filter(|s| number(&s[..], 6, 2) != 0)
-            {
-                let name = names.get(number(s, 0, 4) as usize..).unwrap_or_default();
-                let name = name.split(|b| *b == 0).next().unwrap_or_default();
-                if let Ok(name) = std::str::from_utf8(name) {
-                    symbols.insert(name, number(s, 8, 8));
-                }
-            }
-        }
-        Ok(Host {
-            file,
-            end,
-            loaded,
-            symbols,
-        })
-    }
-
-    /// The program headers of `file`.
-    fn parts(file: &[u8]) -> impl Iterator<Item = &[u8]> {
-        let at = number(file, 32, 8) as usize;
-        let n = number(file, 56, 2) as usize;
-        let all = file.get(at..at + n * PART).unwrap_or_default();
-        all.as_chunks::<PART>().0.iter().map(|p| &p[..])
-    }
-
-    /// The host's file with `own` loaded at the address `base`, to read and to run.
-    fn with(&self, base: u64, own: &[u8]) -> Result<Vec<u8>, String> {
-        let place = (self.loaded as u64).next_multiple_of(PAGE_BYTES);
-        // The new part takes the place of the notes, which nothing reads at run time. A
-        // loader wants the parts by address, and this one is the last.
-        let mut parts: Vec<Vec<u8>> = Host::parts(self.file)
-            .filter(|p| ![NOTE, PROPERTY].map(u64::from).contains(&number(p, 0, 4)))
-            .map(<[u8]>::to_vec)
-            .collect();
-        let had = number(self.file, 56, 2) as usize;
-        if parts.len() == had {
-            return Err("this host, which has no room for a program".into());
-        }
-        let mut new = Vec::with_capacity(PART);
-        new.extend(LOAD.to_le_bytes());
-        const READ_AND_RUN: u32 = 5;
-        new.extend(READ_AND_RUN.to_le_bytes());
-        for x in [
-            place,
-            base,
-            base,
-            own.len() as u64,
-            own.len() as u64,
-            PAGE_BYTES,
-        ] {
-            new.extend(x.to_le_bytes());
-        }
-        let last = parts
-            .iter()
-            .rposition(|p| number(p, 0, 4) == u64::from(LOAD));
-        parts.insert(last.map_or(0, |k| k + 1), new);
-        let size = (parts.len() * PART) as u64;
-        for p in parts
-            .iter_mut()
-            .filter(|p| number(p, 0, 4) == u64::from(TABLE))
-        {
-            p[32..40].copy_from_slice(&size.to_le_bytes());
-            p[40..48].copy_from_slice(&size.to_le_bytes());
-        }
-
-        let mut out = self.file[..self.loaded].to_vec();
-        let at = number(self.file, 32, 8) as usize;
-        let count = parts.len() as u16;
-        parts.resize(had, vec![0; PART]);
-        out[at..at + had * PART].copy_from_slice(&parts.concat());
-        out[56..58].copy_from_slice(&count.to_le_bytes());
-        // No sections: they are the linker's, and this file names none.
-        out[40..48].fill(0);
-        out[60..64].fill(0);
-        // Where the host finds the program.
-        let slot = (self.symbols.get("vyrn_x64_program").copied())
-            .and_then(|v| self.in_file(v))
-            .ok_or("this host, which looks for no program")?;
-        out[slot..slot + 8].copy_from_slice(&base.to_le_bytes());
-        out.resize(place as usize, 0);
-        out.extend(own);
-        Ok(out)
-    }
-
-    /// The place in the file of the address `v`.
-    fn in_file(&self, v: u64) -> Option<usize> {
-        let p = Host::parts(self.file).find(|p| {
-            let (at, n) = (number(p, 16, 8), number(p, 32, 8));
-            number(p, 0, 4) == u64::from(LOAD) && (at..at + n).contains(&v)
-        })?;
-        Some((v - number(p, 16, 8) + number(p, 8, 8)) as usize)
-    }
 }
