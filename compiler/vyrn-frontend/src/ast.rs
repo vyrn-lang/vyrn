@@ -4474,6 +4474,25 @@ impl Binder {
     }
 }
 
+/// Each declared type that holds a type of std/logic, with the name of that
+/// type ([`Program::logic_types`]).
+#[derive(Default)]
+pub struct LogicTypes(std::collections::HashMap<String, String>);
+
+impl LogicTypes {
+    /// What [`Program::logic_type`] answers for `ty`.
+    pub fn of(&self, ty: &Type) -> Option<String> {
+        let mut found = None;
+        crate::types::walk_type(ty, &mut |t| match t {
+            _ if found.is_some() => {}
+            t if *t == Type::PROP => found = Some(Intrinsic::Prop.name().to_string()),
+            Type::Named(k) | Type::App(Head::Decl(k), _) => found = self.0.get(k.as_str()).cloned(),
+            _ => {}
+        });
+        found
+    }
+}
+
 impl Program {
     /// Each derivation a member of this program may be spelled from: its own
     /// protocols' (an importer's memberless impl may ask for one), and a
@@ -4526,12 +4545,37 @@ impl Program {
     /// type the program declares over one: a value of it exists only in
     /// proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
-        self.logic_in(ty, &mut Vec::new())
+        let decl = |k: &str| self.type_decls.iter().find(|d| d.name == k);
+        self.logic_in(ty, &decl, &mut Vec::new())
+    }
+
+    /// [`Program::logic_type`] of every declared type, for a reader that asks
+    /// for many types.
+    pub fn logic_types<'p>(&'p self) -> LogicTypes {
+        let mut decls = std::collections::HashMap::<&'p str, &'p TypeDecl>::new();
+        // Without std/logic the search looks through no declaration.
+        for d in self.type_decls.iter().filter(|_| self.logic.is_some()) {
+            decls.entry(d.name.as_str()).or_insert(d);
+        }
+        let decl = |k: &str| decls.get(k).copied();
+        let holds = |(&k, &d): (&&'p str, &&'p TypeDecl)| {
+            let found = match self.logic_only(&d.module) {
+                true => Some(k.to_string()),
+                false => self.logic_in(&d.base, &decl, &mut vec![k]),
+            };
+            Some((k.to_string(), found?))
+        };
+        LogicTypes(decls.iter().filter_map(holds).collect())
     }
 
     /// [`Program::logic_type`], past the declarations of `seen`: a recursive
-    /// type names itself.
-    fn logic_in<'p>(&'p self, ty: &Type, seen: &mut Vec<&'p str>) -> Option<String> {
+    /// type names itself. `decl` finds a type's declaration.
+    fn logic_in<'p>(
+        &'p self,
+        ty: &Type,
+        decl: &dyn Fn(&str) -> Option<&'p TypeDecl>,
+        seen: &mut Vec<&'p str>,
+    ) -> Option<String> {
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
             if found.is_none() && *t == Type::PROP {
@@ -4541,14 +4585,14 @@ impl Program {
                 return;
             }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
-                let Some(d) = self.type_decls.iter().find(|d| &d.name == k) else {
+                let Some(d) = decl(k) else {
                     return;
                 };
                 if self.logic_only(&d.module) {
                     found = Some(k.to_string());
                 } else if !seen.contains(&d.name.as_str()) {
                     seen.push(d.name.as_str());
-                    found = self.logic_in(&d.base, seen);
+                    found = self.logic_in(&d.base, decl, seen);
                 }
             }
         });
@@ -5677,5 +5721,31 @@ pub fn place_path(e: &Expr) -> Option<(String, String)> {
         // A take (`consume d.title`) is not a place: the frame cannot
         // reach its storage, so it is an owner everywhere.
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_logic_types_answers_as_the_search() {
+        let src = "type Claim = Prop
+type Held = Array<Claim>
+type Twice = Array<Held>
+type Tree = { below: Array<Tree>, n: Int64 }
+";
+        let mut program = crate::parser::parse(crate::lexer::lex(src).unwrap()).unwrap();
+        for (logic, held) in [(None, false), (Some(Some("std/logic".into())), true)] {
+            program.logic = logic;
+            let table = program.logic_types();
+            let of = |name: &str| table.of(&Type::Named(name.into())).is_some();
+            let found = ["Claim", "Held", "Twice", "Tree", "Absent"].map(of);
+            assert_eq!(found, [held, held, held, false, false]);
+            for d in &program.type_decls {
+                let t = Type::Named(d.name.as_str().into());
+                assert_eq!(table.of(&t), program.logic_type(&t), "{t:?}");
+            }
+        }
     }
 }

@@ -362,10 +362,12 @@ pub fn gives(ty: &Type, name: &str) -> bool {
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
-/// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
+/// [`BUILT_IN`] states. It allocates nothing past its first call, so a checker
+/// arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
-    let key = crate::types::built_in_key(ty);
-    (BUILT_IN.iter()).any(|&(p, k)| p == protocol && Some(k) == key)
+    static HELD: OnceLock<crate::hash::QuickMap<(&str, &str), ()>> = OnceLock::new();
+    let held = HELD.get_or_init(|| BUILT_IN.iter().map(|&row| (row, ())).collect());
+    crate::types::built_in_key(ty).is_some_and(|k| held.contains_key(&(protocol, k)))
 }
 
 /// A key or an item of a built-in container's `at` or `atSet`, as its impl
@@ -2079,7 +2081,7 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
 
 /// The index in [`builtins`] of the row `name` keys, in constant time.
 pub fn row_of(name: &str) -> Option<usize> {
-    static BY_NAME: OnceLock<std::collections::HashMap<&'static str, usize>> = OnceLock::new();
+    static BY_NAME: OnceLock<crate::hash::QuickMap<&'static str, usize>> = OnceLock::new();
     let at = BY_NAME.get_or_init(|| {
         builtins()
             .iter()
