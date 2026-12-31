@@ -996,6 +996,43 @@ examples/joinedloops.vyrn	words	yes	no, its effect set is alloc
 examples/joinedloops.vyrn	feeds	yes	no, its effect set is alloc
 examples/joinedloops.vyrn	divides	no, it keeps a division check	no, its effect set is alloc
 examples/joinedloops.vyrn	main	no, it calls `keeps`, which is not trap-free	no, its effect set is alloc, write-output, module-state
+examples/joinedmaps.vyrn	double	yes	yes, emulated Int64
+examples/joinedmaps.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	scaled	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	doubled	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	greeted	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	chained	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	named	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	looked	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	growing	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	moving	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	prints	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	bothPrint	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	fails	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	nested	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	eachTwice	no, it calls `each`, which is not trap-free	no, its effect set is alloc
+examples/joinedmaps.vyrn	copied	yes	no, its effect set is alloc
+examples/joinedmaps.vyrn	total	yes	yes, emulated Int64
+examples/joinedmaps.vyrn	spell	yes	no, its effect set is alloc
+examples/joinedmaps.vyrn	longest	yes	no, `xs` is Array<String>, not an integer, Float32, Bool or a read array or record of them
+examples/joinedmaps.vyrn	firstBig	yes	yes, emulated Int64
+examples/joinedmaps.vyrn	twoReads	yes	yes, emulated Int64
+examples/joinedmaps.vyrn	summed	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	spelled	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	picked	no, it keeps a division check	no, its effect set is alloc
+examples/joinedmaps.vyrn	tally	yes	no, its effect set is alloc
+examples/joinedmaps.vyrn	folded	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	picks	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	tallied	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	kept	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	stops	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	readTwice	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	both	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	handed	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	stored	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	main	no, it calls `scaled`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedmaps.vyrn	copies	yes	no, its effect set is alloc
+examples/joinedmaps.vyrn	each	no, it calls a function value	no, its effect set is alloc
 examples/joinedvalues.vyrn	mk	yes	no, the value of line 6 is V, not an integer, Float32, Bool or a read array or record of them
 examples/joinedvalues.vyrn	show	yes	yes, emulated Int64
 examples/joinedvalues.vyrn	main	no, it calls `tail`, which is not trap-free	no, its effect set is alloc, write-output, module-state
