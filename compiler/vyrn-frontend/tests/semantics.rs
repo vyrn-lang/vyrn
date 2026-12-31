@@ -1150,3 +1150,13 @@ fn every_released_stream_asks_its_step_to_close_exactly_once() {
                      return closed }";
     assert_eq!(run(src), Ok(100000));
 }
+
+/// A call of an alias of a number is the conversion to that number, through an
+/// alias of the alias too, and a `Float64` alias converts as `Float64` does.
+#[test]
+fn an_alias_of_a_number_converts() {
+    let src = "type Id = Int32 type Row = Id type Ratio = Float64 \
+               fn main() -> Int64 { let wrapped: Int32 = Row(4294967303) + Id(1) \
+                   return Int64(wrapped) * 10 + Int64(Ratio(3) / 2.0) }";
+    assert_eq!(run(src).unwrap(), 81);
+}
