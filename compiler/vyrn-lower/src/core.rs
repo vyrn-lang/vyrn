@@ -1531,7 +1531,7 @@ fn misfit(
 
 /// The refusal of a call to `name` whose `fn` argument does not fit its
 /// parameter. `target` is the function it calls: for one through an impl, `xs.map(f)`, the
-/// member the checker chose, and `None` for one through a bound. `solved` is the instance as far as the checker solved it; for
+/// member the checker chose. `solved` is the instance as far as the checker solved it; for
 /// a body as written it names its own type parameters. `bound` answers
 /// whether a name is a binding, which a function of that name does not
 /// shadow.
@@ -1539,7 +1539,7 @@ fn misfit(
 fn fn_slot(
     program: &Program,
     fns: &Fns,
-    (name, target): (&str, Option<&str>),
+    (name, target): (&str, &str),
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
@@ -1550,7 +1550,7 @@ fn fn_slot(
 ) -> Option<Said> {
     use vyrn_frontend::types::{resolve, substitute};
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
-    let (_, f) = fns.declared(program, target?)?;
+    let (_, f) = fns.declared(program, target)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
@@ -10343,16 +10343,12 @@ impl<'a> Builder<'a> {
                 };
                 let decls = self.proto.types();
                 let member = self.own.record.node_substs.get(&id);
-                // A member through a bound has its own name here, which may also be a function's
-                // of some module.
-                let target = match member {
-                    Some((f, _)) if f != name && self.declared(f).is_some() => Some(f.as_str()),
-                    _ => (!self.by_receiver(name, args, e)).then_some(name.as_str()),
-                };
+                let member = member.map(|(f, _)| f).filter(|f| *f != name);
+                let member = member.filter(|f| self.declared(f).is_some());
                 let at = fn_slot(
                     self.program,
                     self.fns,
-                    (name, target),
+                    (name, member.unwrap_or(name)),
                     args,
                     *line,
                     solved,
@@ -10361,6 +10357,9 @@ impl<'a> Builder<'a> {
                     &bound,
                     &self.body.speech(),
                 );
+                // A member through a bound has its own name here, which may also be a function's
+                // of some module.
+                let at = at.filter(|_| member.is_some() || !self.by_receiver(name, args, e));
                 self.body.mistyped.extend(at);
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 // A builtin that takes a function reads its instance, as a
