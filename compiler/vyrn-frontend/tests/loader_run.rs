@@ -26,6 +26,7 @@ const RT_FILES: &[(&str, &str)] = &[
         include_str!("../../../std/jsondec.vyrn"),
     ),
     ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
+    ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
     ("std/code.vyrn", include_str!("../../../std/code.vyrn")),
     ("std/codecs.vyrn", include_str!("../../../std/codecs.vyrn")),
     ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
@@ -57,7 +58,7 @@ mod tests {
     #[test]
     fn every_route_is_spelled_with_its_modules_prefix() {
         for b in vyrn_frontend::prelude::builtins() {
-            for reserved in b.route.iter().chain(&b.gen_route) {
+            for reserved in &b.gen_route {
                 let owners = RT_MODULES
                     .iter()
                     .filter(|rt| reserved.starts_with(rt.prefix))
@@ -68,7 +69,7 @@ mod tests {
                     b.name
                 );
             }
-            assert_eq!(routed_builtin(b.name, false), b.route);
+            assert_eq!(routed_builtin(b.name, false), None);
         }
         for o in intrinsic_ops() {
             for reserved in o.route(false).iter().chain(&o.gen_route) {
@@ -877,17 +878,6 @@ fn main() -> Int64 {
             )
             .unwrap(),
             32
-        );
-    }
-
-    #[test]
-    fn non_root_logging_config_is_an_error() {
-        let lib = "logging { level: trace } export fn f() -> Int64 { return 1 }";
-        let root = "import { f } from \"./lib\" fn main() -> Int64 { return f() }";
-        let e = load_err(root, &[("lib.vyrn", lib)]);
-        assert!(
-            e.contains("only the root module may configure `logging"),
-            "{e}"
         );
     }
 

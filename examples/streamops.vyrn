@@ -1,5 +1,5 @@
 // The `std/stream` combinators.
-import { take, merge } from "std/stream"
+import { fromArray, take, merge } from "std/stream"
 import { print } from "std/io"
 
 fn feed(from: Int64, count: Int64) -> Stream<Int64> {

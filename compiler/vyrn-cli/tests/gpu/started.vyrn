@@ -1,0 +1,43 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    let mut out = 0
+    for x in xs {
+        out += x
+    }
+    return out
+}
+
+/// The kernel that `start` ran still reads `a` and `given` when both end here, and the
+/// arrays made next take their places.
+fn outlives<D: Kernels>(dev: D, n: Int64) {
+    let given: Array<Int64> = Cpu.threads().fill(n, i -> i % 7)
+    let a = dev.keep(n, i -> i * 2)
+    let s = dev.start(n, i -> {
+        let mut x = a[i]
+        for k in 0..200 {
+            x = x + given[(i + k) % n]
+        }
+        return x
+    })
+    a.toArray()
+    let b = dev.send(Cpu.threads().fill(n, i -> -1))
+    let c = dev.fill(n, i -> b[i] + given[i])
+    print("\{sum(s.finish())} \{sum(c)}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    outlives(dev, 100000)
+    // Several at once, which end in another order than they began.
+    let mut runs = [dev.start(9, i -> i), dev.start(60000, i -> i * i % 11), dev.start(1, i -> 5)]
+    for r in consume runs {
+        print("\{sum(r.finish())}")
+    }
+    // One that nothing finishes, and one of no lanes.
+    let unread = dev.start(50000, i -> i)
+    print("\{dev.start(0, i -> i).finish().length}")
+    return 0
+}

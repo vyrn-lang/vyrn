@@ -14,9 +14,9 @@ fn GROUP() -> Int64 { return 64 }
 fn ROW() -> Int64 { return 65535 }
 fn MOST_BUFFERS() -> Int64 { return 16 }
 
-/// The setting that lets a device compute `Float32` in its own way. It is also what the module
-/// then says of itself.
-fn NATIVE() -> String { return "native-float" }
+/// Whether a device may compute `Float32` in its own way. A kernel then runs on a GPU that
+/// does not promise the CPU's results, and may differ from them.
+export setting nativeFloat: Bool = false
 
 fn FLOATS() -> String { return "a `Float32`, which only a GPU that promises the CPU's results computes" }
 
@@ -1145,10 +1145,8 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
             m.capabilities[capability] = true
             put(modes, EXECUTION_MODE(), [main, mode, 32])
         }
-        for s in code.settings {
-            if s == NATIVE() {
-                put(modes, MODULE_PROCESSED(), text(NATIVE()))
-            }
+        if nativeFloat {
+            put(modes, MODULE_PROCESSED(), text("native-float"))
         }
     }
     put(words, CAPABILITY(), [SHADER()])
@@ -1174,7 +1172,7 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
             out.push(UInt8(w >> i * 8 & 255))
         }
     }
-    return translation(out).reading(NATIVE())
+    return translation(out)
 }
 
 /// The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
@@ -1183,7 +1181,7 @@ export gen fn spirv(code: CheckedCode) -> Translation {
 }
 
 /// The module of a kernel that may compute `Float32`. A device runs it if it keeps subnormals
-/// and signed zeros and rounds to nearest even. Under `--set native-float` any device may.
+/// and signed zeros and rounds to nearest even. Under `--set std/spirv.nativeFloat=true` any device may.
 export gen fn floatSpirv(code: CheckedCode) -> Translation {
     return module(code, true)
 }

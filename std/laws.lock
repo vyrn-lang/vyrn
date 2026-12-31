@@ -49,7 +49,9 @@ cli	cliValue
 cli	cliIssues
 cli	wantsHelp
 cli	cliMissing
-cli	cliNotNumber
+cli	cliRead
+cli	cliFree
+cli	cliRefusedFree
 cli	cliRefused
 cli	cliUnexpected
 cli	cli
@@ -57,6 +59,8 @@ code	join
 code	arm
 code	ifChain
 code	ifChainOr
+code	isIntegerKind
+code	isFloatKind
 codecs	hexEncode
 codecs	hexEncodeBytes
 codecs	hexDecode
@@ -136,6 +140,7 @@ dotenv	parseEnvFile
 dotenv	readEnvFile
 embed	embedFile
 env	env
+env	args
 event	onPlain
 event	onMouse
 event	onWheel
@@ -180,6 +185,7 @@ fs	listDirKinds
 gpu	runLanes
 gpu	laneTurns
 gpu	arraySend
+gpu	askDevice
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -315,6 +321,8 @@ int64	IntN.ctz
 int64	IntN.popcount
 io	print
 io	printError
+io	writeStdout
+io	readLine
 json	scanNumber	from: value >= 0
 json	numberFault
 json	numberOf
@@ -369,14 +377,16 @@ jsondec	skipMember
 jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
-jsondec	dStr
+jsondec	dString
 jsondec	dBool
-jsondec	dInt64
-jsondec	dIntKey
-jsondec	dIntRange
-jsondec	dUIntMax
+jsondec	dInt
+jsondec	dUInt
 jsondec	dFloat64
 jsondec	dFloat32
+jsondec	keyInt
+jsondec	keyUInt
+jsondec	keyBool
+jsondec	keyString
 jsondec	jsonDecoders
 jsonread	jsonReader
 jsonread	jsonRefused
@@ -403,6 +413,7 @@ kernels	turnsOf	-> value.count == n
 kernels	arrayHome
 kernels	arrayCount
 kernels	arrayForget
+kernels	started
 kernels	deviceArray
 kernels	claim
 kernels	reduceSize
@@ -413,15 +424,12 @@ kerneltests	floatKernels
 kerneltests	subnormalKernels
 live	sse
 live	ws
-log	Logger.trace
-log	Logger.debug
-log	Logger.info
-log	Logger.warn
-log	Logger.error
+log	setLogging
+log	logger
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
-map	Map.keys	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
+map	Map.keys	-> value.length == self.length	-> all(i in 0..value.length, value[i] == nth(self, i))	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
 map	Map.tallyBytes
 mapmodel	get
@@ -557,6 +565,7 @@ num	float32FromBits
 openapi	openapi
 option	isSome
 option	isNone
+order	orderBefore
 order	before
 order	sorted	-> value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))	-> !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 order	strict	-> value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))	-> !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
@@ -659,6 +668,7 @@ runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
 runtime	hashInt64V
+runtime	hashBoolV
 runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
@@ -810,6 +820,11 @@ static	writeStatic
 storage	loadFile
 storage	loadFileOr
 storage	writeAtomic
+stream	fromArray
+stream	fromStep
+stream	boxStream
+stream	unboxStream
+stream	pullAt
 stream	cursorGet
 stream	cursorSet
 stream	unfold
@@ -819,6 +834,7 @@ stream	keep
 stream	keptNext
 stream	keptEnd
 stream	Stream.close
+strings	stringOf
 strings	validUtf8
 sum	sum
 symbolmap	symbol
@@ -955,6 +971,7 @@ ui	uiErrorPayload
 ui	uiDataResponse
 ui	uiDataMiss
 ui	uiErrorResponseOf
+ui	uiParam
 ui	pagesStatic
 ui	pagesStaticWith
 ui	pages

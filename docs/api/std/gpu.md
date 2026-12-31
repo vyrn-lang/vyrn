@@ -8,7 +8,7 @@ The machine's GPU as a device, with the results the CPU gives.
 type Gpu = { id: Int64 }
 ```
 
-A GPU for kernels of integers and `Bool`.
+A GPU for kernels of integers and `Bool`, or a group of them that runs each kernel together.
 
 ## FloatGpu
 
@@ -16,7 +16,7 @@ A GPU for kernels of integers and `Bool`.
 type FloatGpu = { id: Int64 }
 ```
 
-A GPU that also computes `Float32` as the CPU does: its driver promises to
+A GPU, or a group of them, that also computes `Float32` as the CPU does: its driver promises to
 keep subnormals and signed zeros and to round to nearest even.
 
 ## Device
@@ -41,7 +41,32 @@ A GPU that computes `Float32` exactly, or the CPU's threads.
 fn Gpu.open() -> Option<Gpu>
 ```
 
-The machine's GPU; `None` if there is no GPU.
+The machine's best GPU; `None` if there is no GPU.
+
+## Gpu.all
+
+```vyrn
+fn Gpu.all() -> Array<Gpu>
+```
+
+Each GPU of the machine, the best first.
+
+## Gpu.of
+
+```vyrn
+fn Gpu.of(each: Array<Gpu> where value.length > 0) -> Gpu
+```
+
+The GPUs of `each` as one device. They share the lanes of each kernel, and a faster GPU
+takes more of them. The results are those of one GPU.
+
+## Gpu.name
+
+```vyrn
+fn Gpu.name(self: Gpu) -> String
+```
+
+The name its driver gives it.
 
 ## FloatGpu.open
 
@@ -49,5 +74,29 @@ The machine's GPU; `None` if there is no GPU.
 fn FloatGpu.open() -> Option<FloatGpu>
 ```
 
-The machine's GPU if its driver promises exact `Float32`, or if the
-program was built with `--set native-float`.
+The machine's best GPU whose driver promises exact `Float32`, or its best GPU if
+the program was built with `--set std/spirv.nativeFloat=true`.
+
+## FloatGpu.all
+
+```vyrn
+fn FloatGpu.all() -> Array<FloatGpu>
+```
+
+Each GPU that `open` could give, the best first.
+
+## FloatGpu.of
+
+```vyrn
+fn FloatGpu.of(each: Array<FloatGpu> where value.length > 0) -> FloatGpu
+```
+
+The GPUs of `each` as one device, as `Gpu.of` gives it.
+
+## FloatGpu.name
+
+```vyrn
+fn FloatGpu.name(self: FloatGpu) -> String
+```
+
+The name its driver gives it.

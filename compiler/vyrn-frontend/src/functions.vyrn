@@ -1,0 +1,72 @@
+// The functions the compiler answers and any module may call without an import.
+// `prelude/functions.rs` holds each signature, effect and doc as this file
+// states them (`prelude::tests::the_function_table_is_fresh`). What a call
+// compiles to is the row of the same name in `prelude::table`.
+
+/// The bytes of `s`, copied into a new array. `bytes(s, from, to)` copies only the bytes from `from` up to `to`, without `to`.
+intrinsic fn bytes(s: String) -> Array<UInt8>
+
+/// `x` itself. The optimizer cannot see through the call, so a benchmark keeps the work that makes `x`.
+intrinsic fn blackBox<T>(x: T) -> T
+
+/// `x` as JSON text, its fields in the order the type declares them.
+intrinsic fn toJson<T>(x: T) -> String
+
+/// The value that the JSON text `s` holds, checked against every `where` of `T`, or a list of all problems with their paths.
+intrinsic fn fromJson<T>(s: String) -> Validation<T>
+
+/// The JSON Schema document of the type `T`.
+intrinsic fn jsonSchema<T>() -> String
+
+/// What the declaration of the type `T` states: its name, its doc, its bounds and its pattern.
+intrinsic fn schemaOf<T>() -> Schema
+
+// What only a generator calls, while the program is built.
+
+/// The path `p` of an input as seen from the project's directory, the same for every file that names it.
+intrinsic fn appPath(p: String) -> String effects genOnly
+
+/// The exported functions and types of the module at the path `p`.
+intrinsic fn moduleInterface(p: String) -> ModuleInterface effects genOnly
+
+/// The exported functions and types of the module at the path `p`, with each type also as `Code`.
+intrinsic fn moduleCode(p: String) -> ModuleCode effects genOnly
+
+/// The exports the contract `c` asks for. `c` is the contract's name, not a value.
+intrinsic fn contractOf(c: Unit) -> ContractInfo effects genOnly
+
+/// The tokens of `src`. A text that does not lex is one token of kind `error`.
+intrinsic fn lex(src: String) -> Array<Token> effects genOnly
+
+/// The nodes of `src` read as a Vyrn module, each after its kids. A declaration that does not parse has no node.
+intrinsic fn vyrnModule(src: String) -> Array<VyrnNode> effects genOnly
+
+/// The nodes of `src` read as a Vyrn type, each after its kids.
+intrinsic fn vyrnType(src: String) -> Array<VyrnNode> effects genOnly
+
+/// The lines of the imports of `src` that only its tests and benchmarks use.
+intrinsic fn testImports(src: String) -> Array<Int64> effects genOnly
+
+/// The coloured parts of the Vyrn text `src`, in order. A text that does not lex has none.
+intrinsic fn codeRuns(src: String) -> Array<CodeRun> effects genOnly
+
+/// The parser of the `.syntax` grammar at `path`, or a report of why the grammar has none.
+intrinsic fn syntaxParser(path: String) -> Code effects genOnly
+
+/// The messages for what the `.syntax` grammar at `path` refuses, as a module over its parser.
+intrinsic fn syntaxReporter(path: String) -> Code effects genOnly
+
+/// The text of `c`, for a test.
+intrinsic fn render(c: Code) -> String effects genOnly
+
+/// `s` as a `Name`, checked to be one identifier.
+intrinsic fn name(s: String) -> Name effects genOnly
+
+/// A report of `severity`, `warning` or `error`, with the text `message`. `at` is where it shows, as `file:line:col`, or `-` for the generated line. `report` of std/diag writes it.
+intrinsic fn diag(severity: String, at: String, message: String) -> Code effects genOnly
+
+/// `text`, copied from the input at `path` that the generator read. The build stops if the input holds another text at `line` and `col`.
+intrinsic fn codeAt(path: String, line: Int64, col: Int64, text: String) -> Code effects genOnly
+
+/// `c`, with an error in it shown at `line` and `col` of `path`.
+intrinsic fn at(c: Code, path: String, line: Int64, col: Int64) -> Code effects genOnly

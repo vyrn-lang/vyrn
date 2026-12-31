@@ -3,9 +3,8 @@
 
 use std::process::Command;
 
-/// The example `file` says above each function how many arrays the built program makes
-/// in it, itself or by a call.
-fn check(file: &str, functions: usize) {
+/// The example `file` and the core of the program built from it.
+fn lowered(file: &str) -> (String, String) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .current_dir(root)
@@ -15,9 +14,23 @@ fn check(file: &str, functions: usize) {
     assert!(out.status.success());
     let dump = String::from_utf8(out.stdout).expect("the dump is UTF-8");
     let source = std::fs::read_to_string(format!("{root}/{file}")).expect("the example");
-    let lines: Vec<&str> = source.lines().collect();
-    let named = |l: &str| Some(l.strip_prefix("fn ")?.split('(').next()?.to_string());
-    let makers = (lines.iter().filter(|l| l.contains("-> Array<"))).filter_map(|l| named(l));
+    (source, dump)
+}
+
+/// The function the line `l` starts.
+fn named(l: &str) -> Option<String> {
+    Some(l.strip_prefix("fn ")?.split('(').next()?.to_string())
+}
+
+/// How the dump spells the calls that make a copy.
+const COPIES: [&str; 2] = ["= builtin @keys(", "= reserved @copy("];
+
+/// The example `file` says above each function how many arrays the built program makes
+/// in it, itself or by a call.
+fn check(file: &str, functions: usize) {
+    let (source, dump) = lowered(file);
+    let lines = source.lines();
+    let makers = lines.filter(|l| l.contains("-> Array<")).filter_map(named);
     let mut makes: Vec<String> = makers.map(|n| format!("= fn {n}(")).collect();
     let std = [
         "= make array()",
@@ -27,6 +40,13 @@ fn check(file: &str, functions: usize) {
         "= fn Filterable$Array$filter(",
     ];
     makes.extend(std.map(String::from));
+    counts(&source, &dump, &makes, functions);
+}
+
+/// The line above each function of `source` says how many of the calls `makes` its body in
+/// `dump` holds.
+fn counts(source: &str, dump: &str, makes: &[String], functions: usize) {
+    let lines: Vec<&str> = source.lines().collect();
     let made = |name: &str| {
         // A function given a lambda is dumped as the instance built for it.
         let heads = [format!("\nfn {name}("), format!("\nfn {name}__from0(")];
@@ -56,10 +76,16 @@ fn a_loop_that_pushes_joins_the_loop_that_reads() {
 
 #[test]
 fn a_call_that_makes_an_array_joins_the_loop_that_reads() {
-    check("examples/joinedcalls.vyrn", 19);
+    check("examples/joinedcalls.vyrn", 20);
 }
 
 #[test]
 fn a_function_given_to_a_call_runs_in_the_joined_loop() {
     check("examples/joinedmaps.vyrn", 25);
+}
+
+#[test]
+fn a_copy_that_is_only_read_is_not_made() {
+    let (source, dump) = lowered("examples/readinplace.vyrn");
+    counts(&source, &dump, &COPIES.map(String::from), 23);
 }

@@ -23,4 +23,4 @@ fn floatSpirv(code: CheckedCode) -> Translation
 ```
 
 The module of a kernel that may compute `Float32`. A device runs it if it keeps subnormals
-and signed zeros and rounds to nearest even. Under `--set native-float` any device may.
+and signed zeros and rounds to nearest even. Under `--set std/spirv.nativeFloat=true` any device may.

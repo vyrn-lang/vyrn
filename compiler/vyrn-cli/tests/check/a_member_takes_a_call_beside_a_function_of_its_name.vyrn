@@ -1,0 +1,29 @@
+protocol Box {
+    fn put<T>(self, xs: consume Array<T>) -> Int64
+}
+
+type Crate = { size: Int64 }
+
+impl Box for Crate {
+    fn put<T>(self, xs: consume Array<T>) -> Int64 {
+        return self.size + xs.length
+    }
+}
+
+/// Another `put`, whose second parameter is a function.
+fn put(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    return f(n)
+}
+
+fn some(n: Int64) -> Array<Int64> {
+    return [n, n]
+}
+
+fn into<B: Box>(b: B) -> Int64 {
+    return b.put(some(1))
+}
+
+fn main() -> Int64 {
+    let c = Crate { size: 3 }
+    return c.put(some(2)) + into(c) + put(4, x -> x * 2) - 18
+}

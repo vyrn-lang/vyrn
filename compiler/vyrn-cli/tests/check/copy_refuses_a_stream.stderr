@@ -1,2 +1,2 @@
-copy_refuses_a_stream.vyrn:4:15: this copies a value of `Stream<Int64>`, which has a release and no `impl Copy`, so both copies would release it
+copy_refuses_a_stream.vyrn:6:15: this copies a value of `Stream<Int64>`, which has a release and no `impl Copy`, so both copies would release it
   fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`

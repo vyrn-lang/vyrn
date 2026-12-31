@@ -190,10 +190,10 @@ the playground serves an embedded `std/`. The loader:
   `runtime$` prefix, `std/task` with the `task$` prefix into a program that
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
-- enforces the fences: only `std/runtime` may import `std/mem`, and nothing
-  may import `std/runtime` (`runtime_fence`), or `std/c`, whose import
-  `foreign::expand` writes. The audience (`audience.rs`)
-  and the floor (`floor.rs`) fence the rest.
+- refuses an import that the module's own `export module to` or `export to` leaves out
+  (`loader::admits`). `std/mem`, `std/runtime` and `std/c` each name their importers this
+  way; `foreign::expand` writes the import of `std/c`, at no line, and it is not judged.
+  The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
 the names it references, keyed by its text, and each generator cache entry the
@@ -418,6 +418,38 @@ The pass runs after the checks are decided and the releases are placed. `emit-lo
 prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
 and `examples/joinedmaps.vyrn` say of each function what stays.
+
+### Copies read in place
+
+`vyrn_lower::join::copies` runs before the loops are joined, and again after. Where a
+body only reads a copy, the copy is not made: its name becomes a borrow of the original,
+and its releases go. Two clauses in std say that a builtin's answer is such a copy:
+
+- `value == self`, as `Copy.copy` states it: the answer is the argument.
+- `value.length == self.length && all(i in 0..value.length, value[i] == self.nth(i))`,
+  as `Map.keys` states it: the answer holds the items that a walk of the argument meets.
+  A read of item `i` of the copy is then a read of item `i` of the original.
+
+The pass reads the clause and names no type. It leaves a copy as written if
+
+- a row hands the copy on, stores it, returns it, changes it or captures it,
+- a row before the last read of the copy may change or release the original, or waits,
+- the original is module state,
+- the copy or its release runs a function that the program declares,
+- the clause has a bound, as `where K: LawfulHash`, that the types do not meet. Among the
+  keys std has, the integers of each size and `String` meet it, and `Bool` does not.
+
+No row moves, so a loop that ends early, prints or fails does the same as before. `for k
+in m` over a map takes its keys as `m.keys()` does, so a loop that stores into `m` keeps
+its copy and any other walks the map. `examples/readinplace.vyrn` says of each function
+what stays.
+
+A map from which a key was removed has a hole at that key's place, and a read of its item
+`i` finds the item past the holes. The emitter asks before the loop whether the map has
+any (`Fn_::core_loops`). If the loop only moves and computes values of one wasm local, it
+is written twice, and the one for a map without holes asks nothing in its turns, so clang
+can vectorize it. A loop that calls a function, holds a loop, runs a check or releases a
+value is written once and asks at each turn. `examples/holedwalks.vyrn` runs both forms.
 
 ## The kernel: three judgments over the core
 
@@ -972,9 +1004,8 @@ a generator (`gen::translate`), with the same cache, so a kernel seen before cos
 no run. The bodies are emitted on many threads, and a translation waits for the
 merge: the emitter leaves a hole for the bytes and their size
 (`Const::Translated`), and `Made::translation` fills it once per translator and
-code. `--set name,..` gives a build names a translator reads in
-`CheckedCode.settings`. Its answer states each it reads (`Translation.reading`), and the
-build refuses any other name.
+code. A translator reads what a build chooses from a `setting` of its own module, as any module
+does (Build settings).
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
 integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
@@ -1011,7 +1042,7 @@ that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
 three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
 through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
-lacks where `--set native-float` marked the module.
+lacks where `--set std/spirv.nativeFloat=true` marked the module.
 
 ### A kernel called from a program
 
@@ -1020,18 +1051,33 @@ they take (`std/gpu`). `reduce` gives a lane to each full run and folds the last
 and the answers on the CPU.
 
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
-`runLanes(n, keep, f, code, host)` with `code` from `translated`, and each `f` gives an
+`runLanes(n, device, how, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
 `CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
 one way from a kernel to a device: the emitter knows no GPU and no import of its own.
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
-table is, what is asked, the lanes, how they run, where the code is and its size, where
-the memory's number is, and then the address and the length of each binding
-(`std/c/gpu.h`). Bit 0 of how they run is `keep`. `std/gpu`'s host passes the table to
+table is, what is asked, the devices, the lanes, how they run, where the code is and its
+size, where the memory's number is, and then for each binding its address, its length and
+its role: read, results, or changed in place (`std/c/gpu.h`). `how` is 0 where the results
+come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
 `FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
+
+`device` is a set of bits, one for each device of the host's list. A library may also hand
+its host a table of its own by the intrinsic `askDevice(work, host)`, which returns the
+table with what the host wrote into it. `std/gpu` reads each device's name and kind that
+way, and picks and orders devices in Vyrn (`listed`).
+
+If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
+lanes, and then half of its share of the rest by its measured speed. A kernel stores its
+results from element 0 and gets its first lane as an argument, so a part is the same
+module over a smaller array. An array the lanes change is copied to each device whole.
+Afterwards the copies are joined (`merge`) by the operator of a total, which the binding's
+role names, and otherwise by the bits each device changed, because no two lanes write one
+element. The results reach the program's memory after the last part, or not at all
+if a lane failed.
 
 A lane that fails a check leaves every function it is in, writes no result and
 sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
@@ -1051,13 +1097,15 @@ allows, and the floor counts the host itself for no artifact (`sends::hosts_alon
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
 stays where it is. `gpu.c` holds a buffer of the device under the block's address and
 the number of its memory (`held`), which it writes into the memory the first time
-(`MEMORY_NUMBER`), and a run binds that buffer where a span has the
-address of one, with no copy. `keep` runs the lanes with `keep` set, and the
+(`MEMORY_NUMBER`). Each device has buffers of its own, and a run on a device that lacks one
+first copies it from a device that has it, through the program's memory. A run binds that buffer where a span has the
+address of one, with no copy. `keep` runs the lanes with `how` 1, and the
 elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. A release asks the host to forget it, and a memory with no
+kernel still copies nothing. With `how` 2 the array is away too, and the host
+waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
 number asks nothing. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
 blocks. In a kernel every array is on the device, so the checks of `at` are
@@ -1068,11 +1116,11 @@ A `parallel` loop whose device may be a `std/gpu` one is a kernel too
 (`fncode::turns`): its body as the threads' function has it (`lanes::outline`),
 with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back if no
-lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
+lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns(with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
-among the program's translators (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
+intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
 `vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
