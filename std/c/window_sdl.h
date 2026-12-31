@@ -15,10 +15,18 @@ typedef struct SDL_Renderer SDL_Renderer;
 typedef struct SDL_Texture SDL_Texture;
 typedef struct SDL_Surface SDL_Surface;
 typedef struct SDL_Cursor SDL_Cursor;
+typedef struct SDL_Gamepad SDL_Gamepad;
+typedef struct SDL_Tray SDL_Tray;
+typedef struct SDL_TrayMenu SDL_TrayMenu;
+typedef struct SDL_TrayEntry SDL_TrayEntry;
+typedef void(SDLCALL* SDL_TrayCallback)(void*, SDL_TrayEntry*);
+typedef struct SDL_DialogFileFilter { const char *name, *pattern; } SDL_DialogFileFilter;
+typedef void(SDLCALL* SDL_DialogFileCallback)(void*, const char* const*, int);
 typedef struct SDL_Rect { int x, y, w, h; } SDL_Rect;
 typedef struct SDL_FRect SDL_FRect;
 
 #define SDL_INIT_VIDEO 0x20u
+#define SDL_INIT_GAMEPAD 0x2000u
 #define SDL_WINDOW_FULLSCREEN 0x1u
 #define SDL_WINDOW_HIDDEN 0x8u
 #define SDL_WINDOW_BORDERLESS 0x10u
@@ -29,6 +37,12 @@ typedef struct SDL_FRect SDL_FRect;
 #define SDL_TEXTUREACCESS_STREAMING 1
 #define SDL_SYSTEM_THEME_DARK 2
 #define SDL_PEN_AXIS_PRESSURE 0
+#define SDL_SENSOR_ACCEL 1
+#define SDL_SENSOR_GYRO 2
+#define SDL_TRAYENTRY_BUTTON 0x1u
+#define SDL_TRAYENTRY_CHECKBOX 0x2u
+#define SDL_TRAYENTRY_DISABLED 0x80000000u
+#define SDL_TRAYENTRY_CHECKED 0x40000000u
 #define SDLK_SCANCODE_MASK (1u << 30)
 
 #define SDL_KMOD_SHIFT 0x3u
@@ -54,6 +68,15 @@ enum {
     SDL_EVENT_MOUSE_BUTTON_DOWN,
     SDL_EVENT_MOUSE_BUTTON_UP,
     SDL_EVENT_MOUSE_WHEEL,
+    SDL_EVENT_GAMEPAD_AXIS_MOTION = 0x650,
+    SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+    SDL_EVENT_GAMEPAD_BUTTON_UP,
+    SDL_EVENT_GAMEPAD_ADDED,
+    SDL_EVENT_GAMEPAD_REMOVED,
+    SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN = 0x656,
+    SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION,
+    SDL_EVENT_GAMEPAD_TOUCHPAD_UP,
+    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
     SDL_EVENT_FINGER_DOWN = 0x700,
     SDL_EVENT_FINGER_UP,
     SDL_EVENT_FINGER_MOTION,
@@ -82,6 +105,12 @@ typedef struct { HEAD; uint64_t touchID, fingerID; float x, y, dx, dy, pressure;
 typedef struct { HEAD; uint32_t windowID, which, pen_state; float x, y; } SDL_PenMotionEvent;
 typedef struct { HEAD; uint32_t windowID, which, pen_state; float x, y; uint32_t axis; float value; } SDL_PenAxisEvent;
 typedef struct { HEAD; uint32_t windowID; float x, y; const char *source, *data; } SDL_DropEvent;
+typedef struct { HEAD; uint32_t which; } SDL_GamepadDeviceEvent;
+typedef struct { HEAD; uint32_t which; uint8_t button; bool down; } SDL_GamepadButtonEvent;
+typedef struct { HEAD; uint32_t which; uint8_t axis, padding1, padding2, padding3; int16_t value; } SDL_GamepadAxisEvent;
+typedef struct { HEAD; uint32_t which; int32_t touchpad, finger; float x, y, pressure; } SDL_GamepadTouchpadEvent;
+typedef struct { HEAD; uint32_t which; int32_t sensor; float data[3]; } SDL_GamepadSensorEvent;
+typedef struct { HEAD; uint32_t windowID; int32_t code; void *data1, *data2; } SDL_UserEvent;
 #undef HEAD
 
 typedef union SDL_Event {
@@ -97,6 +126,12 @@ typedef union SDL_Event {
     SDL_PenMotionEvent pmotion;
     SDL_PenAxisEvent paxis;
     SDL_DropEvent drop;
+    SDL_GamepadDeviceEvent gdevice;
+    SDL_GamepadButtonEvent gbutton;
+    SDL_GamepadAxisEvent gaxis;
+    SDL_GamepadTouchpadEvent gtouchpad;
+    SDL_GamepadSensorEvent gsensor;
+    SDL_UserEvent user;
     uint8_t padding[128];
 } SDL_Event;
 
@@ -138,4 +173,25 @@ typedef union SDL_Event {
     X(bool, SDL_SetCursor, (SDL_Cursor*)) \
     X(int, SDL_GetSystemTheme, (void)) \
     X(SDL_Surface*, SDL_CreateSurfaceFrom, (int, int, uint32_t, void*, int)) \
-    X(void, SDL_DestroySurface, (SDL_Surface*))
+    X(void, SDL_DestroySurface, (SDL_Surface*)) \
+    X(bool, SDL_InitSubSystem, (uint32_t)) \
+    X(SDL_Gamepad*, SDL_OpenGamepad, (uint32_t)) \
+    X(void, SDL_CloseGamepad, (SDL_Gamepad*)) \
+    X(SDL_Gamepad*, SDL_GetGamepadFromID, (uint32_t)) \
+    X(const char*, SDL_GetGamepadName, (SDL_Gamepad*)) \
+    X(bool, SDL_RumbleGamepad, (SDL_Gamepad*, uint16_t, uint16_t, uint32_t)) \
+    X(bool, SDL_SetGamepadSensorEnabled, (SDL_Gamepad*, int, bool)) \
+    X(SDL_Tray*, SDL_CreateTray, (SDL_Surface*, const char*)) \
+    X(void, SDL_DestroyTray, (SDL_Tray*)) \
+    X(SDL_TrayMenu*, SDL_CreateTrayMenu, (SDL_Tray*)) \
+    X(SDL_TrayMenu*, SDL_GetTrayMenu, (SDL_Tray*)) \
+    X(const SDL_TrayEntry**, SDL_GetTrayEntries, (SDL_TrayMenu*, int*)) \
+    X(void, SDL_RemoveTrayEntry, (SDL_TrayEntry*)) \
+    X(SDL_TrayEntry*, SDL_InsertTrayEntryAt, (SDL_TrayMenu*, int, const char*, uint32_t)) \
+    X(void, SDL_SetTrayEntryCallback, (SDL_TrayEntry*, SDL_TrayCallback, void*)) \
+    X(bool, SDL_GetTrayEntryChecked, (SDL_TrayEntry*)) \
+    X(void, SDL_ShowOpenFileDialog, (SDL_DialogFileCallback, void*, SDL_Window*, const SDL_DialogFileFilter*, int, const char*, bool)) \
+    X(void, SDL_ShowSaveFileDialog, (SDL_DialogFileCallback, void*, SDL_Window*, const SDL_DialogFileFilter*, int, const char*)) \
+    X(void, SDL_ShowOpenFolderDialog, (SDL_DialogFileCallback, void*, SDL_Window*, const char*, bool)) \
+    X(uint32_t, SDL_RegisterEvents, (int)) \
+    X(bool, SDL_PushEvent, (SDL_Event*))

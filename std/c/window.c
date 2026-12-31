@@ -37,6 +37,8 @@ struct window {
 };
 static struct window* g_windows;
 static const char* g_why = "";
+/* The kind of the events this file sends itself. */
+static uint32_t g_own;
 static char* g_text;
 
 static void* symbol(void* lib, const char* name) {
@@ -103,6 +105,7 @@ int32_t vyrn_window_start(void) {
         g_why = SDL_GetError();
         return -1;
     }
+    g_own = SDL_RegisterEvents(1);
     return state = 1;
 }
 
@@ -263,6 +266,73 @@ static void keep_character(uint32_t c) {
     keep(to);
 }
 
+/* The paths of the last `VYRN_CHOSEN`, each with its NUL. */
+static char* g_paths;
+static int64_t g_paths_count;
+
+const char* vyrn_window_path(int64_t i) {
+    const char* at = g_paths;
+    if (i < 0 || i >= g_paths_count) return "";
+    while (i-- > 0) at += strlen(at) + 1;
+    return at;
+}
+
+/* What this file sends itself: `code` is the kind. */
+static int32_t own(const SDL_UserEvent* e, int64_t* words) {
+    words[0] = e->windowID;
+    if (e->code == VYRN_CHOSEN) {
+        free(g_paths);
+        g_paths = e->data1;
+        g_paths_count = words[1] = (int64_t)(intptr_t)e->data2;
+    } else {
+        words[1] = (int64_t)(intptr_t)e->data1;
+        words[2] = (int64_t)(intptr_t)e->data2;
+    }
+    return e->code;
+}
+
+/* What a gamepad did, or 0. */
+static int32_t pad(const SDL_Event* e, int64_t* words, double* at) {
+    /* Every event of one names it in the same place. */
+    words[1] = e->gdevice.which;
+    switch (e->type) {
+    case SDL_EVENT_GAMEPAD_ADDED: {
+        SDL_Gamepad* it = SDL_OpenGamepad(e->gdevice.which);
+        keep(it ? SDL_GetGamepadName(it) : "");
+        return it ? VYRN_PAD_ADDED : 0;
+    }
+    case SDL_EVENT_GAMEPAD_REMOVED: {
+        SDL_Gamepad* it = SDL_GetGamepadFromID(e->gdevice.which);
+        if (it) SDL_CloseGamepad(it);
+        return VYRN_PAD_REMOVED;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        words[2] = e->gbutton.button;
+        words[3] = e->gbutton.down;
+        return VYRN_PAD_PRESSED;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        words[2] = e->gaxis.axis;
+        at[0] = e->gaxis.value < 0 ? e->gaxis.value / 32768.0 : e->gaxis.value / 32767.0;
+        return VYRN_PAD_MOVED;
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+        words[2] = e->gtouchpad.finger;
+        words[3] = e->type != SDL_EVENT_GAMEPAD_TOUCHPAD_UP;
+        at[0] = e->gtouchpad.x;
+        at[1] = e->gtouchpad.y;
+        at[2] = e->gtouchpad.pressure;
+        return VYRN_PAD_TOUCHED;
+    case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+        if (e->gsensor.sensor != SDL_SENSOR_GYRO && e->gsensor.sensor != SDL_SENSOR_ACCEL) return 0;
+        words[2] = e->gsensor.sensor == SDL_SENSOR_GYRO;
+        for (int i = 0; i < 3; i++) at[i] = e->gsensor.data[i];
+        return VYRN_PAD_TILTED;
+    }
+    return 0;
+}
+
 /* A key, whose character is the one the key makes with shift and without control. */
 static int32_t pressed(const SDL_KeyboardEvent* e, int64_t* words) {
     const uint32_t key = SDL_GetKeyFromScancode(e->scancode, (uint16_t)(e->mod & ~SDL_KMOD_CTRL), false);
@@ -290,6 +360,8 @@ static int32_t told(const SDL_Event* e, int64_t* words, double* at) {
         words[1] = vyrn_window_dark();
         return VYRN_THEMED;
     }
+    if (e->type == g_own) return own(&e->user, words);
+    if (e->type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && e->type <= SDL_EVENT_GAMEPAD_SENSOR_UPDATE) return pad(e, words, at);
     const bool finger = e->type >= SDL_EVENT_FINGER_DOWN && e->type <= SDL_EVENT_FINGER_CANCELED;
     /* Every other event has its window in one place. */
     struct window* w = find(finger ? e->tfinger.windowID : e->window.windowID);
@@ -423,4 +495,137 @@ const char* vyrn_window_paste(void) {
     if (held) SDL_free(held);
     held = SDL_GetClipboardText();
     return held ? held : "";
+}
+
+bool vyrn_window_pads(void) { return ok(SDL_InitSubSystem(SDL_INIT_GAMEPAD)); }
+
+/* A part of 1 as SDL's motors take it. */
+static uint16_t strength(double part) { return part > 0 ? (uint16_t)(part < 1 ? part * 65535 : 65535) : 0; }
+
+bool vyrn_window_rumble(int64_t pad, double heavy, double light, int64_t ms) {
+    SDL_Gamepad* it = SDL_GetGamepadFromID((uint32_t)pad);
+    return it && ok(SDL_RumbleGamepad(it, strength(heavy), strength(light), ms < 0 ? 0 : ms > 60000 ? 60000 : (uint32_t)ms));
+}
+
+bool vyrn_window_tilts(int64_t pad, bool on) {
+    SDL_Gamepad* it = SDL_GetGamepadFromID((uint32_t)pad);
+    const bool turns = it && SDL_SetGamepadSensorEnabled(it, SDL_SENSOR_GYRO, on);
+    return (it && SDL_SetGamepadSensorEnabled(it, SDL_SENSOR_ACCEL, on)) || turns;
+}
+
+/* Tells the program of `kind`, from any thread. */
+static bool send(int32_t kind, uint32_t window, void* data1, intptr_t data2) {
+    SDL_Event e;
+    memset(&e, 0, sizeof e);
+    e.type = g_own;
+    e.user.windowID = window;
+    e.user.code = kind;
+    e.user.data1 = data1;
+    e.user.data2 = (void*)data2;
+    return SDL_PushEvent(&e);
+}
+
+/* A dialog that is open: what SDL reads until it answers. */
+struct ask {
+    uint32_t window;
+    char *kinds, *at;
+    SDL_DialogFileFilter filters[32];
+};
+
+static void SDLCALL answered(void* with, const char* const* files, int filter) {
+    struct ask* a = with;
+    size_t len = 0, count = 0;
+    (void)filter;
+    for (; files && files[count]; count++) len += strlen(files[count]) + 1;
+    char* paths = malloc(len + 1);
+    char* to = paths;
+    for (size_t i = 0; paths && i < count; i++) {
+        const size_t one = strlen(files[i]) + 1;
+        memcpy(to, files[i], one);
+        to += one;
+    }
+    if (!send(VYRN_CHOSEN, a->window, paths, !files || !paths ? -1 : (intptr_t)count)) free(paths);
+    free(a->kinds);
+    free(a->at);
+    free(a);
+}
+
+static char* copied(const char* text) {
+    const size_t len = strlen(text) + 1;
+    char* to = malloc(len);
+    return to ? memcpy(to, text, len) : NULL;
+}
+
+bool vyrn_window_ask(int64_t id, int32_t what, const char* kinds, const char* at, bool many) {
+    struct window* w = find(id);
+    struct ask* a = w ? calloc(1, sizeof *a) : NULL;
+    if (!a) return false;
+    a->window = w->id;
+    a->kinds = copied(kinds);
+    a->at = copied(at);
+    if (!a->kinds || !a->at) {
+        free(a->kinds);
+        free(a->at);
+        free(a);
+        return false;
+    }
+    int count = 0;
+    for (char* line = a->kinds; *line && count < 32; count++) {
+        char* tab = strchr(line, '\t');
+        char* end = strchr(line, '\n');
+        if (!tab || !end) break;
+        *tab = *end = 0;
+        a->filters[count] = (SDL_DialogFileFilter){line, tab + 1};
+        line = end + 1;
+    }
+    const char* from = *a->at ? a->at : NULL;
+    if (what == VYRN_ASK_FOLDER) SDL_ShowOpenFolderDialog(answered, a, w->on, from, many);
+    else if (what == VYRN_ASK_SAVE) SDL_ShowSaveFileDialog(answered, a, w->on, a->filters, count, from);
+    else SDL_ShowOpenFileDialog(answered, a, w->on, a->filters, count, from, many);
+    return true;
+}
+
+static SDL_Tray* g_tray;
+
+static void SDLCALL chosen(void* place, SDL_TrayEntry* entry) {
+    send(VYRN_TRAY_CHOSEN, 0, place, SDL_GetTrayEntryChecked(entry));
+}
+
+bool vyrn_window_tray_menu(const char* entries) {
+    SDL_TrayMenu* menu = g_tray ? SDL_GetTrayMenu(g_tray) : NULL;
+    if (!menu && g_tray) menu = SDL_CreateTrayMenu(g_tray);
+    if (!ok(menu != NULL)) return false;
+    int count = 0;
+    const SDL_TrayEntry** there = SDL_GetTrayEntries(menu, &count);
+    while (there && count > 0) {
+        SDL_RemoveTrayEntry((SDL_TrayEntry*)(uintptr_t)there[0]);
+        there = SDL_GetTrayEntries(menu, &count);
+    }
+    char* all = copied(entries);
+    if (!all) return false;
+    intptr_t place = 0;
+    for (char *line = all, *end; (end = strchr(line, '\n')); line = end + 1, place++) {
+        *end = 0;
+        const char mark = *line;
+        const uint32_t how = mark == 'o' ? SDL_TRAYENTRY_CHECKBOX : mark == 'x' ? SDL_TRAYENTRY_CHECKBOX | SDL_TRAYENTRY_CHECKED : mark == '.' ? SDL_TRAYENTRY_BUTTON | SDL_TRAYENTRY_DISABLED : SDL_TRAYENTRY_BUTTON;
+        SDL_TrayEntry* entry = SDL_InsertTrayEntryAt(menu, -1, mark == '-' ? NULL : line + 1, how);
+        if (entry && mark != '-') SDL_SetTrayEntryCallback(entry, chosen, (void*)place);
+    }
+    free(all);
+    return true;
+}
+
+bool vyrn_window_tray(const uint32_t* pixels, int64_t n, int32_t wide, int32_t high, const char* tip, const char* entries) {
+    if (wide < 1 || high < 1 || n < (int64_t)wide * high) return false;
+    vyrn_window_tray_end();
+    SDL_Surface* of = SDL_CreateSurfaceFrom(wide, high, SDL_PIXELFORMAT_ARGB8888, (void*)(uintptr_t)pixels, wide * 4);
+    g_tray = of ? SDL_CreateTray(of, tip) : NULL;
+    const bool made = ok(g_tray != NULL);
+    if (of) SDL_DestroySurface(of);
+    return made && vyrn_window_tray_menu(entries);
+}
+
+void vyrn_window_tray_end(void) {
+    if (g_tray) SDL_DestroyTray(g_tray);
+    g_tray = NULL;
 }

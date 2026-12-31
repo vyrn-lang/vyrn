@@ -52,11 +52,42 @@ enum {
     VYRN_POINTER_LEFT,
     VYRN_SCROLLED,    /* at: 0 x, 1 y, 2 the lines to the right, 3 the lines down */
     VYRN_FILE_DROPPED, /* the path; at: 0 x, 1 y */
-    VYRN_TEXT_DROPPED  /* the text; at: 0 x, 1 y */
+    VYRN_TEXT_DROPPED, /* the text; at: 0 x, 1 y */
+    /* `words[1]` is the gamepad. */
+    VYRN_PAD_ADDED, /* its name */
+    VYRN_PAD_REMOVED,
+    VYRN_PAD_PRESSED, /* words: 2 the button in SDL's order, 3 whether it is down */
+    VYRN_PAD_MOVED,   /* words: 2 the axis in SDL's order; at: 0 where it is, -1 to 1 */
+    VYRN_PAD_TOUCHED, /* words: 2 the finger, 3 whether it is down; at: 0 x, 1 y, of 1, 2 pressure */
+    VYRN_PAD_TILTED,  /* words: 2 whether it is a turn; at: 0 to 2 */
+    VYRN_CHOSEN,      /* words: 1 how many paths, or -1 where the system showed no dialog */
+    VYRN_TRAY_CHOSEN  /* words: 1 the entry's place, 2 whether it is checked */
 };
 int32_t vyrn_window_next(int64_t wait, int64_t* words, int64_t n, double* at, int64_t m);
 /* The text of the event `vyrn_window_next` gave last. */
 const char* vyrn_window_text(void);
+
+/* The path `i` of the event `VYRN_CHOSEN`. */
+const char* vyrn_window_path(int64_t i);
+
+/* Tells of gamepads from here on, first of each there is. */
+bool vyrn_window_pads(void);
+/* Shakes a gamepad for `ms` milliseconds: its heavy motor and its light one, of 1. */
+bool vyrn_window_rumble(int64_t pad, double heavy, double light, int64_t ms);
+/* Tells how a gamepad is moved; false for one that cannot say. */
+bool vyrn_window_tilts(int64_t pad, bool on);
+
+/* Asks the user for a file to open, for one to save or for a folder. A line of `kinds` is a
+   name, a tab and the endings with a `;` between. `at` is a path to begin with, or empty. */
+enum { VYRN_ASK_OPEN, VYRN_ASK_SAVE, VYRN_ASK_FOLDER };
+bool vyrn_window_ask(int64_t id, int32_t what, const char* kinds, const char* at, bool many);
+
+/* Shows an icon of `0xAARRGGBB` pixels in the system's tray, or changes what its menu holds. A
+   line of `entries` is `-` for a rule, or a mark and a name: ` ` for a plain entry, `o` and `x`
+   for one that may be checked and is not or is, and `.` for one that cannot be chosen. */
+bool vyrn_window_tray(const uint32_t* pixels, int64_t n, int32_t w, int32_t h, const char* tip, const char* entries);
+bool vyrn_window_tray_menu(const char* entries);
+void vyrn_window_tray_end(void);
 
 /* The pointer's shape, by its number in SDL. */
 bool vyrn_window_cursor(int32_t shape);
