@@ -692,7 +692,7 @@ fn mapMix(h: UInt64) -> UInt64 {
     return m ^ (m >> 32)
 }
 
-/// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapSlotI64` probes a
+/// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapFindI64` probes a
 /// map keyed by `Int64` with.
 export fn hashInt64V(k: Int64) -> UInt64 {
     let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
