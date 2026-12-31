@@ -47,6 +47,14 @@ const REVIEWED: &[(&str, &str)] = &[
         "std/log's highest level and std/diag's worst severity; a program that needs both renames one",
     ),
     (
+        "Frame",
+        "std/http1's message of a WebSocket and std/scene's picture being drawn; a program that needs both renames one",
+    ),
+    (
+        "Ink",
+        "std/highlight's colored part of a text and std/scene's color of a pixel; a program that needs both renames one",
+    ),
+    (
         "Key",
         "std/html's attribute that keys an element and std/keys' key a container holds; a program that needs both renames one",
     ),

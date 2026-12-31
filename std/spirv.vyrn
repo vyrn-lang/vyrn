@@ -2565,7 +2565,7 @@ fn shared(globals: Array<Int64>, model: Int64) -> Array<Int64> {
     while at < globals.length {
         let class = globals[at + 3]
         if globals[at] & 0xffff == VARIABLE() && class != INPUT() && class != OUTPUT()
-            && (class != GROUP_MEMORY() || model == TASK()) && (class != TASK_PAYLOAD() || model != FRAGMENT()) {
+        && (class != GROUP_MEMORY() || model == TASK()) && (class != TASK_PAYLOAD() || model != FRAGMENT()) {
             out.push(globals[at + 2])
         }
         at += globals[at] >> 16

@@ -1,1 +1,1 @@
-error: a device cannot run the lambda of line 6: it has a square root of a `Float32`, which a GPU rounds in its own way, at line 6
+a_gpu_takes_no_square_root_of_floats.vyrn:5:24: cannot infer type parameter `F` of `FloatGpu.open`
