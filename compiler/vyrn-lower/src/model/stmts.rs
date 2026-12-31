@@ -158,7 +158,7 @@ fn jumps(ss: &[Stmt]) -> bool {
 /// Whether a row of `ss` has a goal: a check that states something or a loop's
 /// clause. An operation past its width wraps and stops no run, so that it fits
 /// is a goal only where a check after it reads its value.
-fn asks(ss: &[Stmt]) -> bool {
+pub(super) fn asks(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Check(ps, ..) => !ps.is_empty(),
         Stmt::Loop {
@@ -209,7 +209,10 @@ pub fn obligations(
     }
     let mut goals = Vec::new();
     let ss = numbered(ss, &mut goals);
-    Ok(Some((sliced(ended(ss, true), slots.test, false), goals)))
+    Ok(Some((
+        sliced(ended(ss, true), slots.test, Goals::Clauses),
+        goals,
+    )))
 }
 
 /// `ss` with each fact of a check a check of its own, its row the fact's
@@ -521,6 +524,18 @@ pub fn moved(ss: &[Stmt], f: &dyn Fn(usize) -> usize) -> Option<Vec<Stmt>> {
     ss.iter().map(one).collect()
 }
 
+/// The goals a slice ([`sliced`]) keeps the reasons of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Goals {
+    /// Each loop clause.
+    Clauses,
+    /// Each loop clause, check and return.
+    Every,
+    /// As `Every`, of a reading whose other goals are cut ([`alone`]): a
+    /// branch that leaves the rows may leave them on any run.
+    Alone,
+}
+
 /// What a slice ([`sliced`]) needs or cuts: a local or an array's length,
 /// by its slot, or the elements of an array, apart from its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -529,7 +544,7 @@ pub(super) enum Unit {
     Elems(usize),
 }
 
-fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<Unit>) {
+pub(super) fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<Unit>) {
     for m in p.ts.keys() {
         for v in m {
             var_units(*v, out);
@@ -556,7 +571,7 @@ fn quant_units(q: &Quant) -> std::collections::BTreeSet<Unit> {
     out
 }
 
-fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<Unit>) {
+pub(super) fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<Unit>) {
     match e {
         Ex::Var(x) | Ex::Len(x) => {
             out.insert(Unit::Name(*x));
@@ -655,6 +670,16 @@ fn join_rows(a: &mut [Stmt], b: Vec<Stmt>) {
     }
 }
 
+/// Whether a row of `ss` ends the run.
+fn ends(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Ret(_) | Stmt::Trap => true,
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => ends(b),
+        Stmt::Ite(_, a, b) => ends(a) || ends(b),
+        _ => false,
+    })
+}
+
 /// Whether a run of `ss` may leave it other than at its end: a return, a
 /// break or a continue, or an assumption no run passes.
 pub(super) fn leaves(ss: &[Stmt]) -> bool {
@@ -676,8 +701,10 @@ pub(super) fn leaves(ss: &[Stmt]) -> bool {
 /// goal shown of the cut rows holds of `ss`. The test slot an oracle's
 /// value passes through stays a unit like any other, so two oracles never
 /// read one value.
-pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
+pub(super) fn sliced(ss: Vec<Stmt>, test: usize, goals: Goals) -> Vec<Stmt> {
     use std::collections::BTreeSet;
+    let all = goals != Goals::Clauses;
+    let alone = goals == Goals::Alone;
     type Defs = std::collections::HashMap<Unit, BTreeSet<Unit>>;
     // What is set from each unit.
     type Reach = std::collections::HashMap<Unit, Vec<Unit>>;
@@ -702,7 +729,16 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
             }
         }
     }
-    fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, all: bool, near: &BTreeSet<Unit>) {
+    // Which goals count, and whether the loop the rows are in writes a needed
+    // unit or shows a goal: where it does not, how it ends decides nothing.
+    #[derive(Clone, Copy)]
+    struct By {
+        all: bool,
+        alone: bool,
+        turns: bool,
+    }
+    fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, by: By, near: &BTreeSet<Unit>) {
+        let By { all, alone, .. } = by;
         for s in ss {
             match s {
                 Stmt::Check(ps, Raises::Where, _) => ps.iter().for_each(|p| poly_units(p, need)),
@@ -763,11 +799,21 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                         }),
                         _ => false,
                     });
-                    if leaves(a) || leaves(b) || known || matters && reads {
+                    let leaves = match by.turns {
+                        true => leaves(a) || leaves(b),
+                        false => ends(a) || ends(b),
+                    };
+                    // A test of nothing but a check is a part of what it states:
+                    // a division overflows only where its divisor is -1.
+                    let lone = |ss: &[Stmt]| {
+                        shows(ss, all) && ss.iter().all(|s| matches!(s, Stmt::Check(..)))
+                    };
+                    let states = lone(a) && b.is_empty() || lone(b) && a.is_empty();
+                    if leaves && !alone || known || states || (matters || leaves) && reads {
                         ex_units(c, need);
                     }
-                    grow(a, need, all, near);
-                    grow(b, need, all, near);
+                    grow(a, need, by, near);
+                    grow(b, need, by, near);
                 }
                 Stmt::Loop { inv, body, .. } => {
                     // That a length lies in its range is true of any array, so
@@ -777,9 +823,12 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
                             .filter(|p| !p.of_a_length())
                             .for_each(|p| poly_units(p, need));
                     }
-                    grow(body, need, all, near);
+                    let mut w = BTreeSet::new();
+                    body.iter().for_each(|s| writes(s, &mut w));
+                    let turns = !alone || shows(body, all) || !w.is_disjoint(need);
+                    grow(body, need, By { turns, ..by }, near);
                 }
-                Stmt::Block(b) => grow(b, need, all, near),
+                Stmt::Block(b) => grow(b, need, by, near),
                 _ => {}
             }
         }
@@ -873,10 +922,15 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
         (from.iter()).for_each(|y| reach.entry(*y).or_default().push(*x));
     }
     let mut need = BTreeSet::new();
+    let by = By {
+        all,
+        alone,
+        turns: true,
+    };
     loop {
         let before = need.len();
         let near = near(&need, &reach);
-        grow(&ss, &mut need, all, &near);
+        grow(&ss, &mut need, by, &near);
         if need.len() == before {
             break;
         }
