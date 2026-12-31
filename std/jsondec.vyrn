@@ -673,7 +673,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                         }
                     }
                     """
-            } else if isIntegerKind(kind.kind) {
+            } else if isNarrow(kind.kind) {
                 read = vyrn"""
                     let mut kn: Array<\{t.nodes[n.args[0]].code}> = []
                     for n in \{jsonReadKey(kind.kind)} {
@@ -738,7 +738,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
     }
     // Any other kind is a scalar: a type with no wire form is refused before this runs.
     let read = jsonRead(n.kind)
-    if isIntegerKind(n.kind) == false {
+    if isNarrow(n.kind) == false {
         return vyrn"return \{read}"
     }
     return vyrn"""
@@ -777,9 +777,14 @@ fn sizeOfKind(kind: String) -> Int64 {
     return parseInt64Range(kind, family(kind).byteLength, kind.byteLength) ?? 64
 }
 
+/// Whether `kind` is an integer of fewer bits than its reader gives.
+fn isNarrow(kind: String) -> Bool {
+    return isIntegerKind(kind) && sizeOfKind(kind) < 64
+}
+
 /// `n`, a scalar of `kind` as its reader gave it, in its own size.
 gen fn jsonNarrow(kind: String) -> Code {
-    return if isIntegerKind(kind) { vyrn"\{name(kind)}(n)" } else { vyrn"n.copy()" }
+    return if isNarrow(kind) { vyrn"\{name(kind)}(n)" } else { vyrn"n.copy()" }
 }
 
 /// A record: each member decodes into its own slot in the document's key order,
