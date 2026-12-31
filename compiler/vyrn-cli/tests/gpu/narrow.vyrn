@@ -1,0 +1,72 @@
+/// The narrow numbers of `std/narrow`, and what they count bits by.
+import { FloatGpu, Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { print } from "std/io"
+import { float32Bits, float32FromBits } from "std/num"
+import { BFloat16, Float16, Float8E4M3, Narrow, toBFloat16, toFloat16, toFloat8E4M3 } from "std/narrow"
+
+/// A number of each length, and 0.
+fn long(i: Int64) -> Int64 {
+    return if i % 65 == 64 { 0 } else { i * 6364136223846793005 >> i % 65 << i % 7 }
+}
+
+fn counts(i: Int64) -> Int64 {
+    let x = long(i)
+    return x.clz() * 10000 + x.ctz() * 100 + x.popcount()
+}
+
+fn countsSmall(i: Int64) -> Int64 {
+    let a = Int32(long(i))
+    let b = UInt32(long(i))
+    let c = Int16(long(i))
+    let d = UInt8(long(i))
+    let ones = Int64(a.popcount()) + Int64(b.popcount()) + Int64(c.popcount()) + Int64(d.popcount())
+    let above = Int64(a.clz()) + 33 * Int64(b.clz()) + 1089 * Int64(c.clz()) + 35937 * Int64(d.clz())
+    let below = Int64(a.ctz()) + 33 * Int64(b.ctz()) + 1089 * Int64(c.ctz()) + 35937 * Int64(d.ctz())
+    return ones + 100 * above + 1000000000 * below
+}
+
+fn floats(i: Int64) -> UInt32 {
+    let x = float32FromBits(UInt32(i * 70001))
+    return float32Bits(x) ^ float32Bits(-x)
+}
+
+fn half(h: Float16) -> Float16 {
+    return toFloat16(h.toFloat32() * 1.5 + 0.25)
+}
+
+fn brain(h: BFloat16) -> BFloat16 {
+    return toBFloat16(h.toFloat32() * 1.5)
+}
+
+fn eight(i: Int64) -> Float8E4M3 {
+    return toFloat8E4M3(Float32(i) * 0.01)
+}
+
+/// What `xs` stand for.
+fn bits<T: Narrow>(xs: Array<T>) -> Array<Int64> {
+    return xs.map(x -> Int64(float32Bits(x.toFloat32())))
+}
+
+fn show(name: String, xs: Array<Int64>) {
+    let mut sum = 0
+    for x in xs {
+        sum = sum * 31 + x
+    }
+    print("\{name} \{sum}")
+}
+
+fn main() -> Int64 {
+    let gpu = Gpu.open() ?? Cpu.threads()
+    let floating = FloatGpu.open() ?? Cpu.threads()
+    let n = 20000
+    show("counts", gpu.fill(n, counts))
+    show("countsSmall", gpu.fill(n, countsSmall))
+    show("bits", floating.fill(n, floats).map(x -> Int64(x)))
+    // Every sign and exponent, among them the subnormals, the infinities and the NaNs.
+    let xs = Cpu.threads().fill(65536, i -> float32FromBits(UInt32(i * 65537)))
+    show("Float16", bits(floating.map(xs.map(toFloat16), half)))
+    show("BFloat16", bits(floating.map(xs.map(toBFloat16), brain)))
+    show("Float8E4M3", bits(floating.fill(n, eight)))
+    return 0
+}

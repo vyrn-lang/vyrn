@@ -1,0 +1,21 @@
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:8:55: `s` is used here, but a later part of the same expression changes it first
+  fix: `s.copy()`, so the value from before the change is used
+  fix: a `let` before this line for the part that changes `s`, so the changed value is used
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:9:49: `s` is used here, but a later part of the same expression changes it first
+  fix: `s.copy()`, so the value from before the change is used
+  fix: a `let` before this line for the part that changes `s`, so the changed value is used
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:10:48: `s` is used here, but a later part of the same expression changes it first
+  fix: `s.copy()`, so the value from before the change is used
+  fix: a `let` before this line for the part that changes `s`, so the changed value is used
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:13:18: `xs` is used here, but a later part of the same expression changes it first
+  fix: `xs.copy()`, so the value from before the change is used
+  fix: a `let` before this line for the part that changes `xs`, so the changed value is used
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:17:5: `s` is used here, but a later part of the same expression changes it first
+  fix: `s.copy()`, so the value from before the change is used
+  fix: a `let` before this line for the part that changes `s`, so the changed value is used
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:22:20: `s` was moved here into a value
+line 22: ... and `s` is used again here
+  fix: `s.copy()` if both sides need a value
+an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn:28:0: `f` is used here, but a later part of the same expression changes it first
+  fix: `f.copy()`, so the value from before the change is used
+  fix: a `let` before this line for the part that changes `f`, so the changed value is used
