@@ -965,6 +965,9 @@ examples/joinedcalls.vyrn	filed	yes	no, its effect set is alloc
 examples/joinedcalls.vyrn	oddBits	yes	no, its effect set is alloc
 examples/joinedcalls.vyrn	someFiled	yes	no, its effect set is alloc
 examples/joinedcalls.vyrn	callsWhatFails	no, it calls `share`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedcalls.vyrn	sumOfSome	yes	yes, emulated Int64
+examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect set is alloc
+examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
 examples/joinedloops.vyrn	note	yes	no, its effect set is module-state
 examples/joinedloops.vyrn	double	yes	yes, emulated Int64

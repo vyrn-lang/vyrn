@@ -8596,7 +8596,7 @@ fn mark(
 }
 
 /// Hands `f` each name the check `g` compares.
-fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
+pub(crate) fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
     let mut val = |v: &Val| {
         if let Val::Name(n) = v {
             f(*n)
