@@ -4482,21 +4482,44 @@ impl Binder {
     }
 }
 
-/// Each declared type that holds a type of std/logic, with the name of that
-/// type ([`Program::logic_types`]).
+/// [`Program::logic_type`] for a reader that asks for many types: what it finds
+/// of a declared type is kept.
 #[derive(Default)]
-pub struct LogicTypes(std::collections::HashMap<String, String>);
+pub struct LogicTypes<'p> {
+    program: Option<&'p Program>,
+    /// The declarations by name, none in a program without std/logic, where
+    /// the search looks through none.
+    decls: std::collections::HashMap<&'p str, &'p TypeDecl>,
+    held: std::cell::RefCell<std::collections::HashMap<&'p str, Option<String>>>,
+}
 
-impl LogicTypes {
+impl LogicTypes<'_> {
     /// What [`Program::logic_type`] answers for `ty`.
     pub fn of(&self, ty: &Type) -> Option<String> {
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| match t {
             _ if found.is_some() => {}
             t if *t == Type::PROP => found = Some(Intrinsic::Prop.name().to_string()),
-            Type::Named(k) | Type::App(Head::Decl(k), _) => found = self.0.get(k.as_str()).cloned(),
+            Type::Named(k) | Type::App(Head::Decl(k), _) => found = self.declared(k.as_str()),
             _ => {}
         });
+        found
+    }
+
+    fn declared(&self, name: &str) -> Option<String> {
+        let (&k, &d) = self.decls.get_key_value(name)?;
+        if let Some(held) = self.held.borrow().get(k) {
+            return held.clone();
+        }
+        let program = self.program?;
+        let found = match program.logic_only(&d.module) {
+            true => Some(k.to_string()),
+            false => {
+                let decl = |k: &str| self.decls.get(k).copied();
+                program.logic_in(&d.base, &decl, &mut vec![k])
+            }
+        };
+        self.held.borrow_mut().insert(k, found.clone());
         found
     }
 }
@@ -4557,23 +4580,17 @@ impl Program {
         self.logic_in(ty, &decl, &mut Vec::new())
     }
 
-    /// [`Program::logic_type`] of every declared type, for a reader that asks
-    /// for many types.
-    pub fn logic_types<'p>(&'p self) -> LogicTypes {
-        let mut decls = std::collections::HashMap::<&'p str, &'p TypeDecl>::new();
-        // Without std/logic the search looks through no declaration.
+    /// [`Program::logic_type`] for a reader that asks for many types.
+    pub fn logic_types(&self) -> LogicTypes<'_> {
+        let mut decls = std::collections::HashMap::<&str, &TypeDecl>::new();
         for d in self.type_decls.iter().filter(|_| self.logic.is_some()) {
             decls.entry(d.name.as_str()).or_insert(d);
         }
-        let decl = |k: &str| decls.get(k).copied();
-        let holds = |(&k, &d): (&&'p str, &&'p TypeDecl)| {
-            let found = match self.logic_only(&d.module) {
-                true => Some(k.to_string()),
-                false => self.logic_in(&d.base, &decl, &mut vec![k]),
-            };
-            Some((k.to_string(), found?))
-        };
-        LogicTypes(decls.iter().filter_map(holds).collect())
+        LogicTypes {
+            program: Some(self),
+            decls,
+            held: Default::default(),
+        }
     }
 
     /// [`Program::logic_type`], past the declarations of `seen`: a recursive
