@@ -13,9 +13,9 @@ export gen fn count(code: CheckedCode) -> Translation {
 }
 ```
 
-Each check of the function is spelled out as a comparison and a `Fail`, each generic
-function is one per type, and a record is a value or an array per field. No row
-allocates, does I/O or calls its own function again.
+Each check of the function is spelled out as a comparison and a `Fail`, each generic function
+is one per type, and a record is a value or an array per field, or the parts of an element. No
+row allocates, does I/O or calls its own function again.
 
 ## IntKind
 
@@ -70,10 +70,28 @@ type ByPlace = { value: Int64 }
 
 A parameter that is the caller's value, in `value`: what the function sets, the caller reads.
 
+## Part
+
+```vyrn
+type Part = { kind: Kind, at: Int64 }
+```
+
+A number that an element of an array holds, `at` bytes after the element's first.
+
+## Layout
+
+```vyrn
+type Layout = { parts: Array<Part>, size: Int64 }
+```
+
+How an array holds an element: its parts and the `size` bytes it takes. A record has a part
+for each number in it and in the records inside it, in the order of their places, and maybe
+bytes that are no part. Anything else is one part.
+
 ## ByArray
 
 ```vyrn
-type ByArray = { kind: Kind, written: Bool }
+type ByArray = { element: Layout, written: Bool }
 ```
 
 A parameter that is an array. The rows of a function name its arrays by number, in the
@@ -245,18 +263,18 @@ Makes `to`, an `Int64`, the length of `array`.
 ## Load
 
 ```vyrn
-type Load = { to: Int64, array: Int64, at: Int64 }
+type Load = { to: Int64, array: Int64, at: Int64, part: Int64 }
 ```
 
-Makes `to` element `at`, an `Int64` inside the array.
+Makes `to` part `part` of element `at`, an `Int64` inside the array.
 
 ## Store
 
 ```vyrn
-type Store = { array: Int64, at: Int64, value: Int64 }
+type Store = { array: Int64, at: Int64, part: Int64, value: Int64 }
 ```
 
-Stores `value` as element `at`, which no other run of the entry reads or stores.
+Stores `value` as part `part` of element `at`, which no other run of the entry reads or stores.
 
 ## Join
 
@@ -265,7 +283,7 @@ type Join = { op: BinaryOp, array: Int64, at: Int64, value: Int64 }
 ```
 
 Stores element `at` joined with `value` by `op`, in one step: other runs of the entry may
-join a value to it at the same time.
+join a value to it at the same time. The element is one integer.
 
 ## Set
 
@@ -278,10 +296,10 @@ Sets `to`, which is not `once`, to what `a` holds.
 ## Call
 
 ```vyrn
-type Call = { callee: Int64, to: Option<Int64>, args: Array<Int64> }
+type Call = { callee: Int64, to: Array<Int64>, args: Array<Int64> }
 ```
 
-Calls function `callee` and makes `to` of its result, if it has one. `args` holds a value
+Calls function `callee` and makes a value of `to` of each of its results. `args` holds a value
 or an array per parameter.
 
 ## If
@@ -313,8 +331,10 @@ type Again = {  }
 ## Return
 
 ```vyrn
-type Return = { value: Option<Int64> }
+type Return = { values: Array<Int64> }
 ```
+
+Leaves the function with a value for each of its results.
 
 ## Fail
 
@@ -342,22 +362,23 @@ are the last row of their block, and so is an `If` or a `Cycle` no path leaves a
 ## Func
 
 ```vyrn
-type Func = { name: String, file: String, result: Option<Kind>, params: Array<Param>, values: Array<Value>, rows: Array<Row> }
+type Func = { name: String, file: String, results: Array<Kind>, params: Array<Param>, values: Array<Value>, rows: Array<Row> }
 ```
 
-One function. `file` is `std/math.vyrn` for one of std's and empty for one of the program's
-main file. A translator may write a machine's own instruction for a call, if `name` and
-`file` name a function the machine has: the rows are what the program computes without
-that machine, and the two may round differently.
+One function. It has no result, one, or the parts of a record. `file` is `std/math.vyrn` for
+one of std's and empty for one of the program's main file. A translator may write a machine's
+own instruction for a call, if `name` and `file` name a function the machine has: the rows are
+what the program computes without that machine, and the two may round differently.
 
 ## CheckedCode
 
 ```vyrn
-type CheckedCode = { fns: Array<Func> }
+type CheckedCode = { fns: Array<Func>, answer: Option<Layout> }
 ```
 
-The functions a function calls and itself, the entry, at 0. The entry's parameters are what
-it captures and then its own.
+The functions a function calls and itself, the entry, at 0. The entry's parameters are what it
+captures and then its own. `answer` says how an array holds what the entry answers, a part for
+each result, and is `None` if it answers nothing.
 
 ## Translation
 
