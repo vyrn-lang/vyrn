@@ -25,7 +25,7 @@
 //! decide how the linker rewrites their bodies, the names of their protocols
 //! and contracts, the root's protocols and contracts, every union of records
 //! and `impl` head, the
-//! root's projection bodies, the host and the surface shadows. The root's
+//! root's projection bodies and the host. The root's
 //! parts are written without their positions and docs ([`unplaced`]): each
 //! is checked on its own, so no body's result holds one of its lines, and no
 //! check reads a doc. A rename apart of another module's declaration changes
@@ -502,10 +502,8 @@ fn moved(t: &mut Typed, by: isize) {
 /// The fingerprint of what a body reads that no read row records.
 fn world(p: &Program) -> u64 {
     let mut h = Sip::default();
-    let mut shadows: Vec<_> = p.surface_shadows.iter().collect();
-    shadows.sort();
     let (hashes, host) = (&p.module_hashes, p.host);
-    let _ = write!(h, "{hashes:?}|{host:?}|{shadows:?}|{:?}|", p.islands);
+    let _ = write!(h, "{hashes:?}|{host:?}|{:?}|", p.islands);
     for x in &p.protocols {
         let _ = match x.module {
             Some(_) => write!(h, "{}|", x.name),

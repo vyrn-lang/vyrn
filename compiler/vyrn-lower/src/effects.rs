@@ -1700,10 +1700,7 @@ pub(crate) fn judge_built<R>(
         .filter_map(|f| Some((f.name.as_str(), declared(f)?)))
         .collect();
     let mut resolve = |name: &str| -> Callee<'_> {
-        // A surface builtin is a word a program may declare: `fn at` is the
-        // program's function, not the gen-only builtin.
-        let declared = vyrn_frontend::ast::is_surface_builtin(name) && by_name.contains_key(name);
-        if let Some(e) = atom(name).filter(|_| !declared) {
+        if let Some(e) = atom(name) {
             return Callee::Atom(e.set());
         }
         if let Some(&e) = externs.get(name) {

@@ -4,7 +4,7 @@
 /// beside `std/grammar` by its name.
 
 import { syntax } from "std/syntax"
-import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { grammarWordStart, grammarHead, grammarTarget } from "std/grammar"
 import { readFile } from "std/fs"
 
@@ -21,7 +21,7 @@ gen fn grammarItem(label: String, kind: String, detail: String, from: Int64) -> 
         JsonField { key: "label", value: JStr(label.copy()) },
         JsonField { key: "kind", value: JStr(kind.copy()) },
         JsonField { key: "detail", value: JStr(detail.copy()) },
-        JsonField { key: "from", value: JNum("\{from}") },
+        JsonField { key: "from", value: JNum(JsonNumber.of(from)) },
     ])
 }
 

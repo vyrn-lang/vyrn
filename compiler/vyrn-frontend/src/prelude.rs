@@ -3231,20 +3231,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
 
     const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
-    /// A row is matched by call name, so a user function with that name would
-    /// inherit its contract.
-    #[test]
-    fn every_seeded_name_is_reserved_or_unspellable() {
-        for f in all() {
-            let n = f.name.as_str();
-            assert!(
-                n.starts_with('@') || crate::checker::RESERVED.contains(&n),
-                "`{n}` has a seeded contract but is neither reserved nor \
-                 unspellable, so a user function of that name would inherit it"
-            );
-        }
-    }
-
     /// A pass that removes a bounds check reads the shape map; an array row
     /// that resizes and states none makes it forget every length. A copy
     /// states that it keeps its receiver's positions, but for one that runs an

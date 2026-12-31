@@ -9,7 +9,7 @@
 /// strict spelling. An unquoted key is an ASCII identifier (`$`, `_`, letters,
 /// digits); quote any other key.
 
-import { Json, JsonField, emit, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, jsonEq, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { assert, assertEq } from "std/assert"
 
 type P5 = { src: Array<UInt8>, n: Int64, pos: Int64, line: Int64, col: Int64 }
@@ -352,10 +352,8 @@ fn parseNumber5(p: modify P5) -> Result<Json, String> {
             v = v * 16 + d
             step(p)
         }
-        if neg {
-            return Ok(JNum("-" + v.toString()))
-        }
-        return Ok(JNum(v.toString()))
+        // `-0x0` is a negative zero, which only text can say.
+        return numberFrom(p, if neg { "-" + v.toString() } else { v.toString() })
     }
     let mut intPart: Array<UInt8> = []
     while cur(p) >= '0' && cur(p) <= '9' {
@@ -403,9 +401,14 @@ fn parseNumber5(p: modify P5) -> Result<Json, String> {
             step(p)
         }
     }
-    return match stringFromBytes(out) {
-        Ok(t) => Ok(JNum(t)),
-        Err(e) => Err(errAt(p, "number is not valid UTF-8")),
+    return numberFrom(p, stringFromBytes(out) ?? "")
+}
+
+/// The JSON number `text` spells.
+fn numberFrom(p: P5, text: String) -> Result<Json, String> {
+    return match JsonNumber.parse(text) {
+        Some(n) => Ok(JNum(n)),
+        None => Err(errAt(p, "invalid number")),
     }
 }
 
@@ -591,7 +594,7 @@ test "extended whitespace and the BOM are gaps" {
         Ok(s) => s,
         Err(e) => "",
     }
-    assert(jsonEq(parsed(text), JNum("42")))
+    assert(jsonEq(parsed(text), JNum(JsonNumber.of(42))))
 }
 
 test "the named refusals, and the strictness holes stay closed" {

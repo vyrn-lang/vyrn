@@ -563,15 +563,6 @@ pub struct Program {
     /// Module-state bindings, root module only. Initialized once, in declaration
     /// order, before `main`.
     pub globals: Vec<GlobalDecl>,
-    /// `(module, name)` for every module that can see its own or an imported
-    /// declaration of a [`SURFACE_BUILTINS`] name.
-    ///
-    /// The loader fills this and the checker reads it: the checker never sees
-    /// `imports`, and the loader does not resolve calls. Asking the linked
-    /// program instead lets one module's `fn name` disable the builtin in every
-    /// module (`examples/shadowbuiltin.vyrn`). `None` is the root module, as on
-    /// [`Function::module`].
-    pub surface_shadows: std::collections::HashSet<(Option<Name>, String)>,
     /// Whether a `Map` type or literal may be keyed by a type other than a
     /// built-in one. Such a key's implied `hash` ([`crate::implied`]) is
     /// found after the load has read the names a program spells, so the load
@@ -834,36 +825,9 @@ pub fn is_gen_record(n: &str) -> bool {
     matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
 }
 
-/// The builtins spelled as ordinary identifiers rather than with an `@` prefix.
-///
-/// They are not reserved: a module that declares or imports one means its own.
-/// The question is asked of the calling module's scope, never of the linked
-/// program (see [`Program::surface_shadows`]).
-pub const SURFACE_BUILTINS: [&str; 12] = [
-    "render",
-    "lex",
-    "codeRuns",
-    "testImports",
-    "vyrnModule",
-    "vyrnType",
-    "syntaxParser",
-    "syntaxReporter",
-    "name",
-    "diag",
-    "codeAt",
-    "at",
-];
-
-pub fn is_surface_builtin(name: &str) -> bool {
-    SURFACE_BUILTINS.contains(&name)
-}
-
-/// The surface builtins spelled as words a program also uses for methods: `at`
-/// is `Index`'s, and `name` a common one. Each means the builtin only in a call
-/// that is no method call and passes the builtin's argument count.
-pub fn is_word_builtin(name: &str) -> bool {
-    matches!(name, "name" | "diag" | "codeAt" | "at")
-}
+/// The call a tagged template's hole desugars to: it boxes a scalar as a `Value`, and
+/// any other type as what its `Show` renders.
+pub const TAG_VALUE: &str = "@value";
 
 /// The one call a `vyrn"..."` quote desugars to:
 /// `@codeQuote(n, key, part_0, line_0, col_0, [hole, glued, indent, line, from, to,
@@ -5483,8 +5447,8 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 ..
             } if args.first().is_some_and(|recv| (self.1)(name, recv)) => {}
             // A hole of a tag may be what the tag's own type makes of it.
-            Expr::Call { name, .. } if name == "value" => {
-                self.0.extend(["value", crate::ctor::HOLE]);
+            Expr::Call { name, .. } if name == TAG_VALUE => {
+                self.0.extend([TAG_VALUE, crate::ctor::HOLE]);
             }
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } | Expr::Var { name, .. } => {
                 self.0.push(name)

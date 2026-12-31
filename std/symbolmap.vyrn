@@ -16,7 +16,7 @@
 /// `derived` is whatever `Json` the generator puts there; an empty one is
 /// omitted.
 
-import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1aStr } from "std/hash"
 import { assert, assertEq } from "std/assert"
 
@@ -38,8 +38,8 @@ export fn strField(key: String, value: String) -> JsonField {
 fn originJson(o: Origin) -> Json {
     let fs: Array<JsonField> = [
         JsonField { key: "file", value: JStr(o.file.copy()) },
-        JsonField { key: "line", value: JNum(o.line.toString()) },
-        JsonField { key: "col", value: JNum(o.col.toString()) },
+        JsonField { key: "line", value: JNum(JsonNumber.of(o.line)) },
+        JsonField { key: "col", value: JNum(JsonNumber.of(o.col)) },
         JsonField { key: "name", value: JStr(o.name.copy()) },
     ]
     return JObj(fs)
