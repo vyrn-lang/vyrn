@@ -1,0 +1,26 @@
+kind: pr
+number: 631
+title: perf(loader): worktrees share the generator cache
+
+## What changed
+
+A generator's cache entry named the std tree and the project by their folders, so each git worktree with its own std ran every generator again and stored the result again. An entry now names the two folders by number, and each load reads its own folders back.
+
+Two worktrees whose std or inputs differ would take turns owning one shared entry. A load that finds a shared entry it can't use also stores its result under its own key, and looks there first. An output that spells one of the folders is stored under the own key alone.
+
+## Numbers
+
+`site/export.vyrn` in two worktrees with equal files and one cache, on 4 cores:
+
+- The first build in the second worktree takes 3.0 s instead of 8.9 s.
+- The cache stays at 17 MB instead of 33 MB (108 generator entries instead of 216).
+- Compiler allocations: 385 of 387 roots are within 0.1% of main. examples/regex.vyrn pays 37 (0.42%) and examples/highlight.vyrn 44 (0.13%), because each generator call looks for its own entry and then for the shared one. `Allocs-Budget: 0.5%` states it.
+- A build with nothing changed takes 3.04 s before and after, best of 5.
+
+loader.rs grows by about 160 lines, and by 93 lines of tests. A std module's `rows` and `closed` entries still name folders, which costs a new worktree 1.2 s once.
+
+## Gates
+
+- 2,428 workspace tests, the editor server's tests and fmt pass.
+- The new test `a_shared_entry_reads_back_under_another_folder` uses folders on two drives on Windows, which run in the merge queue.
+
