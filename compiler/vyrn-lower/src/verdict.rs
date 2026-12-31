@@ -503,13 +503,19 @@ fn call_traps_under(world: &World, b: &Body, rhs: &Rhs, open: &mut Vec<FnId>) ->
     if effects.has(Effect::Trap) || unstated(world, world.ownership.proto.types(), b, rhs) {
         return true;
     }
-    match rhs {
+    let runs = match rhs {
         Rhs::Call {
             kind: Callee::Fn(_),
             ..
-        } => (world.summaries().runs(rhs)).is_none_or(|f| fn_traps(world, f, open)),
-        _ => false,
-    }
+        } => world.summaries().runs(rhs),
+        Rhs::Call {
+            kind: Callee::Bound,
+            callee,
+            ..
+        } => world.fn_id(callee),
+        _ => return false,
+    };
+    runs.is_none_or(|f| fn_traps(world, f, open))
 }
 
 fn fn_traps(world: &World, f: FnId, open: &mut Vec<FnId>) -> bool {

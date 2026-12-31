@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 
-use vyrn_frontend::ast::{BinOp, NodeId};
+use vyrn_frontend::ast::{BinOp, Capability, NodeId};
 use vyrn_frontend::core::check::Flow;
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Memory, Name, Op, Place, Rhs, Site, St, Val,
@@ -70,29 +70,73 @@ fn releases_once(body: &Body, world: &World) -> bool {
         && crate::kernel::check(body, &world.ownership.state_callees).is_ok()
 }
 
-/// The array the row `list[a]` makes and the end of its reader, if a loop of the list reads it to its end and,
-/// where a call makes it, the body called can be placed. It copies nothing.
+/// The array the row `list[a]` makes and the end of its reader, if a loop reads it to
+/// its end, in the list or in a function called there, and each body called can be
+/// placed. It copies nothing.
 fn candidate(list: &[St], a: usize, body: &Body, world: &World) -> Option<(Name, usize)> {
     let out = maybe(&list[a])?;
-    let r = read_once(list, a, out)?;
-    if let St::Let(_, call @ Rhs::Call { .. }) = &list[a] {
-        let made = placed::called(call, body, world)?;
-        let made = made.rows();
-        if !made.apart(Rows(r.turn, body), world) {
+    let loops = read_once(list, a + 1, out);
+    let call = match &loops {
+        Some(_) => None,
+        None => Some(read_by_call(list, a, out)?),
+    };
+    let reads = match call {
+        Some((_, rhs)) => Some(placed::called(rhs, body, world)?),
+        None => None,
+    };
+    if let Some(c) = &reads {
+        c.reads(out)?;
+    }
+    let made = match &list[a] {
+        St::Let(_, call @ Rhs::Call { .. }) => Some(placed::called(call, body, world)?),
+        _ => None,
+    };
+    let (turn, end) = match (&loops, &reads, call) {
+        (Some(r), ..) => (Rows(r.turn, body), r.end),
+        (_, Some(c), Some((at, _))) => (c.reads(out)?, at),
+        _ => return None,
+    };
+    if let Some(made) = &made {
+        if !made.makes()?.apart(turn, world) {
             return None;
         }
     }
-    Some((out, r.end))
+    Some((out, end))
 }
 
-/// The loop that reads `out`, the array `list[a]` makes, to its end, if after it only
-/// the array's own release names the array.
-fn read_once(list: &[St], a: usize, out: Name) -> Option<Reader<'_>> {
-    let r = (a + 1..list.len()).find_map(|at| reader(list, at, out))?;
+/// The call that reads `out`, the array `list[a]` makes, if after it only the array's own
+/// release names the array.
+fn read_by_call(list: &[St], a: usize, out: Name) -> Option<(usize, &Rhs)> {
+    let call = |s: &'_ St| match s {
+        St::Let(_, rhs) if names(s, out) => matches!(
+            rhs,
+            Rhs::Call {
+                kind: Callee::Fn(_),
+                ..
+            }
+        ),
+        _ => false,
+    };
+    let at = (a + 1..list.len()).find(|i| call(&list[*i]))?;
+    match &list[at] {
+        St::Let(_, rhs) if only_released(&list[at + 1..], out) => Some((at, rhs)),
+        _ => None,
+    }
+}
+
+/// Whether the rows `ss` name the array `out` only in its own release.
+fn only_released(ss: &[St], out: Name) -> bool {
+    let named = rows(ss).filter(|(s, _)| names(s, out)).count();
+    named == ss.iter().filter(|s| releases(s, out)).count()
+}
+
+/// The loop that reads the array `out` to its end, at `list[from]` or later, if after it
+/// only the array's own release names the array.
+fn read_once(list: &[St], from: usize, out: Name) -> Option<Reader<'_>> {
+    let r = (from..list.len()).find_map(|at| reader(list, at, out))?;
     let named = |ss: &[St], n: Name| rows(ss).any(|(s, _)| names(s, n));
-    let mut after = list[r.end + 1..].iter().filter(|s| !releases(s, out));
     let once = !leaves(r.turn)
-        && after.all(|s| !named(std::slice::from_ref(s), out))
+        && only_released(&list[r.end + 1..], out)
         && !named(r.turn, out)
         && r.walk
             .iter()
@@ -128,7 +172,7 @@ fn in_list(list: &mut Vec<St>, body: &mut Body, left: &mut usize, world: &World)
     let (mut a, mut any) = (0, false);
     while a < list.len() {
         if let Some((out, end)) = candidate(list, a, body, world) {
-            if let Some(new) = at_row(&list[a..=end], out, body, left, world) {
+            if let Some(new) = at_row(&list[..=end], a, out, body, left, world) {
                 // The array's own release goes with it.
                 let after = list.split_off(end + 1);
                 list.truncate(a);
@@ -149,36 +193,74 @@ fn in_list(list: &mut Vec<St>, body: &mut Body, left: &mut usize, world: &World)
     any
 }
 
-/// [`pair`] for the row `a`. The body of a call stands in its place first, and
-/// goes again where the loops stay two.
+/// [`pair`] for the row `list[a]`, whose reader ends the list; the rows from it on. The
+/// bodies of the call that makes the array and of the call that reads it stand in their
+/// places first, and go again where the loops stay two.
 fn at_row(
     list: &[St],
+    a: usize,
     out: Name,
     body: &mut Body,
     left: &mut usize,
     world: &World,
 ) -> Option<Vec<St>> {
-    let St::Let(_, call @ Rhs::Call { .. }) = &list[0] else {
-        return pair(list, 0, out, body, world);
-    };
     let names = body.names.len();
-    let new = placed::placed(call, out, body, world).and_then(|(new, made)| {
-        let after = left.checked_sub(rows(&new).count())?;
-        let whole = [&new, &list[1..]].concat();
-        let joined = pair(&whole, made, out, body, world)?;
-        *left = after;
-        Some(joined)
-    });
+    let new = with_bodies(list, a, out, body, left, world);
     if new.is_none() {
         body.names.truncate(names);
     }
     new
 }
 
+fn with_bodies(
+    list: &[St],
+    a: usize,
+    out: Name,
+    body: &mut Body,
+    left: &mut usize,
+    world: &World,
+) -> Option<Vec<St>> {
+    let mut after = *left;
+    let mut place = |rhs: &Rhs, to: Name, gone: Option<Name>, body: &mut Body| {
+        let new = placed::placed(rhs, to, gone, body, world)?;
+        after = after.checked_sub(rows(&new.rows).count())?;
+        Some(new)
+    };
+    let (before, list) = list.split_at(a);
+    let (mut whole, made) = match &list[0] {
+        St::Let(_, call @ Rhs::Call { .. }) => {
+            let new = place(call, out, None, body)?;
+            (new.rows, new.made?)
+        }
+        s => (vec![s.clone()], 0),
+    };
+    let (last, between) = list[1..].split_last()?;
+    whole.extend_from_slice(between);
+    let mut grows = None;
+    match last {
+        St::Let(to, call @ Rhs::Call { .. }) => {
+            let new = place(call, *to, Some(out), body)?;
+            whole.extend(new.rows);
+            grows = new.grows.map(|b| (*to, b));
+        }
+        s => whole.push(s.clone()),
+    }
+    let joined = pair(before, &whole, made, out, body, world)?;
+    if let Some((to, binding)) = grows {
+        let to = &mut body.names[to.index()];
+        to.grows = true;
+        to.binding.get_or_insert(binding);
+    }
+    *left = after;
+    Some(joined)
+}
+
 /// The loop that reads an array: the rows `list[at..=end]`.
 struct Reader<'a> {
     at: usize,
     end: usize,
+    /// The views the loop takes of other arrays, which stand after `at`.
+    views: &'a [St],
     /// The element's name, and the rows of a turn after it is read.
     x: Name,
     turn: &'a [St],
@@ -186,11 +268,19 @@ struct Reader<'a> {
     walk: [Name; 3],
 }
 
-/// `list`, which ends with the reader of `out`, with that array, made at `a`, joined away.
-fn pair(list: &[St], a: usize, out: Name, body: &mut Body, world: &World) -> Option<Vec<St>> {
-    let r = read_once(list, a, out)?;
+/// `list` with the array `out`, made at `a` and read by one loop, joined away. The rows
+/// `before` run before it.
+fn pair(
+    before: &[St],
+    list: &[St],
+    a: usize,
+    out: Name,
+    body: &mut Body,
+    world: &World,
+) -> Option<Vec<St>> {
+    let r = read_once(list, a + 1, out)?;
     let named = |ss: &[St], n: Name| rows(ss).filter(|(s, _)| names(s, n)).count();
-    let between = &list[a + 1..r.at];
+    let between = &[&list[a + 1..r.at], r.views].concat();
     // Each push but the first gets a copy of the turn.
     let pushes = rows(between).filter(|(s, _)| is_push(s, out).is_some());
     let pushes = pushes.count();
@@ -205,19 +295,42 @@ fn pair(list: &[St], a: usize, out: Name, body: &mut Body, world: &World) -> Opt
     if rows(between).any(|(s, _)| matches!(s, St::Return { .. })) {
         return None;
     }
-    // A name the turn reads that is bound between the loops moves before them.
+    // A row between the loops that the turn reads from moves before them, with the
+    // rows it reads from itself.
     let (mut first, mut maker) = (Vec::new(), Vec::new());
-    for s in between {
-        match s {
-            St::Let(n, rhs) if turn.outer(*n) && plain(rhs) => first.push(s.clone()),
+    let (mut needs, mut takes) = (turn.outer.clone(), Vec::new());
+    let mut moved = Side::of(&[], body);
+    for s in between.iter().rev() {
+        let from = match s {
+            St::Let(n, rhs) if needs.contains(n) => early(*n, rhs, body, world),
+            _ => None,
+        };
+        match (from, s) {
+            (Some(from), St::Let(_, rhs)) => {
+                takes.extend(changed(rhs, body));
+                needs.extend(from.iter().copied());
+                moved.outer.extend(from);
+                first.push(s.clone());
+            }
             _ => maker.push(s.clone()),
         }
     }
-    let made = Side::of(&maker, body);
+    first.reverse();
+    maker.reverse();
+    let mut made = Side::of(&maker, body);
+    // Only the pushes name the array, so nothing borrows from it.
+    made.stores.remove(&out);
+    let stale =
+        moved.outer.iter().any(|n| made.writes(*n)) || moved.may_alias(&made, [before, list], body);
+    if stale || takes.iter().any(|n| made.names(*n)) {
+        return None;
+    }
     let apart = turn.outer.iter().all(|n| !made.writes(*n))
         && turn.stores.iter().all(|n| !made.names(*n))
         && first.iter().flat_map(bound).all(|n| !made.names(n));
-    let apart = apart && !turn.may_alias(&made, body) && !made.may_alias(&turn, body);
+    let apart = apart
+        && !turn.may_alias(&made, [before, list], body)
+        && !made.may_alias(&turn, [before, list], body);
     if !apart || !Rows(&maker, body).apart(Rows(r.turn, body), world) {
         return None;
     }
@@ -225,16 +338,24 @@ fn pair(list: &[St], a: usize, out: Name, body: &mut Body, world: &World) -> Opt
     new.extend(first);
     splice(&mut maker, out, &r, &mut true, body)?;
     new.extend(maker);
+    new.extend_from_slice(&list[r.end + 1..]);
     Some(new)
 }
 
 /// The reader at `list[at]`: `for x in out`, as the core states it.
 fn reader(list: &[St], at: usize, out: Name) -> Option<Reader<'_>> {
-    let [St::Let(b, Rhs::Read(Place::Name(o))), St::Let(len, Rhs::Read(Place::Field(of, f))), St::Let(i, Rhs::Val(Val::Lit(Lit::Int(0)))), St::Loop {
+    let St::Let(b, Rhs::Read(Place::Name(o))) = list.get(at)? else {
+        return None;
+    };
+    let view = |s: &&St| matches!(s, St::Let(n, Rhs::Read(Place::Name(p))) if p != b && n != b);
+    let views = list[at + 1..].iter().take_while(view).count();
+    let views = &list[at + 1..=at + views];
+    let from = at + 1 + views.len();
+    let [St::Let(len, Rhs::Read(Place::Field(of, f))), St::Let(i, Rhs::Val(Val::Lit(Lit::Int(0)))), St::Loop {
         body,
         invariant: None,
         ..
-    }] = list.get(at..at + 4)?
+    }] = list.get(from..from + 3)?
     else {
         return None;
     };
@@ -270,7 +391,8 @@ fn reader(list: &[St], at: usize, out: Name) -> Option<Reader<'_>> {
         && *at_i == Val::Name(*i);
     (head && steps).then_some(Reader {
         at,
-        end: at + 3,
+        end: from + 2,
+        views,
         x: *x,
         turn,
         walk: [*b, *len, *i],
@@ -417,13 +539,58 @@ fn leaves(turn: &[St]) -> bool {
     })
 }
 
-/// A right-hand side that may run earlier: it reads names and literals.
-fn plain(rhs: &Rhs) -> bool {
-    match rhs {
-        Rhs::Val(Val::Lit(_)) => true,
-        Rhs::Make(Ctor::Array, vs) => vs.is_empty(),
+/// The names the row `n = rhs` reads, if it may run before rows that write none of
+/// them. A row that needs a check before it stays: the check would run after it.
+fn early(n: Name, rhs: &Rhs, body: &Body, world: &World) -> Option<Vec<Name>> {
+    let quiet = match rhs {
+        Rhs::Val(_) => true,
+        Rhs::Read(p) => whole(p) && !body.names[n.index()].releases,
+        Rhs::Make(ctor, _) => !matches!(ctor, Ctor::Closure(_)),
+        Rhs::Call {
+            kind: Callee::Builtin | Callee::Reserved,
+            args,
+            ..
+        } => {
+            let near = |a: &Arg| !matches!(a, Arg::Place(p) if !whole(p));
+            args.iter().all(|(a, c)| near(a) && *c == Capability::Read)
+                && !crate::verdict::call_traps(world, body, rhs)
+        }
+        _ => false,
+    };
+    let row = St::Let(n, rhs.clone());
+    let does = Does::of(std::slice::from_ref(&row), body, world);
+    if !quiet || does.outward || does.waits || does.traps || does.unbounded {
+        return None;
+    }
+    let mut names = Vec::new();
+    each(&row, &mut |m| names.push(m));
+    names.retain(|m| *m != n);
+    Some(names)
+}
+
+/// Whether `p` is a name or a field path of one, which no check guards.
+fn whole(p: &Place) -> bool {
+    match p {
+        Place::Name(_) => true,
+        Place::Field(p, _) => whole(p),
         _ => false,
     }
+}
+
+/// The parameter or the owned name that the borrow `n` is of, if a row of `lists` says it.
+fn viewed(mut n: Name, lists: [&[St]; 2], body: &Body) -> Option<Name> {
+    while body.names[n.index()].borrow && !body.params.contains(&n) {
+        let mut of = None;
+        for (s, _) in lists.into_iter().flat_map(rows) {
+            match s {
+                St::Let(m, Rhs::Read(p)) if *m == n => of = p.root(),
+                St::Store { place, .. } if place.root() == Some(n) => return None,
+                _ => {}
+            }
+        }
+        n = of?;
+    }
+    Some(n)
 }
 
 /// Every name the row `s` itself uses, the one it stores into included.
@@ -490,12 +657,19 @@ impl Side {
         }
     }
 
-    /// Whether a borrow this side reads through may be of a value the other changes. A
-    /// parameter is of nothing the frame owns.
-    fn may_alias(&self, o: &Side, body: &Body) -> bool {
+    /// Whether a borrow this side reads through may be of a value the other changes.
+    /// `lists` holds the rows of both and those before. A parameter is of nothing the
+    /// frame owns.
+    fn may_alias(&self, o: &Side, lists: [&[St]; 2], body: &Body) -> bool {
         let info = |n: &Name| &body.names[n.index()];
-        let lent = |n: &&Name| info(n).borrow && !body.params.contains(n);
-        self.outer.iter().any(|n| lent(&n)) && o.stores.iter().any(|n| info(n).heap)
+        let lent = |n: &Name| info(n).borrow && !body.params.contains(n);
+        let mut heap = o.stores.iter().filter(|n| info(n).heap).peekable();
+        if heap.peek().is_none() {
+            return false;
+        }
+        let whole = !heap.any(lent);
+        (self.outer.iter().filter(|n| lent(n)))
+            .any(|n| !whole || viewed(*n, lists, body).is_none_or(|of| o.stores.contains(&of)))
     }
 
     fn outer(&self, n: Name) -> bool {
@@ -514,7 +688,6 @@ impl Side {
 /// The names the right-hand side `rhs` may change: every one it does not only
 /// read.
 fn changed(rhs: &Rhs, body: &Body) -> Vec<Name> {
-    use vyrn_frontend::ast::Capability;
     match rhs {
         Rhs::Take(p) => p.root().into_iter().collect(),
         Rhs::Call { args, .. } => (args.iter())
