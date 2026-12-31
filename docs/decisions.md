@@ -143,6 +143,7 @@ pull request.
 - `panic(msg)` has type `Never`, prints `error: msg (file:line)` for the line where it is written, and exits 1. Only user code panics; std returns `Result`.
 - No `==` on a `Map`.
 - `Map` iteration, printing and JSON follow insertion order, so hash order is never observable.
+- A `Map` removal leaves a hole in the columns, which a later insert or removal closes in bulk, and the index keeps each key's hash, so neither a removal nor a growth hashes a key again. `std/runtime` states the layout.
 
 ### Modules, state and effects
 
