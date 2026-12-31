@@ -408,6 +408,27 @@ fn each(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
 }
 "#;
 
+const PUSHES: &str = r#"fn main() -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..3 { out.push(i * i) }
+    let mut sum = 0
+    for x in out {
+        sum = sum + x
+    }
+    return sum - 5
+}
+"#;
+
+/// A build joins the two loops, and then no array is left to show.
+#[test]
+fn an_array_that_a_build_joins_away_is_shown() {
+    let (_dir, file) = program("debug-pushes", PUSHES);
+    let mut d = Adapter::new(&[]);
+    d.start(&file, &["6"], "");
+    assert_eq!(d.stop(), "breakpoint main:6");
+    assert_eq!(d.eval("out"), "[0, 1, 4]");
+}
+
 #[test]
 fn a_value_that_outlives_a_wait_is_shown_after_it() {
     let (_dir, file) = program("debug-waits", WAITS);

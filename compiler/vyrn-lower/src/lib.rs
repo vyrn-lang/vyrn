@@ -23,6 +23,7 @@ pub mod attempts;
 pub mod facts;
 mod fixpoint;
 pub mod insight;
+mod join;
 pub mod kernel;
 pub mod lanes;
 mod laws;
@@ -398,7 +399,7 @@ pub fn render(program: &Program, world: &World, source: &str) -> String {
     let mut out = format!("; vyrn lowered {VERSION} -- {source}\n");
     for inst in lowered.root() {
         out.push('\n');
-        if let Some(body) = world.body_of(&inst.spelling()) {
+        if let Some(body) = world.emitted_of(&inst.spelling()) {
             out.push_str(&body.render());
             continue;
         }

@@ -1,0 +1,186 @@
+// A loop over an array that a call makes runs as one loop with the body of the function
+// called. The line above each function says how many calls and arrays the built program
+// still makes in it, which `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+type P = { name: String, at: Int64 }
+
+fn squares(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(i * i) }
+    return out
+}
+
+fn names(n: Int64, tail: String) -> Array<String> {
+    if n < 2 { return ["none"] }
+    let mut out: Array<String> = []
+    for i in 0..n { out.push("n\{i}\{tail}") }
+    return out
+}
+
+fn grown(n: Int64) -> Array<String> {
+    let mut out: Array<String> = []
+    if n == 0 { return out }
+    let mut s = ""
+    for i in 0..n {
+        s = s + "ab"
+        if i % 2 == 0 { out.push(s.copy()) } else { out.push("odd") }
+    }
+    out.push(s)
+    return out
+}
+
+fn bits(n: Int64) -> Array<P> {
+    let mut out: Array<P> = []
+    let mut k = n
+    while k > 0 {
+        if k % 2 == 1 { out.push(P { name: "bit \{k}", at: k }) }
+        k = k / 2
+    }
+    return out
+}
+
+fn shares(n: Int64, d: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(100 / (d - i)) }
+    return out
+}
+
+fn told(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n { print("making \{i}") out.push(i) }
+    return out
+}
+
+// 0 left: a maker is joined twice, once for each reader.
+fn bothTwice(n: Int64) -> Int64 {
+    let mut sum = 0
+    for x in squares(n) { sum = sum + x }
+    for x in squares(n + 1) { sum = sum * 3 + x }
+    return sum
+}
+
+// 1 left: the maker returns another array early.
+fn early(n: Int64) -> Int64 {
+    let mut sum = 0
+    for s in names(n, "!") { sum = sum + s.byteLength }
+    return sum
+}
+
+// 0 left: a text grows in the maker, three rows push, and one return is early.
+fn texts(n: Int64) -> String {
+    let mut all = ""
+    for s in grown(n) { all = "\{all}[\{s}]" }
+    return all
+}
+
+// 0 left: the same maker, where the reader's text grows in place.
+fn appended(n: Int64) -> String {
+    let mut all = ""
+    for s in grown(n) { all = all + s all = all + "." }
+    return all
+}
+
+// 0 left: a `while` makes records.
+fn records(n: Int64) -> Int64 {
+    let mut sum = 0
+    for p in bits(n) { if p.at == 1 { continue } sum = sum * 7 + p.at + p.name.byteLength }
+    return sum
+}
+
+// 1 left: the pair stands in a loop, and `split` keeps a table of its own.
+fn inALoop(ws: Array<String>) -> Int64 {
+    let mut sum = 0
+    for w in ws { for part in "\{w},x".split(",") { sum = sum * 3 + part.byteLength } }
+    return sum
+}
+
+// 1 left: the reader writes the text that the maker reads.
+fn writesIt(n: Int64) -> String {
+    let mut s = "a,b,c"
+    for part in s.split(",") { s = "\{s}\{part}" }
+    return s
+}
+
+// 1 left: both sides print.
+fn prints(n: Int64) -> Int64 {
+    for x in told(n) { print("reading \{x}") }
+    return n
+}
+
+// 1 left: the maker may fail after the reader has printed.
+fn fails(n: Int64) -> Int64 {
+    for x in shares(n, n + 1) { print("share \{x}") }
+    return n
+}
+
+// 0 left: the maker may fail, and the reader only counts.
+fn failsQuietly(n: Int64) -> Int64 {
+    let mut sum = 0
+    for x in shares(n, n + 1) { sum = sum + x }
+    return sum
+}
+
+// 0 left: what the reader pushes is read in turn.
+fn chained(n: Int64) -> Int64 {
+    let mut big: Array<Int64> = []
+    for x in squares(n) { if x > 3 { big.push(x) } }
+    let mut sum = 0
+    for x in big { sum = sum + x }
+    return sum
+}
+
+// 1 left: the array has a name that is read again.
+fn named(n: Int64) -> Int64 {
+    let xs = squares(n)
+    let mut sum = 0
+    for x in xs { sum = sum + x }
+    return sum + xs.length
+}
+
+// 0 left: lines, with the last one open.
+fn lined(s: String) -> Int64 {
+    let mut longest = 0
+    for l in s.lines() { if l.byteLength > longest { longest = l.byteLength } }
+    return longest
+}
+
+// 1 left: a record takes each text, and an array takes the record.
+fn filed(n: Int64) -> Array<P> {
+    let mut out: Array<P> = []
+    for s in grown(n) { out.push(P { name: s, at: s.byteLength }) }
+    return out
+}
+
+// 1 left: an array takes the records that hold an odd number.
+fn oddBits(n: Int64) -> Int64 {
+    let mut kept: Array<P> = []
+    for p in bits(n) {
+        if p.at % 2 == 0 { continue }
+        kept.push(p)
+    }
+    return kept.length
+}
+
+// 0 left: one path gives the text to a record, and the other only reads it.
+fn someFiled(n: Int64) -> Int64 {
+    let mut sum = 0
+    for s in grown(n) {
+        if s.byteLength > 3 {
+            let p = P { name: s, at: 1 }
+            sum = sum + p.name.byteLength + p.at
+        } else {
+            sum = sum + s.byteLength
+        }
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    print(bothTwice(5)) print(early(1)) print(early(4)) print(texts(0)) print(texts(5)) print(appended(5))
+    print(records(77)) print(inALoop(["a,b", "", "ccc"])) print(writesIt(1)) print(prints(2)) print(fails(3))
+    print(failsQuietly(4)) print(chained(5)) print(named(4)) print(lined("ab\r\nabcd\n\nabc"))
+    print(filed(5).length) print(filed(4)[0].name) print(oddBits(77)) print(someFiled(6))
+    return 0
+}

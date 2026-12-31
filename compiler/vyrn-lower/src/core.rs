@@ -13562,6 +13562,7 @@ fn fold_frames(
             Stated {
                 body,
                 decided: Default::default(),
+                emitted: Default::default(),
                 cases,
                 covered: Default::default(),
             }
@@ -14347,6 +14348,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     w.allocating = allocating;
     w.waiting_values = waiting_values;
     w.state_uses = Arc::new(uses);
+    w.stated_effects = (program.functions.iter())
+        .chain(program.intrinsics())
+        .filter_map(|f| Some((f.name.clone(), vyrn_frontend::effects::declared(f)?)))
+        .collect();
     for (s, r) in (states.iter_mut().filter(|s| s.built().is_some())).zip(read) {
         s.kept = r;
     }
