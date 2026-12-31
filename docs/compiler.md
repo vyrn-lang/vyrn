@@ -443,6 +443,13 @@ in m` over a map takes its keys as `m.keys()` does, so a loop that stores into `
 its copy and any other walks the map. `examples/readinplace.vyrn` says of each function
 what stays.
 
+A map from which a key was removed has a hole at that key's place, and a read of its item
+`i` finds the item past the holes. The emitter asks before the loop whether the map has
+any (`Fn_::core_loops`). If the loop only moves and computes values of one wasm local, it
+is written twice, and the one for a map without holes asks nothing in its turns, so clang
+can vectorize it. A loop that calls a function, holds a loop, runs a check or releases a
+value is written once and asks at each turn. `examples/holedwalks.vyrn` runs both forms.
+
 ## The kernel: three judgments over the core
 
 The kernel knows no surface syntax. It judges core bodies.

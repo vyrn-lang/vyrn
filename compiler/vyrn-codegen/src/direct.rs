@@ -14349,8 +14349,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                     }
                 }
-                // `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue`
-                // the loop. `St::Loop` is infinite, so the back edge is unconditional.
                 St::Loop {
                     body: inner, lanes, ..
                 } => {
@@ -14375,26 +14373,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     let picks = self.core_w.picks.len();
                     self.core_pick_once(b, inner);
-                    let brk = self.depth;
-                    b.ins(&Instruction::Block(BlockType::Empty));
-                    self.depth += 1;
-                    let cont = self.depth;
-                    b.ins(&Instruction::Loop(BlockType::Empty));
-                    self.depth += 1;
-                    self.loops.push((brk, cont, self.regions.len()));
-                    let scope = self.scope.len();
-                    let r = self.core_stmts(m, b, inner, first);
-                    self.leave(b, scope);
-                    self.loops.pop();
+                    let r = self.core_loops(m, b, inner, first);
                     self.core_w.over.truncate(over);
                     self.core_w.picks.truncate(picks);
                     r?;
-                    let back = self.br_to(cont);
-                    b.ins(&Instruction::Br(back));
-                    self.depth -= 1;
-                    b.ins(&Instruction::End);
-                    self.depth -= 1;
-                    b.ins(&Instruction::End);
                     if out {
                         self.depth -= 1;
                         b.ins(&Instruction::End);
@@ -17034,6 +17016,115 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalSet(l));
             }
         }
+        Ok(())
+    }
+
+    /// The loop `body`. A read of a container that may have holes asks at each turn whether
+    /// it has any, and clang vectorizes no loop that asks. A loop of plain rows
+    /// ([`Fn_::core_plain`]) asks once instead and is written twice, the second time for
+    /// containers without holes.
+    fn core_loops(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        body: &'a [St],
+        first: u32,
+    ) -> Result<(), String> {
+        let mut holed = Vec::new();
+        if !self.core_plain(body, &mut holed) || holed.is_empty() {
+            return self.core_loop(m, b, body, first);
+        }
+        for (i, (_, h)) in holed.iter().enumerate() {
+            b.ins(&Instruction::LocalGet(*h));
+            if i > 0 {
+                b.ins(&Instruction::I32Or);
+            }
+        }
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        self.core_loop(m, b, body, first)?;
+        b.ins(&Instruction::Else);
+        let walks = self.core_w.walks.clone();
+        for (n, _) in &holed {
+            if let Some(w) = &mut self.core_w.walks[n.index()] {
+                w.holes = None;
+            }
+        }
+        let r = self.core_loop(m, b, body, first);
+        self.core_w.walks = walks;
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        r
+    }
+
+    /// Whether the rows `ss` of a loop only move and compute values of one local: no call,
+    /// no loop, no check that runs and nothing to release. `holed` takes each header they read an
+    /// element of that may have holes, and the local that says whether it has.
+    fn core_plain(&self, ss: &[St], holed: &mut Vec<(Name, u32)>) -> bool {
+        use vyrn_frontend::core::Place as At;
+        if self.resume.is_some() || self.cx.oracle.is_some() || self.cx.debug {
+            return false;
+        }
+        let framed = |n: Name| self.core_framed(&self.body().names[n.index()].ty);
+        ss.iter().all(|s| match s {
+            St::Let(n, rhs) => {
+                if let Rhs::Read(At::Elem(of, _)) = rhs {
+                    if let At::Name(of) = **of {
+                        let walk = self.core_w.walks[of.index()].as_ref();
+                        if let Some((_, h)) = walk.and_then(|w| w.holes) {
+                            if !holed.contains(&(of, h)) {
+                                holed.push((of, h));
+                            }
+                        }
+                    }
+                }
+                let moves = match rhs {
+                    Rhs::Read(_) | Rhs::Val(_) => true,
+                    Rhs::Prim(op, ..) => !matches!(op, Op::Closure(_)),
+                    _ => false,
+                };
+                moves && framed(*n)
+            }
+            St::Store {
+                place: At::Name(n), ..
+            } => framed(*n),
+            St::Check(k) => !k.runs(),
+            St::If { then, els, .. } => self.core_plain(then, holed) && self.core_plain(els, holed),
+            St::Block { body, memory, .. } => {
+                *memory == Memory::Around && self.core_plain(body, holed)
+            }
+            St::Break { .. } | St::Continue { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue` the
+    /// loop. `St::Loop` is infinite, so the back edge is unconditional.
+    fn core_loop(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        body: &'a [St],
+        first: u32,
+    ) -> Result<(), String> {
+        let brk = self.depth;
+        b.ins(&Instruction::Block(BlockType::Empty));
+        self.depth += 1;
+        let cont = self.depth;
+        b.ins(&Instruction::Loop(BlockType::Empty));
+        self.depth += 1;
+        self.loops.push((brk, cont, self.regions.len()));
+        let scope = self.scope.len();
+        let r = self.core_stmts(m, b, body, first);
+        self.leave(b, scope);
+        self.loops.pop();
+        r?;
+        let back = self.br_to(cont);
+        b.ins(&Instruction::Br(back));
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        b.ins(&Instruction::End);
         Ok(())
     }
 

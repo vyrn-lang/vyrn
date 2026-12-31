@@ -817,6 +817,13 @@ examples/herofield.vyrn	main	no, it calls `parityReport`, which is not trap-free
 examples/highlight.vyrn	byLine	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/highlight.vyrn	show	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/highlight.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/holedwalks.vyrn	total	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	upTo	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	both	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	pairs	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	filled	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	show	yes	no, its effect set is alloc, write-output
+examples/holedwalks.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/htmlrefuse.vyrn	untrusted	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 examples/htmlrefuse.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/htmltree.vyrn	removeItem	yes	no, its effect set is alloc, write-output
