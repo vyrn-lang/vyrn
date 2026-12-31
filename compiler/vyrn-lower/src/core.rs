@@ -10738,7 +10738,7 @@ impl<'a> Builder<'a> {
         } else if let Some((id, f)) = self.declared(name).filter(|_| !by_receiver()) {
             kind = Callee::Fn(id);
             f.params.iter().map(|p| p.capability).collect()
-        } else if prelude::signature(name).is_some() {
+        } else if prelude::signature(name).is_some() && !(method.is_some() && by_receiver()) {
             kind = Callee::Builtin;
             // The emitter turns a routed builtin into a call to its target, so
             // no `Callee::Fn` row stands for `check::clause_guards` to write a

@@ -48,7 +48,7 @@ impl Hashable for Int64 {
 }
 
 /// A `Map` keyed by `String` hashes the UTF-8 bytes with FNV-1a
-/// (`std/hash`'s `fnv1aStr`).
+/// (`std/hash`'s `fnv1a`).
 impl Hashable for String {
     intrinsic fn hash(self) -> UInt64
 }
@@ -93,6 +93,18 @@ impl Add for String {
 impl Bytes for String {
     intrinsic fn bytes(self) -> Array<UInt8>
     intrinsic fn byteLength(self) -> Int64
+}
+
+/// Bytes are what they are, so a function with a `Bytes` parameter takes text
+/// or bytes. `b.bytes()` is a copy.
+impl Bytes for Array<UInt8> {
+    fn bytes(self) -> Array<UInt8> {
+        return self.copy()
+    }
+
+    fn byteLength(self) -> Int64 {
+        return self.length
+    }
 }
 
 /// `x.copy()` hands back a value that shares no heap with `x`.

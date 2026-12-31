@@ -365,6 +365,22 @@ fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
     let _ = std::fs::remove_file(&nul);
 }
 
+/// `Bytes` has a member of the name of the builtin function `bytes`: a bound and
+/// a program's own impl answer the dot call, and `String` keeps the builtin.
+#[test]
+fn a_type_of_the_program_answers_bytes() {
+    let src = "type Packet = { n: Int64 } \
+         impl Bytes for Packet { \
+           fn bytes(self) -> Array<UInt8> { return [UInt8(self.n), 7] } \
+           fn byteLength(self) -> Int64 { return 2 } } \
+         fn last<B: Bytes>(b: B) -> Int64 { let all = b.bytes() return Int64(all[all.length - 1]) } \
+         fn main() -> Int64 { \
+           let raw: Array<UInt8> = [1, 2, 3] \
+           let own = Int64(Packet { n: 100 }.bytes()[0]) \
+           return own + last(\"a!\") + last(raw) + last(Packet { n: 1 }) }";
+    assert_eq!(run(src), Ok(100 + 33 + 3 + 7));
+}
+
 /// `stringFromBytes` is declared in `std/text`, beside its check `stringFault`, so a
 /// program built with no std root cannot import it and says which module is missing. The
 /// roundtrip and refusal wordings are pinned by `tests/boundaries/string-utf8.vyrn`
