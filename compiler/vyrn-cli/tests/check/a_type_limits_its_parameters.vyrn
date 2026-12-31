@@ -1,0 +1,22 @@
+import { print } from "std/io"
+
+// The clause names the parameters, the size of a type and, in another part, a field.
+type Packet<T, N: UInt32> = { items: Array<T, N>, count: Int64 }
+    where sizeOf<T>() * N <= 1024 && count >= 0
+
+type Ring<N: UInt32> = { at: Int64 }
+    where N == 2 || N == 4 || N == 8
+
+type Point = { x: Int64, y: Int32 }
+
+fn room<N: UInt32>(r: Ring<N>) -> Int64 {
+    return Int64(N) - r.at
+}
+
+fn main() -> Int64 {
+    let p: Packet<Point, 2> = Packet { items: [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }], count: 2 }
+    print(p.items[1].x)
+    let r: Ring<4> = Ring { at: 1 }
+    print(room(r))
+    return 0
+}

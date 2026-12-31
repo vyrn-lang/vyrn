@@ -99,13 +99,6 @@ pub fn converts_open(name: &str) -> bool {
     SIZED.contains(&name)
 }
 
-/// Why `ty` is no integer: `Int<12>`. A size that names a parameter decides later.
-pub fn size_fault(ty: &Type) -> Option<crate::rules::Rule> {
-    ty.open_int()?;
-    let (_, n) = ty.int_size()?;
-    (!n.mentions_param()).then(|| crate::rules::rule!(IntSize, ty))
-}
-
 /// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
@@ -176,7 +169,7 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
+        Type::App(Head::Intrinsic(k @ (Intrinsic::Simd | Intrinsic::SimdMask)), _) => k.key(),
         Type::App(Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)), _) => k.key(),
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
@@ -2143,25 +2136,30 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
 pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
     let mut fault = None;
     walk_type(ty, &mut |t| {
-        let Type::App(head, args) = t else { return };
-        let params: &[crate::ast::TypeParam] = match head {
-            Head::Intrinsic(k) => k.params(),
-            Head::Decl(name) => match types.decl(name) {
-                Some(d) => &d.type_params,
-                None => return,
-            },
-            Head::Param(_) => return,
-        };
-        for (tp, a) in params.iter().zip(args) {
-            if let (None, Arg::Const(n)) = (&fault, a) {
-                fault = const_fault(n, tp, types);
-            }
-        }
         fault = (fault.take())
-            .or_else(|| size_fault(t))
-            .or_else(|| crate::vector::fault(t, types));
+            .or_else(|| use_fault(t, types))
+            .or_else(|| crate::limits::within(t, types));
     });
     fault
+}
+
+/// Why the application `t` is no type, its arguments read alone.
+pub fn use_fault(t: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
+    let Type::App(head, args) = t else {
+        return None;
+    };
+    let params: &[crate::ast::TypeParam] = match head {
+        Head::Intrinsic(k) => k.params(),
+        Head::Decl(name) => &types.decl(name)?.type_params,
+        Head::Param(_) => return None,
+    };
+    (params.iter().zip(args))
+        .find_map(|(tp, a)| match a {
+            Arg::Const(n) => const_fault(n, tp, types),
+            _ => None,
+        })
+        .or_else(|| crate::vector::fault(t, types))
+        .or_else(|| crate::limits::fault(t, types))
 }
 
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
@@ -2410,10 +2408,13 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
                     .any(|a| go(a, types, at, seen))
                     || (!seen.contains(&n.as_str())
                         && types.decl(n).is_some_and(|d| {
+                            // Kept past the walk: a second way in has the same answer.
+                            // One allocation holds the declarations most types reach.
+                            if seen.capacity() == 0 {
+                                seen.reserve(32);
+                            }
                             seen.push(n);
-                            let r = go(&d.base, types, at, seen);
-                            seen.pop();
-                            r
+                            go(&d.base, types, at, seen)
                         }))
             }
             Type::Fn(..) => false,
@@ -2567,6 +2568,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             type_bounds: Default::default(),
             base: based(ty, types, |_| true)?,
             sum: None,
+            limit: None,
             released: false,
             ..d.clone()
         }),

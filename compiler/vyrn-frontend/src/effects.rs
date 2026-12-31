@@ -59,10 +59,13 @@ pub enum Effect {
     /// and states no measure, or a function that calls itself. No atom: the
     /// judgment finds it.
     Unbounded,
+    /// Work is handed to a device, or done here where the host has none. So a target with no C
+    /// library runs it too, although the device's host may call one.
+    Device,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 21] = [
+    pub const ALL: [Effect; 22] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -84,6 +87,7 @@ impl Effect {
         Effect::Net,
         Effect::Process,
         Effect::Unbounded,
+        Effect::Device,
     ];
 
     /// The name the table and every printout use.
@@ -110,6 +114,7 @@ impl Effect {
             Effect::Net => "net",
             Effect::Process => "process",
             Effect::Unbounded => "unbounded",
+            Effect::Device => "device",
         }
     }
 
@@ -137,6 +142,7 @@ impl Effect {
             Effect::Net => "makes an outbound request",
             Effect::Process => "runs programs or takes signals",
             Effect::Unbounded => "loops with no bound",
+            Effect::Device => "may run on a device",
         }
     }
 
@@ -322,7 +328,8 @@ impl Effect {
             | Effect::ModuleState
             | Effect::Waits
             | Effect::Net
-            | Effect::Process => false,
+            | Effect::Process
+            | Effect::Device => false,
         }
     }
 }
@@ -348,6 +355,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
             format!("calls the C function `{}`", crate::foreign::spoken(name))
         }
         Some(Effect::Process) => "runs programs or takes signals".to_string(),
+        Some(Effect::Device) => "may run on a device".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
         // Name the word the source wrote: `@push` is the sugar's internal spelling of
         // `xs.push(..)`, and no source can lex it.
@@ -388,7 +396,7 @@ pub enum Rows {
 
 impl Rows {
     /// The most the rows may do. A region with an `else` may also read what reading leaves as
-    /// it is.
+    /// it is, and use a device, whose results are arrays of the region.
     pub fn most(self) -> Effects {
         let turn = [Effect::Alloc, Effect::Trap, Effect::Unbounded];
         let reads = [
@@ -399,6 +407,7 @@ impl Rows {
             Effect::Env,
             Effect::Clock,
             Effect::Random,
+            Effect::Device,
         ];
         let reads = reads.into_iter().filter(|_| self == Rows::Else);
         turn.into_iter()

@@ -680,6 +680,9 @@ pub struct Host {
     pub test: bool,
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
+    /// Whether the module runs where no C library is: `vyrn build --target wasm`, and a page. No
+    /// device then runs a kernel, and the CPU computes each result.
+    pub no_c: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.
@@ -785,6 +788,9 @@ pub enum Tactic {
     /// Closes a body's goal from its premises and their products.
     Bounds,
     Decide,
+    /// `turns`: reads a loop over an array by what holds at the head of each
+    /// turn.
+    Turns,
     Induction(String, Vec<TacticArm>),
     /// Splits on a hypothesis by its name, or on a proposition.
     Cases(Expr, Vec<TacticArm>),
@@ -1030,6 +1036,9 @@ pub struct TypeDecl {
     pub base: Type,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
+    /// The part of the `where` clause that names only type parameters: what
+    /// each use of the type holds its arguments to ([`crate::limits`]).
+    pub limit: Option<Expr>,
     /// The members of the union this declaration names, each a validated
     /// scalar type, in source order; empty for any other declaration. Only
     /// `ctor::name_unions` fills it, before the checker, with `base` the
@@ -1142,6 +1151,8 @@ impl TypeDecl {
 pub struct IntrinsicType {
     pub name: String,
     pub type_params: Vec<TypeParam>,
+    /// The `where` on its parameters, as [`TypeDecl::limit`] is.
+    pub limit: Option<Expr>,
     pub exported: bool,
     pub doc: Option<String>,
     pub line: usize,
@@ -2355,9 +2366,11 @@ pub enum Intrinsic {
     Task,
     /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
     /// lane-wise operation is an independent operation of `T`, so no
-    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
-    /// are all-ones or all-zeros and as wide as the operands'.
+    /// reassociation happens.
     Simd,
+    /// `SimdMask<N>`: what comparing two vectors of `N` lanes gives. Its lanes are
+    /// all-ones or all-zeros and as wide as the operands'.
+    SimdMask,
     /// `Int<N>`, a signed integer of `N` bits, where `N` is a parameter. At a
     /// size the machine has it is [`Type::Int`] or a [`Type::IntN`]
     /// ([`Type::sized`]).
@@ -2787,7 +2800,9 @@ impl Intrinsic {
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
-            Intrinsic::Int | Intrinsic::UInt => return &Self::array_params()[1..],
+            Intrinsic::Int | Intrinsic::UInt | Intrinsic::SimdMask => {
+                return &Self::array_params()[1..]
+            }
             Intrinsic::Map => {
                 static KV: std::sync::LazyLock<[TypeParam; 2]> =
                     std::sync::LazyLock::new(|| [TypeParam::ty("K"), TypeParam::ty("V")]);
@@ -2843,6 +2858,7 @@ impl Intrinsic {
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
             Intrinsic::Simd => "Simd",
+            Intrinsic::SimdMask => "SimdMask",
             Intrinsic::Int => "Int",
             Intrinsic::UInt => "UInt",
             Intrinsic::Prop => "Prop",
@@ -2965,9 +2981,9 @@ impl Type {
         )
     }
 
-    /// Returns `Simd<lane, n>`.
+    /// Returns `Simd<lane, n>`, and `SimdMask<n>` where the lanes are `Bool`s.
     pub fn simd(lane: Type, n: usize) -> Type {
-        Type::inline(Intrinsic::Simd, lane, n)
+        crate::vector::with(lane, Norm::lit(n as i128))
     }
 
     /// Returns `Array<T, N>`, `BoundedArray<T, N>` or `Simd<T, N>`.
@@ -3062,10 +3078,8 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        match self.as_inline()? {
-            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
-            _ => None,
-        }
+        let (lane, n) = crate::vector::of(self)?;
+        Some((u8::try_from(n.size()?).ok()?, lane.clone()))
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over
@@ -4441,6 +4455,48 @@ impl Binder {
     }
 }
 
+/// [`Program::logic_type`] for a reader that asks for many types: what it finds
+/// of a declared type is kept.
+#[derive(Default)]
+pub struct LogicTypes<'p> {
+    program: Option<&'p Program>,
+    /// The declarations by name, none in a program without std/logic, where
+    /// the search looks through none.
+    decls: std::collections::HashMap<&'p str, &'p TypeDecl>,
+    held: std::cell::RefCell<std::collections::HashMap<&'p str, Option<String>>>,
+}
+
+impl LogicTypes<'_> {
+    /// What [`Program::logic_type`] answers for `ty`.
+    pub fn of(&self, ty: &Type) -> Option<String> {
+        let mut found = None;
+        crate::types::walk_type(ty, &mut |t| match t {
+            _ if found.is_some() => {}
+            t if *t == Type::PROP => found = Some(Intrinsic::Prop.name().to_string()),
+            Type::Named(k) | Type::App(Head::Decl(k), _) => found = self.declared(k.as_str()),
+            _ => {}
+        });
+        found
+    }
+
+    fn declared(&self, name: &str) -> Option<String> {
+        let (&k, &d) = self.decls.get_key_value(name)?;
+        if let Some(held) = self.held.borrow().get(k) {
+            return held.clone();
+        }
+        let program = self.program?;
+        let found = match program.logic_only(&d.module) {
+            true => Some(k.to_string()),
+            false => {
+                let decl = |k: &str| self.decls.get(k).copied();
+                program.logic_in(&d.base, &decl, &mut vec![k])
+            }
+        };
+        self.held.borrow_mut().insert(k, found.clone());
+        found
+    }
+}
+
 impl Program {
     /// Gives [`Program::module_to`] to each export that names no importers of its own.
     pub fn narrow_exports(&mut self) {
@@ -4511,12 +4567,31 @@ impl Program {
     /// type the program declares over one: a value of it exists only in
     /// proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
-        self.logic_in(ty, &mut Vec::new())
+        let decl = |k: &str| self.type_decls.iter().find(|d| d.name == k);
+        self.logic_in(ty, &decl, &mut Vec::new())
+    }
+
+    /// [`Program::logic_type`] for a reader that asks for many types.
+    pub fn logic_types(&self) -> LogicTypes<'_> {
+        let mut decls = std::collections::HashMap::<&str, &TypeDecl>::new();
+        for d in self.type_decls.iter().filter(|_| self.logic.is_some()) {
+            decls.entry(d.name.as_str()).or_insert(d);
+        }
+        LogicTypes {
+            program: Some(self),
+            decls,
+            held: Default::default(),
+        }
     }
 
     /// [`Program::logic_type`], past the declarations of `seen`: a recursive
-    /// type names itself.
-    fn logic_in<'p>(&'p self, ty: &Type, seen: &mut Vec<&'p str>) -> Option<String> {
+    /// type names itself. `decl` finds a type's declaration.
+    fn logic_in<'p>(
+        &'p self,
+        ty: &Type,
+        decl: &dyn Fn(&str) -> Option<&'p TypeDecl>,
+        seen: &mut Vec<&'p str>,
+    ) -> Option<String> {
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
             if found.is_none() && *t == Type::PROP {
@@ -4526,14 +4601,14 @@ impl Program {
                 return;
             }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
-                let Some(d) = self.type_decls.iter().find(|d| &d.name == k) else {
+                let Some(d) = decl(k) else {
                     return;
                 };
                 if self.logic_only(&d.module) {
                     found = Some(k.to_string());
                 } else if !seen.contains(&d.name.as_str()) {
                     seen.push(d.name.as_str());
-                    found = self.logic_in(&d.base, seen);
+                    found = self.logic_in(&d.base, decl, seen);
                 }
             }
         });
@@ -4621,7 +4696,7 @@ impl Program {
         for t in &mut self.type_decls {
             let mut n = unit();
             let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-            for e in t.predicate.iter_mut().chain(anns) {
+            for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
                 n.expr(e);
             }
         }
@@ -5662,5 +5737,31 @@ pub fn place_path(e: &Expr) -> Option<(String, String)> {
         // A take (`consume d.title`) is not a place: the frame cannot
         // reach its storage, so it is an owner everywhere.
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_logic_types_answers_as_the_search() {
+        let src = "type Claim = Prop
+type Held = Array<Claim>
+type Twice = Array<Held>
+type Tree = { below: Array<Tree>, n: Int64 }
+";
+        let mut program = crate::parser::parse(crate::lexer::lex(src).unwrap()).unwrap();
+        for (logic, held) in [(None, false), (Some(Some("std/logic".into())), true)] {
+            program.logic = logic;
+            let table = program.logic_types();
+            let of = |name: &str| table.of(&Type::Named(name.into())).is_some();
+            let found = ["Claim", "Held", "Twice", "Tree", "Absent"].map(of);
+            assert_eq!(found, [held, held, held, false, false]);
+            for d in &program.type_decls {
+                let t = Type::Named(d.name.as_str().into());
+                assert_eq!(table.of(&t), program.logic_type(&t), "{t:?}");
+            }
+        }
     }
 }

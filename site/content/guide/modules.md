@@ -57,7 +57,7 @@ Module state has a price:
 
 - A function that uses it can return different results for the same arguments.
 - Tests of such a function depend on their order.
-- A server with module state is limited to one worker.
+- A server whose `handle` changes module state is limited to one worker.
 
 For a constant, use `let` without `mut`.
 

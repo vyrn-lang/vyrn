@@ -95,6 +95,8 @@ pub struct Capture {
     /// Whether it is an array, which is bound, and whether the lanes write it.
     pub array: bool,
     pub written: bool,
+    /// What joins two updates of an element that several lanes may update.
+    pub total: Option<BinOp>,
 }
 
 /// A parameter of a loop's body.
@@ -184,10 +186,12 @@ pub fn calls(program: &Program) -> bool {
 /// The body `target` runs, specialized over the functions it captures.
 fn target_body<'w>(world: &'w World, target: &Target) -> Option<Cow<'w, Body>> {
     match target {
-        Target::Fn(name) => world.body_of(name).map(Cow::Borrowed),
-        Target::Lambda(name, _, _, fns) if fns.is_empty() => world.body_of(name).map(Cow::Borrowed),
+        Target::Fn(name) => world.emitted_of(name).map(Cow::Borrowed),
+        Target::Lambda(name, _, _, fns) if fns.is_empty() => {
+            world.emitted_of(name).map(Cow::Borrowed)
+        }
         Target::Lambda(name, _, _, fns) => {
-            let body = world.body_of(name)?;
+            let body = world.emitted_of(name)?;
             let known = |n: &Name| {
                 let source = &body.names[n.index()].source;
                 Some((*n, fns.iter().find(|(s, _)| s == source)?.1.clone()))
@@ -477,7 +481,7 @@ impl<'p> Writer<'p> {
                         why.trim_start_matches("a ")
                     )
                 })?;
-                let mut written = false;
+                let (mut written, mut total) = (false, None);
                 if let Some(kind) = element {
                     if let Some(i) = known.iter().position(|k| *k == whole) {
                         args.push(i);
@@ -485,7 +489,7 @@ impl<'p> Writer<'p> {
                         continue;
                     }
                     written = writes.contains(&whole);
-                    let total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
+                    total = totals.iter().find(|(p, _)| *p == whole).map(|t| t.1);
                     args.push(known.len());
                     known.push(whole);
                     let array = Array {
@@ -507,6 +511,7 @@ impl<'p> Writer<'p> {
                     ty,
                     array: element.is_some(),
                     written,
+                    total,
                 });
             }
         }
@@ -724,7 +729,7 @@ impl<'b> Frame<'_, '_, 'b> {
     /// Whether the `where` rule of the type `ty` holds of `v`: its predicate, which runs as any
     /// function does.
     fn ruled(&mut self, ty: &str, v: &Val) -> Result<usize, String> {
-        let pred = (self.w.world).body_of(&vyrn_frontend::ctor::pred_name(ty));
+        let pred = (self.w.world).emitted_of(&vyrn_frontend::ctor::pred_name(ty));
         let args = [(Arg::Val(v.clone()), Capability::Read)];
         let holds = self.run(pred.ok_or("a `where` rule with no body")?, &[], &args)?;
         holds.ok_or_else(|| "a `where` rule that answers nothing".into())
@@ -986,7 +991,7 @@ impl<'b> Frame<'_, '_, 'b> {
         let world = self.w.world;
         let body = match (kind, Target::called(callee, targets)) {
             (Callee::Bound, Some(t)) => target_body(world, t),
-            (Callee::Bound, None) => world.body_of(callee).map(Cow::Borrowed),
+            (Callee::Bound, None) => world.emitted_of(callee).map(Cow::Borrowed),
             (Callee::Fn(id), _) => {
                 let f = &self.w.program.functions[id.index()];
                 let args = f.type_params.iter().map(|p| {
@@ -995,8 +1000,8 @@ impl<'b> Frame<'_, '_, 'b> {
                 });
                 let args = args.collect::<Option<Vec<_>>>();
                 match args.as_deref() {
-                    Some([]) => world.body_at(*id),
-                    Some(args) => world.body_of(&vyrn_lower::spell(&f.name, args)),
+                    Some([]) => world.emitted_at(*id),
+                    Some(args) => world.emitted_of(&vyrn_lower::spell(&f.name, args)),
                     None => None,
                 }
                 .map(Cow::Borrowed)
@@ -1426,7 +1431,9 @@ impl Step {
 }
 
 impl Func {
-    fn lit(&self) -> Expr {
+    /// The record a translator reads. Its `file` is the same on every machine for one of std.
+    fn lit(&self, std: Option<&str>) -> Expr {
+        let shown = |file: &String| vyrn_frontend::loader::shown_key(file, std);
         let param = |p: &Param| match p {
             Param::Value(v) => record("ByValue", vec![("value", at(*v))]),
             Param::Place(v) => record("ByPlace", vec![("value", at(*v))]),
@@ -1447,8 +1454,11 @@ impl Func {
         record(
             "Func",
             vec![
-                ("name", Expr::str(self.name.clone())),
-                ("file", Expr::str(self.file.clone().unwrap_or_default())),
+                ("name", Expr::str(self.name.trim_matches('`').to_string())),
+                (
+                    "file",
+                    Expr::str(self.file.as_ref().map(shown).unwrap_or_default()),
+                ),
                 ("result", maybe(self.result.map(Kind::lit))),
                 ("params", list(self.params.iter().map(param))),
                 ("values", list(self.values.iter().map(value))),
@@ -1461,7 +1471,8 @@ impl Func {
 impl Code {
     /// The functions as the literal of an `Array<Func>`.
     pub fn lit(&self) -> Expr {
-        list(self.fns.iter().map(Func::lit))
+        let std = vyrn_frontend::manifest::std_root();
+        list(self.fns.iter().map(|f| f.lit(std.as_deref())))
     }
 
     /// The sentence of a translator that does not answer.

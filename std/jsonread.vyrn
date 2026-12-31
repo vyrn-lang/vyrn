@@ -1,7 +1,9 @@
 /// The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 ///
-///   import { parseJson } from "std/jsonread"
-///   import { Json, JsonField, emit } from "std/json"
+/// ```vyrn
+/// import { parseJson } from "std/jsonread"
+/// import { Json, JsonField, emit } from "std/json"
+/// ```
 ///
 /// The reader imports the writer's tree, never the reverse, so a caller that
 /// only serializes links `std/json` alone. The name is `parseJson` because
@@ -17,9 +19,9 @@
 /// moves the cursor to the end, so every later reader sees the end of input,
 /// refuses nothing more, and returns.
 
-import { Json, JsonField, JsonReader, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, JsonNumber, JsonReader, NumberScan, numberFault, numberOf, scanNumber, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1aStr } from "std/hash"
-import { assert, assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 
 /// The deepest nesting the reader accepts. Past the engine's call cap the
 /// recursion traps, which no `Err` arm catches. Each level costs about two
@@ -315,67 +317,30 @@ fn refusedString(p: modify JsonReader, msg: String) -> String {
     return ""
 }
 
-/// Reads a JSON number, the cursor on `-` or a digit, and returns its raw text.
-/// Refused, it answers `""`.
-export fn readJsonNumber(p: modify JsonReader) -> String {
+/// Reads a JSON number, the cursor on `-` or a digit. Refused, it answers `0`.
+export fn readJsonNumber(p: modify JsonReader) -> JsonNumber {
     let start = p.pos
-    if skipJsonNumber(p) == false {
-        return ""
+    let scan = scanJsonNumber(p)
+    if scan.fault != 0 {
+        return JsonNumber.of(0)
     }
-    return match stringFromBytes(bytes(p.src, start, p.pos)) {
-        Ok(v) => v,
-        Err(e) => refusedString(p, "invalid number"),
-    }
+    return numberOf(p.src, start, scan)
 }
 
 /// Reads past a JSON number, the cursor on `-` or a digit, and answers whether
 /// it was one; the number is the source from the cursor's old position to its
-/// new one. Grammar: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
+/// new one.
 export fn skipJsonNumber(p: modify JsonReader) -> Bool {
-    if peek(p) == '-' {
-        step(p)
-    }
-    let d = peek(p)
-    if d == '0' {
-        step(p)
-    } else if d >= '1' && d <= '9' {
-        skipDigits(p)
-    } else {
-        return refusedNumber(p, "invalid number: expected a digit")
-    }
-    if peek(p) == '.' {
-        step(p)
-        if isDigit(peek(p)) == false {
-            return refusedNumber(p, "invalid number: expected a digit after '.'")
-        }
-        skipDigits(p)
-    }
-    if peek(p) == 'e' || peek(p) == 'E' {
-        step(p)
-        if peek(p) == '+' || peek(p) == '-' {
-            step(p)
-        }
-        if isDigit(peek(p)) == false {
-            return refusedNumber(p, "invalid number: expected a digit in the exponent")
-        }
-        skipDigits(p)
-    }
-    return true
+    return scanJsonNumber(p).fault == 0
 }
 
-fn refusedNumber(p: modify JsonReader, msg: String) -> Bool {
-    refuse(p, 0, msg)
-    return false
-}
-
-fn isDigit(b: Int64) -> Bool {
-    return b >= '0' && b <= '9'
-}
-
-fn skipDigits(p: modify JsonReader) -> Unit {
-    while p.pos < p.n && isDigit(Int64(p.src[p.pos])) {
-        p.pos = p.pos + 1
+fn scanJsonNumber(p: modify JsonReader) -> NumberScan {
+    let scan = scanNumber(p.src, p.pos)
+    p.pos = scan.end
+    if scan.fault != 0 {
+        refuse(p, 0, numberFault(scan.fault))
     }
+    return scan
 }
 
 /// Reads the keyword `true`, `false` or `null`, the cursor on its first byte,
@@ -632,6 +597,21 @@ fn parseArray(p: modify JsonReader) -> Json {
     return JArr(items)
 }
 
+/// The most fields an object may have before its keys enter a `JsonKeySet`,
+/// which copies each one. Up to here a new key is compared with every field.
+fn fewFields() -> Int64 {
+    return 16
+}
+
+fn hasKey(fields: Array<JsonField>, key: String) -> Bool {
+    for f in fields {
+        if f.key == key {
+            return true
+        }
+    }
+    return false
+}
+
 /// Reads an object, the cursor on `{`. A refused object holds what was read.
 fn parseObject(p: modify JsonReader) -> Json {
     let mut fields: Array<JsonField> = []
@@ -639,8 +619,20 @@ fn parseObject(p: modify JsonReader) -> Json {
         let mut seen = jsonKeySet()
         while true {
             let key = readJsonKey(p)
-            if admitJsonKey(p, seen, key) == false {
-                break
+            if fields.length < fewFields() {
+                if hasKey(fields, key) {
+                    refuseJsonDuplicate(p, key)
+                    break
+                }
+            } else {
+                if fields.length == fewFields() {
+                    for f in fields {
+                        ksAdd(seen, f.key)
+                    }
+                }
+                if admitJsonKey(p, seen, key) == false {
+                    break
+                }
             }
             readJsonColon(p)
             fields.push(JsonField { key: key, value: parseValue(p) })
@@ -653,7 +645,7 @@ fn parseObject(p: modify JsonReader) -> Json {
 }
 
 /// Parses a whole JSON document, or returns a `line N, col M: <reason>` error.
-/// Numbers are validated and stored as raw text; nesting past [`maxDepth`] is
+/// Numbers are exact, as [`JsonNumber`] holds them; nesting past [`maxDepth`] is
 /// an `Err`.
 export fn parseJson(src: String) -> Result<Json, String> {
     let mut p = jsonReader(src)
@@ -681,14 +673,19 @@ fn parseErr(src: String) -> String {
     }
 }
 
+/// The number `text` spells, for a test.
+fn num(text: String) -> Json {
+    return JNum(JsonNumber.parse(text) ?? panic("not a number"))
+}
+
 test "parses scalars, arrays, and objects" {
     assert(jsonEq(parseOr("null"), JNull))
     assert(jsonEq(parseOr("true"), JBool(true)))
     assert(jsonEq(parseOr("false"), JBool(false)))
-    assert(jsonEq(parseOr("42"), JNum("42")))
-    assert(jsonEq(parseOr("-3.14e2"), JNum("-3.14e2")))
+    assert(jsonEq(parseOr("42"), num("42")))
+    assert(jsonEq(parseOr("-3.14e2"), num("-3.14e2")))
     assert(jsonEq(parseOr("\"hi\""), JStr("hi")))
-    assert(jsonEq(parseOr("[1,2,3]"), JArr([JNum("1"), JNum("2"), JNum("3")])))
+    assert(jsonEq(parseOr("[1,2,3]"), JArr([num("1"), num("2"), num("3")])))
 }
 
 test "object field order is preserved in source order" {
@@ -754,7 +751,7 @@ test "reports line and column across newlines" {
 test "round-trip law: parse(emit(j)) is structurally j" {
     let j: Json = JObj([
         JsonField { key: "name", value: JStr("vyrn") },
-        JsonField { key: "nums", value: JArr([JNum("1"), JNum("-2.5"), JNum("3e4")]) },
+        JsonField { key: "nums", value: JArr([num("1"), num("-2.5"), num("3e4")]) },
         JsonField { key: "nested", value: JObj([JsonField { key: "ok", value: JBool(true) }]) },
         JsonField { key: "nothing", value: JNull },
     ])
@@ -779,14 +776,14 @@ test "the round-trip law holds for the awkward keys and values too" {
         JsonField { key: "a\"quoted\": {key}, [here]", value: JStr("}\",") },
         JsonField { key: "back\\slash", value: JStr("\\") },
         JsonField { key: ctrl, value: JStr("\n\t") },
-        JsonField { key: "Case", value: JNum("0") },
-        JsonField { key: "case", value: JNum("-0") },
+        JsonField { key: "Case", value: num("0") },
+        JsonField { key: "case", value: num("-0") },
         JsonField { key: "\u{1d11e} above the BMP", value: JStr("\u{1d11e}") },
         JsonField { key: "", value: JArr([]) },
         JsonField { key: "empty", value: JObj([]) },
         JsonField {
             key: "nums",
-            value: JArr([JNum("1e-9"), JNum("-2.5"), JNum("1E+30"), JNum("9007199254740993")]),
+            value: JArr([num("1e-9"), num("-2.5"), num("1E+30"), num("9007199254740993")]),
         },
     ])
     let round = match parseJson(emit(j)) {
@@ -837,3 +834,17 @@ test "nesting at maxDepth parses, and re-emits" {
     assertEq(parseErr(nest("{\"a\":", "1", "}", 128)), "")
 }
 import { stringFromBytes } from "std/text"
+
+test "a duplicate key is refused in a small object and in a large one" {
+    for n in [1, 15, 16, 17, 40] {
+        let mut text = "{"
+        for i in 0..n {
+            text = text + "\"k\{i}\":\{i},"
+        }
+        let whole = parseOr(text + "\"last\":0}")
+        assertEq(emit(whole.field("k\{n - 1}")), (n - 1).toString())
+        for i in [0, n - 1] {
+            assert(parseErr(text + "\"k\{i}\":0}").endsWith("duplicate object key: k\{i}"))
+        }
+    }
+}

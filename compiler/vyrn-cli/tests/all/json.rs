@@ -18,42 +18,77 @@ fn vyrn() -> Command {
     Command::new(env!("CARGO_BIN_EXE_vyrn"))
 }
 
-/// `JNum` is a public, unvalidated `String` constructor and `emit` copies it
-/// verbatim, so the writer checks it where it escapes a value. That `numberOk`
-/// accepts exactly the JSON grammar is pinned by `std/jsonread`'s round trip.
+/// JSON has no `NaN` and no infinity, so `toJson` panics rather than write one. That
+/// a `JsonNumber` holds nothing else is a test of `std/json`.
 #[test]
-fn emit_refuses_a_jnum_that_is_not_a_json_number() {
+fn to_json_refuses_a_float_that_is_no_json_number() {
     let dir = common::scratch("json-badnum");
-    for (name, raw) in [
-        ("hex", "0x1f"),
-        ("leading-zero", "007"),
-        ("plus", "+1"),
-        ("bare-word", "NaN"),
-        ("trailing-dot", "1."),
-        ("empty", ""),
-        ("punctuation", "1,2"),
+    for (name, ty, value, word) in [
+        ("nan", "Float64", "0.0 / 0.0", "NaN"),
+        ("inf", "Float64", "1.0 / 0.0", "inf"),
+        ("minus-inf", "Float32", "Float32(-1.0 / 0.0)", "-inf"),
     ] {
         let file = dir.join(format!("{name}.vyrn"));
         std::fs::write(
             &file,
             format!(
-                "import {{ emit, JNum }} from \"std/json\"\n\
-                 fn main() -> Int64 {{\n    print(emit(JNum(\"{raw}\")))\n    return 0\n}}\nimport {{ print }} from \"std/io\"\n"
+                "import {{ print }} from \"std/io\"\n\
+                 type R = {{ x: {ty} }}\n\
+                 fn main() -> Int64 {{\n    print(toJson(R {{ x: {value} }}))\n    return 0\n}}\n"
             ),
         )
         .unwrap();
         let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
         let text = String::from_utf8_lossy(&out.stdout).to_string()
             + &String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "`{value}` was written:\n{text}");
         assert!(
-            !out.status.success(),
-            "`JNum(\"{raw}\")` emitted a document:\n{text}"
-        );
-        assert!(
-            text.contains(&format!("json: `{raw}` is not a usable number")),
-            "`JNum(\"{raw}\")`: unexpected failure:\n{text}"
+            text.contains(&format!("json: `{word}` is not a number JSON can hold")),
+            "`{value}`: unexpected failure:\n{text}"
         );
     }
+}
+
+/// `fromJson` fills private fields, so the types of a `JsonNumber` alone keep a decoded one
+/// valid: with no bound on the places, a document of 85 bytes made `emit` write 300 MB.
+#[test]
+fn a_decoded_json_number_is_one_json_can_hold() {
+    let placed = |digits: &str, places: &str| {
+        format!("{{\"PlacedNumber\":{{\"digits\":{digits},\"places\":{places}}}}}")
+    };
+    let written = |text: &str| format!("{{\"WrittenNumber\":{{\"text\":\"{text}\"}}}}");
+    let forms = [
+        (placed("12", "1"), "1.2"),
+        (placed("12", "300000000"), "refused"),
+        (placed("12", "256"), "refused"),
+        (placed("12", "-1"), "refused"),
+        (written("1e3"), "1e3"),
+        (written("1,2"), "refused"),
+    ];
+    let mut src = String::from(
+        "import { print } from \"std/io\"\nimport { Json, emit } from \"std/json\"\n\
+         type Box = { x: Json }\n\
+         fn show(s: String) {\n    match fromJson<Box>(s) {\n        Valid(b) => print(emit(b.x)),\n        \
+         Invalid(e) => print(\"refused\"),\n    }\n}\nfn main() -> Int64 {\n",
+    );
+    for (form, _) in &forms {
+        let doc = format!("{{\"x\":{{\"JNum\":{{\"value\":{{\"form\":{form}}}}}}}}}");
+        src += &format!("    show({doc:?})\n");
+    }
+    src += "    return 0\n}\n";
+    let dir = common::scratch("json-decoded-number");
+    let file = dir.join("main.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+    let want: Vec<&str> = forms.iter().map(|(_, want)| *want).collect();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        want,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A program that mentions `toJson` links `std/json` without saying so.

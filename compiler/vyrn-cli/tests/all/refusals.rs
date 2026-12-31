@@ -962,15 +962,15 @@ fn census() -> Vec<Row> {
             Kernel::Elsewhere,
         ),
         row(
-            "r231_a_logic_body_reads_only_let_if_and_return.vyrn",
-            "a logic function's body is let and if statements and a return",
-            "theorem `wrong` is not proved: `spin`'s body holds a statement at line 5 the logic has no meaning for: it reads `let`, `if` and `return`",
+            "r231_a_logic_body_holds_no_while_loop.vyrn",
+            "a logic function's body holds `let`, `if`, `return`, a `for` over an array and writes of whole names, and no `while`",
+            "theorem `wrong` is not proved: `spin`'s body holds a statement at line 5 the logic has no meaning for: it reads `let`, `if`, `return`, `for` over an array and the write of a whole name",
             Kernel::Elsewhere,
         ),
         row(
-            "r232_a_logic_body_binds_each_name_once.vyrn",
-            "a logic function binds each name once",
-            "theorem `wrong` is not proved: `bump` binds `n` with `let mut` at line 5, and the logic binds each name once",
+            "r232_a_theorem_reads_no_call_that_changes_its_argument.vyrn",
+            "a theorem reads no call of a function with a modify parameter",
+            "theorem `wrong` is not proved: `bump` changes its argument `n`, and a call in the logic only answers a value",
             Kernel::Elsewhere,
         ),
         row(

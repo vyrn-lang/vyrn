@@ -1225,17 +1225,53 @@ bitwise operators need integer operands, found {l} and {r}
 
 `{what}(..)` takes {lanes} lanes, got {got}
 
-## IntSize
+## LimitChoice
 
-`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits
+`{ty}` breaks the `where` of `{name}`: `{part}` is {is}, and it must be {want}
 
-[Example](../compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_of_forty_levels_is_measured_once.vyrn)
 
-## VectorShape
+## LimitBroken
 
-`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or 64 lanes
+`{ty}` breaks the `where` of `{name}`, `{clause}`: {read}
 
-[Example](../compiler/vyrn-cli/tests/check/a_call_that_makes_no_vector_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_limit_counts_past_64_bits.vyrn)
+
+## LimitUndecided
+
+the compiler cannot decide the `where` of `{name}` for `{ty}`: `{clause}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_limit_counts_past_64_bits.vyrn)
+
+## LimitWithin
+
+in `{ty}`, {why}
+
+[Example](../compiler/vyrn-cli/tests/check/a_call_that_breaks_a_limit_inside_a_type_is_refused.vyrn)
+
+## LimitMixed
+
+`{part}` names a parameter of the type and something else: a part of the `where` limits the parameters or states a rule of the fields, never both
+
+[Example](../compiler/vyrn-cli/tests/check/a_limit_part_names_no_field.vyrn)
+
+## LimitNotBool
+
+`{part}` is no condition on the type's parameters: it compares numbers, the parameters that are numbers and `sizeOf<T>()`
+
+[Example](../compiler/vyrn-cli/tests/check/a_limit_is_a_condition_on_the_parameters.vyrn)
+
+## LimitAlias
+
+`{name}` is another name for a type, so it has no `where` on its parameters: declare a record, or state it on the type that `{name}` names
+
+[Example](../compiler/vyrn-cli/tests/check/a_limit_is_a_condition_on_the_parameters.vyrn)
+
+## VectorLane
+
+`{ty}` is no vector: `{lane}` is no number, and the lanes of a vector are numbers
+
+[Example](../compiler/vyrn-cli/tests/check/a_lane_has_no_where.vyrn)
 
 ## LaneRule
 
@@ -2293,7 +2329,7 @@ a `region` with an `else` may only do what the `else` can undo, and this one has
 
 - Fix: move that work out of `{name}`, or add the missing effects to its clause
 
-[Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_gpu_fill_has_the_effect_device.vyrn)
 
 ## EffectsOverMember
 

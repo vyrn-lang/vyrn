@@ -203,6 +203,43 @@ fn a_read_of_a_validated_place_produces_its_type() {
     assert_eq!(kind_of("@lit"), ["by-literal"; 4]);
 }
 
+/// An arm that binds a union member's one field in place reads the matched name.
+#[test]
+fn a_matched_field_of_a_validated_type_produces_its_type() {
+    let dir = common::scratch("typed-matched");
+    let path = dir.join("matched.vyrn");
+    std::fs::write(
+        &path,
+        "type Word = String where value.byteLength > 0\n\
+         type Count = { n: Int64 }\n\
+         type Named = { word: Word }\n\
+         type Form = Count | Named\n\
+         type Held = { form: Form }\n\
+         fn size(s: String) -> Int64 {\n\
+         return s.byteLength\n\
+         }\n\
+         fn sizeOf(h: Held) -> Int64 {\n\
+         return match h.form {\n\
+         Count(n) => n,\n\
+         Named(word) => size(word),\n\
+         }\n\
+         }\n\
+         fn main() -> Int64 {\n\
+         return sizeOf(Held { form: Named(\"abc\") }) - 3\n\
+         }\n",
+    )
+    .unwrap();
+    let program = load(&path, None).unwrap();
+    let bodies = bodies_of(&program);
+    let refs: Vec<&vyrn_frontend::core::Body> = bodies.iter().flat_map(|b| b.frames()).collect();
+    let judged = judge(&program, &refs);
+    let of_word: Vec<_> = (judged.stores.iter())
+        .filter(|s| refs[s.body].name == "sizeOf" && s.ty == "Word")
+        .map(|s| s.how.kind())
+        .collect();
+    assert_eq!(of_word, ["by-name"]);
+}
+
 #[test]
 fn an_uncalled_generic_calls_a_protocol_member_no_impl_answers() {
     let dir = common::scratch("typed-uncalled");
@@ -371,7 +408,7 @@ fn validated(to: &Type, types: &std::collections::HashMap<String, TypeDecl>) -> 
 /// integer is judged by width: a producer of the same width and signedness
 /// crosses nothing.
 mod judgment {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use vyrn_frontend::ast::Type;
     use vyrn_frontend::core::{rows, Arg, Body, Callee, Name, Place, Rhs, St, Val};
@@ -469,6 +506,7 @@ mod judgment {
                 body: b,
                 index: i,
                 born: HashMap::new(),
+                matched: HashSet::new(),
                 validated,
                 step,
                 out: &mut out,
@@ -483,6 +521,9 @@ mod judgment {
         index: usize,
         /// What bound each name: the use-def edge.
         born: HashMap<Name, &'a Rhs>,
+        /// The names a `match` took apart. The one field an arm binds in place
+        /// reads as the name itself, so its type is the binder's, not the union's.
+        matched: HashSet<Name>,
         validated: &'b mut dyn FnMut(&Type) -> Option<String>,
         step: &'b mut dyn FnMut(Option<&Type>, Step) -> Option<Type>,
         out: &'b mut Judged,
@@ -525,6 +566,11 @@ mod judgment {
                         };
                         self.judge_store(ty, place, *line, rhs, named);
                     }
+                }
+                St::Switch {
+                    on: Val::Name(n), ..
+                } => {
+                    self.matched.insert(*n);
                 }
                 St::If { .. }
                 | St::Loop { .. }
@@ -631,6 +677,11 @@ mod judgment {
         fn rhs_ty(&mut self, rhs: &Rhs) -> Option<Type> {
             match rhs {
                 Rhs::Val(Val::Name(n)) => Some(self.body.names[n.index()].ty.clone()),
+                Rhs::Read(Place::Name(n)) | Rhs::Take(Place::Name(n))
+                    if self.matched.contains(n) =>
+                {
+                    None
+                }
                 Rhs::Read(p) | Rhs::Take(p) => self.place_ty(p),
                 Rhs::Call { ret, .. } => ret.clone(),
                 Rhs::Prim(_, _, ty) => ty.clone(),

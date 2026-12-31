@@ -206,6 +206,9 @@ enum InstRule {
     /// Each `x.length` or `for` states the member's arithmetic in place, so no
     /// call of it is left ([`read_in_place`]).
     ReadInPlace,
+    /// Its body stands in a loop of the caller (`vyrn_lower::join`): the body as
+    /// written calls this instance, and the emitted one does not.
+    Joined,
 }
 
 /// Whether `f` is a `size` or `length` member whose body returns one expression.
@@ -528,6 +531,22 @@ fn walk(path: &std::path::Path) -> Seen {
             break;
         }
     }
+    let calls = |b: &vyrn_frontend::core::Body| -> BTreeSet<String> {
+        use vyrn_frontend::core::{rows, Rhs, St};
+        rows(&b.stmts)
+            .filter_map(|(s, _)| match s {
+                St::Let(_, Rhs::Call { callee, solved, .. }) => {
+                    let args: Vec<Bound> = solved.iter().map(|(_, b)| b.clone()).collect();
+                    Some(inst_key(callee, &args, &decls))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let joined: BTreeSet<String> = (program.functions.iter())
+        .filter_map(|f| Some((world.body_of(&f.name)?, world.emitted_of(&f.name)?)))
+        .flat_map(|(written, emitted)| &calls(written) - &calls(emitted))
+        .collect();
     for k in &lowering {
         if backend.contains(k) {
             continue;
@@ -544,6 +563,9 @@ fn walk(path: &std::path::Path) -> Seen {
             }
             Some(_) if idle.contains(k.as_str()) => {
                 *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1
+            }
+            Some(_) if joined.contains(k) => {
+                *s.inst_rules.entry(InstRule::Joined).or_insert(0) += 1
             }
             _ => {
                 s.extra.entry(k.clone()).or_insert(name.clone());

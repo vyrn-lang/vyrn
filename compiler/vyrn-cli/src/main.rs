@@ -291,9 +291,8 @@ fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
         .filter(|_| uses.op("tls"))
         .map(|f| f.to_string());
     let sockets = (!uses.ops.is_empty() && cfg!(windows)).then(|| "-lws2_32".to_string());
-    let loads = (uses.kernels && cfg!(target_os = "linux")).then(|| "-ldl".to_string());
     let mut flags: Vec<String> = Vec::new();
-    for f in own.into_iter().chain(tls).chain(sockets).chain(loads) {
+    for f in own.into_iter().chain(tls).chain(sockets) {
         if !flags.contains(&f) {
             flags.push(f);
         }
@@ -4581,7 +4580,7 @@ fn serve_build(
     if !workers {
         return Ok(Served::One(res));
     }
-    let left = res.left().map_err(|why| {
+    let left = res.left(&module).map_err(|why| {
         said(format!(
             "`--workers` starts each worker from a copy of the memory `main` leaves, and this \
              program {why} before it serves, which no copy holds \u{2014} run without `--workers`"
@@ -4926,7 +4925,8 @@ impl Watch {
                 let client = read(&self.client)?;
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
-                    let (program, world) = p.checked_said(&self.client, &client, &[])?;
+                    let (mut program, world) = p.checked_said(&self.client, &client, &[])?;
+                    program.host.no_c = true;
                     p.compile(&self.client, &program, world).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
@@ -5538,7 +5538,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // build ignores it.
     let native_target = if wasm { None } else { Some(p.native_target()?) };
     let source = with_server_main(read_source(path)?);
-    let (program, world) = p.checked(path, &source)?;
+    let (mut program, world) = p.checked(path, &source)?;
     let stem = stem(path);
     let out_path = out.map(str::to_string).unwrap_or_else(|| {
         if wasm {
@@ -5553,6 +5553,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // The emitter's module, written as is. The native route starts from the
     // same bytes.
     if wasm {
+        program.host.no_c = true;
         let bytes = failed(p.compile(path, &program, world))?;
         let c = failed(vyrn_cli::clib::rows(&bytes))?;
         if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {
@@ -5743,9 +5744,6 @@ fn build_wasm2c(
     }
     if uses.op("tls") {
         cmd.args(native.tls(trusted_test_root()?.as_deref())?);
-    }
-    if uses.kernels {
-        cmd.arg(native.host_part("gpu", vyrn_codegen::toolchain::GPU_C)?);
     }
     cmd.args(&c.objects).args(&c.link);
     cmd.arg("-o").arg(&stage);

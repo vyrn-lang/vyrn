@@ -1347,7 +1347,8 @@ fn held<'a>(
 /// A module reaches a capability when an instance declared in it does, as
 /// the placer judged it ([`crate::World::reached`]), unless the instance is a
 /// library function no entry of the program reaches ([`crate::world::unreached`]):
-/// the artifact holds no code of it. The floor keeps its own
+/// the artifact holds no code of it. The same holds of a device's host
+/// ([`crate::sends::hosts_alone`]) in an artifact with no C library. The floor keeps its own
 /// carrier and line and drops the rows this does not confirm. A module-scope `let` and a `where` predicate have no instance, so
 /// they are read from the AST with [`vyrn_frontend::floor::call_carrier`].
 pub fn reaches(
@@ -1404,9 +1405,16 @@ pub fn reaches(
         return out;
     }
     let unreached = crate::world::unreached(program, world);
-    for (_, module, e) in reached.iter().filter(|r| !unreached.contains(&r.0)) {
+    let hosts = match reached.iter().any(|r| r.2.has(Effect::Foreign)) {
+        true => crate::sends::hosts_alone(program),
+        false => Default::default(),
+    };
+    let on_device = |r: &Reach| {
+        (world.fn_rows().get(r.0.index())).is_some_and(|f| hosts.contains(f.name.as_str()))
+    };
+    for r @ (_, module, e) in reached.iter().filter(|r| !unreached.contains(&r.0)) {
         for (effect, cap) in &rows {
-            if e.has(*effect) {
+            if e.has(*effect) && !(*effect == Effect::Foreign && on_device(r)) {
                 add(module.as_deref(), *cap);
             }
         }

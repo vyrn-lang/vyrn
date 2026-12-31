@@ -36,6 +36,7 @@
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
 - [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
+- [std/font](std/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
@@ -88,6 +89,7 @@
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/paragraph](std/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as

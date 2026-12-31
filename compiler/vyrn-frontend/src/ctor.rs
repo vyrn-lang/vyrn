@@ -185,6 +185,7 @@ pub(crate) fn refinement(
         type_bounds: Default::default(),
         written: None,
         sum: None,
+        limit: None,
         released: false,
         name,
         exported: false,

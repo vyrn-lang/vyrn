@@ -991,6 +991,7 @@ mod tests {
                 type_bounds: Default::default(),
                 written: None,
                 sum: None,
+                limit: None,
                 released: false,
                 name: "Tree".to_string(),
                 base: Type::Enum(vec![

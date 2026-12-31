@@ -215,7 +215,7 @@ fn forms(lines: &[String], a: usize, b: usize) -> usize {
 /// section can be classified as reading it.
 fn rows(lines: &[String], a: usize, b: usize) -> usize {
     const Q: [&str; 18] = [
-        "body_of",
+        "emitted_of",
         "St::",
         "Rhs::",
         "Lit::",

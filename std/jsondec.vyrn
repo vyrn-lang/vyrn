@@ -19,7 +19,7 @@
 import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
-import { parseInt64, parseFloat32Range, parseFloat64Range, parseInt64Range, parseUInt64Range } from "std/num"
+import { parseInt64, parseFloat32Range, parseUInt64Range } from "std/num"
 import { arm, ifChain, ifChainOr } from "std/code"
 import { assertEq } from "std/assert"
 
@@ -47,10 +47,10 @@ export fn itemsOf(v: Json) -> Array<Json> {
     }
 }
 
-/// A number's raw source text, or `""` for anything else.
+/// A number's text as it was written, or `""` for anything else.
 export fn numText(v: Json) -> String {
     return match v {
-        JNum(t) => t.copy(),
+        JNum(n) => n.toString(),
         JNull => "",
         JBool(b) => "",
         JStr(s) => "",
@@ -293,7 +293,7 @@ export fn tagAt(p: modify JsonReader, key: String) -> String {
                 } else if k == 't' {
                     tag = jr.readJsonKeyword(p).toString()
                 } else if k == '0' {
-                    tag = jr.readJsonNumber(p)
+                    tag = jr.readJsonNumber(p).toString()
                 }
                 break
             }
@@ -383,13 +383,10 @@ fn signed(
     if expect(p, path, seg, idx, iss, '0', "integer") == false {
         return out
     }
-    let start = p.pos
-    if jr.skipJsonNumber(p) {
-        if let Some(n) = parseInt64Range(p.src, start, p.pos) {
-            if n >> (bits - 1) == n >> 63 {
-                out.push(n)
-                return out
-            }
+    if let Some(n) = jr.readJsonNumber(p).toInt64() {
+        if n >> (bits - 1) == n >> 63 {
+            out.push(n)
+            return out
         }
     }
     pushType(iss, pathAt(path, seg, idx), "integer", "number")
@@ -451,14 +448,7 @@ impl Scalar for Float64 {
         if expect(p, path, seg, idx, iss, '0', "number") == false {
             return out
         }
-        let start = p.pos
-        if jr.skipJsonNumber(p) {
-            if let Some(n) = parseFloat64Range(p.src, start, p.pos) {
-                out.push(n)
-                return out
-            }
-        }
-        pushType(iss, pathAt(path, seg, idx), "number", "number")
+        out.push(jr.readJsonNumber(p).toFloat64())
         return out
     }
 }

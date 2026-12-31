@@ -834,7 +834,12 @@ impl<'t> Recognizer<'t> {
             Hook::DeclName | Hook::ImportName => {
                 // `{ Int as Whole }` binds the second name.
                 let bound = name(self.cur.at - 1);
-                if crate::types::is_sized(&bound) {
+                // The home's `intrinsic type Int<N>` declares the built-in one.
+                let at = start.at as usize;
+                let home = at >= 2
+                    && toks[at - 1].tok == Tok::Type
+                    && matches!(&toks[at - 2].tok, Tok::Ident(w) if w == "intrinsic");
+                if crate::types::is_sized(&bound) && !home {
                     self.answered.push(bound.to_string());
                 }
             }

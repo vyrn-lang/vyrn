@@ -237,8 +237,8 @@ fn makes_only(world: &World, rhs: &Rhs) -> bool {
                 Callee::Builtin => {
                     atom(callee).is_none()
                         && world
-                            .intrinsics
-                            .get(callee)
+                            .stated_effects
+                            .get(callee.as_str())
                             .is_none_or(|e| allocates_only(*e))
                 }
                 _ => false,

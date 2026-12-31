@@ -4,7 +4,13 @@ The view tree and its string renderer. A view is a pure function
 returning `Html`; the server renders it with `toHtmlString`, and in a browser
 `std/dom` sends the `diff` (`std/htmldiff`) of two to `web/vyrn-dom.js`, which patches the DOM.
 
-  import { el, text, cls, attr, on, keyed, empty, toHtmlString, document } from "std/html"
+```vyrn
+import { cls, el, text, toHtmlString } from "std/html"
+
+fn greeting(name: String) -> String {
+    return toHtmlString(el("p", [cls("lead")], [text("Hello, \{name}")]))
+}
+```
 
 ## EventHandler
 

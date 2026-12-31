@@ -108,6 +108,15 @@ export fn reverse<T>(xs: List<T>) -> List<T> {
     }
 }
 
+/// The elements of `before`, then those of `after`, taken one at a time: the
+/// array of a loop whose turns `before` are over.
+fn onto<T>(after: List<T>, before: List<T>) -> List<T> {
+    return match after {
+        Nil => before,
+        Cons(h, t) => onto(t, append(before, Cons(h, Nil))),
+    }
+}
+
 /// `if c { yes } else { no }` in the logic: every body's `if` is a call of
 /// this, and its own is `Bool`'s recursor.
 fn choose<T>(c: Bool, yes: T, no: T) -> T {
@@ -190,6 +199,35 @@ theorem moved<T, U>(a: T, b: T, f: fn(T) -> U) where Equal(a, b) ==> Equal(f(a),
     cases h {
         refl => apply refl,
     }
+}
+
+theorem appendNone<T>(xs: List<T>) where append(xs, Nil) == xs {
+    induction xs {
+        Nil => simp(append),
+        Cons(h, t), ih => simp(append, ih),
+    }
+}
+
+theorem appendNext<T>(xs: List<T>, v: T, ys: List<T>) where append(append(xs, Cons(v, Nil)), ys) == append(xs, Cons(v, ys)) {
+    induction xs {
+        Nil => simp(append),
+        Cons(h, t), ih => simp(append, ih),
+    }
+}
+
+theorem ontoAppend<T>(ys: List<T>) where forall xs: List<T>, onto(ys, xs) == append(xs, ys) {
+    induction ys {
+        Nil => intro(xs) simp(onto, appendNone),
+        Cons(h, t), ih => intro(xs) simp(onto, ih, appendNext),
+    }
+}
+
+/// A claim about an array holds if it holds of the array as a loop has it:
+/// no element before its first turn, and every one after.
+theorem looped<T>(xs: List<T>, p: fn(List<T>) -> Prop) where p(onto(xs, Nil)) ==> p(xs) {
+    simp(ontoAppend, append)
+    intro(h)
+    exact h
 }
 
 /// Two claims that give each other are equal. The logic takes it with no

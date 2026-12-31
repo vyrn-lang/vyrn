@@ -24,9 +24,34 @@ mod built_in;
 mod functions;
 #[rustfmt::skip]
 pub mod layouts;
+mod limits;
 mod methods;
 mod protocols;
 mod resizes;
+
+/// The declaration std states a `where` on its parameters with for the built-in
+/// type `k`, or `None` where it states none.
+pub fn stated(k: crate::ast::Intrinsic) -> Option<&'static TypeDecl> {
+    // Each is read at its first use, so a program pays for the types it names.
+    static READ: [OnceLock<TypeDecl>; limits::LIMITS.len()] =
+        [const { OnceLock::new() }; limits::LIMITS.len()];
+    let at = limits::LIMITS.iter().position(|(n, _)| *n == k.name())?;
+    Some(READ[at].get_or_init(|| {
+        let tokens = crate::lexer::lex(limits::LIMITS[at].1).expect("std's declaration lexes");
+        let program = crate::parser::parse(tokens).expect("std's declaration parses");
+        // The types every program has come after the row's own.
+        let mut decls = program.type_decls.into_iter();
+        (decls.find(|d| d.name == k.name())).expect("a row declares its type")
+    }))
+}
+
+/// The declaration of the built-in type `name` with its `where`, as std writes it:
+/// `UInt<N: UInt32> where N == 8 || ..`. `None` where it states none.
+pub fn stated_text(name: &str) -> Option<String> {
+    let (_, d) = limits::LIMITS.iter().find(|(n, _)| *n == name)?;
+    let (head, clause) = d.strip_prefix("type ")?.split_once(" = Int64")?;
+    Some([head, clause].concat())
+}
 
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
 /// std root still gets these declarations.
@@ -384,10 +409,12 @@ pub fn gives(ty: &Type, name: &str) -> bool {
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
-/// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
+/// [`BUILT_IN`] states. It allocates nothing past its first call, so a checker
+/// arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
-    let key = crate::types::built_in_key(ty);
-    (BUILT_IN.iter()).any(|&(p, k)| p == protocol && Some(k) == key)
+    static HELD: OnceLock<crate::hash::QuickMap<(&str, &str), ()>> = OnceLock::new();
+    let held = HELD.get_or_init(|| BUILT_IN.iter().map(|&row| (row, ())).collect());
+    crate::types::built_in_key(ty).is_some_and(|k| held.contains_key(&(protocol, k)))
 }
 
 /// A key or an item of a built-in container's `at` or `atSet`, as its impl
@@ -795,6 +822,8 @@ pub enum ShapeMap {
     SwapsOut(usize),
     /// Each position reads itself, except one, which operand `k` replaces.
     Writes(usize),
+    /// Each position reads itself, except those the call fills from no single operand.
+    Fills,
     /// No position stays.
     Empties,
     /// Each position reads the same position of operand `k`, for each of its
@@ -860,6 +889,9 @@ pub struct Builtin {
     /// The index check a call makes of its operands, which a pass that proves
     /// bounds in range may remove.
     pub indexes: Option<Indexes>,
+    /// The operand whose elements a call changes in place, for a row with no signature to
+    /// say it. Its length stays.
+    pub changes: Option<usize>,
 }
 
 /// What the editor says of a builtin.
@@ -952,10 +984,12 @@ fn b(name: &'static str) -> Builtin {
 
 impl Builtin {
     /// The row's shape map: what the clause of its declaration in
-    /// its home states ([`flows`]), else [`ShapeMap::Unknown`].
+    /// its home states ([`flows`]), else what [`Builtin::changes`] says, else
+    /// [`ShapeMap::Unknown`].
     pub fn shape(&self) -> ShapeMap {
         let mut stated = flows(self.name).iter().filter_map(|f| ShapeMap::of(*f));
-        stated.next().unwrap_or_default()
+        let fills = (self.changes == Some(0)).then_some(ShapeMap::Fills);
+        stated.next().or(fills).unwrap_or_default()
     }
 
     /// [`Builtin::shape`] for a call with `args` operands. It states the
@@ -1067,6 +1101,13 @@ impl Builtin {
     fn indexes(self, indexes: Indexes) -> Self {
         Builtin {
             indexes: Some(indexes),
+            ..self
+        }
+    }
+
+    fn changes(self, operand: usize) -> Self {
+        Builtin {
+            changes: Some(operand),
             ..self
         }
     }
@@ -1291,7 +1332,7 @@ fn table() -> Vec<Builtin> {
             .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
         vector("@simd_of"),
         vector("@simd_load").indexes(Indexes::Lanes),
-        vector("@simd_store").indexes(Indexes::Lanes),
+        vector("@simd_store").indexes(Indexes::Lanes).changes(0),
         vector("@simd_splat"),
         // `min` and `max` follow IEEE-754-2019 `minimum` (wasm's rule): NaN
         // propagates and `-0.0 < +0.0`. Not `minNum` (`llvm.minnum`,
@@ -1895,6 +1936,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
+            op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
@@ -1976,7 +2018,7 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
 
 /// The index in [`builtins`] of the row `name` keys, in constant time.
 pub fn row_of(name: &str) -> Option<usize> {
-    static BY_NAME: OnceLock<std::collections::HashMap<&'static str, usize>> = OnceLock::new();
+    static BY_NAME: OnceLock<crate::hash::QuickMap<&'static str, usize>> = OnceLock::new();
     let at = BY_NAME.get_or_init(|| {
         builtins()
             .iter()
@@ -2101,6 +2143,9 @@ pub enum Away {
     Count,
     /// Ends the device's hold.
     Forget,
+    /// The array itself, a table of words the library's host has read and may have changed. It
+    /// names no array a device holds.
+    Ask,
 }
 
 /// What a builtin's specification row states about its operands and its
@@ -2193,11 +2238,13 @@ pub enum Spec {
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
-    /// `std/kernels`'s `runLanes(n, keep, f, code)`: the results of a device's lanes of `f`,
-    /// which `code` computes, or an empty array with room for them where none ran it.
+    /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
+    /// which `code` computes, or an empty array with room for them where none ran it. `host` is
+    /// the library's function that passes the work to the device.
     Kernels,
-    /// `std/kernels`'s `laneTurns(with)`: the `jobs` of a loop whose turns are a device's lanes,
-    /// a number below 0 that says which translator writes them.
+    /// `std/gpu`'s `laneTurns(device, with, host)`: the `jobs` of a loop whose turns are a
+    /// device's lanes, a number below 0 that says which device's and which translator writes
+    /// them.
     DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),
@@ -2234,9 +2281,10 @@ pub fn returns() -> impl Iterator<Item = (&'static str, &'static Type)> {
 
 /// The capability parameter `i` of `name` declares.
 pub fn capability(name: &str, i: usize) -> Option<Capability> {
-    signature(name)
-        .and_then(|f| f.params.get(i))
-        .map(|p| p.capability)
+    match signature(name) {
+        Some(f) => f.params.get(i).map(|p| p.capability),
+        None => (builtin(name)?.changes == Some(i)).then_some(Capability::Modify),
+    }
 }
 
 /// Whether `name` rebuilds its receiver: the first parameter has the result's
@@ -2724,6 +2772,44 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         pin_table("src/prelude/built_in.rs", &fresh);
     }
 
+    /// [`limits`] is the `where` of each `intrinsic type` of std that states one,
+    /// read from source because the parser keeps none.
+    #[test]
+    fn the_limits_are_fresh() {
+        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut rows = Vec::new();
+        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
+            let src =
+                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+            let Ok(tokens) = crate::lexer::lex(&src) else {
+                continue;
+            };
+            let Ok(program) = crate::parser::parse(tokens) else {
+                continue;
+            };
+            for t in program.intrinsic_types {
+                let Some(limit) = &t.limit else { continue };
+                let params: Vec<String> = t.type_params.iter().map(|p| p.to_string()).collect();
+                let text = format!(
+                    "type {}<{}> = Int64 where {}",
+                    t.name,
+                    params.join(", "),
+                    crate::checker::pred_summary(limit)
+                );
+                rows.push((t.name, text));
+            }
+        }
+        rows.sort();
+        let mut out = String::from(LIMITS_HEADER);
+        for (name, text) in rows {
+            out.push_str(&format!("    ({name:?}, {text:?}),\n"));
+        }
+        out.push_str("];\n");
+        pin_table("src/prelude/limits.rs", &out);
+    }
+
+    const LIMITS_HEADER: &str = "// Written by prelude::tests::the_limits_are_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n/// Each `intrinsic type` whose declaration states a `where` on its parameters, by\n/// name, as the declaration a program would write.\n#[rustfmt::skip]\npub const LIMITS: &[(&str, &str)] = &[\n";
+
     /// [`layouts`] is the fields of each `intrinsic type` of std that states
     /// them, in declared order, with one index constant per field. They are
     /// read from source because the parser skips them.
@@ -3150,9 +3236,10 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A pass that removes a bounds check reads the shape map; an array row
-    /// that resizes and states none makes it forget every length. A copy
-    /// states that it keeps its receiver's positions, but for one that runs an
-    /// `impl Copy`, which may answer anything.
+    /// that resizes and states none makes it forget every length. A row that
+    /// says it changes its array states one too. A copy states that it keeps
+    /// its receiver's positions, but for one that runs an `impl Copy`, which
+    /// may answer anything.
     #[test]
     fn every_array_resizing_row_states_its_shape_map() {
         let answered = ["@copyParts", "@copyFromParts"];
@@ -3165,7 +3252,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                         matches!(p.ty, Type::App(Head::Intrinsic(Intrinsic::Array), _))
                     });
             assert_eq!(
-                resizes || b.spec == Some(Spec::OwnType),
+                resizes || b.spec == Some(Spec::OwnType) || b.changes == Some(0),
                 b.shape() != ShapeMap::Unknown,
                 "`{}` resizes an array: {resizes}",
                 b.name

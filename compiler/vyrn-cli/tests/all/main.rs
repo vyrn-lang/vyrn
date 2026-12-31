@@ -53,6 +53,7 @@ mod html;
 mod http;
 mod i18n;
 mod icons;
+mod joins;
 mod json;
 mod jsondec;
 mod kernel;

@@ -149,10 +149,61 @@ fn fits(bytes: u128, what: &str) -> Result<u32, String> {
     })
 }
 
+/// The bytes a value of `ty` takes in memory, or `None` past what one shape may occupy
+/// and for a type that holds itself.
+pub fn bytes_of(ty: &Type, types: &dyn Decls) -> Option<u32> {
+    // A number holds no other type, so nothing needs to be kept.
+    if ty.is_numeric() {
+        return Some(shape_of(ty, types).layout().ok()?.size);
+    }
+    Some(measured(ty, types, &mut HashMap::new(), 0)?.size)
+}
+
+/// The size and alignment of `ty`, each type inside it measured once: `known` is what
+/// the walk has met, `None` where it is still inside that type.
+fn measured(
+    ty: &Type,
+    types: &dyn Decls,
+    known: &mut HashMap<Type, Option<Layout>>,
+    depth: u32,
+) -> Option<Layout> {
+    if let Some(l) = known.get(ty) {
+        return l.clone();
+    }
+    // A type that holds itself at another argument never repeats.
+    if depth > 64 {
+        return None;
+    }
+    known.insert(ty.clone(), None);
+    let mut whole = true;
+    let shape = shape_with(ty, types, &mut |t| {
+        let l = measured(t, types, known, depth + 1);
+        whole &= l.is_some();
+        l.map_or(Shape::Void, |l| stand_in(&l))
+    });
+    let l = shape.layout().ok().filter(|_| whole);
+    known.insert(ty.clone(), l.clone());
+    l
+}
+
+/// A shape of the size and alignment of `l`.
+fn stand_in(l: &Layout) -> Shape {
+    let leaf = [Leaf::I8, Leaf::I16, Leaf::I32, Leaf::I64, Leaf::V128]
+        .into_iter()
+        .find(|f| f.align() == l.align)
+        .expect("an alignment is a leaf's");
+    Shape::Array((l.size / l.align) as usize, Box::new(Shape::Leaf(leaf)))
+}
+
 /// The shape of a Vyrn type: the one match from a type to a memory layout.
 /// `ty` is resolved here but not substituted; a caller inside a monomorphized
 /// body substitutes first.
-pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
+pub fn shape_of(ty: &Type, types: &dyn Decls) -> Shape {
+    shape_with(ty, types, &mut |t| shape_of(t, types))
+}
+
+/// [`shape_of`], with `inner` giving the shape of each type `ty` holds in place.
+fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shape) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
     let st = Shape::Struct;
@@ -192,16 +243,14 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
         }
         Type::App(Head::Intrinsic(Intrinsic::Map), _) => header(layouts::map::PARTS, Shape::Void),
         t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
-            Some((Intrinsic::ArrayN, inner, n)) => {
-                Shape::Array(n, Box::new(shape_of(inner, types)))
-            }
-            Some((Intrinsic::BoundedArray, inner, n)) => header(
+            Some((Intrinsic::ArrayN, elem, n)) => Shape::Array(n, Box::new(inner(elem))),
+            Some((Intrinsic::BoundedArray, elem, n)) => header(
                 layouts::bounded_array::PARTS,
-                Shape::Array(n, Box::new(shape_of(inner, types))),
+                Shape::Array(n, Box::new(inner(elem))),
             ),
             _ => Shape::Void,
         },
-        Type::Record(fields) => st(in_layout_order(fields, types)
+        Type::Record(fields) => st(in_order(fields, inner)
             .into_iter()
             .map(|(_, s)| s)
             .collect()),
@@ -270,7 +319,7 @@ const WIDE: u64 = 64;
 /// and builds the layout only past its limit. A record adds 16 bytes of
 /// padding per field and at its end; a sum is its tag and at most two words
 /// per payload, because [`payload_boxed`] boxes a wider one.
-pub fn frame_bound(ty: &Type, types: &HashMap<String, TypeDecl>) -> Option<u64> {
+pub fn frame_bound(ty: &Type, types: &dyn Decls) -> Option<u64> {
     bound(ty, types, &Env::Root, 0)
 }
 
@@ -290,7 +339,7 @@ fn laid_out(d: &TypeDecl) -> &Type {
     d.sum.as_ref().map_or(&d.base, |c| &c.sum)
 }
 
-fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32) -> Option<u64> {
+fn bound(ty: &Type, types: &dyn Decls, env: &Env<'_>, depth: u32) -> Option<u64> {
     if depth > 64 {
         return None;
     }
@@ -310,11 +359,11 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             return bound(&decl.base, types, &Env::Root, d);
         }
         Type::Named(n) => {
-            let decl = types.get(n.as_str()).filter(|t| t.type_params.is_empty())?;
+            let decl = types.decl(n).filter(|t| t.type_params.is_empty())?;
             return bound(laid_out(decl), types, &Env::Root, d);
         }
         Type::App(Head::Decl(n), args) => {
-            let decl = types.get(n.as_str())?;
+            let decl = types.decl(n)?;
             let env = Env::Decl {
                 params: &decl.type_params,
                 args,
@@ -381,22 +430,26 @@ pub fn array_block() -> &'static Layout {
 /// The order is a function of the field set, so two record types with the same fields share
 /// one layout whatever order each declares, and a value crosses between them with no
 /// instruction (`language.md`: they are interchangeable). No member pads before another.
-pub fn in_layout_order<'a>(
+pub fn in_layout_order<'a>(fields: &'a [Field], types: &dyn Decls) -> Vec<(&'a Field, Shape)> {
+    in_order(fields, &mut |t| shape_of(t, types))
+}
+
+fn in_order<'a>(
     fields: &'a [Field],
-    types: &HashMap<String, TypeDecl>,
+    inner: &mut dyn FnMut(&Type) -> Shape,
 ) -> Vec<(&'a Field, Shape)> {
-    let mut members: Vec<_> = fields.iter().map(|f| (f, shape_of(&f.ty, types))).collect();
+    let mut members: Vec<_> = fields.iter().map(|f| (f, inner(&f.ty))).collect();
     members.sort_by(|(f, s), (g, t)| t.align().cmp(&s.align()).then_with(|| f.name.cmp(&g.name)));
     members
 }
 
 /// The slots one variant's payloads occupy, laid out consecutively.
-fn variant_slots_of(payload: &[Type], types: &HashMap<String, TypeDecl>) -> usize {
+fn variant_slots_of(payload: &[Type], types: &dyn Decls) -> usize {
     payload.iter().map(|p| payload_words(p, types)).sum()
 }
 
 /// A sum's slot count: the widest variant's.
-fn enum_slots_of(vs: &[EnumVariant], types: &HashMap<String, TypeDecl>) -> usize {
+fn enum_slots_of(vs: &[EnumVariant], types: &dyn Decls) -> usize {
     vs.iter()
         .map(|v| variant_slots_of(&v.payload, types))
         .max()
@@ -634,7 +687,7 @@ mod tests {
                 Type::map(Type::string(), Type::Int),
                 32,
                 8,
-                &[0, 4, 8, 16, 24],
+                &[0, 4, 8, 16, 20, 24],
             ),
             (fn0(), 16, 8, &[0, 8]),
             (rec(&[]), 0, 1, &[]),

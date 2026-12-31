@@ -69,7 +69,7 @@ rustyline = { version = "19", default-features = false, features = ["with-file-h
 
 [build-dependencies]
 webpki-root-certs = "1"
-# `gpu.c`, the GPU host.
+# `std/c/gpu.c`, which `vyrn` holds, and the process operations.
 cc = "1"
 
 # The grammar reader, which `tests/all/syntaxgate.rs` calls directly.

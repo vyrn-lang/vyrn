@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { logger, setLogging, Info, LogSink, LogLine, LogData, LogText, LogNumber, LogFlag, LogNone } from "std/log"
-import { Json, JsonField, JObj, JStr, JNum, JBool, JNull, emit } from "std/json"
+import { Json, JsonField, JsonNumber, JObj, JStr, JNum, JBool, JNull, emit } from "std/json"
 
 type JsonLines = {}
 
@@ -17,7 +17,10 @@ impl LogSink for JsonLines {
 fn json(value: LogData) -> Json {
     return match value {
         LogText { value } => JStr { value: value.copy() },
-        LogNumber { digits } => JNum { value: digits.copy() },
+        LogNumber { digits } => match JsonNumber.parse(digits) {
+            Some(n) => JNum { value: n },
+            None => JStr { value: digits.copy() },
+        },
         LogFlag { value } => JBool { value: value },
         LogNone => JNull,
     }
