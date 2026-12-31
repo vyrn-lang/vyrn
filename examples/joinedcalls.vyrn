@@ -47,6 +47,10 @@ fn shares(n: Int64, d: Int64) -> Array<Int64> {
     return out
 }
 
+fn share(i: Int64, d: Int64) -> Int64 {
+    return 100 / (d - i)
+}
+
 fn told(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     for i in 0..n { print("making \{i}") out.push(i) }
@@ -177,10 +181,18 @@ fn someFiled(n: Int64) -> Int64 {
     return sum
 }
 
+// 1 left: a function that the maker calls may fail, and the reader prints.
+fn callsWhatFails(n: Int64, d: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(share(i, d)) }
+    for y in out { print("share \{y}") }
+    return 0
+}
+
 fn main() -> Int64 {
     print(bothTwice(5)) print(early(1)) print(early(4)) print(texts(0)) print(texts(5)) print(appended(5))
     print(records(77)) print(inALoop(["a,b", "", "ccc"])) print(writesIt(1)) print(prints(2)) print(fails(3))
     print(failsQuietly(4)) print(chained(5)) print(named(4)) print(lined("ab\r\nabcd\n\nabc"))
-    print(filed(5).length) print(filed(4)[0].name) print(oddBits(77)) print(someFiled(6))
+    print(filed(5).length) print(filed(4)[0].name) print(oddBits(77)) print(someFiled(6)) print(callsWhatFails(3, 9))
     return 0
 }

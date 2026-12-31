@@ -13563,6 +13563,7 @@ fn fold_frames(
                 body,
                 decided: Default::default(),
                 emitted: Default::default(),
+                traps: Default::default(),
                 cases,
                 covered: Default::default(),
             }

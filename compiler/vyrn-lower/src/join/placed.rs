@@ -9,7 +9,7 @@ use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Memory, Name, NameInfo, Place, Rhs, Site, St, Val,
 };
 
-use super::Does;
+use super::Rows;
 use crate::World;
 
 /// The rows of the function the call `rhs` runs, which end with the array it
@@ -67,9 +67,9 @@ pub(super) struct Called<'a> {
 }
 
 impl Called<'_> {
-    /// What the rows from the array on do. The rows before it keep their place.
-    pub(super) fn does(&self, world: &World) -> Does {
-        Does::of(&self.whole[self.made..], self.of, world)
+    /// The rows from the array on. The rows before it keep their place.
+    pub(super) fn rows(&self) -> Rows<'_> {
+        Rows(&self.whole[self.made..], self.of)
     }
 }
 

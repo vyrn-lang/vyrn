@@ -399,6 +399,9 @@ The pass joins two loops if
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
+A function that a loop calls counts with everything its body does, checks that can
+fail included.
+
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
 

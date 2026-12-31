@@ -76,8 +76,9 @@ fn candidate(list: &[St], a: usize, body: &Body, world: &World) -> Option<(Name,
     let out = maybe(&list[a])?;
     let r = read_once(list, a, out)?;
     if let St::Let(_, call @ Rhs::Call { .. }) = &list[a] {
-        let made = placed::called(call, body, world)?.does(world);
-        if !made.with(Does::of(r.turn, body, world)) {
+        let made = placed::called(call, body, world)?;
+        let made = made.rows();
+        if !made.apart(Rows(r.turn, body), world) {
             return None;
         }
     }
@@ -217,7 +218,7 @@ fn pair(list: &[St], a: usize, out: Name, body: &mut Body, world: &World) -> Opt
         && turn.stores.iter().all(|n| !made.names(*n))
         && first.iter().flat_map(bound).all(|n| !made.names(n));
     let apart = apart && !turn.may_alias(&made, body) && !made.may_alias(&turn, body);
-    if !apart || !Does::of(&maker, body, world).with(Does::of(r.turn, body, world)) {
+    if !apart || !Rows(&maker, body).apart(Rows(r.turn, body), world) {
         return None;
     }
     let mut new = list[..a].to_vec();
@@ -532,6 +533,32 @@ fn changed(rhs: &Rhs, body: &Body) -> Vec<Name> {
     }
 }
 
+/// The rows of one side, and the body they are of.
+#[derive(Clone, Copy)]
+struct Rows<'a>(&'a [St], &'a Body);
+
+impl Rows<'_> {
+    /// Whether the turns of the two sides may run in another order ([`Does::with`]).
+    fn apart(self, o: Rows, world: &World) -> bool {
+        let does = |r: Rows| Does::of(r.0, r.1, world);
+        let (mut a, mut b) = (does(self), does(o));
+        // An effect set names no check, so each body called is read for one, but only
+        // where the answer counts.
+        if a.with(b) {
+            a.traps |= b.tells() && self.calls_trap(world);
+            b.traps |= a.tells() && o.calls_trap(world);
+        }
+        a.with(b)
+    }
+
+    fn calls_trap(self, world: &World) -> bool {
+        rows(self.0).any(|(s, _)| match s {
+            St::Let(_, rhs) | St::Do { rhs, .. } => crate::verdict::call_traps(world, self.1, rhs),
+            _ => false,
+        })
+    }
+}
+
 /// What the rows of one side do that another side could see.
 #[derive(Clone, Copy)]
 struct Does {
@@ -597,6 +624,12 @@ impl Does {
             .map(Effects::of)
             .fold(Effects::PURE, Effects::join);
         self.outward |= !e.minus(seen).is_pure();
+    }
+
+    /// Whether what a call of the other side fails with can be told apart: this side
+    /// shows something, or may not end.
+    fn tells(self) -> bool {
+        self.outward || self.unbounded
     }
 
     /// Whether the turns of the two sides may run in another order. One side may

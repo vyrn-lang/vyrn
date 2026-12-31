@@ -449,6 +449,8 @@ pub(crate) struct Stated {
     pub(crate) decided: OnceLock<Body>,
     /// The decided body with its loops joined ([`crate::join`]), `None` where none is.
     pub(crate) emitted: OnceLock<Option<Body>>,
+    /// Whether a call of the body may trap ([`crate::verdict::call_traps`]).
+    pub(crate) traps: OnceLock<bool>,
     /// The cases of the body's `proof` block, empty for a body that states
     /// a quantifier and none; `None` for a body with neither.
     pub(crate) cases: Option<Vec<vyrn_frontend::ast::ProofCase>>,
