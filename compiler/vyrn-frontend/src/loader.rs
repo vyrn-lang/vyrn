@@ -2920,6 +2920,9 @@ struct Row {
     /// The names its body spells, as a range of [`Bodies::names`], where it
     /// is given ([`is_given`]).
     given: Option<std::ops::Range<usize>>,
+    /// Whether it has type parameters: it is given only where no written body
+    /// reaches it ([`is_given_generic`]).
+    generic: bool,
     /// Whether its body spells its module's mutable state, so it is given
     /// only where its module's closed entry names it ([`read_closed`]).
     stateful: bool,
@@ -3449,6 +3452,7 @@ impl Row {
             head,
             cut,
             given: None,
+            generic: names.contains(' '),
             stateful: false,
         };
         ok.then_some(row)
@@ -3631,6 +3635,18 @@ pub fn is_given(f: &Function) -> bool {
     f.type_params.is_empty() && !f.is_extern && !f.is_intrinsic
 }
 
+/// Whether the generic `f`, declared as `written`, a top-level function of an imported std module or a
+/// type's own, may be given where only given bodies reach it: their modules'
+/// entries hold a row for each instance they call. An impl member is reached by
+/// its type, which no spelling shows, and a row holds no constructor.
+pub fn is_given_generic(f: &Function, written: &str) -> bool {
+    !f.type_params.is_empty()
+        && f.type_params.iter().all(|tp| tp.kind != Kind::Ctor)
+        && !written.contains('$')
+        && !f.is_extern
+        && !f.is_intrinsic
+}
+
 /// The options of std module `m`'s own load, which writes its stored rows
 /// into `session`, inside a load under `opts`. Its rows stand for the bodies
 /// an importer would judge, so the load expands projections and names its
@@ -3801,7 +3817,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface19";
+const INTERFACE_TAG: &str = "interface20";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3952,10 +3968,11 @@ fn interface_parse(
     // A flattened method with no line spells its module's state
     // ([`Interface::of`]).
     for r in &mut rows {
-        let names = &interface.rows[r.names.clone()];
-        if !names.contains(' ') {
-            r.given = next(names);
-            r.stateful = interface.stateful.contains(names);
+        let mut words = interface.rows[r.names.clone()].split(' ');
+        let name = words.next().unwrap_or_default();
+        if !r.generic || !name.contains('$') && words.all(|w| !w.ends_with(":_")) {
+            r.given = next(name);
+            r.stateful = interface.stateful.contains(name);
         }
     }
     let mut given = Vec::new();
@@ -4133,8 +4150,9 @@ impl Interface {
             .filter(|g| g.mutable)
             .map(|g| g.name.as_str())
             .collect();
-        // The rows' given functions, then the flattened methods'.
-        let given = (program.functions.iter()).filter(|f| is_given(f));
+        // The rows' functions that may be given, then the flattened methods'.
+        let given = (program.functions.iter())
+            .filter(|f| is_given(f) || is_given_generic(f, &f.name) && b.row(f).is_some());
         let (mut cut, flat): (Vec<&Function>, Vec<&Function>) =
             given.partition(|f| b.row(f).is_some());
         // The parse flattens impl members after the top-level functions, and
@@ -9747,7 +9765,11 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
 /// [`LoadOptions::host_calls`]. A reached function's spellings are reached too.
 /// They are taken before `link` renames, so a spelling reaches every function
 /// that declares it, and a namespace member `ns.f` is the field `f`: the
-/// link's walk ([`drop_unreached`]) drops every function left out here. A
+/// link's walk ([`drop_unreached`]) drops every function left out here.
+///
+/// What given bodies spell reaches after what written ones do, so a generic
+/// function only given bodies reach is given too ([`is_given_generic`]): their
+/// modules' entries hold a row for each instance they call.
 ///
 /// Under a build ([`gives_unrun`]) gen fns and their bodies reach last,
 /// because a gen fn runs in no run: a function only they reach takes its
@@ -9901,6 +9923,13 @@ fn parse_reached(
     let mut parsed: Vec<(usize, usize, Block)> = Vec::new();
     let mut stored: Vec<(usize, usize, GivenNames)> = Vec::new();
     let mut given: Vec<(usize, usize, GivenNames)> = Vec::new();
+    // What given bodies spell, reached once no written body reaches more; the
+    // generic rows reached since, with what each spells; and the names a body
+    // written since spells, which take such a row written.
+    let mut soft: Vec<GivenNames> = Vec::new();
+    let mut lent: Vec<(usize, usize, GivenNames)> = Vec::new();
+    let mut late: Vec<String> = Vec::new();
+    let mut lending = false;
     // Whether the walk reaches from `unrun`, after every run's reach, and
     // each gen fn a run's reach met: a gen fn runs in no run.
     let mut giving = false;
@@ -9911,6 +9940,18 @@ fn parse_reached(
     for (k, n) in &pairs {
         reach_keyed(k, n, &waiting, &keys, &mut work);
     }
+    // The body of a row, parsed as its module's own load parses it.
+    let written = |mi: usize, ri: usize| -> Result<Block, Vec<Diagnostic>> {
+        let (m, (b, r)) = (&modules[mi], row(mi, ri));
+        let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
+            ds.into_iter().map(|d| in_module(d, &m.key, "")).collect()
+        };
+        let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
+        let site = site_file(&m.key, "", opts.std_root.as_deref());
+        let panics = panic_locals(&m.program);
+        crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
+        Ok(body)
+    };
     // A row waits under two names where its short name is a method-form
     // builtin's too (`String.replace` under `replace` and `@replace`).
     let mut taken: HashSet<(usize, usize)> = HashSet::new();
@@ -9944,30 +9985,41 @@ fn parse_reached(
             let gift = (spelled.clone().filter(|_| giving))
                 .filter(|_| runtime_module(&m.key, opts).is_none());
             let kept = spelled.filter(|_| std_given(opts));
-            if let Some(g) = gift.or(kept) {
+            // An instance of a body that waits is named at its calls.
+            let lendable =
+                |g: &GivenNames| !r.generic || lending && g.iter().all(|n| n != GivenNames::AWAIT);
+            if let Some(g) = gift.or(kept).filter(lendable) {
+                soft.push(g.clone());
+                let list = match (r.generic, giving) {
+                    (true, _) => &mut lent,
+                    (false, true) => &mut given,
+                    (false, false) => &mut stored,
+                };
+                list.push((mi, ri, g));
+                continue;
+            }
+            let body = written(mi, ri)?;
+            let mut names: Vec<&str> = Vec::new();
+            spelled_calling(&body, &mut names);
+            for n in names {
+                reach(n, &mut waiting, &mut work);
+                if lending {
+                    late.push(n.to_string());
+                }
+            }
+            parsed.push((mi, ri, body));
+        }
+        if !soft.is_empty() {
+            lending = true;
+            for g in std::mem::take(&mut soft) {
                 for n in g.iter() {
                     match crate::ast::owner_of(n) {
                         Some((k, f)) => reach_keyed(k, f, &waiting, &keys, &mut work),
                         None => reach(n, &mut waiting, &mut work),
                     }
                 }
-                let list = if giving { &mut given } else { &mut stored };
-                list.push((mi, ri, g));
-                continue;
             }
-            let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
-                ds.into_iter().map(|d| in_module(d, &m.key, "")).collect()
-            };
-            let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
-            let site = site_file(&m.key, "", opts.std_root.as_deref());
-            let panics = panic_locals(&m.program);
-            crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
-            let mut names: Vec<&str> = Vec::new();
-            spelled_calling(&body, &mut names);
-            for n in names {
-                reach(n, &mut waiting, &mut work);
-            }
-            parsed.push((mi, ri, body));
+            continue;
         }
         if giving || (unrun.is_empty() && deferred.is_empty()) {
             break;
@@ -9976,6 +10028,33 @@ fn parse_reached(
         work.append(&mut deferred);
         for n in std::mem::take(&mut unrun) {
             reach(n, &mut waiting, &mut work);
+        }
+    }
+    let mut at = 0;
+    while !lent.is_empty() && at < late.len() {
+        let mut named: HashSet<&str> = HashSet::new();
+        for n in &late[at..] {
+            named.insert(n);
+            for r in routes_of(n) {
+                named.insert(unprefixed(r));
+            }
+        }
+        let (now, rest): (Vec<_>, Vec<_>) = (lent.into_iter()).partition(|&(mi, ri, _)| {
+            let (b, r) = row(mi, ri);
+            let n = b.name(r);
+            let f = crate::ast::owner_of(n).map_or(n, |(_, f)| f);
+            named.contains(f)
+                || crate::prelude::method_builtin(f).is_some_and(|f| named.contains(f))
+        });
+        drop(named);
+        at = late.len();
+        lent = rest;
+        for (mi, ri, _) in now {
+            let body = written(mi, ri)?;
+            let mut names: Vec<&str> = Vec::new();
+            spelled_calling(&body, &mut names);
+            late.extend(names.into_iter().map(str::to_string));
+            parsed.push((mi, ri, body));
         }
     }
     // A gen fn an import line names stays for the link to resolve the import
@@ -10006,7 +10085,7 @@ fn parse_reached(
     for (mi, ri, body) in parsed {
         read[mi].push((ri, Some(Body::Written(body))));
     }
-    for (mi, ri, names) in stored.into_iter().chain(given) {
+    for (mi, ri, names) in stored.into_iter().chain(given).chain(lent) {
         read[mi].push((ri, Some(Body::Given(names))));
     }
     for (mi, mut rows) in read.into_iter().enumerate() {

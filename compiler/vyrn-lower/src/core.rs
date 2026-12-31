@@ -14154,7 +14154,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let served = (serve(memo.as_ref(), key.as_ref()))
                 .map(|(key, j)| (Some(key), Cow::Owned(j)))
                 .or_else(|| match job {
-                    Job::Inst(inst) => given.serve(program, inst.func, memo.is_some()),
+                    Job::Inst(inst) => given.serve(program, inst, memo.is_some()),
                     Job::Outside(_) => None,
                 });
             Pending { job, key, served }

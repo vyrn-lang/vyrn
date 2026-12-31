@@ -543,6 +543,29 @@ fn a_std_body_whose_calls_close_is_given() {
     }
 }
 
+/// `listDir` sorts with `sortBy`, whose row it brings: a program that calls only
+/// `listDir` gives both, and one that sorts by itself reads `sortBy`'s body, for
+/// `listDir`'s instance and its own.
+#[test]
+fn a_generic_only_std_bodies_call_is_given_and_one_the_program_calls_is_built() {
+    let program = |own: &str| {
+        format!(
+            "import {{ listDir }} from \"std/fs\"\n\n\
+             fn main() -> Int64 {{\n    let n = match listDir(\".\") {{\n        \
+             Ok(es) => es.length,\n        Err(e) => 0,\n    }}\n    return {own}\n}}\n"
+        )
+    };
+    for (name, own) in [
+        ("stdrows-generic", "n - n"),
+        (
+            "stdrows-generic-own",
+            "[n, 0].sortBy(x -> 0 - x).length - 2",
+        ),
+    ] {
+        agree(&tree_of(name, &program(own)), "listDir", 0);
+    }
+}
+
 /// The test reads calls, not borrows: a body with an open call is built in
 /// each program even where no borrow is live across the call.
 #[test]

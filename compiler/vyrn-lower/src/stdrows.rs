@@ -43,8 +43,10 @@ use vyrn_frontend::loader::{self, Inputs, LoadOptions, ModuleResolver};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
+use crate::Instance;
+
 /// The format word that opens an entry.
-const TAG: &str = "stdrows12";
+const TAG: &str = "stdrows13";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -53,6 +55,10 @@ pub struct Given {
     /// By linked name: the row of each function of the program whose module's
     /// entry holds one, the given functions and a std module's impl methods.
     rows: HashMap<Name, Stored>,
+    /// By linked name: the row of each instance of a given generic function,
+    /// with its type arguments. The entries of the modules whose given bodies
+    /// call them hold these.
+    instances: HashMap<Name, Vec<(Vec<Bound>, Stored)>>,
     /// The function values the given bodies store and pass.
     pub(crate) sources: Vec<StoredSource>,
     /// The types that enter an `any P` in the given bodies, with `P`.
@@ -61,7 +67,9 @@ pub struct Given {
 
 impl vyrn_frontend::ast::GivenRows for Given {
     fn fenced(&self, name: &str) -> Option<&Fenced> {
-        Some(&self.rows.get(name)?.fenced)
+        // What a body calls is one for all its instances.
+        let instance = || Some(&self.instances.get(name)?.first()?.1);
+        Some(&self.rows.get(name).or_else(instance)?.fenced)
     }
 }
 
@@ -131,6 +139,24 @@ impl Given {
             let Some(m) = f.module.as_deref() else {
                 continue;
             };
+            if !f.type_params.is_empty() && f.body.written().is_none() {
+                let written = program.spellings.written(&f.name);
+                let mut rows: Vec<(Vec<Bound>, Stored)> = Vec::new();
+                for (e, names) in entries.values() {
+                    for (mut args, mut s) in e.instances(m, written) {
+                        let types = args.iter_mut().filter_map(Bound::ty_mut);
+                        types.for_each(|t| type_names(t, &mut |n| rename(names, n)));
+                        if rows.iter().all(|(a, _)| *a != args) {
+                            each_name(&mut s, &mut |n| rename(names, n));
+                            rows.push((args, s));
+                        }
+                    }
+                }
+                if !rows.is_empty() {
+                    out.instances.insert(f.name.clone(), rows);
+                }
+                continue;
+            }
             let owner = loader::generated_importer(m).unwrap_or(m);
             let Some((e, names)) = entries.get(owner) else {
                 continue;
@@ -174,13 +200,14 @@ impl Given {
     pub(crate) fn serve(
         &self,
         program: &Program,
-        func: &Function,
+        inst: &Instance,
         keyed: bool,
     ) -> Option<(Option<JudgmentKey>, Cow<'_, Judgment>)> {
+        let func = inst.func;
         if func.body.written().is_some() && vyrn_frontend::movecheck::emitting() {
             return None;
         }
-        let j = &self.rows.get(func.name.as_str())?.judgment;
+        let j = &self.row(func, &inst.type_args)?.judgment;
         let m = func.module.as_ref()?;
         if !keyed {
             return Some((None, Cow::Borrowed(j)));
@@ -198,24 +225,43 @@ impl Given {
             carries: j.carries.clone(),
             calls: Vec::new(),
         };
-        let key = (m.to_string(), hash, func.name.to_string());
+        let key = (m.to_string(), hash, inst.spelling().into_owned());
         Some((Some(key), Cow::Owned(judgment)))
     }
 
-    /// The calls the worklist follows out of the given function `f`.
+    /// The row of `f`, or of its instance at `args` where it is generic.
+    fn row(&self, f: &Function, args: &[Bound]) -> Option<&Stored> {
+        if args.is_empty() {
+            return self.rows.get(f.name.as_str());
+        }
+        let of = self.instances.get(f.name.as_str())?;
+        of.iter().find(|(a, _)| a == args).map(|(_, s)| s)
+    }
+
+    /// The calls the worklist follows out of the given function `f` at the type
+    /// arguments `args`.
     ///
     /// # Panics
     ///
-    /// Where `f` has no row: [`Given::read`] gives every given function one,
-    /// and only the placer's lowering walks a given body.
-    pub(crate) fn calls(&self, f: &Function) -> Vec<(String, HashMap<String, Bound>)> {
-        let s = self.rows.get(f.name.as_str());
-        let s = s.unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name));
+    /// Where it has no row: [`Given::read`] gives every given function one, a
+    /// given generic is called by given bodies alone, whose entries hold each
+    /// instance they call, and only the placer's lowering walks a given body.
+    pub(crate) fn calls(&self, f: &Function, args: &[Bound]) -> Calls {
+        let s = self.row(f, args);
+        let s = s.unwrap_or_else(|| {
+            panic!(
+                "the given `{}` has no stored row",
+                crate::spell(&f.name, args)
+            )
+        });
         (s.judgment.calls.iter())
             .map(|(c, subst)| (c.to_string(), subst.iter().cloned().collect()))
             .collect()
     }
 }
+
+/// The calls out of a body, each callee with its solved type parameters.
+type Calls = Vec<(String, HashMap<String, Bound>)>;
 
 /// Renames `n` to the name `names` gives it, if any.
 fn rename(names: &HashMap<String, Name>, n: &mut dyn Spelt) {
@@ -334,6 +380,9 @@ struct Stored {
     fenced: Fenced,
 }
 
+/// One of [`Judgment::calls`].
+type StoredCall = (Name, Vec<(String, Bound)>);
+
 /// Calls `f` with every name `s` holds: the judgment's frames, answers,
 /// summary and calls, and the fence's calls. [`Entry::written`] records each
 /// one's declaration, and [`Given::read`] renames each through it.
@@ -426,6 +475,10 @@ struct Written {
     homes: BTreeMap<String, (String, String)>,
     /// By module key and written name: the row of each given function.
     rows: BTreeMap<String, BTreeMap<String, Stored>>,
+    /// The row of each instance of a generic function that the rows reach by
+    /// their calls, with the function's name in the own load and the type
+    /// arguments.
+    instances: Vec<(String, Vec<Bound>, Stored)>,
     /// The function values the module's bodies store and pass, each once.
     sources: Vec<StoredSource>,
     /// The types that enter an `any P` in the module's bodies, with `P`.
@@ -451,6 +504,9 @@ struct Entry {
     /// Each row's module key and written name, as indices into `names`, and
     /// its bytes in `text`, in the order of module key then written name.
     rows: Vec<(usize, usize, Range<usize>)>,
+    /// Each instance's function, as its name's index in `names`, and its type
+    /// arguments and row as bytes in `text`.
+    instances: Vec<(usize, Range<usize>)>,
     sources: Vec<StoredSource>,
     /// [`Written::entered`].
     entered: Vec<any::Entry>,
@@ -518,6 +574,15 @@ impl Entry {
             (k == root || loader::generated_importer(k) == Some(root)).then_some(k)
         }
         let fenced = vyrn_frontend::checker::fenced(&program, &world.ownership.record);
+        // An instance is the program's own, so a stored call names its function alone.
+        let stored = |mut judgment: Judgment, fenced: &Fenced| {
+            let calls = judgment.frames.iter_mut().flat_map(|f| &mut f.calls);
+            calls.for_each(|c| c.instance = None);
+            Stored {
+                judgment,
+                fenced: fenced.clone(),
+            }
+        };
         let mut rows = BTreeMap::new();
         let mut closed = Vec::new();
         // A program adds cases to an `any P`, whose members and releases the
@@ -537,25 +602,56 @@ impl Entry {
             }
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
             let key = (k.to_string(), hash.to_string(), f.name.to_string());
-            let (Some(mut judgment), Some(fenced)) =
-                (judged.remove(&key), fenced.get(f.name.as_str()))
+            let (Some(judgment), Some(fenced)) = (judged.remove(&key), fenced.get(f.name.as_str()))
             else {
                 continue;
             };
             let written = program.spellings.written(&f.name).to_string();
-            // An instance is the program's own, so a stored call names its function alone.
-            let calls = judgment.frames.iter_mut().flat_map(|f| &mut f.calls);
-            calls.for_each(|c| c.instance = None);
-            let stored = Stored {
-                judgment,
-                fenced: fenced.clone(),
-            };
             rows.entry(k.to_string())
                 .or_insert_with(BTreeMap::new)
-                .insert(written, stored);
+                .insert(written, stored(judgment, fenced));
         }
-        let stored = &world.ownership.record.stored;
-        let mut sources: Vec<StoredSource> = stored.every_source().cloned().collect();
+        let mut instances = Vec::new();
+        let by_name = crate::by_name(&program);
+        let mut calls: Vec<StoredCall> = (rows.values().flat_map(BTreeMap::values))
+            .flat_map(|s: &Stored| s.judgment.calls.iter().cloned())
+            .collect();
+        let mut met = std::collections::HashSet::new();
+        while let Some((callee, subst)) = calls.pop() {
+            let Some((_, f)) = by_name.get(callee.as_str()).copied() else {
+                continue;
+            };
+            if !loader::is_given_generic(f, program.spellings.written(&f.name)) {
+                continue;
+            }
+            let args: Option<Vec<Bound>> = (f.type_params.iter())
+                .map(|p| Some(subst.iter().find(|(n, _)| *n == p.name)?.1.clone()))
+                .collect();
+            let (Some(args), Some(fenced)) = (args, fenced.get(f.name.as_str())) else {
+                continue;
+            };
+            // An importer has no body to tell which constants one instance
+            // serves, so it asks by the arguments the call has.
+            if !met.insert((callee, args.clone())) {
+                continue;
+            }
+            let mut shared = args.clone();
+            crate::share(&world.ownership.record, &program, f, &mut shared);
+            let k = f.module.as_deref().unwrap_or(root);
+            let hash = program.module_hashes.get(k).map_or("", String::as_str);
+            let key = (
+                k.to_string(),
+                hash.to_string(),
+                crate::spell(&f.name, &shared),
+            );
+            let Some(judgment) = judged.get(&key).cloned() else {
+                continue;
+            };
+            calls.extend(judgment.calls.iter().cloned());
+            instances.push((f.name.to_string(), args, stored(judgment, fenced)));
+        }
+        let record = &world.ownership.record.stored;
+        let mut sources: Vec<StoredSource> = record.every_source().cloned().collect();
         once_each(&mut sources);
         let mut entered = world.ownership.record.entered.clone();
         // Every name the rows and sources hold that a declaration answers to.
@@ -590,6 +686,12 @@ impl Entry {
         for s in rows.values_mut().flat_map(|r| r.values_mut()) {
             each_name(s, &mut note);
         }
+        for (f, args, s) in &mut instances {
+            note(f);
+            let types = args.iter_mut().filter_map(Bound::ty_mut);
+            types.for_each(|t| type_names(t, &mut note));
+            each_name(s, &mut note);
+        }
         for s in &mut sources {
             source_names(s, &mut note);
         }
@@ -611,6 +713,7 @@ impl Entry {
             generated,
             homes,
             rows,
+            instances,
             sources,
             entered,
             closed,
@@ -650,6 +753,7 @@ impl Entry {
         let generated = d.list(|d| Some((d.s()?, d.s()?)))?;
         let homes = d.list(|d| Some([d.id()?, d.id()?, d.id()?]))?;
         let rows: Vec<_> = d.list(|d| Some((d.id()?, d.id()?, d.bytes()?)))?;
+        let instances = d.list(|d| Some((d.id()?, d.bytes()?)))?;
         let sources = d.list(Dec::source)?;
         let entered = d.list(|d| Some((d.s()?, d.ty()?)))?;
         let end = d.at;
@@ -663,6 +767,7 @@ impl Entry {
             names,
             homes,
             rows,
+            instances,
             sources,
             entered,
             text,
@@ -698,6 +803,29 @@ impl Entry {
         };
         let s = d.row()?;
         (d.at == r.end).then_some(s)
+    }
+
+    /// Each instance the entry holds of the generic written `name` in module
+    /// `m`: its type arguments and its row, decoded.
+    fn instances<'e>(
+        &'e self,
+        m: &'e str,
+        name: &'e str,
+    ) -> impl Iterator<Item = (Vec<Bound>, Stored)> + 'e {
+        let of = (self.homes()).find(|(_, w, k)| (*w, *k) == (name, m));
+        let of = of.map(|(own, ..)| own);
+        (self.instances.iter())
+            .filter(move |(f, _)| of == Some(self.name(*f)))
+            .filter_map(|(_, r)| {
+                let mut d = Dec {
+                    text: &self.text[..r.end],
+                    at: r.start,
+                    names: &self.names,
+                };
+                let args = d.list(|d| d.arg().map(Bound::from))?;
+                let s = d.row()?;
+                (d.at == r.end).then_some((args, s))
+            })
     }
 }
 
@@ -802,12 +930,15 @@ impl Written {
         for (module, name, s) in rows {
             e.s(module);
             e.s(name);
-            let outer = std::mem::take(&mut e.out);
-            e.row(s);
-            let body = std::mem::replace(&mut e.out, outer);
-            e.u(body.len());
-            e.out.push_str(&body);
+            e.sized(|e| e.row(s));
         }
+        e.list(self.instances.iter(), |e, (f, args, s)| {
+            e.s(f);
+            e.sized(|e| {
+                e.list(args.iter(), Enc::bound);
+                e.row(s);
+            });
+        });
         e.list(self.sources.iter(), Enc::source);
         e.list(self.entered.iter(), |e, (p, ty)| {
             e.s(p);
@@ -844,6 +975,15 @@ impl<'a> Enc<'a> {
             v >>= 6;
         }
         self.out.push(char::from(v as u8));
+    }
+
+    /// What `f` writes, after its length in bytes.
+    fn sized(&mut self, f: impl FnOnce(&mut Self)) {
+        let outer = std::mem::take(&mut self.out);
+        f(self);
+        let body = std::mem::replace(&mut self.out, outer);
+        self.u(body.len());
+        self.out.push_str(&body);
     }
 
     /// A count, then each item.
@@ -1438,6 +1578,19 @@ mod tests {
         );
     }
 
+    /// `sha256` calls `hashed` at `Sha256`, whose hidden constant one body serves
+    /// for every hash: an importer, which has no body, asks by the block it is.
+    #[test]
+    fn a_stored_row_brings_the_instances_its_body_calls() {
+        let w = own(&key("crypto.vyrn")).expect("std/crypto writes its rows");
+        let hashed = |(f, args, _): &(String, Vec<Bound>, Stored)| {
+            let args: Vec<String> = args.iter().map(Bound::to_string).collect();
+            f.ends_with("hashed") && args.len() == 2 && args[1] == "64"
+        };
+        let of: Vec<&String> = w.instances.iter().map(|(f, ..)| f).collect();
+        assert!(w.instances.iter().any(hashed), "the entry holds {of:?}");
+    }
+
     #[test]
     fn every_std_module_s_rows_decode_to_the_rows_written() {
         let dir = key("");
@@ -1474,6 +1627,16 @@ mod tests {
                     format!("{:?} {:?}", back.judgment, back.fenced),
                     format!("{:?} {:?}", s.judgment, s.fenced),
                     "{m}: row {n}"
+                );
+            }
+            for (f, args, s) in &w.instances {
+                let (written, module) = &w.homes[f];
+                let back = (e.instances(module, written)).find(|(a, _)| a == args);
+                let (_, back) = back.unwrap_or_else(|| panic!("{m}: no instance of {f}"));
+                assert_eq!(
+                    format!("{:?} {:?}", back.judgment, back.fenced),
+                    format!("{:?} {:?}", s.judgment, s.fenced),
+                    "{m}: an instance of {f}"
                 );
             }
         }
