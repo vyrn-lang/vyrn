@@ -60,6 +60,8 @@ pub struct World {
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
     pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
+    /// The effects each intrinsic the program links declares, by its linked name.
+    pub(crate) intrinsics: Arc<HashMap<String, vyrn_frontend::effects::Effects>>,
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
@@ -514,6 +516,11 @@ impl World {
             private,
             records,
             proved: program.proved.clone(),
+            intrinsics: Arc::new(
+                (program.intrinsics().iter())
+                    .filter_map(|f| Some((f.name.to_string(), crate::effects::declared(f)?)))
+                    .collect(),
+            ),
             decides: crate::core::decides() && !program.host.gen,
             ..World::default()
         };
@@ -1365,7 +1372,9 @@ impl World {
                 .filter_map(|(f, s)| Some((*f, s.as_ref()?.body.ensures.clone()?)))
                 .collect();
             clauses.sort_by_key(|(f, _)| f.index());
-            crate::elide::Summaries::declared(clauses)
+            let mut sums = crate::elide::Summaries::declared(clauses);
+            sums.intrinsics = Arc::clone(&self.intrinsics);
+            sums
         })
     }
 
@@ -1452,7 +1461,10 @@ impl World {
             }
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
-            crate::elide::summaries(bodies, types, &closed, records, Arc::new(instances), state)
+            let (instances, intrinsics) = (Arc::new(instances), Arc::clone(&self.intrinsics));
+            crate::elide::summaries(
+                bodies, types, &closed, records, instances, state, intrinsics,
+            )
         })
     }
 
