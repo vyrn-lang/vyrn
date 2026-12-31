@@ -952,7 +952,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 the literal {l} never matches a value of type {sty}
 
-[Example](../compiler/vyrn-cli/tests/check/an_integer_has_8_16_32_or_64_bits.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_key_no_keyboard_has_is_refused.vyrn)
 
 ## BlockArmAsValue
 

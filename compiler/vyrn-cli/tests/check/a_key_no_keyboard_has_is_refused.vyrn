@@ -1,0 +1,18 @@
+import { KeyDown, PadPressed, WindowInput } from "std/window"
+
+fn turns(what: WindowInput) -> Int64 {
+    if let KeyDown(_, code, _, _) = what {
+        return if code == "ArowLeft" { 1 } else { 0 }
+    }
+    if let PadPressed(_, button, _) = what {
+        return match button {
+            "l1" => 1,
+            _ => 0,
+        }
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return 0
+}

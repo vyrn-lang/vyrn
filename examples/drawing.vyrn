@@ -1,0 +1,42 @@
+/// A page of boxes, a shadow, a clipped picture and text, drawn as pixels and shown as marks.
+/// The same page in other units has twice the pixels.
+import { print } from "std/io"
+import { readFileBytes } from "std/fs"
+import { Font } from "std/font"
+import { Cpu } from "std/kernels"
+import { Area, Canvas, Color } from "std/draw"
+
+fn main() -> Int64 {
+    let Some(font) = Font.read(readFileBytes("data/shapes.ttf") ?? []) else {
+        print("no font")
+        return 1
+    }
+    let mut page = Canvas.of()
+    let face = page.font(font)
+    let ink = Color.of(0x000000)
+    for scale in [1.0, 2.0] {
+        page.begin(40.0, 18.0, scale, Color.of(0xffffff))
+        page.shadow(Area { x: 3.0, y: 3.0, wide: 14.0, high: 10.0 }, ink.faded(0.5), 3.0, 4.0)
+        page.fill(Area { x: 2.0, y: 1.0, wide: 14.0, high: 10.0 }, Color.of(0xffffff), 4.0)
+        page.outline(Area { x: 2.0, y: 1.0, wide: 14.0, high: 10.0 }, ink, 1.0, 4.0)
+        page.clip(Area { x: 5.0, y: 4.0, wide: 5.0, high: 4.0 })
+        page.picture(Area { x: 5.0, y: 4.0, wide: 8.0, high: 4.0 }, [0xff000000, 0xffffffff, 0xffffffff, 0xff000000], 2)
+        page.unclip()
+        let end = page.text(face, "AVO", 20.0, 13.0, 12.0, ink)
+        print("\{scale} pixels a unit, the text ends at \{end}")
+        show(page.paint(Cpu.threads()), page.wide)
+    }
+    return 0
+}
+
+/// Prints each pixel as a mark, darker for less light.
+fn show(pixels: Array<UInt32>, wide: Int64 where value > 0) {
+    let marks = ["@", "#", "+", ".", " "]
+    for y in 0..pixels.length / wide {
+        let mut row = ""
+        for x in 0..wide {
+            row += marks[Int64(pixels[y * wide + x] & 255) * 4 / 255]
+        }
+        print("|\{row}|")
+    }
+}
