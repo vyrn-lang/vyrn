@@ -399,6 +399,8 @@ compiler/vyrn-cli/tests/check/a_module_with_globals_a_root_also_names.vyrn	0	cbf
 compiler/vyrn-cli/tests/check/a_move_renames_the_name_a_value_type_reads.vyrn	0	cbf29ce484222325	20	15	046e345385e0a364
 compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn	0	cbf29ce484222325	20	14	35a24197cd0e197d
 compiler/vyrn-cli/tests/check/a_moved_name_is_declarable_again.vyrn	0	cbf29ce484222325	20	15	4c5f0bcba4dc5228
+compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_does_not_leak_into_a_theorem.vyrn	0	cbf29ce484222325	20	16	ccf9f410b0742c79
+compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_ends_with_it_in_a_theorem.vyrn	0	cbf29ce484222325	20	20	de4056cb09cfbf7b
 compiler/vyrn-cli/tests/check/a_name_two_forks_take_is_refused.vyrn	0	cbf29ce484222325	20	18	f6663401ceb48e22
 compiler/vyrn-cli/tests/check/a_namespace_is_one_level_deep.vyrn	0	cbf29ce484222325	20	16	78a0dc1b131a7663
 compiler/vyrn-cli/tests/check/a_namespace_passed_as_an_argument_is_not_a_value.vyrn	0	cbf29ce484222325	20	16	0388b4cef3a40c1b
