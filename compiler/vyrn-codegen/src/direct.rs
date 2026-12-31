@@ -7988,11 +7988,14 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::Drop);
             }
         }
-        // Frees the step's capture block: the stream owns its fn value. An empty
-        // capture set is payload 0, which `free` refuses.
+        // The stream owns its step, so what the step captured goes with it: a wrapper's
+        // step holds the function it was given.
+        let f = b.local(ValType::I32);
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Load(word_at(sl.fields[3])));
-        b.ins(&Instruction::Call(self.cx.rt.free));
+        b.ins(&Instruction::I32Const(sl.fields[2] as i32));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(f));
+        self.rel_at(m, b, f, &step, line)?;
         self.depth -= 1;
         b.ins(&Instruction::End);
         Ok(())
