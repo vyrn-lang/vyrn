@@ -7,7 +7,7 @@
 /// Unicode's line breaking that most text needs: Thai, which has no spaces, is cut only
 /// where a line is full.
 
-import { assert } from "std/assert"
+import { assert, assertEq } from "std/assert"
 import { decodeUtf8 } from "std/text"
 import { Font } from "std/font"
 
@@ -92,6 +92,11 @@ impl Paragraph {
                 let end = self.breaks[k].shown
                 while to < end && (self.joined[to] || self.ends[to] - self.starts[start] <= most) { to += 1 }
                 next = to
+                // The last piece of a cut word ends where the word may.
+                if to == end {
+                    next = self.breaks[k].next
+                    k += 1
+                }
             }
             let wide = if to > start { self.ends[to - 1] - self.starts[start] } else { 0 }
             out.push(Line { from: self.at[start], to: self.at[to], width: Float64(wide) * scale })
@@ -161,4 +166,14 @@ test "a line ends between words and characters, not inside a number or before a 
     assert(!mayBreak(0x672c, 0x8a9e, 0x3002))
     assert(!mayBreak(0x672c, 0x300c, 0x8a9e))
     assert(!mayBreak(0x1f469, 0x200d, 0x1f4bb))
+}
+
+test "a cut that reaches the end of a word takes its line end" {
+    // "W\nxy" with every character 10 wide.
+    let p = Paragraph {
+        at: [0, 1, 2, 3, 4], starts: [0, 10, 10, 20], ends: [10, 10, 20, 30], joined: [false, false, false, false],
+        breaks: [Break { shown: 1, next: 2, must: true }, Break { shown: 4, next: 4, must: true }], perEm: 1
+    }
+    assertEq(p.lines(5.0, 1.0).map(l -> l.from * 10 + l.to), [1, 23, 34])
+    assertEq(p.lines(20.0, 1.0).map(l -> l.from * 10 + l.to), [1, 24])
 }
