@@ -17,7 +17,7 @@ use vyrn_frontend::hash::sha256_hex;
 use crate::common;
 
 /// The transcript's SHA-256.
-const CORPUS_DIGEST: &str = "3a3b11f560c5ce31f79a8524950b79eabf91b0ac606b8254f3203aba2e4529ef";
+const CORPUS_DIGEST: &str = "7262dc2900b3546d8303440e6b6757d12bc89d29b25c91759190cc457af4db87";
 
 fn repo_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

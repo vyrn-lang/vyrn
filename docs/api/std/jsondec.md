@@ -286,23 +286,75 @@ fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: Int64) -
 
 Appends `late[a..b]`, end excluded, to `iss`.
 
-## scalar
+## dString
 
 ```vyrn
-fn scalar<T>(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<T>
+fn dString(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String>
 ```
 
-`T.read`, as generated code calls it.
-
-## dKey
+## dBool
 
 ```vyrn
-fn dKey<K>(key: String, path: String, iss: modify Array<Issue>) -> Array<K>
+fn dBool(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Bool>
 ```
 
-An object key read as a `K`, in the map at `path`. Only the text `toString`
-writes passes: `"007"` and `"+7"` would otherwise collapse into the key `7`
-with no Issue.
+## dInt
+
+```vyrn
+fn dInt(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, bits: Int64) -> Array<Int64>
+```
+
+A JSON integer-syntax number, exact, that fits `bits` bits. A fraction, an
+exponent or a magnitude outside them is `expected integer`, never a rounded or
+wrapped value.
+
+## dUInt
+
+```vyrn
+fn dUInt(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64>
+```
+
+[`dInt`](#dint) of an integer of at least 0: `parseInt64` has no room above
+`Int64.max`.
+
+## dFloat64
+
+```vyrn
+fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float64>
+```
+
+A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
+is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
+
+## dFloat32
+
+```vyrn
+fn dFloat32(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float32>
+```
+
+## keyInt
+
+```vyrn
+fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<Int64>
+```
+
+## keyUInt
+
+```vyrn
+fn keyUInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64>
+```
+
+## keyBool
+
+```vyrn
+fn keyBool(key: String, path: String, iss: modify Array<Issue>) -> Array<Bool>
+```
+
+## keyString
+
+```vyrn
+fn keyString(key: String, path: String, iss: modify Array<Issue>) -> Array<String>
+```
 
 ## jsonDecoders
 

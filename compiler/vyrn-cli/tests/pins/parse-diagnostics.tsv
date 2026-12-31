@@ -2756,7 +2756,7 @@ std/int64.vyrn	0	cbf29ce484222325	20	20	734dac0dbd5a5d34
 std/io.vyrn	0	cbf29ce484222325	20	17	2984f19e68d28f28
 std/json.vyrn	0	cbf29ce484222325	20	16	1c71a666815e3339
 std/json5.vyrn	0	cbf29ce484222325	20	17	642ec53f6867c464
-std/jsondec.vyrn	0	cbf29ce484222325	20	15	9b24d1f5e60cae18
+std/jsondec.vyrn	0	cbf29ce484222325	20	18	7413f937da5c00eb
 std/jsonread.vyrn	0	cbf29ce484222325	20	20	2334819dc890b23a
 std/kernels.vyrn	0	cbf29ce484222325	20	19	1762088af0a5d07c
 std/kerneltests.vyrn	0	cbf29ce484222325	20	16	b92a14502d2d0b50
@@ -2782,7 +2782,7 @@ std/order.vyrn	0	cbf29ce484222325	20	16	2cdced03cbbb825e
 std/packed.vyrn	0	cbf29ce484222325	20	17	786bda6a6236716f
 std/par.vyrn	0	cbf29ce484222325	20	18	c670b56562bb93ca
 std/paragraph.vyrn	0	cbf29ce484222325	20	18	19f18a1b58263440
-std/parse.vyrn	0	cbf29ce484222325	20	16	a51098b8dea0c7a4
+std/parse.vyrn	0	cbf29ce484222325	20	15	730e4bddef4759a1
 std/password.vyrn	0	cbf29ce484222325	20	16	9fb8963e1b010a14
 std/perm.vyrn	0	cbf29ce484222325	20	19	fefa4e1fd833e74f
 std/permit.vyrn	0	cbf29ce484222325	20	18	3f979f9f36f3488d
