@@ -9043,21 +9043,17 @@ fn link(
                 body_expr(c, &mut HashSet::new(), &mut called);
             }
             for p in &f.params {
-                for n in type_names(&p.ty) {
-                    check_name(&n, f.line, "type", &mut errors);
-                }
+                type_heads(&p.ty, &mut |n| check_name(n, f.line, "type", &mut errors));
             }
-            for n in type_names(&f.ret) {
-                check_name(&n, f.line, "type", &mut errors);
-            }
+            type_heads(&f.ret, &mut |n| check_name(n, f.line, "type", &mut errors));
             for a in &f.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
             }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for n in b.fixes.iter().flat_map(|(_, t)| type_names(t)) {
-                        check_name(&n, f.line, "type", &mut errors);
+                    for (_, t) in &b.fixes {
+                        type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
             }
@@ -9066,9 +9062,7 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in type_names(&t.base) {
-                check_name(&n, t.line, "type", &mut errors);
-            }
+            type_heads(&t.base, &mut |n| check_name(n, t.line, "type", &mut errors));
             for b in t.type_bounds.values().flatten() {
                 check_name(&b.protocol, t.line, "protocol", &mut errors);
             }
@@ -9078,22 +9072,20 @@ fn link(
         }
         for imp in &m.program.impls {
             check_name(&imp.protocol, imp.line, "protocol", &mut errors);
-            for n in type_names(&imp.ty) {
-                check_name(&n, imp.line, "type", &mut errors);
-            }
+            type_heads(&imp.ty, &mut |n| {
+                check_name(n, imp.line, "type", &mut errors)
+            });
             // A projection's body is checked like a function's.
             for pl in &imp.places {
                 for c in fn_body_ref_names(pl) {
                     check_name(&c.0, c.1, c.2, &mut errors);
                 }
                 for p in &pl.params {
-                    for n in type_names(&p.ty) {
-                        check_name(&n, pl.line, "type", &mut errors);
-                    }
+                    type_heads(&p.ty, &mut |n| check_name(n, pl.line, "type", &mut errors));
                 }
-                for n in type_names(&pl.ret) {
-                    check_name(&n, pl.line, "type", &mut errors);
-                }
+                type_heads(&pl.ret, &mut |n| {
+                    check_name(n, pl.line, "type", &mut errors)
+                });
             }
         }
     }
@@ -10774,9 +10766,9 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             ty: Some(t), line, ..
         } = s
         {
-            for n in type_names(t) {
-                self.out.push((n.into(), *line, "type"));
-            }
+            type_heads(t, &mut |n| {
+                self.out.push((n.to_string().into(), *line, "type"));
+            });
         }
     }
 
@@ -10785,8 +10777,10 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             // A parameter's type is a reference, as an annotation is.
             Expr::Lambda { params, .. } => {
                 for p in params {
-                    for n in p.ty.iter().flat_map(type_names) {
-                        self.out.push((n.into(), p.line, "type"));
+                    if let Some(t) = &p.ty {
+                        type_heads(t, &mut |n| {
+                            self.out.push((n.to_string().into(), p.line, "type"));
+                        });
                     }
                 }
             }
@@ -10886,13 +10880,6 @@ fn backtracking_refs(e: &Expr) -> bool {
     }
 }
 
-/// Every named or applied type inside `ty`, in order.
-fn type_names(ty: &Type) -> Vec<String> {
-    let mut out = Vec::new();
-    type_heads(ty, &mut |n| out.push(n.to_string()));
-    out
-}
-
 // Alias reference rewriting: every reference to an alias `Y` becomes
 // the decl name it stands for, in each module's copy before flattening, so the
 // passes after the link never see aliases. The LSP indexes the unlinked root,
@@ -10983,7 +10970,7 @@ fn ren(map: &HashMap<String, String>, n: &mut String) {
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
     type_heads_mut(ty, &mut |n| {
         if let Some(r) = map.get(n.as_str()) {
-            *n = r.into();
+            *n = crate::lexer::shared(r);
         }
     });
 }
@@ -11477,6 +11464,16 @@ fn program_ref_names(p: &Program) -> HashSet<String> {
 /// argument-bearing call callee (only with `split_ambiguous`): those may be
 /// method dispatch, and nothing else about them proves otherwise.
 fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, HashSet<String>) {
+    // Only the first mention of a name allocates.
+    fn mention(n: &str, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>) {
+        match totals.get_mut(n) {
+            Some(count) => *count += 1,
+            None => {
+                totals.insert(n.to_string(), 1);
+                out.insert(n.to_string());
+            }
+        }
+    }
     let mut out: HashSet<String> = HashSet::new();
     let mut totals: HashMap<String, usize> = HashMap::new();
     let ns: HashSet<String> = p
@@ -11498,15 +11495,11 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             };
             body_block(b, &mut locals, &mut v);
             for (n, ..) in v.out {
-                *totals.entry(n.to_string()).or_default() += 1;
-                out.insert(n.into_owned());
+                mention(&n, out, totals);
             }
         };
     let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
-        for n in type_names(t) {
-            *totals.entry(n.clone()).or_default() += 1;
-            out.insert(n);
-        }
+        type_heads(t, &mut |n| mention(n, out, totals));
     };
     for f in &p.functions {
         for pm in &f.params {

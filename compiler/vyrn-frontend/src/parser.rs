@@ -3528,12 +3528,12 @@ impl<'a> Build<'a> {
             }
             return self.named_type(&name);
         }
-        let name = self.ident();
         // `ns.User` / `ns.Box<T>`: the loader checks `ns` and rewrites the
         // dotted name to the resolved declaration, so no later pass sees a dot.
-        let mut full = name;
+        // A module names few types often, so each name is allocated once.
+        let mut full = crate::lexer::shared(self.spelling().as_str());
         while self.eat(&Tok::Dot) {
-            full = format!("{full}.{}", self.ident());
+            full = format!("{full}.{}", self.ident()).into();
         }
         if self.eat(&Tok::Lt) {
             let mut args = Vec::new();
@@ -3543,11 +3543,11 @@ impl<'a> Build<'a> {
             }
             // No grammar word: a module's own `Int` wins, as std/arith's does.
             if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
-                return Type::sized(full == "Int", n.clone());
+                return Type::sized(full.as_str() == "Int", n.clone());
             }
-            return Type::App(Head::Decl(full.into()), args.into());
+            return Type::App(Head::Decl(full), args.into());
         }
-        Type::Named(full.into())
+        Type::Named(full)
     }
 
     /// Whether `name` is `Int` or `UInt` with no declaration or import of the module
