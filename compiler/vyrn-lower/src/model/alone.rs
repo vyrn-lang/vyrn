@@ -20,7 +20,48 @@ use super::*;
 /// `ss` must let an operation wrap ([`Mode::WrapsAll`]): a reading that takes
 /// one to fit states that as a goal, which is cut here.
 pub fn alone(ss: &[Stmt], pre: &[Poly], row: &[Site], test: usize) -> (Vec<Stmt>, Vec<Poly>) {
-    let ss = sliced(only(ss, row), test, Goals::Alone);
+    cut(only(ss, row), pre, test)
+}
+
+/// [`alone`] in pieces, one for each of the outermost rows that holds a goal:
+/// that row and what comes since the last loop or branch before it. A claim
+/// holds from every state its facts allow, so with the facts of what the rows
+/// before write gone, a goal shown of a piece holds of every run that gets to
+/// it. `always` is what holds of every state of a run. `None` where the one piece
+/// is all of `ss`.
+pub fn pieces(
+    ss: &[Stmt],
+    (pre, always): (&[Poly], &[Poly]),
+    row: &[Site],
+    test: usize,
+) -> Option<Vec<(Vec<Stmt>, Vec<Poly>)>> {
+    let ss = only(ss, row);
+    let turns = |s: &Stmt| matches!(s, Stmt::Loop { .. } | Stmt::Ite(..));
+    let (mut from, mut split, mut out) = (0, false, Vec::new());
+    let mut gone = BTreeSet::new();
+    for (i, s) in ss.iter().enumerate() {
+        if asks(std::slice::from_ref(s)) {
+            let mut pre = pre.to_vec();
+            pre.retain(|p| {
+                let mut of = BTreeSet::new();
+                poly_units(p, &mut of);
+                of.is_disjoint(&gone)
+            });
+            pre.extend_from_slice(always);
+            split |= from > 0 || i + 1 < ss.len();
+            out.push(cut(ss[from..=i].to_vec(), &pre, test));
+        }
+        if turns(s) {
+            ss[from..=i].iter().for_each(|s| writes(s, &mut gone));
+            from = i + 1;
+        }
+    }
+    split.then_some(out)
+}
+
+/// The rest of [`alone`], of rows whose other goals are gone.
+fn cut(ss: Vec<Stmt>, pre: &[Poly], test: usize) -> (Vec<Stmt>, Vec<Poly>) {
+    let ss = sliced(ss, test, Goals::Alone);
     let mut ss = ended(idle(ss, test), true);
     // No run of a body ends without a return, and a cut trap was the end of
     // some.
@@ -233,6 +274,34 @@ mod tests {
         let of = |ss: &[Stmt], line| alone(ss, &[], &row(line), TEST).0;
         assert_eq!(of(&all, 7), of(&one, 7));
         assert_eq!(of(&all, 6), of(&counting(10, (11, 12), 6, Vec::new()), 6));
+    }
+
+    #[test]
+    fn a_loop_is_the_same_piece_whatever_runs_before_it() {
+        // Every loop but the last writes the array the last one reads.
+        let grows = |a, at, line| counting(a, at, line, vec![Stmt::Push(0, Ex::Lit(1))]);
+        let last = counting(0, (1, 2), 7, Vec::new());
+        let mut all = grows(10, (11, 12), 5);
+        all.extend(grows(20, (21, 22), 6));
+        all.extend(last.clone());
+        let len = Poly::var(len_at(0).expect("an array's length"), 1);
+        // A fact of what the first loops write goes, and one of every state stays.
+        let (pre, always) = ([len.clone().shift(-5)], [len]);
+        let of = |ss: &[Stmt]| pieces(ss, (&pre, &always), &row(7), TEST);
+        assert_eq!(of(&all), Some(vec![alone(&last, &always, &row(7), TEST)]));
+        assert_eq!(of(&last), None);
+    }
+
+    #[test]
+    fn a_goal_that_reads_what_came_before_has_no_proof_in_its_piece() {
+        let goal = |x| Stmt::Check(vec![Poly::var(x, 1)], Raises::Where, row(7));
+        let returns = |x| Stmt::Ite(Ex::Var(9), vec![goal(x), Stmt::Ret(Ex::Lit(0))], Vec::new());
+        let set = Stmt::Set(3, Ex::Lit(4));
+        // Both returns are of the same goal, and each is a piece of its own.
+        let ss = [set.clone(), returns(3), returns(3), Stmt::Ret(Ex::Lit(0))];
+        let cut = pieces(&ss, (&[], &[]), &row(7), TEST).expect("two pieces");
+        let writes = |(ss, _): &(Vec<Stmt>, Vec<Poly>)| ss.contains(&set);
+        assert_eq!(cut.iter().map(writes).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]

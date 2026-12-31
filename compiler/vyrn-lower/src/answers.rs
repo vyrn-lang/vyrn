@@ -80,6 +80,10 @@ const BUILD: usize = 1 << 17;
 /// over ten times. A check that needs more is asked with its body.
 const ALONE: usize = 1 << 12;
 
+/// The most the searches of one piece's proof may read: a counting loop's reads
+/// less, and most pieces that need more need what came before them.
+const PIECE: usize = 1 << 9;
+
 /// How much of what a body owes a claim asks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Share {
@@ -90,6 +94,8 @@ pub(crate) enum Share {
     Contracts,
     /// One check, of a reading cut to it.
     Alone,
+    /// One of its goals, of a reading cut to the piece the goal stands in.
+    Piece,
 }
 
 /// The most the searches of a claim's proof may read. std's record is proved
@@ -102,6 +108,7 @@ fn most(share: Share, recorded: bool) -> usize {
         (true, Share::Checks) | (false, Share::Whole) => BUILD,
         (false, Share::Checks | Share::Contracts) => BUILD / 2,
         (_, Share::Alone) => ALONE,
+        (_, Share::Piece) => PIECE,
     }
 }
 

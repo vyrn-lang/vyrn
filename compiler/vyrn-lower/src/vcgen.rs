@@ -657,27 +657,74 @@ fn each_alone(body: &Body, slots: &Slots, contract: model::Contract, open: &[Sit
     let (Ok(ss), Some(pre)) = (ss, precondition(body, slots, true)) else {
         return Vec::new();
     };
-    let mut rows = Vec::new();
-    unplaced(&mut ss.clone(), &mut rows);
-    let mut seen = Vec::new();
-    rows.retain(|row: &Vec<Site>| {
-        !row.is_empty() && !seen.contains(row) && (seen.push(row.clone()), true).1
-    });
-    let shown = |row: &Vec<Site>| {
-        let (ss, pre) = model::alone(&ss, &pre, row, slots.test());
-        let claim = Claimed {
-            body,
-            slots,
-            ss: &ss,
-            pre,
-        };
-        matches!(claim.answered(Asks::Alone), (Found::Proved(failed), _) if failed.is_empty())
+    let mut rows = rows_of(&ss);
+    rows.retain(|row| !row.is_empty());
+    let alone = |row: &Vec<Site>| {
+        let cut = model::alone(&ss, &pre, row, slots.test());
+        shows(body, slots, cut, Asks::Alone)
     };
-    let (yes, no): (Vec<_>, Vec<_>) = rows.into_iter().partition(shown);
+    // A check settled here suggests no invariant to the search for the rest,
+    // so the shorter claims count only where they leave nothing to search for.
+    if in_pieces(body, slots, (&ss, &pre), &rows, alone) {
+        let mut out = open.to_vec();
+        out.retain(|s| rows.iter().any(|row| row.contains(s)));
+        return out;
+    }
+    let (yes, no): (Vec<_>, Vec<_>) = rows.into_iter().partition(alone);
     let said = |rows: &[Vec<Site>], s: &Site| rows.iter().any(|row| row.contains(s));
     let mut out = open.to_vec();
     out.retain(|s| said(&yes, s) && !said(&no, s));
     out
+}
+
+/// The rows of the checks of `ss`, each once, empty for a check of none.
+fn rows_of(ss: &[Stmt]) -> Vec<Vec<Site>> {
+    let mut rows = Vec::new();
+    unplaced(&mut ss.to_vec(), &mut rows);
+    let mut seen = Vec::new();
+    for row in rows {
+        if !seen.contains(&row) {
+            seen.push(row);
+        }
+    }
+    seen
+}
+
+/// Whether the goals of each of `rows` hold in the pieces of `ss` they stand in
+/// ([`model::pieces`]), or by `whole` where it has none. `ss` is a reading of
+/// `body` that lets each operation wrap, under `pre`.
+fn in_pieces(
+    body: &Body,
+    slots: &Slots,
+    (ss, pre): (&[Stmt], &[Poly]),
+    rows: &[Vec<Site>],
+    whole: impl Fn(&Vec<Site>) -> bool,
+) -> bool {
+    // An array of a run is a value in every state, and an allocation has a
+    // ceiling.
+    let lists = (0..body.names.len()).filter(|x| slots.list(*x));
+    let lengths: Vec<Poly> = (lists.filter_map(model::len_at))
+        .map(|at| Poly::var(at, 1))
+        .flat_map(|len| [len.clone(), len.scale(-1).shift(model::LENGTHS)])
+        .collect();
+    rows.iter().all(
+        |row| match model::pieces(ss, (pre, &lengths), row, slots.test()) {
+            Some(cuts) => (cuts.into_iter()).all(|cut| shows(body, slots, cut, Asks::Piece)),
+            None => whole(row),
+        },
+    )
+}
+
+/// Whether a proof within what `asks` may read shows every goal of `ss`, cut
+/// from a reading of `body`, under `pre`.
+fn shows(body: &Body, slots: &Slots, (ss, pre): (Vec<Stmt>, Vec<Poly>), asks: Asks) -> bool {
+    let claim = Claimed {
+        body,
+        slots,
+        ss: &ss,
+        pre,
+    };
+    matches!(claim.answered(asks), (Found::Proved(failed), _) if failed.is_empty())
 }
 
 /// A goal of one of a body's frames, with the frame's place among them
@@ -738,6 +785,19 @@ pub fn obliged(
             Err(_) => return Owed::Capped(Vec::new()),
         };
         let _p = vyrn_frontend::prof::phase("vcgen");
+        // Most hold by the few rows before them: a chain of returns has one
+        // claim for each, where the proof of the whole reads every return
+        // before it.
+        let wraps = Mode::WrapsAll;
+        let cut = model::obligations(frame, &slots, contracts, shows, types, wraps);
+        if let (Ok(Some((ss, _))), Some(pre)) = (cut, precondition(frame, &slots, true)) {
+            // A goal of no row is one nothing shows.
+            let rows = rows_of(&ss);
+            let placed = rows.iter().all(|row| !row.is_empty());
+            if placed && in_pieces(frame, &slots, (&ss, &pre), &rows, |_| false) {
+                return Owed::Shown;
+            }
+        }
         let (found, failed) = answered(frame, &slots, &ss, Asks::Owed { part });
         let open: Vec<Goal> = (failed.iter())
             .map(|s| (at, goals[s.line].clone()))
@@ -790,6 +850,8 @@ enum Asks {
     Owed { part: bool },
     /// That one check holds of a reading cut to it.
     Alone,
+    /// That a goal holds of the piece it stands in.
+    Piece,
 }
 
 /// A claim: that `ss`, a reading of `body`, shows its goals under `pre`.
@@ -835,6 +897,7 @@ impl Claimed<'_> {
             Asks::Removed { part: true } => Share::Checks,
             Asks::Owed { part: true } => Share::Contracts,
             Asks::Alone => Share::Alone,
+            Asks::Piece => Share::Piece,
             _ => Share::Whole,
         };
         let found = answers::ask(&claim, share, body.file.as_deref(), |most| {

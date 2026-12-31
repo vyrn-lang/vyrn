@@ -54,7 +54,7 @@ mod slots;
 mod stmts;
 mod values;
 
-pub(crate) use alone::alone;
+pub(crate) use alone::{alone, pieces};
 pub use contracts::*;
 pub use poly::*;
 pub use reading::*;
