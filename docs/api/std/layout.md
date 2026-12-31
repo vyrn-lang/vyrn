@@ -31,10 +31,10 @@ An element, a text or a row of them as it stands in the window. `path` are the c
 that lead to the element, or to the one a text is in. `content` is how high what it holds is, and in
 a text how wide a space is. A padding in parts is measured by `base`, the width of the box around.
 
-## Seen
+## Shown
 
 ```vyrn
-type Seen = { box: Int64, clip: Area, opacity: Float64 }
+type Shown = { box: Int64, clip: Area, opacity: Float64 }
 ```
 
 A box in the order of drawing: what of the window it may color, and how much of it is seen.
@@ -42,7 +42,7 @@ A box in the order of drawing: what of the window it may color, and how much of 
 ## PlacedView
 
 ```vyrn
-type PlacedView = { boxes: Array<Box>, order: Array<Seen>, scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64> }
+type PlacedView = { boxes: Array<Box>, order: Array<Shown>, scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64> }
 ```
 
 The boxes of a view. `scrolled` says how far each element is scrolled, by its path.

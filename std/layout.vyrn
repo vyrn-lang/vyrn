@@ -25,11 +25,11 @@ export type Box = {
 }
 
 /// A box in the order of drawing: what of the window it may color, and how much of it is seen.
-export type Seen = { export box: Int64, export clip: Area, export opacity: Float64 }
+export type Shown = { export box: Int64, export clip: Area, export opacity: Float64 }
 
 /// The boxes of a view. `scrolled` says how far each element is scrolled, by its path.
 export type PlacedView = {
-    export boxes: Array<Box>, export order: Array<Seen>, export scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64>
+    export boxes: Array<Box>, export order: Array<Shown>, export scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64>
 }
 
 /// A path as one word, such as `0.2`.
@@ -820,7 +820,7 @@ impl PlacedView {
         }
         let area = self.boxes[i].area.copy()
         let seen = opacity * self.boxes[i].style.opacity
-        self.order.push(Seen { box: i, clip: clip, opacity: seen })
+        self.order.push(Shown { box: i, clip: clip, opacity: seen })
         let border = self.boxes[i].style.border.copy()
         let inside = Area { x: area.x + border[3], y: area.y + border[0], wide: area.wide - border[1] - border[3], high: area.high - border[0] - border[2] }
         let mut cut = clip
