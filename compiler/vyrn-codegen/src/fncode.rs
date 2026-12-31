@@ -512,7 +512,14 @@ impl<'p> Writer<'p> {
     /// The entry that runs `body`.
     fn entry(&mut self, body: &Body, targets: &[Target]) -> Result<(), String> {
         if self.results(body)?.is_empty() {
-            return Err("no result".into());
+            // A record with no field holds nothing, and says so.
+            let ty = body.id.and_then(|id| self.returns.get(&id));
+            let why = ty
+                .filter(|ty| **ty != Type::Unit)
+                .and_then(|ty| self.element_of(ty).err());
+            return Err(why.map_or("no result".into(), |why| {
+                why.replacen("a ", "a result of ", 1)
+            }));
         }
         let mut arrays = Vec::new();
         for p in &body.params {
