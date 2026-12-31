@@ -1,6 +1,6 @@
 // `x.copy()`: a value that shares no heap with the receiver.
 
-import { Slots, newSlots, insert } from "std/slots"
+import { Slots } from "std/slots"
 import { Json, JsonField, emit, JStr, JObj } from "std/json"
 import { print } from "std/io"
 
@@ -136,8 +136,8 @@ fn sums() {
 }
 
 fn handles() {
-    let mut numbers: Slots<Int64> = newSlots()
-    let h = insert(numbers, 41)
+    let mut numbers: Slots<Int64> = Slots.new()
+    let h = numbers.insert(41)
     let g = h.copy()
     numbers[g] = 42
     print(numbers[h])

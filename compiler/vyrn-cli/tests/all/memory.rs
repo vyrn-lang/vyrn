@@ -774,7 +774,7 @@ const ROWS: &[Row] = &[
 fn shapes_fixture() -> String {
     let pad = "x".repeat(900);
     format!(
-        r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
+        r#"import {{ Slots }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
 import {{ monotonic }} from "std/time"
 import {{ stringFromBytes }} from "std/text"
@@ -961,9 +961,9 @@ export extern fn takenField() {{
 }}
 
 export extern fn slotsContainer() {{
-    let mut s: Slots<String> = newSlots()
-    let h = insert(s, tag() + "!")
-    seen = seen + count(s)
+    let mut s: Slots<String> = Slots.new()
+    let h = s.insert(tag() + "!")
+    seen = seen + s.length
 }}
 
 /// The price of copying views. `m.keys()` copies its keys, and the snapshot
@@ -2643,7 +2643,7 @@ import { print } from \"std/io\"\n";
 /// copy: each comes back to the caller owned, and each is disposed of once.
 #[test]
 fn a_must_use_element_is_replaced_sorted_and_removed_by_moves() {
-    let src = r#"import { Slots, newSlots, insert, remove } from "std/slots"
+    let src = r#"import { Slots } from "std/slots"
 
 type Txn = { label: String, n: Int64 }
 
@@ -2663,9 +2663,9 @@ fn vyrnTestMain() -> Int64 {
     let up = ts.sortBy((t) -> t.n)
     total = total * 10 + up[0].n
     drop up
-    let mut s: Slots<Txn> = newSlots()
-    let h = insert(s, ts.swapRemove(0))
-    match remove(s, h) {
+    let mut s: Slots<Txn> = Slots.new()
+    let h = s.insert(ts.swapRemove(0))
+    match s.remove(h) {
         Some(t) => {
             total = total * 10 + t.n
             drop t
@@ -4050,7 +4050,7 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
 /// the array's deep release.
 #[test]
 fn an_array_of_a_generic_owned_type_releases_each_element() {
-    let src = "import { Slots, newSlots, insert } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = newSlots()                let h = insert(s, \"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
+    let src = "import { Slots } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = Slots.new()                let h = s.insert(\"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
     clean_on_both_routes(&common::scratch("slots-array"), "slots", src, "1");
 }
 
