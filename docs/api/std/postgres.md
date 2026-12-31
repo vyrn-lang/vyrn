@@ -5,7 +5,7 @@ PostgreSQL databases, over TCP, TLS or a Unix socket.
 ```vyrn
 import { env } from "std/env"
 import { Postgres } from "std/postgres"
-import { SqlError, SqlQuery, row, sql } from "std/sql"
+import { Database, SqlError, row, sql } from "std/sql"
 
 let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/app")
 
@@ -52,38 +52,6 @@ certificate has to name the host and lead to a public authority or to
 one of the PEM certificates `roots`. `?sslmode=disable` sends everything
 in the open, and `?sslmode=prefer` does so if the server cannot
 encrypt. For a Unix socket, write `?host=` and its directory.
-
-## Postgres.query
-
-```vyrn
-fn Postgres.query(self: Postgres, q: SqlQuery) -> Result<Rows, SqlError>
-```
-
-Runs one statement. Its holes are `$1`, `$2` and so on, in order, so a `$1`
-that the text writes itself is the first hole again, and a number above the
-holes is refused.
-
-## Postgres.transaction
-
-```vyrn
-fn Postgres.transaction<T>(self: Postgres, work: fn(Postgres) -> Result<T, SqlError>) -> Result<T, SqlError>
-```
-
-Runs `work` as one change: every query it runs on the database it is
-given holds, or none does if it answers `Err`. A transaction in a
-transaction is a part of it that can fail alone.
-
-```vyrn
-import { Postgres } from "std/postgres"
-import { SqlError, sql } from "std/sql"
-
-fn move(db: Postgres, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    return await db.transaction(tx -> {
-        await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-        return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
-    })
-}
-```
 
 ## Postgres.close
 

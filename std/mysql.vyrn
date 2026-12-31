@@ -3,7 +3,7 @@
 /// ```vyrn
 /// import { env } from "std/env"
 /// import { MySql } from "std/mysql"
-/// import { SqlError, row, sql } from "std/sql"
+/// import { Database, SqlError, row, sql } from "std/sql"
 ///
 /// let db: MySql = MySql.at(env("DATABASE_URL") ?? "mysql://app@localhost/app")
 ///
@@ -34,8 +34,8 @@ import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
 import { Connection, Listener, NetError } from "std/net"
 import { float64Bits, float64FromBits, parseFloat64 } from "std/num"
 import {
-    Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
-    SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
+    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    SqlQuery, SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, sleep } from "std/task"
@@ -1054,6 +1054,14 @@ impl MySql {
         return MySql { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
+    /// Closes the connections that no query uses, and each other one when its
+    /// query ends. A query after it is refused.
+    fn close(self) {
+        closePool(self.seat.pool)
+    }
+}
+
+impl Database for MySql {
     /// Runs one statement. Each value is a hole: a `?` that the text writes itself is
     /// refused.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
@@ -1065,26 +1073,8 @@ impl MySql {
     /// transaction is a part of it that can fail alone. MySQL ends a
     /// transaction at a statement such as `CREATE TABLE`, and what ran before
     /// it holds then.
-    ///
-    /// ```vyrn
-    /// import { MySql } from "std/mysql"
-    /// import { SqlError, sql } from "std/sql"
-    ///
-    /// fn move(db: MySql, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    ///     return await db.transaction(tx -> {
-    ///         await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-    ///         return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
-    ///     })
-    /// }
-    /// ```
     fn transaction<T>(self, work: fn(MySql) -> Result<T, SqlError>) -> Result<T, SqlError> {
         return await changed(self, work)
-    }
-
-    /// Closes the connections that no query uses, and each other one when its
-    /// query ends. A query after it is refused.
-    fn close(self) {
-        closePool(self.seat.pool)
     }
 }
 

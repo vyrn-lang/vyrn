@@ -3,7 +3,7 @@
 /// ```vyrn
 /// import { env } from "std/env"
 /// import { Postgres } from "std/postgres"
-/// import { SqlError, SqlQuery, row, sql } from "std/sql"
+/// import { Database, SqlError, row, sql } from "std/sql"
 ///
 /// let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/app")
 ///
@@ -31,8 +31,8 @@ import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/net"
 import { parseFloat64 } from "std/num"
 import {
-    Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
-    SqlRefused, SqlText, SqlValue, answered, sql,
+    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    SqlQuery, SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, timeout } from "std/task"
@@ -681,6 +681,14 @@ impl Postgres {
         return Postgres { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
+    /// Closes the connections that no query uses, and each other one when its
+    /// query ends. A query after it is refused.
+    fn close(self) {
+        closePool(self.seat.pool)
+    }
+}
+
+impl Database for Postgres {
     /// Runs one statement. Its holes are `$1`, `$2` and so on, in order, so a `$1`
     /// that the text writes itself is the first hole again, and a number above the
     /// holes is refused.
@@ -691,26 +699,8 @@ impl Postgres {
     /// Runs `work` as one change: every query it runs on the database it is
     /// given holds, or none does if it answers `Err`. A transaction in a
     /// transaction is a part of it that can fail alone.
-    ///
-    /// ```vyrn
-    /// import { Postgres } from "std/postgres"
-    /// import { SqlError, sql } from "std/sql"
-    ///
-    /// fn move(db: Postgres, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    ///     return await db.transaction(tx -> {
-    ///         await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-    ///         return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
-    ///     })
-    /// }
-    /// ```
     fn transaction<T>(self, work: fn(Postgres) -> Result<T, SqlError>) -> Result<T, SqlError> {
         return await changed(self, work)
-    }
-
-    /// Closes the connections that no query uses, and each other one when its
-    /// query ends. A query after it is refused.
-    fn close(self) {
-        closePool(self.seat.pool)
     }
 }
 
