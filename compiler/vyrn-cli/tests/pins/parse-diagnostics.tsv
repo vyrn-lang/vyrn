@@ -2467,7 +2467,7 @@ examples/wordcount.vyrn	0	cbf29ce484222325	20	18	a36392967618e1a3
 site/app/apidoc.vyrn	0	cbf29ce484222325	20	20	6ff19fbdcdf4823f
 site/app/bench.vyrn	0	cbf29ce484222325	20	18	9384e9efb6829326
 site/app/card.vyrn	0	cbf29ce484222325	20	14	6675cbfe68ee241b
-site/app/code.vyrn	0	cbf29ce484222325	20	17	30e6a2cf5484599d
+site/app/code.vyrn	0	cbf29ce484222325	20	19	f14b49e0a1d94a98
 site/app/compared.vyrn	0	cbf29ce484222325	20	18	ec44346099687e89
 site/app/crawler.vyrn	0	cbf29ce484222325	20	16	ae0284b66c8246a5
 site/app/demo.vyrn	0	cbf29ce484222325	20	18	8297d40bac3bd15a
@@ -2507,7 +2507,7 @@ site/app/site.vyrn	0	cbf29ce484222325	20	19	6a6a90cea16c0b16
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	aabd2e7d9543c5cf
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	3b41cb3e8dbd1d77
 site/app/theme.vyrn	0	cbf29ce484222325	20	16	cd4e200014c378fb
-site/export.vyrn	0	cbf29ce484222325	20	15	88db8c0894f596bc
+site/export.vyrn	0	cbf29ce484222325	20	19	942bd8579dfb3d83
 site/guide/anyprotocol.vyrn	0	cbf29ce484222325	20	19	9ed2ceba4baad7a1
 site/guide/arrays.vyrn	0	cbf29ce484222325	20	14	7be4ec839231aebd
 site/guide/arraywork.vyrn	0	cbf29ce484222325	20	19	67b08c158a2be23e

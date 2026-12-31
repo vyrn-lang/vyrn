@@ -1,4 +1,5 @@
 import { Request, Response } from "std/message"
+import { wholeWords } from "./app/code"
 import { pagesStaticWith } from "std/ui"
 import { examplesJson } from "./app/play"
 import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStaticWith("./app/routes", "./app/parts", "std/components")
@@ -120,8 +121,18 @@ fn written(name: String, body: String) -> StaticFile {
     return StaticFile { name: name.copy(), body: FileText(body.copy()) }
 }
 
+/// The router, each document with the words of its inline code whole.
+fn wholeRoute(req: Request) -> Response {
+    let mut answer = route(req)
+    let kind: String = answer.contentType.copy()
+    if kind.startsWith("text/html") {
+        answer.body = bytes(wholeWords(bodyTextOf(answer)))
+    }
+    return answer
+}
+
 fn site() -> StaticSite {
-    return StaticSite { route: route, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), assets: siteAssets(), moved: moved(), stateful: [playPath()] }
+    return StaticSite { route: wholeRoute, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), assets: siteAssets(), moved: moved(), stateful: [playPath()] }
 }
 
 test "the export finds nothing wrong with the site" {
