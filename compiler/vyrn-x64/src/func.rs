@@ -17,6 +17,7 @@ use crate::divide;
 use crate::homes::{self, is_float, Home};
 use crate::inline;
 use crate::module::Module;
+use crate::once::once;
 use crate::tidy::tidy;
 use wasmparser::{BlockType, MemArg, Operator, ValType};
 
@@ -235,7 +236,8 @@ fn on_stack(params: &[ValType]) -> Result<usize, String> {
 /// Writes the module's own function `k`.
 pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
-    let (locals, ops) = inline::body(m, k)?;
+    let (mut locals, ops) = inline::body(m, k)?;
+    let ops = once(ops, &mut locals);
     let ops = tidy(ops, locals.len(), ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
@@ -1508,6 +1510,17 @@ impl Gen<'_, '_> {
             self.a.jcc(Cond::E, l);
         }
         let past = self.a.label();
+        if c.is_none() && ty != ValType::I32 {
+            // Two numbers of 32 bits divide in a fraction of the time of 64.
+            let wide = self.a.label();
+            self.a.mov(Size::B8, Reg::Rdx, Reg::Rax);
+            self.a.alu(Alu::Or, Size::B8, Reg::Rdx, b);
+            self.a.shift_imm(Shift::Shr, Size::B8, Reg::Rdx, 32);
+            self.a.jcc(Cond::Ne, wide);
+            self.a.unary(Unary::Div, Size::B4, b);
+            self.a.jmp(past);
+            self.a.bind(wide);
+        }
         if signed {
             if c.is_none_or(|c| c == -1) {
                 let usual = self.a.label();

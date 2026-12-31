@@ -13,6 +13,7 @@ mod homes;
 mod inline;
 mod module;
 pub mod object;
+mod once;
 pub mod packed;
 mod pe;
 pub mod program;

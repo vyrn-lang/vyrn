@@ -461,6 +461,7 @@ fn wholes() -> Vec<(String, Function)> {
     all.extend(scaled());
     all.push(("a loop with two ways back".into(), turns()));
     all.push(("locals over a call".into(), crossing()));
+    all.extend((0..300).map(|n| (format!("a mix of work done twice, {n}"), Mix(n).function())));
     all.push(("a copy read after its source changed".into(), copied()));
     all
 }
@@ -507,6 +508,185 @@ fn scaled() -> Vec<(String, Function)> {
         }
     }
     all
+}
+
+/// Writes functions that work the same values out again and again, with changes of locals
+/// and memory between, in arms, blocks and loops: few locals, constants and operations.
+struct Mix(u64);
+
+impl Mix {
+    /// A number below `n`.
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(0x5851_f42d_4c95_7f2d)
+            .wrapping_add(0x1405_7b7e_f767_814f);
+        (self.0 >> 33) % n
+    }
+
+    fn function(mut self) -> Function {
+        // Five numbers, the count of the turns, and an address.
+        let mut f = Function::new([(4, I64), (1, I32)]);
+        for l in 2..5 {
+            f.instruction(&I::LocalGet(l % 2))
+                .instruction(&I::I64Const(i64::from(l)))
+                .instruction(&I::I64Add)
+                .instruction(&I::LocalSet(l));
+        }
+        for at in [0, 8, 16, 24] {
+            f.instruction(&I::I32Const(64))
+                .instruction(&I::LocalGet(0))
+                .instruction(&I::I64Store(arg(at)));
+        }
+        self.steps(&mut f, 0, 0);
+        for l in 1..5 {
+            f.instruction(&I::LocalGet(0))
+                .instruction(&I::I64Const(31))
+                .instruction(&I::I64Mul)
+                .instruction(&I::LocalGet(l))
+                .instruction(&I::I64Add)
+                .instruction(&I::LocalSet(0));
+        }
+        f.instruction(&I::LocalGet(0));
+        for at in [0, 8, 16, 24] {
+            f.instruction(&I::I32Const(64))
+                .instruction(&I::I64Load(arg(at)))
+                .instruction(&I::I64Xor);
+        }
+        f.instruction(&I::End);
+        f
+    }
+
+    /// Up to 9 steps, `open` blocks deep, of which `ways` can be left.
+    fn steps(&mut self, f: &mut Function, open: u32, ways: u32) {
+        for _ in 0..4 + self.below(6) {
+            match self.below(if open < 4 { 12 } else { 8 }) {
+                0..=3 => {
+                    self.value(f, 2);
+                    f.instruction(&I::LocalSet(self.below(5) as u32));
+                }
+                4 | 5 => {
+                    self.address(f);
+                    self.value(f, 1);
+                    let at = arg(8 * self.below(2));
+                    f.instruction(&match self.below(3) {
+                        0 => I::I64Store8(at),
+                        _ => I::I64Store(at),
+                    });
+                }
+                6 if ways > 0 => {
+                    self.condition(f);
+                    f.instruction(&I::BrIf(self.below(ways.into()) as u32));
+                }
+                7 if ways > 0 => {
+                    self.condition(f);
+                    f.instruction(&I::If(BlockType::Empty));
+                    self.value(f, 1);
+                    f.instruction(&I::LocalSet(self.below(5) as u32))
+                        .instruction(&I::Br(1 + self.below(ways.into()) as u32))
+                        .instruction(&I::End);
+                }
+                8 | 9 => {
+                    self.condition(f);
+                    f.instruction(&I::If(BlockType::Empty));
+                    self.steps(f, open + 1, ways + 1);
+                    if self.below(2) == 0 {
+                        f.instruction(&I::Else);
+                        self.steps(f, open + 1, ways + 1);
+                    }
+                    f.instruction(&I::End);
+                }
+                10 => {
+                    f.instruction(&I::Block(BlockType::Empty));
+                    self.steps(f, open + 1, ways + 1);
+                    f.instruction(&I::End);
+                }
+                11 if open == 0 => {
+                    f.instruction(&I::I64Const(3))
+                        .instruction(&I::LocalSet(5))
+                        .instruction(&I::Loop(BlockType::Empty));
+                    self.steps(f, open + 1, 0);
+                    f.instruction(&I::LocalGet(5))
+                        .instruction(&I::I64Const(1))
+                        .instruction(&I::I64Sub)
+                        .instruction(&I::LocalTee(5))
+                        .instruction(&I::I64Const(0))
+                        .instruction(&I::I64Ne)
+                        .instruction(&I::BrIf(0))
+                        .instruction(&I::End);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// One of four addresses, by one of two locals.
+    fn address(&mut self, f: &mut Function) {
+        f.instruction(&I::LocalGet(self.below(2) as u32))
+            .instruction(&I::I32WrapI64)
+            .instruction(&I::I32Const(8))
+            .instruction(&I::I32And)
+            .instruction(&I::I32Const(64))
+            .instruction(&I::I32Add);
+        if self.below(3) == 0 {
+            f.instruction(&I::LocalTee(6));
+        }
+    }
+
+    fn value(&mut self, f: &mut Function, deep: u32) {
+        match self.below(if deep > 0 { 8 } else { 3 }) {
+            0 | 1 => f.instruction(&I::LocalGet(self.below(5) as u32)),
+            2 => f.instruction(&I::I64Const([0, 1, 7, -1][self.below(4) as usize])),
+            3 | 4 => {
+                self.address(f);
+                f.instruction(&I::I64Load(arg(8 * self.below(2))))
+            }
+            5 => {
+                // A divisor of 7, or one that is not 0 and not -1.
+                self.value(f, 0);
+                if self.below(2) == 0 {
+                    f.instruction(&I::I64Const(7));
+                } else {
+                    f.instruction(&I::LocalGet(self.below(2) as u32))
+                        .instruction(&I::I64Const(6))
+                        .instruction(&I::I64And)
+                        .instruction(&I::I64Const(1))
+                        .instruction(&I::I64Or);
+                }
+                f.instruction(&match self.below(4) {
+                    0 => I::I64DivS,
+                    1 => I::I64RemS,
+                    2 => I::I64DivU,
+                    _ => I::I64RemU,
+                })
+            }
+            _ => {
+                self.value(f, deep - 1);
+                self.value(f, deep - 1);
+                f.instruction(&match self.below(3) {
+                    0 => I::I64Add,
+                    1 => I::I64Mul,
+                    _ => I::I64Sub,
+                })
+            }
+        };
+    }
+
+    fn condition(&mut self, f: &mut Function) {
+        self.value(f, 0);
+        self.value(f, 0);
+        f.instruction(&match self.below(6) {
+            0 => I::I64Eq,
+            1 => I::I64Ne,
+            2 => I::I64LtS,
+            3 => I::I64GtS,
+            4 => I::I64LeU,
+            _ => I::I64GeS,
+        });
+        if self.below(3) == 0 {
+            f.instruction(&I::I32Eqz);
+        }
+    }
 }
 
 /// A copy read in a loop and once more after it, when its source holds something else.
