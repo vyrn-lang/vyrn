@@ -3906,7 +3906,7 @@ std/deflate.vyrn	size	no, it keeps an index check	yes, emulated Int64
 std/deflate.vyrn	lengthTokens	no, it keeps an index check	no, its effect set is alloc
 std/deflate.vyrn	coded	no, it keeps an index check	no, its effect set is alloc, module-state
 std/deflate.vyrn	stored	no, it keeps an index check	no, its effect set is alloc
-std/deflate.vyrn	BitReader.from	yes	no, the value of line 528 is BitReader, not an integer, Float32, Bool or a read array or record of them
+std/deflate.vyrn	BitReader.from	yes	no, the value of line 529 is BitReader, not an integer, Float32, Bool or a read array or record of them
 std/deflate.vyrn	BitReader.need	no, it keeps an index check	no, `self` is BitReader, not an integer, Float32, Bool or a read array or record of them
 std/deflate.vyrn	BitReader.take	no, it keeps a shift check	no, `self` is BitReader, not an integer, Float32, Bool or a read array or record of them
 std/deflate.vyrn	BitReader.align	yes	no, `self` is BitReader, not an integer, Float32, Bool or a read array or record of them

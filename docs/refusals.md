@@ -3518,6 +3518,15 @@ line {here}: ... and `{s}` is {what} again here
 
 [Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
+## OperandChanged
+
+`{s}` is {what} here, but a later part of the same expression changes it first
+
+- Fix: `{s}.copy()`, so the value from before the change is used
+- Fix: a `let` before this line for the part that changes `{s}`, so the changed value is used
+
+[Example](../compiler/vyrn-cli/tests/check/an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn)
+
 ## ConsumedAndPassed
 
 `{s}` is consumed by {by}, and `{o}` is passed to the same call, so the callee could read what it frees

@@ -920,6 +920,7 @@ compiler/vyrn-cli/tests/check/an_island_refusal_after_an_escape_stands_at_its_so
 compiler/vyrn-cli/tests/check/an_island_refusal_in_a_multi_line_literal_stands_on_its_line.vyrn	0	cbf29ce484222325	20	19	46754d0937232d97
 compiler/vyrn-cli/tests/check/an_opaque_predicate_is_a_conjunct.vyrn	0	cbf29ce484222325	20	16	c9e9ecfa3aa7e1ba
 compiler/vyrn-cli/tests/check/an_opaque_predicate_moves_from_callee_to_caller.vyrn	0	cbf29ce484222325	20	17	d361519f285a6b4d
+compiler/vyrn-cli/tests/check/an_operand_that_a_later_one_changes_is_refused_where_it_owns_heap.vyrn	0	cbf29ce484222325	20	19	27c2682d85f8712f
 compiler/vyrn-cli/tests/check/an_operator_names_the_operand_no_impl_takes.vyrn	0	cbf29ce484222325	20	18	741c32ad36385117
 compiler/vyrn-cli/tests/check/an_operator_on_a_parameter_names_its_bound.vyrn	0	cbf29ce484222325	20	17	225fc88d7a33ff8d
 compiler/vyrn-cli/tests/check/an_operator_over_two_foreign_types_is_refused.vyrn	0	cbf29ce484222325	20	20	4e43764c540ea1cb
@@ -2715,7 +2716,7 @@ std/cookies.vyrn	0	cbf29ce484222325	20	17	5d7f3473928c7c12
 std/crypto.vyrn	0	cbf29ce484222325	20	15	383d71cb449f1cc3
 std/csrf.vyrn	0	cbf29ce484222325	20	16	dfc6eae67ccde1a7
 std/decimal.vyrn	0	cbf29ce484222325	20	16	d4e13f94ffda4bf6
-std/deflate.vyrn	0	cbf29ce484222325	20	17	5717c38de259e741
+std/deflate.vyrn	0	cbf29ce484222325	20	18	681666bda8335bd4
 std/deque.vyrn	0	cbf29ce484222325	20	16	4e3a52cbb4b8870f
 std/diag.vyrn	0	cbf29ce484222325	20	18	6a06d782771c98b0
 std/dom.vyrn	0	cbf29ce484222325	20	18	a89e1509cf3cb658
@@ -2824,7 +2825,7 @@ std/text.vyrn	0	cbf29ce484222325	20	16	8967b892b8f944d3
 std/textdiff.vyrn	0	cbf29ce484222325	20	18	079f53bb2f700796
 std/theme.vyrn	0	cbf29ce484222325	20	18	8fac8b9b005e76a2
 std/tile.vyrn	0	cbf29ce484222325	20	14	f4007d623b9b364d
-std/time.vyrn	0	cbf29ce484222325	20	16	aa9cc58bdd8cda43
+std/time.vyrn	0	cbf29ce484222325	20	16	980c695339be14c5
 std/tls.vyrn	0	cbf29ce484222325	20	17	54781f892dc82896
 std/turns.vyrn	0	cbf29ce484222325	20	15	1eb19195e7d4439c
 std/tw.editor.vyrn	0	cbf29ce484222325	20	15	cd03084d14a3c131

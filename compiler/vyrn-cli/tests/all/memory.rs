@@ -5338,3 +5338,93 @@ fn a_value_its_own_closure_reads_is_freed_when_it_is_replaced() {
         (Some(0), "20 e0xctxbt e1xbtxct q0r1kr1zkr1zzk r1zzz 8\n", "")
     );
 }
+
+const OPERANDS: &str = r#"import { print } from "std/io"
+type P = { a: Int64, b: Int64 }
+type Q = { a: Int64 }
+type U = P | Q
+fn inc(x: modify Int64) -> Int64 { x = x + 1 return x }
+fn two(a: Int64, b: Int64) -> Int64 { return a * 10 + b }
+fn app(s: modify String) -> Int64 { s = s + "z" return 2 }
+fn show(s: String, n: Int64) -> String { return "\{s}\{n}" }
+fn bump(p: modify P) -> Int64 { p.a += 1 return p.a }
+fn sum(p: P, n: Int64) -> Int64 { return p.a * 10 + n }
+fn first(f: fn(Int64) -> Int64, n: Int64) -> Int64 { return f(n) }
+fn last(n: Int64, f: fn(Int64) -> Int64) -> Int64 { return f(n) }
+fn param(x: modify Int64) -> Int64 { return x + inc(x) }
+protocol More { fn more(modify self, n: Int64) -> Int64
+    fn get(self, n: Int64) -> Int64 }
+impl More for Q {
+    fn more(modify self, n: Int64) -> Int64 { self.a += n return self.a }
+    fn get(self, n: Int64) -> Int64 { return self.a * 10 + n }
+}
+fn operators() -> Unit {
+    let mut m = 5
+    let sum = m + inc(m)
+    let less = m < inc(m)
+    let negated = -m + inc(m)
+    let nested = m + (m + inc(m)) + inc(m)
+    m = m + inc(m)
+    m += inc(m)
+    print("\{sum} \{less} \{negated} \{nested} \{m} \{param(m)} \{two(m, two(m, inc(m)))}")
+}
+fn literals() -> Unit {
+    let mut m = 5
+    let r = P { a: m, b: inc(m) }
+    let xs = [m, inc(m), m]
+    let t = (m, inc(m))
+    let ks: Map<Int64, Int64> = [m: inc(m)]
+    let u: U = P { a: m, b: inc(m) }
+    let o = (Some(m), inc(m))
+    let s = match u { P(a, b) => two(a, b), Q(_) => 0 }
+    print("\{two(r.a, r.b)} \{xs[0]}\{xs[1]}\{xs[2]} \{t.0}\{t.1} \{ks[8] ?? 0} \{s} \{o.0 ?? 0}")
+}
+fn calls() -> Unit {
+    let mut m = 5
+    let mut p = P { a: 1, b: 0 }
+    let mut q = Q { a: 1 }
+    let whole = sum(p, bump(p))
+    let read = q.get(q.more(1))
+    let captured = first(x -> x + m, inc(m))
+    let after = last(inc(m), x -> x + m)
+    let none: Option<Int64> = None
+    print("\{whole} \{read} \{captured} \{after} \{m + (none ?? inc(m))}")
+}
+fn places() -> Unit {
+    let mut m = 0
+    let g = [[1, 2], [3, 4]]
+    let picked = g[m][inc(m)]
+    let mut xs: Array<Int64> = [1, 2, 3, 4]
+    xs[m] = inc(m)
+    xs[m] += inc(m)
+    let passed = two(inc(xs[m]), inc(m))
+    let mut rows: Array<Array<Int64>> = [[1], [2]]
+    m = 0
+    rows[m].push(inc(m))
+    let mut held: Map<Int64, Array<Int64>> = [0: [1], 1: [2]]
+    m = 0
+    (held[m] ?? []).push(inc(m))
+    xs.push(xs.pop() ?? 0)
+    print("\{picked} \{xs[1]} \{xs[2]} \{passed} \{rows[0].length} \{rows[1].length}")
+    print("\{(held[0] ?? []).length} \{(held[1] ?? []).length} \{xs.length}")
+}
+fn main() -> Int64 {
+    operators()
+    literals()
+    calls()
+    places()
+    let mut s = "a\{1}"
+    print(show(s.copy(), app(s)))
+    return 0
+}
+"#;
+
+/// The operands of an expression are evaluated in written order, so one that names a local reads
+/// it before a later one changes it.
+#[test]
+fn an_operand_is_read_before_a_later_one_changes_it() {
+    let dir = common::scratch("operands");
+    let want = "11 true 1 35 43 87 925\n56 677 78 9 100 10\n12 12 11 14 15\n\
+                2 2 6 54 2 1\n2 1 4\na12\n";
+    prints(&dir.join("s.vyrn"), OPERANDS, "operands", want);
+}
