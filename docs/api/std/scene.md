@@ -152,10 +152,10 @@ type Triangle = { a: Int64, b: Int64, c: Int64 }
 
 The numbers of the three corners of a triangle in its patch, against the clock.
 
-## Style
+## DrawStyle
 
 ```vyrn
-type Style = { bits: Int32 }
+type DrawStyle = { bits: Int32 }
 ```
 
 How a pipeline draws. See [`solid`](#solid).
@@ -163,55 +163,55 @@ How a pipeline draws. See [`solid`](#solid).
 ## solid
 
 ```vyrn
-fn solid() -> Style
+fn solid() -> DrawStyle
 ```
 
 Triangles that hide what is behind them, drawn if their corners run against the clock.
 
-## Style.seeThrough
+## DrawStyle.seeThrough
 
 ```vyrn
-fn Style.seeThrough(self: Style) -> Style
+fn DrawStyle.seeThrough(self: DrawStyle) -> DrawStyle
 ```
 
 Mixed with what is behind, by its alpha. Draw such things last, the farthest first.
 
-## Style.glowing
+## DrawStyle.glowing
 
 ```vyrn
-fn Style.glowing(self: Style) -> Style
+fn DrawStyle.glowing(self: DrawStyle) -> DrawStyle
 ```
 
 Added to what is behind, as light is.
 
-## Style.bothSides
+## DrawStyle.bothSides
 
 ```vyrn
-fn Style.bothSides(self: Style) -> Style
+fn DrawStyle.bothSides(self: DrawStyle) -> DrawStyle
 ```
 
 Drawn from both sides.
 
-## Style.onTop
+## DrawStyle.onTop
 
 ```vyrn
-fn Style.onTop(self: Style) -> Style
+fn DrawStyle.onTop(self: DrawStyle) -> DrawStyle
 ```
 
 Drawn over everything before it, near or far.
 
-## Style.layers
+## DrawStyle.layers
 
 ```vyrn
-fn Style.layers(self: Style, count: Int32 where value >= 1 && value <= 4) -> Style
+fn DrawStyle.layers(self: DrawStyle, count: Int32 where value >= 1 && value <= 4) -> DrawStyle
 ```
 
 Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.
 
-## Style.sparse
+## DrawStyle.sparse
 
 ```vyrn
-fn Style.sparse(self: Style) -> Style
+fn DrawStyle.sparse(self: DrawStyle) -> DrawStyle
 ```
 
 For `patches` of which fewer than one in ten has a triangle, such as those in sight of a large
@@ -284,7 +284,7 @@ a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
 ## Renderer.pipeline
 
 ```vyrn
-fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
@@ -292,7 +292,7 @@ Makes a pipeline, which takes the driver some milliseconds, up to about 100, so 
 ## Renderer.patches
 
 ```vyrn
-fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline that draws patches, small meshes whose triangles share corners. `size` says how
