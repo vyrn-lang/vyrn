@@ -240,7 +240,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
         ("wide.vyrn", 5, 3, ""),
-        ("narrow.vyrn", 3, 5, ""),
+        ("narrow.vyrn", 3, 6, ""),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);

@@ -1,9 +1,9 @@
 # std/narrow
 
 Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
-formats, the OCP MX block, the NVFP4 block and packed Int4. A program
-widens a value to `Float32`, computes, and narrows the result; the narrow
-types have no arithmetic of their own.
+formats, the OCP MX block, the NVFP4 block and packed Int4. `Float16` has the
+operators of a number. A program widens a value of any other type to `Float32`,
+computes, and narrows the result.
 
 Every conversion is integer code over the `Float32` bit view, so every
 engine gives the same bits. `toFloat32` is exact. A narrowing rounds half to
@@ -30,7 +30,10 @@ type Float16 = { f16: UInt16 }
 ```
 
 IEEE-754 binary16: a sign, 5 exponent bits with bias 15 and 10 mantissa
-bits. Its largest finite value is 65504 and its NaN code 0x7E00.
+bits. Its largest finite value is 65504 and its NaN code 0x7E00. `+`, `-`, `*`
+and `/` round once, half to even, as IEEE-754 states for binary16, and a NaN they
+give is the NaN code. `==` compares the numbers, so a NaN equals nothing. There is
+no `<`: compare the `Float32` values.
 
 ## toFloat16
 
