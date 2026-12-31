@@ -1,0 +1,38 @@
+#ifndef VYRN_SCENE_H
+#define VYRN_SCENE_H
+/* Draws with shaders on the device of `std/gpu`: what `std/scene` calls in `scene.c`. */
+#include <stdbool.h>
+#include <stdint.h>
+
+/* When a frame is shown: with the screen's next picture, the newest one with it, or at once. */
+enum { VYRN_SYNC_ON, VYRN_SYNC_LATEST, VYRN_SYNC_OFF };
+/* How a pipeline draws, a bit each: mixed with what is behind, added to it, both sides of a
+   triangle, over everything, and by a mesh shader. */
+enum { VYRN_STYLE_MIXED = 1, VYRN_STYLE_ADDED = 2, VYRN_STYLE_BOTH = 4, VYRN_STYLE_TOP = 8, VYRN_STYLE_MESH = 16 };
+/* What `vyrn_scene_tell` answers. */
+enum { VYRN_SCENE_WIDE, VYRN_SCENE_HIGH, VYRN_SCENE_SECONDS, VYRN_SCENE_STEP, VYRN_SCENE_SYNC, VYRN_SCENE_SAMPLES, VYRN_SCENE_MESH };
+
+/* Why the last call failed. */
+const char* vyrn_scene_error(void);
+/* A renderer on the device `shared` (`vyrn_gpu_shared`), for the window that `vyrn_window_native`
+   tells of, or for a picture of `wide` by `high` pixels where `system` is 0; 0 where it failed. */
+int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync);
+void vyrn_scene_close(int64_t scene);
+double vyrn_scene_tell(int64_t scene, int32_t what);
+/* The number of a pipeline of the module `code`, or -1. */
+int32_t vyrn_scene_pipeline(int64_t scene, const uint8_t* code, int64_t n, int32_t style);
+/* The number of a picture to draw into, or -1. */
+int32_t vyrn_scene_picture(int64_t scene, int32_t wide, int32_t high);
+/* Begins a frame for a window of `wide` by `high` pixels; false where none can be drawn. */
+bool vyrn_scene_next(int64_t scene, int32_t wide, int32_t high);
+/* The next draws go into `picture`, or on the screen where it is -1, over the color given. */
+bool vyrn_scene_into(int64_t scene, int32_t picture, double red, double green, double blue);
+/* The next draw is of `count` corners or patches with `pipeline`. */
+bool vyrn_scene_draw(int64_t scene, int32_t pipeline, int64_t count);
+/* Draws, with the values the table of `words` words holds (`gpu.h`). */
+int32_t vyrn_scene_work(const int32_t* work, int64_t words);
+/* Ends the frame and shows it. */
+bool vyrn_scene_end(int64_t scene);
+/* Copies the last frame of a renderer with no window, `0xRRGGBB` for each pixel. */
+bool vyrn_scene_read(int64_t scene, uint32_t* pixels, int64_t n);
+#endif

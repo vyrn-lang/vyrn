@@ -106,6 +106,7 @@
 - [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
 - [std/s3](std/s3.md) — Files in S3 and in every store that speaks its protocol, such as R2, MinIO
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/scene](std/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
 - [std/screen](std/screen.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
@@ -143,6 +144,7 @@
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/uint64`.
 - [std/uint64](std/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 - [std/uuid](std/uuid.md) — UUIDs (RFC 9562): random ids, ids that sort by the time they were made, and
+- [std/vector](std/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
 - [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.

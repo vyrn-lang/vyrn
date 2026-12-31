@@ -1,0 +1,1 @@
+error: std/scene.vyrn: a device cannot run the lambda of line 165: it calls `drawn<Int64, Corner>` at line 165, which calls `color` of the program at line 78, which has a slope inside an `if`, or after one that returns, where the pixels beside this one may be elsewhere. Take it before that `if`, at line 22

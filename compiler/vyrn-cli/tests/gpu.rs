@@ -433,6 +433,40 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
     println!("{ran} kernels");
 }
 
+/// `tests/scene/shapes.vyrn` draws pictures and reads their pixels, on a device with integers of 64
+/// bits and on one without. Where the driver opens no device that draws, a kernel still runs.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_pipeline_draws_the_pixels_its_style_asks_for() {
+    let dir = scratch("gpu-scene");
+    let real = loader(&dir, "plain_gpu.c");
+    let src = program("").join("../scene/shapes.vyrn");
+    let exe = dir.join("shapes-exe");
+    let out = (vyrn().args(["build", "-o"]).args([&exe, &src]).output()).expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let device = &gpu::devices()[0].0;
+    let run = |env: &[(&str, &str)]| {
+        let out = (Command::new(&exe).env("VYRN_GPU", device))
+            .envs(env.iter().copied())
+            .output()
+            .expect("the program runs");
+        norm(&out.stdout)
+    };
+    let drawn = "10 frames as they should be\n";
+    assert_eq!(run(&[]), drawn);
+    let plain = [
+        ("LD_LIBRARY_PATH", dir.to_str().unwrap()),
+        ("REAL_VULKAN", &real),
+    ];
+    assert_eq!(run(&plain), drawn);
+    let refused = run(&[plain[0], plain[1], ("REFUSES_DRAWING", "1")]);
+    assert!(refused.contains("driver cannot draw"), "{refused}");
+    assert!(refused.ends_with("a kernel still runs\n"), "{refused}");
+    for words in modules(&dir, &src, &[]) {
+        validate(&dir, &words);
+    }
+}
+
 /// The first device of a group takes all lanes, and gives every total, where the second has no
 /// room for the kernel. The program stops where the second runs out of room halfway, as where a
 /// GPU by itself does not run a kernel. `Gpu.all()` runs one kernel on each device.

@@ -1,0 +1,171 @@
+/// Squares of one color each, whose pixels say what a pipeline did with them.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Kernels } from "std/kernels"
+import { Ink, Pipeline, Pixel, Placed, Renderer, ink, nothing, solid } from "std/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/vector"
+
+type Square = { x: Float32, y: Float32, size: Float32, depth: Float32, color: Vec3 }
+
+type Page = { squares: Array<Square>, small: Array<UInt8>, alpha: Float32, turned: Bool, count: Int32, far: Int64 }
+
+/// A value of each kind that passes from a corner to the pixels.
+type Corner = { at: Vec4, color: Vec3, nth: Int64, odd: Bool, small: Int32, across: Float32 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+fn corner(page: Page, i: Int64) -> Corner {
+    let s = page.squares[i / 6]
+    let k = i % 6
+    let right = k == 1 || k == 2 || k == 4
+    let up = k == 2 || k == 4 || k == 5
+    let x = if right != page.turned { s.size } else { 0.0 - s.size }
+    let y = if up { s.size } else { 0.0 - s.size }
+    return Corner { at: vec4(s.x + x, s.y + y, s.depth, 1.0), color: s.color, nth: i / 6, odd: i / 6 % 2 == 1, small: Int32(page.small[i / 6]), across: if right { 1.0 } else { 0.0 } }
+}
+
+fn plain(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(c.color, page.alpha) }
+
+/// Whether each value arrived: red if none did.
+fn arrived(page: Page, c: Corner, pixel: Pixel) -> Ink {
+    let same = page.squares[c.nth].color.x == c.color.x
+    let odd = c.odd == (c.nth % 2 == 1)
+    let small = c.small == Int32(page.small[c.nth]) && c.small == Int32(c.nth) + 250
+    let big = page.far == 4611686018427387905 + Int64(page.count)
+    return if same && odd && small && big { ink(vec3(0.0, 1.0, 0.0)) } else { ink(vec3(1.0, 0.0, 0.0)) }
+}
+
+/// No pixel on the left half.
+fn half(page: Page, c: Corner, pixel: Pixel) -> Ink {
+    if c.across < 0.5 {
+        return nothing()
+    }
+    return ink(c.color)
+}
+
+/// A square is 32 pixels of 64 wide, so a step is 1/32, and `y` grows upwards.
+fn slopes(page: Page, c: Corner, pixel: Pixel) -> Ink {
+    let x = pixel.dx(c.across) * 32.0
+    let y = pixel.dy(c.across) + 1.0
+    let near = pixel.x > 16.0 && pixel.x < 48.0 && pixel.y > 16.0 && pixel.y < 48.0
+    return ink(vec3(x, y, if near && pixel.front { 1.0 } else { 0.0 }))
+}
+
+fn square(size: Float32, depth: Float32, color: Vec3) -> Square {
+    return Square { x: 0.0, y: 0.0, size: size, depth: depth, color: color }
+}
+
+fn page(squares: consume Array<Square>) -> Page {
+    let mut small: Array<UInt8> = []
+    for i in 0..squares.length {
+        small.push(UInt8(250 + i))
+    }
+    return Page { squares: squares, small: small, alpha: 1.0, turned: false, count: 7, far: 4611686018427387912 }
+}
+
+/// Counts a pixel whose parts are not all within 2 of 255 of `want`.
+fn expect(wrong: modify Int64, what: String, pixels: Array<UInt32>, x: Int64, y: Int64, want: Int64) {
+    let got = pixels[y * 64 + x]
+    for shift in [0, 8, 16] {
+        let a = Int64(got >> UInt32(shift) & 255)
+        let b = want >> shift & 255
+        if a - b > 2 || b - a > 2 {
+            print("\{what}: \{got} and not \{want}")
+            wrong += 1
+            return
+        }
+    }
+}
+
+type Pipelines = {
+    solids: Pipeline<Page, Corner>,
+    mixed: Pipeline<Page, Corner>,
+    added: Pipeline<Page, Corner>,
+    both: Pipeline<Page, Corner>,
+    over: Pipeline<Page, Corner>,
+    values: Pipeline<Page, Corner>,
+    halves: Pipeline<Page, Corner>,
+    steps: Pipeline<Page, Corner>,
+}
+
+/// Draws frame `turn`, or answers `false` if the renderer has none.
+fn drawTurn(renderer: read Renderer, turn: Int64, p: read Pipelines) -> Bool {
+    let red = vec3(1.0, 0.0, 0.0)
+    let blue = vec3(0.0, 0.0, 1.0)
+    let gray = vec3(0.5, 0.5, 0.5)
+    let Some(frame) = renderer.next() else { return false }
+    frame.background(gray)
+    if turn == 0 { frame.draw(p.solids, 12, page([square(0.25, 0.9, red), square(0.5, 0.2, blue)])) }
+    if turn == 1 { frame.draw(p.solids, 12, page([square(0.5, 0.2, blue), square(0.25, 0.9, red)])) }
+    let mut one = page([square(0.5, 0.5, red)])
+    if turn == 2 || turn == 3 {
+        one.turned = true
+        if turn == 2 { frame.draw(p.solids, 6, one) } else { frame.draw(p.both, 6, one) }
+    }
+    one.alpha = 0.25
+    if turn == 4 { frame.draw(p.mixed, 6, one) }
+    if turn == 5 { frame.draw(p.added, 6, one) }
+    if turn == 6 {
+        frame.draw(p.solids, 6, page([square(0.5, 0.9, blue)]))
+        frame.draw(p.over, 6, page([square(0.25, 0.1, red)]))
+    }
+    if turn == 7 { frame.draw(p.values, 12, page([square(0.5, 0.2, blue), square(0.25, 0.9, red)])) }
+    if turn == 8 { frame.draw(p.halves, 6, one) }
+    if turn == 9 { frame.draw(p.steps, 6, one) }
+    return true
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else {
+        print("no GPU")
+        return 1
+    }
+    let made = Renderer.hidden(gpu, 64, 64, 4)
+    if let Err(why) = made {
+        print(why.why)
+        if gpu.fill(5, i -> i * 3)[4] == 12 {
+            print("a kernel still runs")
+        }
+    }
+    let Ok(renderer) = made else { return 1 }
+    let Ok(solids) = renderer.pipeline(corner, plain) else {
+        print(renderer.failure())
+        return 1
+    }
+    let Ok(mixed) = renderer.pipeline(corner, plain, solid().seeThrough()) else { return 1 }
+    let Ok(added) = renderer.pipeline(corner, plain, solid().glowing()) else { return 1 }
+    let Ok(both) = renderer.pipeline(corner, plain, solid().bothSides()) else { return 1 }
+    let Ok(over) = renderer.pipeline(corner, plain, solid().onTop()) else { return 1 }
+    let Ok(values) = renderer.pipeline(corner, arrived) else { return 1 }
+    let Ok(halves) = renderer.pipeline(corner, half) else { return 1 }
+    let Ok(steps) = renderer.pipeline(corner, slopes) else { return 1 }
+    let p = Pipelines { solids: solids, mixed: mixed, added: added, both: both, over: over, values: values, halves: halves, steps: steps }
+    let mut wrong = 0
+    for turn in 0..10 {
+        if !drawTurn(renderer, turn, p) {
+            print(renderer.failure())
+            return 1
+        }
+        let px = renderer.pixels() ?? []
+        expect(wrong, "\{turn}: the background", px, 4, 32, 0xbcbcbc)
+        // The middle, and a place in the larger square alone.
+        let (middle, beside) = match turn {
+            0 => (0xff0000, 0x0000ff),
+            1 => (0xff0000, 0x0000ff),
+            2 => (0xbcbcbc, 0xbcbcbc),
+            3 => (0xff0000, 0xff0000),
+            4 => (0xcfa5a5, 0xcfa5a5),
+            5 => (0xe1bcbc, 0xe1bcbc),
+            6 => (0xff0000, 0x0000ff),
+            7 => (0x00ff00, 0x00ff00),
+            8 => (0xff0000, 0xbcbcbc),
+            _ => (0xffffff, 0xffffff),
+        }
+        expect(wrong, "\{turn}: the middle", px, 34, 32, middle)
+        expect(wrong, "\{turn}: beside it", px, 18, 32, beside)
+    }
+    print(if wrong == 0 { "10 frames as they should be" } else { "\{wrong} pixels are wrong" })
+    return 0
+}

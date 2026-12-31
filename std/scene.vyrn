@@ -1,0 +1,306 @@
+/// Draws triangles on a GPU into a window, with shaders that are functions of the program.
+///
+/// A pipeline is made of two functions before the first frame. The first places a corner of a
+/// triangle, and the second colors a pixel inside it. Each draw hands them one record.
+
+import { assert, assertEq, panic } from "std/assert"
+import { translated } from "std/fncode"
+import { Gpu, sharedDevice } from "std/gpu"
+import { abs, tan } from "std/math"
+import { shaders } from "std/spirv"
+import { Vec3, Vec4, vec3, vec4 } from "std/vector"
+import { Window, native, pixelsOf, windowReason } from "std/window"
+
+extern "scene" fn vyrn_scene_error() -> Array<UInt8>
+extern "scene" fn vyrn_scene_open(shared: Int64, system: Int32, display: Int64, window: Int64, wide: Int32, high: Int32, samples: Int32, sync: Int32) -> Int64
+extern "scene" fn vyrn_scene_close(scene: Int64)
+extern "scene" fn vyrn_scene_tell(scene: Int64, what: Int32) -> Float64
+extern "scene" fn vyrn_scene_pipeline(scene: Int64, code: Array<UInt8>, style: Int32) -> Int32
+extern "scene" fn vyrn_scene_next(scene: Int64, wide: Int32, high: Int32) -> Bool
+extern "scene" fn vyrn_scene_into(scene: Int64, picture: Int32, red: Float64, green: Float64, blue: Float64) -> Bool
+extern "scene" fn vyrn_scene_draw(scene: Int64, pipeline: Int32, count: Int64) -> Bool
+extern "scene" fn vyrn_scene_work(work: Array<Int32>) -> Int32
+extern "scene" fn vyrn_scene_end(scene: Int64) -> Bool
+extern "scene" fn vyrn_scene_read(scene: Int64, pixels: modify Array<UInt32>) -> Bool
+
+/// `std/gpu`'s way to a device, here to `scene.c`: a draw is one run that answers nothing.
+intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects alloc + device
+
+fn drawing(work: Array<Int32>) -> Bool {
+    return vyrn_scene_work(work) != 0
+}
+
+/// A type whose value has a place on the screen: what the function for a corner answers.
+export protocol Placed {
+    /// The place, seen by a [`View`] or made with [`flat`].
+    fn place(self) -> Vec4
+}
+
+/// A pixel, as the function that colors it gets it: where it is, in pixels from the top left, and
+/// whether the triangle shows its front there.
+export type Pixel = { export x: Float32, export y: Float32, export front: Bool }
+
+impl Pixel {
+    /// How much `v` grows from this pixel to the next on the right. It is 0 on the CPU. The GPU
+    /// compares pixels side by side, so a slope inside an `if`, or after one that
+    /// returns, is refused.
+    fn dx(self, v: Float32) -> Float32 { return slopeX(v) }
+
+    /// How much `v` grows from this pixel to the next below.
+    fn dy(self, v: Float32) -> Float32 { return slopeY(v) }
+}
+
+/// The color of a pixel, or none.
+export type Ink = { color: Vec3, alpha: Float32, kept: Bool }
+
+/// The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pipeline that is
+/// `seeThrough` or `glowing`.
+export fn ink(color: Vec3, alpha: Float32 = 1.0) -> Ink { return Ink { color: color, alpha: alpha, kept: true } }
+
+/// No color: the pixel keeps what it had.
+export fn nothing() -> Ink { return Ink { color: vec3(0.0, 0.0, 0.0), alpha: 0.0, kept: false } }
+
+// `std/spirv` puts the GPU's own instruction in the place of these, by name, and cuts `drawn` in
+// two at its call of `across`.
+
+fn slopeX(v: Float32) -> Float32 { return v * 0.0 }
+
+fn slopeY(v: Float32) -> Float32 { return v * 0.0 }
+
+fn pixel() -> Pixel { return Pixel { x: 0.0, y: 0.0, front: true } }
+
+fn across<C>(corner: consume C, place: Vec4) -> C { return corner }
+
+fn drawn<S, C: Placed>(s: S, i: Int64, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+    let c = corner(s, i)
+    let place = c.place()
+    let mixed = across(c, place)
+    return color(s, mixed, pixel())
+}
+
+type Drawn<S> = { s: S, i: Int64 }
+
+fn compiled<S>(f: fn(Drawn<S>) -> Ink) -> Array<UInt8> { return translated(f, shaders) }
+
+/// How a pipeline draws. See [`solid`].
+export type Style = { bits: Int32 }
+
+/// Triangles that hide what is behind them, drawn if their corners run against the clock.
+export fn solid() -> Style { return Style { bits: 0 } }
+
+impl Style {
+    /// Mixed with what is behind, by its alpha. Draw such things last, the farthest first.
+    fn seeThrough(self) -> Style { return Style { bits: self.bits | 1 } }
+
+    /// Added to what is behind, as light is.
+    fn glowing(self) -> Style { return Style { bits: self.bits | 2 } }
+
+    /// Drawn from both sides.
+    fn bothSides(self) -> Style { return Style { bits: self.bits | 4 } }
+
+    /// Drawn over everything before it, near or far.
+    fn onTop(self) -> Style { return Style { bits: self.bits | 8 } }
+}
+
+/// Two shaders and how they draw, ready to use. `S` is the record each draw hands them, and `C`
+/// what a corner hands to the pixels.
+export type Pipeline<S, C> = { scene: Int64, at: Int32 }
+
+/// Why there is no renderer or no pipeline.
+export type SceneRefused = { export why: String }
+
+impl Show for SceneRefused {
+    fn toString(self) -> String { return self.why.copy() }
+}
+
+fn reason() -> SceneRefused {
+    return SceneRefused { why: String.fromBytesOr(vyrn_scene_error(), "the reason is not UTF-8") }
+}
+
+/// When a frame is shown. `on` waits for the screen, so no picture tears. `latest` also shows only
+/// whole pictures, but draws as many as the GPU can. `off` shows each at once, and it may tear.
+export type Sync = "on" | "latest" | "off"
+
+/// How many samples of a pixel are taken, which smooths the edges of triangles.
+export type Samples = Int64 where value == 1 || value == 2 || value == 4 || value == 8
+
+/// Draws on a GPU, into a window or into a picture of its own.
+export type Renderer = { at: Int64, window: Int64 }
+
+impl Owned for Renderer {
+    fn release(consume self) { vyrn_scene_close(self.at) }
+}
+
+fn opened(gpu: Gpu, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, window: Int64) -> Result<Renderer, SceneRefused> {
+    let how: Int32 = match sync {
+        "on" => 0,
+        "latest" => 1,
+        "off" => 2,
+    }
+    let at = vyrn_scene_open(sharedDevice(gpu), system, display, handle, Int32(wide), Int32(high), Int32(samples), how)
+    if at == 0 {
+        return Err(reason())
+    }
+    return Ok(Renderer { at: at, window: window })
+}
+
+impl Renderer {
+    /// A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
+    fn of(gpu: Gpu, window: Window, samples: Samples = 4, sync: Sync = "on") -> Result<Renderer, SceneRefused> {
+        let (system, display, handle) = native(window)
+        if system == 0 {
+            return Err(SceneRefused { why: windowReason() })
+        }
+        let (wide, high) = pixelsOf(window.id())
+        return opened(gpu, system, display, handle, wide, high, samples, sync, window.id())
+    }
+
+    /// A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
+    fn hidden(gpu: Gpu, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused> {
+        return opened(gpu, 0, 0, 0, wide, high, samples, "on", 0)
+    }
+
+    /// Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
+    fn pipeline<S, C: Placed>(self, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+        let code = compiled((a: Drawn<S>) -> drawn(a.s, a.i, corner, color))
+        let at = vyrn_scene_pipeline(self.at, code, style.bits)
+        if at < 0 {
+            return Err(reason())
+        }
+        return Ok(Pipeline { scene: self.at, at: at })
+    }
+
+    /// The next frame, which is shown when the program lets go of it. This waits while the GPU is
+    /// two frames behind. `None` if the GPU failed: `failure` says why.
+    fn next(self) -> Option<Frame> {
+        let (wide, high) = if self.window == 0 { (0, 0) } else { pixelsOf(self.window) }
+        if !vyrn_scene_next(self.at, Int32(wide), Int32(high)) {
+            return None
+        }
+        return Some(Frame {
+            scene: self.at,
+            wide: Int64(vyrn_scene_tell(self.at, 0)),
+            high: Int64(vyrn_scene_tell(self.at, 1)),
+            seconds: vyrn_scene_tell(self.at, 2),
+            step: Float32(vyrn_scene_tell(self.at, 3)),
+        })
+    }
+
+    /// Why the last call failed.
+    fn failure(self) -> String { return reason().why }
+
+    /// The way frames are shown, which is `on` if the screen has no other.
+    fn sync(self) -> Sync {
+        return match Int64(vyrn_scene_tell(self.at, 4)) {
+            1 => "latest",
+            2 => "off",
+            _ => "on",
+        }
+    }
+
+    /// The samples of a pixel, fewer than asked if the GPU takes no more.
+    fn samples(self) -> Int64 { return Int64(vyrn_scene_tell(self.at, 5)) }
+
+    /// The last frame of a `hidden` renderer, `0xRRGGBB` for each pixel. `None` for one with a window.
+    fn pixels(self) -> Option<Array<UInt32>> {
+        let mut out: Array<UInt32> = []
+        for _ in 0..Int64(vyrn_scene_tell(self.at, 0)) * Int64(vyrn_scene_tell(self.at, 1)) {
+            out.push(0)
+        }
+        return if vyrn_scene_read(self.at, out) { Some(out) } else { None }
+    }
+}
+
+/// One picture being drawn. `step` is the seconds since the frame before, and `seconds` those since the first.
+export type Frame = { scene: Int64, export wide: Int64, export high: Int64, export seconds: Float64, export step: Float32 }
+
+impl Owned for Frame {
+    fn release(consume self) { let _ = vyrn_scene_end(self.scene) }
+}
+
+fn held<S>(s: S, i: Int64) -> Int64 { return i }
+
+fn hand<T>(scene: Int64, f: fn(Int64) -> T effects trap) {
+    let _ = runLanes(1, scene, 1, f, [], drawing)
+}
+
+impl Frame {
+    /// Fills the frame with `color`, over what was drawn. It is black otherwise.
+    fn background(self, color: Vec3) {
+        let _ = vyrn_scene_into(self.scene, -1, Float64(color.x), Float64(color.y), Float64(color.z))
+    }
+
+    /// Draws the triangles of corners 0 to `corners - 1`, three each, and hands `s` to both shaders.
+    fn draw<S, C>(self, pipeline: Pipeline<S, C>, corners: Int64 where value >= 0, s: S) {
+        if pipeline.scene != self.scene {
+            panic("a pipeline of another renderer")
+        }
+        if corners > 0 && vyrn_scene_draw(self.scene, pipeline.at, corners) {
+            hand(self.scene, i -> held(s, i))
+        }
+    }
+
+    /// Its width divided by its height.
+    fn ratio(self) -> Float32 { return Float32(self.wide) / Float32(self.high) }
+}
+
+/// Where a scene is looked at from. A shader calls `place`.
+export type View = { right: Vec4, up: Vec4, deep: Vec4, away: Vec4 }
+
+fn row(axis: Vec3, eye: Vec3, k: Float32) -> Vec4 {
+    return vec4(axis.x * k, axis.y * k, axis.z * k, 0.0 - axis.dot(eye) * k)
+}
+
+impl View {
+    /// What an eye at `eye` sees that looks at `at`, `degrees` from the bottom to the top of the
+    /// frame. `ratio` is the frame's. What is nearer than `near` is cut off. Nothing is too far.
+    fn from(eye: Vec3, at: Vec3, up: Vec3, degrees: Float64, ratio: Float32, near: Float32 = 0.1) -> View {
+        let ahead = (at - eye).unit()
+        let right = ahead.cross(up).unit()
+        let k = 1.0 / Float32(tan(degrees * 0.008726646259971648))
+        return View { right: row(right, eye, k / ratio), up: row(right.cross(ahead), eye, k), deep: vec4(0.0, 0.0, 0.0, near), away: row(ahead, eye, 1.0) }
+    }
+
+    /// The same with nothing smaller in the distance, as light of the sun falls: `wide` by `high` around
+    /// `at`, and `deep` beyond `eye`.
+    fn flat(eye: Vec3, at: Vec3, up: Vec3, wide: Float32, high: Float32, deep: Float32) -> View {
+        let ahead = (at - eye).unit()
+        let right = ahead.cross(up).unit()
+        let far = row(ahead, eye, 0.0 - 1.0 / deep)
+        return View { right: row(right, eye, 2.0 / wide), up: row(right.cross(ahead), eye, 2.0 / high), deep: vec4(far.x, far.y, far.z, far.w + 1.0), away: vec4(0.0, 0.0, 0.0, 1.0) }
+    }
+
+    /// The place of the point `p` on the screen.
+    fn place(self, p: Vec3) -> Vec4 {
+        let q = vec4(p.x, p.y, p.z, 1.0)
+        return vec4(self.right.dot(q), self.up.dot(q), self.deep.dot(q), self.away.dot(q))
+    }
+}
+
+/// A place on the screen by itself, for a picture with no depth: `x` from -1 on the left to 1, `y` from
+/// -1 at the bottom to 1.
+export fn flat(x: Float32, y: Float32) -> Vec4 { return vec4(x, y, 0.5, 1.0) }
+
+test "a view puts what it looks at in the middle, and near things in front" {
+    let view = View.from(vec3(0.0, 0.0, 5.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 90.0, 2.0, 0.5)
+    let middle = view.place(vec3(0.0, 0.0, 0.0))
+    assertEq((middle.x, middle.y, middle.w), (0.0, 0.0, 5.0))
+    // A depth is 1 at `near` and falls to 0 far away.
+    assertEq(view.place(vec3(0.0, 0.0, 4.5)).w, 0.5)
+    assertEq(middle.z / middle.w, 0.1)
+    // At 90 degrees the eye sees as far up as ahead, and twice as far aside.
+    let corner = view.place(vec3(10.0, 5.0, 0.0))
+    assert(abs(Float64(corner.x / corner.w) - 1.0) < 0.000001)
+    assert(abs(Float64(corner.y / corner.w) - 1.0) < 0.000001)
+}
+
+test "a flat view shows its box" {
+    let view = View.flat(vec3(0.0, 10.0, 0.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), 4.0, 8.0, 20.0)
+    assertEq(view.place(vec3(2.0, 10.0, -4.0)), vec4(1.0, 1.0, 1.0, 1.0))
+    assertEq(view.place(vec3(-2.0, -10.0, 4.0)), vec4(-1.0, -1.0, 0.0, 1.0))
+}
+
+test "a style keeps what each word adds" {
+    assertEq(solid().seeThrough().bothSides().bits, 5)
+    assertEq(solid().glowing().onTop().bits, 10)
+}
