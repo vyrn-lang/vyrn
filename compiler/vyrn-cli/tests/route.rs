@@ -322,6 +322,24 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
     }
 }
 
+/// A native program names no folder of the tools it was built with.
+#[test]
+fn a_native_program_holds_no_path_of_its_tools() {
+    if native_tools().is_none() {
+        eprintln!("SKIP: the wasm2c route's tools are not all present");
+        return;
+    }
+    let fresh = Fresh::new("route-no-path");
+    fresh.prints(&examples_dir().join("nbody.vyrn"));
+    let exe = std::fs::read(fresh.dir.join("built.exe")).unwrap();
+    let text = String::from_utf8_lossy(&exe).replace('\\', "/");
+    let at = text.find("/wasm2c/wasm-rt");
+    assert_eq!(
+        at.map(|i| text[..i].chars().rev().take(99).collect::<String>()),
+        None
+    );
+}
+
 /// A module of 128 KiB compiles in several objects, prints what `vyrn run`
 /// prints, and compiles one object again when one constant changes. Each
 /// function returns two values through a small one that other objects call too.

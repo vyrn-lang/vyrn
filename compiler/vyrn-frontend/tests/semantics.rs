@@ -895,11 +895,11 @@ fn tagged_template_may_have_no_hole() {
 }
 
 #[test]
-fn value_boxes_string_and_int_distinctly() {
-    let src = "fn main() -> Int64 { \
-                   let a = match value(7) { IntVal(n) => n, BoolVal(b) => 0, StrVal(s) => 0 - 1 }; \
-                   let b = match value(\"hey\") { IntVal(n) => 0, BoolVal(x) => 0, StrVal(s) => s.byteLength }; \
-                   return a + b; }"; // 7 + 3
+fn a_tag_boxes_string_and_int_distinctly() {
+    let src = "fn sum(p: Array<String>, v: Array<Value>) -> Int64 { let mut n = 0; \
+                   for x in v { n = n + match x { IntVal(i) => i, BoolVal(b) => 0, \
+                   StrVal(s) => s.byteLength }; } return n; } \
+                   fn main() -> Int64 { let h = \"hey\"; return sum\"\\{7}\\{h}\"; }"; // 7 + 3
     assert_eq!(run(src).unwrap(), 10);
 }
 

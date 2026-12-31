@@ -1,6 +1,6 @@
 // A chained projection.
 
-import { Json, JsonField, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { print } from "std/io"
 
 fn main() -> Int64 {
@@ -8,12 +8,12 @@ fn main() -> Int64 {
         JsonField { key: "name", value: JStr("vyrn") },
         JsonField {
             key: "items",
-            value: JArr([JNum("1"), JNum("2"), JNum("3")]),
+            value: JArr([JNum(JsonNumber.of(1)), JNum(JsonNumber.of(2)), JNum(JsonNumber.of(3))]),
         },
     ])
 
     if let JNum(n) = doc.field("items")[1] {
-        print("second: \{n}")
+        print("second: \{n.toString()}")
     }
 
     let nested: Json = JObj([JsonField { key: "inner", value: doc.copy() }])

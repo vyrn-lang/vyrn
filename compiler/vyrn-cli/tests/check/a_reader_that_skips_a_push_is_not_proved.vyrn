@@ -1,0 +1,139 @@
+import { Nat, List, Zero, Succ, Nil, Cons, append } from "std/logic"
+
+type Skip = {}
+
+type Push<B, M> = { value: fn(M) -> B }
+
+type Set<M> = { value: fn(M) -> M }
+
+type Then<B, M> = { first: Prog<B, M>, next: Prog<B, M> }
+
+type When<B, M> = { test: fn(M) -> Bool, yes: Prog<B, M>, no: Prog<B, M> }
+
+type While<B, M> = { test: fn(M) -> Bool, body: Prog<B, M> }
+
+type Leave = {}
+
+/// Any code that makes an array by pushes: `M` is everything else it holds.
+type Prog<B, M> = Skip | Push<B, M> | Set<M> | Then<B, M> | When<B, M> | While<B, M> | Leave
+
+type Stuck = {}
+
+type On<M, S> = { at: M, holds: S }
+
+type Left<M, S> = { at: M, holds: S }
+
+/// How code ends: it goes on, it returned, or it needs more turns than it was given.
+type Out<M, S> = Stuck | On<M, S> | Left<M, S>
+
+fn after<M, S>(o: consume Out<M, S>, next: fn(M, S) -> Out<M, S>) -> Out<M, S> {
+    return match o {
+        Stuck => Stuck,
+        On(m, s) => next(m, s),
+        Left(m, s) => Left(m, s),
+    }
+}
+
+/// Up to `n` turns of a `while`.
+fn rounds<M, S>(n: Nat, test: fn(M) -> Bool, body: fn(M, S) -> Out<M, S>, m: M, s: S) -> Out<M, S> {
+    return match n {
+        Zero => Stuck,
+        Succ(j) => if test(m) { after(body(m, s), (m2, s2) -> rounds(j, test, body, m2, s2)) } else { On(m, s) },
+    }
+}
+
+/// What the code does, where a push is `add` on what it holds.
+fn run<B, M, S>(p: Prog<B, M>, n: Nat, add: fn(S, B) -> S, m: M, s: S) -> Out<M, S> {
+    return match p {
+        Skip => On(m, s),
+        Push(v) => On(m, add(s, v(m))),
+        Set(v) => On(v(m), s),
+        Then(a, b) => after(run(a, n, add, m, s), (m2, s2) -> run(b, n, add, m2, s2)),
+        When(t, a, b) => if t(m) { run(a, n, add, m, s) } else { run(b, n, add, m, s) },
+        While(t, a) => rounds(n, t, (m2, s2) -> run(a, n, add, m2, s2), m, s),
+        Leave => Left(m, s),
+    }
+}
+
+/// The end `o`, with what is read of what it holds in place of that.
+fn seen<M, S, T>(o: consume Out<M, T>, see: fn(T) -> S) -> Out<M, S> {
+    return match o {
+        Stuck => Stuck,
+        On(m, t) => On(m, see(t)),
+        Left(m, t) => Left(m, see(t)),
+    }
+}
+
+theorem branchSeen<M, S, T>(c: Bool, see: fn(T) -> S, a: Out<M, S>, b: Out<M, S>, x: Out<M, T>, y: Out<M, T>) where a == seen(x, see) ==> b == seen(y, see) ==> (if c { a } else { b }) == seen(if c { x } else { y }, see) {
+    cases c {
+        true => intro(p, q) simp(p),
+        false => intro(p, q) simp(q),
+    }
+}
+
+theorem afterKeeps<M, S, T>(o: Out<M, T>, see: fn(T) -> S, f: fn(M, S) -> Out<M, S>, g: fn(M, T) -> Out<M, T>) where (forall m: M, forall t: T, f(m, see(t)) == seen(g(m, t), see)) ==> after(seen(o, see), f) == seen(after(o, g), see) {
+    cases o {
+        Stuck => intro(each) simp(after, seen),
+        On(m, t) => intro(each) simp(after, seen, each),
+        Left(m, t) => intro(each) simp(after, seen),
+    }
+}
+
+theorem roundsKeep<M, S, T>(n: Nat, test: fn(M) -> Bool, body: fn(M, S) -> Out<M, S>, other: fn(M, T) -> Out<M, T>, see: fn(T) -> S) where (forall m: M, forall t: T, body(m, see(t)) == seen(other(m, t), see)) ==> forall m: M, forall t: T, rounds(n, test, body, m, see(t)) == seen(rounds(n, test, other, m, t), see) {
+    intro(each)
+    induction n {
+        Zero => intro(m, t) simp(rounds, seen),
+        Succ(j), ih => intro(m, t) simp(rounds, each) apply branchSeen apply afterKeeps exact ih simp(seen),
+    }
+}
+
+/// The law: hold what is read of the array in place of the array. All it takes of a reader is
+/// that one more push is one more step.
+theorem keepsWhatIsRead<B, M, S, T>(p: Prog<B, M>, n: Nat, add: fn(T, B) -> T, step: fn(S, B) -> S, see: fn(T) -> S) where (forall t: T, forall v: B, see(add(t, v)) == see(t)) ==> forall m: M, forall t: T, run(p, n, step, m, see(t)) == seen(run(p, n, add, m, t), see) {
+    intro(one)
+    induction p {
+        Skip => intro(m, t) simp(run, seen),
+        Push(v) => intro(m, t) simp(run, seen, one),
+        Set(v) => intro(m, t) simp(run, seen),
+        Then(a, b), iha, ihb => intro(m, t) simp(run, iha) apply afterKeeps exact ihb,
+        When(c, a, b), iha, ihb => intro(m, t) simp(run) apply branchSeen apply iha apply ihb,
+        While(c, a), iha => intro(m, t) simp(run) apply roundsKeep exact iha,
+        Leave => intro(m, t) simp(run, seen),
+    }
+}
+
+/// What `step` answers for the elements of `xs` in order: any `for` loop that reads them.
+fn fold<B, S>(xs: List<B>, step: fn(S, B) -> S, s: S) -> S {
+    return match xs {
+        Nil => s,
+        Cons(h, t) => fold(t, step, step(s, h)),
+    }
+}
+
+fn snoc<B>(xs: List<B>, v: B) -> List<B> { return append(xs, Cons(v, Nil)) }
+
+theorem foldNext<B, S>(xs: List<B>, v: B, step: fn(S, B) -> S) where forall s: S, fold(snoc(xs, v), step, s) == step(fold(xs, step, s), v) {
+    simp(snoc)
+    induction xs {
+        Nil => intro(s) simp(append, fold),
+        Cons(h, t), ih => intro(s) simp(append, fold) apply ih,
+    }
+}
+
+fn none<B, M>(p: Prog<B, M>) -> List<B> { return Nil }
+
+/// So any code that pushes, followed by any `for` that reads, needs no array. Before the first
+/// push the reader holds what it starts from.
+theorem noArray<B, M, S>(p: Prog<B, M>, n: Nat, step: fn(S, B) -> S, s: S) where forall m: M, forall xs: List<B>, run(p, n, step, m, fold(xs, step, s)) == seen(run(p, n, (ys, v) -> snoc(ys, v), m, xs), ys -> fold(ys, step, s)) {
+    apply keepsWhatIsRead
+    intro(xs, v)
+    apply foldNext
+}
+
+theorem startsEmpty<B, M, S>(p: Prog<B, M>, step: fn(S, B) -> S, s: S) where fold(none(p), step, s) == s {
+    simp(none, fold)
+}
+
+fn main() -> Int64 {
+    return 0
+}

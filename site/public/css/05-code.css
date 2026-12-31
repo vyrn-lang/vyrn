@@ -13,7 +13,8 @@ pre.code::-webkit-scrollbar { display: none; }
 .docs .band > div > :is(pre.code, .plate, .scroller) + p { margin-top: var(--s2); }
 .plate pre.code { margin: 0; border: 0; background: transparent; }
 
-.k { color: var(--syn-kw); }
+/* A line that wraps does not break inside `->`. */
+.k { color: var(--syn-kw); white-space: pre; }
 .s { color: var(--syn-str); }
 /* The `\{` and `}` around an interpolation hole. */
 .i { color: var(--syn-kw); }

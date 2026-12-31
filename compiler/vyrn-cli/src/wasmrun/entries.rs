@@ -57,7 +57,6 @@ impl Entries {
             limiter: None,
             record: None,
             info: Arc::default(),
-            gpu: Default::default(),
             crew: None,
             lanes: None,
             halts: None,

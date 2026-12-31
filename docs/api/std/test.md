@@ -14,10 +14,14 @@ test "an empty cart" {
 }
 
 @Retry { times: 3 }
-test "the server answers" { .. }
+test "the server answers" {
+    assertEq(statusOf("/health"), 200)
+}
 
 @Skip { reason: "waits for the new API" }
-test "a refund" { .. }
+test "a refund" {
+    assert(refund(7))
+}
 ```
 
 A mark of your own joins in with one member. It may read the machine it runs on:

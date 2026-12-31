@@ -339,7 +339,7 @@ fn normalize(x: U128) -> Shifted {
 /// Either way `m` holds the 64 leading bits and `sticky` whether any bit below
 /// them is set, so the round bit is exact and the rounding is the digit path's:
 /// half to even. The divisor is a literal, so no division check stays.
-fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64 {
+export fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64 {
     let mut m: UInt64 = 0
     let mut e = 0
     let mut sticky = false
@@ -661,18 +661,30 @@ export fn parseUInt64Range(
 /// and below 10^-4 it takes an exponent: `1.0e16`, `2.5e-7`. Every text of a
 /// finite float is a Vyrn literal and a JSON number.
 export fn f64Str(x: Float64) -> String {
+    let mut out: Array<UInt8> = []
+    out.reserve(24)
+    appendFloat64(out, x)
+    return asciiStr(out)
+}
+
+/// Appends the text `f64Str` gives `x` to `out`. A writer of many numbers
+/// calls it to build no `String` for each.
+export fn appendFloat64(out: modify Array<UInt8>, x: Float64) -> Unit {
     let b = float64Bits(x)
-    return shortest((b >> 63) != 0, b & 4503599627370495, Int64((b >> 52) & 2047), 4503599627370496, 1075, 2047)
+    shortest(out, (b >> 63) != 0, b & 4503599627370495, Int64((b >> 52) & 2047), 4503599627370496, 1075, 2047)
 }
 
 /// The shortest decimal that `parseFloat32` reads back as `x`, written as
 /// `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
 export fn f32Str(x: Float32) -> String {
     let b = UInt64(float32Bits(x))
-    return shortest((b >> 31) != 0, b & 8388607, Int64((b >> 23) & 255), 8388608, 150, 255)
+    let mut out: Array<UInt8> = []
+    out.reserve(24)
+    shortest(out, (b >> 31) != 0, b & 8388607, Int64((b >> 23) & 255), 8388608, 150, 255)
+    return asciiStr(out)
 }
 
-/// The text of a float from its fields: the fraction `frac`, the exponent
+/// Appends the text of a float from its fields: the fraction `frac`, the exponent
 /// field `ef` with its `bias` and its `top` value, and the implicit bit `one`.
 ///
 /// Schubfach (Giulietti, 2020). The value is `c * 2^q`; the decimals that read
@@ -681,12 +693,22 @@ export fn f32Str(x: Float32) -> String {
 /// than that interval, it holds at most one multiple of `10^(k+1)`, and else
 /// one or two of `10^k` next to the value. Scaled by `4 / 10^k`, the value and
 /// the midpoints are integers after `scaled` rounds them.
-fn shortest(neg: Bool, frac: UInt64, ef: Int64, one: UInt64, bias: Int64, top: Int64) -> String {
+fn shortest(
+    out: modify Array<UInt8>,
+    neg: Bool,
+    frac: UInt64,
+    ef: Int64,
+    one: UInt64,
+    bias: Int64,
+    top: Int64,
+) -> Unit {
     if ef == top {
-        return if frac != 0 { "NaN".copy() } else if neg { "-inf".copy() } else { "inf".copy() }
+        out.append(bytes(if frac != 0 { "NaN" } else if neg { "-inf" } else { "inf" }))
+        return
     }
     if ef == 0 && frac == 0 {
-        return if neg { "-0.0".copy() } else { "0.0".copy() }
+        out.append(bytes(if neg { "-0.0" } else { "0.0" }))
+        return
     }
     // A subnormal has no implicit bit and the exponent of field 1.
     let c = if ef == 0 { frac } else { frac + one }
@@ -706,14 +728,16 @@ fn shortest(neg: Bool, frac: UInt64, ef: Int64, one: UInt64, bias: Int64, top: I
     let t = s / 10
     let tIn = low <= 40 * t
     if s >= 10 && tIn != (40 * t + 40 <= high) {
-        return layout(neg, if tIn { t } else { t + 1 }, k + 1)
+        layout(out, neg, if tIn { t } else { t + 1 }, k + 1)
+        return
     }
     let sIn = low <= 4 * s
     if sIn != (4 * s + 4 <= high) {
-        return layout(neg, if sIn { s } else { s + 1 }, k)
+        layout(out, neg, if sIn { s } else { s + 1 }, k)
+        return
     }
     let up = mid > 4 * s + 2 || (mid == 4 * s + 2 && (s & 1) == 1)
-    return layout(neg, if up { s + 1 } else { s }, k)
+    layout(out, neg, if up { s + 1 } else { s }, k)
 }
 
 /// `floor(log2(10^e))`, for `|e|` up to 1233.
@@ -786,7 +810,8 @@ fn pow10Row(row: Int64) -> U128 {
 
 /// The text of `m * 10^e`, `m` not zero. Written from its last byte, because
 /// that is the order division gives the digits in, and reversed at the end.
-fn layout(neg: Bool, mIn: UInt64, eIn: Int64) -> String {
+fn layout(out: modify Array<UInt8>, neg: Bool, mIn: UInt64, eIn: Int64) -> Unit {
+    let from = out.length
     let mut m = mIn
     let mut e = eIn
     while m % 10 == 0 {
@@ -799,8 +824,6 @@ fn layout(neg: Bool, mIn: UInt64, eIn: Int64) -> String {
         left = left / 10
         n = n + 1
     }
-    let mut out: Array<UInt8> = []
-    out.reserve(24)
     // Digits right of the point; negative for zeros left of it.
     let mut places = 0 - e
     let point = n + e
@@ -837,7 +860,7 @@ fn layout(neg: Bool, mIn: UInt64, eIn: Int64) -> String {
     if neg {
         out.push('-')
     }
-    let mut a = 0
+    let mut a = from
     let mut z = out.length - 1
     while a < z {
         let t = out[a]
@@ -846,7 +869,6 @@ fn layout(neg: Bool, mIn: UInt64, eIn: Int64) -> String {
         a = a + 1
         z = z - 1
     }
-    return asciiStr(out)
 }
 
 /// `x` with exactly `places` digits after the point, rounded half to even on

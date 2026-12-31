@@ -1,6 +1,8 @@
 /// Markdown to HTML, whole or while it is still being written.
 ///
-///   let page = markdownHtml("# Shop\n\nOpen **today**.", plainLook())
+/// ```vyrn
+/// let page = markdownHtml("# Shop\n\nOpen **today**.", plainLook())
+/// ```
 ///
 /// It reads CommonMark, and GitHub's tables, task lists, `~~struck~~` text and bare
 /// addresses. The answer is safe to put on a page: HTML in the text is shown as text, and a

@@ -2,7 +2,7 @@ total_and_select_take_vectors_of_numbers.vyrn:6:15: `select` on 8 lanes takes tw
 total_and_select_take_vectors_of_numbers.vyrn:7:15: `select` on 8 lanes takes two vectors of 8 numbers, found Int64
 total_and_select_take_vectors_of_numbers.vyrn:8:15: `select` takes the two vectors it picks lanes from (it is `m.select(a, b)`), got 1 argument(s)
 total_and_select_take_vectors_of_numbers.vyrn:9:15: `total` takes no arguments (it is `v.total()`), got 1
-total_and_select_take_vectors_of_numbers.vyrn:10:15: `total` must be called on a vector of numbers (e.g. `v.total()`), found Simd<Bool, 8>
+total_and_select_take_vectors_of_numbers.vyrn:10:15: `total` must be called on a vector of numbers (e.g. `v.total()`), found SimdMask<8>
 total_and_select_take_vectors_of_numbers.vyrn:11:15: `select` must be called on a mask (e.g. `(a < b).select(a, b)`), found Simd<Float32, 8>
 total_and_select_take_vectors_of_numbers.vyrn:14:70: `Simd<T, N>` has no `/`: no hardware has SIMD integer divide, so there is no instruction to emit. Read the lanes out and divide them, or use float lanes
 total_and_select_take_vectors_of_numbers.vyrn:15:62: `+` on a `T` needs the bound `T: Add`

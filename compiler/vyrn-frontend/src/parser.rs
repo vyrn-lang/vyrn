@@ -564,7 +564,7 @@ pub(crate) fn if_let(
 fn is_separator(tokens: &[Token]) -> bool {
     tokens.iter().all(|t| {
         let (kind, text) = crate::lexer::token_name_and_text(&t.tok);
-        match kind.as_str() {
+        match kind {
             "eof" | "keyword" => true,
             "punct" => !matches!(text.as_str(), "(" | ")" | "{" | "}" | "[" | "]"),
             _ => false,
@@ -997,8 +997,6 @@ fn build(
         instance_state: std::sync::Arc::default(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
-        // The loader fills this once every module is linked.
-        surface_shadows: std::collections::HashSet::new(),
         keyed: false,
         words: Vec::new(),
         host: Host::default(),
@@ -1169,6 +1167,7 @@ struct TypeParts {
     type_bounds: crate::ast::Bounds,
     base: Type,
     predicate: Option<Expr>,
+    limit: Option<Expr>,
     preds: Vec<(String, Expr)>,
 }
 
@@ -1648,6 +1647,7 @@ impl<'a> Build<'a> {
                 self.at += 2;
                 let name = self.ident();
                 let type_params = self.type_param_binder(true).0;
+                let mark = self.scope(&type_params);
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1656,10 +1656,13 @@ impl<'a> Build<'a> {
                     }
                     self.eat(&Tok::RBrace);
                 }
+                let limit = self.eat(&Tok::Where).then(|| self.expr());
+                self.consts.close(mark);
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
                     type_params,
+                    limit,
                     exported,
                     doc,
                     line,
@@ -2504,6 +2507,7 @@ impl<'a> Build<'a> {
             "omega" => Tactic::Omega,
             "bounds" => Tactic::Bounds,
             "decide" => Tactic::Decide,
+            "turns" => Tactic::Turns,
             "induction" => {
                 let on = self.ident();
                 Tactic::Induction(on, self.tactic_arms())
@@ -2658,6 +2662,7 @@ impl<'a> Build<'a> {
                     proved: false,
                     written: None,
                     sum: None,
+                    limit: None,
                     released: false,
                     exported: false,
                     export_to: Vec::new(),
@@ -2683,6 +2688,7 @@ impl<'a> Build<'a> {
                 proved: false,
                 written: None,
                 sum: None,
+                limit: t.limit,
                 released: false,
                 name,
                 exported: false,
@@ -2716,6 +2722,7 @@ impl<'a> Build<'a> {
         let base = self.type_();
         let preds = self.field_preds.take().unwrap_or_default();
         let predicate = self.eat(&Tok::Where).then(|| self.expr());
+        let (limit, predicate) = crate::limits::split(predicate, &type_params);
         self.eat_semi();
         self.consts.close(mark);
         TypeParts {
@@ -2725,6 +2732,7 @@ impl<'a> Build<'a> {
             type_bounds,
             base,
             predicate,
+            limit,
             preds,
         }
     }
@@ -3626,6 +3634,12 @@ impl<'a> Build<'a> {
                     _ => Intrinsic::BoundedArray,
                 };
                 Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
+            }
+            "SimdMask" => {
+                self.eat(&Tok::Lt);
+                let n = self.type_arg();
+                self.eat_close();
+                Type::App(Head::Intrinsic(Intrinsic::SimdMask), [n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
@@ -4866,7 +4880,7 @@ impl<'a> Build<'a> {
         let mut values = Vec::new();
         for _ in exprs {
             let e = self.hole();
-            values.push(Expr::call("value", vec![e], line));
+            values.push(Expr::call(crate::ast::TAG_VALUE, vec![e], line));
         }
         let values_lit = Expr::ArrayLit {
             id: Id::NEW,
@@ -5359,9 +5373,6 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
-            if crate::checker::RESERVED.contains(&surface) {
-                continue;
-            }
             let member = match crate::prelude::rebuilds(internal) {
                 true => surface,
                 false => internal,

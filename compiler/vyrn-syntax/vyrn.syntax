@@ -261,7 +261,7 @@ Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params R
 // A type the compiler supplies: its spelling and operations are the compiler's, and the
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
-IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ';'?
+IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ('where' Expr)? ';'?
 // A theorem the logic takes with no proof: its statement alone.
 Axiom = &('intrinsic' 'theorem') 'intrinsic' 'theorem' DeclName Params 'where' +nostruct(Expr) ';'?
 Effects = &('effects' ident) 'effects' Ident ('+' Ident)*
@@ -275,7 +275,7 @@ Tactics = '{' many TacItem until '}' '}'
 TacItem = ';' / Tactic
 Tactic = 'intro' '(' list Ident sep ',' until ')' ')'
        / ('exact' / 'apply') +nostruct(Expr)
-       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl' / 'omega' / 'bounds' / 'decide'
+       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl' / 'omega' / 'bounds' / 'decide' / 'turns'
        / 'induction' Ident TacArms / 'cases' +nostruct(Expr) TacArms
        / ^TacticExpected(found=found)
 Lemmas = '(' list Expr sep ',' until ')' ')'
@@ -381,7 +381,7 @@ CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = Primitive
-          / &('Stream' / 'Task' / 'Array' / 'BoundedArray' / 'Simd' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
+          / &('Stream' / 'Task' / 'Array' / 'BoundedArray' / 'Simd' / 'SimdMask' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
           / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
           / 'Float64' / 'Float32'
@@ -392,6 +392,7 @@ Constructor = 'Stream' '<' Type Close
             / 'Array' '<' Type (',' TypeArg)? Close
             / 'BoundedArray' '<' Type (',' / ^BoundedArrayNeedsCapacity) TypeArg Close
             / 'Simd' '<' Type (',' / ^SimdNeedsCount) TypeArg Close
+            / 'SimdMask' '<' TypeArg Close
             / 'Map' '<' Type ',' Type Close
             / 'Option' '<' Type Close
             / 'Result' '<' Type ',' Type Close

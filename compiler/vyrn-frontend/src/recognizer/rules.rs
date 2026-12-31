@@ -1263,6 +1263,12 @@ impl Recognizer<'_> {
                 && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && ({ let _ = me._decl_binder()?; true })
                 && ({ let _ = me._record_body()?; true })
+                && ({ let _ = ({
+                let p0 = me.save();
+                (me.eat(&Tok::Where)
+                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+                || { me.back(p0); false }
+            }); true })
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
@@ -1402,6 +1408,7 @@ impl Recognizer<'_> {
             || me.word("omega")
             || me.word("bounds")
             || me.word("decide")
+            || me.word("turns")
             || ({
                 let p0 = me.save();
                 (me.word("induction")
@@ -2747,7 +2754,7 @@ impl Recognizer<'_> {
         let hit = me._primitive()?
             || ({
                 let p0 = me.save();
-                (matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Stream" | "Task" | "Array" | "BoundedArray" | "Simd" | "Map" | "Option" | "Result" | "Omit" | "Pick" | "Merge" | "Partial" | "Readonly"))
+                (matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Stream" | "Task" | "Array" | "BoundedArray" | "Simd" | "SimdMask" | "Map" | "Option" | "Result" | "Omit" | "Pick" | "Merge" | "Partial" | "Readonly"))
                     && (me._constructor()? || (me.committed(p0) && me.expected("\"Readonly\"")?)))
                 || { me.back(p0); false }
             })
@@ -2829,6 +2836,14 @@ impl Recognizer<'_> {
                     me.eat(&Tok::Comma)
                     || me.refuse((me.here().0, me.here().1), |me| rule!(SimdNeedsCount))?
                 ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SimdNeedsCount))?))
+                    && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                (me.word("SimdMask")
+                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
                     && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }

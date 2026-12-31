@@ -1,6 +1,7 @@
 .scroller { overflow-x: auto; scrollbar-width: none; }
 .scroller::-webkit-scrollbar { display: none; }
-.scroller td code { white-space: nowrap; }
+/* `.w` is a word of inline code: `wholeWords` in site/app/code.vyrn writes it. */
+.w, .scroller td code { white-space: nowrap; }
 table { width: 100%; min-width: 30rem; border-collapse: collapse; margin-top: var(--s3); font-size: var(--t-note); }
 th, td { text-align: left; padding: 10px var(--s2) 10px 0; border-bottom: 1px solid var(--hair); vertical-align: top; }
 th { font: var(--t-key)/1.4 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }

@@ -33,7 +33,7 @@ else {
     res.writeHead(body ? 200 : 404, { "content-type": TYPES[path.extname(name)] ?? "application/octet-stream" }).end(body);
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  const seen = await withPage(async ({ send, goto, run }) => {
+  const seen = await withPage(async ({ send, goto, reload, run }) => {
     const until = (what) => run(`new Promise((done, fail) => { const end = Date.now() + 20000; const wait = () => ((${what}) ? setTimeout(() => done(true), 100) : Date.now() > end ? fail(new Error(${JSON.stringify(what)})) : setTimeout(wait, 20)); wait(); })`);
     const open = (name) => run(`document.querySelector('.filetree [data-path="${name}"]').click()`);
     const type = (text) => send("Input.insertText", { text });
@@ -73,7 +73,7 @@ else {
     await run(`document.querySelector("code-editor").focus()`);
     await type("// mine\n");
     seen.edited = await hash();
-    await run("location.reload()").catch(() => {});
+    await reload();
     await until(`document.querySelector(".itab.on")?.textContent.includes("other")`);
     seen.reloaded = [await hash(), await run(`document.querySelector("code-editor").value.includes("// mine")`)];
     return seen;

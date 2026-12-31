@@ -10300,7 +10300,7 @@ impl<'a> Builder<'a> {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
                 // A render of a type the language does not render calls its
-                // `impl Show`. `print` releases the String after; `value`
+                // `impl Show`. `print` releases the String after; `@value`
                 // takes it.
                 if let Some(f) = self.render_callee(name, args) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
@@ -10309,7 +10309,7 @@ impl<'a> Builder<'a> {
                     }
                     let t = self.temp(Type::string(), *line);
                     out.push(St::Let(t, r));
-                    let cap = if name == "value" {
+                    let cap = if name == vyrn_frontend::ast::TAG_VALUE {
                         Capability::Consume
                     } else {
                         self.frame.after.push(t);
@@ -11188,9 +11188,9 @@ impl<'a> Builder<'a> {
                 return self.before(&order, args, line, out);
             }
         }
-        // `value(s)` of a String: the box owns its payload (#512), so a String
+        // `@value(s)` of a String: the box owns its payload (#512), so a String
         // read out of a place is copied first.
-        if let ("value", [arg]) = (name, args) {
+        if let (vyrn_frontend::ast::TAG_VALUE, [arg]) = (name, args) {
             let string = self
                 .ty_of(arg)
                 .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
@@ -11419,12 +11419,9 @@ impl<'a> Builder<'a> {
         } else if vyrn_frontend::sums::of_variant(name).is_some() {
             kind = Callee::Ctor;
             vec![Capability::Consume; args.len()]
-        } else if vyrn_frontend::checker::reserved(name)
-            || vyrn_frontend::ast::is_surface_builtin(name)
-        {
-            // A reserved name with no prelude row (`fromJson`, `value`, a
-            // generation-time surface builtin, `ast::SURFACE_BUILTINS`): the
-            // prelude's capability where it has one, `read` elsewhere.
+        } else if vyrn_frontend::checker::reserved(name) || prelude::builtin(name).is_some() {
+            // A type word, or a row that states no signature: the prelude's
+            // capability where it has one, `read` elsewhere.
             (0..args.len())
                 .map(|i| prelude::capability(name, i).unwrap_or(Capability::Read))
                 .collect()
@@ -13707,7 +13704,7 @@ fn typed(
     found.extend(crate::lanes::refused(top));
     found.extend(crate::attempts::refused(top));
     found.extend(crate::typed::copies(top, &own.proto));
-    found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
+    found.extend(crate::typed::logic_values(top, &|t| r.logic.of(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
     // their groups.
@@ -13722,9 +13719,7 @@ fn typed(
     // A std module's proofs run where the module is checked itself, as its
     // stored rows are written by its own load; an importer reads them as
     // proved, as it reads those rows.
-    let std = file
-        .as_deref()
-        .is_some_and(|k| std_keys(program).contains(k));
+    let std = file.as_deref().is_some_and(|k| r.std.contains(k));
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
@@ -14020,6 +14015,10 @@ struct Refused {
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: std::collections::HashSet<NodeId>,
+    /// The declared types only a proof holds a value of.
+    logic: vyrn_frontend::ast::LogicTypes,
+    /// [`std_keys`].
+    std: HashSet<String>,
 }
 
 /// Places the releases the plan did not place. For every body the core can
@@ -14037,7 +14036,11 @@ struct Refused {
 pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let given = crate::stdrows::Given::of(program);
     let own = &mut w.ownership;
-    let mut r = Refused::default();
+    let mut r = Refused {
+        logic: program.logic_types(),
+        std: std_modules(program).map(String::from).collect(),
+        ..Refused::default()
+    };
     let _p = vyrn_frontend::prof::phase("placer");
     // The judgment memo, when the host armed one (`movecheck::Judgments`) and
     // this is the refusal analysis: a body whose key is unchanged is served

@@ -12,10 +12,14 @@
 /// }
 ///
 /// @Retry { times: 3 }
-/// test "the server answers" { .. }
+/// test "the server answers" {
+///     assertEq(statusOf("/health"), 200)
+/// }
 ///
 /// @Skip { reason: "waits for the new API" }
-/// test "a refund" { .. }
+/// test "a refund" {
+///     assert(refund(7))
+/// }
 /// ```
 ///
 /// A mark of your own joins in with one member. It may read the machine it runs on:
@@ -32,7 +36,7 @@
 /// }
 /// ```
 
-import { emit, JBool, JNull, JNum, JObj, JStr, JsonField } from "std/json"
+import { emit, JBool, JNull, JsonNumber, JNum, JObj, JStr, JsonField } from "std/json"
 import { assertEq, panic } from "std/assert"
 
 /// Runs once, before the first test. If it fails, no test runs.
@@ -229,9 +233,9 @@ export fn planText() -> String {
         JsonField { key: "todo", value: JBool(asked.todo) },
         JsonField { key: "fails", value: JBool(asked.fails) },
         JsonField { key: "only", value: JBool(asked.only) },
-        JsonField { key: "attempts", value: JNum("\{asked.attempts}") },
-        JsonField { key: "runs", value: JNum("\{asked.runs}") },
-        JsonField { key: "timeout", value: JNum("\{asked.timeout}") },
+        JsonField { key: "attempts", value: JNum(JsonNumber.of(asked.attempts)) },
+        JsonField { key: "runs", value: JNum(JsonNumber.of(asked.runs)) },
+        JsonField { key: "timeout", value: JNum(JsonNumber.of(asked.timeout)) },
     ]))
 }
 

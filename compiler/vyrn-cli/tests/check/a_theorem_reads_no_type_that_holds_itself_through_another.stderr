@@ -1,0 +1,4 @@
+a_theorem_reads_no_type_that_holds_itself_through_another.vyrn:17:9: theorem `ofLeft` is not proved: `Left` holds itself through another type, which has no meaning in the logic
+a_theorem_reads_no_type_that_holds_itself_through_another.vyrn:18:9: theorem `ofOuter` is not proved: `Outer` holds itself through another type, which has no meaning in the logic
+a_theorem_reads_no_type_that_holds_itself_through_another.vyrn:19:9: theorem `ofTree` is not proved: `Tree` holds itself through another type, which has no meaning in the logic
+a_theorem_reads_no_type_that_holds_itself_through_another.vyrn:20:9: theorem `ofLink` is not proved: `Chain` holds itself through another type, which has no meaning in the logic

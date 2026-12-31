@@ -49,6 +49,7 @@
       "like": "vyrn/code",
       "words": { "keyword": "props" },
       "rules": [
+        { "text": "state ", "paint": "keyword", "when": "first" },
         { "text": "</script", "back": true, "through": true, "paint": "tag", "to": "close" }
       ]
     },

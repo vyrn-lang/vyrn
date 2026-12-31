@@ -1,0 +1,39 @@
+import { List, Nil, Cons } from "std/logic"
+
+type P = { n: Int64 }
+type Full = { f: Int64 }
+type Empty = { e: Int64 }
+type Case = Full | Empty
+type Holds = { p: P }
+type Box<T> = { v: T }
+
+/// A copy that answers another value.
+impl Copy for P {
+    fn copy(self) -> P {
+        return P { n: 0 }
+    }
+}
+
+impl Copy for Full {
+    fn copy(self) -> Full {
+        return Full { f: 0 }
+    }
+}
+
+fn own(p: P) -> P { return p.copy() }
+fn each(ps: Array<P>) -> Array<P> { return ps.copy() }
+fn any<T>(x: T) -> T { return x.copy() }
+fn field(h: Holds) -> Holds { return h.copy() }
+fn inside(b: Box<P>) -> Box<P> { return b.copy() }
+fn oneOf(c: Case) -> Case { return c.copy() }
+
+theorem ofItsOwn(p: P) where own(p) == p { simp(own) }
+theorem ofElements(ps: Array<P>) where each(ps) == ps { simp(each) }
+theorem ofAnyType<T>(x: T) where any(x) == x { simp(any) }
+theorem ofAField(h: Holds) where field(h) == h { simp(field) }
+theorem ofAnArgument(b: Box<P>) where inside(b) == b { simp(inside) }
+theorem ofACase(c: Case) where oneOf(c) == c { simp(oneOf) }
+
+fn main() -> Int64 {
+    return own(P { n: 3 }).n
+}

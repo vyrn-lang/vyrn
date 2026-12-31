@@ -1,0 +1,7 @@
+type A<N: UInt32> = { v: Int64 }
+where v < 5 || N < 3
+type B<T> = { v: Int64 }
+where v < 5 && v < sizeOf<T>()
+type C<N: UInt32> = { v: Int64 }
+where v < 5 && N < 3
+fn main() -> Int64 { return 0 }

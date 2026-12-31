@@ -1,0 +1,67 @@
+import { List, Nil, Cons, append } from "std/logic"
+
+fn kept<A>(xs: List<A>, f: fn(A) -> Bool) -> List<A> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => if f(h) { Cons(h, kept(t, f)) } else { kept(t, f) },
+    }
+}
+
+theorem keptYes<A>(xs: List<A>, v: A, f: fn(A) -> Bool) where f(v) == true ==> kept(append(xs, Cons(v, Nil)), f) == append(kept(xs, f), Cons(v, Nil)) {
+    intro(y)
+    induction xs {
+        Nil => simp(append, kept, y),
+        Cons(h, t), ih => simp(append, kept, ih) cases f(h) == true { true, z => simp(z, append), false, n => simp(n) },
+    }
+}
+
+theorem keptNo<A>(xs: List<A>, v: A, f: fn(A) -> Bool) where f(v) == false ==> kept(append(xs, Cons(v, Nil)), f) == kept(xs, f) {
+    intro(y)
+    induction xs {
+        Nil => simp(append, kept, y),
+        Cons(h, t), ih => simp(append, kept, ih),
+    }
+}
+
+theorem byCase<K>(c: Bool, a: K, b: K, v: K) where (c == true ==> a == v) ==> (c == false ==> b == v) ==> (if c { a } else { b }) == v {
+    cases c {
+        true => intro(p, q) simp apply p rfl,
+        false => intro(p, q) simp apply q rfl,
+    }
+}
+
+/// `filter` copies what it keeps, and a type's own `copy` may answer another
+/// value, so the claim is about the types whose copies are equal.
+theorem filt<A>(xs: Array<A>, f: fn(A) -> Bool) where (forall a: A, a.copy() == a) ==> xs.filter(f) == kept(xs, f) {
+    intro(same)
+    turns
+    simp(kept)
+    intro(before, x, rest, more, out, sofar, next)
+    apply byCase
+    intro(y) apply next simp(keptYes, y, sofar, same)
+    intro(n) apply next simp(keptNo, n, sofar)
+}
+
+/// Stops at the first element that fits.
+fn anyOf<A>(xs: Array<A>, f: fn(A) -> Bool) -> Bool {
+    for x in xs {
+        if f(x) { return true }
+    }
+    return false
+}
+
+fn some<A>(xs: List<A>, f: fn(A) -> Bool) -> Bool {
+    return match xs {
+        Nil => false,
+        Cons(h, t) => if f(h) { true } else { some(t, f) },
+    }
+}
+
+theorem stops<A>(xs: Array<A>, f: fn(A) -> Bool) where anyOf(xs, f) == some(xs, f) {
+    rfl
+}
+
+fn main() -> Int64 {
+    if anyOf([1], x -> x > 0) { return 0 }
+    return [1, 2].filter(x -> x > 1).length
+}
