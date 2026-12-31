@@ -56,7 +56,8 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
 
 use crate::ast::{
-    unplaced, DeclId, DeclKind, Function, Key, NamedBlock, Program, ScopeId, Unplaced,
+    unplaced, DeclId, DeclKind, Expr, Function, GlobalDecl, Key, NamedBlock, Param, Program,
+    ScopeId, TypeDecl, Unplaced,
 };
 use crate::ast::{Name, SourceBody};
 use crate::diagnostics::Diagnostic;
@@ -228,21 +229,24 @@ impl<'a> Session<'a> {
             }
             Looked::Decl(DeclKind::Type, n) => {
                 let (_, t) = c.types.get(n.as_str())?;
-                let (name, module) = (&t.name, &t.module);
-                let (params, base, predicate) = (&t.type_params, &t.base, &t.predicate);
-                let (exported, predicate) = (t.exported, unplaced(predicate));
-                let (measure, bounds) = (&t.measure, &t.type_bounds);
-                write!(
-                    h,
-                    "{name}|{exported}|{module:?}|{params:?}|{bounds:?}|{base:?}|{predicate}|{measure:?}"
-                )
+                type_head(&mut h, t);
+                Ok(())
             }
             Looked::Decl(DeclKind::Global, n) => {
                 let (d, b) = c.globals.borrow().get(n).cloned()?;
                 let g = &self.program.globals[d.index()];
-                let (name, mutable, ty, module) = (&g.name, g.mutable, &g.ty, &g.module);
+                let GlobalDecl {
+                    name,
+                    mutable,
+                    ty,
+                    module,
+                    held,
+                    init: _,
+                    doc: _,
+                    line: _,
+                } = g;
                 let bound = (&b.ty, b.mutable);
-                write!(h, "{name}|{mutable}|{ty:?}|{module:?}|{bound:?}")
+                write!(h, "{name}|{mutable}|{ty:?}|{module:?}|{held:?}|{bound:?}")
             }
             Looked::Decl(DeclKind::Protocol, _) => return None,
             // A miss names no table, so a declaration of the name in any of
@@ -534,8 +538,8 @@ fn key(world: u64, tag: char, text: Text<'_>) -> u64 {
         Text::Fn(f) => {
             head(&mut h, f);
             let _ = write!(h, "{}|", f.col);
-            let mut w = Unplaced::new(&mut h, Some(f.line));
-            write!(w, "{:?}|{:?}", f.params, f.body)
+            let own = (&f.params, &f.ret_clause, &f.proof, &f.rules, &f.body);
+            write!(Unplaced::new(&mut h, Some(f.line)), "{own:?}")
         }
         Text::Block(b) => {
             let _ = write!(h, "{:?}|", b.name);
@@ -561,8 +565,7 @@ fn world(p: &Program) -> u64 {
         let _ = write!(h, "{}|{:?}|{:?}|", d.name, d.type_params, d.base);
     }
     for i in &p.impls {
-        let mut bounds: Vec<_> = i.type_bounds.iter().collect();
-        bounds.sort_by_key(|(tp, _)| *tp);
+        let bounds = &i.type_bounds;
         let (protocol, params, ty, assoc) = (&i.protocol, &i.type_params, &i.ty, &i.assoc);
         let _ = write!(h, "{protocol}|{params:?}|{bounds:?}|{ty:?}|{assoc:?}|");
         for f in &i.methods {
@@ -576,26 +579,116 @@ fn world(p: &Program) -> u64 {
     h.0.finish()
 }
 
-/// Writes what a reader of `f` reads: all of it but its body, its doc and
-/// its positions.
+/// Writes what a reader of `f` reads: all of it but its body, its proof, its
+/// docs and its positions. The pattern names every field, so a new one does not
+/// compile until it is written here, or in [`key`] for the function's own check.
 pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
-    let mut bounds: Vec<_> = f.type_bounds.iter().collect();
-    bounds.sort_by_key(|(tp, _)| *tp);
-    let params: Vec<_> = (f.params.iter())
-        .map(|p| (&p.name, p.capability, &p.ty, &p.effects))
-        .collect();
+    let Function {
+        name,
+        exported,
+        export_to,
+        module,
+        type_params,
+        type_bounds,
+        params,
+        ret,
+        ret_clause,
+        clause_bounds,
+        is_extern,
+        foreign,
+        is_export_extern,
+        is_gen,
+        is_mut,
+        caller_line,
+        is_intrinsic,
+        effects,
+        rules,
+        annotations: _,
+        proof: _,
+        body: _,
+        doc: _,
+        line: _,
+        col: _,
+    } = f;
     let flags = [
-        f.exported,
-        f.is_extern,
-        f.is_export_extern,
-        f.is_gen,
-        f.is_mut,
+        *exported,
+        *is_extern,
+        *is_export_extern,
+        *is_gen,
+        *is_mut,
+        *caller_line,
+        *is_intrinsic,
     ];
-    let (module, name, tps, ret) = (&f.module, &f.name, &f.type_params, &f.ret);
     let _ = write!(
         h,
-        "{module:?}|{name}|{tps:?}|{bounds:?}|{params:?}|{ret:?}|{flags:?}|"
+        "{module:?}|{name}|{type_params:?}|{type_bounds:?}|{ret:?}|{clause_bounds:?}|{flags:?}|\
+         {export_to:?}|{foreign:?}|{effects:?}|"
     );
+    for p in params {
+        let Param {
+            name,
+            capability,
+            ty,
+            clause,
+            effects,
+            default,
+            line: _,
+            col: _,
+            id: _,
+        } = p;
+        let _ = write!(h, "{name}|{capability:?}|{ty:?}|{effects:?}|{default:?}|");
+        clause_text(h, clause);
+    }
+    clause_text(h, ret_clause);
+    for r in rules.iter().flatten() {
+        let _ = write!(h, "{}|", r.name);
+    }
+}
+
+/// Writes what a reader of `t` reads: all of it but its docs, its positions and
+/// its `sum`, which its `base` and the declarations of its members give. The
+/// pattern names every field, as [`head`]'s does.
+fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
+    let TypeDecl {
+        name,
+        exported,
+        export_to,
+        module,
+        type_params,
+        type_bounds,
+        base,
+        predicate,
+        limit,
+        members,
+        annotations,
+        private_fields,
+        measure,
+        proved,
+        written,
+        released,
+        sum: _,
+        doc: _,
+        member_docs: _,
+        line: _,
+    } = t;
+    let _ = write!(
+        h,
+        "{name}|{exported}|{export_to:?}|{module:?}|{type_params:?}|{type_bounds:?}|{base:?}|\
+         {members:?}|{private_fields:?}|{measure:?}|{proved}|{written:?}|{released}|"
+    );
+    clause_text(h, predicate);
+    clause_text(h, limit);
+    if !annotations.is_empty() {
+        let _ = h.write_str(&unplaced(annotations));
+    }
+}
+
+/// Writes a clause without its positions, or `-` for none.
+fn clause_text(h: &mut impl std::fmt::Write, clause: &Option<Expr>) {
+    let _ = match clause {
+        Some(e) => write!(h, "{}|", unplaced(e)),
+        None => h.write_str("-|"),
+    };
 }
 
 /// A hasher that text is written into, so no fingerprint allocates its text.

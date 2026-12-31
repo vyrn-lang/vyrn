@@ -527,3 +527,80 @@ fn main() -> Int64 {
     assert_eq!(rechecked[3].0, always + 1, "moved: {:?}", rechecked[3]);
     assert_eq!(rechecked[4].0, always, "a doc: {:?}", rechecked[4]);
 }
+
+/// Each part of a function's or a type's head is in the keys of the bodies that
+/// read it, in an imported module and in the root: after an edit of one part the
+/// replay answers as a fresh check does.
+#[test]
+fn an_edit_of_any_part_of_a_head_rechecks_what_reads_it() {
+    const ROOT: &str = r#"import { print } from "std/io"
+import { K, inc, big, twice, gen, st } from "./recheckKit"
+fn f(n: Int64) -> Int64 effects trap { return inc(n) }
+fn main() -> Int64 {
+    print("\{f(1)} \{big(3)} \{twice(2)} \{gen(4)} \{st()} \{K { a: 1 } == K { a: 1 }}")
+    return 0
+}
+"#;
+    const KIT: &str = r#"import { max } from "std/math"
+export type K = { export a: Int64 }
+export fn inc(n: Int64) -> Int64 { return n + 1 }
+export fn big(n: Int64 where value > 0) -> Int64 { return twice(n) }
+export fn twice(n: Int64) -> Int64 where value == n + n { return n + n }
+export fn gen<T: Eq>(x: T) -> Bool { return x == x }
+let mut s = 1
+export fn st() -> Int64 { s = s + 1 return s }
+fn user() -> Int64 { return big(2) + max(1, 2) }
+"#;
+    // What each edit replaces in the module, and whether the check then refuses.
+    let kit = [
+        ("value == n + n", "value == zz", true),
+        ("value == n + n", "n", true),
+        ("value == n + n", "value == n", false),
+        (" where value == n + n", "", false),
+        (
+            "inc(n: Int64) -> Int64",
+            "inc(n: Int64) -> Int64 effects alloc",
+            false,
+        ),
+        ("st() -> Int64", "st() -> Int64 effects alloc", true),
+        ("value > 0", "value > 5", false),
+        ("value > 0", "value > \"a\"", true),
+        ("T: Eq", "T", true),
+        ("T: Eq", "T: Ord", false),
+        ("export fn inc", "fn inc", true),
+        ("export fn inc", "export to \"./other\" fn inc", true),
+        ("export a", "a", true),
+        ("import { max } from \"std/math\"", "", true),
+        ("let mut s", "let s", true),
+        (
+            "fn user",
+            "fn f(n: Int64) -> Int64 { return n }\nfn user",
+            false,
+        ),
+    ];
+    let path = common::examples_dir()
+        .join("fib.vyrn")
+        .canonicalize()
+        .unwrap();
+    let kit_path = path.with_file_name("recheckKit.vyrn");
+    let kit_path = OriginMaps::norm_path_key(&kit_path.to_string_lossy());
+    let step = |what, root: &str, kit: String, refused| Edit {
+        what,
+        root: root.to_string(),
+        overlays: HashMap::from([(kit_path.clone(), kit)]),
+        refused,
+    };
+    let mut edits = vec![step("the start", ROOT, KIT.to_string(), false)];
+    for (from, to, refused) in kit {
+        assert!(KIT.contains(from), "{from}");
+        edits.push(step(to, ROOT, KIT.replacen(from, to, 1), refused));
+        edits.push(step("back", ROOT, KIT.to_string(), false));
+    }
+    let own = "fn twice(n: Int64) -> Int64 where value == n + n { return n + n }\n\
+               fn main() -> Int64 { return twice(2) }\n";
+    let bad = own.replace("value == n + n", "value == zz");
+    edits.push(step("the root's own", own, KIT.to_string(), false));
+    edits.push(step("its clause", &bad, KIT.to_string(), true));
+    edits.push(step("back", own, KIT.to_string(), false));
+    replay(&path, edits);
+}
