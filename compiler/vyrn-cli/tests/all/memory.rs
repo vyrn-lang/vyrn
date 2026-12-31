@@ -3487,6 +3487,28 @@ fn start() -> Int64 { return "ab".byteLength }
     assert_eq!(ran, (Some(0), "b2 3 2 2 2 1\n".to_string()));
 }
 
+// A generic type at an argument of its own is nested, not recursive: it owns heap where
+// its parts do. One that owns none is a plain value, which a second name copies.
+#[test]
+fn a_nested_generic_record_owns_what_its_parts_do() {
+    let src = r#"import { print } from "std/io"
+type Two<T> = { a: T, b: T }
+type Tree<T> = { v: T, kids: Array<Tree<T>> }
+fn main() -> Int64 {
+    let deep = Two { a: Two { a: 1, b: 2 }, b: Two { a: 3, b: 4 } }
+    let one = deep
+    let two = deep
+    let text = Two { a: Two { a: "a\{deep.a.a}", b: "b" }, b: Two { a: "c", b: "d" } }
+    let copy = text.copy()
+    let tree = Tree { v: Two { a: 5, b: 6 }, kids: [Tree { v: Two { a: 7, b: 8 }, kids: [] }] }
+    print("\{one.a.b} \{two.b.b} \{copy.a.a} \{text.b.b} \{tree.kids[0].v.b}")
+    return 0
+}
+"#;
+    let want = "2 4 a1 d 8\n".to_string();
+    assert_eq!(audited_run("nestedgeneric", src), (Some(0), want));
+}
+
 // A union runs the release of the case it holds, once, wherever the union ends,
 // and a pattern takes the value apart only by a written `consume`.
 #[test]
