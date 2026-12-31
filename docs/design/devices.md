@@ -197,6 +197,30 @@ A turn of a few operations belongs on the threads at every size, because they
 work in the program's memory and the arrays have to cross to the GPU and back.
 A long turn wins on the T4 from about 64,000 turns.
 
+Up to 200 steps of collatz per lane on one Tesla T4 and on a group of two (driver 580,
+Vulkan) on 2026-12-31 at 7c6c8674, the fastest of three runs of 11 turns, in
+microseconds:
+
+| Lanes | `fill`, one | `fill`, two | `map`, one | `map`, two | 256 counters, one | 256 counters, two |
+|---|---|---|---|---|---|---|
+| 1,000 | 305 | 622 | 366 | 726 | 334 | 610 |
+| 64,000 | 731 | 1,142 | 952 | 1,359 | 750 | 1,127 |
+| 1,000,000 | 3,749 | 3,395 | 4,707 | 4,875 | 3,672 | 3,286 |
+| 4,000,000 | 15,540 | 11,655 | 18,978 | 17,926 | 14,433 | 11,445 |
+| 16,000,000 | 75,727 | 42,254 | 95,292 | 82,483 | 64,884 | 32,035 |
+
+Two GPUs take longer below about 1,000,000 of these lanes. `map` gains less, because
+each GPU gets the whole array.
+
+A `parallel` loop's totals are in the GPU's own memory while it runs. Before, each update
+crossed to the program's memory. On the same T4, 4,000,000 updates of 256 counters and
+a sum took 39,183 microseconds before and 7,031 after, and 16,000,000 lanes of
+collatz with counters took 138 ms before, on one GPU or on two. The counters in the
+table of `parallel` loops above were measured before.
+
+`robustBufferAccess` is on: a module that reads past an array gets a value of the
+program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
+
 ## What the language has, and lacks
 
 Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes
