@@ -623,9 +623,10 @@ pub(super) fn element(x: &Expr) -> Option<(&Expr, &Expr)> {
 /// `e`, a part of a clause of `of`, as the comparison of two windows of
 /// arrays ([`Term::Window`]): `all(k in 0..n, k != i ==> xs[from + k] ==
 /// ys[k])`, the guard optional, `from` (or `k + from`) on either side or
-/// neither, `ys.nth(k)` for the items a walk of `ys` meets ([`ITEMS`]), where `xs` and `ys` are arrays of any element type, names or
-/// `old(..)` of one, and `n`, `i` and `from` integer sums that do not read
-/// `k`. `None` where `e` has no such shape.
+/// neither, `ys.nth(k)` for the items a walk of `ys` meets ([`ITEMS`]), where
+/// `xs` and `ys` are arrays of any element type, names or `old(..)` of one,
+/// and `n`, `i` and `from` integer sums that do not read `k`. `None` where
+/// `e` has no such shape.
 pub(super) fn window(
     of: Of,
     e: &Expr,
