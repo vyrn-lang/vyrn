@@ -7,14 +7,22 @@ import { float64Bits, parseFloat64Range } from "std/num"
 export intrinsic type Float64
 
 impl Float64 {
-    /// `s` as a decimal number, correctly rounded: `1.5`, `-2`, `1e3`. `None`
-    /// for any other text. A number too large is `inf` and one too small a zero.
+    /// `s` as a decimal number, correctly rounded: `1.5`, `-2`, `1e3`. It also
+    /// reads `+1`, `.5` and `5.`.
+    /// `None` for any other text. A number too large is `inf` and one too small a zero.
     fn parse(s: String) -> Option<Float64> {
         return parseFloat64Range(s, 0, s.byteLength)
     }
 
     /// The square root, rounded to the nearest value. It is NaN below zero.
     intrinsic fn sqrt(self) -> Float64
+}
+
+test "parse reads a plus and a point with digits on one side" {
+    assertEq(Float64.parse("+1") ?? 0.0, 1.0)
+    assertEq(Float64.parse(".5") ?? 0.0, 0.5)
+    assertEq(Float64.parse("5.") ?? 0.0, 5.0)
+    assertEq(Float64.parse(".") ?? 7.0, 7.0)
 }
 
 test "floats round to the nearest double, ties to even" {

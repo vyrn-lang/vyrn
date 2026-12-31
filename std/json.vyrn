@@ -12,7 +12,7 @@
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, exactInt } from "std/num"
+import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/num"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -101,7 +101,7 @@ impl JsonNumber {
     fn toInt64(self) -> Option<Int64> {
         return match self.form {
             PlacedNumber(digits, places) => if places == 0 { Some(digits) } else { None },
-            WrittenNumber(text) => Int64.parse(text),
+            WrittenNumber(text) => signed(text, 0, text.byteLength, 64),
         }
     }
 }
@@ -131,7 +131,7 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
 }
 
 fn textFloat(text: String) -> Float64 {
-    return Float64.parse(text) ?? panic("json: a JSON number is a float's text")
+    return parseFloat64Range(text, 0, text.byteLength) ?? panic("json: a JSON number is a float's text")
 }
 
 /// What `scanNumber` read: the offset after the number, and in `fault` what is

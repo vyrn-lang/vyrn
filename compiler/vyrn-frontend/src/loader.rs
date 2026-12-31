@@ -9616,6 +9616,7 @@ impl<'a> Keys<'a> {
         match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
                 let known = self.nominal.get(n.as_str()) == Some(&true)
+                    || crate::checker::type_word(n)
                     || crate::prelude::ambient_type(n).is_some();
                 known.then(|| n.to_string())
             }
@@ -11617,6 +11618,34 @@ mod tests {
             std_root: Some("std".into()),
             ..Default::default()
         }
+    }
+
+    /// `Int64.parse(s)` names its type, so it links no other home that has a
+    /// `parse`. A local of the name is a value of its own type.
+    #[test]
+    fn a_call_on_a_type_word_reaches_that_type() {
+        let key = |body: &str| {
+            let text = format!("fn f(s: String) {{ {body} }}");
+            let (program, errors) = parser::parse_accum(crate::lexer::lex(&text).unwrap());
+            assert!(errors.is_empty(), "{body}");
+            let f = &program.functions[0];
+            let b = f.body.written().unwrap();
+            let mut key = None;
+            crate::ast::each_expr(b, &mut |e| {
+                if let Expr::Call { args, .. } = e {
+                    key = Keys::default().receiver(&f.params, b, &args[0]);
+                }
+                true
+            });
+            key
+        };
+        assert_eq!(key("Int64.parse(s)").as_deref(), Some("Int64"));
+        assert_eq!(key("Float32.parse(s)").as_deref(), Some("Float32"));
+        assert_eq!(
+            key("let Int64 = \"\" Int64.parse()").as_deref(),
+            Some("String")
+        );
+        assert_eq!(key("Other.parse(s)"), None);
     }
 
     #[test]
