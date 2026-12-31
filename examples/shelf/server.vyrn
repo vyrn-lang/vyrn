@@ -22,6 +22,7 @@ import { route } from pages("./server/routes")
 import { tw } from "std/tw"
 import * as theme from tw("./theme.json")
 import { print } from "std/io"
+import { logger } from "std/log"
 
 /// A middleware may answer a request outright (`Some`) or pass it along (`None`);
 /// the chain runs in registration order in front of routing.

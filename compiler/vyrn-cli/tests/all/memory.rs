@@ -209,6 +209,7 @@ fn main() -> Int64 {
     print(given)
     return n + second.id + f(1) + doubled
 }
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 "#;
 
@@ -783,6 +784,7 @@ fn shapes_fixture() -> String {
     format!(
         r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
+import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
 import {{ stringFromBytes }} from "std/text"
 
@@ -2736,7 +2738,7 @@ import { print } from "std/io"
 // and a stream closed unread.
 #[test]
 fn a_stream_releases_each_element_once() {
-    let src = r#"import { merge } from "std/stream"
+    let src = r#"import { fromArray, merge } from "std/stream"
 
 type R = { name: String, n: Int64 }
 
@@ -5337,4 +5339,36 @@ fn a_value_its_own_closure_reads_is_freed_when_it_is_replaced() {
         (run.status.code(), out.as_str(), err.as_ref()),
         (Some(0), "20 e0xctxbt e1xbtxct q0r1kr1zkr1zzk r1zzz 8\n", "")
     );
+}
+
+/// A stream that ends, is left or is closed unread frees its step and what the step
+/// captured, through every wrapper around it.
+#[test]
+fn a_stream_frees_what_its_step_captured() {
+    let src = r#"
+import { print } from "std/io"
+import { unfold, fromArray, take } from "std/stream"
+fn main() -> Int64 {
+    let tag = "a\{1}"
+    let words = ["x\{2}", "y\{3}", "z\{4}"]
+    for w in take(fromArray(words).map(w -> w + tag).filter(w -> w != tag), 2) {
+        print(w)
+    }
+    for n in unfold(0, c -> Some(tag.byteLength)).map(n -> n + tag.byteLength) {
+        print(n)
+        break
+    }
+    close(unfold(0, c -> Some(tag.copy())))
+    print(tag)
+    return 0
+}
+"#;
+    let dir = common::scratch("stream-captures");
+    let file = dir.join("main.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let mut run = common::vyrn();
+    run.arg("run").arg(&file).env("VYRN_LEAK_CHECK", "1");
+    let out = run.output().expect("vyrn run");
+    assert_eq!(common::norm(&out.stdout), "x2a1\ny3a1\n4\na1\n");
+    assert_eq!(common::norm(&out.stderr), "");
 }

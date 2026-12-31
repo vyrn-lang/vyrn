@@ -653,7 +653,7 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             """
     }
     if n.kind == "map" {
-        // An `Int64` key is the decimal text `toString` writes.
+        // A key is a `String` or the text `toString` writes.
         let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
         return vyrn"""
             VyrnRt_writeMark(out, '{')

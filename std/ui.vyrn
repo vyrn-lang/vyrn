@@ -31,11 +31,13 @@ import { vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDat
 import { el, empty, document, Html, Attr, A, El } from "std/html"
 import { checkContract, matchedMember } from "std/contract"
 import { report, reportHere, Severity, Error } from "std/diag"
-import { join } from "std/code"
+import { isIntegerKind, join } from "std/code"
 import { Request, Response } from "std/message"
 import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
 import { panic, assert, assertEq } from "std/assert"
 import { readFile, listDirKinds } from "std/fs"
+import { Parse } from "std/parse"
+import { urlDecode } from "std/codecs"
 
 /// A page-load failure. The router renders the nearest `error.vyx`, or a
 /// built-in error body, at `status`.
@@ -494,7 +496,7 @@ gen fn uiPageKeyOf(segs: Array<String>) -> String {
 }
 
 /// Static tokens literal, a param as its type's regex. The root is `/`.
-gen fn uiRoutePathBranch(segs: Array<String>, dynTypes: Array<String>) -> String {
+gen fn uiRoutePathBranch(segs: Array<String>, dynTypes: Array<UiRouteType>) -> String {
     if segs.length == 0 {
         return "/"
     }
@@ -502,8 +504,7 @@ gen fn uiRoutePathBranch(segs: Array<String>, dynTypes: Array<String>) -> String
     let mut k = 0
     for s in segs {
         if uiIsDynSeg(s) {
-            let ty = if k < dynTypes.length { dynTypes[k] } else { "Int64" }
-            parts.push(uiSegRegex(ty))
+            parts.push(uiSegRegex(dynTypes[k].read))
             k = k + 1
         } else {
             parts.push(uiRegexEscapeLit(s))
@@ -583,19 +584,18 @@ gen fn uiHelperNameOf(p: UiPageInfo) -> String {
 
 /// The path as a sum of string literals with a hole per dynamic segment:
 /// `/users/[id]` -> `"/users/" + "\{id}"`. A static run is a `String` hole, so
-/// no page path can inject code. A `String` param goes through `urlEncode` (RFC
+/// no page path can inject code. A param's text goes through `urlEncode` (RFC
 /// 3986 section 2.3), whose exact inverse is `urlDecode`, so a `/` in a value
-/// becomes `%2F`. An `Int64` spelling is all unreserved and is not encoded.
-gen fn uiDynHelperBody(segs: Array<String>, dynTypes: Array<String>) -> Code {
+/// becomes `%2F`. An integer's text is all unreserved and is not encoded.
+gen fn uiDynHelperBody(segs: Array<String>, dynTypes: Array<UiRouteType>) -> Code {
     let mut terms: Array<Code> = []
     let mut run = ""
     let mut k = 0
     for s in segs {
         run = run + "/"
         if uiIsDynSeg(s) {
-            let ty = if k < dynTypes.length { dynTypes[k] } else { "Int64" }
             let v = name(uiDynName(s))
-            let value = if ty == "String" { vyrn"urlEncode(\{v})" } else { vyrn"\{v}" }
+            let value = if isIntegerKind(dynTypes[k].read) { vyrn"\{v}" } else { vyrn"urlEncode(\{v}.toString())" }
             terms.push(vyrn"\{run}")
             terms.push(vyrn"\"\\{\{value}}\"")
             run = ""
@@ -610,12 +610,58 @@ gen fn uiDynHelperBody(segs: Array<String>, dynTypes: Array<String>) -> Code {
     return join(terms, vyrn" + ")
 }
 
-/// A route parameter's type: `uiSupportedParamType` admits only these two.
-gen fn uiParamType(spelling: String) -> Code {
-    if spelling == "String" {
-        return vyrn"String"
+/// The type of a route parameter: any type with an `impl Parse` and a text form
+/// (`Show`), or a refinement type over a scalar. `module` declares it, `""` for a
+/// builtin type; `read` is the type `parse` reads, the scalar a refinement type
+/// narrows or the type itself.
+type UiRouteType = { spelling: String, module: String, read: String }
+
+gen fn uiRouteType(spelling: String, module: String) -> UiRouteType {
+    return UiRouteType { spelling: spelling.copy(), module: module.copy(), read: spelling.copy() }
+}
+
+/// The type `spelling` of a page `iface` reflects.
+gen fn uiRouteTypeIn(iface: ModuleInterface, spelling: String) -> UiRouteType {
+    for t in iface.types {
+        if t.name == spelling {
+            // A reflected scalar's kind is its own name, and every other kind is
+            // lower case.
+            let kind = t.shape[0].kind
+            let scalar = kind[0] >= 'A' && kind[0] <= 'Z'
+            return UiRouteType { spelling: spelling.copy(), module: t.module.copy(), read: if scalar { kind.copy() } else { spelling.copy() } }
+        }
     }
-    return vyrn"Int64"
+    return uiRouteType(spelling, "")
+}
+
+/// One `Int64` a dynamic segment, until the page's own types are known.
+gen fn uiRouteInts(dyns: Array<String>) -> Array<UiRouteType> {
+    let mut out: Array<UiRouteType> = []
+    for d in dyns {
+        out.push(uiRouteType("Int64", ""))
+    }
+    return out
+}
+
+/// Parameter `k` of page `n` as generated code writes its type.
+gen fn uiParamType(p: UiPageInfo, n: Int64, k: Int64) -> Name {
+    let t = p.dynTypes[k]
+    return if t.module == "" { name(t.spelling) } else { name("uiType" + n.toString() + "_" + k.toString()) }
+}
+
+/// The imports [`uiParamType`]'s names come from.
+gen fn uiEmitTypeImports(p: UiPageInfo, n: Int64) -> Code {
+    let mut out = vyrn""
+    for k in 0..p.dynTypes.length {
+        let t = p.dynTypes[k]
+        if t.module != "" {
+            out = out + vyrn"""
+                import { \{name(t.spelling)} as \{uiParamType(p, n, k)} } from \{t.module}
+
+                """
+        }
+    }
+    return out
 }
 
 type UiFields = { names: Array<String>, types: Array<String> }
@@ -647,18 +693,34 @@ gen fn uiFieldType(f: UiFields, name: String) -> String {
     return ""
 }
 
-gen fn uiSupportedParamType(spelling: String) -> Bool {
-    return spelling == "Int64" || spelling == "String"
+/// Whether `spelling` is a type's name alone: a segment is one value, so it is no
+/// `Array<Int64>`, no record and no function.
+fn uiIsTypeName(spelling: String) -> Bool {
+    for b in bytes(spelling) {
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_') {
+            return false
+        }
+    }
+    return true
 }
 
-/// An integer for `Int64`; for `String`, a non-empty run of unreserved bytes
-/// and `%XX` escapes, which is `urlEncode`'s output alphabet, so a helper's
-/// result always validates.
-gen fn uiSegRegex(spelling: String) -> String {
-    if spelling == "String" {
-        return "([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+"
+/// An integer's own digits, so a link to `/users/ada` is refused where it is
+/// written. For any other type, a non-empty run of unreserved bytes and `%XX`
+/// escapes, which is `urlEncode`'s output alphabet, so a helper's result always
+/// validates.
+fn uiSegRegex(spelling: String) -> String {
+    if isIntegerKind(spelling) {
+        return if spelling.startsWith("U") { "(0|[1-9][0-9]*)" } else { "(0|-?[1-9][0-9]*)" }
     }
-    return "(0|-?[1-9][0-9]*)"
+    return "([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+"
+}
+
+/// The value a URL segment writes, or `None`, a 404. The text must be the one the
+/// value writes back, so a page has one address: `/users/7` and not `/users/07`.
+export to "./ui" fn uiParam<T: Parse + Show>(seg: String) -> Option<T> {
+    let Some(text) = urlDecode(seg) else { return None }
+    let Some(v) = T.parse(text) else { return None }
+    return if v.toString() == text { Some(v) } else { None }
 }
 
 gen fn uiHasFn(iface: ModuleInterface, name: String) -> Bool {
@@ -710,6 +772,16 @@ gen fn uiTypeModule(iface: ModuleInterface, name: String) -> String {
     return ""
 }
 
+/// The module the page at `modPath` imports as `spec`, as the router imports it:
+/// a relative path starts at the page's folder.
+gen fn uiBeside(modPath: String, spec: String) -> String {
+    if spec.startsWith("./") == false && spec.startsWith("../") == false {
+        return spec.copy()
+    }
+    let at = modPath.lastIndexOf("/") ?? 0
+    return modPath.substring(0, at) + "/" + spec
+}
+
 /// One finding: an error at line 1 of `file`, or at the generator call when
 /// `file` is `None` because the fault lies in no one page file.
 type UiErr = { file: Option<String>, message: String }
@@ -720,8 +792,8 @@ type UiPageInfo = {
     segs: Array<String>,
     urlPattern: String,
     dynNames: Array<String>,
-    // Parallel to `dynNames`: `Int64` or `String`.
-    dynTypes: Array<String>,
+    // Parallel to `dynNames`.
+    dynTypes: Array<UiRouteType>,
     // The page has data to load. For a `.vyx` page, the module `vyxPage`
     // writes wraps its `data` into the `load()` the router calls.
     hasLoad: Bool,
@@ -832,10 +904,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
     }
     let needParams = dyns.length > 0 || loadHasParams
 
-    let mut dynTypes: Array<String> = []
-    for d in dyns {
-        dynTypes.push("Int64")
-    }
+    let mut dynTypes = uiRouteInts(dyns)
 
     if needParams {
         if uiHasType(iface, "Params") == false {
@@ -857,8 +926,8 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
             let mut di = 0
             while di < dyns.length {
                 let t = uiFieldType(f, dyns[di])
-                if t.byteLength > 0 {
-                    dynTypes[di] = t
+                if t != "" && uiIsTypeName(t) {
+                    dynTypes[di] = uiRouteTypeIn(iface, t)
                 }
                 di = di + 1
             }
@@ -871,10 +940,10 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
                         "`Params` declares `\{fn2}`, and route `\{uiUrlPatternOf(segs)}` has no `[\{fn2}]` segment \u{2014} a `Params` field binds a dynamic segment, so add the segment or drop the field",
                     ))
                 }
-                if uiSupportedParamType(f.types[i]) == false {
+                if uiIsTypeName(f.types[i]) == false {
                     errs.push(uiPageErrAt(
                         srcPath,
-                        "`Params` field `\{fn2}` is `\{f.types[i]}`, which a URL segment cannot carry \u{2014} a route parameter is `Int64` or `String`",
+                        "`Params` field `\{fn2}` is `\{f.types[i]}`, which a URL segment cannot carry \u{2014} a route parameter is one value of a type that implements `Parse`",
                     ))
                 }
                 i = i + 1
@@ -1040,10 +1109,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
         ""
     }
     // As in `uiInspectPage`.
-    let mut dynTypes: Array<String> = []
-    for d in dyns {
-        dynTypes.push("Int64")
-    }
+    let mut dynTypes = uiRouteInts(dyns)
     if hasLoad && loadHasParams == false && dyns.length > 0 {
         errs.push(uiPageErrAt(
             srcPath,
@@ -1064,8 +1130,8 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
         while di < dyns.length {
             let mut ti = 0
             while ti < shape.paramNames.length {
-                if shape.paramNames[ti] == dyns[di] {
-                    dynTypes[di] = shape.paramTypes[ti].copy()
+                if shape.paramNames[ti] == dyns[di] && uiIsTypeName(shape.paramTypes[ti]) {
+                    dynTypes[di] = uiRouteType(shape.paramTypes[ti], uiBeside(modPath, shape.paramSpecs[ti]))
                 }
                 ti = ti + 1
             }
@@ -1080,10 +1146,10 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
                     "`params` declares `\{nm}`, and route `\{uiUrlPatternOf(segs)}` has no `[\{nm}]` segment \u{2014} a `params` field binds a dynamic segment, so add the segment or drop the field",
                 ))
             }
-            if uiSupportedParamType(shape.paramTypes[i]) == false {
+            if uiIsTypeName(shape.paramTypes[i]) == false {
                 errs.push(uiPageErrAt(
                     srcPath,
-                    "`params` field `\{nm}` is `\{shape.paramTypes[i]}`, which a URL segment cannot carry \u{2014} a route parameter is `Int64` or `String`",
+                    "`params` field `\{nm}` is `\{shape.paramTypes[i]}`, which a URL segment cannot carry \u{2014} a route parameter is one value of a type that implements `Parse`",
                 ))
             }
             i = i + 1
@@ -1134,10 +1200,7 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
 
 /// A `UiPageInfo` carrying only errors.
 gen fn uiPageErr(modPath: String, segs: Array<String>, dirPrefix: Array<String>, dyns: Array<String>, errs: Array<UiErr>) -> UiPageInfo {
-    let mut dynTypes: Array<String> = []
-    for d in dyns {
-        dynTypes.push("Int64")
-    }
+    let mut dynTypes = uiRouteInts(dyns)
     return UiPageInfo {
         modPath: modPath.copy(),
         segs: segs.copy(),
@@ -1489,7 +1552,6 @@ fn uiSegNeedsDecode(s: String) -> Bool {
     return false
 }
 
-/// The other reason, beside `uiAnyStrSeg`, the router imports `urlDecode`.
 gen fn uiAnyEncodedStatic(pages: Array<UiPageInfo>) -> Bool {
     for p in pages {
         for s in p.segs {
@@ -1502,9 +1564,8 @@ gen fn uiAnyEncodedStatic(pages: Array<UiPageInfo>) -> Bool {
 }
 
 /// The nested parse over the dynamic segments from position `k`, ending in
-/// `Some(<renderName><n>(args))`. A `String` segment is `urlDecode`d, the
-/// inverse of the helper's `urlEncode`; bytes that do not decode are `None`,
-/// the same 404 as a non-integer `Int64`.
+/// `Some(<renderName><n>(args))`. A segment [`uiParam`] or the type's own rule
+/// refuses is `None`, the 404.
 gen fn uiEmitDynMatch(p: UiPageInfo, k: Int64, n: Int64, renderName: String) -> Code {
     if k >= p.dynNames.length {
         return vyrn"Some(\{name(renderName + n.toString())}(\{join(uiDynArgs(p.dynNames), vyrn", ")}))"
@@ -1512,18 +1573,22 @@ gen fn uiEmitDynMatch(p: UiPageInfo, k: Int64, n: Int64, renderName: String) -> 
     let segIdx = uiDynSegIndex(p.segs, k)
     let v = uiNs("v", k)
     let inner = uiEmitDynMatch(p, k + 1, n, renderName)
-    if p.dynTypes[k] == "String" {
-        return vyrn"""
-            match urlDecode(segs[\{segIdx}]) {
+    let t = p.dynTypes[k]
+    let checked = if t.read == t.spelling {
+        inner
+    } else {
+        vyrn"""
+            match \{uiParamType(p, n, k)}?(\{v}) {
                 Some(\{v}) => \{inner},
                 None => None,
             }
             """
     }
+    let read = if t.read == t.spelling { uiParamType(p, n, k) } else { name(t.read) }
     return vyrn"""
-        match fromJson<UiRouteInt>(segs[\{segIdx}]) {
-            Valid(\{v}) => \{inner},
-            Invalid(issues) => None,
+        match uiParam<\{read}>(segs[\{segIdx}]) {
+            Some(\{v}) => \{checked},
+            None => None,
         }
         """
 }
@@ -1687,7 +1752,7 @@ gen fn uiRenderFn(p: UiPageInfo, n: Int64, fnName: String, layoutIdxs: Array<Int
     let mut params: Array<Code> = []
     let mut ai = 0
     while ai < p.dynNames.length {
-        params.push(vyrn"\{uiNs("v", ai)}: \{uiParamType(p.dynTypes[ai])}")
+        params.push(vyrn"\{uiNs("v", ai)}: \{uiParamType(p, n, ai)}")
         ai = ai + 1
     }
     let mut body = tail
@@ -1825,14 +1890,14 @@ gen fn uiEmitImport(p: UiPageInfo, n: Int64, kit: Option<UiKit>) -> Code {
 }
 
 /// `href<Route>(...)` for a dynamic route, `<route>Path()` for a static one.
-gen fn uiEmitTypedUrl(p: UiPageInfo) -> Code {
+gen fn uiEmitTypedUrl(p: UiPageInfo, n: Int64) -> Code {
     let helper = name(uiHelperNameOf(p))
     if p.dynNames.length > 0 {
         let mut params: Array<Code> = []
         let mut k = 0
         for s in p.segs {
             if uiIsDynSeg(s) {
-                params.push(vyrn"\{name(uiDynName(s))}: \{uiParamType(p.dynTypes[k])}")
+                params.push(vyrn"\{name(uiDynName(s))}: \{uiParamType(p, n, k)}")
                 k = k + 1
             }
         }
@@ -1851,13 +1916,22 @@ gen fn uiEmitTypedUrl(p: UiPageInfo) -> Code {
         """
 }
 
-/// A `String` segment puts `urlEncode` in the helper and `urlDecode` in the try fn.
-gen fn uiAnyStrSeg(pages: Array<UiPageInfo>) -> Bool {
+/// Whether a helper writes a segment through `urlEncode`.
+gen fn uiAnyEncoded(pages: Array<UiPageInfo>) -> Bool {
     for p in pages {
         for t in p.dynTypes {
-            if t == "String" {
+            if !isIntegerKind(t.read) {
                 return true
             }
+        }
+    }
+    return false
+}
+
+gen fn uiAnyDynamic(pages: Array<UiPageInfo>) -> Bool {
+    for p in pages {
+        if p.dynTypes.length > 0 {
+            return true
         }
     }
     return false
@@ -1910,7 +1984,7 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
 
     let mut i = 0
     while i < pages.length {
-        out = out + uiEmitImport(pages[i], i, kit)
+        out = out + uiEmitImport(pages[i], i, kit) + uiEmitTypeImports(pages[i], i)
         i = i + 1
     }
     let with = uiWith(kit)
@@ -1967,9 +2041,14 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
 
             """
     }
-    // The URL codec, only for a `String` segment or a static segment the wire
-    // carries percent-encoded.
-    if uiAnyStrSeg(pages) || uiAnyEncodedStatic(pages) {
+    if uiAnyDynamic(pages) {
+        out = out + vyrn"""
+            import { uiParam } from "std/ui"
+
+            """
+    }
+    // The URL codec, only for a segment the wire carries percent-encoded.
+    if uiAnyEncoded(pages) || uiAnyEncodedStatic(pages) {
         out = out + vyrn"""
             import { urlDecode, urlEncode } from "std/codecs"
 
@@ -1982,13 +2061,12 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
     }
     let pattern = "(" + String.join(branches, "|") + ")"
     out = out + vyrn"""
-        type UiRouteInt = Int64
         export type RoutePath = String where value =~ \{pattern}
 
         """
 
-    for p in pages {
-        out = out + uiEmitTypedUrl(p)
+    for k in 0..pages.length {
+        out = out + uiEmitTypedUrl(pages[k], k)
     }
 
     out = out + uiFixedRuntime()
@@ -2603,8 +2681,8 @@ export gen fn pagesClientWith(dir: String, own: String, kit: String) -> Code {
 }
 
 /// The text of [`uiDynHelperBody`], for a test.
-gen fn uiHelperBodyText(segs: Array<String>, dynTypes: Array<String>) -> String {
-    return render(uiDynHelperBody(segs, dynTypes))
+gen fn uiHelperBodyText(segs: Array<String>, ty: String) -> String {
+    return render(uiDynHelperBody(segs, [uiRouteType(ty, "")]))
 }
 
 /// The text of page 0's [`uiEmitTryFn`], for a test.
@@ -2617,8 +2695,8 @@ test "route segments and dynamic detection" {
     assertEq(uiCollisionKey(["users", "[id]"]), "/users/:")
     assert(uiIsDynSeg("[id]"))
     assertEq(uiDynName("[id]"), "id")
-    assertEq(uiRoutePathBranch(["users", "[id]"], ["Int64"]), "/users/(0|-?[1-9][0-9]*)")
-    assertEq(uiRoutePathBranch(["p", "[id]"], ["String"]), "/p/([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+")
+    assertEq(uiRoutePathBranch(["users", "[id]"], [uiRouteType("Int64", "")]), "/users/(0|-?[1-9][0-9]*)")
+    assertEq(uiRoutePathBranch(["p", "[id]"], [uiRouteType("String", "")]), "/p/([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+")
     assertEq(uiRoutePathBranch([], []), "/")
     assertEq(uiWirePatternOf(["users", "[id]"]), "/users/{id}")
     assertEq(uiWirePatternOf(["raw", "[id]"]), "/raw/{id}")
@@ -2627,13 +2705,24 @@ test "route segments and dynamic detection" {
     assertEq(uiPageKeyOf([]), "index")
 }
 
-test "String param types are supported and shape their segment regex" {
-    assert(uiSupportedParamType("String"))
-    assert(uiSupportedParamType("Int64"))
-    assertEq(uiSupportedParamType("Float64"), false)
+test "a segment's pattern comes from its type" {
     // `urlEncode`'s output alphabet: a raw space or a bare `%` fails.
     assertEq(uiSegRegex("String"), "([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+")
-    assertEq(uiSegRegex("Int64"), "(0|-?[1-9][0-9]*)")
+    assertEq(uiSegRegex("Interval"), uiSegRegex("String"))
+    assertEq(uiSegRegex("Int8"), "(0|-?[1-9][0-9]*)")
+    assertEq(uiSegRegex("UInt32"), "(0|[1-9][0-9]*)")
+    assert(uiIsTypeName("Level2"))
+    assert(!uiIsTypeName("Array<Int64>"))
+}
+
+test "a segment is the one text its value writes" {
+    assertEq(uiParam<Int64>("7") ?? 0, 7)
+    assertEq(uiParam<UInt8>("255") ?? 0, 255)
+    assertEq(uiParam<String>("a%2Fb") ?? "", "a/b")
+    assertEq(uiParam<Bool>("true") ?? false, true)
+    assert(uiParam<Int64>("07") == None)
+    assert(uiParam<UInt8>("256") == None)
+    assert(uiParam<String>("%zz") == None)
 }
 
 test "typed-URL helper names and bodies" {
@@ -2641,8 +2730,8 @@ test "typed-URL helper names and bodies" {
     assertEq(uiStaticHelperName(["items"]), "itemsPath")
     assertEq(uiDynHelperName(["users", "[id]"]), "hrefUsersId")
     assertEq(uiDynHelperName(["[area]", "[page]"]), "hrefAreaPage")
-    assertEq(uiHelperBodyText(["users", "[id]"], ["Int64"]), "\"/users/\" + \"\\{id}\"")
-    assertEq(uiHelperBodyText(["tags", "[name]"], ["String"]), "\"/tags/\" + \"\\{urlEncode(name)}\"")
+    assertEq(uiHelperBodyText(["users", "[id]"], "Int64"), "\"/users/\" + \"\\{id}\"")
+    assertEq(uiHelperBodyText(["tags", "[name]"], "String"), "\"/tags/\" + \"\\{urlEncode(name.toString())}\"")
 }
 
 test "a slug converts to an identifier, and an alphanumeric slug is unchanged" {
@@ -2668,12 +2757,6 @@ test "two slugs may reach one helper name \u{2014} that is the collision to repo
     assertEq(uiStaticHelperName(["about-us"]), uiStaticHelperName(["aboutUs"]))
 }
 
-test "a dynamic segment takes Int64 or String" {
-    assert(uiSupportedParamType("Int64"))
-    assert(uiSupportedParamType("String"))
-    assertEq(uiSupportedParamType("Float64"), false)
-}
-
 test "uiStem and route mapping" {
     assertEq(uiStem("index.vyrn"), "index")
     assertEq(uiStem("[id].vyrn"), "[id]")
@@ -2685,7 +2768,7 @@ test "dispatch order answers a static route before a catch-all at the same depth
     // `[slug].vyx` often lists before `about.vyx`; listing order would let it
     // shadow /about.
     let about = UiPageInfo { modPath: "routes/about", segs: ["about"], urlPattern: "/about", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
-    let catchAll = UiPageInfo { modPath: "routes/[slug]", segs: ["[slug]"], urlPattern: "/:slug", dynNames: ["slug"], dynTypes: ["String"], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
+    let catchAll = UiPageInfo { modPath: "routes/[slug]", segs: ["[slug]"], urlPattern: "/:slug", dynNames: ["slug"], dynTypes: [uiRouteType("String", "")], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
     let order = uiDispatchOrder([catchAll, about])
     assertEq(order.length, 2)
     assertEq(order[0], 1)

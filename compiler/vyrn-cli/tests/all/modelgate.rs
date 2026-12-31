@@ -122,7 +122,7 @@ fn gate_root(rel: &str, t: &mut Tally) {
             &opts,
             &vyrn_frontend::loader::DiskResolver as _,
         );
-        vyrn_frontend::gen::translate(&program, with, fns, &[], Some(&*engine), Some(linker))
+        vyrn_frontend::gen::translate(&program, with, fns, Some(&*engine), Some(linker))
     })
     .expect("the root compiles");
     let run = vyrn_cli::wasmrun::Run {

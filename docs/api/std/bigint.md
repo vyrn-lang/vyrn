@@ -31,15 +31,6 @@ fn BigInt.of(n: Int64) -> BigInt
 
 The number `n`.
 
-## BigInt.parse
-
-```vyrn
-fn BigInt.parse(s: String) -> Option<BigInt>
-```
-
-The number `s` writes in decimal, with an optional `-` or `+`; `None`
-for any other text.
-
 ## BigInt.toInt64
 
 ```vyrn

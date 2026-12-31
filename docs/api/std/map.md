@@ -24,7 +24,7 @@ order.
 ## Map.keys
 
 ```vyrn
-fn Map.keys<K, V>(self: Map<K, V>) -> Array<K> where all(i in 0..value.length, @has(..)) && forall j: K, @has(..) ==> any(i in 0..value.length, value[i] == j)
+fn Map.keys<K, V>(self: Map<K, V>) -> Array<K> where value.length == self.length && all(i in 0..value.length, value[i] == nth(..)) && all(i in 0..value.length, @has(..)) && forall j: K, @has(..) ==> any(i in 0..value.length, value[i] == j)
 ```
 
 A new array with a copy of each key, in the order the keys were

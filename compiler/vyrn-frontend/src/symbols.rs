@@ -338,6 +338,8 @@ pub struct CostLine {
     pub line: usize,
     /// The verb's key in a profile's sites (`vyrn_lower::insight::Verb::word`).
     pub verb: &'static str,
+    /// Whether a run counts blocks for the row (`Verb::blocks`).
+    pub blocks: bool,
     /// The deepest loop nest among the line's facts of this verb.
     pub depth: u32,
     /// The row in a few plain words, for an inlay label.
@@ -1704,11 +1706,10 @@ pub fn prelude_document(
     for b in crate::prelude::builtins() {
         lines.push(String::new());
         lines.extend(row_says(b).map(|(_, doc)| format!("/// {doc}")));
-        for (route, verb) in [(b.route, "Runs"), (b.gen_route, "A generator runs")] {
-            let Some(route) = route else { continue };
+        if let Some(route) = b.gen_route {
             let at = route_site(route, std_root, resolver).and_then(|(f, l)| link(&f, l));
             let at = at.map(|l| format!(" at {l}")).unwrap_or_default();
-            lines.push(format!("/// {verb} `{route}`{at}"));
+            lines.push(format!("/// A generator runs `{route}`{at}"));
         }
         let decl = row_declaration(b, &sp);
         let col = decl
@@ -1878,12 +1879,9 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             doc: d.doc.clone(),
         }));
     }
-    // A builtin a call names bare (`toJson`, `args`), by the contract hover
-    // shows. One with a home is left out, as an `export to` is.
-    for b in crate::prelude::builtins()
-        .iter()
-        .filter(|b| b.home.is_none())
-    {
+    // A builtin a call names bare (`toJson`, `appPath`), by the contract hover
+    // shows.
+    for b in crate::prelude::builtins() {
         if let (Some(f), false) = (&b.sig, b.name.starts_with('@')) {
             out.push(Completion {
                 label: b.name.to_string(),
@@ -4497,7 +4495,7 @@ fn mods_default_lib() -> SemMods {
 }
 
 /// A built-in method or function the checker handles inline, such as
-/// `Array.push` or `Logger.info`: a [`crate::prelude::Builtin`] row with hover
+/// `Array.push`: a [`crate::prelude::Builtin`] row with hover
 /// text, named by its method spelling. It has no definition site.
 #[derive(Clone)]
 struct BuiltinMethod {

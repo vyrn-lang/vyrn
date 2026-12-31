@@ -57,7 +57,7 @@ const PROFILE: &[(&str, Instrument)] = &[
 /// The flags every command shares, each also set by an environment variable.
 /// `real_main` takes them off the command line once; nothing else reads them
 /// from the command line or the environment.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct GlobalFlags {
     /// `--offline` or `VYRN_OFFLINE`: never touch the network; a lock or cache
     /// miss is an error.
@@ -72,6 +72,10 @@ struct GlobalFlags {
     profile: Option<Instrument>,
     /// `--wasm-opt`: [`wasm_opt`] rewrites each module a build emits.
     wasm_opt: bool,
+    /// Each `--set module.name=value`: a setting and its value.
+    set: Vec<(String, String)>,
+    /// Whether the command is `vyrn build`, which also reads the manifest's `build`.
+    builds: bool,
 }
 
 impl GlobalFlags {
@@ -139,6 +143,25 @@ impl GlobalFlags {
         if let Some((i, how)) = at {
             args.remove(i + 2);
             flags.profile = Some(how);
+        }
+        flags.builds = args.get(1).is_some_and(|a| a == "build");
+        // A flag of `run` after the file is the program's own here too.
+        let own = |args: &[String]| match passes {
+            true => (args.iter().skip(2))
+                .take_while(|a| a.starts_with('-') || a.contains('='))
+                .count(),
+            false => args.len().saturating_sub(2),
+        };
+        while let Some(i) = (args.iter().skip(2).take(own(args))).position(|a| a == "--set") {
+            let given = args.get(i + 3).and_then(|v| v.split_once('='));
+            let Some((at, value)) = given.map(|(a, v)| (a.to_string(), v.to_string())) else {
+                eprintln!(
+                    "error: --set takes a setting and its value, such as `std/log.lowest=Warn`"
+                );
+                return Err(ExitCode::from(2));
+            };
+            args.drain(i + 2..=i + 3);
+            flags.set.push((at, value));
         }
         Ok(flags)
     }
@@ -418,6 +441,7 @@ const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--native-target", Some("target"), "the native build's microarchitecture, over vyrn.json's `nativeTarget` (also VYRN_NATIVE_TARGET)"),
     Flag("--profile", None, "what `run`, `test`, `serve` or `dev` executed and allocated, per function, line and call path, for `vyrn profile`; elsewhere, the time of each compile phase. Under `run` it counts only before the file, so a program can take its own"),
     Flag("--profile=time", None, "the same report of wall time, sampled on the module a plain run executes"),
+    Flag("--set", Some("module.name=value"), "gives a build setting its value, such as std/log.lowest=Warn; of `run`, before the file"),
     Flag("--wasm-opt", None, "runs Binaryen's `wasm-opt -O3` over the module `build`, `bench` and `dev` emit (the `binaryen` pin, tools/, or $VYRN_WASM_OPT)"),
 ];
 
@@ -468,7 +492,6 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
-        Flag("--set", Some("name,.."), "settings the program's translators read, such as native-float for std/spirv"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
@@ -729,7 +752,7 @@ impl Call {
     /// Neither exists: printed with the usage line, exit 2. The project's own
     /// errors as [`Project::of`].
     fn root(&self) -> Result<(Project, String), ExitCode> {
-        let p = Project::of(self.file.as_deref(), self.flags)?;
+        let p = Project::of(self.file.as_deref(), self.flags.clone())?;
         match self.file.clone().or_else(|| p.main()) {
             Some(path) => Ok((p, path)),
             None => Err(self.refuse("no input file, and no vyrn.json with a `main` found")),
@@ -914,10 +937,6 @@ struct Project {
     /// The diagnostics of each load as JSON objects, for `check --json`; `None`
     /// prints them to stderr instead.
     json: Option<std::cell::RefCell<Vec<String>>>,
-    /// The names `--set` gives this build, which a translator reads.
-    settings: Vec<String>,
-    /// The settings the translators this project ran say they read.
-    read: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
 
 impl Project {
@@ -932,16 +951,7 @@ impl Project {
         let (engine, root) = (engine(), dos_to_slash(root));
         compile(&|with, code| {
             let linker = (root.as_str(), &self.opts, &self.resolver as _);
-            let made = vyrn_frontend::gen::translate(
-                program,
-                with,
-                code,
-                &self.settings,
-                Some(&*engine),
-                Some(linker),
-            )?;
-            (self.read.borrow_mut()).extend(made.reads.iter().cloned());
-            Ok(made)
+            vyrn_frontend::gen::translate(program, with, code, Some(&*engine), Some(linker))
         })
     }
 
@@ -952,21 +962,9 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
-        let made = self.translating(root, program, |t| {
+        self.translating(root, program, |t| {
             vyrn_codegen::direct::compile(program, world, t)
-        })?;
-        let read = self.read.borrow();
-        let Some(unread) = self.settings.iter().find(|s| !read.contains(*s)) else {
-            return Ok(made);
-        };
-        let known: Vec<String> = read.iter().map(|s| format!("`{s}`")).collect();
-        let known = match known.is_empty() {
-            true => String::new(),
-            false => format!(", only {}", known.join(", ")),
-        };
-        Err(format!(
-            "the program's translators read no setting `{unread}`{known}"
-        ))
+        })
     }
 
     /// The project that governs `file`'s directory, or the working directory's
@@ -1009,20 +1007,32 @@ impl Project {
             }
             None => dir.join("vyrn.lock"),
         };
-        let resolver = remote::RemoteResolver {
+        let mut resolver = remote::RemoteResolver {
             lock: std::cell::RefCell::new(remote::Lock::load(lock)?),
             project_dir: manifest.as_ref().map(|m| m.dir.clone()),
             offline: flags.offline,
             seen: None,
+            settings: Default::default(),
         };
+        let mut given = Vec::new();
+        if let Some(m) = &manifest {
+            given.extend_from_slice(&m.settings);
+            if flags.builds {
+                given.extend_from_slice(&m.build_settings);
+            }
+        }
+        given.extend_from_slice(&flags.set);
+        if !given.is_empty() {
+            let root = manifest.as_ref().map_or("", |m| m.dir.as_str());
+            let settings = vyrn_frontend::settings::Settings::new(&given, root, &opts, &resolver)?;
+            resolver.settings = settings;
+        }
         Ok(Project {
             manifest,
             opts,
             resolver,
             flags,
             json: None,
-            settings: Vec::new(),
-            read: Default::default(),
         })
     }
 
@@ -1164,9 +1174,10 @@ impl Project {
             ..self.opts.clone()
         };
         let key = dos_to_slash(root);
+        let source = self.resolver.settings.apply(&key, source.to_string());
         let engine = Some(&*engine());
         let loaded =
-            vyrn_lower::load_admitting(source, &key, &opts, &self.resolver, engine, admitted);
+            vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted);
         self.reported(root, loaded)
     }
 
@@ -1270,7 +1281,7 @@ fn scaffold(call: &Call) -> Outcome {
 /// module and the status of each of its members; it exits 1 when the file is
 /// in no role.
 fn why_cmd(call: &Call) -> Outcome {
-    let (flags, file) = (call.flags, call.arg().unwrap_or_default());
+    let (flags, file) = (call.flags.clone(), call.arg().unwrap_or_default());
     if let Some(cap) = call.value("--capability") {
         return why_capability(flags, cap, file);
     }
@@ -1643,6 +1654,7 @@ fn routes_cmd(call: &Call) -> Outcome {
         host_calls: &["mountedRows"],
         ..p.opts.clone()
     };
+    let source = p.resolver.settings.apply(&root_key, source);
     match vyrn_lower::load(&source, &root_key, &opts, &p.resolver, Some(&*engine()))
         .map_err(|d| d.first().map(|d| d.message.clone()).unwrap_or_default())
         .and_then(|program| mounted_routes_wasm(&p, &root_key, &program))
@@ -2269,19 +2281,15 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
     let map = p.manifest.as_ref().and_then(|m| m.audience.as_ref());
 
     println!("{path}");
-    // The compiler declares the audience of these modules, by path identity
-    // as the loader's fence does; no manifest has a say.
-    let fenced = std_root().and_then(|root| {
-        use vyrn_frontend::loader::{fence_audience, FENCES};
-        let is = |spec: &str| {
-            real_path(&format!("{root}/{}.vyrn", &spec["std/".len()..])).as_deref() == Some(&*path)
-        };
-        let (_, readers, _) = FENCES.iter().find(|(spec, ..)| is(spec))?;
-        let who = fence_audience(readers);
-        Some(format!("{who}, declared by the compiler"))
+    // A module that names its importers has no other audience; no manifest has a say.
+    let named = std::fs::read_to_string(&path).ok().and_then(|text| {
+        let tokens = vyrn_frontend::lexer::lex(&text).ok()?;
+        let to = vyrn_frontend::parser::parse_accum(tokens).0.module_to;
+        let named: Vec<String> = to.iter().map(|m| format!("`{m}`")).collect();
+        (!named.is_empty()).then(|| named.join(", "))
     });
-    match (&fenced, &map) {
-        (Some(who), _) => println!("  audience: {who}"),
+    match (&named, &map) {
+        (Some(who), _) => println!("  audience: {who}, named by its `export module to`"),
         (None, Some(map)) => {
             let v = vyrn_frontend::audience::audience_of(&path, map, &mut |p| map.real(p));
             println!(
@@ -2326,10 +2334,8 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
 fn why_capability(flags: GlobalFlags, cap: &str, name: &str) -> Outcome {
     use vyrn_frontend::floor::{self, Capability};
     let Some(cap) = Capability::parse(cap) else {
-        eprintln!(
-            "error: unknown capability `{cap}` (expected one of: {})",
-            floor::CAPABILITIES
-        );
+        let known = Capability::ALL.map(Capability::name).join(", ");
+        eprintln!("error: unknown capability `{cap}` (expected one of: {known})");
         return Err(ExitCode::from(2));
     };
     // An entry's path or an artifact's name. File identity first, so two
@@ -2491,12 +2497,9 @@ fn rel_to(path: &str, base: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// The directories that hold no source of the project's: build output and vendored trees.
-const SKIPPED: &[&str] = &["target", "vendor", "node_modules"];
-
 /// Every file under `dir` with one of the extensions `exts`, or any file when
-/// `exts` is empty, as sorted slash paths. Hidden directories, build output
-/// and vendored trees are skipped: they are not the project.
+/// `exts` is empty, as sorted slash paths. What is not the project's
+/// ([`vyrn_frontend::manifest::holds_no_source`]) is skipped.
 fn files_under(dir: &Path, exts: &[&str]) -> Vec<String> {
     fn walk(dir: &Path, exts: &[&str], out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -2506,7 +2509,7 @@ fn files_under(dir: &Path, exts: &[&str]) -> Vec<String> {
             let (p, name) = (e.path(), e.file_name());
             let name = name.to_string_lossy();
             if p.is_dir() {
-                if !(name.starts_with('.') || SKIPPED.contains(&&*name)) {
+                if !vyrn_frontend::manifest::holds_no_source(&name) {
                     walk(&p, exts, out);
                 }
             } else if exts.is_empty() || p.extension().is_some_and(|x| exts.iter().any(|e| x == *e))
@@ -2783,7 +2786,7 @@ fn print_toolchain(start: &Path, pins: &[(String, String)]) {
 /// that declares no artifacts is not an error: it prints the toolchain alone.
 fn deps(call: &Call) -> Outcome {
     let name = call.arg();
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found upward from here");
         return Err(ExitCode::FAILURE);
@@ -2867,7 +2870,7 @@ fn deps(call: &Call) -> Outcome {
 /// The input need only lex. A file that does not is reported and left
 /// untouched; the others still format, and the exit is non-zero.
 fn fmt_cmd(call: &Call) -> Outcome {
-    let flags = call.flags;
+    let flags = call.flags.clone();
     // A converter, not a formatter run: it prints and writes nothing.
     if let Some(path) = call.value("--from-json") {
         return from_json_cmd(
@@ -2985,6 +2988,7 @@ fn fmt_cmd(call: &Call) -> Outcome {
 /// is then exactly what `vyrn fmt` leaves behind.
 const FROM_JSON_SRC: &str = r#"import { parseJson } from "std/jsonread"
 import { jsonToVon } from "std/von"
+import { args } from "std/env"
 import { print } from "std/io"
 import { panic } from "std/assert"
 
@@ -3095,7 +3099,7 @@ fn discover_doc_modules(
     if let Some(dir) = target.filter(|t| Path::new(t).is_dir()) {
         return scan_doc_dir(dir, "");
     }
-    let p = Project::of(target, call.flags)?;
+    let p = Project::of(target, call.flags.clone())?;
     if let Some(root) = target.map(str::to_string).or_else(|| p.main()) {
         return closure_doc_modules(&p, &root, with_std);
     }
@@ -3571,7 +3575,7 @@ fn add(call: &Call) -> Outcome {
             .unwrap_or_else(|| "dep".to_string()),
     };
 
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found \u{2014} run `vyrn new` or create one first");
         return Err(ExitCode::FAILURE);
@@ -3728,8 +3732,8 @@ fn verify_tool(
 /// what the caches miss, verifies every byte against the lock, and refuses a
 /// mismatch.
 fn update(call: &Call) -> Outcome {
-    let (flags, alias, locked) = (call.flags, call.arg(), call.has("--locked"));
-    let p = Project::of(None, flags)?;
+    let (flags, alias, locked) = (call.flags.clone(), call.arg(), call.has("--locked"));
+    let p = Project::of(None, flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found");
         return Err(ExitCode::FAILURE);
@@ -3843,7 +3847,7 @@ fn laws_cmd(call: &Call) -> Outcome {
 /// or with `--check` verifies each is there.
 fn vendor(call: &Call) -> Outcome {
     let check = call.has("--check");
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found");
         return Err(ExitCode::FAILURE);
@@ -4480,20 +4484,15 @@ fn serve_cmd(call: &Call) -> Outcome {
 /// `fn handle(req: Request) -> Response`, spelled exactly, and whether it has a
 /// `main`.
 fn serves(source: &str) -> (bool, bool) {
-    use vyrn_frontend::ast::Type;
     let Ok(tokens) = vyrn_frontend::lexer::lex(source) else {
         return (false, false);
     };
     let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
-    let handle = |f: &vyrn_frontend::ast::Function| {
-        f.name == "handle"
-            && !f.is_extern
-            && f.params.len() == 1
-            && f.params[0].ty == Type::Named("Request".into())
-            && f.ret == Type::Named("Response".into())
-    };
     let fns = &program.functions;
-    (fns.iter().any(handle), fns.iter().any(|f| f.name == "main"))
+    (
+        fns.iter().any(|f| f.is_served()),
+        fns.iter().any(|f| f.name == "main"),
+    )
 }
 
 /// `source`, with [`SERVER_MAIN`] where it has a `handle` and no `main`.
@@ -4508,9 +4507,9 @@ fn with_server_main(source: String) -> String {
 enum Served {
     /// The sequential loop's one resident instance.
     One(wasmrun::Resident),
-    /// The `--workers` module, whose `main` returns 0 at once, and the run
-    /// each worker starts its own instance of it with.
-    Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run)>),
+    /// The `--workers` module, the run of each worker's instance, and what `main` left,
+    /// which each goes on from.
+    Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run, wasmrun::Left)>),
 }
 
 /// The run every instance of a served `root` starts with.
@@ -4527,10 +4526,10 @@ fn serve_run(root: &str) -> wasmrun::Run {
 ///
 /// Without `workers`, `main` runs on the instance that answers every request,
 /// so each request sees what `main` wrote. With it, `main` runs on a setup
-/// instance that is then dropped, and the workers run a copy whose `main`
-/// returns 0: each still initializes its module state and none repeats
-/// `main`'s effects. Sound only because [`refuse_workers_if_stateful`] proved
-/// `handle` touches no module state.
+/// instance that is then dropped, and each worker goes on from a copy of its
+/// memory: the state is the same in all, a random initializer's included, and
+/// `main`'s effects happen once. It stays the same because
+/// [`refuse_workers_if_stateful`] showed that `handle` stores into none.
 ///
 /// # Errors
 ///
@@ -4542,7 +4541,6 @@ fn serve_build(
     (workers, how): (bool, Option<Instrument>),
     what: &str,
 ) -> Result<Served, String> {
-    use vyrn_frontend::ast::{Block, Expr, Id, Stmt};
     let (handle, main) = serves(source);
     if !handle {
         // The load's own errors come first: they may be why.
@@ -4574,29 +4572,25 @@ fn serve_build(
         ));
     }
     let bytes = p.compile(root, &program, world).map_err(said)?;
-    let (res, code) = wasmrun::start(&bytes, &run, None).map_err(said)?;
+    let module = wasmrun::compile(&bytes, run.gauge()).map_err(said)?;
+    let (res, code) = wasmrun::start_on(&module, &run, None).map_err(said)?;
     if code != 0 {
         return Err(said(format!("main returned {code}, aborting {what}")));
     }
     if !workers {
         return Ok(Served::One(res));
     }
-    let mut quiet = program;
-    if let Some(main) = quiet
-        .functions
-        .iter_mut()
-        .find(|f| f.name == "main" && f.module.is_none())
-    {
-        main.body = vyrn_frontend::ast::Body::Written(Block {
-            id: Id::NEW,
-            stmts: vec![Stmt::ret(Expr::int(0), main.line)],
-        });
-    }
-    quiet.number();
-    let quiet_world = vyrn_lower::analyze(&quiet);
-    let bytes = p.compile(root, &quiet, quiet_world).map_err(said)?;
-    let module = wasmrun::compile(&bytes, wasmrun::Gauge::None).map_err(said)?;
-    Ok(Served::Pool(std::sync::Arc::new((module, serve_run(root)))))
+    let left = res.left(&module).map_err(|why| {
+        said(format!(
+            "`--workers` starts each worker from a copy of the memory `main` leaves, and this \
+             program {why} before it serves, which no copy holds \u{2014} run without `--workers`"
+        ))
+    })?;
+    Ok(Served::Pool(std::sync::Arc::new((
+        module,
+        serve_run(root),
+        left,
+    ))))
 }
 
 /// The one serving path of `vyrn serve` and `vyrn dev`: binds `--port`, builds
@@ -4666,12 +4660,8 @@ fn serve_loop(
         let mut all = Vec::new();
         for i in 0..n {
             let (pool, hosted) = (&pool, &hosted);
-            let start = move |(m, run): &(_, _)| match wasmrun::start_on(m, run, None) {
-                Ok((res, 0)) => Some(res),
-                Ok((_, code)) => {
-                    eprintln!("error: worker {i}: main returned {code}");
-                    None
-                }
+            let start = move |(m, run, left): &(_, _, _)| match wasmrun::resume(m, run, left) {
+                Ok(res) => Some(res),
                 Err(e) => {
                     eprintln!("error: worker {i}: {e}");
                     None
@@ -4751,8 +4741,9 @@ fn serve_instance(
     }
 }
 
-/// The `--workers` gate: `handle` must reach no module state, transitively,
-/// by the effect judgment's `module-state` verdict. Returns the refusal with
+/// The `--workers` gate: `handle` must store into no module state, transitively,
+/// by the effect judgment. State it only reads is the same in every worker ([`wasmrun::resume`]).
+/// Returns the refusal with
 /// the call path, or `None` when workers are sound. Other effects (`print`,
 /// file I/O) are allowed: each output line stays atomic.
 fn refuse_workers_if_stateful(
@@ -4760,8 +4751,9 @@ fn refuse_workers_if_stateful(
     world: &vyrn_lower::World,
 ) -> Option<String> {
     // The loader renames the root's `handle` apart when an import declares one.
-    let handle = (program.functions.iter())
-        .find(|f| f.module.is_none() && program.spellings.written(&f.name) == "handle")?;
+    let handle = (program.functions.iter()).find(|f| {
+        f.module.is_none() && program.spellings.written(&f.name) == vyrn_frontend::ast::SERVED
+    })?;
     let (path, global) = world.state_path(world.fn_id(&handle.name)?)?;
     let rows = world.fn_rows();
     let written = |n: &str| program.spellings.written(n).to_string();
@@ -4769,11 +4761,12 @@ fn refuse_workers_if_stateful(
         .map(|f| format!("`{}`", written(&rows[f.index()].name)))
         .collect::<Vec<_>>()
         .join(" -> ");
-    let global = global.map_or(String::new(), |g| format!(" `{}`", written(g)));
+    let global = global.map_or(" module state".to_string(), |g| {
+        format!(" `{}`", written(&g))
+    });
     Some(format!(
-        "`--workers` needs a module-state-free `handle`: {path} reads or writes \
-         module state{global} (shared by definition) \u{2014} run without `--workers` for \
-         the sequential loop"
+        "`--workers` needs a `handle` that changes no module state: {path} changes{global}, \
+         and each worker has a copy of its own \u{2014} run without `--workers` for one copy"
     ))
 }
 
@@ -4782,7 +4775,7 @@ fn refuse_workers_if_stateful(
 /// [`dev_static_path`]), and builds again whenever a file the last build read
 /// changes ([`dev_watch`]). `public` defaults to `public`.
 fn dev_cmd(call: &Call) -> Outcome {
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: `vyrn dev` needs a vyrn.json with `server` and `client` keys");
         return Err(ExitCode::FAILURE);
@@ -4843,7 +4836,7 @@ fn dev_cmd(call: &Call) -> Outcome {
     });
     let watch = Watch {
         dir: project.to_path_buf(),
-        flags: call.flags,
+        flags: call.flags.clone(),
         workers: false,
         server: server_path,
         client: client_path,
@@ -4915,7 +4908,7 @@ impl Watch {
             let stamp = remote::stamp(&f);
             (f, stamp)
         });
-        let mut p = match Project::read_at(&self.dir, self.flags) {
+        let mut p = match Project::read_at(&self.dir, self.flags.clone()) {
             Ok(p) => p,
             Err(e) => return (Err(said(e)), roots.into()),
         };
@@ -5258,7 +5251,7 @@ fn run_cmd(call: &Call) -> Outcome {
 
 /// `vyrn debug`: a session of [`debugger`], whose editor says what to run.
 fn debug_cmd(call: &Call) -> Outcome {
-    let flags = call.flags;
+    let flags = call.flags.clone();
     let code = debugger::serve(|launch| debugged(launch, flags));
     Ok(ExitCode::from(code as u8))
 }
@@ -5529,8 +5522,6 @@ fn build(call: &Call) -> Outcome {
     let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
     p.opts.page =
         wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
-    let settings = call.value("--set").into_iter().flat_map(|s| s.split(','));
-    p.settings = settings.map(str::to_string).collect();
     build_to(&p, &path, call.value("-o"), wasm)
 }
 

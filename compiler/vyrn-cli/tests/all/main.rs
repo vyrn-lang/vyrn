@@ -91,6 +91,7 @@ mod reserved;
 mod roles;
 mod rpc;
 mod serve;
+mod settings;
 mod simd;
 mod std_names;
 mod std_suite;

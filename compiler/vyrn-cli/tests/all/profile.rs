@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-const PROGRAM: &str = "import { print } from \"std/io\"
+const PROGRAM: &str = "import { print, readLine } from \"std/io\"
 
 fn fib(n: Int64) -> Int64 {
     if n < 2 { return n }

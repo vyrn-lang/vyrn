@@ -381,32 +381,6 @@ fn main() -> Int64 {
     assert!(r.hover.contains("fn Array.push<T>("), "hover: {}", r.hover);
 }
 
-#[test]
-fn builtin_logger_method_hover() {
-    let src = "\
-fn main() -> Int64 {
-    let log = logger(\"app\");
-    log.info(\"hi\");
-    return 0;
-}
-";
-    let a = analyze(src);
-    assert!(
-        a.diagnostics.is_empty(),
-        "clean source: {:?}",
-        a.diagnostics
-    );
-    // Line 3: `    log.info("hi");`: `log` 5-8, `.` 9, `info` 10-14.
-    let r = resolve(&a, 3, 10).expect("info at (3,10) should resolve to a builtin");
-    assert_eq!(r.name, "info");
-    assert_eq!(r.builtin, vyrn_frontend::prelude::row_of("@info"));
-    assert!(
-        r.hover.contains("fn Logger.info(self: Logger, m: String)"),
-        "hover: {}",
-        r.hover
-    );
-}
-
 /// `resolve` checks locals before the builtin fallback.
 #[test]
 fn local_shadows_builtin_method_name() {
@@ -450,36 +424,8 @@ fn main() -> Int64 {
     assert!(!labels.contains("afree"), "afree is gone: {labels:?}");
     assert!(!labels.contains("alen"), "alen is gone: {labels:?}");
     assert!(
-        !labels.contains("info"),
-        "info is a Logger method, not an array's"
-    );
-}
-
-#[test]
-fn member_completions_for_logger() {
-    let src = "\
-fn main() -> Int64 {
-    let log = logger(\"app\");
-    log.info(\"hi\");
-    return 0;
-}
-";
-    let a = analyze(src);
-    // Line 3: `    log.info("hi");`, cursor just after the dot (col 10).
-    let labels: HashSet<String> = member_completions(&a, 3, 10)
-        .into_iter()
-        .map(|c| c.label)
-        .collect();
-    for expected in ["trace", "debug", "info", "warn", "error"] {
-        assert!(
-            labels.contains(expected),
-            "logger member {expected} missing: {:?}",
-            labels
-        );
-    }
-    assert!(
-        !labels.contains("push"),
-        "push is an array method, not a Logger's"
+        !labels.contains("close"),
+        "close is a Stream method, not an array's"
     );
 }
 
