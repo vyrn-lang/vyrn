@@ -569,9 +569,12 @@ export fn digits(
     if start >= end {
         return None
     }
-    let mut from = start
-    while from < end - 1 && s[from] == '0' {
-        from = from + 1
+    let mut from = end - 1
+    for i in start..end {
+        if s[i] != '0' {
+            from = i
+            break
+        }
     }
     let mut n: UInt64 = 0
     for i in from..end {
