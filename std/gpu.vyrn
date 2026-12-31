@@ -80,6 +80,8 @@ let tellWords = textEnd() + 8
 let askWhy: Int32 = 4
 let askTell: Int32 = 5
 let askNamed: Int32 = 6
+let askShared: Int32 = 7
+let sharedAt = 6
 let textName: Int32 = 0
 let textDriver: Int32 = 1
 let textId: Int32 = 2
@@ -120,14 +122,20 @@ fn makerOf(number: Int64) -> Option<String> {
     }
 }
 
-/// What the driver says of the device of `id`.
-fn infoOf(id: Int64) -> DeviceInfo {
+/// The place in the host's list of the last device of `id`.
+fn placeOf(id: Int64) -> Int64 {
     let mut i = 0
     for k in 0..mostDevices {
         if id >> k & 1 != 0 {
             i = k
         }
     }
+    return i
+}
+
+/// What the driver says of the device of `id`.
+fn infoOf(id: Int64) -> DeviceInfo {
+    let i = placeOf(id)
     let answer = told(askTell, i, textName)
     let memory = bytesAt(answer, memoryAt)
     let free = bytesAt(answer, freeAt)
@@ -185,6 +193,12 @@ fn opens(id: Int64) -> Bool {
 
 fn opensFloat(id: Int64) -> Bool {
     return runLanes(1, id, back, asFloat, translated(asFloat, floatSpirv), vulkan).length == 1
+}
+
+/// Where `gpu.c` describes the open device of `gpu` for another library of C, or 0 if it could not
+/// be opened (`vyrn_gpu_shared`).
+export to "std/scene" fn sharedDevice(gpu: Gpu) -> Int64 {
+    return bytesAt(told(askShared, placeOf(gpu.id), textName), sharedAt)
 }
 
 impl Gpu {
