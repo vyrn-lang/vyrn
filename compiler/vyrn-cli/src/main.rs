@@ -468,6 +468,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
+        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the machine code itself (x86-64 Linux; elsewhere clang does)"),
         Flag("--set", Some("name,.."), "settings the program's translators read, such as native-float for std/spirv"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
@@ -916,6 +917,8 @@ struct Project {
     json: Option<std::cell::RefCell<Vec<String>>>,
     /// The names `--set` gives this build, which a translator reads.
     settings: Vec<String>,
+    /// `--quick` of `build`: Vyrn writes the program's machine code itself.
+    quick: bool,
     /// The settings the translators this project ran say they read.
     read: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
@@ -1022,6 +1025,7 @@ impl Project {
             flags,
             json: None,
             settings: Vec::new(),
+            quick: false,
             read: Default::default(),
         })
     }
@@ -5524,6 +5528,10 @@ fn build(call: &Call) -> Outcome {
             return Err(call.refuse(&format!("unknown target `{other}` (expected `wasm`)")))
         }
     };
+    let quick = call.has("--quick");
+    if quick {
+        vyrn_lower::check::keep();
+    }
     let (mut p, path) = call.root()?;
     // A wasm module runs in a page unless its artifact says where else.
     let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
@@ -5531,6 +5539,7 @@ fn build(call: &Call) -> Outcome {
         wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
     let settings = call.value("--set").into_iter().flat_map(|s| s.split(','));
     p.settings = settings.map(str::to_string).collect();
+    p.quick = quick;
     build_to(&p, &path, call.value("-o"), wasm)
 }
 
@@ -5728,7 +5737,7 @@ fn build_wasm2c(
     let said = |e: String| eprintln!("error: {e}");
     let foreign = vyrn_cli::clib::rows(&bytes).map_err(said)?;
     let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, p.quick)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();

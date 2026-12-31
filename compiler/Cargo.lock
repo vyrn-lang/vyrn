@@ -1309,6 +1309,7 @@ dependencies = [
  "vyrn-lower",
  "vyrn-prove",
  "vyrn-syntax",
+ "vyrn-x64",
  "wasmtime",
  "webpki-root-certs",
 ]

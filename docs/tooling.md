@@ -355,7 +355,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--set name,..]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick] [--set name,..]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -373,6 +373,14 @@ With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` o
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 `wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+With `--quick`, the build takes a fraction of the time and the program runs slower.
+Every runtime check stays, so no time goes into proving that one can go, and
+`vyrn-x64` writes the program's machine code instead of `wasm2c` and clang. Clang
+still compiles the host once and links. The program prints what a build without
+`--quick` prints. On any other machine than x86-64 Linux, and for a program that uses
+something `vyrn-x64` does not know yet, clang compiles the program's code too, and the
+build says why. Theorems and contracts are proved or refused as in every build.
 
 A repeat build compiles only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.

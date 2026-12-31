@@ -133,6 +133,27 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
             ));
             continue;
         }
+        // `--quick` writes the machine code itself, on the machines `vyrn-x64` knows.
+        if vyrn_x64::HERE {
+            let quick = out_dir.join(format!("{name}.quick"));
+            let build = (vyrn().args(["build", "--quick"]).arg(path))
+                .arg("-o")
+                .arg(&quick)
+                .output()
+                .expect("build --quick");
+            let said = norm(&build.stderr);
+            let mut cmd = Command::new(&quick);
+            cmd.args(&prog_args);
+            if !build.status.success() || said.contains("clang builds this program") {
+                failures.push(format!("{name}: no quick build:\n{said}"));
+                continue;
+            }
+            let q = run_io(cmd, &dir, &stdin_fixture);
+            if q.stdout != r.stdout || q.stderr != r.stderr || q.status.code() != r_code {
+                failures.push(format!("{name}: THE QUICK BUILD DIVERGED"));
+                continue;
+            }
+        }
         checked += 1;
         eprintln!("ok    {name}");
     }

@@ -13,3 +13,9 @@ pub mod object;
 pub mod packed;
 mod runtime;
 mod vector;
+
+/// The C the object of a module links with: it reserves the memory and grows it.
+pub const MEMORY_C: &str = include_str!("memory.c");
+
+/// Whether a program of this machine can hold what the generator writes.
+pub const HERE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));

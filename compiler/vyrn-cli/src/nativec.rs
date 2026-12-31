@@ -190,12 +190,25 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    /// `foreign` are the C functions it calls.
+    /// `foreign` are the C functions it calls. Under `quick`, `vyrn-x64` writes the
+    /// program's own code where it can.
     pub fn program(
         &self,
         module: &[u8],
         foreign: &[vyrn_codegen::cglue::Row],
+        quick: bool,
     ) -> Result<Objects, ()> {
+        if quick {
+            let own = if vyrn_x64::HERE {
+                vyrn_x64::object::compile(module, vyrn_frontend::par::threads())
+            } else {
+                Err("`--quick` writes machine code for x86-64 Linux only".to_string())
+            };
+            match own {
+                Ok(object) => return self.linked_to(object, foreign),
+                Err(e) => eprintln!("note: clang builds this program, since {e}"),
+            }
+        }
         let pch = self.pch()?;
         // Headers that cannot be listed get a key no other build has.
         let deps = self.dir.join("pre.h.d");
@@ -220,8 +233,7 @@ impl Native {
             },
         );
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
-        let stem = named("host", &[headers, host.as_bytes()]);
-        paths.push(self.compiled(&stem, &host, &[])?);
+        paths.push(self.host(headers, &host)?);
         let mut text = format!("{} {}\n", uses.throws, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
@@ -230,6 +242,34 @@ impl Native {
         // A list that does not land costs the next build its compile.
         let _ = vyrn_frontend::manifest::write_whole(&self.dir.join(list), text.as_bytes());
         prune(&self.dir, PROGRAMS_CAP, IN_USE);
+        Ok(Objects { paths, uses })
+    }
+
+    /// The object of `text`, the host's C written for one program.
+    fn host(&self, headers: &[u8], text: &str) -> Result<PathBuf, ()> {
+        let stem = named("host", &[headers, text.as_bytes()]);
+        self.compiled(&stem, text, &[])
+    }
+
+    /// The objects of a program whose own code is `object`: that file, the memory's C and
+    /// the host's.
+    fn linked_to(
+        &self,
+        object: vyrn_x64::object::Object,
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<Objects, ()> {
+        // Writing it costs less than checking a copy an earlier build left.
+        let own = self.dir.join(named("x64", &[&object.elf]) + ".o");
+        place_file(&own, &object.elf)?;
+        let host = vyrn_codegen::toolchain::wasi_host_c(&object.header, foreign);
+        let paths = vec![
+            own,
+            self.host_part("reserve", vyrn_x64::MEMORY_C)?,
+            self.host(b"", &host)?,
+        ];
+        prune(&self.dir, PROGRAMS_CAP, IN_USE);
+        let ops = vyrn_codegen::toolchain::host_ops(&object.header);
+        let uses = Uses { ops, throws: false };
         Ok(Objects { paths, uses })
     }
 
@@ -467,7 +507,7 @@ impl Native {
 
 /// The prefixes of the entries that belong to programs, which
 /// [`prune`] bounds.
-const PROGRAM_ENTRIES: [&str; 3] = ["prog-", "part-", "host-"];
+const PROGRAM_ENTRIES: [&str; 4] = ["prog-", "part-", "host-", "x64-"];
 
 /// Removes the programs' least recently used entries in `dir` above `cap`
 /// bytes together, but none used within `in_use`. Every failure is ignored: a
