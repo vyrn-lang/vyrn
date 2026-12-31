@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { FloatGpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 
 /// Records with a `Float32`, which a loop changes in place.
@@ -15,7 +15,7 @@ fn step(b: modify Ball) {
 }
 
 fn main() -> Int64 {
-    let dev = FloatGpu.open<Float32>() ?? Cpu.threads()
+    let dev = Gpu.open<Float32>() ?? Cpu.threads()
     let mut balls = dev.fill(70, i -> Ball { x: Float32(i) * 0.25, v: 1.5, hits: 0 })
     parallel i in dev.lanes(balls.length) {
         for turn in 0..9 { step(balls[i]) }

@@ -1070,7 +1070,7 @@ kernel stores in parts, which `gpu.c` makes in the device's own memory and then 
 come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
-`FloatGpu.open<Float32>()` run a kernel of one lane and answer `None` on it, so a program
+`Gpu.open<Float32>()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
 
 `device` is a set of bits, one for each device of the host's list. A library may also hand

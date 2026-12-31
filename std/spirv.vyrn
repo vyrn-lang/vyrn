@@ -21,7 +21,7 @@ fn MOST_BUFFERS() -> Int64 { return 16 }
 /// does not promise the CPU's results, and may differ from them.
 export setting nativeFloat: Bool = false
 
-fn FLOATS() -> String { return "a `Float32`, which only a GPU opened by `FloatGpu.open<Float32>()` computes" }
+fn FLOATS() -> String { return "a `Float32`, which only a GPU opened by `Gpu.open<Float32>()` computes" }
 
 // The numbers of the SPIR-V specification.
 fn MAGIC() -> Int64 { return 0x07230203 }
