@@ -351,6 +351,7 @@ jsondec	fieldAt
 jsondec	elemAt
 jsondec	tagOf
 jsondec	pushType
+jsondec	pushLength
 jsondec	pushMissing
 jsondec	pushValidate
 jsondec	fieldPath

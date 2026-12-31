@@ -1515,7 +1515,7 @@ The declaration is what the program trusts, so it is never exported: one module 
 | `fileInfo(p)`, `exists(p)` | `Result<FileInfo, String>`, a record of `isDir`, `size` and `modifiedMs`; and `Bool`. |
 | `listDir(p)`, `listDirKinds(p)` | `Result<Array<String>, String>`; the second marks a directory with a trailing `/`. |
 | `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. A union of records writes `{"Circle":{..}}`, and `"Nil"` for a member with no field; where one field holds a literal of its own in each member, as `kind` does, a value is that record alone. |
-| `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. A union decodes its base and holds where one member's rule does; its issue names the union. |
+| `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. An `Array<T, N>` takes exactly `N` elements. A union decodes its base and holds where one member's rule does; its issue names the union. |
 
 `std/storage` persists a typed value: `writeAtomic(path, toJson(value))` replaces the file whole, and `loadFile<T>(path, s -> fromJson<T>(s))` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
 

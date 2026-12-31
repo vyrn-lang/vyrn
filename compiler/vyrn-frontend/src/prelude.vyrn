@@ -207,8 +207,9 @@ type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 // records), `where` for a declared type with a `where` clause, or `union` for a union of validated
 // types. A `where` node's `args` hold its base, its `members` the fields its
 // predicate binds (none: it binds the value), and its `predicate` the sentence
-// a failed check reports. A `union` node is a `where` node whose `members`
-// name the member types: its value holds where one member's predicate does. A recursive type
+// a failed check reports. An `array` node of an `Array<T, N>` has one member,
+// named `N`. A `union` node is a `where` node whose `members` name the member
+// types: its value holds where one member's predicate does. A recursive type
 // points back at its own node. `spelling` is the type as generated code
 // writes it.
 type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
