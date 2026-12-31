@@ -9995,7 +9995,8 @@ fn parse_reached(
     }
     // An impl block the interface cut whole joins its module where the root
     // reaches its protocol: the walk reached a member's row, or a bound names
-    // the protocol. A joined block's members may name another bound.
+    // the protocol, or an impl that writes no member calls the impls of a union's
+    // cases. A joined block's members may name another bound.
     let mut blocks: Vec<(usize, &str, &[usize])> = (bodies.iter().enumerate())
         .filter_map(|(mi, b)| Some((mi, (*b)?)))
         .flat_map(|(mi, b)| (b.deferred.iter()).map(move |(p, at)| (mi, p.as_str(), &at[..])))
@@ -10005,10 +10006,15 @@ fn parse_reached(
             (p.functions.iter()).chain(p.impls.iter().flat_map(|i| i.methods.iter()))
         });
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
+        let forwarded = (impls.clone())
+            .filter(|i| i.methods.is_empty() && i.places.is_empty())
+            .map(|i| i.protocol.as_str())
+            .filter(|p| crate::prelude::derives(p).is_empty());
         let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.map(|i| &i.type_bounds))
             .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
+            .chain(forwarded)
             .collect();
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
             named.contains(p) || at.iter().any(|&ri| reached.contains(&(*mi, ri)))
