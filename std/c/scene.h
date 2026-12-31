@@ -18,7 +18,7 @@ const char* vyrn_scene_error(void);
 /* A renderer on the device `shared` (`vyrn_gpu_shared`), for the window that `vyrn_window_native`
    tells of, or for a picture of `wide` by `high` pixels where `system` is 0; 0 where it failed.
    `bright` asks for a window's picture that is brighter than white where a color is above 1. */
-int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync, bool bright);
+int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int64_t wide, int64_t high, int32_t samples, int32_t sync, bool bright);
 void vyrn_scene_close(int64_t scene);
 double vyrn_scene_tell(int64_t scene, int32_t what);
 /* The number of a pipeline of the module `code`, or -1. */

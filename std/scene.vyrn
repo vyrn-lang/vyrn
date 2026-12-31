@@ -9,10 +9,10 @@ import { Gpu, sharedDevice } from "std/gpu"
 import { abs, tan } from "std/math"
 import { shaders } from "std/spirv"
 import { Vec3, Vec4, vec3, vec4 } from "std/vector"
-import { Window, lightOf, native, pixelsOf, windowReason } from "std/window"
+import { Window, keepWindow, lightOf, native, pixelsOf, windowReason } from "std/window"
 
 extern "scene" fn vyrn_scene_error() -> Array<UInt8>
-extern "scene" fn vyrn_scene_open(shared: Int64, system: Int32, display: Int64, window: Int64, wide: Int32, high: Int32, samples: Int32, sync: Int32, bright: Bool) -> Int64
+extern "scene" fn vyrn_scene_open(shared: Int64, system: Int32, display: Int64, window: Int64, wide: Int64, high: Int64, samples: Int32, sync: Int32, bright: Bool) -> Int64
 extern "scene" fn vyrn_scene_close(scene: Int64)
 extern "scene" fn vyrn_scene_tell(scene: Int64, what: Int32) -> Float64
 extern "scene" fn vyrn_scene_pipeline(scene: Int64, code: Array<UInt8>, style: Int32) -> Int32
@@ -55,6 +55,12 @@ impl Pixel {
 /// A picture on the GPU, for a shader to read: a field of the record a draw hands over. It lives as
 /// long as its renderer. A place in it goes from 0 to 1, `x` from the left and `y` from the top. What is
 /// outside has the color of the nearest edge. On the CPU every picture is black.
+///
+/// A picture belongs to the renderer that made it. `frame.into` stops the program at one of another,
+/// but a shader cannot know: it reads the picture its own renderer made as the same one in order.
+///
+/// `n` is from its low bits up the way to read it (2 bits), its place in the renderer's list (6) and
+/// the renderer.
 export type Picture = { n: UInt32 }
 
 impl Picture {
@@ -233,7 +239,12 @@ export type Samples = Int64 where value == 1 || value == 2 || value == 4 || valu
 export type Renderer = { at: Int64, window: Int64 }
 
 impl Owned for Renderer {
-    fn release(consume self) { vyrn_scene_close(self.at) }
+    fn release(consume self) {
+        vyrn_scene_close(self.at)
+        if self.window != 0 {
+            keepWindow(self.window, false)
+        }
+    }
 }
 
 fn opened<F>(gpu: Gpu<F>, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, bright: Bool, window: Int64) -> Result<Renderer, SceneRefused> {
@@ -242,19 +253,26 @@ fn opened<F>(gpu: Gpu<F>, system: Int32, display: Int64, handle: Int64, wide: In
         "latest" => 1,
         "off" => 2,
     }
-    let at = vyrn_scene_open(sharedDevice(gpu), system, display, handle, Int32(wide), Int32(high), Int32(samples), how, bright)
+    let at = vyrn_scene_open(sharedDevice(gpu), system, display, handle, wide, high, Int32(samples), how, bright)
     if at == 0 {
         return Err(reason())
+    }
+    if window != 0 {
+        keepWindow(window, true)
     }
     return Ok(Renderer { at: at, window: window })
 }
 
-fn pictured(n: Int32) -> Result<Picture, SceneRefused> {
-    return if n < 0 { Err(reason()) } else { Ok(Picture { n: UInt32(n) * 4 }) }
+/// The part of a picture's number that names the renderer `scene`.
+fn owner(scene: Int64) -> UInt32 { return UInt32(scene % 16777216) }
+
+fn pictured(scene: Int64, n: Int32) -> Result<Picture, SceneRefused> {
+    return if n < 0 { Err(reason()) } else { Ok(Picture { n: owner(scene) << 8 | UInt32(n) << 2 }) }
 }
 
 impl Renderer {
-    /// A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
+    /// A renderer that draws into `window`. `window.show` is false from here on. If the program lets go of
+    /// the window first, it closes for the user, and the renderer's frames are shown to no one.
     /// With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
     /// has HDR. Otherwise it is as bright as 1.
     fn of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused> {
@@ -266,7 +284,8 @@ impl Renderer {
         return opened(gpu, system, display, handle, wide, high, samples, sync, bright, window.id())
     }
 
-    /// A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
+    /// A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them. It is refused if
+    /// a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
     fn hidden<F>(gpu: Gpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused> {
         return opened(gpu, 0, 0, 0, wide, high, samples, "on", false, 0)
     }
@@ -304,12 +323,12 @@ impl Renderer {
     /// A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
     /// it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
     fn picture(self, pixels: Array<UInt32>, across: Int64, parts: Parts = "colors") -> Result<Picture, SceneRefused> {
-        return pictured(vyrn_scene_filled(self.at, pixels, across, parts == "colors"))
+        return pictured(self.at, vyrn_scene_filled(self.at, pixels, across, parts == "colors"))
     }
 
     /// A picture to draw into, with `frame.into`. It is black until then.
     fn target(self, wide: Int64, high: Int64) -> Result<Picture, SceneRefused> {
-        return pictured(vyrn_scene_picture(self.at, wide, high))
+        return pictured(self.at, vyrn_scene_picture(self.at, wide, high))
     }
 
     /// The next frame, which is shown when the program lets go of it. This waits while the GPU is
@@ -381,7 +400,9 @@ impl Owned for Frame {
 fn held<S>(s: S, i: Int64) -> Int64 { return i }
 
 fn hand<T>(scene: Int64, f: fn(Int64) -> T effects trap) {
-    let _ = runLanes(1, scene, 1, f, [], drawing)
+    if runLanes(1, scene, 0, f, [], drawing).length == 0 {
+        panic("a draw failed: \{reason()}")
+    }
 }
 
 impl Frame {
@@ -396,7 +417,10 @@ impl Frame {
     fn intoAll(self, targets: Array<Picture>, color: Vec3) {
         let mut all: Array<Int32> = []
         for one in targets {
-            all.push(Int32(one.n >> 2))
+            if one.n >> 8 != owner(self.scene) {
+                panic("a picture of another renderer")
+            }
+            all.push(Int32(one.n >> 2 & 63))
         }
         if all.length == 0 || !vyrn_scene_into(self.scene, all, Float64(color.x), Float64(color.y), Float64(color.z)) {
             panic(if all.length == 0 { "`intoAll` of no picture" } else { reason().why })
@@ -406,14 +430,21 @@ impl Frame {
     /// Fills the frame with `color`, over what was drawn. It is black otherwise. After `into` the draws
     /// go into the frame again.
     fn background(self, color: Vec3) {
-        let _ = vyrn_scene_into(self.scene, [], Float64(color.x), Float64(color.y), Float64(color.z))
+        if !vyrn_scene_into(self.scene, [], Float64(color.x), Float64(color.y), Float64(color.z)) {
+            panic(reason().why)
+        }
     }
 
     /// Draws the triangles of the corners 0 to `count - 1`, three each, or the patches 0 to `count - 1`,
-    /// and hands `s` to the shaders.
+    /// and hands `s` to the shaders. A draw has at most 4294967295 corners, and a patch counts as 192 on
+    /// a GPU without mesh shaders. The program stops if the GPU cannot take the draw, such as for
+    /// want of memory.
     fn draw<S, C>(self, pipeline: Pipeline<S, C>, count: Int64 where value >= 0, s: S) {
         if pipeline.scene != self.scene {
             panic("a pipeline of another renderer")
+        }
+        if count > 4294967295 / pipeline.each {
+            panic("a draw of \{count}, and \{4294967295 / pipeline.each} is the most")
         }
         if !vyrn_scene_draw(self.scene, pipeline.at, count * pipeline.each) {
             panic(reason().why)

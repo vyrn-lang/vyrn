@@ -33,6 +33,10 @@ struct window {
     SDL_Renderer* renderer;
     void* view;
     bool lent;
+    /* The renderers of `scene.c` that draw into it, and whether the program let go of it. It lives
+       until both are over. */
+    int32_t renderers;
+    bool left;
     /* The picture it shows, and its size. */
     SDL_Texture* picture;
     int32_t wide, high;
@@ -159,10 +163,22 @@ void vyrn_window_close(int64_t id) {
     for (struct window** at = &g_windows; *at; at = &(*at)->next)
         if ((*at)->id == id) {
             struct window* w = *at;
+            if (w->renderers) {
+                w->left = true;
+                SDL_HideWindow(w->on);
+                return;
+            }
             *at = w->next;
             destroy(w);
             return;
         }
+}
+
+void vyrn_window_keep(int64_t id, bool on) {
+    struct window* w = find(id);
+    if (!w) return;
+    w->renderers += on ? 1 : -1;
+    if (!w->renderers && w->left) vyrn_window_close(id);
 }
 
 /* How many units a coordinate of SDL is: a system counts places in pixels or in units. */
@@ -245,6 +261,8 @@ double vyrn_window_tell(int64_t id, int32_t what) {
     if (what == VYRN_WINDOW_SCALE) return SDL_GetWindowDisplayScale(w->on);
     if (what == VYRN_WINDOW_WHITE) return SDL_GetFloatProperty(SDL_GetWindowProperties(w->on), "SDL.window.SDR_white_level", 1);
     if (what == VYRN_WINDOW_HEADROOM) return SDL_GetFloatProperty(SDL_GetWindowProperties(w->on), "SDL.window.HDR_headroom", 1);
+    /* No one sees a window the program let go of. */
+    if (w->left) return 0;
     SDL_GetWindowSizeInPixels(w->on, &wide, &high);
     return (what == VYRN_WINDOW_WIDE ? wide : high) / SDL_GetWindowDisplayScale(w->on);
 }

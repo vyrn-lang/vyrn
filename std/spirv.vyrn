@@ -1473,8 +1473,8 @@ impl Frame {
         return None
     }
 
-    /// The color at the place `given[1]`, `given[2]` of the picture `given[0]`: 4 times its place in the
-    /// list of `scene.c`, and the way to read it. The level is that of the slopes, or the first.
+    /// The color at the place `given[1]`, `given[2]` of the picture `given[0]`: from its low bits up the
+    /// way to read it (2 bits), its place in the list of `scene.c` (6), and what no shader reads. The level is that of the slopes, or the first.
     fn sampled(modify self, m: modify Module, code: CheckedCode, callee: Int64, given: Array<Int64>, slopes: Bool) -> Int64 {
         let float = m.held(Float32Kind {})
         let image = m.ty(TYPE_IMAGE(), [float, 1, 0, 0, 0, 1, 0])
@@ -1486,7 +1486,7 @@ impl Frame {
             m.capabilities[ANY_PICTURE()] = true
         }
         let n = self.read(m, given[0])
-        let which = self.word32(m, SHIFT_RIGHT_LOGICAL(), n, m.index(2))
+        let which = self.word32(m, BIT_AND(), self.word32(m, SHIFT_RIGHT_LOGICAL(), n, m.index(2)), m.index(63))
         let how = self.word32(m, BIT_AND(), n, m.index(3))
         let picture = self.listed(m, m.stage.pictures, image, which)
         let sampler = self.listed(m, m.stage.ways, way, how)

@@ -54,6 +54,12 @@ A picture on the GPU, for a shader to read: a field of the record a draw hands o
 long as its renderer. A place in it goes from 0 to 1, `x` from the left and `y` from the top. What is
 outside has the color of the nearest edge. On the CPU every picture is black.
 
+A picture belongs to the renderer that made it. `frame.into` stops the program at one of another,
+but a shader cannot know: it reads the picture its own renderer made as the same one in order.
+
+`n` is from its low bits up the way to read it (2 bits), its place in the renderer's list (6) and
+the renderer.
+
 ## Picture.at
 
 ```vyrn
@@ -261,7 +267,8 @@ Draws on a GPU, into a window or into a picture of its own.
 fn Renderer.of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
 ```
 
-A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
+A renderer that draws into `window`. `window.show` is false from here on. If the program lets go of
+the window first, it closes for the user, and the renderer's frames are shown to no one.
 With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
 has HDR. Otherwise it is as bright as 1.
 
@@ -271,7 +278,8 @@ has HDR. Otherwise it is as bright as 1.
 fn Renderer.hidden<F>(gpu: Gpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused>
 ```
 
-A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
+A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them. It is refused if
+a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
 
 ## Renderer.pipeline
 
@@ -431,7 +439,9 @@ fn Frame.draw<S, C>(self: Frame, pipeline: Pipeline<S, C>, count: Int64 where va
 ```
 
 Draws the triangles of the corners 0 to `count - 1`, three each, or the patches 0 to `count - 1`,
-and hands `s` to the shaders.
+and hands `s` to the shaders. A draw has at most 4294967295 corners, and a patch counts as 192 on
+a GPU without mesh shaders. The program stops if the GPU cannot take the draw, such as for
+want of memory.
 
 ## Frame.ratio
 

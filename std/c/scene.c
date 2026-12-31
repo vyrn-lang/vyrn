@@ -53,7 +53,8 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 #define AHEAD 2
 #define MOST_SHOWN 16
 /* The bindings a shader has (`std/spirv`): in set 0 the slots and arrays, and in set 1 the list of
-   pictures and the ways to read one. A `Picture` is 4 times its place in the list and its way. */
+   pictures and the ways to read one. From its low bits up a `Picture` is its way (2 bits),
+   its place in the list (6) and the renderer. */
 #define MOST_ARRAYS 15
 /* The binding of set 0 where a shader leaves the number of a text for a check that failed. Each
    pipeline has its own word, as far from the next as any device asks. */
@@ -158,6 +159,7 @@ static VkPhysicalDevice g_physical;
 static VkDevice g_device;
 static VkQueue g_queue;
 static char g_why[256];
+#define NO_MEMORY "the program has no memory left"
 
 /* Keeps the reason of a failure; 0. */
 #ifdef __GNUC__
@@ -258,7 +260,7 @@ static void drop_room(struct room* r) {
 
 static struct room* new_room(const struct scene* s, VkDeviceSize size, VkBufferUsageFlags use, VkMemoryPropertyFlags like) {
     struct room* r = calloc(1, sizeof *r);
-    if (!r) return NULL;
+    if (!r) return because(NO_MEMORY), NULL;
     r->size = size;
     VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = size;
@@ -464,13 +466,14 @@ static bool format_of(struct scene* s, VkSurfaceFormatKHR* out) {
     return because("the window takes no picture in sRGB");
 }
 
-/* Makes the window's pictures for its size, which is 0 where the user minimized it. */
+/* Makes the window's pictures for its size, which is 0 where the user minimized it or the program let
+   go of it. */
 static bool new_chain(struct scene* s, uint32_t wide, uint32_t high) {
     VkSurfaceCapabilitiesKHR can;
     VkSurfaceFormatKHR format;
     vkDeviceWaitIdle(g_device);
     if (!good(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_physical, s->surface, &can), "the window's size")) return false;
-    if (can.currentExtent.width != UINT32_MAX) {
+    if (wide && high && can.currentExtent.width != UINT32_MAX) {
         wide = can.currentExtent.width;
         high = can.currentExtent.height;
     }
@@ -618,13 +621,21 @@ static bool new_layout(struct scene* s) {
     return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout");
 }
 
-int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync, bool bright) {
+/* Whether a picture may have `wide` by `high` pixels. */
+static bool sized(const VkPhysicalDeviceProperties* of, int64_t wide, int64_t high) {
+    const int64_t most = of->limits.maxImageDimension2D;
+    return (wide >= 1 && high >= 1 && wide <= most && high <= most) || because("a picture on this GPU has sides of 1 to %d pixels", (int)most);
+}
+
+int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int64_t wide, int64_t high, int32_t samples, int32_t sync, bool bright) {
     static int64_t last;
-    if (!shared || wide < 0 || high < 0 || !take((struct vyrn_gpu_shared*)(intptr_t)shared)) return 0;
-    struct scene* s = calloc(1, sizeof *s);
-    if (!s) return 0;
+    if (!shared) return because("the GPU could not be opened");
+    if (!take((struct vyrn_gpu_shared*)(intptr_t)shared)) return 0;
     VkPhysicalDeviceProperties of;
     vkGetPhysicalDeviceProperties(g_physical, &of);
+    if (!system && !sized(&of, wide, high)) return 0;
+    struct scene* s = calloc(1, sizeof *s);
+    if (!s) return because(NO_MEMORY);
     vkGetPhysicalDeviceMemoryProperties(g_physical, &s->memory);
     /* The device's own most, where the program asks for more. */
     const VkSampleCountFlags can = of.limits.framebufferColorSampleCounts & of.limits.framebufferDepthSampleCounts;
@@ -701,7 +712,7 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     if (!g_gpu->pick(g_gpu->gpu, &code, &len)) return because("the GPU has no form of the shaders to run") - 1;
     /* A module is words, and the program's bytes may lie anywhere. */
     uint32_t* words = malloc(len + 4);
-    if (!words) return -1;
+    if (!words) return because(NO_MEMORY) - 1;
     words[0] = (uint32_t)(len / 4);
     memcpy(words + 1, code, len);
     info.codeSize = len;
@@ -783,9 +794,8 @@ static struct picture* next_picture(struct scene* s, int64_t wide, int64_t high)
     if (!s) return NULL;
     VkPhysicalDeviceProperties of;
     vkGetPhysicalDeviceProperties(g_physical, &of);
-    const int64_t most = of.limits.maxImageDimension2D;
     if (s->picture_count == MOST_PICTURES) return because("a renderer has at most %d pictures", MOST_PICTURES), NULL;
-    if (wide < 1 || high < 1 || wide > most || high > most) return because("a picture on this GPU has sides of 1 to %d pixels", (int)most), NULL;
+    if (!sized(&of, wide, high)) return NULL;
     s->list = VK_NULL_HANDLE;
     return &s->pictures[s->picture_count];
 }
@@ -971,7 +981,9 @@ bool vyrn_scene_into(int64_t id, const int32_t* pictures, int64_t n, double red,
 
 bool vyrn_scene_draw(int64_t id, int32_t pipeline, int64_t count) {
     struct scene* s = find(id);
-    if (!s || !s->open || pipeline < 0 || pipeline >= s->pipeline_count || count < 0 || count > UINT32_MAX) return because("there is no open frame");
+    if (!s || !s->open) return because("there is no open frame");
+    if (pipeline < 0 || pipeline >= s->pipeline_count) return because("a pipeline of another renderer");
+    if (count < 0 || count > UINT32_MAX) return because("a draw of %lld corners, and %u is the most", (long long)count, UINT32_MAX);
     static const float black[3];
     if (!s->layers) enter(s, &g_screen, 1, black);
     if (s->layers != s->styles[pipeline] / VYRN_STYLE_LAYER + 1) return because("the pipeline has %d layers, and the pictures to draw into are %d", (int)(s->styles[pipeline] / VYRN_STYLE_LAYER + 1), (int)s->layers);
@@ -1001,7 +1013,7 @@ static VkDescriptorSet new_set(struct sets** from, VkDescriptorSetLayout layout,
             *at = d->next;
         } else {
             d = calloc(1, sizeof *d);
-            if (!d) return VK_NULL_HANDLE;
+            if (!d) return because(NO_MEMORY), VK_NULL_HANDLE;
             const VkDescriptorPoolSize sizes[2] = {{kind, room * each}, {VK_DESCRIPTOR_TYPE_SAMPLER, room * 4}};
             const VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, room, 2, sizes};
             if (!good(vkCreateDescriptorPool(g_device, &info, NULL, &d->pool), "vkCreateDescriptorPool")) {
@@ -1042,7 +1054,8 @@ static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
 
 int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     struct scene* s = find(work[VYRN_WORK_DEVICE]);
-    if (!s || !s->layers) return 0;
+    if (!s) return 0;
+    if (!s->layers) return because("there is no open frame");
     struct frame* f = &s->frames[s->turn % AHEAD];
     const uint8_t* memory = (const uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
     const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS + 1), list_of(s, f)};

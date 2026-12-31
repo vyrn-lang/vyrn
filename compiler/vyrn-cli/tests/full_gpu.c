@@ -1,5 +1,6 @@
 /* The Vulkan loader at REAL_VULKAN, but each device after the first that runs a kernel has room
-   for the first FULL_AFTER kernels only, as a GPU whose memory other programs take. */
+   for the first FULL_AFTER kernels only, as a GPU whose memory other programs take. With ALL_FULL set,
+   the first device is one of them. */
 #define _GNU_SOURCE
 #include "../../../std/c/gpu_vk.h"
 #include <dlfcn.h>
@@ -17,7 +18,7 @@ static VkResult VKAPI_PTR allocate_until_full(VkDevice device, const VkDescripto
     static VkDevice first;
     static int ran;
     if (!first) first = device;
-    if (device != first && ran++ >= atoi(getenv("FULL_AFTER"))) return OUT_OF_DEVICE_MEMORY;
+    if ((device != first || getenv("ALL_FULL")) && ran++ >= atoi(getenv("FULL_AFTER"))) return OUT_OF_DEVICE_MEMORY;
     return allocate(device, info, sets);
 }
 

@@ -475,6 +475,11 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
             "a picture whose last row is short\n3 frames as they should be\n",
         ),
         (
+            "limits",
+            "4294967297 by 8: true\n8 by 4294967304: true\n1000000 by 1: true\n\
+             64 of 64 pixels are white\n",
+        ),
+        (
             "patches",
             "1: 0 of 4096 pixels are wrong\n2: 0 of 4096 pixels are wrong\n\
              8: 0 of 4096 pixels are wrong\n64: 0 of 4096 pixels are wrong\n\
@@ -517,6 +522,49 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
         for words in shaders {
             validate(&dir, &words);
         }
+    }
+}
+
+/// A draw the GPU cannot take stops the program with the reason: one past the largest count, one into
+/// a picture of another renderer, and one the GPU has no room for.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_draw_that_fails_stops_the_program_with_its_reason() {
+    let dir = scratch("gpu-draws");
+    let real = loader(&dir, "full_gpu.c");
+    let exe = dir.join("limits-exe");
+    let out = (vyrn().args(["build", "-o"]))
+        .args([&exe, &program("../scene/limits.vyrn")])
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let full = [
+        ("LD_LIBRARY_PATH", dir.to_str().unwrap()),
+        ("REAL_VULKAN", &real),
+        ("ALL_FULL", "1"),
+        ("FULL_AFTER", "20"),
+    ];
+    for (how, env, why) in [
+        (
+            "count",
+            &full[..0],
+            "a draw of 5000000000, and 4294967295 is the most",
+        ),
+        ("picture", &full[..0], "a picture of another renderer"),
+        (
+            "",
+            &full[..],
+            "a draw failed: the GPU has no memory left (vkAllocateDescriptorSets)",
+        ),
+    ] {
+        let out = (Command::new(&exe).arg(how))
+            .env("VYRN_GPU", &gpu::devices()[0].0)
+            .envs(env.iter().copied())
+            .output()
+            .expect("the program runs");
+        let said = norm(&out.stderr);
+        assert!(!out.status.success() && said.contains(why), "{how}: {said}");
     }
 }
 
