@@ -12773,33 +12773,19 @@ fn length_ty(field: &str, base: &Type) -> Option<Type> {
     .then_some(Type::Int)
 }
 
-/// A core-row builtin's operand types, instruction and result type, or `None` where the name
-/// has no row or `argc` is not the row's arity.
+/// The instruction of a [`Spec::Bits`] row, or `None` for a pair of types it has none for.
 ///
-/// `vyrn_lower::core::builtin_row` states the types; this states the instruction.
-/// `builtin_rows_all_emit` refuses a row with no instruction.
-fn builtin_spec(
-    name: &str,
-    argc: usize,
-    gen: bool,
-) -> Option<(&'static [Type], Instruction<'static>, &'static Type)> {
-    let Some(Spec::Typed(params, ret)) = vyrn_lower::core::builtin_row(name, gen) else {
-        return None;
-    };
-    if params.len() != argc {
-        return None;
+/// A float and the unsigned integer of its width are the same bits on this backend's value
+/// stack, so a reinterpretation is free where a conversion rounds.
+fn bits_ins(from: &Type, to: &Type) -> Option<Instruction<'static>> {
+    let bits = |ty| vyrn_frontend::validate::width(ty).map(|(bits, _)| bits);
+    match (from, to) {
+        (Type::Float32, to) if bits(to) == Some(32) => Some(Instruction::I32ReinterpretF32),
+        (from, Type::Float32) if bits(from) == Some(32) => Some(Instruction::F32ReinterpretI32),
+        (Type::Float, to) if bits(to) == Some(64) => Some(Instruction::I64ReinterpretF64),
+        (from, Type::Float) if bits(from) == Some(64) => Some(Instruction::F64ReinterpretI64),
+        _ => None,
     }
-    let ins = match name {
-        // A float and the unsigned integer of its width are the same bits on
-        // this backend's value stack, so a reinterpretation is free where a
-        // conversion rounds.
-        "num$float32Bits" => Instruction::I32ReinterpretF32,
-        "num$float32FromBits" => Instruction::F32ReinterpretI32,
-        "num$float64Bits" => Instruction::I64ReinterpretF64,
-        "num$float64FromBits" => Instruction::F64ReinterpretI64,
-        _ => return None,
-    };
-    Some((params.as_slice(), ins, ret))
 }
 
 /// A [`Spec::Unary`] row's instructions at the operand's type, or `None` at a type the row
@@ -14770,7 +14756,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 targets,
                 ..
             } => match core_builtin(self.cx, callee, *kind) {
-                Some(Spec::Typed(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
+                Some(Spec::Bits(_, ret) | Spec::Renders(ret) | Spec::Effect(ret)) => {
                     Ok(ret.clone())
                 }
                 Some(Spec::Traps(_)) => Ok(Type::Never),
@@ -15706,17 +15692,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
         // Every [`Spec`] kind is answered here, so a kind added to it fails to compile
         // until this match handles it.
         match core_builtin(self.cx, callee, kind) {
-            Some(Spec::Typed(..)) => {
-                let Some((params, ins, ret)) =
-                    builtin_spec(callee, args.len(), self.cx.gen.is_some())
-                else {
-                    return internal("a specified builtin at another arity", line);
+            Some(Spec::Bits(from, to)) => {
+                let ([(v, _)], Some(ins)) = (args, bits_ins(from, to)) else {
+                    return internal(&format!("`{callee}` of other than one value"), line);
                 };
-                for ((v, _), p) in args.iter().zip(params) {
-                    self.core_val(m, b, v, p, line)?;
-                }
+                self.core_val(m, b, v, from, line)?;
                 b.ins(&ins);
-                return Ok(ret.clone());
+                return Ok(to.clone());
             }
             Some(Spec::Unary(_)) => {
                 let [(v, _)] = args else {
@@ -19840,7 +19822,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let body = self.body();
         match core_builtin(self.cx, callee, kind) {
             Some(
-                Spec::Typed(..)
+                Spec::Bits(..)
                 | Spec::Unary(_)
                 | Spec::OwnType
                 | Spec::Barrier
@@ -20573,16 +20555,15 @@ mod tests {
         );
     }
 
-    /// The two halves of a specified builtin are keyed by the same name: the
-    /// core's row states the types and [`builtin_spec`] states the
-    /// instruction, so a row with no instruction would be a call the gap
+    /// The core's row states the types of a specified builtin and [`bits_ins`] or [`unary_ins`]
+    /// the instruction, so a row with no instruction would be a call the gap
     /// screen promises this walk reads and it cannot.
     #[test]
     fn builtin_rows_all_emit() {
         for (name, spec) in vyrn_lower::core::builtin_rows() {
             match spec {
-                Spec::Typed(params, _) => assert!(
-                    builtin_spec(name, params.len(), false).is_some(),
+                Spec::Bits(from, to) => assert!(
+                    bits_ins(from, to).is_some(),
                     "`{name}` has a row and no instruction"
                 ),
                 Spec::Unary(admits) => {
