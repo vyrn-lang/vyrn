@@ -2106,6 +2106,7 @@ examples/domdemo.vyrn	0	cbf29ce484222325	20	17	4f9e32df331af24d
 examples/dot_call_through_a_local_fn_value.vyrn	0	cbf29ce484222325	20	19	24efc11f49c1ea4e
 examples/dotenv.vyrn	0	cbf29ce484222325	20	18	bb5e8095b31d10ed
 examples/dotsize.vyrn	0	cbf29ce484222325	20	17	c86ad2ab7a287be5
+examples/drawing.vyrn	0	cbf29ce484222325	20	17	41ef3e1b16c2e0a7
 examples/dropparam.vyrn	0	cbf29ce484222325	20	19	fca501c0beac815e
 examples/dsl/calc.editor.vyrn	0	cbf29ce484222325	20	19	06d9f371fdb6fb78
 examples/dsl/calc.vyrn	0	cbf29ce484222325	20	16	36a4d2905886bef2
@@ -2725,6 +2726,7 @@ std/deque.vyrn	0	cbf29ce484222325	20	16	4e3a52cbb4b8870f
 std/diag.vyrn	0	cbf29ce484222325	20	18	8c303c7fb2eb158d
 std/dom.vyrn	0	cbf29ce484222325	20	18	9fec5f6ba316e37b
 std/dotenv.vyrn	0	cbf29ce484222325	20	16	3de7e2f1f9e99298
+std/draw.vyrn	0	cbf29ce484222325	20	18	23a9c1e31d33b805
 std/embed.vyrn	0	cbf29ce484222325	20	15	bc2614ccf16afe1f
 std/env.vyrn	0	cbf29ce484222325	20	14	595a7dd7e02aa26e
 std/event.vyrn	0	cbf29ce484222325	20	17	8e71f7c82e4596fe
@@ -2847,6 +2849,7 @@ std/vyx-hints.vyrn	0	cbf29ce484222325	20	16	3c2d50da16416cf7
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	19	56348d1e13832d89
 std/vyx.vyrn	0	cbf29ce484222325	20	16	d2221a6f94d93388
 std/websocket.vyrn	0	cbf29ce484222325	20	17	58e0b258eb15ce5e
+std/window.vyrn	0	cbf29ce484222325	20	15	4adf92cc11fc7ab0
 std/wire.vyrn	0	cbf29ce484222325	20	17	f723222d69379b95
 std/wsaccept.vyrn	0	cbf29ce484222325	20	16	285331b4a7c72bb0
 std/wsclient.vyrn	0	cbf29ce484222325	20	18	d983becdfe8831b9
