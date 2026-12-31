@@ -28,7 +28,7 @@ k[<!] vd[doctype] vd[html]
 k[body] vd[class] vd[x] k[<script] vd[type] s["module"] k[let] s["] k[</script] k[p] n[&amp] k[p] 
 == parse.rs is rust
 i[#[] f[derive] f[Debug] i[]] 
-k[pub] k[fn] vp['a] vd[x] vp['a] t[str] k[->] t[Result] t[u8] t[String] k[let] s['x'] k[let] s['\n'] k[let] s[r#"a "b" "#] f[println] s["multi] 
+k[pub] k[fn] f[f] vp['a] vd[x] vp['a] t[str] k[->] t[Result] t[u8] t[String] k[let] s['x'] k[let] s['\n'] k[let] s[r#"a "b" "#] f[println] s["multi] 
 s[line {}"] n[1] n[10] c[/* a /* b */ c */] t[Foo] vd[a] n[1] 
 == route.py is python
 f[@app] f[route] s["/"] 
@@ -63,5 +63,41 @@ vd[run] i[${{] vd[ref] i[}}] s["x"]
 == count.sql is sql
 k[select] f[count] k[from] k[where] s['it] n[''] s[s'] k[and] vp[$1] c[-- c] 
 a &lt; <span class="s">&quot;b&quot;</span>
+vyrn: <span class="k">fn</span> <span class="f">f</span>&lt;<span class="t">T</span>&gt;(<span class="vd">a</span>: <span class="t">T</span>)
+vyrn: a.<span class="f">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="k">fn</span>(<span class="t">T</span>) <span class="k">-&gt;</span> <span class="t">T</span>&gt;(<span class="n">1</span>)
+vyrn: <span class="f">k</span>::&lt;<span class="t">T</span>&gt;(<span class="n">1</span>)
+vyrn: a&lt;b &amp;&amp; c&gt;(d)
+vyrn: <span class="f">h</span>(a&lt;b) &gt; (c)
+vyrn: <span class="k">for</span> a&lt;b; c&gt;(d)
+ts: fn <span class="f">f</span>&lt;<span class="t">T</span>&gt;(<span class="vd">a</span>: <span class="t">T</span>)
+ts: a.<span class="f">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="f">fn</span>(<span class="t">T</span>) -&gt; <span class="t">T</span>&gt;(<span class="n">1</span>)
+ts: <span class="f">k</span>::&lt;<span class="t">T</span>&gt;(1)
+ts: a&lt;b &amp;&amp; c&gt;(d)
+ts: <span class="f">h</span>(a&lt;b) &gt; (c)
+ts: <span class="k">for</span> a&lt;b; c&gt;(d)
+rust: <span class="k">fn</span> <span class="f">f</span>&lt;<span class="t">T</span>&gt;(<span class="vd">a</span>: <span class="t">T</span>)
+rust: a.<span class="f">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="k">fn</span>(<span class="t">T</span>) <span class="k">-&gt;</span> <span class="t">T</span>&gt;(<span class="n">1</span>)
+rust: <span class="f">k</span>::&lt;<span class="t">T</span>&gt;(<span class="n">1</span>)
+rust: a&lt;b &amp;&amp; c&gt;(d)
+rust: <span class="f">h</span>(a&lt;b) &gt; (c)
+rust: <span class="k">for</span> a&lt;b; c&gt;(d)
+java: fn <span class="f">f</span>&lt;<span class="t">T</span>&gt;(a: <span class="t">T</span>)
+java: a.<span class="f">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="f">fn</span>(<span class="t">T</span>) -&gt; <span class="t">T</span>&gt;(<span class="n">1</span>)
+java: <span class="f">k</span>::&lt;<span class="t">T</span>&gt;(<span class="n">1</span>)
+java: a&lt;b &amp;&amp; c&gt;(d)
+java: <span class="f">h</span>(a&lt;b) &gt; (c)
+java: <span class="k">for</span> a&lt;b; c&gt;(d)
+cpp: fn <span class="f">f</span>&lt;<span class="t">T</span>&gt;(a: <span class="t">T</span>)
+cpp: a.<span class="f">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="f">fn</span>(<span class="t">T</span>) -&gt; <span class="t">T</span>&gt;(<span class="n">1</span>)
+cpp: <span class="f">k</span>::&lt;<span class="t">T</span>&gt;(<span class="n">1</span>)
+cpp: a&lt;b &amp;&amp; c&gt;(d)
+cpp: <span class="f">h</span>(a&lt;b) &gt; (c)
+cpp: <span class="k">for</span> a&lt;b; c&gt;(d)
+js: fn f&lt;<span class="t">T</span>&gt;(<span class="vd">a</span>: <span class="t">T</span>)
+js: a.<span class="vd">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="f">fn</span>(<span class="t">T</span>) -&gt; <span class="t">T</span>&gt;(<span class="n">1</span>)
+js: k::&lt;<span class="t">T</span>&gt;(1)
+js: a&lt;b &amp;&amp; c&gt;(d)
+js: <span class="f">h</span>(a&lt;b) &gt; (c)
+js: <span class="k">for</span> a&lt;b; c&gt;(d)
 <span class="f">f</span>(<span class="s">&quot;a</span>
 [] a &amp; b false []

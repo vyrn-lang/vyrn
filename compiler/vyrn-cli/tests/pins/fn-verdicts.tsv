@@ -4237,18 +4237,19 @@ std/highlight.vyrn	wholeAt	no, it keeps an index check	no, `src` is String, not 
 std/highlight.vyrn	closeTo	yes	no, `l` is Languages, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	guardAt	no, it keeps an index check	no, `l` is Languages, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	readOn	no, it keeps an index check	no, its effect set is alloc, module-state
+std/highlight.vyrn	typesThenCall	no, it keeps an index check	no, `src` is String, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	ruleAt	no, it keeps an index check	no, its effect set is alloc
 std/highlight.vyrn	hasDot	no, it keeps an index check	no, `src` is String, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	isKey	no, it keeps an index check	no, `src` is String, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	numbersOf	yes	no, its effect set is alloc
-std/highlight.vyrn	setFrom	no, it keeps an index check	no, the value of line 671 is ByteSet, not an integer, Float32, Bool or a read array or record of them
+std/highlight.vyrn	setFrom	no, it keeps an index check	no, the value of line 708 is ByteSet, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	setText	yes	no, its effect set is alloc
 std/highlight.vyrn	contextSize	yes	yes, emulated Int64
 std/highlight.vyrn	ruleSize	yes	yes, emulated Int64
 std/highlight.vyrn	contextText	yes	no, its effect set is alloc
-std/highlight.vyrn	contextFrom	no, it keeps an index check	no, the value of line 718 is ByteSet, not an integer, Float32, Bool or a read array or record of them
+std/highlight.vyrn	contextFrom	no, it keeps an index check	no, the value of line 756 is ByteSet, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	ruleText	yes	no, its effect set is alloc
-std/highlight.vyrn	ruleFrom	no, it keeps an index check	no, the value of line 741 is InkWhen, not an integer, Float32, Bool or a read array or record of them
+std/highlight.vyrn	ruleFrom	no, it keeps an index check	no, the value of line 779 is InkWhen, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	flags	yes	yes, emulated Int64
 std/highlight.vyrn	wordsFrom	no, it keeps an index check	no, its effect set is alloc
 std/highlight.vyrn	slotted	no, it keeps an index check	no, its effect set is alloc
@@ -4262,7 +4263,7 @@ std/highlight.vyrn	indexOfText	yes	no, `xs` is Array<String>, not an integer, Fl
 std/highlight.vyrn	roleOf	yes	no, its effect set is alloc
 std/highlight.vyrn	fullName	yes	no, its effect set is alloc
 std/highlight.vyrn	setOf	no, it calls `withByte`, which is not trap-free	no, its effect set is alloc
-std/highlight.vyrn	withByte	no, it keeps a shift check	no, the value of line 1018 is ByteSet, not an integer, Float32, Bool or a read array or record of them
+std/highlight.vyrn	withByte	no, it keeps a shift check	no, the value of line 1057 is ByteSet, not an integer, Float32, Bool or a read array or record of them
 std/highlight.vyrn	pooled	yes	no, its effect set is alloc
 std/highlight.vyrn	whenOf	no, it calls `String.splitWhitespace`, which is not trap-free	no, its effect set is alloc, trap
 std/highlight.vyrn	overlaid	yes	no, its effect set is alloc

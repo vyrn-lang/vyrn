@@ -2169,7 +2169,7 @@ examples/header_line_fail.vyrn	0	cbf29ce484222325	20	18	a94b803d7e2e454a
 examples/heapfieldkey.vyrn	0	cbf29ce484222325	20	19	17e63d9e536da80f
 examples/heapkey.vyrn	0	cbf29ce484222325	20	16	eabbd2881994847f
 examples/herofield.vyrn	0	cbf29ce484222325	20	18	9417cd0015b0aa85
-examples/highlight.vyrn	0	cbf29ce484222325	20	17	ffd69e8f39900e42
+examples/highlight.vyrn	0	cbf29ce484222325	20	18	1e4a5fdd19db75eb
 examples/htmlrefuse.vyrn	0	cbf29ce484222325	20	17	efc7e9477a79ff7a
 examples/htmltree.vyrn	0	cbf29ce484222325	20	16	026a7f1037d6c260
 examples/huffman.vyrn	0	cbf29ce484222325	20	19	b0eded2e720f72af
@@ -2735,7 +2735,7 @@ std/grammar.vyrn	0	cbf29ce484222325	20	17	1929cf2553ccb764
 std/graphql.vyrn	0	cbf29ce484222325	20	18	7e03abb1f773fc53
 std/hash.vyrn	0	cbf29ce484222325	20	18	fef8e160f0b9a20c
 std/heap.vyrn	0	cbf29ce484222325	20	19	1bc58d15e2dd12e6
-std/highlight.vyrn	0	cbf29ce484222325	20	18	f90f788ef34f7360
+std/highlight.vyrn	0	cbf29ce484222325	20	17	823d7493e2e5fd8d
 std/hints.vyrn	0	cbf29ce484222325	20	19	1145eaccef1165ed
 std/html.vyrn	0	cbf29ce484222325	20	18	e056e392ee39a10f
 std/htmldiff.vyrn	0	cbf29ce484222325	20	18	6374c08ff0647cde
