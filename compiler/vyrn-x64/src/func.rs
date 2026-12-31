@@ -274,7 +274,7 @@ fn on_stack(params: &[ValType]) -> Result<usize, String> {
 pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
     let (mut locals, ops) = inline::body(m, k)?;
-    let ops = once(ops, &mut locals);
+    let ops = once(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();

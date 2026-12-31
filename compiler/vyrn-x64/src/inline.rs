@@ -4,12 +4,15 @@
 //! edit of a function changes its own code and, if it is small, its callers' code.
 
 use crate::module::Module;
+use crate::once::once;
 use crate::tidy::tidy;
 use wasmparser::{BlockType, FunctionBody, Operator, ValType};
 
-/// The most operations of a function that stands in its caller, once [`tidy`] took out
-/// what it does not need.
+/// The most operations of a function that stands in its caller, once [`once`]
+/// and [`tidy`] took out what it does not need.
 const MOST: usize = 40;
+/// The same for a function that calls no other, unless to end the program.
+const LAST: usize = 60;
 /// The most operations it is read with.
 const READ: usize = 3 * MOST;
 /// How deep small functions stand in one another.
@@ -73,10 +76,14 @@ impl<'a> Small<'a> {
         if matches!(ops.last(), Some(Operator::Return)) {
             ops.pop();
         }
-        let locals = locals(ty.params(), body)?;
+        let mut locals = locals(ty.params(), body)?;
         let params = ty.params().len();
+        let ops = once(ops, &mut locals, params);
         let mut ops = tidy(ops, locals.len(), params);
-        if ops.len() > MOST {
+        let calls = ops.windows(2).any(|w| {
+            matches!(w[0], Operator::Call { .. }) && !matches!(w[1], Operator::Unreachable)
+        });
+        if ops.len() > if calls { MOST } else { LAST } {
             return Ok(None);
         }
         let mut leaves = false;

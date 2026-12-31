@@ -302,8 +302,8 @@ struct Scan<'a> {
     entries: Vec<Key>,
     /// For each number a local that held it last.
     holder: Vec<u32>,
-    /// For each number the place of the whole constant that it is.
-    fixed: Vec<u32>,
+    /// For each number the whole constant that it is, and whether that has 64 bits.
+    fixed: Vec<Option<(bool, i64)>>,
     stack: Vec<Value>,
     blocks: Vec<Block>,
     /// The place after the last operation that did more than work out a value.
@@ -398,7 +398,7 @@ fn other(k: Kind) -> Option<Half> {
 impl<'a> Scan<'a> {
     fn fresh(&mut self) -> u32 {
         self.holder.push(NONE);
-        self.fixed.push(NONE);
+        self.fixed.push(None);
         self.holder.len() as u32 - 1
     }
 
@@ -440,8 +440,12 @@ impl<'a> Scan<'a> {
         });
     }
 
-    fn holds(&self, s: Option<Says>) -> Option<bool> {
-        let (key, not) = s?;
+    /// Whether a condition holds, where that is known.
+    fn holds(&self, v: &Value) -> Option<bool> {
+        if let Some(Some((_, c))) = self.fixed.get(v.n as usize) {
+            return Some(*c != 0);
+        }
+        let (key, not) = v.says?;
         self.known.get(&key).map(|(n, _)| (*n != 0) != not)
     }
 
@@ -514,6 +518,15 @@ impl<'a> Scan<'a> {
         });
     }
 
+    /// Adds a whole constant, which operations from `from` to `at` give.
+    fn constant(&mut self, c: (bool, i64), from: Option<u32>, at: u32) {
+        let kind = if c.0 { Kind::I64Const } else { Kind::I32Const };
+        let v = Value { from, ..NOTHING };
+        self.make((kind, 0, 0, c.1 as u64), ValType::I64, v, at);
+        let top = self.stack.last_mut().expect("a value");
+        self.fixed[top.n as usize] = Some(c);
+    }
+
     /// Marks a jump to the end of the block `depth` levels out.
     fn jump(&mut self, depth: u32) {
         let Some(k) = self.blocks.len().checked_sub(1 + depth as usize) else {
@@ -564,7 +577,12 @@ fn ends(ops: &[Operator]) -> Vec<u32> {
 }
 
 /// `ops` without the work done twice. `locals` takes the locals that keep a value longer.
-pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operator<'a>> {
+/// The first `params` hold a value at the start, the others 0.
+pub fn once<'a>(
+    ops: Vec<Operator<'a>>,
+    locals: &mut Vec<ValType>,
+    params: usize,
+) -> Vec<Operator<'a>> {
     let ends = ends(&ops);
     let memory = locals.len() as u32;
     // Every change of a local or of the memory, for the loops.
@@ -586,7 +604,7 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
         holder: (0..=memory)
             .map(|l| if l < memory { l } else { NONE })
             .collect(),
-        fixed: vec![NONE; memory as usize + 1],
+        fixed: vec![None; memory as usize + 1],
         stack: Vec::new(),
         blocks: Vec::new(),
         clean: 0,
@@ -594,6 +612,13 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
         loads: Vec::new(),
         edits: Vec::new(),
     };
+    for l in params..locals.len() {
+        let wide = locals[l] == ValType::I64;
+        if wide || locals[l] == ValType::I32 {
+            s.constant((wide, 0), None, 0);
+            s.now[l] = s.pop().n;
+        }
+    }
     let mut at = 0;
     while at < ops.len() {
         let here = at as u32;
@@ -618,16 +643,17 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
                 work,
                 ..NOTHING
             };
-            if let Some(c) = converted(&ops, here, a.from) {
-                if let Some(from) = s.pure(&v) {
-                    let op = match c.0 {
-                        Kind::I32Const => Operator::I32Const { value: c.3 as i32 },
-                        _ => Operator::I64Const { value: c.3 as i64 },
-                    };
-                    s.edit(from, here, Edit::Op(op));
+            let known = |v: &Value| Some(s.fixed.get(v.n as usize).copied()??.1);
+            let known = (known(&a), if takes == 2 { known(&b) } else { Some(0) });
+            if let (Some(p), Some(q)) = known {
+                if let Some(c) = folded(kind, p, q) {
+                    let c = (ty == ValType::I64, c);
+                    if let Some(from) = s.pure(&v) {
+                        s.edit(from, here, Edit::Op(constant(c)));
+                    }
+                    s.constant(c, v.from, here);
+                    continue;
                 }
-                s.make(c, ty, Value { work: 0, ..v }, here);
-                continue;
             }
             if let Some(half) = other(kind) {
                 s.divide(&ops, here, (kind, x, y, 0), half, &v);
@@ -660,9 +686,16 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
             s.clean = here + 1;
             continue;
         }
-        let constant = match op {
-            Operator::I32Const { value } => Some((Kind::I32Const, *value as u32 as u64)),
-            Operator::I64Const { value } => Some((Kind::I64Const, *value as u64)),
+        let whole = match op {
+            Operator::I32Const { value } => Some((false, i64::from(*value as u32))),
+            Operator::I64Const { value } => Some((true, *value)),
+            _ => None,
+        };
+        if let Some(c) = whole {
+            s.constant(c, Some(here), here);
+            continue;
+        }
+        let other = match op {
             Operator::F32Const { value } => Some((Kind::F32Const, u64::from(value.bits()))),
             Operator::F64Const { value } => Some((Kind::F64Const, value.bits())),
             Operator::GlobalGet { global_index } => Some((
@@ -671,24 +704,20 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
             )),
             _ => None,
         };
-        if let Some((kind, c)) = constant {
+        if let Some((kind, c)) = other {
             let v = Value {
                 from: Some(here),
                 ..NOTHING
             };
             s.make((kind, 0, 0, c), ValType::I64, v, here);
-            if matches!(kind, Kind::I32Const | Kind::I64Const) {
-                let n = s.stack.last().expect("a value").n;
-                s.fixed[n as usize] = here;
-            }
             continue;
         }
         match op {
             Operator::LocalGet { local_index } => {
                 let n = s.now[*local_index as usize];
                 // A constant takes no register.
-                if let Some(c) = ops.get(s.fixed[n as usize] as usize) {
-                    s.edit(here, here, Edit::Op(c.clone()));
+                if let Some(c) = s.fixed[n as usize] {
+                    s.edit(here, here, Edit::Op(constant(c)));
                 }
                 s.stack.push(Value {
                     n,
@@ -735,7 +764,7 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
                 s.stack.clear();
                 let end = ends[at - 1] as usize;
                 let from = s.pure(&c);
-                if let (Some(holds), Some(from)) = (s.holds(c.says), from) {
+                if let (Some(holds), Some(from)) = (s.holds(&c), from) {
                     let first = matches!(ops[end], Operator::Else);
                     if holds || first {
                         let block = Operator::Block { blockty: *blockty };
@@ -771,7 +800,7 @@ pub fn once<'a>(ops: Vec<Operator<'a>>, locals: &mut Vec<ValType>) -> Vec<Operat
             Operator::BrIf { relative_depth } => {
                 let c = s.pop();
                 let from = s.pure(&c);
-                if let (Some(false), Some(from)) = (s.holds(c.says), from) {
+                if let (Some(false), Some(from)) = (s.holds(&c), from) {
                     s.edit(from, here, Edit::Cut);
                 } else {
                     s.jump(*relative_depth);
@@ -811,18 +840,43 @@ const NOTHING: Value = Value {
     says: None,
 };
 
-/// The constant that the operation at `at` turns the one before it into.
-fn converted(ops: &[Operator], at: u32, from: Option<u32>) -> Option<Key> {
-    let before = at.checked_sub(1).filter(|b| from == Some(*b))?;
-    let c = match (&ops[at as usize], &ops[before as usize]) {
-        (Operator::I32WrapI64, Operator::I64Const { value }) => {
-            return Some((Kind::I32Const, 0, 0, u64::from(*value as u32)))
-        }
-        (Operator::I64ExtendI32U, Operator::I32Const { value }) => u64::from(*value as u32),
-        (Operator::I64ExtendI32S, Operator::I32Const { value }) => i64::from(*value) as u64,
+/// The operation that gives a whole constant.
+fn constant<'a>((wide, c): (bool, i64)) -> Operator<'a> {
+    if wide {
+        Operator::I64Const { value: c }
+    } else {
+        Operator::I32Const { value: c as i32 }
+    }
+}
+
+/// What an operation gives for two constants, or for the first of them. One of 32 bits
+/// fills the lower half.
+fn folded(k: Kind, a: i64, b: i64) -> Option<i64> {
+    use Kind::*;
+    let half = |c: i64| i64::from(c as u32);
+    Some(match k {
+        I32WrapI64 => half(a),
+        I64ExtendI32U => a,
+        I64ExtendI32S => i64::from(a as i32),
+        I32And | I64And => a & b,
+        I32Or | I64Or => a | b,
+        I32Add => half(a.wrapping_add(b)),
+        I32Sub => half(a.wrapping_sub(b)),
+        I32Mul => half(a.wrapping_mul(b)),
+        I32Shl => half(a << (b & 31)),
+        I64Add => a.wrapping_add(b),
+        I64Sub => a.wrapping_sub(b),
+        I64Mul => a.wrapping_mul(b),
+        I64Shl => a << (b & 63),
+        I32Eqz | I64Eqz => i64::from(a == 0),
+        I32Eq | I64Eq => i64::from(a == b),
+        I32Ne | I64Ne => i64::from(a != b),
+        I64LtS => i64::from(a < b),
+        I64GtS => i64::from(a > b),
+        I64LeS => i64::from(a <= b),
+        I64GeS => i64::from(a >= b),
         _ => return None,
-    };
-    Some((Kind::I64Const, 0, 0, c))
+    })
 }
 
 /// Whether `op`, which is no store, may change the memory or a global.
