@@ -533,7 +533,14 @@ fn sum_of(path: &Path) -> PathBuf {
 /// Marks the entry at `path` as used now, for [`prune`]. A failure
 /// only makes the entry look older.
 fn touch(path: &Path) {
-    if let Ok(f) = std::fs::File::options().append(true).open(path) {
+    let mut open = std::fs::File::options();
+    #[cfg(not(windows))]
+    open.append(true);
+    // The right to change attributes alone (`FILE_WRITE_ATTRIBUTES`): a handle that may write
+    // makes the linker of a build beside this one fail to open the object.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::access_mode(&mut open, 0x100);
+    if let Ok(f) = open.open(path) {
         let _ = f.set_modified(std::time::SystemTime::now());
     }
 }
@@ -716,6 +723,31 @@ mod tests {
         assert_eq!(left(20), [true, false, false, true, true]);
         assert_eq!(left(0), [true, false, false, false, true]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A linker shares what it reads with readers only. A build beside it still marks the
+    /// object as used, so its handle is one that the linker's open does not meet.
+    #[test]
+    #[cfg(windows)]
+    fn an_object_a_linker_reads_is_marked_as_used() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let object = scratch("touch");
+        std::fs::write(&object, "").unwrap();
+        let used = || std::fs::metadata(&object).unwrap().modified().unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let f = std::fs::File::options().write(true).open(&object).unwrap();
+        f.set_modified(old).unwrap();
+        drop(f);
+        assert_eq!(used(), old);
+        let linker = std::fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&object)
+            .unwrap();
+        touch(&object);
+        assert_ne!(used(), old);
+        drop(linker);
+        std::fs::remove_dir_all(object.parent().unwrap()).unwrap();
     }
 
     #[test]
