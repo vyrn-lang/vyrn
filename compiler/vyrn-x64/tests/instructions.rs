@@ -461,6 +461,7 @@ fn wholes() -> Vec<(String, Function)> {
     all.extend(scaled());
     all.push(("a loop with two ways back".into(), turns()));
     all.push(("locals over a call".into(), crossing()));
+    all.push(("a copy read after its source changed".into(), copied()));
     all
 }
 
@@ -506,6 +507,38 @@ fn scaled() -> Vec<(String, Function)> {
         }
     }
     all
+}
+
+/// A copy read in a loop and once more after it, when its source holds something else.
+fn copied() -> Function {
+    let mut f = Function::new([(3, I64)]);
+    let (count, copy, sum) = (2, 3, 4);
+    f.instruction(&I::LocalGet(0))
+        .instruction(&I::LocalSet(copy));
+    f.instruction(&I::Loop(BlockType::Empty))
+        .instruction(&I::LocalGet(copy))
+        .instruction(&I::LocalGet(sum))
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalSet(sum))
+        .instruction(&I::LocalGet(count))
+        .instruction(&I::I64Const(1))
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalTee(count))
+        .instruction(&I::I64Const(3))
+        .instruction(&I::I64LtS)
+        .instruction(&I::BrIf(0))
+        .instruction(&I::End);
+    f.instruction(&I::LocalGet(1))
+        .instruction(&I::LocalSet(0))
+        .instruction(&I::LocalGet(copy))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::I64Const(31))
+        .instruction(&I::I64Mul)
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalGet(sum))
+        .instruction(&I::I64Xor)
+        .instruction(&I::End);
+    f
 }
 
 /// More whole and float locals than registers, used often in a loop, with a call between

@@ -124,7 +124,7 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
         if s.writes != 1 || s.made.is_none() || !s.sure || from == l {
             continue;
         }
-        let end = s.around.map_or(s.last, |l| loops[l as usize].1);
+        let end = s.around.map_or(s.last, |l| s.last.max(loops[l as usize].1));
         let next = writes.partition_point(|w| *w <= (from, at as u32));
         if writes.get(next).is_none_or(|w| w.0 != from || w.1 > end) {
             stands[l as usize] = from;
