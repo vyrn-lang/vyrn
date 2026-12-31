@@ -200,7 +200,7 @@ impl Unfit {
                 match kind {
                     Scalar::Float64 => "and WGSL has no 64-bit float",
                     Scalar::Other =>
-                        "not an integer, Float32, Bool or a read array or record of them",
+                        "no integer, Float32, Bool, record of them or read array of either",
                 }
             ),
             Unfit::Inexact(what, l) => {
@@ -858,26 +858,27 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
         Type::Float => Err(Scalar::Float64),
         _ => Err(Scalar::Other),
     };
+    // A record of numbers alone: an element, or a result.
+    let numbers = |t: &Type| {
+        (leaves(t, decls).iter()).try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&scalar(leaf)?)))
+    };
     let mut form = Form::Native;
     for (i, info) in b.names.iter().enumerate() {
         let ty = resolve(&info.ty);
         let read =
             !matches!(&info.borrow_kind, Some(BorrowKind::Param { cap, .. }) if *cap != "read");
-        // An array is a borrow, and a record one or a parameter: one with no heap is a value.
+        // An array is a borrow or a parameter, alone or in a record.
         let lent = info.borrow || b.params.iter().any(|p| p.index() == i);
-        let part = |ty: &Type| {
-            let ty = resolve(ty);
-            match ty.elem().filter(|_| ty.is_seq()) {
-                Some(e) => scalar(e),
-                None => scalar(&ty),
-            }
-        };
-        let kind = match ty.is_seq() || matches!(ty, Type::Record(_)) {
-            true if !(lent && read) => Err(Scalar::Other),
-            true => (leaves(&ty, decls).iter())
-                .try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&part(leaf)?))),
-            false => scalar(&ty),
-        };
+        let kind = leaves(&ty, decls)
+            .iter()
+            .try_fold(Form::Native, |f, (_, leaf)| {
+                let leaf = resolve(leaf);
+                match leaf.elem().filter(|_| leaf.is_seq()) {
+                    Some(_) if !(lent && read) => Err(Scalar::Other),
+                    Some(e) => Ok(f.join(&numbers(e)?)),
+                    None => Ok(f.join(&scalar(&leaf)?)),
+                }
+            });
         match kind {
             Ok(f) => form = form.join(&f),
             Err(kind) => {
@@ -893,7 +894,7 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
     let said = |t: &Type| b.speech().ty(t).to_string();
     match returns {
         Some(Type::Unit) => Ok(form),
-        Some(t) => match scalar(&t) {
+        Some(t) => match numbers(&t) {
             Ok(f) => Ok(form.join(&f)),
             Err(kind) => Err(Unfit::Type("the result".into(), said(&t), kind)),
         },

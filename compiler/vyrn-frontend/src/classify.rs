@@ -75,7 +75,8 @@ fn runs_in(
         .map(|i| (i.span.clone(), matches!(i.kind, TrivKind::Comment)))
         .collect();
     let toks = lexer::tokens(scan);
-    let mut words = rule(&toks).words.into_iter().peekable();
+    let read = rule(&toks);
+    let mut words = read.words.into_iter().peekable();
     let push = |start: usize, stop: usize, class: Class, out: &mut Vec<Run>| {
         out.push(Run {
             start: base + start,
@@ -104,7 +105,7 @@ fn runs_in(
                 from = stop + 1;
             }
             push(from, span.end, Class::Str, out);
-        } else if let Some(class) = class_of(&toks, at, word) {
+        } else if let Some(class) = class_of(&toks, at, word, &read.type_args) {
             push(span.start, span.end, class, out);
         }
         at += 1;
@@ -114,8 +115,8 @@ fn runs_in(
 
 /// The class of token `at` of `toks`, which ends in `Eof`. `word` says a rule
 /// consumed it as a word. A capital name is a type, whether a rule spells it, as
-/// `Array`, or not.
-fn class_of(toks: &[Token], at: usize, word: bool) -> Option<Class> {
+/// `Array`, or not. `type_args` holds the `<` of each call's type arguments, sorted.
+fn class_of(toks: &[Token], at: usize, word: bool, type_args: &[usize]) -> Option<Class> {
     Some(match &toks[at].tok {
         Tok::Str(_) | Tok::TemplateStr { .. } => Class::Str,
         Tok::Int(_) | Tok::Byte(_) | Tok::Float(_) => Class::Number,
@@ -123,8 +124,16 @@ fn class_of(toks: &[Token], at: usize, word: bool) -> Option<Class> {
         Tok::Ident(name) if name.starts_with(char::is_uppercase) => Class::Type,
         Tok::Ident(_) if word => Class::Keyword,
         Tok::Ident(_) => {
-            let called = matches!(toks[at + 1].tok, Tok::LParen);
-            if !called && (at == 0 || !matches!(toks[at - 1].tok, Tok::Fn)) {
+            let called = matches!(toks[at + 1].tok, Tok::LParen)
+                || type_args.binary_search(&(at + 1)).is_ok();
+            let declared = at > 0
+                && match &toks[at - 1].tok {
+                    Tok::Fn => true,
+                    // Two names stand side by side in a declaration alone.
+                    Tok::Ident(before) => before == "theorem",
+                    _ => false,
+                };
+            if !called && !declared {
                 return None;
             }
             Class::Function
@@ -236,6 +245,19 @@ mod tests {
         assert_eq!(class(src, "print"), Some(Function));
         assert_eq!(class(src, "Some"), Some(Type));
         assert_eq!(class(src, "panic"), Some(Function));
+    }
+
+    #[test]
+    fn a_name_with_type_arguments_is_a_function_and_a_compared_one_is_not() {
+        let src = "fn f<T>(a: T) { g<Array<T>>(a) a.h<T, fn(T) -> T>(1) Box<T>(a) }\n";
+        for name in ["f", "g", "h"] {
+            assert_eq!(class(src, name), Some(Function), "{name}");
+        }
+        assert_eq!(class(src, "Box"), Some(Type));
+        let law = "theorem same<T>(a: T) where a == a by { rfl }\n";
+        assert_eq!(class(law, "same"), Some(Function));
+        assert_eq!(class("fn f() { return a < b }\n", "a"), None);
+        assert_eq!(class("let s = \"\\{g<T>(1)}\"\n", "g"), Some(Function));
     }
 
     #[test]

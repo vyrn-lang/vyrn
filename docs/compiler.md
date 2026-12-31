@@ -362,7 +362,10 @@ read the verdicts the refusal read. A right-hand side (`core::Rhs`) is a value, 
 place, a `Call`, a `Prim` (one row of the primitive table), a `Make` of a
 record, array or variant, or a function name. A place (`core::Place`) is a
 name, a global, a field, an element or a map key. Evaluation order is left
-to right, and the naming fixes it.
+to right, and the naming fixes it. An operand that is a `mut` name keeps that
+name in the row, which reads it after every operand's rows. So where the rows of
+a later operand hand the name to a `modify` parameter, `Builder::in_order` binds
+the operand to a temporary before them; nowhere else does it add a row.
 
 `core::build_module_state` lowers the module-state initializers
 and `core::build_outside` a `test` or `bench` body. A module-state initializer or a
@@ -995,8 +998,9 @@ compiler holds no GPU knowledge. `std/spirv` is one such library, and
 reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
 calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
-once per target. A record is each scalar and array it holds, in field order
-(`verdict::leaves`). Each check no pass proved is an `If` around a `Fail`. The
+once per target. A record is each scalar and array it holds, in memory order
+(`verdict::leaves`), so a function answers one value per number of its result, and an array of
+records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 
 `with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
@@ -1008,7 +1012,7 @@ code. A translator reads what a build chooses from a `setting` of its own module
 does (Build settings).
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
-integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
+integer, `Bool` or `Float32`, record of them or `read` array of either, a call it cannot
 resolve, and allocation. A function's `name` and `file` are the same on every machine for one of std, so a
 translator may write its machine's own instruction where a program calls that function
 (`examples/translator.vyrn`); std/spirv replaces none, because the results may differ from the
@@ -1058,7 +1062,8 @@ one way from a kernel to a device: the emitter knows no GPU and no import of its
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
 size, where the memory's number is, and then for each binding its address, its length and
-its role: read, results, or changed in place (`std/c/gpu.h`). `how` is 0 where the results
+its role: read, results, or changed in place (`std/c/gpu.h`), with a bit for elements a
+kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies. `how` is 0 where the results
 come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and

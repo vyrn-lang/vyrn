@@ -452,6 +452,8 @@ struct job {
     VkFence done;
     /* The buffers the job alone uses, by binding, and how many bytes the slots have. */
     struct room rooms[VYRN_MOST_SPANS];
+    /* Where the device makes results it stores in parts, if it does. */
+    struct room made;
     uint32_t slots;
     uint64_t began;
 };
@@ -528,6 +530,7 @@ static void end(struct job* j) {
     struct gpu* g = j->on;
     for (uint32_t b = 0; b < VYRN_MOST_SPANS; b++)
         if (j->rooms[b].size) free_room(g, &j->rooms[b]);
+    if (j->made.size) free_room(g, &j->made);
     j->next = g->spare;
     g->spare = j;
 }
@@ -682,9 +685,9 @@ struct part {
     /* The buffers all its jobs share, by binding, and those the kernel gets. */
     struct room rooms[VYRN_MOST_SPANS];
     VkBuffer bound[VYRN_MOST_SPANS];
-    /* Where the device keeps an array of totals while it runs: many lanes update one element,
-       and each update of memory the host sees would cross to the host. */
-    struct room totals[VYRN_MOST_SPANS];
+    /* Where the device keeps an array of totals, or one of elements it stores in parts, while
+       it runs: each store to memory the host sees crosses to the host by itself. */
+    struct room inner[VYRN_MOST_SPANS];
     struct job* job;
     /* The lanes of the job, and of all jobs; how long all took, in microseconds. */
     uint32_t from, lanes, done;
@@ -692,7 +695,7 @@ struct part {
     /* The bytes copied to the device and back. */
     uint64_t in, out;
     int bound_all;
-    /* Whether only `totals` holds what the lanes made, and `rooms` what was there before. */
+    /* Whether only `inner` holds what the lanes made, and `rooms` what was there before. */
     int away;
 };
 
@@ -706,19 +709,19 @@ struct run {
 
 static uint32_t does(const struct vyrn_gpu_span* span) { return span->role & 15; }
 
-/* Records the copies of the totals of `p` to the device, or `back`. */
-static void move_totals(struct part* p, struct job* j, const struct run* r, int back) {
+/* Records the copies of the `inner` arrays of `p` to the device, or `back`. */
+static void move_inner(struct part* p, struct job* j, const struct run* r, int back) {
     for (uint32_t b = 0; b < r->count; b++) {
-        const VkBuffer here = p->rooms[b].buffer, there = p->totals[b].buffer;
+        const VkBuffer here = p->rooms[b].buffer, there = p->inner[b].buffer;
         if (there) copy(j, back ? there : here, back ? here : there, r->spans[b].len);
     }
 }
 
-/* Copies the totals of `p` back, after its last job; 0 where the device failed. */
-static int fetch_totals(struct part* p, const struct run* r) {
+/* Copies the `inner` arrays of `p` back, after its last job; 0 where the device failed. */
+static int fetch_inner(struct part* p, const struct run* r) {
     struct job* j = begin(p->on);
     if (!j) return 0;
-    move_totals(p, j, r, 1);
+    move_inner(p, j, r, 1);
     const int done = submit(j) && is_done(j, 1) > 0;
     end(j);
     return done;
@@ -745,9 +748,9 @@ static int bind(struct part* p, const struct run* r) {
         memcpy(p->rooms[b].at, span->at, span->len);
         p->in += span->len;
         p->bound[b] = p->rooms[b].buffer;
-        if (span->role >> 4 & 15) {
-            if (!make_room(g, &p->totals[b], span->len, KEPT)) return 0;
-            p->bound[b] = p->totals[b].buffer;
+        if (span->role >> 4 & 15 || span->role & VYRN_SPAN_PARTS) {
+            if (!make_room(g, &p->inner[b], span->len, KEPT)) return 0;
+            p->bound[b] = p->inner[b].buffer;
             p->away = 1;
         }
     }
@@ -763,6 +766,8 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     struct job* j = begin(g);
     if (!j) return 0;
     const struct vyrn_gpu_span* slots = &r->spans[VYRN_SLOTS];
+    /* The bytes of the results, if there are any. */
+    const uint32_t made = r->count > VYRN_RESULTS ? r->spans[VYRN_RESULTS].len / r->lanes * lanes : 0;
     int ready = make_room(g, &j->rooms[VYRN_SLOTS], slots->len, BACK);
     if (ready) {
         uint8_t* at = j->rooms[VYRN_SLOTS].at;
@@ -776,7 +781,11 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     }
     if (ready && r->count > VYRN_RESULTS && does(&r->spans[VYRN_RESULTS]) == VYRN_SPAN_RESULTS) {
         struct room* results = &j->rooms[VYRN_RESULTS];
-        ready = make_room(g, results, r->spans[VYRN_RESULTS].len / r->lanes * lanes, r->how == VYRN_HOW_KEEP ? KEPT : BACK);
+        ready = make_room(g, results, made, r->how == VYRN_HOW_KEEP ? KEPT : BACK);
+        if (ready && r->how != VYRN_HOW_KEEP && r->spans[VYRN_RESULTS].role & VYRN_SPAN_PARTS) {
+            ready = make_room(g, &j->made, made, KEPT);
+            results = &j->made;
+        }
         p->bound[VYRN_RESULTS] = results->buffer;
     }
     VkDescriptorSet set = VK_NULL_HANDLE;
@@ -809,7 +818,7 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     }
     g->vkUpdateDescriptorSets(g->device, r->count, writes, 0, NULL);
     if (first_job) {
-        move_totals(p, j, r, 0);
+        move_inner(p, j, r, 0);
         order(j);
     }
     g->vkCmdBindPipeline(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, p->kernel->pipeline);
@@ -818,10 +827,9 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     const uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
     g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
     const int last = lanes == r->lanes;
-    if (last) {
-        order(j);
-        move_totals(p, j, r, 1);
-    }
+    if (last || j->made.size) order(j);
+    if (last) move_inner(p, j, r, 1);
+    if (j->made.size) copy(j, j->made.buffer, j->rooms[VYRN_RESULTS].buffer, made);
     if (!submit(j)) {
         end(j);
         return 0;
@@ -974,7 +982,7 @@ static int run(struct part* parts, uint32_t of, const struct run* r) {
     }
     if (next < r->lanes) good = 0;
     for (uint32_t i = 0; good && i < of; i++)
-        if (parts[i].done && parts[i].away) good = fetch_totals(&parts[i], r);
+        if (parts[i].done && parts[i].away) good = fetch_inner(&parts[i], r);
     for (uint32_t b = VYRN_SLOTS + 1; good && b < r->count; b++)
         if (does(&r->spans[b]) == VYRN_SPAN_CHANGED) merge(&r->spans[b], b, parts, of);
     return good;
@@ -1015,7 +1023,7 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     for (uint32_t i = 0; i < of; i++)
         for (uint32_t b = 0; b < r->count; b++) {
             if (parts[i].rooms[b].buffer) free_room(on[i], &parts[i].rooms[b]);
-            if (parts[i].totals[b].buffer) free_room(on[i], &parts[i].totals[b]);
+            if (parts[i].inner[b].buffer) free_room(on[i], &parts[i].inner[b]);
         }
     if (!logs()) return ran;
     if (!of) fprintf(stderr, "gpu: no device did not run %u lanes, copied 0 bytes in and 0 out\n", r->lanes);

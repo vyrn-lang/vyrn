@@ -148,6 +148,8 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "lanes.vyrn",
         "totals.vyrn",
         "records.vyrn",
+        "elements.vyrn",
+        "balls.vyrn",
     ] {
         for words in modules(
             &dir,
@@ -209,9 +211,16 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("floats.vyrn", 0, 3, ""),
         ("arrays.vyrn", 4, 0, ""),
         ("sums.vyrn", 0, 5, ""),
-        ("kernels.vyrn", 135, 64, ""),
+        ("kernels.vyrn", 148, 64, ""),
         ("subnormals.vyrn", 0, 17, ""),
         ("records.vyrn", 5, 0, "error: array index 5 out of bounds"),
+        (
+            "elements.vyrn",
+            16,
+            0,
+            "error: validation failed: `Range` violates its `where` clause",
+        ),
+        ("balls.vyrn", 0, 3, ""),
         ("shrinks.vyrn", 232, 0, ""),
         ("kept.vyrn", 57, 0, "error: division by zero"),
         ("lanes.vyrn", 44, 0, "error: division by zero"),
