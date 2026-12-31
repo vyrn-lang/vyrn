@@ -9846,7 +9846,7 @@ impl<'a> Checker<'a> {
         let seeded = match self.sig(name).is_some() {
             true => None,
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
-                .or_else(|| crate::prelude::checkable(name)),
+                .or_else(|| crate::prelude::checkable(name).filter(|_| !member)),
         };
         let seeded_sig = seeded.map(|f| {
             (

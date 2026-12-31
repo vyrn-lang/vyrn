@@ -68,7 +68,7 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
         Member { name: "fromString", doc: "", recv: None, binder: &[], params: &[(Ty::Named("String"), Capability::Consume)], ret: Ty::Implementer, result_cap: None, line: 402 },
     ] },
     Protocol { name: "Bytes", requires: &[], assoc: &[], ctor: false, implied: None, line: 405, members: &[
-        Member { name: "bytes", doc: "", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Array(Type::IntN { bits: 8, signed: false }), result_cap: None, line: 406 },
+        Member { name: "bytes", doc: "", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Array(&Ty::Of(Type::IntN { bits: 8, signed: false })), result_cap: None, line: 406 },
         Member { name: "byteLength", doc: "How many bytes the text takes as UTF-8. A letter such as `é` takes more than one byte. `charCount()` counts the characters.", recv: Some((Capability::Read, None)), binder: &[], params: &[], ret: Ty::Of(Type::Int), result_cap: None, line: 409 },
     ] },
     Protocol { name: "FromNat", requires: &[], assoc: &[], ctor: false, implied: None, line: 412, members: &[

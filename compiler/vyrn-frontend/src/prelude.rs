@@ -21,6 +21,7 @@ use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
 mod built_in;
+mod functions;
 #[rustfmt::skip]
 pub mod layouts;
 mod methods;
@@ -207,8 +208,7 @@ pub enum Ty {
     },
     /// A bare `Self`: the implementing type.
     Implementer,
-    /// `Array<T>` of a type with no name in it.
-    Array(Type),
+    Array(&'static Ty),
     /// `Array<elem, len>`, where `len` is a constant of the member's binder.
     Inline {
         elem: &'static Ty,
@@ -230,7 +230,7 @@ impl Ty {
                 Type::Fn(params.iter().map(Ty::ty).collect(), Box::new(ret.ty()))
             }
             Ty::Implementer => Type::Named(crate::ast::SELF.into()),
-            Ty::Array(e) => Type::array(e.clone()),
+            Ty::Array(e) => Type::array(e.ty()),
             Ty::Inline { elem, len } => {
                 let len = crate::ast::Arg::Const(crate::ast::Norm::param(*len));
                 let elem = crate::ast::Arg::Type(elem.ty());
@@ -896,6 +896,17 @@ pub struct Arity {
     pub refuse: fn(&str, usize, usize) -> Rule,
 }
 
+/// A function that `functions.vyrn` declares: what [`functions`] holds of one.
+struct Declared {
+    name: &'static str,
+    type_params: &'static [&'static str],
+    params: &'static [(&'static str, Capability, Ty)],
+    ret: Ty,
+    effect: Option<Effect>,
+    /// Its doc, which the editor shows.
+    doc: &'static str,
+}
+
 /// How the checker types a call's operands and result from its row alone.
 pub struct Typed {
     /// Each operand's type, in order. An admitted count below its length
@@ -1018,6 +1029,28 @@ impl Builtin {
             ..self
         }
     }
+    /// [`Builtin::typed`] of the parameters and the result its declaration states.
+    fn typed_as_declared(self, wrong_type: Option<RefuseType>) -> Self {
+        let f = functions::declared(self.name).expect("a declared function");
+        let params = f.params.iter().map(|(_, _, t)| t.ty()).collect();
+        self.typed(params, f.ret.ty(), wrong_type)
+    }
+    /// The signature, effect and words its declaration in `functions.vyrn` states, if it
+    /// has one.
+    fn declared(self) -> Self {
+        let Some(f) = functions::declared(self.name) else {
+            return self;
+        };
+        let params: Vec<_> = (f.params.iter())
+            .map(|(n, c, t)| (*n, *c, t.ty()))
+            .collect();
+        Builtin {
+            sig: Some(row(self.name, f.type_params, &params, f.ret.ty(), &[])),
+            effect: f.effect,
+            says: Some(Says::Words(f.doc)),
+            ..self
+        }
+    }
     /// Passes a refused operand after the first `n` ([`Typed::stops`]).
     fn stops(mut self, n: usize) -> Self {
         if let Some(t) = &mut self.typed {
@@ -1062,7 +1095,6 @@ fn table() -> Vec<Builtin> {
     let unary = |n| b(n).takes(&[1], takes_none);
     // A function of `Simd`, which the checker types from the vector's own type.
     let vector = |n| b(n).spec(Spec::Lanes);
-    let code = || Type::Named("Code".into());
     let mut rows = vec![
         // The pushed value goes into the array. The receiver is `read` because
         // `push` rebuilds the array rather than mutating it (see [`rebuilds`]).
@@ -1280,9 +1312,7 @@ fn table() -> Vec<Builtin> {
         // lend and its result is owned. One row serves both arities: the
         // offsets change nothing about ownership.
         b("bytes")
-            .sig(row("bytes", &[], &[("s", Read, str_())], arr(u8_()), &[]))
             .spec(Spec::Builds)
-            .says(Says::Words("The bytes of `s`, copied into a new array. `bytes(s, from, to)` copies only the bytes from `from` up to `to`, without `to`."))
             .takes(&[1, 3], |_, _, got| rule!(BytesArity, got))
             .typed(
                 vec![str_(), Int, Int],
@@ -1303,7 +1333,6 @@ fn table() -> Vec<Builtin> {
             .takes(&[1, 2], panic_arity)
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
         b("blackBox").takes(&[1], takes_one)
-            .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))
             .spec(Spec::Barrier),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
@@ -1363,106 +1392,67 @@ fn table() -> Vec<Builtin> {
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath")
-            .says(Says::Words("The path `p` of an input as seen from the project's directory, the same for every file that names it."))
-            .sig(row("appPath", &[], &[("p", Read, str_())], str_(), &[]))
-            .gen_route("runtime$appPathGenV")
-            .effect(GenOnly),
+            .gen_route("runtime$appPathGenV"),
         b("moduleInterface")
-            .sig(row(
-                "moduleInterface",
-                &[],
-                &[("p", Read, str_())],
-                Type::Named("ModuleInterface".into()),
-                &[],
-            ))
-            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE))
-            .effect(GenOnly),
+            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE)),
         b("moduleCode")
-            .sig(row(
-                "moduleCode",
-                &[],
-                &[("p", Read, str_())],
-                Type::Named("ModuleCode".into()),
-                &[],
-            ))
-            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE))
-            .effect(GenOnly),
+            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE)),
         // The argument is a contract name, not a value: inert. The checker
         // refuses anything but a declared contract name.
-        b("contractOf")
-            .sig(row(
-                "contractOf",
-                &[],
-                &[("c", Read, Unit)],
-                Type::Named("ContractInfo".into()),
-                &[],
-            ))
-            .effect(GenOnly),
+        b("contractOf"),
         b("lex")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_LEX))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("Token".into())), None),
+            .typed_as_declared(None),
         b("vyrnModule")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_MODULE))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
+            .typed_as_declared(None),
         b("vyrnType")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_TYPE))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
+            .typed_as_declared(None),
         b("testImports")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_TEST_IMPORTS))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Int), None),
+            .typed_as_declared(None),
         b("codeRuns")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("CodeRun".into())), None),
+            .typed_as_declared(None),
         // The parser a grammar writes, or the report of why it writes none.
         b("syntaxParser")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], code(), None),
+            .typed_as_declared(None),
         // The reports of a grammar's refusals, as a module over its parser.
         b("syntaxReporter")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], code(), None),
+            .typed_as_declared(None),
         b("render")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![code()], str_(), Some(|_, _, _, t| rule!(RenderType, t)))
+            .typed_as_declared(Some(|_, _, _, t| rule!(RenderType, t)))
             .stops(0),
         b("name")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], Type::Named("Name".into()), None),
+            .typed_as_declared(None),
         b("diag")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[3], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![str_(), str_(), str_()], code(), None),
+            .typed_as_declared(None),
         // Input copied as code, checked against the bytes the host read.
         b("codeAt")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[4], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![str_(), Int, Int, str_()], code(), None),
+            .typed_as_declared(None),
         // Where errors in a `Code` show; never its author.
         b("at")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[4], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![code(), str_(), Int, Int], code(), None),
+            .typed_as_declared(None),
         b(crate::ast::QUOTE).spec(Spec::Host).effect(GenOnly),
         b(crate::checker::GEN_REFLECT).spec(Spec::Host),
         b(crate::checker::GEN_NEXT_INT).spec(Spec::Host),
@@ -1470,6 +1460,7 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_CODE).spec(Spec::Host),
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
+    rows = rows.into_iter().map(Builtin::declared).collect();
     // A row's spec has one home: its builder, its first declaration in
     // METHODS, or else the operand types `typed` states.
     for (i, row) in rows.iter_mut().enumerate() {
@@ -2940,6 +2931,86 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         );
     }
 
+    /// The [`Ty`] that spells `t`, as source.
+    fn ty_code(t: &Type) -> String {
+        let list =
+            |ts: &mut dyn Iterator<Item = &Type>| ts.map(ty_code).collect::<Vec<_>>().join(", ");
+        match t {
+            Type::Param(n) => format!("Ty::Param({n:?})"),
+            Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
+            Type::Named(n) => format!("Ty::Named({n:?})"),
+            Type::App(Head::Param(h), args) => {
+                let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
+                format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
+            }
+            Type::Fn(ps, r) => {
+                format!(
+                    "Ty::Fn {{ params: &[{}], ret: &{} }}",
+                    list(&mut ps.iter()),
+                    ty_code(r)
+                )
+            }
+            t if t.array_of().is_some() => {
+                format!("Ty::Array(&{})", ty_code(t.array_of().unwrap()))
+            }
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                let len = args[1]
+                    .norm()
+                    .and_then(|n| n.as_param().map(|n| n.to_string()));
+                let len = len.expect("a length that is a constant parameter");
+                let elem = ty_code(args[0].ty().expect("an element type"));
+                format!("Ty::Inline {{ elem: &{elem}, len: {len:?} }}")
+            }
+            t => {
+                assert!(
+                    t.children().next().is_none(),
+                    "a prelude signature spells {t}"
+                );
+                format!("Ty::Of(Type::{t:?})")
+            }
+        }
+    }
+
+    /// [`functions`] holds each declaration of `functions.vyrn`, and each has a row.
+    #[test]
+    fn the_function_table_is_fresh() {
+        let source = include_str!("functions.vyrn");
+        let tokens = crate::lexer::lex(source).expect("the declarations lex");
+        let (program, errors) = crate::parser::parse_accum(tokens);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut fresh = String::from("// Written by prelude::tests::the_function_table_is_fresh from functions.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Declared, Ty};\nuse crate::ast::{Capability, Type};\nuse crate::effects::Effect;\n\n/// The declaration of the function `name`.\npub(super) fn declared(name: &str) -> Option<&'static Declared> {\n    FUNCTIONS.iter().find(|f| f.name == name)\n}\n\n#[rustfmt::skip]\nstatic FUNCTIONS: &[Declared] = &[\n");
+        for f in &program.functions {
+            assert!(builtin(&f.name).is_some(), "`{}` has no row", f.name);
+            let binder: Vec<String> = (f.type_params.iter())
+                .map(|p| format!("{:?}", p.name))
+                .collect();
+            let params: Vec<String> = (f.params.iter())
+                .map(|p| {
+                    let (name, cap) = (&p.name, p.capability);
+                    format!("({name:?}, Capability::{cap:?}, {})", ty_code(&p.ty))
+                })
+                .collect();
+            let effect = match &f.effects[..] {
+                [] => "None".to_string(),
+                [e] => {
+                    let e = Effect::of_word(e).expect("an effect");
+                    format!("Some(Effect::{e:?})")
+                }
+                more => panic!("`{}` has {} effects, and a row has one", f.name, more.len()),
+            };
+            fresh += &format!(
+                "    Declared {{ name: {:?}, type_params: &[{}], params: &[{}], ret: {}, effect: {effect}, doc: {:?} }},\n",
+                f.name.to_string(),
+                binder.join(", "),
+                params.join(", "),
+                ty_code(&f.ret),
+                f.doc.as_deref().map(one_line).expect("a doc"),
+            );
+        }
+        fresh += "];\n";
+        pin_table("src/prelude/functions.rs", &fresh);
+    }
+
     /// [`PROTOCOLS`] is the prelude's protocol section as the parser reads
     /// it, each role names its protocol, and a lazy parse of one protocol
     /// equals the full parse.
@@ -2948,49 +3019,11 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
         let parsed = crate::parser::parse_bare(tokens).0.protocols;
         let section = PRELUDE_SRC.find("\nprotocol ").expect("a protocol") + 1;
-        fn ty(t: &Type) -> String {
-            let list =
-                |ts: &mut dyn Iterator<Item = &Type>| ts.map(ty).collect::<Vec<_>>().join(", ");
-            match t {
-                Type::Param(n) => format!("Ty::Param({n:?})"),
-                Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
-                Type::Named(n) => format!("Ty::Named({n:?})"),
-                Type::App(Head::Param(h), args) => {
-                    let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
-                    format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
-                }
-                Type::Fn(ps, r) => {
-                    format!(
-                        "Ty::Fn {{ params: &[{}], ret: &{} }}",
-                        list(&mut ps.iter()),
-                        ty(r)
-                    )
-                }
-                t if t.array_of().is_some() => {
-                    format!("Ty::Array(Type::{:?})", t.array_of().unwrap())
-                }
-                Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
-                    let len = args[1]
-                        .norm()
-                        .and_then(|n| n.as_param().map(|n| n.to_string()));
-                    let len = len.expect("a length that is a constant parameter");
-                    let elem = ty(args[0].ty().expect("an element type"));
-                    format!("Ty::Inline {{ elem: &{elem}, len: {len:?} }}")
-                }
-                t => {
-                    assert!(
-                        t.children().next().is_none(),
-                        "a prelude signature spells {t}"
-                    );
-                    format!("Ty::Of(Type::{t:?})")
-                }
-            }
-        }
         let mut rows = String::new();
         for p in &parsed {
             let assoc: Vec<String> = (p.assoc.iter())
                 .map(|(a, d)| match d {
-                    Some(d) => format!("({a:?}, Some({}))", ty(d)),
+                    Some(d) => format!("({a:?}, Some({}))", ty_code(d)),
                     None => format!("({a:?}, None)"),
                 })
                 .collect();
@@ -3013,7 +3046,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                         "Some((Capability::{:?}, {}))",
                         r.cap,
                         r.ty.as_ref()
-                            .map_or("None".into(), |t| format!("Some({})", ty(t)))
+                            .map_or("None".into(), |t| format!("Some({})", ty_code(t)))
                     ),
                 };
                 let binder: Vec<String> = (m.type_params.iter())
@@ -3030,7 +3063,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
-                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
+                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty_code(t)))
                     .collect();
                 let cap = |c: Option<Capability>| {
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
@@ -3041,7 +3074,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     m.doc.as_deref().map(one_line).unwrap_or_default(),
                     binder.join(", "),
                     params.join(", "),
-                    ty(&m.ret),
+                    ty_code(&m.ret),
                     cap(m.result_cap),
                     m.line
                 );
