@@ -755,7 +755,11 @@ fn refine_kinds(program: &mut Program) {
         let t = &mut program.type_decls[i];
         (t.type_params, t.type_bounds) = (tps, bounds);
         if !named.is_empty() {
-            crate::types::walk_type_mut(&mut t.base, &mut |t| applied(t, &named));
+            (t.type_params.iter_mut().filter_map(|tp| tp.default.as_mut()))
+                .for_each(|d| const_args(std::slice::from_mut(d), &named));
+            for ty in t.types_mut() {
+                crate::types::walk_type_mut(ty, &mut |t| applied(t, &named));
+            }
         }
     }
     let decls = &program.type_decls;
@@ -816,6 +820,7 @@ fn assoc_params(program: &mut Program) {
                     name: n.to_string(),
                     kind: k,
                     default: None,
+                    of: None,
                     refined: None,
                 };
                 added.push(tp);
@@ -2139,6 +2144,7 @@ fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Fu
                 name: n.to_string(),
                 kind: Kind::Type,
                 default: None,
+                of: None,
                 refined: None,
             });
         }
@@ -2878,20 +2884,13 @@ fn named_consts(program: &mut Program) {
             true => Vec::new(),
             false => d.type_params.clone(),
         };
-        in_type(&mut d.base, &own);
-        for a in d
-            .type_params
-            .iter_mut()
-            .filter_map(|tp| tp.default.as_mut())
-        {
-            let Arg::Const(n) = a else { continue };
-            match n
-                .as_param()
-                .and_then(|p| variants.get_key_value(p.as_str()))
-            {
-                Some((v, e)) => *a = Arg::Variant(e.clone(), v.clone()),
-                None => *n = n.substitute(&|p| bind(&own, p)),
-            }
+        d.types_mut().for_each(|t| in_type(t, &own));
+        // A default is read as the argument it stands for.
+        let args = d.type_params.iter().map(|tp| tp.default.clone());
+        let mut args: Vec<Arg> = args.map(|a| a.unwrap_or(Arg::Bool(false))).collect();
+        fold(&d.name, &mut args, &own);
+        for (tp, a) in d.type_params.iter_mut().zip(args) {
+            tp.default = tp.default.take().map(|_| a);
         }
     }
     for i in &mut program.impls {
@@ -2926,43 +2925,73 @@ fn named_consts(program: &mut Program) {
     }
 }
 
-/// Writes each const default a type application leaves out, so every pass
-/// after this one reads `Pool<String>` as `Pool<String, 64>`. An application
-/// short of a parameter with no default stays short, for the check's
-/// `TypeArity`.
+/// Writes each default a type leaves out, so every pass after this one reads
+/// `Pool<String>` as `Pool<String, 64>` and `Gpu` as `Gpu<NoFloats>`. A type
+/// short of a parameter with no default stays short, for the check to refuse.
 fn fill_defaults(program: &mut Program) {
-    let defaulted: HashMap<String, Vec<TypeParam>> = (program.type_decls.iter())
+    let mut left: Vec<(String, Vec<TypeParam>)> = (program.type_decls.iter())
         .filter(|d| d.type_params.iter().any(|tp| tp.default.is_some()))
         .map(|d| (d.name.clone(), d.type_params.clone()))
         .collect();
-    if defaulted.is_empty() {
-        return;
+    // A default may leave out arguments too, so each declaration waits until
+    // the ones its defaults need are whole. One that needs itself never is, and
+    // a type that leaves out its arguments is refused.
+    let mut whole: HashMap<String, Vec<TypeParam>> = HashMap::new();
+    while !left.is_empty() {
+        let short = |t: &Type| {
+            let mut found = false;
+            crate::types::walk_type(t, &mut |t| {
+                let (n, given) = match t {
+                    Type::Named(n) => (n, 0),
+                    Type::App(Head::Decl(n), args) => (n, args.len()),
+                    _ => return,
+                };
+                found |= left.iter().any(|(d, tps)| d == n && given < tps.len());
+            });
+            found
+        };
+        let waits = |tp: &TypeParam| tp.default.as_ref().and_then(Arg::ty).is_some_and(short);
+        let (ready, rest): (Vec<_>, Vec<_>) =
+            (left.iter().cloned()).partition(|(_, tps)| !tps.iter().any(waits));
+        if ready.is_empty() {
+            break;
+        }
+        for (name, mut tps) in ready {
+            for a in tps.iter_mut().filter_map(|tp| tp.default.as_mut()) {
+                if let Arg::Type(t) = a {
+                    crate::types::walk_type_mut(t, &mut |t| filled(t, &whole));
+                }
+            }
+            whole.insert(name, tps);
+        }
+        left = rest;
     }
-    each_written_type(program, &mut |t, _| {
-        let Type::App(Head::Decl(name), args) = t else {
-            return;
-        };
-        let Some(tps) = defaulted.get(name.as_str()) else {
-            return;
-        };
-        let Some(missing) = tps.get(args.len()..) else {
-            return;
-        };
-        if !missing.iter().all(|tp| tp.default.is_some()) {
-            return;
-        }
-        let mut subst: HashMap<String, Bound> = (tps.iter().zip(args.iter()))
-            .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
-            .collect();
-        let mut all = args.to_vec();
-        for tp in missing {
-            let Some(d) = &tp.default else { return };
-            let a = crate::types::substitute_arg(d, &subst);
-            subst.insert(tp.name.clone(), Bound::from(a.clone()));
-            all.push(a);
-        }
-        *args = all.into();
-    });
+    if !whole.is_empty() {
+        each_written_type(program, &mut |t, _| filled(t, &whole));
+    }
+}
+
+/// Writes the defaults `t` leaves out, of the declarations in `whole`.
+fn filled(t: &mut Type, whole: &HashMap<String, Vec<TypeParam>>) {
+    let (name, args) = match t {
+        Type::Named(n) => (&*n, &[][..]),
+        Type::App(Head::Decl(n), args) => (&*n, &args[..]),
+        _ => return,
+    };
+    let Some(tps) = whole.get(name.as_str()).filter(|t| t.len() > args.len()) else {
+        return;
+    };
+    let mut subst: HashMap<String, Bound> = (tps.iter().zip(args))
+        .map(|(tp, a)| (tp.name.clone(), Bound::from(a.clone())))
+        .collect();
+    let mut all = args.to_vec();
+    for tp in &tps[args.len()..] {
+        let Some(d) = &tp.default else { return };
+        let a = crate::types::substitute_arg(d, &subst);
+        subst.insert(tp.name.clone(), Bound::from(a.clone()));
+        all.push(a);
+    }
+    *t = Type::App(Head::Decl(name.clone()), all.into());
 }
 
 crate::body_scope_descent!(TypeSites, sites_block, sites_stmt, sites_expr, mut);
@@ -3109,7 +3138,8 @@ fn written_sites<'f>(
     };
     let walk = |t: &mut Type, line: usize, sites: &mut Sites| sites.walk(t, line);
     for d in &mut program.type_decls {
-        walk(&mut d.base, d.line, &mut sites);
+        let line = d.line;
+        (d.types_mut()).for_each(|t| walk(t, line, &mut sites));
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {

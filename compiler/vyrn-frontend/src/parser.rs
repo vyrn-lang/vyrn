@@ -43,6 +43,19 @@ fn mark_member_type_params(ty: &mut Type) {
     });
 }
 
+/// Records which parameter of the impl's type `ty` each of the impl's `tps`
+/// stands for ([`TypeParam::of`]).
+fn stand_for(tps: &mut [TypeParam], ty: &Type) {
+    let Type::App(_, args) = ty else { return };
+    for tp in tps {
+        tp.of = args.iter().position(|a| match a {
+            Arg::Type(Type::Param(n) | Type::Named(n)) => *n == tp.name,
+            Arg::Const(n) => n.as_param().is_some_and(|p| *p == tp.name),
+            _ => false,
+        });
+    }
+}
+
 /// Parses the grammar alone: no prelude, no module-declared method names, no
 /// `impl` flattening. [`crate::prelude::type_decls`] parses `prelude.vyrn` through
 /// this, because the prelude is what [`parse_accum`] adds.
@@ -2157,11 +2170,12 @@ impl<'a> Build<'a> {
         skips: &[std::ops::Range<usize>],
         bodies: &mut Vec<SkimmedBody>,
         (line, col): (usize, usize),
-        type_params: Vec<TypeParam>,
+        mut type_params: Vec<TypeParam>,
         type_bounds: crate::ast::Bounds,
     ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
+            stand_for(&mut type_params, &ty);
             let key = crate::types::owner_key(&ty)
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
@@ -2196,6 +2210,7 @@ impl<'a> Build<'a> {
         let protocol = self.ident();
         self.eat(&Tok::For);
         let ty = self.type_();
+        stand_for(&mut type_params, &ty);
         let head = Some(((line, col), (self.line(), self.col())));
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
@@ -2818,21 +2833,23 @@ impl<'a> Build<'a> {
                             type_bounds.insert(name.clone(), bounds);
                         }
                     }
-                    if self.eat(&Tok::Eq) {
-                        default = Some(match self.peek() {
-                            Tok::True | Tok::False => {
-                                let b = matches!(self.peek(), Tok::True);
-                                self.at += 1;
-                                Arg::Bool(b)
-                            }
-                            _ => Arg::Const(self.const_sum()),
-                        });
-                    }
+                }
+                if self.eat(&Tok::Eq) {
+                    let mark = self.scope(&type_params);
+                    default = Some(match (self.type_arg(), kind.int_type()) {
+                        // An integer parameter's name is a constant's.
+                        (Arg::Type(Type::Named(n)), Some(_)) => {
+                            Arg::Const(Norm::param(n.to_string()))
+                        }
+                        (a, _) => a,
+                    });
+                    self.consts.close(mark);
                 }
                 type_params.push(TypeParam {
                     name,
                     kind,
                     default,
+                    of: None,
                     refined: None,
                 });
                 self.eat(&Tok::Comma);

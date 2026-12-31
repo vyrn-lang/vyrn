@@ -4017,6 +4017,22 @@ impl<'a> Checker<'a> {
                 None => {}
             }
         }
+        // A default is an argument, held to its parameter's bounds as a
+        // written one is.
+        if tps.iter().filter_map(|tp| tp.default.as_ref()).any(|d| d.ty().is_some()) {
+            let mut args: Vec<Arg> = Vec::new();
+            for tp in tps {
+                let own: HashMap<String, Bound> = (tps.iter().zip(&args))
+                    .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
+                    .collect();
+                args.push(match &tp.default {
+                    Some(d) => crate::types::substitute_arg(d, &own),
+                    None => tp.bound().arg().expect("a parameter is an argument"),
+                });
+            }
+            let whole = Type::App(Head::Decl(name.to_string().into()), args.into());
+            self.ensure_type_exists(&whole, line)?;
+        }
         Ok(())
     }
 
@@ -10067,6 +10083,20 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
+            // An impl's parameter has the default of the parameter of its type
+            // it stands for. That one may name the type's other parameters, so
+            // it is read at the impl's.
+            let of = (d.key.rsplit_once('.')).and_then(|(of, _)| self.decl(of));
+            let default = |tp: &TypeParam| {
+                tp.default.clone().or_else(|| {
+                    let tps = &of?.type_params;
+                    let own: HashMap<String, Bound> = (type_params.iter())
+                        .filter_map(|p| Some((tps.get(p.of?)?.name.clone(), p.bound())))
+                        .collect();
+                    let d = tps.get(tp.of?)?.default.as_ref()?;
+                    Some(crate::types::substitute_arg(d, &own))
+                })
+            };
             // A parameter no argument mentions (`fn newSlots<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
@@ -10126,10 +10156,13 @@ impl<'a> Checker<'a> {
                         .map_err(|d| argued(d, shown, i))?;
                 }
             }
-            // A const parameter nothing fixed takes its default.
+            // A parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
-                if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(d, &pairs[..]);
+                if subst.contains_key(f) {
+                    continue;
+                }
+                if let Some(d) = default(tp) {
+                    let d = crate::types::substitute_arg(&d, &pairs[..]);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }

@@ -3166,6 +3166,7 @@ impl Bodies {
                     b => Kind::of_bound(b),
                 },
                 default: None,
+                of: None,
                 refined: None,
             },
             None => TypeParam::ty(w),
@@ -7992,7 +7993,7 @@ impl NsResolver<'_> {
             if t.line == 0 {
                 continue;
             }
-            self.rewrite_type(&mut t.base);
+            t.types_mut().for_each(|t| self.rewrite_type(t));
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
@@ -8964,7 +8965,7 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in type_names(&t.base) {
+            for n in t.types().flat_map(type_names) {
                 check_name(&n, t.line, "type", &mut errors);
             }
             for b in t.type_bounds.values().flatten() {
@@ -11244,7 +11245,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     }
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
-        rewrite_type(&mut t.base, map);
+        t.types_mut().for_each(|t| rewrite_type(t, map));
         for b in t.type_bounds.values_mut().flatten() {
             rn.protocol(&mut b.protocol);
         }

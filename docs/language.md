@@ -1096,6 +1096,26 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 
 A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type where it stands alone in a slot, then from the expected type, then from its default, or takes it written, `make<8>()`. A default trails: `type Pool<T, N: UInt32 = 64>`, so `Pool<String>` is `Pool<String, 64>`, and a parameter without one after one with one is refused.
 
+A type parameter may have a default too: a type, which may name the parameters before it.
+
+```vyrn
+type Metres = {}
+type Length<U = Metres> = { n: Int64 }
+
+impl<U> Length<U> {
+    fn of(n: Int64) -> Length<U> { .. }
+}
+
+fn show(l: Length) { .. }             // Length<Metres>
+let a = Length.of(3)                  // Length<Metres>
+let b = Length.of<Feet>(3)            // Length<Feet>
+let c: Length<Feet> = Length.of(3)    // Length<Feet>
+```
+
+- A type written without the argument takes the default. A call of a member takes it if no argument, expected type or written argument fixes the parameter.
+- A record written by its fields takes no default. The compiler asks for the type: `let l: Length = Length { n: 3 }`.
+- The default satisfies the parameter's bounds: `type Sorted<T: Ord = fn() -> Int64>` is refused. A default that leaves out its own declaration's argument, `type Node<T = Node>`, is refused.
+
 A constant argument is arithmetic over literals, const parameters and module `let`s that fold to an integer (`let SIZE: UInt32 = 8`, never a `let mut`), a parameter of the same name shadowing the `let`: `+`, `-`, `*`, `/` and `%` as on integers, `min(..)` and `max(..)`, with parentheses: `fn grow<T, N: UInt32>(xs: SmallArray<T, N>) -> SmallArray<T, N + 1>`. Its parameters share one integer type, and a type never reads a fact: two constants are equal when their polynomials are (`2 * (N + 1)` is `2 * N + 2`), and `(2 * N) / 2` is not `N`. Arithmetic solves no parameter, so a parameter that appears only under it is written at the call. A result outside the parameter's range, or a division by zero, refuses the instance at the call that builds it.
 
 A type may limit its parameters with a `where` after its fields:
