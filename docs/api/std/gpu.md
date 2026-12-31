@@ -8,7 +8,7 @@ The machine's GPU as a device, with the results the CPU gives.
 type Gpu = { id: Int64 }
 ```
 
-A GPU for kernels of integers and `Bool`, or a group of them that runs each kernel together.
+A GPU for kernels of integers and `Bool`.
 
 ## FloatGpu
 
@@ -16,7 +16,7 @@ A GPU for kernels of integers and `Bool`, or a group of them that runs each kern
 type FloatGpu = { id: Int64 }
 ```
 
-A GPU, or a group of them, that also computes `Float32` as the CPU does: its driver promises to
+A GPU that also computes `Float32` as the CPU does: its driver promises to
 keep subnormals and signed zeros and to round to nearest even.
 
 ## Device
@@ -51,22 +51,13 @@ fn Gpu.all() -> Array<Gpu>
 
 Each GPU of the machine, the best first.
 
-## Gpu.of
+## Gpu.info
 
 ```vyrn
-fn Gpu.of(each: Array<Gpu> where value.length > 0) -> Gpu
+fn Gpu.info(self: Gpu) -> DeviceInfo
 ```
 
-The GPUs of `each` as one device. They share the lanes of each kernel, and a faster GPU
-takes more of them. The results are those of one GPU.
-
-## Gpu.name
-
-```vyrn
-fn Gpu.name(self: Gpu) -> String
-```
-
-The name its driver gives it.
+What its driver says of it.
 
 ## FloatGpu.open
 
@@ -85,18 +76,10 @@ fn FloatGpu.all() -> Array<FloatGpu>
 
 Each GPU that `open` could give, the best first.
 
-## FloatGpu.of
+## FloatGpu.info
 
 ```vyrn
-fn FloatGpu.of(each: Array<FloatGpu> where value.length > 0) -> FloatGpu
+fn FloatGpu.info(self: FloatGpu) -> DeviceInfo
 ```
 
-The GPUs of `each` as one device, as `Gpu.of` gives it.
-
-## FloatGpu.name
-
-```vyrn
-fn FloatGpu.name(self: FloatGpu) -> String
-```
-
-The name its driver gives it.
+What its driver says of it.

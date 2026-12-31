@@ -32,15 +32,20 @@ let weights = dev.fill(1000000, i -> weigh(xs, k, i))
 
 ```vyrn
 let gpus = Gpu.all()                       // the best first
-print(gpus[0].name())
+print(gpus[0].info().name)
 let a = gpus[0].start(n, i -> weigh(xs, i))   // returns at once
 let b = gpus[1].start(n, i -> price(ys, i))
 let (weights, prices) = (a.finish(), b.finish())
 
-let both = Gpu.of(gpus)                    // one device, for one long kernel
+let both = DeviceGroup.of(gpus)            // a device of its own, for one long kernel
 let all = both.fill(n, i -> weigh(xs, i))
 ```
 
+- `info()` is what the driver says of one GPU: its name, kind, maker, driver, memory and
+  largest array. A field an API may lack is an `Option`. It is for choosing and for sizes; what
+  a kernel may use is in the device's type.
+- A group is a `DeviceGroup<Gpu>`. It takes any device type that implements `Shares`, three
+  members that run one kernel on several devices, and has no `info()` of its own.
 - A group gives the results of one GPU. It hands out parts of the lanes, and a faster GPU
   takes more of them.
 - Each GPU of a group gets a copy of every array the kernel reads. A `parallel` loop also
@@ -217,6 +222,22 @@ crossed to the program's memory. On the same T4, 4,000,000 updates of 256 counte
 a sum took 39,183 microseconds before and 7,031 after, and 16,000,000 lanes of
 collatz with counters took 138 ms before, on one GPU or on two. The counters in the
 table of `parallel` loops above were measured before.
+
+A GPU without integers of 64 bits runs the second form of a kernel, where each is two
+words. Both forms on one Tesla T4 (driver 580, Vulkan) on 2026-12-31 at b743a84c, the best
+of three runs of 7 turns, in milliseconds:
+
+| Kernel | Lanes | 64-bit integers | Two words |
+|---|---|---|---|
+| one multiplication of `Int32` | 4,000,000 | 2.9 | 2.9 |
+| 256 reads of an `Int32` array | 4,000,000 | 10.5 | 11.4 |
+| 1,000 steps in `Int32` | 4,000,000 | 4.6 | 10.0 |
+| 1,000 multiplications of `Int64` | 4,000,000 | 11.6 | 22.3 |
+| 3,000 shifts of `Int64` | 4,000,000 | 16.1 | 22.5 |
+| 400 divisions of small `Int64` | 4,000,000 | 17.8 | 19.4 |
+| 200 divisions of large `Int64` | 400,000 | 2.2 | 19.8 |
+
+The `Int32` kernel counts its steps in an `Int64`, which is what takes the time there.
 
 `robustBufferAccess` is on: a module that reads past an array gets a value of the
 program or 0. Over 63 rows the median time with it was 0.99 of the time without it.

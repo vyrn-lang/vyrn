@@ -81,7 +81,15 @@ export type Negate = {}
 /// The other `Bool`, or an integer with each bit flipped.
 export type Not = {}
 
-export type UnaryOp = Negate | Not
+/// How many of an integer's bits are 0 above its highest 1, or below its lowest: all of them if
+/// it is 0.
+export type Leading = {}
+export type Trailing = {}
+
+/// How many of an integer's bits are 1.
+export type Ones = {}
+
+export type UnaryOp = Negate | Not | Leading | Trailing | Ones
 
 /// Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits.
 export type Const = { export to: Int64, export bits: Int64 }
@@ -92,6 +100,10 @@ export type Binary = { export op: BinaryOp, export to: Int64, export a: Int64, e
 
 /// Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`.
 export type Convert = { export to: Int64, export a: Int64 }
+
+/// Makes `to` of the bits of `a`: a `Float32` of a `UInt32`, or a `UInt32` of a `Float32`. The sign
+/// and the payload of a NaN that arithmetic made are the machine's.
+export type Bits = { export to: Int64, export a: Int64 }
 
 /// Makes `to`, an `Int64`, the length of `array`.
 export type Count = { export to: Int64, export array: Int64 }
@@ -126,7 +138,7 @@ export type Return = { export values: Array<Int64> }
 /// Ends this run of the entry: a check failed. The program finds out which.
 export type Fail = {}
 
-export type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
+export type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
 
 /// One step and the source line it comes from. A `Leave`, an `Again`, a `Return` and a `Fail`
 /// are the last row of their block, and so is an `If` or a `Cycle` no path leaves at its end.

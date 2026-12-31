@@ -1056,8 +1056,7 @@ impl Builtin {
     /// Types a call's operands and result from the row. `refuse` is the
     /// refusal of an operand at another type than its parameter's, from the
     /// row's name, the operand's index, the parameter and the type found;
-    /// `None` refuses as a call to a declared function does. A row whose
-    /// spec no builder or declaration states gets [`Spec::Typed`] of them.
+    /// `None` refuses as a call to a declared function does.
     fn typed(self, params: Vec<Type>, ret: Type, wrong_type: Option<RefuseType>) -> Self {
         let stops = params.len();
         let typed = Typed {
@@ -1499,15 +1498,11 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
     rows = rows.into_iter().map(Builtin::declared).collect();
-    // A row's spec has one home: its builder, its first declaration in
-    // METHODS, or else the operand types `typed` states.
+    // A row's spec has one home: its builder or its first declaration in METHODS.
     for (i, row) in rows.iter_mut().enumerate() {
         if let Some(m) = METHODS.iter().find(|m| m.row == i) {
             assert!(row.spec.is_none(), "{} states its spec twice", row.name);
             row.spec = Some((m.spec)());
-        }
-        if row.spec.is_none() {
-            row.spec = (row.typed.as_ref()).map(|t| Spec::Typed(t.params.clone(), t.ret.clone()));
         }
     }
     rows
@@ -1901,10 +1896,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
-            op("num$float32Bits", Spec::Typed(vec![Float32], uint(32))),
-            op("num$float32FromBits", Spec::Typed(vec![uint(32)], Float32)),
-            op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
-            op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
+            op("num$float32Bits", Spec::Bits(Float32, uint(32))),
+            op("num$float32FromBits", Spec::Bits(uint(32), Float32)),
+            op("num$float64Bits", Spec::Bits(Float, uint(64))),
+            op("num$float64FromBits", Spec::Bits(uint(64), Float)),
             op("text$stringFromBytes", Spec::Builds),
             // A copy with no UTF-8 check: a cut at two character boundaries is valid.
             IntrinsicOp {
@@ -2165,10 +2160,8 @@ pub enum Away {
 /// result. A builtin with such a row is a `call`, not a gap.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Spec {
-    /// Each operand at the stated type, in order, and a result at the stated
-    /// type. The emitter writes one instruction between them. A row with
-    /// [`Builtin::typed`] gets them from it.
-    Typed(Vec<Type>, Type),
+    /// The bits of an operand of the first type, read as the second, which has its size.
+    Bits(Type, Type),
     /// One operand, at whatever type the row put on the name it reads, and a
     /// result of that same type.
     OwnType,

@@ -32,6 +32,10 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_GROUP 64u
 /* The groups in one row of a dispatch: the most every device allows. */
 #define VYRN_ROW 65535u
+/* The capabilities a device may lack: integers of 64 bits, and arrays of 16 and of 8. */
+#define VYRN_INT64 11
+#define VYRN_STORAGE_16 4433
+#define VYRN_STORAGE_8 4448
 /* Each float control's capability and execution mode. */
 #define VYRN_DENORM_PRESERVE 4464
 #define VYRN_DENORM_PRESERVE_MODE 4459
@@ -69,16 +73,23 @@ enum {
     VYRN_WORK_NUMBER,
     VYRN_WORK_SPANS
 };
-/* The most devices, and the words of a table that asks about one: what is asked, the device,
-   then the answer: whether there is one, 2 for a discrete GPU, 1 for another and 0 for a CPU,
-   and the bytes of the name and then the name, four to a word. */
+/* The most devices. */
 #define VYRN_MOST_DEVICES 16
-#define VYRN_NAME_BYTES 256
-enum { VYRN_TELL_KNOWN = 3, VYRN_TELL_KIND, VYRN_TELL_LENGTH, VYRN_TELL_NAME, VYRN_TELL_WORDS = VYRN_TELL_NAME + VYRN_NAME_BYTES / 4 };
+/* The words of a table that asks for a text: which one, then the answer: whether there is one,
+   its bytes, and the text, four bytes to a word (`std/turns`, `textOf`). */
+#define VYRN_TEXT_BYTES 256
+enum { VYRN_TEXT_WHICH = 3, VYRN_TEXT_KNOWN, VYRN_TEXT_LENGTH, VYRN_TEXT_AT, VYRN_TEXT_END = VYRN_TEXT_AT + VYRN_TEXT_BYTES / 4 };
+/* The texts of a device: its name, its driver, and what names it after a restart. */
+enum { VYRN_TEXT_NAME, VYRN_TEXT_DRIVER, VYRN_TEXT_ID };
+/* What follows the text of a device: its `VkPhysicalDeviceType`, the number of its maker, and
+   three counts of bytes in two words each, the low one first: the largest array, its memory, and
+   what the program may still take of it, below 0 if the driver does not say. */
+enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_TELL_MEMORY = VYRN_TELL_LARGEST + 2, VYRN_TELL_FREE = VYRN_TELL_MEMORY + 2, VYRN_TELL_WORDS = VYRN_TELL_FREE + 2 };
 /* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
    it; to forget each array whose bytes begin at the span or above, and below its second word;
-   to tell of a device; to tell what `VYRN_GPU` holds, as a device's name. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_TELL, VYRN_ASKED_NAMED };
+   for the text that says why the last kernel did not run; to tell of a device; for the text
+   `VYRN_GPU` holds. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED };
 
 /* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
    writes its answer into the table. One thread at a time, here and below. */

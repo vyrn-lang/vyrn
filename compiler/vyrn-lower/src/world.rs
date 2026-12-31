@@ -1378,6 +1378,18 @@ impl World {
         out
     }
 
+    /// Per row, the rows whose bodies may run it ([`World::ran`]). A call to a generic function
+    /// runs an instance, which [`World::callers`] does not tell apart.
+    pub(crate) fn runners(&self) -> Vec<Vec<FnId>> {
+        let mut by = vec![Vec::new(); self.fns.rows.len()];
+        for id in (0..by.len()).map(FnId::nth) {
+            for f in self.body_at(id).map_or(Vec::new(), |b| self.ran(b)) {
+                by[f.index()].push(id);
+            }
+        }
+        by
+    }
+
     /// The recursion group of each of `ids`: two bodies share one where
     /// each reaches the other by calls, and a body that calls itself
     /// shares its own with itself.
@@ -1657,16 +1669,9 @@ impl World {
     }
 
     /// Returns, per row, whether it is one of `seeds` or calls one,
-    /// transitively. Each row's callers are pushed once.
+    /// transitively.
     pub fn callers_closure(&self, seeds: impl IntoIterator<Item = FnId>) -> Vec<bool> {
-        let mut seen = vec![false; self.fns.rows.len()];
-        let mut stack: Vec<FnId> = seeds.into_iter().collect();
-        while let Some(f) = stack.pop() {
-            if !std::mem::replace(&mut seen[f.index()], true) {
-                stack.extend(self.callers(f));
-            }
-        }
-        seen
+        crate::fixpoint::closure(self.fns.rows.len(), seeds, |f| self.callers(f))
     }
 
     /// The functions whose text read `key`.

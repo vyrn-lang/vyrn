@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+
+fn main() -> Int64 {
+    for gpu in Gpu.all() {
+        let info = gpu.info()
+        print("\{info.name}: \{info.kind}")
+        print("largest array: \{info.largestArray / 1048576} MiB")
+        if let Some(bytes) = info.memory {
+            print("memory: \{bytes / 1048576} MiB")
+        }
+    }
+    return 0
+}
