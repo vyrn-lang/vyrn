@@ -266,6 +266,8 @@ static void find_tile(struct gpu* g) {
         if (m->AType != VK_COMPONENT_TYPE_SINT8_KHR || m->BType != VK_COMPONENT_TYPE_SINT8_KHR || m->CType != VK_COMPONENT_TYPE_SINT32_KHR || m->ResultType != VK_COMPONENT_TYPE_SINT32_KHR) continue;
         if (m->saturatingAccumulation || m->scope != VK_SCOPE_SUBGROUP_KHR || !m->MSize || !m->NSize || !m->KSize) continue;
         if (VYRN_TILE_SIDE % m->MSize || VYRN_TILE_SIDE % m->NSize || VYRN_TILE_DEPTH % m->KSize) continue;
+        /* A subgroup computes one tile, and there is one for each `subgroupSize` elements. */
+        if (m->MSize * m->NSize < subgroup.subgroupSize) continue;
         g->tile[0] = m->MSize;
         g->tile[1] = m->NSize;
         g->tile[2] = m->KSize;
