@@ -150,9 +150,10 @@ fn fits(text: &str, at: &str, spec: &str, name: &str, value: &str) -> Result<(),
         };
     }
     if ty.is_integral() {
+        // Written as the language writes it: `+5` parses here and not in the module.
         return match value.parse::<i128>() {
-            Ok(_) => Ok(()),
-            Err(_) => refuse("an integer".to_string()),
+            Ok(n) if n.to_string() == value => Ok(()),
+            _ => refuse("an integer".to_string()),
         };
     }
     let members = (program.type_decls.iter())

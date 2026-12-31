@@ -149,6 +149,7 @@ fn the_manifest_gives_settings_and_the_command_line_wins() {
 fn a_setting_that_does_not_exist_or_a_value_it_does_not_hold_is_refused() {
     let dir = scratch("settings-refused");
     std::fs::write(dir.join("app.vyrn"), LOGS).unwrap();
+    std::fs::write(dir.join("n.vyrn"), "export setting n: Int64 = 1\n").unwrap();
     for (set, says) in [
         (
             "std/log.lowest=Loud",
@@ -170,6 +171,7 @@ fn a_setting_that_does_not_exist_or_a_value_it_does_not_hold_is_refused() {
             "std/spirv.nativeFloat=1",
             "`std/spirv.nativeFloat` is `true` or `false`, not `1`",
         ),
+        ("./n.n=+5", "`./n.n` is an integer, not `+5`"),
         (
             "lowest",
             "--set takes a setting and its value, such as `std/log.lowest=Warn`",
