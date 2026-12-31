@@ -1,0 +1,32 @@
+// A projection reads through a function of its type's own `impl`, and so does a
+// store and an optional read: each place that uses them runs the call.
+type Box<T> = { vals: Array<T> }
+
+impl<T> Box<T> {
+    fn ok(self, i: Int64) -> Bool { return i >= 0 && i < self.vals.length }
+}
+
+impl<T> Index for Box<T> {
+    fn tryAt(read self, i: Int64) -> read Option<T> {
+        if !self.ok(i) { return None }
+        return Some(self.vals[i])
+    }
+    fn at(read self, i: Int64) -> read T {
+        let k = if self.ok(i) { i } else { 0 }
+        return self.vals[k]
+    }
+}
+
+impl<T> IndexStore for Box<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        let k = if self.ok(i) { i } else { 0 }
+        return self.vals[k]
+    }
+}
+
+fn main() -> Int64 {
+    let mut b = Box { vals: [1, 2] }
+    b[1] = 5
+    if let Some(n) = b.tryAt(7) { return n }
+    return b[1] + b[9]
+}

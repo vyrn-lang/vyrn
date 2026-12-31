@@ -10178,6 +10178,16 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
         crate::project::walk_bare(e, &mut write);
     }
+    // A projection's body was copied to each place that reads through it.
+    let units: HashSet<u32> = (callees.keys().map(|n| n.unit()))
+        .filter(|u| *u >= NodeId::EXPANDED)
+        .collect();
+    if !units.is_empty() {
+        p.expansions.rewrite(&units, |b| {
+            let mut visit = Stored(callees, &mut write);
+            owned_block(b, &mut HashSet::new(), &mut visit);
+        });
+    }
 }
 
 /// Keeps what the gen fn `gen` reaches ([`reached`]) in every module and drops
