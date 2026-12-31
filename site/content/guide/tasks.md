@@ -15,7 +15,7 @@ order: 7
 2. `fork fetchPart("user"` Starts a task. It runs until its first wait, and then `main` continues.
 3. `await join(user)` Waits for the task and returns its result.
 4. `both(` Waits for two tasks.
-5. `timeout(5` Cancels the task after 5 ms and returns `None`.
+5. `timeout(Duration.millis(5)` Cancels the task after 5 ms and returns `None`.
 
 [The two calls take 20 ms together, not 25](../../pictures.von#two-tasks)
 

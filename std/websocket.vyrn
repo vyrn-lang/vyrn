@@ -18,6 +18,7 @@
 /// socket closes when the function returns. Once the client is gone, `receive`
 /// answers `None` and `send` answers false.
 
+import { Duration } from "std/duration"
 import { panic } from "std/assert"
 import { Handle, Slots, alive, handles, insert, newSlots, remove as forgetLine } from "std/slots"
 import { Bell, awaitBell, newBell, ringBell, runningTask, sleep } from "std/task"
@@ -326,7 +327,7 @@ export fn runTalk(task: Int64, client: WebSocket) {
         panic("runTalk: this task asked for no socket")
     }
     let o = openings.swapRemove(i)
-    await sleep(0)
+    await sleep(Duration.nanos(0))
     await callTalk(o.talk, client, o.request, o.params)
 }
 

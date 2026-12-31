@@ -1,3 +1,4 @@
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { http, mount, Policy, Route, GET, POST } from "std/http"
 import { Request, Response } from "std/message"
@@ -5,7 +6,7 @@ import { add, byId, list } from http("./booksapi")
 
 fn routes() -> Array<Route> {
     return [
-        GET(list("/")).cacheFor(10),
+        GET(list("/")).cacheFor(Duration.seconds(10)),
         GET(byId("/{id}")).notFoundWhen(why -> why == "no such book"),
         POST(add("/")).createdAt("/booksapi/{id}"),
     ]

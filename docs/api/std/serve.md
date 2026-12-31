@@ -42,11 +42,11 @@ one, which the line on standard error names.
 ## Limits
 
 ```vyrn
-type Limits = { body: Int64 where value >= 0, request: Int64 where value > 0, idle: Int64 where value > 0, stop: Int64 where value >= 0 }
+type Limits = { body: Int64 where value >= 0, request: Duration, idle: Duration, stop: Duration }
 ```
 
-What a server takes at most: the bytes of a request's body, and in
-milliseconds how long a client may take to send a request, how long a connection
+What a server takes at most: the bytes of a request's body, and
+how long a client may take to send a request, how long a connection
 without a request stays open, and how long a server that was asked
 to stop waits for its handlers.
 
@@ -66,12 +66,12 @@ stop.
 ## ServerStats
 
 ```vyrn
-type ServerStats = { connections: Int64, active: Int64, answered: Map<Int64, Int64>, handled: Int64, nanos: Int64 }
+type ServerStats = { connections: Int64, active: Int64, answered: Map<Int64, Int64>, handled: Int64, time: Duration }
 ```
 
 What the server did so far: the connections open now, the requests whose
 handler runs now, how many requests each status answered, and how many
-handlers ended and the nanoseconds they took together. The time a handler
+handlers ended and the time they took together. The time a handler
 waits counts, and the time a stream runs does not.
 
 ## serverStats

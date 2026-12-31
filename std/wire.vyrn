@@ -1,6 +1,7 @@
 /// What the drivers of network databases share: an address, a connection that
 /// TLS may encrypt, a buffer that messages are cut out of, and a pool.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
 import { urlDecode } from "std/codecs"
 import { Connection, NetError, NetworkFault } from "std/net"
@@ -197,7 +198,7 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" type Line = {
     export came: Inbox,
     export known: Map<String, Int64>,
     export state: UInt8,
-    export used: Int64,
+    export used: Duration,
 }
 
 /// Why no connection was made: the server's code, or "" if no server
@@ -233,10 +234,10 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" fn seatIn(pool: Int64)
     return Ok(await pools[pool].seats.copy().take())
 }
 
-/// How long a connection may stay unused, in nanoseconds, before it is tried
+/// How long a connection may stay unused before it is tried
 /// again ahead of a query: the server may have closed it.
-fn restLimit() -> Int64 {
-    return 1000000000
+fn restLimit() -> Duration {
+    return Duration.seconds(1)
 }
 
 /// Takes a connection of `db` that works, or makes one. The caller holds a
@@ -262,7 +263,7 @@ export to "./postgres", "./mysql", "./sqlpool", "./redis" fn lineOf<S: Speaks>(d
 export to "./postgres", "./mysql", "./sqlpool", "./redis" fn enterApart<S: Speaks>(db: S, me: consume S) -> Result<Line, Fault> {
     let place = placeOf(db.pool())?
     let site = "\{place.host}:\{place.port}"
-    return match await timeout(10000, fork me.enter(place)) {
+    return match await timeout(Duration.seconds(10), fork me.enter(place)) {
         Some(r) => r,
         None => Err(Fault { code: "", why: "no answer from \{site} in 10 seconds" }),
     }

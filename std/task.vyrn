@@ -3,6 +3,7 @@
 /// A function that reaches a wait waits itself, and each call of it is
 /// marked `await` (language.md, Waiting).
 
+import { Duration } from "std/duration"
 import { assertEq } from "std/assert"
 import { arenaSwap, exited, regionExit, free } from "std/runtime"
 
@@ -40,11 +41,11 @@ intrinsic fn taskWait(op: Int64) effects waits
 /// code, which may trap.
 intrinsic fn hostResume(root: Int32, frame: Int32) -> Int32 effects trap
 
-/// Waits while the host runs other tasks, until `ms` milliseconds after the
+/// Waits while the host runs other tasks, until `time` after the
 /// deadline of the wake this task runs in, or after the start of the program
 /// or of the request: the time the task computes before it counts against it.
-export fn sleep(ms: Int64) {
-    await hostSleep(ms)
+export fn sleep(time: Duration) {
+    await hostSleep(time.toMillis())
 }
 
 /// The results of the two tasks of a `both`, in argument order.
@@ -260,7 +261,7 @@ export fn both<A, B>(first: consume Task<A>, second: consume Task<B>) -> Both<A,
 }
 
 /// The first task to return, in argument order once both started, and its
-/// result: `await race(fork f(a), fork sleep(500))`. The other is cancelled
+/// result: `await race(fork f(a), fork sleep(Duration.millis(500)))`. The other is cancelled
 /// where it waits, or released if it returned. If the first to end was
 /// cancelled, `race` is cancelled. If the caller is cancelled while it waits
 /// here, `race` cancels both tasks.
@@ -284,10 +285,10 @@ export fn race<A, B>(first: consume Task<A>, second: consume Task<B>) -> Race<A,
     return Second(await join(second))
 }
 
-/// `Some` of `t`'s result if it returns within `ms` milliseconds, else `None`,
+/// `Some` of `t`'s result if it returns within `limit`, else `None`,
 /// and `t` is cancelled where it waits.
-export fn timeout<T>(ms: Int64, t: consume Task<T>) -> Option<T> {
-    return match await race(t, fork sleep(ms)) {
+export fn timeout<T>(limit: Duration, t: consume Task<T>) -> Option<T> {
+    return match await race(t, fork sleep(limit)) {
         First(v) => Some(v),
         Second(_) => None,
     }

@@ -17,6 +17,7 @@
 /// program running after `main` returns: `close` ends it. It runs over
 /// `std/net`, so it is not for a page.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
 import { base64Encode } from "std/codecs"
 import { FetchError, errorOf } from "std/fetch"
@@ -150,7 +151,7 @@ fn runs(w: WebSocket, ear: consume Ear, mouth: consume Mouth, early: consume Arr
     await says(w, mouth)
     // The server closes its side after it read the close frame. One that does
     // not is left behind.
-    await timeout(5000, hearing)
+    await timeout(Duration.seconds(5), hearing)
     socketOver(w)
 }
 

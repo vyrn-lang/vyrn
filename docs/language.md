@@ -510,10 +510,11 @@ The emitter erases a call whose result is `Unit` or unused when its callee, afte
 A function waits when it reaches a host wait: `sleep` from `std/task`, `fetch` from `std/fetch`, or a call of a function that waits. Nothing declares it: the compiler infers it as it infers every effect, and `await` marks each call that waits.
 
 ```vyrn
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms
 }
 
@@ -523,7 +524,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 }
 ```
 
-- `sleep(ms)` is due `ms` milliseconds after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
+- `sleep(time)` is due `time` after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
 - `await` marks the call after it, as `consume` marks a place. `await f(x)?` is `(await f(x))?`. It takes no name from programs: `let await = 1` is a binding, and `await(x)` is a call of it.
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
 - A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
@@ -535,7 +536,7 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
 - `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`, `TooManyRedirects`). It follows up to twenty redirects, and `fetchOnce(req)` follows none. A connection stays open for the next request to its origin, for a minute at most. A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
-- `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(ms, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. The release of a connection, a listener or a `Datagrams` closes it.
+- `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(limit, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. The release of a connection, a listener or a `Datagrams` closes it.
 - `connectWebSocket(url, headers)` from `std/wsclient` opens a WebSocket and waits for its handshake: `Ok` of the `WebSocket` a server's `ws` function gets, or `Err` of a `FetchError`. An open socket is a task that runs, so the program does not end before `close`.
 - `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
 - `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
@@ -546,10 +547,11 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 `fork f(x)` starts the call in a task of its own and yields a `Task<T>`, where `T` is the call's result. The fork runs the task to its first wait, then the caller goes on. `join(t)` from `std/task` waits for the task and returns its result; `cancel(t)` ends it where it waits, releasing what it holds, and does not wait. The handle is the right to the result: releasing it gives up the result, and the task runs on.
 
 ```vyrn
+import { Duration } from "std/duration"
 import { sleep, join, cancel } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms
 }
 
@@ -579,11 +581,12 @@ fn main() -> Int64 {
 `std/task` waits for several tasks at once, in plain Vyrn over `Task<T>`. `both` returns `Both { first, second }` once both tasks returned; `race` returns `First(a)` or `Second(b)` for the first to return and cancels the other where it waits.
 
 ```vyrn
+import { Duration } from "std/duration"
 import { both, race, sleep, Race } from "std/task"
 
 fn page(id: Int64) -> String {
     let r = await both(fork getPosts(id), fork getLikes(id))
-    return match await race(fork render(r.first, r.second), fork sleep(2000)) {
+    return match await race(fork render(r.first, r.second), fork sleep(Duration.seconds(2))) {
         First(html) => html,
         Second(_) => "timed out",
     }
@@ -593,7 +596,7 @@ fn page(id: Int64) -> String {
 - The forks start in the order they are written, each to its first wait. The host's deliveries decide which task moves next, so the same deliveries print the same bytes.
 - `race` takes the first task, in argument order, that has returned once both started; after that, the first to return. A loser that returned is released.
 - If one task is cancelled, `both` cancels the other and is cancelled itself. `both`, `race`, `timeout`, `joinAll` and `room` wait as `joinOr` does: a cancellation of the caller while it waits there cancels their tasks, then the caller.
-- `timeout(ms, t)` is `race(t, fork sleep(ms))`: `Some` of the result, or `None`, and `t` is cancelled where it waits.
+- `timeout(limit, t)` is `race(t, fork sleep(limit))`: `Some` of the result, or `None`, and `t` is cancelled where it waits.
 - `joinAll(ts)` waits for an array of tasks and returns the results in index order; a `for` that forks one task per element and `joinAll` run a call per element at once.
 - A `Group<T>` holds tasks of one result type, at most `limit` running at once: `await room(g)` before each fork waits until fewer than the limit run, `add(g, fork f(x))` adds the task, and `joinGroup(g)` or `cancelGroup(g)` ends them. Releasing the group releases its handles, and the tasks run on.
 - A lambda waits as a function does, and a call that passes one to a `fn` parameter calls it directly.

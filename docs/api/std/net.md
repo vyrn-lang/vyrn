@@ -176,10 +176,10 @@ other side sends no more.
 ## Connection.readWithin
 
 ```vyrn
-fn Connection.readWithin(self: Connection, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
+fn Connection.readWithin(self: Connection, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` if nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `limit`.
 
 ## Connection.readExactly
 
@@ -250,10 +250,10 @@ fn Input.read(self: Input, most: Int64 where value > 0) -> Result<Array<UInt8>, 
 ## Input.readWithin
 
 ```vyrn
-fn Input.readWithin(self: Input, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
+fn Input.readWithin(self: Input, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` if nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `limit`.
 
 ## Input.readExactly
 
@@ -354,7 +354,7 @@ The next datagram, waited for.
 ## Datagrams.receiveWithin
 
 ```vyrn
-fn Datagrams.receiveWithin(self: Datagrams, ms: Int64) -> Result<Option<Datagram>, NetError>
+fn Datagrams.receiveWithin(self: Datagrams, limit: Duration) -> Result<Option<Datagram>, NetError>
 ```
 
-`receive`, or `None` if nothing came within `ms` milliseconds.
+`receive`, or `None` if nothing came within `limit`.

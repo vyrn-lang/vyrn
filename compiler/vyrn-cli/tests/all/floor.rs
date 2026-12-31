@@ -492,7 +492,7 @@ fn the_generation_fence_is_the_same_under_the_bisect_knob() {
     const PRINTS: &str = "gen fn g() -> String {\n    print(\"hi\")\n    return \"x\"\n}\n\n\
          fn main() -> Int64 {\n    return 0\n}\nimport { print } from \"std/io\"\n";
     const CLOCK: &str = "import { monotonic } from \"std/time\"\n\n\
-         gen fn g() -> String {\n    let t = monotonic()\n    return t.toString()\n}\n\n\
+         gen fn g() -> String {\n    let t = monotonic()\n    return t.toNanos().toString()\n}\n\n\
          fn main() -> Int64 {\n    return 0\n}\n";
     for (name, body, needle) in [
         ("genprint", PRINTS, "it calls `print`"),

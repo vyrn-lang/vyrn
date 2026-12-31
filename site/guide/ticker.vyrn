@@ -1,3 +1,4 @@
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { event, mount, Live, Wire } from "std/http"
 import { sse } from "std/live"
@@ -18,7 +19,7 @@ fn feed(req: Request, bound: Map<String, String>, since: Int64) -> Stream<String
 }
 
 fn feeds() -> Array<Live> {
-    return [sse("/ticks", feed).resumable().retryAfter(2000)]
+    return [sse("/ticks", feed).resumable().retryAfter(Duration.seconds(2))]
 }
 
 fn handle(req: Request) -> Response {

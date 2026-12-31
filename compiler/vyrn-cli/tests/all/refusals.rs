@@ -1463,7 +1463,7 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         ("r113_an_interpolated_value_with_no_to_string.vyrn", "4:16"),
         (
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
-            "12:9",
+            "13:9",
         ),
         (
             "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",

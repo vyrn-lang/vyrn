@@ -8,10 +8,10 @@ marked `await` (language.md, Waiting).
 ## sleep
 
 ```vyrn
-fn sleep(ms: Int64) -> Unit
+fn sleep(time: Duration) -> Unit
 ```
 
-Waits while the host runs other tasks, until `ms` milliseconds after the
+Waits while the host runs other tasks, until `time` after the
 deadline of the wake this task runs in, or after the start of the program
 or of the request: the time the task computes before it counts against it.
 
@@ -178,7 +178,7 @@ fn race<A, B>(first: consume Task<A>, second: consume Task<B>) -> Race<A, B>
 ```
 
 The first task to return, in argument order once both started, and its
-result: `await race(fork f(a), fork sleep(500))`. The other is cancelled
+result: `await race(fork f(a), fork sleep(Duration.millis(500)))`. The other is cancelled
 where it waits, or released if it returned. If the first to end was
 cancelled, `race` is cancelled. If the caller is cancelled while it waits
 here, `race` cancels both tasks.
@@ -186,10 +186,10 @@ here, `race` cancels both tasks.
 ## timeout
 
 ```vyrn
-fn timeout<T>(ms: Int64, t: consume Task<T>) -> Option<T>
+fn timeout<T>(limit: Duration, t: consume Task<T>) -> Option<T>
 ```
 
-`Some` of `t`'s result if it returns within `ms` milliseconds, else `None`,
+`Some` of `t`'s result if it returns within `limit`, else `None`,
 and `t` is cancelled where it waits.
 
 ## joinAll

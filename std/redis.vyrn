@@ -22,6 +22,7 @@
 /// may wait at the server, such as `BLPOP`, and one that sends much get a
 /// connection of their own. `pipeline` sends many commands at once and waits once.
 
+import { Duration } from "std/duration"
 import { assert, assertEq, panic } from "std/assert"
 import { Listener, NetError } from "std/net"
 import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
@@ -229,7 +230,7 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
     if p.encrypted == "always" {
         wire = online(await wire.encrypted(p.host, p.roots))?
     }
-    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: 0 }
+    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: Duration.nanos(0) }
     let mut out: Array<UInt8> = []
     let mut n = 1
     if p.password != "" {
@@ -395,7 +396,7 @@ fn carried(db: consume Redis) -> Int64 {
         // The tasks that got an answer run first, so what they ask next leaves
         // together.
         if now.asks.length > 1 {
-            await sleep(0)
+            await sleep(Duration.nanos(0))
         }
     }
     lanes[lane].busy = false
@@ -573,16 +574,16 @@ impl Redis {
         }
     }
 
-    /// Keeps `value`, text or bytes, under `key`, for `seconds` if that is above 0.
-    fn set<B: Bytes>(self, key: String, value: B, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
+    /// Keeps `value`, text or bytes, under `key`, for `time` if it is given.
+    fn set<B: Bytes>(self, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError> {
         let mut out: Array<UInt8> = []
-        putCount(out, '*', if seconds > 0 { 5 } else { 3 })
+        putCount(out, '*', if time != None { 5 } else { 3 })
         putPart(out, bytes("SET"))
         putPart(out, bytes(key))
         putPart(out, value.bytes())
-        if seconds > 0 {
-            putPart(out, bytes("EX"))
-            putPart(out, bytes(seconds.toString()))
+        if let Some(t) = time {
+            putPart(out, bytes("PX"))
+            putPart(out, bytes(t.toMillis().toString()))
         }
         only(await sent(self, out, 1, false))?
         return Ok(true)
@@ -604,9 +605,9 @@ impl Redis {
         return await self.count(["INCRBY", key.copy(), by.toString()])
     }
 
-    /// Forgets `key` after `seconds`, and whether it was there.
-    fn expire(self, key: String, seconds: Int64) -> Result<Bool, RedisError> {
-        return Ok(await self.count(["EXPIRE", key.copy(), seconds.toString()])? > 0)
+    /// Forgets `key` after `time`, and whether it was there.
+    fn expire(self, key: String, time: Duration) -> Result<Bool, RedisError> {
+        return Ok(await self.count(["PEXPIRE", key.copy(), time.toMillis().toString()])? > 0)
     }
 
     /// Sends `text` to everyone who listens to `channel`, and answers how many
@@ -726,7 +727,7 @@ fn serving(l: consume Listener, says: consume Array<String>) -> Result<String, N
         while at < b.length {
             let to = if at + 3 < b.length { at + 3 } else { b.length }
             await c.write(b.slice(at, to))?
-            await sleep(0)
+            await sleep(Duration.nanos(0))
             at = to
         }
     }
@@ -818,7 +819,7 @@ test "the commands of many tasks leave together, and a cancelled one takes nothi
         gone.push(fork kept(db.copy(), 100 + i, 1000))
     }
     for t in consume gone {
-        await sleep(0)
+        await sleep(Duration.nanos(0))
         cancel(t)
     }
     for t in consume tasks {

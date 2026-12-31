@@ -32,6 +32,7 @@
 /// }
 /// ```
 
+import { Duration } from "std/duration"
 import { emit, JBool, JNull, JNum, JObj, JStr, JsonField } from "std/json"
 import { assertEq, panic } from "std/assert"
 
@@ -68,8 +69,8 @@ export type TestPlan = {
     export attempts: Int64,
     /// How many times it must pass in a row.
     export runs: Int64,
-    /// The most milliseconds of real time a run may take; 0 sets no limit.
-    export timeout: Int64,
+    /// The most real time a run may take; `None` sets no limit.
+    export timeout: Option<Duration>,
 }
 
 /// A value that changes how the `test` block it marks runs.
@@ -167,12 +168,12 @@ impl TestMark for Repeat {
     }
 }
 
-/// Fails a run that takes longer than `ms` milliseconds of real time.
-export type Timeout = { export ms: Int64 }
+/// Fails a run that takes longer than `limit` of real time.
+export type Timeout = { export limit: Duration }
 
 impl TestMark for Timeout {
     fn mark(self, plan: modify TestPlan) {
-        plan.timeout = self.ms
+        plan.timeout = Some(self.limit.copy())
     }
 }
 
@@ -188,7 +189,7 @@ let mut asked: TestPlan = TestPlan {
     only: false,
     attempts: 1,
     runs: 1,
-    timeout: 0,
+    timeout: None,
 }
 
 /// Whether a marked block states its plan and returns. The compiler writes the call.
@@ -213,7 +214,7 @@ export fn planBegin() {
         only: false,
         attempts: 1,
         runs: 1,
-        timeout: 0,
+        timeout: None,
     }
 }
 
@@ -231,7 +232,7 @@ export fn planText() -> String {
         JsonField { key: "only", value: JBool(asked.only) },
         JsonField { key: "attempts", value: JNum("\{asked.attempts}") },
         JsonField { key: "runs", value: JNum("\{asked.runs}") },
-        JsonField { key: "timeout", value: JNum("\{asked.timeout}") },
+        JsonField { key: "timeout", value: JNum("\{(asked.timeout ?? Duration.nanos(0)).toMillis()}") },
     ]))
 }
 
@@ -281,7 +282,7 @@ test "marks change the plan in source order" {
     planWith(Retry { times: 2 })
     planWith(SkipIf { when: false, reason: "no" })
     planWith(AfterEach)
-    planWith(Timeout { ms: 50 })
+    planWith(Timeout { limit: Duration.millis(50) })
     assertEq(planText(), "{\"phase\":\"after each\",\"skip\":null,\"todo\":false,\"fails\":false,\"only\":false,\"attempts\":3,\"runs\":1,\"timeout\":50}")
     assertEq(planning(), false)
 }

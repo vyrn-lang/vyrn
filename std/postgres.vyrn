@@ -24,6 +24,7 @@
 /// value as the type its place in the SQL needs; if the SQL names none, as
 /// in `SELECT \{5}`, write it: `SELECT \{5}::int8`.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
 import { base64DecodeBytes, base64Encode } from "std/codecs"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
@@ -567,7 +568,7 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
 fn entered(p: consume Place) -> Result<Line, SqlError> {
     let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
     let wire = await secured(online(await Wire.open(at, p.port))?, p)?
-    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: 0 }
+    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: Duration.nanos(0) }
     let mut out: Array<UInt8> = []
     putInt32(out, 0)
     putInt32(out, 196608)

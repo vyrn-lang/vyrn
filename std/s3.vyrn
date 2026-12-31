@@ -12,7 +12,7 @@
 ///
 /// fn keep(name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
 ///     await photos.put(name, photo, "image/jpeg")?
-///     return Ok(photos.link(name, 3600))
+///     return Ok(photos.link(name, Duration.hours(1)))
 /// }
 /// ```
 ///
@@ -20,6 +20,7 @@
 /// A request that fails on the way or finds the store busy is sent up to three
 /// times.
 
+import { Duration } from "std/duration"
 import { assert, assertEq, panic } from "std/assert"
 import { hexEncode, urlDecode, urlEncode } from "std/codecs"
 import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
@@ -217,7 +218,7 @@ impl S3 {
         let mut last = S3Offline("the store does not answer")
         for turn in 0..3 {
             if turn > 0 {
-                await sleep(100 << turn)
+                await sleep(Duration.millis(100 << turn))
             }
             match await fetchOnce(self.request(a, now())?) {
                 Ok(r) => {
@@ -331,20 +332,21 @@ impl S3 {
         return Ok(listing(String.fromBytesOr(r.body, "")))
     }
 
-    /// An address where anyone reads the file `key` for the next `seconds`, a
-    /// week at most, with no key of their own. With `PUT` as the `method` they
+    /// An address where anyone reads the file `key` for the next `time`,
+    /// a second to a week, with no key of their own. With `PUT` as the `method` they
     /// write it.
-    fn link(self, key: String, seconds: Int64 where value >= 1 && value <= 604800, method: String = "GET") -> String {
-        return self.linkAt(key, seconds, method, now())
+    fn link(self, key: String, time: Duration, method: String = "GET") -> String {
+        return self.linkAt(key, time, method, now())
     }
 
-    fn linkAt(self, key: String, seconds: Int64, method: String, at: Instant) -> String {
+    fn linkAt(self, key: String, time: Duration, method: String, at: Instant) -> String {
+        let seconds: LinkSeconds = time.toSeconds()
         let stamp = stampOf(at)
         let query = queryOf([
             Asked { name: "X-Amz-Algorithm", value: "AWS4-HMAC-SHA256" },
             Asked { name: "X-Amz-Credential", value: "\{self.keys.id}/\{self.scope(stamp)}" },
             Asked { name: "X-Amz-Date", value: stamp.copy() },
-            Asked { name: "X-Amz-Expires", value: seconds.toString() },
+            Asked { name: "X-Amz-Expires", value: "\{seconds}" },
             Asked { name: "X-Amz-SignedHeaders", value: "host" },
         ])
         let ask = Ask {
@@ -358,6 +360,9 @@ impl S3 {
         return "\{self.scheme}://\{self.host}\{ask.path}?\{query}&X-Amz-Signature=\{self.signature(ask, stamp)}"
     }
 }
+
+/// How long a store lets an address work.
+type LinkSeconds = Int64 where value >= 1 && value <= 604800
 
 /// A request before it is signed.
 type Wanted = { method: String, path: String, query: String, kind: String, body: Array<UInt8> }
@@ -475,7 +480,7 @@ test "a request is signed as Amazon's guide shows" {
     }
     let written: String = w.headers[2].value
     assert(written.endsWith("Signature=8bcc311f22dc724f031e3b537436333d4413bbd24a0c972b889dcb9b3653e572"))
-    let link = example().linkAt("test.txt", 86400, "GET", at)
+    let link = example().linkAt("test.txt", Duration.days(1), "GET", at)
     assert(link.startsWith("https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&"))
     assert(link.endsWith("&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"))
 }

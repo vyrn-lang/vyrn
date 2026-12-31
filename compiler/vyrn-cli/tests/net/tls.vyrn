@@ -1,5 +1,6 @@
 // std/tls against the server of `tests/all/net.rs`, which sends back what comes. The test writes
 // its port and its root here.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { Connection, NetError, NotTrusted } from "std/net"
 import { join } from "std/task"
@@ -60,7 +61,7 @@ fn all() -> Result<Bool, NetError> {
     await refused("localhost", "no certificate")
 
     let c = await TlsConnection.over(await Connection.open("127.0.0.1", port())?, "127.0.0.1", root())?
-    match await c.readWithin(20, 10)? {
+    match await c.readWithin(Duration.millis(20), 10)? {
         Some(_) => print("something came"),
         None => print("quiet"),
     }

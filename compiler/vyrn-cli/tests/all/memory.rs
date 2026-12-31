@@ -1041,7 +1041,7 @@ export extern fn argsBlock() {{
 export extern fn clockRead() {{
     let mut i = 0
     while i < 100 {{
-        seen = seen + monotonic()
+        seen = seen + monotonic().toNanos()
         i = i + 1
     }}
 }}
@@ -2836,10 +2836,10 @@ fn a_unit_parameter_is_one_unread_word() {
     let shapes = [
         ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("fork", "import { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("fork", "import { Duration } from \"std/duration\"\nimport { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("waits", "import { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("waits", "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
     ];
     for (stem, body) in shapes {
         let src = format!(
@@ -4378,12 +4378,13 @@ const PAYLOADS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "a body that waits",
-        r#"import { sleep } from "std/task"
+        r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
     let h: Option<fn(Int64) -> Int64> = Some(f)
-    await sleep(1)
+    await sleep(Duration.millis(1))
     let c = h.copy()
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return ran(h) + ran(c)
 }
 "#,

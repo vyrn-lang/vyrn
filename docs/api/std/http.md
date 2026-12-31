@@ -109,17 +109,17 @@ router, in the `handle` shape.
 ## Policy
 
 ```vyrn
-protocol Policy { fn cacheFor(self, seconds: Int64) -> Route; fn etag(self) -> Route; fn lastModified(self, field: String) -> Route; fn vary(self, headers: String) -> Route; fn status(self, code: Int64) -> Route; fn createdAt(self, template: String) -> Route; fn notFoundWhen(self, isMissing: IsMissing) -> Route }
+protocol Policy { fn cacheFor(self, time: Duration) -> Route; fn etag(self) -> Route; fn lastModified(self, field: String) -> Route; fn vary(self, headers: String) -> Route; fn status(self, code: Int64) -> Route; fn createdAt(self, template: String) -> Route; fn notFoundWhen(self, isMissing: IsMissing) -> Route }
 ```
 
 The route policy. Every method is `Route -> Route`, so the chain stays one
 nominal value to the checker:
 
 ```vyrn
-GET(byId("/{id}")).cacheFor(3600).etag().notFoundWhen(|why| why == "no such user")
+GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().notFoundWhen(|why| why == "no such user")
 ```
 
-### `fn cacheFor(self, seconds: Int64) -> Route`
+### `fn cacheFor(self, time: Duration) -> Route`
 
 `Cache-Control: max-age=N` on a successful answer. Neither `public`, which
 would let a shared cache store a credentialed response (RFC 9111 section
@@ -191,16 +191,16 @@ record, so there are no fields to check the placeholders against.
 ## Wire
 
 ```vyrn
-protocol Wire { fn retryAfter(self, ms: Int64) -> Live; fn resumable(self) -> Live }
+protocol Wire { fn retryAfter(self, time: Duration) -> Live; fn resumable(self) -> Live }
 ```
 
 A stream's policy. No `keepAlive`: a pull producer with nothing to say ends
 rather than idling.
 
-### `fn retryAfter(self, ms: Int64) -> Live`
+### `fn retryAfter(self, time: Duration) -> Live`
 
 `retry: N` before the first frame. A producer cannot say "nothing yet",
-so a feed that catches up ends and the client returns `ms` later: this is
+so a feed that catches up ends and the client returns `time` later: this is
 the poll interval.
 
 ### `fn resumable(self) -> Live`

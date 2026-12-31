@@ -2,12 +2,13 @@
 // for it, and `cancel` ends it where it waits. Releasing a handle gives up the
 // result, and the task runs on: `main`'s exit waits for it.
 
+import { Duration } from "std/duration"
 import { sleep, join, cancel, group, room, add, joinGroup, Group } from "std/task"
 import { print } from "std/io"
 
 fn pause(label: String, ms: Int64) -> Int64 {
     print("start \{label}")
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     print("end \{label}")
     return ms
 }
@@ -21,7 +22,7 @@ fn start(ms: Int64) -> Task<Int64> {
 // tasks run on.
 fn holder(ms: Int64) -> Int64 {
     let inner = fork pause("held", ms * 2)
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms + await join(inner)
 }
 
@@ -29,11 +30,11 @@ fn main() -> Int64 {
     let a = fork pause("a", 30)
     let b = start(10)
     let x = await join(b)
-    await sleep(10)
+    await sleep(Duration.millis(10))
     print("waited")
     let y = await join(a)
     let h = fork holder(5)
-    await sleep(1)
+    await sleep(Duration.millis(1))
     cancel(h)
     print("joined \{x} \{y}")
     // A group runs at most two of its tasks at once.

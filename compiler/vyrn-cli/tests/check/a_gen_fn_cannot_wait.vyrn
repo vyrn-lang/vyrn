@@ -1,6 +1,7 @@
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 export gen fn table() -> String {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return "export fn one() -> Int64 { return 1 }\n"
 }

@@ -20,6 +20,7 @@
 /// `GET(pattern, proc)` could not do that: a type parameter cannot name a type to
 /// `fromJson`.
 
+import { Duration } from "std/duration"
 import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
@@ -204,13 +205,13 @@ export fn surface(prefix: String, run: consume Surface) -> Route {
 /// nominal value to the checker:
 ///
 /// ```vyrn
-/// GET(byId("/{id}")).cacheFor(3600).etag().notFoundWhen(|why| why == "no such user")
+/// GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().notFoundWhen(|why| why == "no such user")
 /// ```
 export protocol Policy {
     /// `Cache-Control: max-age=N` on a successful answer. Neither `public`, which
     /// would let a shared cache store a credentialed response (RFC 9111 section
     /// 3.5), nor `private`, which would stop a CDN caching the anonymous GET.
-    fn cacheFor(self, seconds: Int64) -> Route
+    fn cacheFor(self, time: Duration) -> Route
 
     /// A strong `ETag`, and `If-None-Match` answered with 304. The tag is
     /// `FNV-1a-64(contentType + "\n" + body)` in hex: the representation, so two
@@ -241,10 +242,10 @@ export protocol Policy {
 }
 
 impl Policy for Route {
-    fn cacheFor(self, seconds: Int64) -> Route {
+    fn cacheFor(self, time: Duration) -> Route {
         let mut out = httpCopy(self)
-        out.maxAge = seconds
-        out.derived = out.derived + " max-age=\{seconds}"
+        out.maxAge = time.toSeconds()
+        out.derived = out.derived + " max-age=\{time.toSeconds()}"
         return out
     }
 
@@ -327,9 +328,9 @@ export fn httpEvents(pattern: String, opens: consume Opens) -> Live {
 /// rather than idling.
 export protocol Wire {
     /// `retry: N` before the first frame. A producer cannot say "nothing yet",
-    /// so a feed that catches up ends and the client returns `ms` later: this is
+    /// so a feed that catches up ends and the client returns `time` later: this is
     /// the poll interval.
-    fn retryAfter(self, ms: Int64) -> Live
+    fn retryAfter(self, time: Duration) -> Live
 
     /// `Last-Event-ID` becomes the producer's seed, so the feed resumes where the
     /// client left off. Write the cursor as each frame's `id`. Without
@@ -338,13 +339,13 @@ export protocol Wire {
 }
 
 impl Wire for Live {
-    fn retryAfter(self, ms: Int64) -> Live {
+    fn retryAfter(self, time: Duration) -> Live {
         return Live {
             pattern: self.pattern.copy(),
             opens: self.opens.copy(),
-            retry: ms,
+            retry: time.toMillis(),
             resume: self.resume,
-            derived: self.derived + " retry=\{ms}",
+            derived: self.derived + " retry=\{time.toMillis()}",
         }
     }
 

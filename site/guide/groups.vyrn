@@ -1,8 +1,9 @@
+import { Duration } from "std/duration"
 import { sleep, joinAll, group, room, add, joinGroup, Group } from "std/task"
 import { print } from "std/io"
 
 fn size(page: Int64) -> Int64 {
-    await sleep(page)
+    await sleep(Duration.millis(page))
     return page * 100
 }
 

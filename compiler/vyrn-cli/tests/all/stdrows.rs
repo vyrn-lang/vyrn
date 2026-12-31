@@ -12,8 +12,8 @@ use common::{scratch, vyrn};
 
 /// A program whose acceptance reads a std row: `sleep` waits only by its
 /// frames, and an `await` before a call that does not wait is refused.
-const ROOT: &str = "import { sleep } from \"std/task\"\n\
-                    fn nap() {\n    await sleep(5)\n}\n\
+const ROOT: &str = "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\n\
+                    fn nap() {\n    await sleep(Duration.millis(5))\n}\n\
                     fn main() -> Int64 {\n    await nap()\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -525,7 +525,7 @@ export fn viaAny(hook: any Hook) -> Int64 {
     assert!(err.contains("`names` is written here while"), "{err}");
     let closed = bumps.entries("closed-");
     assert!(closed.iter().all(|(_, text)| !text.contains("viaAny")));
-    let err = agree(&tree("await sleep(1)"), "viaAny", 1);
+    let err = agree(&tree("await sleep(Duration.millis(1))"), "viaAny", 1);
     assert!(err.contains("`any Hook.fire` waits"), "{err}");
 }
 

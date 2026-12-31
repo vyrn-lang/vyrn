@@ -27,6 +27,7 @@
 /// Each connection sets `ANSI_QUOTES`, so `"name"` names a column as it does in
 /// every other database, and `'text'` is text.
 
+import { Duration } from "std/duration"
 import { assert, assertEq, panic } from "std/assert"
 import { base64DecodeBytes, hexEncode } from "std/codecs"
 import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
@@ -724,7 +725,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
         came: Inbox.empty(),
         known: [:],
         state: 0,
-        used: 0,
+        used: Duration.nanos(0),
     }
     let mut hello = await greeted(line)?
     let mut can = abilities()
@@ -744,7 +745,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
             came: Inbox.empty(),
             known: [:],
             state: 0,
-            used: 0,
+            used: Duration.nanos(0),
         }
     } else if p.encrypted == "always" {
         return Err(SqlOffline("the server at \{p.host} does not encrypt; add `?ssl-mode=disabled` to the address to send everything in the open"))
@@ -1173,7 +1174,7 @@ fn dripped(c: Connection, b: Array<UInt8>) -> Result<Bool, NetError> {
     while at < b.length {
         let to = if at + 7 < b.length { at + 7 } else { b.length }
         await c.write(b.slice(at, to))?
-        await sleep(0)
+        await sleep(Duration.nanos(0))
         at = to
     }
     return Ok(true)

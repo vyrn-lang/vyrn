@@ -1,5 +1,6 @@
 // The end of a value calls its release, so the call has no place for an `await`,
 // and an `await` on the copy of a value reaches no copy of a part.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { sleep } from "std/task"
 
@@ -7,7 +8,7 @@ type Seat = { n: Int64 }
 
 impl Copy for Seat {
     fn copy(self) -> Seat {
-        await sleep(1)
+        await sleep(Duration.millis(1))
         return Seat { n: self.n }
     }
 }
@@ -18,7 +19,7 @@ type Link = { n: Int64 }
 
 impl Owned for Link {
     fn release(consume self) {
-        await sleep(1)
+        await sleep(Duration.millis(1))
     }
 }
 

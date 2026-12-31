@@ -29,6 +29,7 @@
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
+- [std/duration](std/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.

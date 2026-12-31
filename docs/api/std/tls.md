@@ -71,10 +71,10 @@ other side said that it sends no more. One that is cut off is `ConnectionClosed`
 ## TlsConnection.readWithin
 
 ```vyrn
-fn TlsConnection.readWithin(self: TlsConnection, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
+fn TlsConnection.readWithin(self: TlsConnection, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` if nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `limit`.
 
 ## TlsConnection.readExactly
 
@@ -145,10 +145,10 @@ fn TlsInput.read(self: TlsInput, most: Int64 where value > 0) -> Result<Array<UI
 ## TlsInput.readWithin
 
 ```vyrn
-fn TlsInput.readWithin(self: TlsInput, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
+fn TlsInput.readWithin(self: TlsInput, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError>
 ```
 
-`read`, or `None` if nothing came within `ms` milliseconds.
+`read`, or `None` if nothing came within `limit`.
 
 ## TlsInput.readExactly
 

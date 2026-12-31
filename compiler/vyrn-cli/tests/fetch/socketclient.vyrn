@@ -1,5 +1,6 @@
 // The client `tests/all/serve.rs` runs against its own server; the port here is a
 // placeholder the test replaces.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { connectWebSocket } from "std/wsclient"
 import { sleep } from "std/task"
@@ -35,7 +36,7 @@ fn main() -> Int64 {
     match await connectWebSocket("ws://127.0.0.1:1/split", []) {
         Ok(w) => {
             // The server closes, and what it said is read all the same.
-            await sleep(100)
+            await sleep(Duration.millis(100))
             show(await w.receive())
             show(await w.receive())
         },

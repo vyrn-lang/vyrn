@@ -15,7 +15,7 @@ A moment is stored as milliseconds since the start of 1970, in UTC:
 2. `formatIso(start)` The moment as text.
 3. `civil(start)` The year, month and day.
 
-To measure how long something took, subtract two results of `monotonic()`, which are in nanoseconds. `now()` can jump when the system clock is adjusted.
+To measure how long something took, subtract two results of `monotonic()`. The difference is a `Duration`, which prints with its unit. `now()` can jump when the system clock is adjusted.
 
 ## Calendar dates {#calendar}
 

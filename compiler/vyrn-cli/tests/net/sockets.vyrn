@@ -1,4 +1,5 @@
 // Every kind of socket of std/net against this program's own other end.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { Connection, Datagrams, Input, Listener, NetError, Output, lookupHost } from "std/net"
 import { join, sleep } from "std/task"
@@ -58,7 +59,7 @@ fn both(port: Int64) -> Result<Bool, NetError> {
 /// A read that gives up keeps the connection.
 fn patient(port: Int64) -> Result<Bool, NetError> {
     let c = await Connection.open("localhost", port)?
-    match await c.readWithin(20, 10)? {
+    match await c.readWithin(Duration.millis(20), 10)? {
         Some(_) => print("something came"),
         None => print("nothing came"),
     }
@@ -102,7 +103,7 @@ fn unix(path: String) -> Result<Bool, NetError> {
     await c.finish()?
     print("end \{(await c.read(10)?).length}")
     await join(t)?
-    await sleep(20)
+    await sleep(Duration.millis(20))
     // The file went with the listener, or this one would find the path taken.
     match await Listener.openPath(path) {
         Ok(_) => print("the path is free"),
@@ -114,7 +115,7 @@ fn unix(path: String) -> Result<Bool, NetError> {
 fn udp() -> Result<Bool, NetError> {
     let a = await Datagrams.open("127.0.0.1", 0)?
     let b = await Datagrams.open("127.0.0.1", 0)?
-    match await a.receiveWithin(20)? {
+    match await a.receiveWithin(Duration.millis(20))? {
         Some(_) => print("a datagram nobody sent"),
         None => print("no datagram"),
     }
@@ -145,7 +146,7 @@ fn many(n: Int64) -> Result<Bool, NetError> {
     for c in consume far {
         ends.push(fork ended(c))
     }
-    await sleep(10)
+    await sleep(Duration.millis(10))
     near.clear()
     let mut quiet = 0
     for t in consume ends {

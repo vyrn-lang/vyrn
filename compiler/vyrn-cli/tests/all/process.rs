@@ -74,15 +74,16 @@ fn a_cancelled_command_lets_go_of_what_its_children_hold() {
     let dir = scratch("letsgo");
     let src = r#"import { print } from "std/io"
 import { Command, runCommand } from "std/process"
+import { Duration } from "std/duration"
 import { sleep, timeout } from "std/task"
 
 fn main() -> Int64 {
     let script = "(sleep 1; echo x && echo held > held) & sleep 8"
-    match await timeout(300, fork runCommand(Command.of("sh", ["-c", script]))) {
+    match await timeout(Duration.millis(300), fork runCommand(Command.of("sh", ["-c", script]))) {
         Some(_) => print("ended"),
         None => print("gave up"),
     }
-    await sleep(1500)
+    await sleep(Duration.millis(1500))
     for name in ["A=B", ""] {
         let mut c = Command.of("sh", ["-c", "echo started"])
         c.variables[name.copy()] = "x"

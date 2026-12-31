@@ -29,6 +29,7 @@
 /// A program that opens one needs the `socket` capability, which a page's
 /// artifact lacks.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
 import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/packed"
 import { join, timeout } from "std/task"
@@ -186,10 +187,10 @@ export fn lookupHost(host: String) -> Result<Array<String>, NetError> {
 /// `peerPort` are the other side's address; "" and 0 for a Unix socket's.
 export type Connection = { socket: Held, export peerHost: String, export peerPort: Int64 }
 
-/// How long one of several addresses may take to answer, in milliseconds,
+/// How long one of several addresses may take to answer
 /// before the next is tried.
-fn addressLimit() -> Int64 {
-    return 5000
+fn addressLimit() -> Duration {
+    return Duration.seconds(5)
 }
 
 fn opened(address: consume String, port: Int64) -> Result<Connection, NetError> {
@@ -233,9 +234,9 @@ impl Connection {
         return await readFrom(self.socket.id, most)
     }
 
-    /// `read`, or `None` if nothing came within `ms` milliseconds.
-    fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
-        return within(await timeout(ms, fork readFrom(self.socket.id, most)))
+    /// `read`, or `None` if nothing came within `limit`.
+    fn readWithin(self, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
+        return within(await timeout(limit, fork readFrom(self.socket.id, most)))
     }
 
     /// Exactly `n` bytes; `ConnectionClosed` if the other side ends before.
@@ -280,9 +281,9 @@ impl Input {
         return await readFrom(self.socket.id, most)
     }
 
-    /// `read`, or `None` if nothing came within `ms` milliseconds.
-    fn readWithin(self, ms: Int64, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
-        return within(await timeout(ms, fork readFrom(self.socket.id, most)))
+    /// `read`, or `None` if nothing came within `limit`.
+    fn readWithin(self, limit: Duration, most: Int64 where value > 0) -> Result<Option<Array<UInt8>>, NetError> {
+        return within(await timeout(limit, fork readFrom(self.socket.id, most)))
     }
 
     /// `Connection.readExactly`.
@@ -358,9 +359,9 @@ impl Datagrams {
         return await receiveOn(self.socket.id)
     }
 
-    /// `receive`, or `None` if nothing came within `ms` milliseconds.
-    fn receiveWithin(self, ms: Int64) -> Result<Option<Datagram>, NetError> {
-        return within(await timeout(ms, fork receiveOn(self.socket.id)))
+    /// `receive`, or `None` if nothing came within `limit`.
+    fn receiveWithin(self, limit: Duration) -> Result<Option<Datagram>, NetError> {
+        return within(await timeout(limit, fork receiveOn(self.socket.id)))
     }
 }
 
@@ -412,7 +413,7 @@ test "a timer beside a socket takes its time" {
         let port = l.port
         let t = fork greeted(l)
         if let Ok(c) = await Connection.open("127.0.0.1", port) {
-            assert(match await c.readWithin(5, 10) { Ok(None) => true, Ok(Some(_)) => false, Err(_) => false })
+            assert(match await c.readWithin(Duration.millis(5), 10) { Ok(None) => true, Ok(Some(_)) => false, Err(_) => false })
             assert(match await c.write(bytes("hi")) { Ok(_) => true, Err(_) => false })
             assertEq(match await join(t) { Ok(b) => b.length, Err(_) => -1 }, 2)
             return

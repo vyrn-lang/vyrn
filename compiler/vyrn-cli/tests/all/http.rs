@@ -396,7 +396,7 @@ fn m2_project(tag: &str) -> PathBuf {
     let dir = project_using(
         tag,
         "http, Policy, Route, GET, POST",
-        "[\n        GET(stamped(\"/{id}\")).cacheFor(60).etag().lastModified(\"at\").notFoundWhen(why -> why == \"no such note\"),\n        \
+        "[\n        GET(stamped(\"/{id}\")).cacheFor(Duration.minutes(1)).etag().lastModified(\"at\").notFoundWhen(why -> why == \"no such note\"),\n        \
          POST(stamped(\"/\")).createdAt(\"/notes/{id}\"),\n    ]",
     );
     write(&dir, "driver.vyrn", DRIVER);
@@ -507,7 +507,7 @@ fn the_derived_line_carries_the_policy() {
     let dir = project_using(
         "m2derived",
         "mount, surface, http, Policy, Route, GET, POST",
-        "[GET(byId(\"/{id}\")).cacheFor(60).etag()]",
+        "[GET(byId(\"/{id}\")).cacheFor(Duration.minutes(1)).etag()]",
     );
     write(
         &dir,
@@ -682,7 +682,7 @@ import { Request, Response } from "std/message"
 /// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
-import { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { Duration } from \"std/duration\"\nimport { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
 import { sse, ws } from \"std/live\"
 import { WebSocket } from \"std/websocket\"
 import * as api from \"./notes.http\"
@@ -710,7 +710,7 @@ fn talk(client: WebSocket, req: Request, ps: Map<String, String>) {
 }
 
 fn feeds() -> Array<Live> {
-    return [sse(\"/notes/live\", feed).retryAfter(2500).resumable()]
+    return [sse(\"/notes/live\", feed).retryAfter(Duration.millis(2500)).resumable()]
 }
 
 fn sockets() -> Array<Socket> {

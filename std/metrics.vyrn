@@ -203,7 +203,7 @@ fn serverText() -> String {
     for status in s.answered.keys() {
         out = out + sample("http_requests_total", "code=\"\{status}\"", (s.answered[status] ?? 0).toString())
     }
-    let seconds = Float64(s.nanos) / 1000000000.0
+    let seconds = Float64(s.time.toNanos()) / 1000000000.0
     out = out + heading("http_handler_seconds", "summary", "Time from a request to its handler's answer")
     return out + sample("http_handler_seconds_sum", "", seconds.toString()) + sample("http_handler_seconds_count", "", s.handled.toString())
 }

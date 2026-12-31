@@ -2,6 +2,7 @@
 /// Only the synthesized bench `main` imports it, so its clock use never reaches
 /// a `run` or `build`.
 
+import { Duration } from "std/duration"
 import { monotonic } from "std/time"
 import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
@@ -113,7 +114,7 @@ export type BenchResult = {
 /// it between iterations.
 export fn benchMeasure(name: String, body: fn() -> Unit) -> BenchResult {
     let warmStart = monotonic()
-    while monotonic() - warmStart < 50000000 {
+    while monotonic() - warmStart < Duration.millis(50) {
         body()
     }
 
@@ -127,7 +128,7 @@ export fn benchMeasure(name: String, body: fn() -> Unit) -> BenchResult {
             k = k + 1
         }
         let dt = monotonic() - start
-        if dt >= 1000000 || iters >= 1000000000 {
+        if dt >= Duration.millis(1) || iters >= 1000000000 {
             scaled = true
         } else {
             iters = iters * 2
@@ -145,12 +146,12 @@ export fn benchMeasure(name: String, body: fn() -> Unit) -> BenchResult {
             k = k + 1
         }
         let dt = monotonic() - start
-        samples.push(dt / iters)
+        samples.push(dt.toNanos() / iters)
         let elapsed = monotonic() - collectStart
-        if samples.length >= 31 && elapsed >= 500000000 {
+        if samples.length >= 31 && elapsed >= Duration.millis(500) {
             sampling = false
         }
-        if elapsed >= 2000000000 {
+        if elapsed >= Duration.seconds(2) {
             sampling = false
         }
     }

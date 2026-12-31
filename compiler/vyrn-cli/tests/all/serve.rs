@@ -374,13 +374,14 @@ fn a_server_that_is_asked_to_stop_answers_what_it_has() {
     let src = r#"
 fn handle(req: Request) -> Response {
     if req.path == "/slow" {
-        await sleep(1000)
+        await sleep(Duration.seconds(1))
     }
     if req.path == "/never" {
-        await sleep(600000)
+        await sleep(Duration.minutes(10))
     }
     return Response.text(200, "text/plain", "done")
 }
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 import { Request, Response } from "std/message"
 "#;
@@ -1125,6 +1126,7 @@ import { ws } from "std/live"
 import { WebSocket, publishTo } from "std/websocket"
 import { panic } from "std/assert"
 import { clientAddress } from "std/serve"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut steps: Int64 = 0
@@ -1135,7 +1137,7 @@ fn tick(client: WebSocket, req: Request, ps: Map<String, String>) {
     while await client.sendText("e\{n}") {
         n = n + 1
         steps = steps + 1
-        await sleep(1)
+        await sleep(Duration.millis(1))
     }
 }
 
@@ -1869,6 +1871,7 @@ fn dev_profiles_each_build_of_the_server_and_leaves_the_client_plain() {
 /// others wrote across its wait. `/boom` traps once its wait ends. `/parked`
 /// answers at once how many requests reached their wait ([`wait_parked`]).
 const WAITING_SRC: &str = r#"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut count: Int64 = 0
@@ -1892,7 +1895,7 @@ fn handle(req: Request) -> Response {
         ms = 400
     }
     parked = parked + 1
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     count = count + 1
     if req.path == "/boom" {
         let z = count - count
@@ -1992,6 +1995,7 @@ fn a_trap_in_one_of_two_waiting_requests_answers_500_for_it_alone() {
 fn dev_answers_a_request_parked_across_a_rebuild_with_503() {
     let d = start_dev_on(
         r#"import { msg } from "./msg"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut parked: Int64 = 0
@@ -2002,7 +2006,7 @@ fn handle(req: Request) -> Response {
     }
     if req.path == "/slow" {
         parked = parked + 1
-        await sleep(60000)
+        await sleep(Duration.minutes(1))
     }
     return Response.text(200, "text/plain", msg())
 }
@@ -2027,6 +2031,7 @@ import { Request, Response } from "std/message"
 
 /// A `handle` that waits and reads no module state, for `--workers`.
 const WAITING_FREE_SRC: &str = r#"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 fn handle(req: Request) -> Response {
@@ -2034,7 +2039,7 @@ fn handle(req: Request) -> Response {
     if req.path == "/slow" {
         ms = 1500
     }
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Response.text(200, "text/plain", req.path.copy())
 }
 import { Request, Response } from "std/message"
@@ -2162,6 +2167,7 @@ fn upstream() -> Upstream {
 fn fetching_src(port: u16) -> String {
     r#"
 import { fetchText, FetchError } from "std/fetch"
+import { Duration } from "std/duration"
 import { race, Race, timeout, First, Second } from "std/task"
 
 fn upstream() -> String {
@@ -2185,7 +2191,7 @@ fn handle(req: Request) -> Response {
     if req.path == "/timeout" {
         let slow = fork hang()
         let held = await fetchText(upstream() + "/held")
-        return match await timeout(200, slow) {
+        return match await timeout(Duration.millis(200), slow) {
             Some(_) => reply("answered"),
             None => reply("fallback"),
         }

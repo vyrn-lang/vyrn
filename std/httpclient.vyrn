@@ -8,6 +8,7 @@
 /// and a request that may be sent twice goes again on a new one if no byte
 /// of an answer came (RFC 9110, section 9.2.2).
 
+import { Duration } from "std/duration"
 import { assertEq } from "std/assert"
 import { NoReply, lengthOf, lists, part } from "std/http1"
 import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/httpwire"
@@ -16,13 +17,13 @@ import { isNone } from "std/option"
 import { monotonic } from "std/time"
 
 /// A connection that waits for its next request, and since when.
-type Idle = { origin: String, wire: Wire, since: Int64 }
+type Idle = { origin: String, wire: Wire, since: Duration }
 
 let mut idle: Array<Idle> = []
 
-/// How long a connection may wait for a request, in nanoseconds: a minute.
-fn idleLimit() -> Int64 {
-    return 60000000000
+/// How long a connection may wait for a request.
+fn idleLimit() -> Duration {
+    return Duration.minutes(1)
 }
 
 /// How many connections may wait.
@@ -66,8 +67,8 @@ fn isRepeatable(method: String) -> Bool {
 /// read, and bytes nobody asked for belong to no request.
 fn isQuiet(w: Wire) -> Bool {
     let got = match w {
-        Plain(c) => await c.readWithin(0, 1),
-        Secure(c) => await c.readWithin(0, 1),
+        Plain(c) => await c.readWithin(Duration.nanos(0), 1),
+        Secure(c) => await c.readWithin(Duration.nanos(0), 1),
     }
     return match got {
         Ok(None) => true,
