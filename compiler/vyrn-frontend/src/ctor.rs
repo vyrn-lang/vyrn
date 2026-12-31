@@ -433,7 +433,7 @@ pub fn record_forms(program: &mut Program, at: usize) {
 /// Writes out what an alias of an alias names and each alias with arguments:
 /// after `type A = Array<Int64>`, `type B = A` is `Array<Int64>`, and `Cb<Int64>`
 /// of `type Cb<T> = fn(T) -> T` is `fn(Int64) -> Int64`. An alias of a record
-/// with arguments, `type Ids = Page<Int64>`, is that record. An alias on a cycle
+/// or a union with arguments, `type Ids = Page<Int64>`, is that type. An alias on a cycle
 /// keeps its name: a recursive type needs it, and the checker refuses one that
 /// names only itself.
 fn write_aliases_out(program: &mut Program) {
@@ -461,7 +461,7 @@ fn write_aliases_out(program: &mut Program) {
         let (mut of, mut applied) = (d, false);
         // Past one step for each declaration, an alias cycle is all there is.
         for _ in 0..count {
-            if matches!(of.base, Type::Record(_)) {
+            if matches!(of.base, Type::Record(_) | Type::Union(_)) {
                 return applied;
             }
             applied |= matches!(of.base, Type::App(..));
