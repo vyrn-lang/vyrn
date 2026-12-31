@@ -55,9 +55,6 @@ export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count
     return Turns { count: n, jobs: jobs }
 }
 
-/// `xs`, which the device also holds from here on.
-intrinsic fn arraySend<T>(xs: consume Array<T>) -> Array<T>
-
 /// Copies the elements of `xs` back if the device alone has them. Whether they are here.
 intrinsic fn arrayHome<T>(xs: Array<T>) -> Bool
 
@@ -124,11 +121,6 @@ impl<T> DeviceArray<T> {
 /// The array whose elements a run left in `xs` or on the device.
 export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: xs }
-}
-
-/// `xs` on the device.
-export to "std/gpu" fn sentArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
-    return DeviceArray { xs: arraySend(xs) }
 }
 
 /// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other

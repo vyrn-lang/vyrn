@@ -94,7 +94,7 @@ fn moduleMd(name: String) -> String {
     let mut out = "# std/\{name}\n\n" + apiIntro(name) + "\n"
     for e in apiEntries(name) {
         out = out + "\n## \{e.name}\n\n`\{e.kind}`, at line \{e.line}.\n\n"
-        out = out + fenced("vyrn", asMarkdown(markupString(e.sig)))
+        out = out + fenced("vyrn", e.sig)
         if e.doc != "" {
             out = out + e.doc + "\n\n"
         }

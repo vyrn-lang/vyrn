@@ -177,12 +177,9 @@ fs	fileInfo
 fs	exists
 fs	listDir
 fs	listDirKinds
-gpu	hostLanes
-gpu	hostSend
-gpu	hostHome
-gpu	hostDrop
 gpu	runLanes
 gpu	laneTurns
+gpu	arraySend
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -318,10 +315,24 @@ int64	IntN.ctz
 int64	IntN.popcount
 io	print
 io	printError
+json	scanNumber	from: value >= 0
+json	numberFault
+json	numberOf
 json	sortKeys
+json	writeRaw
+json	writeString
+json	writeComma
+json	writtenText
 json	emit
 json	emitPretty
 json	jsonEq
+json	writeMark
+json	writeMember
+json	writeKey
+json	writeInt64
+json	writeUInt64
+json	writeFloat64
+json	writeFloat32
 json	jsonEncoders
 json5	parseJson5
 jsondec	fieldsOf
@@ -389,12 +400,10 @@ jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
 kernels	turnsOf	-> value.count == n
-kernels	arraySend
 kernels	arrayHome
 kernels	arrayCount
 kernels	arrayForget
 kernels	deviceArray
-kernels	sentArray
 kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
@@ -528,6 +537,7 @@ net	askSocket
 net	netReply
 net	takeSocket
 net	lookupHost
+num	exactInt
 num	parseFloat64
 num	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	parseFloat32
@@ -537,6 +547,7 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	appendFloat64
 num	f32Str
 num	toFixed	places: value >= 0
 num	float64Bits
@@ -651,11 +662,10 @@ runtime	hashInt64V
 runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
-runtime	mapPut
-runtime	mapPutHashed
-runtime	mapReindex
-runtime	mapReserve
+runtime	mapAppend
 runtime	mapRemoveAt
+runtime	mapNth
+runtime	mapSettle
 runtime	mapKeysCopy
 runtime	arrGrow
 runtime	boundedPush

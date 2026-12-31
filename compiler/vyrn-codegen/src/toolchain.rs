@@ -267,20 +267,6 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 /// beside the host: the operations of `vyrn-cli/src/tls.rs`.
 pub const WASI_TLS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_tls.c"));
 
-/// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
-/// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of `gpu.h`.
-pub const GPU_C: &str = concat!(
-    include_str!("gpu.h"),
-    include_str!("gpu_vk.h"),
-    include_str!("gpu.c")
-);
-
-/// Whether the module whose wasm2c header is `w2c_header` runs kernels: it imports
-/// `vyrn_gpu`, so its host defines `VYRN_GPU` and links [`GPU_C`].
-pub fn runs_kernels(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__gpu_host")
-}
-
 /// Whether the module whose wasm2c header is `w2c_header` throws: it holds a region with an
 /// `else`, and its program links wabt's `wasm-rt-exceptions-impl.c`.
 pub fn throws(w2c_header: &str) -> bool {
@@ -427,17 +413,13 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             block.push_str("#define VYRN_TURNS 1\n");
         }
     }
-    if runs_kernels(w2c_header) {
-        block.push_str("#define VYRN_GPU 1\n");
-        block.push_str(include_str!("gpu.h"));
-    }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
     if !calls.is_empty() {
         block.push_str(
-            "struct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+            "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
         );
     }
     WASI_HOST_C
@@ -446,8 +428,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         .replacen(HEADER_MARKER, w2c_header, 1)
 }
 
-/// The import `sym` of the C function at `k` of the module's rows. Only the main
-/// instance calls one: `std/par` takes no function that does.
+/// The import `sym` of the C function at `k` of the module's rows, on the memory of the
+/// instance that calls it. One thread at a time is in a library.
 fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     use std::fmt::Write;
     let f = crate::cglue::symbol(k);
@@ -465,7 +447,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(g_inst.w2c_memory.data, s);\n    if (e) {{\n        \
+        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
          fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
     );
     let _ = match ret {

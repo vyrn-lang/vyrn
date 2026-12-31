@@ -77,11 +77,11 @@ many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
-A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, lanes, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
-ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
-run` and a native binary run the kernel through the machine's Vulkan driver, on
-a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
+A program that uses `std/gpu` calls std's C library `gpu` (compiler.md, "A kernel
+called from a program"). `vyrn run`, which holds that library and needs no clang for it,
+and a native binary run the kernel through the machine's Vulkan driver, on a discrete GPU
+first. A module of `vyrn build --target wasm` and a page call no C, so `Gpu.open()` is
+`None` there. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
 prints a line per kernel on stderr: the device, whether it ran, and the bytes
 it copied to the device and back, and a line per array copied by itself. The
@@ -133,11 +133,11 @@ save it; `run` and `test` also print its report to stderr:
 
 ```
 $ vyrn run --profile examples/knucleotide.vyrn < examples/knucleotide.stdin
-run: 16,268,104 operations; 197,786 calls; 1,141 blocks; 1,403,632 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
+run: 13,529,618 operations; 227,296 calls; 1,141 blocks; 1,403,376 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
 
 operations   self  with callees          calls  blocks  bytes  function
- 6,080,526  37.4%     6,080,526  37.4%  68,741       0      0  runtime$mapSlotI64
- 3,205,599  19.7%    14,562,825  89.5%       7       0      0  countKmers
+ 2,683,899  19.8%    12,240,349  90.5%       7       0      0  countKmers
+ 2,553,516  18.9%     4,022,928  29.7%  34,986       0      0  runtime$mapFindI64
 ...
 
     bytes  blocks  freed  line
@@ -145,10 +145,10 @@ operations   self  with callees          calls  blocks  bytes  function
 ...
 
 operations          call tree
-16,268,104  100.0%  _start
-16,267,929  100.0%    main
-12,249,660   75.3%      countAll
-12,244,284   75.3%        countKmers
+13,529,618  100.0%  _start
+13,529,443  100.0%    main
+10,080,468   74.5%      countOf
+10,075,362   74.5%        countKmers
 ...
 ```
 
@@ -817,6 +817,17 @@ for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
 
+A dependency that has its own C describes it in the `vyrn.json` of its
+directory. The root project allows it by name with `from`, the path of that
+directory:
+
+```json
+"c": { "sqlite3": { "from": "libs/sqlite" } }
+```
+
+An array beside `from` replaces the dependency's own. `from` cannot name a
+remote import, and the entry it names has no `from` itself.
+
 `on` holds what differs by host: an object of these arrays under `linux`,
 `macos` or `windows`. An array there replaces the library's own on that host.
 
@@ -1287,6 +1298,11 @@ compiler finds the imports, the manifests and the files a generator reads. A fol
 files or fewer is loaded whole. In a larger one, a search, a zip and a rename cover the
 files that are loaded, and say how many are not. A stored project holds the commit and
 what the reader changed, not the rest.
+
+The page's address follows the file in sight, with the branch of the link that was
+opened. If that link names no branch, the address names the commit. For a changed copy
+the history entry also holds the project's id, so a reload opens the copy, and the same
+address in another tab opens the repository.
 
 The editor's commands are data too: `site/play/commands.json` holds each one's
 name, group, label, keys and where it applies. The page, the help panel and the

@@ -25,17 +25,18 @@ pub mod bounded_array {
 /// `Map`.
 pub mod map {
     use super::LayoutPart;
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::Ptr, LayoutPart::Ptr, LayoutPart::I64, LayoutPart::I64, LayoutPart::Ptr];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Ptr, LayoutPart::Ptr, LayoutPart::I64, LayoutPart::Ptr, LayoutPart::Ptr, LayoutPart::Ptr];
     pub const KEYS: usize = 0;
     pub const VALS: usize = 1;
     pub const LEN: usize = 2;
     pub const CAP: usize = 3;
     pub const IDX: usize = 4;
+    pub const USED: usize = 5;
 }
 
 /// Each type by name, with its fields' names and parts in declared order.
 pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
     ("Array", &["len", "cap"], array::PARTS),
     ("BoundedArray", &["len", "inline"], bounded_array::PARTS),
-    ("Map", &["keys", "vals", "len", "cap", "idx"], map::PARTS),
+    ("Map", &["keys", "vals", "len", "cap", "idx", "used"], map::PARTS),
 ];

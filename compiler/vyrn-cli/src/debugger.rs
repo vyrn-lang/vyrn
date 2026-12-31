@@ -688,11 +688,14 @@ impl Session {
                         let path = under(format!("[{i}]"));
                         (i.to_string(), nth(&first, stride, i), path)
                     })),
-                    Parts::Entries { len, key, value } => parts.extend(range(len).map(|i| {
-                        let k = view.text(&nth(&key.0, key.1, i));
-                        let path = under(format!("[{k}]"));
-                        (k, nth(&value.0, value.1, i), path)
-                    })),
+                    Parts::Entries { at, key, value } => {
+                        parts.extend(range(at.len() as u64).map(|i| {
+                            let i = at[i as usize];
+                            let k = view.text(&nth(&key.0, key.1, i));
+                            let path = under(format!("[{k}]"));
+                            (k, nth(&value.0, value.1, i), path)
+                        }))
+                    }
                 }
             }
         }
@@ -849,7 +852,8 @@ fn describe(
     let (opens, count) = match view.open(&v) {
         Parts::None => (false, None),
         Parts::Named(fields) => (!fields.is_empty(), None),
-        Parts::Row { len, .. } | Parts::Entries { len, .. } => (len > 0, Some(len)),
+        Parts::Row { len, .. } => (len > 0, Some(len)),
+        Parts::Entries { at, .. } => (!at.is_empty(), Some(at.len() as u64)),
     };
     let mut reference = 0;
     if opens {

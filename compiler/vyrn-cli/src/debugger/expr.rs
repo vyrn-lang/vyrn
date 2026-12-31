@@ -96,9 +96,8 @@ fn walk(e: &Expr, names: &[(String, Value)], view: &View) -> Result<Got, String>
             let parts = view.open(&v);
             let length = match (&parts, field.as_str()) {
                 (_, prelude::BYTE_LENGTH) => view.byte_length(&v),
-                (Parts::Row { len, .. } | Parts::Entries { len, .. }, prelude::LENGTH) => {
-                    Some(*len)
-                }
+                (Parts::Row { len, .. }, prelude::LENGTH) => Some(*len),
+                (Parts::Entries { at, .. }, prelude::LENGTH) => Some(at.len() as u64),
                 _ => None,
             };
             if let Some(n) = length {
@@ -122,9 +121,16 @@ fn walk(e: &Expr, names: &[(String, Value)], view: &View) -> Result<Got, String>
                     let i = i.ok_or_else(|| format!("no such element: the length is {len}"))?;
                     Got::Value(nth(&first, stride, i))
                 }
-                (Parts::Entries { len, key, value }, _) => {
+                (
+                    Parts::Entries {
+                        at: held,
+                        key,
+                        value,
+                    },
+                    _,
+                ) => {
                     let is = |i: &u64| view.scalar(&nth(&key.0, key.1, *i)).as_ref() == Some(&at);
-                    let i = (0..len).find(is).ok_or("the map has no such key")?;
+                    let i = held.into_iter().find(is).ok_or("the map has no such key")?;
                     Got::Value(nth(&value.0, value.1, i))
                 }
                 _ => return Err(format!("{} has no elements", view.type_name(&v.ty))),

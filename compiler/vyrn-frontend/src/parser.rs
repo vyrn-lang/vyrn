@@ -997,8 +997,6 @@ fn build(
         instance_state: std::sync::Arc::default(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
-        // The loader fills this once every module is linked.
-        surface_shadows: std::collections::HashSet::new(),
         keyed: false,
         words: Vec::new(),
         host: Host::default(),
@@ -4881,7 +4879,7 @@ impl<'a> Build<'a> {
         let mut values = Vec::new();
         for _ in exprs {
             let e = self.hole();
-            values.push(Expr::call("value", vec![e], line));
+            values.push(Expr::call(crate::ast::TAG_VALUE, vec![e], line));
         }
         let values_lit = Expr::ArrayLit {
             id: Id::NEW,
@@ -5374,9 +5372,6 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
-            if crate::checker::RESERVED.contains(&surface) {
-                continue;
-            }
             let member = match crate::prelude::rebuilds(internal) {
                 true => surface,
                 false => internal,

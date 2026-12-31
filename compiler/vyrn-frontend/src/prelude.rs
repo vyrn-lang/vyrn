@@ -2327,10 +2327,11 @@ pub enum Spec {
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
-    /// `std/kernels`'s `runLanes(n, keep, f, code)`: the results of a device's lanes of `f`,
-    /// which `code` computes, or an empty array with room for them where none ran it.
+    /// `std/gpu`'s `runLanes(n, keep, f, code, host)`: the results of a device's lanes of `f`,
+    /// which `code` computes, or an empty array with room for them where none ran it. `host` is
+    /// the library's function that passes the work to the device.
     Kernels,
-    /// `std/kernels`'s `laneTurns(with)`: the `jobs` of a loop whose turns are a device's lanes,
+    /// `std/gpu`'s `laneTurns(with, host)`: the `jobs` of a loop whose turns are a device's lanes,
     /// a number below 0 that says which translator writes them.
     DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.
@@ -3293,20 +3294,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     }
 
     const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
-
-    /// A row is matched by call name, so a user function with that name would
-    /// inherit its contract.
-    #[test]
-    fn every_seeded_name_is_reserved_or_unspellable() {
-        for f in all() {
-            let n = f.name.as_str();
-            assert!(
-                n.starts_with('@') || crate::checker::RESERVED.contains(&n),
-                "`{n}` has a seeded contract but is neither reserved nor \
-                 unspellable, so a user function of that name would inherit it"
-            );
-        }
-    }
 
     /// A pass that removes a bounds check reads the shape map; an array row
     /// that resizes and states none makes it forget every length. A copy

@@ -167,6 +167,7 @@ fn turns_in_place_give_what_they_give_in_order() {
         ("lane_claims.vyrn", 1, 1),
         ("lane_nested.vyrn", 0, 4),
         ("lane_long.vyrn", 0, 15),
+        ("lane_maps.vyrn", 0, 40),
         ("lane_trap.vyrn", 1, 0),
         ("lane_long_trap.vyrn", 1, 0),
     ] {

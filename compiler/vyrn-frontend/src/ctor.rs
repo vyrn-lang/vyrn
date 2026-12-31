@@ -959,7 +959,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
 pub const HOLE: &str = "hole";
 
 /// Makes each hole of a tag that takes an `Array<T>` the call `T.hole(e)`,
-/// where the module of `T` declares it. Any other hole stays the `value(e)`
+/// where the module of `T` declares it. Any other hole stays the `@value(e)`
 /// the parser wrote.
 fn tag_holes(program: &mut Program) {
     let makers: HashMap<&str, &str> = (program.functions.iter())
@@ -1001,7 +1001,7 @@ fn tag_holes(program: &mut Program) {
         };
         for hole in elems {
             if let Expr::Call { name, .. } = hole {
-                if name == "value" {
+                if name == crate::ast::TAG_VALUE {
                     name.clone_from(maker);
                 }
             }
