@@ -91,15 +91,27 @@ fn main() {
     println!("cargo:rustc-env=VYRN_TLS_KEY={key:016x}");
 }
 
-/// Compiles the parts of the native host that `vyrn run` uses too, each from the text a
-/// native program's build compiles: `toolchain::GPU_C`, and `toolchain::WASI_PROCESS_C`
-/// without its end, which ties it to the native host's operations.
+/// Compiles the C that `vyrn run` uses too, each from the text a native program's build
+/// compiles: the library of `std/gpu`, and `toolchain::WASI_PROCESS_C` without its end, which
+/// ties it to the native host's operations.
 fn shared_hosts() {
-    shared_host("gpu", &["gpu.h", "gpu_vk.h", "gpu.c"]);
+    built_in_library();
     shared_host("process", &["wasi_ops.h", "process.h", "process.c"]);
     if cfg!(target_os = "linux") {
         println!("cargo:rustc-link-lib=dl");
     }
+}
+
+/// The C library of `std/gpu`, which `clib::BUILT_IN` calls, so a program under `vyrn run` needs
+/// no C compiler for it.
+fn built_in_library() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/c");
+    for part in ["gpu.h", "gpu_vk.h", "gpu.c"] {
+        println!("cargo:rerun-if-changed={}", from.join(part).display());
+    }
+    cc::Build::new()
+        .file(from.join("gpu.c"))
+        .compile("vyrn_gpu");
 }
 
 fn shared_host(name: &str, parts: &[&str]) {

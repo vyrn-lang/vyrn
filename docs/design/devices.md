@@ -23,7 +23,9 @@ let weights = dev.fill(1000000, i -> weigh(xs, k, i))
   Nothing falls back by itself. A chain is one type with the protocols that all
   its members have.
 - A device's impl lives in std or in a library, over its host API: Vulkan,
-  Metal, WebGPU, WebNN, CUDA, DirectML. It is an external boundary.
+  Metal, WebGPU, WebNN, CUDA, DirectML. It is an external boundary. The library's
+  translator writes the kernel's code and its host function runs it
+  (`docs/compiler.md`), as `std/spirv` and `std/c/gpu.c` do for Vulkan.
 - `VYRN_GPU_LOG=1` says which device ran each call.
 
 ## What a kernel may run

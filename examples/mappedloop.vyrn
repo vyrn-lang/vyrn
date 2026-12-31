@@ -1,0 +1,34 @@
+// A theorem about a real loop: `Array.map` in std pushes `f(x)` for each `x`, and
+// `turns` proves that the array it returns is `mapped`, the function over lists that
+// says what a map is. It opens the claim before the first element, and then that one
+// turn of the loop keeps it.
+
+import { print } from "std/io"
+import { List, Nil, Cons, append } from "std/logic"
+
+fn mapped<A, B>(xs: List<A>, f: fn(A) -> B) -> List<B> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => Cons(f(h), mapped(t, f)),
+    }
+}
+
+theorem mappedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B) where mapped(append(xs, Cons(v, Nil)), f) == append(mapped(xs, f), Cons(f(v), Nil)) {
+    induction xs {
+        Nil => simp(append, mapped),
+        Cons(h, t), ih => simp(append, mapped, ih),
+    }
+}
+
+theorem mapIs<A, B>(xs: Array<A>, f: fn(A) -> B) where xs.map(f) == mapped(xs, f) {
+    turns
+    simp(mapped)
+    intro(before, x, rest, more, out, sofar, next)
+    apply next
+    simp(mappedNext, sofar)
+}
+
+fn main() -> Int64 {
+    for y in [1, 2, 3].map(x -> x * 10) { print(y) }
+    return 0
+}

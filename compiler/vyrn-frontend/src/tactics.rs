@@ -74,6 +74,12 @@ pub const ROWS: &[Row] = &[
         says: "Closes a claim with no variable in it, by computing whether it holds.",
     },
     Row {
+        word: "turns",
+        form: "turns",
+        says: "Proves a claim about a function's `for` loop. Opens the claim as it stands \
+               before the first element, then that a turn of the loop keeps it.",
+    },
+    Row {
         word: "induction",
         form: "induction n { Zero => .., Succ(k), ih => .. }",
         says: "Proves the goal for each constructor of `n`. An arm names the constructor's \
@@ -102,6 +108,7 @@ impl Tactic {
             Tactic::Omega => "omega",
             Tactic::Bounds => "bounds",
             Tactic::Decide => "decide",
+            Tactic::Turns => "turns",
             Tactic::Induction(..) => "induction",
             Tactic::Cases(..) => "cases",
         }

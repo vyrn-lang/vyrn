@@ -16,7 +16,7 @@ intro(a, b)
 
 Takes the goal's premises and `forall` variables, in order, and names each. `p ==> q` becomes the goal `q` with `p` as a hypothesis.
 
-Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [linear.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/linear.vyrn).
+Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [linear.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/linear.vyrn), [mappedloop.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/mappedloop.vyrn).
 
 ## exact
 
@@ -36,7 +36,7 @@ apply e
 
 Uses a hypothesis or a theorem whose conclusion matches the goal. Each premise the match does not settle becomes a goal.
 
-Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn).
+Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [mappedloop.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/mappedloop.vyrn).
 
 ## rw
 
@@ -56,7 +56,7 @@ simp(f, p)
 
 Unfolds each function and rewrites with each equation it names until none applies, then closes the goal if its two sides are equal by definition. `simp` alone names none.
 
-Used in [branch.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/branch.vyrn), [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [oddsum.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/oddsum.vyrn).
+Used in [branch.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/branch.vyrn), [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [mappedloop.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/mappedloop.vyrn).
 
 ## ring
 
@@ -108,6 +108,16 @@ Closes a claim with no variable in it, by computing whether it holds.
 
 Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [linear.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/linear.vyrn).
 
+## turns
+
+```
+turns
+```
+
+Proves a claim about a function's `for` loop. Opens the claim as it stands before the first element, then that a turn of the loop keeps it.
+
+Used in [mappedloop.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/mappedloop.vyrn).
+
 ## induction
 
 ```
@@ -116,7 +126,7 @@ induction n { Zero => .., Succ(k), ih => .. }
 
 Proves the goal for each constructor of `n`. An arm names the constructor's fields, then the hypothesis that the goal holds for each field of `n`'s own type.
 
-Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [oddsum.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/oddsum.vyrn), [reverse.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/reverse.vyrn).
+Used in [isort.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/isort.vyrn), [mappedloop.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/mappedloop.vyrn), [oddsum.vyrn](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/oddsum.vyrn).
 
 ## cases
 

@@ -1402,6 +1402,7 @@ impl Recognizer<'_> {
             || me.word("omega")
             || me.word("bounds")
             || me.word("decide")
+            || me.word("turns")
             || ({
                 let p0 = me.save();
                 (me.word("induction")

@@ -77,11 +77,11 @@ many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
-A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, lanes, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
-ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
-run` and a native binary run the kernel through the machine's Vulkan driver, on
-a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
+A program that uses `std/gpu` calls std's C library `gpu` (compiler.md, "A kernel
+called from a program"). `vyrn run`, which holds that library and needs no clang for it,
+and a native binary run the kernel through the machine's Vulkan driver, on a discrete GPU
+first. A module of `vyrn build --target wasm` and a page call no C, so `Gpu.open()` is
+`None` there. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
 picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
 prints a line per kernel on stderr: the device, whether it ran, and the bytes
 it copied to the device and back, and a line per array copied by itself. The
@@ -816,6 +816,17 @@ are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
+
+A dependency that has its own C describes it in the `vyrn.json` of its
+directory. The root project allows it by name with `from`, the path of that
+directory:
+
+```json
+"c": { "sqlite3": { "from": "libs/sqlite" } }
+```
+
+An array beside `from` replaces the dependency's own. `from` cannot name a
+remote import, and the entry it names has no `from` itself.
 
 `on` holds what differs by host: an object of these arrays under `linux`,
 `macos` or `windows`. An array there replaces the library's own on that host.
