@@ -11,6 +11,7 @@
 
 use crate::homes::{self, is_float, Home, Homes};
 use crate::inline;
+use crate::lives::split;
 use crate::module::Module;
 use crate::once::once;
 use crate::target::{
@@ -227,6 +228,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
     let (mut locals, ops) = inline::body(m, k)?;
     let ops = once(ops, &mut locals, ty.params().len());
+    let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
@@ -275,7 +277,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let few = most < 4 && ints(ty.results()) < 4;
     let (temps, start) = T::temps(few);
     let of = &T::LOCALS;
-    let found: Homes = homes::find(&ops, &ends, &locals, ty.params().len(), of, start);
+    let found: Homes = homes::find(&ops, &locals, ty.params().len(), of, start);
     let unit = if vector { 16 } else { 8 };
     let first = (8 * out as i32 + unit - 1) & -unit;
     let mut g = Gen {

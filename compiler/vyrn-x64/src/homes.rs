@@ -1,9 +1,10 @@
 //! Where each local of a function lives: in a register or in a slot of the frame.
 //!
-//! One scan finds the stretch of code in which a local holds a value and how often it
+//! One scan finds, with [`Lives`], the stretch of code in which a local holds a value and how often it
 //! is used, a use inside a loop counting for more and one behind an `if` for less. The
 //! most used local then takes the first register that is free for its whole stretch.
 
+use crate::lives::{Kind, Lives};
 use crate::target::{Locals, Reg, Xmm};
 use std::collections::BTreeMap;
 use wasmparser::{Operator, ValType};
@@ -36,10 +37,6 @@ struct Life {
     from: u32,
     to: u32,
     weight: u64,
-    /// The end of the block of the first use, where that use is a write.
-    block: Option<u32>,
-    /// `to`, if the value must also outlive every loop that uses it.
-    looped: u32,
 }
 
 /// Stretches with no two at once, by their start.
@@ -81,64 +78,53 @@ fn weight(loops: usize, arms: usize) -> u64 {
     1 << (3 * loops.min(10) + 2 * (8 - arms.min(8)))
 }
 
-/// Finds the home of each local. The first `params` hold a value at the start. `ends`
-/// gives the position of the `else` or `end` that closes what each position opens. `of`
+/// Finds the home of each local. The first `params` hold a value at the start. `of`
 /// are the registers, whole ones from `start` on.
 pub fn find(
     ops: &[Operator],
-    ends: &[u32],
     locals: &[ValType],
     params: usize,
     of: &Locals,
     start: usize,
 ) -> Homes {
-    let last = ops.len() as u32;
+    let read = Lives::of(ops, locals.len());
     let mut lives: Vec<Option<Life>> = (0..locals.len())
         .map(|k| {
             (k < params).then_some(Life {
                 from: 0,
                 to: 0,
                 weight: 1,
-                block: Some(last),
-                looped: 0,
             })
         })
         .collect();
-    let mut loops: Vec<(u32, u32)> = Vec::new();
-    let mut blocks = vec![(last, false)];
+    let mut loops = 0;
     let mut arms = 0;
+    let mut blocks = vec![Kind::Block];
     // The place of each call, and the weight of all calls before it.
     let mut calls: Vec<(u32, u64)> = Vec::new();
     let mut called = 0;
     for (at, op) in ops.iter().enumerate() {
         let at = at as u32;
-        let end = ends[at as usize];
-        let (l, writes) = match op {
+        let l = match op {
             Operator::Loop { .. } => {
-                loops.push((at, end));
-                blocks.push((end, false));
+                loops += 1;
+                blocks.push(Kind::Loop);
                 continue;
             }
             Operator::Block { .. } => {
-                blocks.push((end, false));
+                blocks.push(Kind::Block);
                 continue;
             }
             Operator::If { .. } => {
                 arms += 1;
-                blocks.push((end, true));
-                continue;
-            }
-            Operator::Else => {
-                blocks.pop();
-                blocks.push((end, true));
+                blocks.push(Kind::If);
                 continue;
             }
             Operator::End => {
-                if loops.last().is_some_and(|l| l.1 == at) {
-                    loops.pop();
-                }
-                if let Some((_, true)) = blocks.pop() {
-                    arms -= 1;
+                match blocks.pop() {
+                    Some(Kind::Loop) => loops -= 1,
+                    Some(Kind::If) => arms -= 1,
+                    _ => {}
                 }
                 continue;
             }
@@ -153,32 +139,28 @@ pub fn find(
             | Operator::MemoryCopy { .. }
             | Operator::MemoryFill { .. } => {
                 calls.push((at, called));
-                called += weight(loops.len(), arms);
+                called += weight(loops, arms);
                 continue;
             }
-            Operator::LocalGet { local_index } => (*local_index, false),
-            Operator::LocalSet { local_index } | Operator::LocalTee { local_index } => {
-                (*local_index, true)
-            }
+            Operator::LocalGet { local_index }
+            | Operator::LocalSet { local_index }
+            | Operator::LocalTee { local_index } => *local_index,
             _ => continue,
         };
         let life = lives[l as usize].get_or_insert(Life {
             from: at,
             to: at,
             weight: 0,
-            block: writes.then(|| blocks.last().expect("a function's own block").0),
-            looped: at,
         });
-        life.weight += weight(loops.len(), arms);
-        life.to = life.to.max(at);
-        life.looped = life.looped.max(at);
-        if let Some(outer) = loops.first() {
-            life.looped = life.looped.max(outer.1);
-        }
-        // A loop that began after the value was made may read it on its next turn.
-        let param = (l as usize) < params;
-        if let Some(q) = loops.iter().find(|q| param || q.0 > life.from) {
-            life.to = life.to.max(q.1);
+        life.weight += weight(loops, arms);
+        life.to = at;
+    }
+    // A value that the next turn of a loop reads stays for the whole loop.
+    for (start, end, live) in read.loops() {
+        for l in live.iter() {
+            let life = lives[l as usize].as_mut().expect("a use of the local");
+            life.from = life.from.min(start);
+            life.to = life.to.max(end);
         }
     }
 
@@ -192,10 +174,8 @@ pub fn find(
     let mut order: Vec<(u32, Life)> = Vec::new();
     for (k, life) in lives.into_iter().enumerate() {
         let Some(mut life) = life else { continue };
-        // A use the first write does not come before may read the 0.
-        if k >= params && !life.block.is_some_and(|end| life.to <= end) {
+        if k >= params && read.first.has(k as u32) {
             life.from = 0;
-            life.to = life.looped;
             homes.zero.push(k as u32);
         }
         order.push((k as u32, life));

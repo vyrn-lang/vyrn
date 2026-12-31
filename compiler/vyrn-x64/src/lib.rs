@@ -11,6 +11,7 @@ mod elf;
 pub mod func;
 mod homes;
 mod inline;
+mod lives;
 mod module;
 pub mod object;
 mod once;

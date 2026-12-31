@@ -85,6 +85,24 @@ macro_rules! operations {
     };
 }
 
+/// How many values `op` takes, if all it does is make one, whatever they are.
+pub fn makes(op: &Operator) -> Option<u8> {
+    use Kind::{I32DivS, I32DivU, I32RemS, I32RemU, I64DivS, I64DivU, I64RemS, I64RemU};
+    match op {
+        Operator::LocalGet { .. }
+        | Operator::GlobalGet { .. }
+        | Operator::I32Const { .. }
+        | Operator::I64Const { .. }
+        | Operator::F32Const { .. }
+        | Operator::F64Const { .. } => Some(0),
+        _ => match value(op)? {
+            (I32DivS | I32DivU | I32RemS | I32RemU, ..)
+            | (I64DivS | I64DivU | I64RemS | I64RemU, ..) => None,
+            (_, takes, ..) => Some(takes),
+        },
+    }
+}
+
 operations! {
     values {
         I32Add 2 I32 1,
