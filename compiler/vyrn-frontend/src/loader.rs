@@ -6137,6 +6137,10 @@ impl<'a> Roots<'a> {
         let mut from = 0;
         let starts = text.match_indices(['\0', '\n', '\t', ':', '"', '\u{1f}']);
         for at in std::iter::once(0).chain(starts.map(|(at, _)| at + 1)) {
+            // A folder whose own name holds such a mark covers starts of its own.
+            if at < from {
+                continue;
+            }
             let path = &text[at..];
             let Some((i, rest)) = self.each().find_map(|(i, d)| Some((i, under(path, d)?))) else {
                 continue;
@@ -11855,6 +11859,15 @@ mod tests {
         let line = format!("warning {}/app/a.txt:1:1 x", DIRS[0]);
         reported.reports = vec![Report { offset: 0, line }];
         assert!(render(&reported).is_none());
+    }
+
+    /// A folder's own name may hold a mark a path starts after.
+    #[test]
+    fn a_folder_inside_another_folders_name_is_hidden_once() {
+        let roots = Roots([Some("/w2".into()), Some("/w:/w2".into())]);
+        let hidden = roots.hide("/w:/w2/f:/w2/g").unwrap();
+        assert_eq!(hidden, "\u{1}1/f:\u{1}0/g");
+        assert_eq!(roots.show(&hidden), "/w:/w2/f:/w2/g");
     }
 
     /// Two absolute folders of this host.
