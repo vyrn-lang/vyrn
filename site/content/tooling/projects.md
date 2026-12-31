@@ -63,7 +63,7 @@ The type is `Bool`, an integer, or a union of types with no fields. The value af
 vyrn build src/main.vyrn --set src/shop.pageSize=50
 ```
 
-`vyrn.json` changes it for every command. The values under `build` count for `vyrn build` only:
+`vyrn.json` changes it for every command. The values under `build` count only when you build the program:
 
 ```json
 "settings": { "std/log.lowest": "Debug" },

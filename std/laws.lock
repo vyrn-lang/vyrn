@@ -378,7 +378,7 @@ jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
 jsondec	scalar
-jsondec	dIntKey
+jsondec	dKey
 jsondec	jsonDecoders
 jsonread	jsonReader
 jsonread	jsonRefused

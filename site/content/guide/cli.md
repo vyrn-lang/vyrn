@@ -69,7 +69,7 @@ impl Parse for Level {
 }
 ```
 
-With a field `level: Level`, `--level mid` answers "option `--level` expects `low` or `high`".
+With a field `level: Level`, the value `mid` is refused, and the message names the two it can be: low or high.
 
 ## Read the arguments yourself {#args}
 
@@ -86,7 +86,7 @@ For one or two options, [std/args](/docs/std/args.html) is shorter:
 
 ## Standard input {#stdin}
 
-`readLine()`, from `std/io`, returns the next line, and `None` at the end of the input:
+`readLine()` returns the next line, and `None` at the end of the input:
 
 [countlines](../../guide/countlines.vyrn)
 

@@ -9,7 +9,7 @@ order: 6
 
 [logging](../../guide/logging.vyrn)
 
-1. `import { logger }` The function that names a source of log lines.
+1. `logger` The function that names a source of log lines.
 2. `logger("billing")` The name appears in each line.
 3. `log.debug` Below `Info`, so nothing is written.
 4. `setLogging(Info, Stdout)` Sets the lowest level that is written, and where. It applies to all modules.
@@ -86,7 +86,7 @@ A sink must not log a line itself, because that line would come back to it.
 
 ## Log from a server {#server}
 
-A program with only a `handle` function has no `main` to call `setLogging` in. Call it in a `let` at the top of the file:
+A server with only a `handle` function has no place for that call. Write it in a `let` at the top of the file:
 
 ```vyrn
 let logging = setLogging(Info, Stdout)
