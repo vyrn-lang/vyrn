@@ -725,14 +725,15 @@ pub fn writes_state(
 
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
-/// frame that builds it, as [`Body::frames`] lists them.
-pub fn walk_frames(bodies: &[&Body], own: &Owned) -> Vec<Walked> {
+/// frame that builds it, as [`Body::frames`] lists them. A call of a function in
+/// `waits` names its instance ([`Call::instance`]).
+fn walk_frames(bodies: &[&Body], own: &Owned, waits: &HashSet<&str>) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
         |_| 1,
         || (),
-        |_, b| walk(b, own).out,
+        |_, b| walk(b, own, Some(waits)).out,
     );
     let index: HashMap<*const Body, usize> = bodies
         .iter()
@@ -1016,12 +1017,13 @@ fn global_root(p: &Place) -> Option<&String> {
 /// Returns the first global `b`'s own statements read or store, as the effect
 /// judgment reads them; `None` when they touch no module state.
 pub fn first_global<'a>(b: &'a Body, own: &'a Owned) -> Option<&'a str> {
-    walk(b, own).global
+    walk(b, own, None).global
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
+fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a HashSet<&'a str>>) -> Walk<'a> {
     let mut w = Walk::new(b, own.types());
+    w.waits = waits;
     w.out.bounds = b.bounds.clone();
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
@@ -1080,6 +1082,9 @@ struct Walk<'a> {
     bounded: Vec<&'a [St]>,
     /// The line of the region with an `else` the row before opened.
     opened: Option<usize>,
+    /// The generic functions that write `await`, whose calls name the instance
+    /// they run.
+    waits: Option<&'a HashSet<&'a str>>,
     out: Walked,
 }
 
@@ -1091,6 +1096,7 @@ impl<'a> Walk<'a> {
             global: None,
             bounded: Vec::new(),
             opened: None,
+            waits: None,
             out: Walked {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
@@ -1232,7 +1238,8 @@ impl<'a> Walk<'a> {
         let passes = mark != Mark::None && self.passes(args, targets);
         let value = kind.value().map(|n| &self.body.names[n.index()]);
         let (through, most) = (value.map(|i| i.ty.clone()), value.and_then(|i| i.most));
-        let instance = (mark.awaits() && !solved.is_empty()).then(|| {
+        let waits = self.waits.is_some_and(|w| w.contains(callee.as_str()));
+        let instance = (waits && !solved.is_empty()).then(|| {
             let given: Vec<_> = solved.iter().map(|(_, t)| t.clone()).collect();
             crate::spell(callee, &given).into()
         });
@@ -1659,7 +1666,11 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let mut built = walk_frames(&refs, &own.proto);
+    let waits: HashSet<&str> = (program.functions.iter())
+        .filter(|f| !f.type_params.is_empty() && f.writes_await())
+        .map(|f| f.name.as_str())
+        .collect();
+    let mut built = walk_frames(&refs, &own.proto, &waits);
     // A global that is no `mut` binding is never lent, so no answer reads its uses.
     let constant: HashSet<&str> = (program.globals.iter())
         .filter(|g| !g.mutable)
@@ -1681,7 +1692,7 @@ pub(crate) fn judge_built<R>(
         }
         frames.extend(walked.iter());
     }
-    let alone = walk_frames(outside, &own.proto);
+    let alone = walk_frames(outside, &own.proto, &waits);
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();

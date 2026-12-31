@@ -458,8 +458,8 @@ pub enum Given {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
     pub callee: crate::ast::Name,
-    /// The instance of a generic callee that an awaited call runs: whether it waits
-    /// is the instance's own. `None` for any other call.
+    /// The instance of a generic callee that the call runs: whether it waits is the
+    /// instance's own. `None` for a call of a function that is not generic or writes no `await`.
     pub instance: Option<crate::ast::Name>,
     /// The type of the function value the call runs through; `None` for a
     /// call by name.
