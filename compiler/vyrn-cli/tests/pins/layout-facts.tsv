@@ -16,5 +16,5 @@ V map key column	0
 V heap map	2
 M std/mem calls in std/par	11
 M std/mem calls in std/places	71
-M std/mem calls in std/runtime	500
+M std/mem calls in std/runtime	488
 M std/mem calls in std/turns	0

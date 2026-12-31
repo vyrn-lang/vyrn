@@ -13,13 +13,13 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_parameter_cannot_take_the_name_of_array.vyrn)
 
 ## TypeDefinedTwice
 
 type `{name}` defined twice
 
-[Example](../compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_name.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotated_second_declaration_of_a_name_is_refused.vyrn)
 
 ## ReservedName
 
@@ -2445,7 +2445,7 @@ argument expects {pty}, found {aty}
 
 `gen fn {name}` is not comptime-pure: it reaches `{cur}` (via {chain}), which {reason} ({HINT})
 
-[Example](../compiler/vyrn-cli/tests/check/a_gen_fn_cannot_wait.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/rename_and_fsync_are_rejected_in_a_generator_2.vyrn)
 
 ## GlobalReadsItself
 
@@ -3403,11 +3403,11 @@ namespace `{name}` is not a value
 
 [Example](../compiler/vyrn-cli/tests/check/an_unimported_print_beside_a_loaded_std_module_is_refused.vyrn)
 
-## NotImportedList
+## MemberNotImported
 
-{what} `{name}` is defined in `{list}` but not imported here: add it to an `import {{ .. }} from` list
+`{name}` is a member of the protocol `{protocol}`, which is not imported here: add `import {{ {protocol} }} from "{module}"`{others}
 
-[Example](../compiler/vyrn-cli/tests/check/a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_member_of_no_imported_protocol_names_the_import.vyrn)
 
 ## MockOutsideTest
 
