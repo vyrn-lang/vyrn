@@ -86,7 +86,9 @@ impl Paragraph {
             let mut open = true
             while open && k < self.breaks.length {
                 let b = self.breaks[k]
-                if b.shown > start && self.ends[b.shown - 1] - self.starts[start] > most { open = false } else {
+                if b.shown > start && self.ends[b.shown - 1] - self.starts[start] > most {
+                    open = false
+                } else {
                     k += 1
                     open = !b.must
                 }
