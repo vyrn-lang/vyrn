@@ -26,6 +26,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::Arg as TyArg;
 use vyrn_frontend::ast::Bound;
@@ -2494,19 +2495,19 @@ fn zero(t: ValType) -> Instruction<'static> {
 /// type alone, so any `Cx` may reuse another's.
 #[derive(Default)]
 struct Caches {
-    layouts: HashMap<Type, Arc<Layout>>,
+    layouts: QuickMap<Type, Arc<Layout>>,
     /// [`Cx::repr`]'s answers.
-    reprs: HashMap<Type, Repr>,
+    reprs: QuickMap<Type, Repr>,
     /// [`Cx::flat`]'s answers.
-    flats: HashMap<Type, Option<Arc<Flat>>>,
+    flats: QuickMap<Type, Option<Arc<Flat>>>,
     /// [`Cx::fields`]'s answers.
-    members: HashMap<Type, Option<Arc<[Field]>>>,
+    members: QuickMap<Type, Option<Arc<[Field]>>>,
 }
 
 impl Caches {
     /// Adds the answers of `other` this one lacks.
     fn absorb(&mut self, other: Caches) {
-        fn join<V>(a: &mut HashMap<Type, V>, mut b: HashMap<Type, V>) {
+        fn join<V>(a: &mut QuickMap<Type, V>, mut b: QuickMap<Type, V>) {
             if a.len() < b.len() {
                 std::mem::swap(a, &mut b);
             }
@@ -2641,7 +2642,7 @@ impl<'a> Cx<'a> {
     fn cached<V: Clone>(
         &self,
         ty: &Type,
-        pick: impl Fn(&Caches) -> &HashMap<Type, V>,
+        pick: impl Fn(&Caches) -> &QuickMap<Type, V>,
     ) -> Option<V> {
         match pick(&self.seed).get(ty) {
             Some(v) => Some(v.clone()),

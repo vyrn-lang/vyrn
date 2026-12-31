@@ -1978,9 +1978,10 @@ pub const STRING_FAULT: &str = "text$stringFault";
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
     // Every name a program spells asks, so the intrinsics are listed by each
     // of their spellings once.
-    static OPS: std::sync::OnceLock<HashMap<&str, Vec<&str>>> = std::sync::OnceLock::new();
+    static OPS: std::sync::OnceLock<crate::hash::QuickMap<&str, Vec<&str>>> =
+        std::sync::OnceLock::new();
     let ops = OPS.get_or_init(|| {
-        let mut ops: HashMap<&str, Vec<&str>> = Default::default();
+        let mut ops: crate::hash::QuickMap<&str, Vec<&str>> = Default::default();
         for o in crate::prelude::intrinsic_ops() {
             let member = crate::types::impl_method_member(o.name);
             let names = [Some(o.name), Some(unprefixed(o.name)), member];
