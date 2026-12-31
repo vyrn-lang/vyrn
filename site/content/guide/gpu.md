@@ -103,7 +103,7 @@ Some GPU drivers round `Float32` differently from the CPU. A function that compu
 
 ## Pick a GPU {#device}
 
-The GPU needs an installed Vulkan driver. In a program built for a web page, `Gpu.open()` returns `None`. Environment variables select it:
+The GPU needs an installed driver for Vulkan 1.2 or later. In a program built for a web page, `Gpu.open()` returns `None`. Environment variables select it:
 
 | Variable | Effect |
 | --- | --- |

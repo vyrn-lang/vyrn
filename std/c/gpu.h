@@ -32,6 +32,10 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_GROUP 64u
 /* The groups in one row of a dispatch: the most every device allows. */
 #define VYRN_ROW 65535u
+/* The capabilities a device may lack: integers of 64 bits, and arrays of 16 and of 8. */
+#define VYRN_INT64 11
+#define VYRN_STORAGE_16 4433
+#define VYRN_STORAGE_8 4448
 /* Each float control's capability and execution mode. */
 #define VYRN_DENORM_PRESERVE 4464
 #define VYRN_DENORM_PRESERVE_MODE 4459

@@ -1003,9 +1003,14 @@ set 0:
 
 A group is 64 lanes, and a lane past the number of lanes stores nothing. A
 callee is one SPIR-V function per set of arrays it reads, because a buffer is
-no value a function takes. The device needs `shaderInt64`,
-`storageBuffer8BitAccess` and `storageBuffer16BitAccess` where a kernel uses such
-an integer.
+no value a function takes.
+
+The bytes hold two forms of a kernel, each a module after its number of words. The first
+uses `shaderInt64`, `storageBuffer8BitAccess` and `storageBuffer16BitAccess` where the
+kernel has such an integer. The second (`Module.plain`) needs none of them: an integer of
+64 bits is two words, and an array with elements of 8 or 16 bits is an array of words, where
+a store clears its bits and sets them by two atomic steps. `gpu.c` runs the first form whose
+capabilities the device has (`pick_form`).
 
 `spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
 that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and

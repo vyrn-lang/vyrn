@@ -5,6 +5,9 @@
 /// binding 1 if the function answers a value, and then each array. A slot is 8 bytes: one per
 /// parameter, where an array's is its length and the last is the first lane, then the number of
 /// lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` runs it.
+///
+/// A kernel has two forms, each after its number of words. A device without integers of 64 bits,
+/// or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
 
 import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
@@ -40,6 +43,7 @@ fn TYPE_FUNCTION() -> Int64 { return 33 }
 fn CONSTANT_TRUE() -> Int64 { return 41 }
 fn CONSTANT_FALSE() -> Int64 { return 42 }
 fn CONSTANT() -> Int64 { return 43 }
+fn CONSTANT_COMPOSITE() -> Int64 { return 44 }
 fn CONSTANT_NULL() -> Int64 { return 46 }
 fn FUNCTION() -> Int64 { return 54 }
 fn FUNCTION_PARAMETER() -> Int64 { return 55 }
@@ -68,6 +72,9 @@ fn F_MUL() -> Int64 { return 133 }
 fn U_DIV() -> Int64 { return 134 }
 fn S_DIV() -> Int64 { return 135 }
 fn U_MOD() -> Int64 { return 137 }
+fn ADD_CARRY() -> Int64 { return 149 }
+fn SUB_BORROW() -> Int64 { return 150 }
+fn MUL_WIDE() -> Int64 { return 151 }
 fn LOGICAL_EQUAL() -> Int64 { return 164 }
 fn LOGICAL_NOT_EQUAL() -> Int64 { return 165 }
 fn LOGICAL_OR() -> Int64 { return 166 }
@@ -134,8 +141,10 @@ fn GLOBAL_INVOCATION_ID() -> Int64 { return 28 }
 
 type Buffer = { var: Int64, element: Layout, slot: Int64, total: Bool }
 
+/// A module being written. In one that is `plain` no value has 64 bits and no buffer holds fewer
+/// than 32: an integer of 64 bits is two words, and an array of small numbers is words.
 type Module = {
-    ids: Int64, floats: Bool, refusal: Option<Translation>,
+    ids: Int64, floats: Bool, plain: Bool, refusal: Option<Translation>,
     capabilities: Map<Int64, Bool>, known: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>,
     decorations: Array<Int64>, globals: Array<Int64>, functions: Array<Int64>,
     buffers: Array<Buffer>, slots: Int64, failed: Int64
@@ -229,6 +238,16 @@ fn isFloat(kind: Kind) -> Bool {
 /// The element of an array of words.
 fn words() -> Layout {
     return Layout { parts: [Part { kind: unsigned(32), at: 0 }], size: 4 }
+}
+
+/// Whether an element holds a number of 8 or 16 bits.
+fn hasSmall(element: Layout) -> Bool {
+    for part in element.parts {
+        if bitsOf(part.kind) < 32 {
+            return true
+        }
+    }
+    return false
 }
 
 fn hasFloat(element: Layout) -> Bool {
@@ -334,9 +353,22 @@ impl Module {
             self.capabilities[STORAGE_16()] = true
         }
         if bits == 64 {
+            if self.plain {
+                return self.ty(TYPE_VECTOR(), [self.int(32, false), 2])
+            }
             self.capabilities[INT64()] = true
         }
         return self.ty(TYPE_INT(), [bits, if sign { 1 } else { 0 }])
+    }
+
+    /// Whether a function holds `kind` as two words.
+    fn splits(self, kind: Kind) -> Bool {
+        return self.plain && heldBits(kind) == 64
+    }
+
+    /// Whether an array of `element` is one of words.
+    fn packs(self, element: Layout) -> Bool {
+        return self.plain && hasSmall(element)
     }
 
     /// The type of `bits` a buffer holds `kind` in: no buffer holds a `Bool`.
@@ -383,7 +415,11 @@ impl Module {
             return self.shared(if n == 1 { CONSTANT_TRUE() } else { CONSTANT_FALSE() }, [ty], [])
         }
         let low = n & 0xffffffff
-        return self.shared(CONSTANT(), [ty], if heldBits(kind) == 64 { [low, n >> 32 & 0xffffffff] } else { [low] })
+        let high = n >> 32 & 0xffffffff
+        if self.splits(kind) {
+            return self.shared(CONSTANT_COMPOSITE(), [ty], [self.index(low), self.index(high)])
+        }
+        return self.shared(CONSTANT(), [ty], if heldBits(kind) == 64 { [low, high] } else { [low] })
     }
 
     /// The constant `n` of what counts lanes, elements and slots.
@@ -437,6 +473,9 @@ impl Module {
     }
 
     fn array(modify self, element: Layout) -> Int64 {
+        if self.packs(element) {
+            return self.array(words())
+        }
         let of = self.element(element)
         let ids = self.ids
         let array = self.ty(TYPE_RUNTIME_ARRAY(), [of])
@@ -531,13 +570,277 @@ impl Frame {
         return self.value(m, SHIFT_RIGHT_ARITHMETIC(), ty, [self.value(m, SHIFT_LEFT(), ty, [v, by]), by])
     }
 
+    fn word32(modify self, m: modify Module, op: Int64, a: Int64, b: Int64) -> Int64 {
+        return self.value(m, op, m.held(unsigned(32)), [a, b])
+    }
+
+    /// The word `a` where `holds`, otherwise `b`.
+    fn pick(modify self, m: modify Module, holds: Int64, a: Int64, b: Int64) -> Int64 {
+        return self.value(m, SELECT(), m.held(unsigned(32)), [holds, a, b])
+    }
+
+    /// The bits of `v`, a value of `kind` with 32.
+    fn asWord(modify self, m: modify Module, v: Int64, kind: Kind) -> Int64 {
+        return if signed(kind) || isFloat(kind) { self.value(m, BITCAST(), m.held(unsigned(32)), [v]) } else { v }
+    }
+
+    /// Word `i` of the two of `v`, the low one first.
+    fn half(modify self, m: modify Module, v: Int64, i: Int64) -> Int64 {
+        return self.value(m, COMPOSITE_EXTRACT(), m.held(unsigned(32)), [v, i])
+    }
+
+    fn pair(modify self, m: modify Module, low: Int64, high: Int64) -> Int64 {
+        return self.value(m, COMPOSITE_CONSTRUCT(), m.held(int64()), [low, high])
+    }
+
+    /// The low word of `v`, an integer of 64 bits.
+    fn low(modify self, m: modify Module, v: Int64) -> Int64 {
+        return if m.plain { self.half(m, v, 0) } else { self.resized(m, v, false, 32) }
+    }
+
+    fn high(modify self, m: modify Module, v: Int64, kind: Kind) -> Int64 {
+        return if m.plain {
+            self.half(m, v, 1)
+        } else {
+            self.resized(m, self.value(m, SHIFT_RIGHT_LOGICAL(), m.held(kind), [v, m.index(32)]), false, 32)
+        }
+    }
+
+    /// A word of the sign of the word `high`: all ones, or none.
+    fn signs(modify self, m: modify Module, high: Int64) -> Int64 {
+        return self.word32(m, SHIFT_RIGHT_ARITHMETIC(), high, m.index(31))
+    }
+
+    /// The two words `op` of two words answers.
+    fn both(modify self, m: modify Module, op: Int64, a: Int64, b: Int64) -> (Int64, Int64) {
+        let int = m.held(unsigned(32))
+        let v = self.value(m, op, m.structure("two words", [int, int]).0, [a, b])
+        return (self.half(m, v, 0), self.half(m, v, 1))
+    }
+
+    /// `op` of integers of two words each.
+    fn wide(modify self, m: modify Module, op: BinaryOp, sign: Bool, a: Int64, b: Int64) -> Int64 {
+        let ty = m.held(int64())
+        let bool = m.bool()
+        let al = self.half(m, a, 0)
+        let ah = self.half(m, a, 1)
+        let bl = self.half(m, b, 0)
+        let bh = self.half(m, b, 1)
+        match op {
+            Plus => {
+                let (lo, over) = self.both(m, ADD_CARRY(), al, bl)
+                let hi = self.word32(m, I_ADD(), ah, bh)
+                let up = self.word32(m, I_ADD(), hi, over)
+                return self.pair(m, lo, up)
+            }
+            Minus => {
+                let (lo, under) = self.both(m, SUB_BORROW(), al, bl)
+                let hi = self.word32(m, I_SUB(), ah, bh)
+                let up = self.word32(m, I_SUB(), hi, under)
+                return self.pair(m, lo, up)
+            }
+            Times => {
+                let (lo, over) = self.both(m, MUL_WIDE(), al, bl)
+                let x = self.word32(m, I_MUL(), al, bh)
+                let y = self.word32(m, I_MUL(), ah, bl)
+                let z = self.word32(m, I_ADD(), x, y)
+                let hi = self.word32(m, I_ADD(), over, z)
+                return self.pair(m, lo, hi)
+            }
+            And => { return self.value(m, BIT_AND(), ty, [a, b]) }
+            Or => { return self.value(m, BIT_OR(), ty, [a, b]) }
+            Xor => { return self.value(m, BIT_XOR(), ty, [a, b]) }
+            ShiftLeft => {
+                let t = self.word32(m, BIT_AND(), bl, m.index(31))
+                let u = self.word32(m, BIT_XOR(), t, m.index(31))
+                let big = self.value(m, U_LESS_EQUAL(), bool, [m.index(32), bl])
+                let moved = self.word32(m, SHIFT_LEFT(), al, t)
+                let down = self.word32(m, SHIFT_RIGHT_LOGICAL(), al, m.index(1))
+                let from = self.word32(m, SHIFT_RIGHT_LOGICAL(), down, u)
+                let kept = self.word32(m, SHIFT_LEFT(), ah, t)
+                let both = self.word32(m, BIT_OR(), kept, from)
+                let lo = self.pick(m, big, m.index(0), moved)
+                let hi = self.pick(m, big, moved, both)
+                return self.pair(m, lo, hi)
+            }
+            ShiftRight => {
+                let t = self.word32(m, BIT_AND(), bl, m.index(31))
+                let u = self.word32(m, BIT_XOR(), t, m.index(31))
+                let big = self.value(m, U_LESS_EQUAL(), bool, [m.index(32), bl])
+                let moved = self.word32(m, if sign { SHIFT_RIGHT_ARITHMETIC() } else { SHIFT_RIGHT_LOGICAL() }, ah, t)
+                let up = self.word32(m, SHIFT_LEFT(), ah, m.index(1))
+                let from = self.word32(m, SHIFT_LEFT(), up, u)
+                let kept = self.word32(m, SHIFT_RIGHT_LOGICAL(), al, t)
+                let both = self.word32(m, BIT_OR(), kept, from)
+                let fill = if sign { self.signs(m, ah) } else { m.index(0) }
+                let lo = self.pick(m, big, moved, both)
+                let hi = self.pick(m, big, fill, moved)
+                return self.pair(m, lo, hi)
+            }
+            Equal => { return self.same(m, al, ah, bl, bh) }
+            Unequal => {
+                let v = self.same(m, al, ah, bl, bh)
+                return self.value(m, LOGICAL_NOT(), bool, [v])
+            }
+            Less => { return self.before(m, U_LESS(), sign, al, ah, bl, bh) }
+            LessEqual => { return self.before(m, U_LESS_EQUAL(), sign, al, ah, bl, bh) }
+            Quotient => { return self.divided(m, true, if sign { int64() } else { unsigned(64) }, a, b) }
+            Remainder => { return self.divided(m, false, if sign { int64() } else { unsigned(64) }, a, b) }
+        }
+    }
+
+    fn same(modify self, m: modify Module, al: Int64, ah: Int64, bl: Int64, bh: Int64) -> Int64 {
+        let bool = m.bool()
+        let x = self.value(m, I_EQUAL(), bool, [al, bl])
+        let y = self.value(m, I_EQUAL(), bool, [ah, bh])
+        return self.value(m, LOGICAL_AND(), bool, [x, y])
+    }
+
+    fn before(modify self, m: modify Module, last: Int64, sign: Bool, al: Int64, ah: Int64, bl: Int64, bh: Int64) -> Int64 {
+        let bool = m.bool()
+        let x = self.value(m, last, bool, [al, bl])
+        let y = self.value(m, I_EQUAL(), bool, [ah, bh])
+        let z = self.value(m, if sign { S_LESS() } else { U_LESS() }, bool, [ah, bh])
+        let low = self.value(m, LOGICAL_AND(), bool, [x, y])
+        return self.value(m, LOGICAL_OR(), bool, [z, low])
+    }
+
+    /// The quotient or the remainder of integers of 64 bits, over the magnitudes: Vulkan leaves a
+    /// remainder undefined where an operand is negative.
+    fn divided(modify self, m: modify Module, quotient: Bool, kind: Kind, a: Int64, b: Int64) -> Int64 {
+        let plain = m.held(unsigned(64))
+        let divide = division(m, quotient)
+        if !signed(kind) {
+            return self.value(m, FUNCTION_CALL(), plain, [divide, a, b])
+        }
+        let of = self.negative(m, kind, a)
+        let by = self.negative(m, kind, b)
+        let x = self.negated(m, unsigned(64), a, of)
+        let y = self.negated(m, unsigned(64), b, by)
+        let turn = if quotient { self.value(m, BIT_XOR(), m.held(kind), [of, by]) } else { of }
+        return self.negated(m, kind, self.value(m, FUNCTION_CALL(), plain, [divide, x, y]), turn)
+    }
+
+    /// All ones if `v`, an integer of 64 bits, is negative, otherwise 0.
+    fn negative(modify self, m: modify Module, kind: Kind, v: Int64) -> Int64 {
+        if m.plain {
+            let sign = self.signs(m, self.half(m, v, 1))
+            return self.pair(m, sign, sign)
+        }
+        return self.value(m, SHIFT_RIGHT_ARITHMETIC(), m.held(kind), [v, m.index(63)])
+    }
+
+    /// `v` as an integer of `kind` with 64 bits, negated where the mask `by` is all ones.
+    fn negated(modify self, m: modify Module, kind: Kind, v: Int64, by: Int64) -> Int64 {
+        let ty = m.held(kind)
+        let flipped = self.value(m, BIT_XOR(), ty, [v, by])
+        return if m.plain { self.wide(m, Minus {}, false, flipped, by) } else { self.value(m, I_SUB(), ty, [flipped, by]) }
+    }
+
+    /// Divides `a` by `b`, two words each, a bit at a time.
+    fn longDivision(modify self, m: modify Module, quotient: Bool, a: Int64, b: Int64) -> Int64 {
+        let bool = m.bool()
+        let int = m.held(unsigned(32))
+        let ty = m.held(int64())
+        // The bits of `a` leave `bits` at the top, one a turn, as the quotient's come in below.
+        let bits = self.local(m, int64())
+        let rest = self.local(m, int64())
+        let left = self.local(m, unsigned(32))
+        self.ins(STORE(), [bits, a])
+        self.ins(STORE(), [rest, m.constant(int64(), 0)])
+        self.ins(STORE(), [left, m.index(64)])
+        let head = m.id()
+        let body = m.id()
+        let again = m.id()
+        let after = m.id()
+        self.ins(BRANCH(), [head])
+        self.ins(LABEL(), [head])
+        self.ins(LOOP_MERGE(), [after, again, 0])
+        self.ins(BRANCH(), [body])
+        self.ins(LABEL(), [body])
+        let q = self.value(m, LOAD(), ty, [bits])
+        let was = self.value(m, LOAD(), ty, [rest])
+        let r = self.doubled(m, was, self.word32(m, SHIFT_RIGHT_LOGICAL(), self.half(m, q, 1), m.index(31)))
+        // A bit that left `rest` at the top makes it larger than `b`.
+        let over = self.value(m, I_NOT_EQUAL(), bool, [self.signs(m, self.half(m, was, 1)), m.index(0)])
+        let fits = self.value(m, LOGICAL_OR(), bool, [over, self.wide(m, LessEqual {}, false, b, r)])
+        let mask = self.pick(m, fits, m.index(0xffffffff), m.index(0))
+        let takes = self.value(m, BIT_AND(), ty, [b, self.pair(m, mask, mask)])
+        self.ins(STORE(), [rest, self.wide(m, Minus {}, false, r, takes)])
+        self.ins(STORE(), [bits, self.doubled(m, q, self.word32(m, BIT_AND(), mask, m.index(1)))])
+        let turns = self.word32(m, I_SUB(), self.value(m, LOAD(), int, [left]), m.index(1))
+        self.ins(STORE(), [left, turns])
+        self.ins(BRANCH(), [again])
+        self.ins(LABEL(), [again])
+        self.ins(BRANCH_CONDITIONAL(), [self.value(m, I_EQUAL(), bool, [turns, m.index(0)]), after, head])
+        self.ins(LABEL(), [after])
+        return self.value(m, LOAD(), ty, [if quotient { bits } else { rest }])
+    }
+
+    /// Twice `v`, with the word `bit`, 0 or 1, as its lowest one.
+    fn doubled(modify self, m: modify Module, v: Int64, bit: Int64) -> Int64 {
+        let low = self.half(m, v, 0)
+        let up = self.word32(m, SHIFT_RIGHT_LOGICAL(), low, m.index(31))
+        let high = self.word32(m, SHIFT_LEFT(), self.half(m, v, 1), m.index(1))
+        let first = self.word32(m, BIT_OR(), self.word32(m, SHIFT_LEFT(), low, m.index(1)), bit)
+        return self.pair(m, first, self.word32(m, BIT_OR(), high, up))
+    }
+
+    /// `v`, an integer of two words, rounded once to a `Float32`: a word of its bits from the
+    /// highest one on, whose last is also 1 if any bit below it is, times a power of two.
+    fn rounded(modify self, m: modify Module, v: Int64, sign: Bool) -> Int64 {
+        let bool = m.bool()
+        let float = m.held(Float32Kind {})
+        let of = self.negative(m, int64(), v)
+        let x = if sign { self.negated(m, int64(), v, of) } else { v }
+        let mut low = self.half(m, x, 0)
+        let mut high = self.half(m, x, 1)
+        let isWord = self.value(m, I_EQUAL(), bool, [high, m.index(0)])
+        let word = self.value(m, U_TO_F(), float, [low])
+        // Moves the highest 1 to the top of `high`, by `up` bits.
+        let mut up = m.index(0)
+        for by in [16, 8, 4, 2, 1] {
+            let far = self.value(m, U_LESS(), bool, [high, m.index(1 << 32 - by)])
+            let from = self.word32(m, SHIFT_RIGHT_LOGICAL(), low, m.index(32 - by))
+            let moved = self.word32(m, BIT_OR(), self.word32(m, SHIFT_LEFT(), high, m.index(by)), from)
+            high = self.pick(m, far, moved, high)
+            low = self.pick(m, far, self.word32(m, SHIFT_LEFT(), low, m.index(by)), low)
+            up = self.pick(m, far, self.word32(m, I_ADD(), up, m.index(by)), up)
+        }
+        let more = self.value(m, I_NOT_EQUAL(), bool, [low, m.index(0)])
+        let top = self.word32(m, BIT_OR(), high, self.pick(m, more, m.index(1), m.index(0)))
+        let power = self.word32(m, SHIFT_LEFT(), self.word32(m, I_SUB(), m.index(127 + 32), up), m.index(23))
+        let scale = self.value(m, BITCAST(), float, [power])
+        let large = self.value(m, F_MUL(), float, [self.value(m, U_TO_F(), float, [top]), scale])
+        let size = self.value(m, SELECT(), float, [isWord, word, large])
+        if !sign {
+            return size
+        }
+        let minus = self.word32(m, BIT_AND(), self.half(m, of, 0), m.index(0x80000000))
+        return self.value(m, BITCAST(), float, [self.word32(m, BIT_OR(), self.asWord(m, size, Float32Kind {}), minus)])
+    }
+
     fn resized(modify self, m: modify Module, v: Int64, sign: Bool, bits: Int64) -> Int64 {
         return self.value(m, if sign { S_CONVERT() } else { U_CONVERT() }, m.int(bits, sign), [v])
     }
 
     fn converted(modify self, m: modify Module, v: Int64, from: Kind, to: Kind) -> Int64 {
         if isFloat(to) {
+            if m.splits(from) {
+                return self.rounded(m, v, signed(from))
+            }
             return if isFloat(from) { v } else { self.value(m, if signed(from) { S_TO_F() } else { U_TO_F() }, m.held(to), [v]) }
+        }
+        if m.splits(from) && m.splits(to) {
+            return v
+        }
+        if m.splits(to) {
+            let low = self.asWord(m, v, from)
+            return self.pair(m, low, if signed(from) { self.signs(m, low) } else { m.index(0) })
+        }
+        if m.splits(from) {
+            let low = self.half(m, v, 0)
+            return self.narrowed(m, if signed(to) { self.value(m, BITCAST(), m.held(to), [low]) } else { low }, to)
         }
         let mut out = v
         if heldBits(from) != heldBits(to) {
@@ -576,7 +879,7 @@ impl Frame {
     /// Element number `v`, an `Int64`, as an index.
     fn place(modify self, m: modify Module, v: Int64) -> Int64 {
         let at = self.read(m, v)
-        return self.resized(m, at, false, 32)
+        return self.converted(m, at, int64(), unsigned(32))
     }
 
     /// Makes value `to` of `id`.
@@ -658,7 +961,11 @@ impl Frame {
         return if differs { self.value(m, LOGICAL_NOT(), bool, [v]) } else { v }
     }
 
-    fn binary(modify self, m: modify Module, op: Codes, kind: Kind, a: Int64, b: Int64) -> Int64 {
+    fn binary(modify self, m: modify Module, does: BinaryOp, kind: Kind, a: Int64, b: Int64) -> Int64 {
+        if m.splits(kind) {
+            return self.wide(m, does, signed(kind), a, b)
+        }
+        let op = codesOf(does)
         if op.compares {
             return self.compared(m, op, kind, a, b)
         }
@@ -687,12 +994,67 @@ impl Frame {
             Negate => if isFloat(kind) {
                 self.value(m, F_NEGATE(), ty, [a])
             } else {
-                self.narrowed(m, self.value(m, I_SUB(), ty, [m.constant(kind, 0), a]), kind)
+                self.binary(m, Minus {}, kind, m.constant(kind, 0), a)
             },
         }
     }
 
+    /// The word that holds part `part` of element `at`, and how far up in it the part starts.
+    fn wordOf(modify self, m: modify Module, element: Layout, at: Int64, part: Int64) -> (Int64, Int64) {
+        let first = self.word32(m, I_MUL(), at, m.index(element.size))
+        let byte = self.word32(m, I_ADD(), first, m.index(element.parts[part].at))
+        let place = self.word32(m, SHIFT_RIGHT_LOGICAL(), byte, m.index(2))
+        return (place, self.word32(m, SHIFT_LEFT(), self.word32(m, BIT_AND(), byte, m.index(3)), m.index(3)))
+    }
+
+    /// Part `part` of element `at` of an array of words.
+    fn unpacked(modify self, m: modify Module, b: Buffer, at: Int64, part: Int64) -> Int64 {
+        let int = m.held(unsigned(32))
+        let kind = b.element.parts[part].kind.copy()
+        let (place, up) = self.wordOf(m, b.element, at, part)
+        let word = self.value(m, LOAD(), int, [self.wordAt(m, b.var, place)])
+        if bitsOf(kind) == 64 {
+            let next = self.wordAt(m, b.var, self.word32(m, I_ADD(), place, m.index(1)))
+            return self.pair(m, word, self.value(m, LOAD(), int, [next]))
+        }
+        let v = self.word32(m, SHIFT_RIGHT_LOGICAL(), word, up)
+        if isBool(kind) {
+            return self.truth(m, self.word32(m, BIT_AND(), v, m.index(255)))
+        }
+        return self.narrowed(m, if signed(kind) || isFloat(kind) { self.value(m, BITCAST(), m.held(kind), [v]) } else { v }, kind)
+    }
+
+    /// Stores part `part` of element `at` of an array of words. Another lane may store the rest
+    /// of a word, so the part's own bits are cleared and then set, each in one step.
+    fn pack(modify self, m: modify Module, var: Int64, element: Layout, at: Int64, part: Int64, value: Int64) {
+        let int = m.held(unsigned(32))
+        let kind = element.parts[part].kind.copy()
+        let bits = bitsOf(kind)
+        let (place, up) = self.wordOf(m, element, at, part)
+        let to = self.wordAt(m, var, place)
+        if bits == 64 {
+            let next = self.wordAt(m, var, self.word32(m, I_ADD(), place, m.index(1)))
+            self.ins(STORE(), [to, self.half(m, value, 0)])
+            self.ins(STORE(), [next, self.half(m, value, 1)])
+            return
+        }
+        let word = if isBool(kind) { self.pick(m, value, m.index(1), m.index(0)) } else { self.asWord(m, value, kind) }
+        if bits == 32 {
+            self.ins(STORE(), [to, word])
+            return
+        }
+        let mask = m.index((1 << bits) - 1)
+        let rest = self.value(m, BIT_NOT(), int, [self.word32(m, SHIFT_LEFT(), mask, up)])
+        let own = self.word32(m, SHIFT_LEFT(), self.word32(m, BIT_AND(), word, mask), up)
+        for (op, with) in [(ATOMIC_AND(), rest), (ATOMIC_OR(), own)] {
+            self.value(m, op, int, [to, m.index(DEVICE_SCOPE()), m.index(0), with])
+        }
+    }
+
     fn load(modify self, m: modify Module, b: Buffer, at: Int64, part: Int64) -> Int64 {
+        if m.packs(b.element) {
+            return self.unpacked(m, b, at, part)
+        }
         let kind = b.element.parts[part].kind.copy()
         let from = self.part(m, b.var, b.element, at, part)
         let mut v = self.value(m, LOAD(), m.stored(kind, bitsOf(kind)), [from])
@@ -703,6 +1065,10 @@ impl Frame {
     }
 
     fn store(modify self, m: modify Module, var: Int64, element: Layout, at: Int64, part: Int64, value: Int64) {
+        if m.packs(element) {
+            self.pack(m, var, element, at, part, value)
+            return
+        }
         let kind = element.parts[part].kind.copy()
         let mut v = value
         if isBool(kind) {
@@ -731,9 +1097,8 @@ impl Frame {
             // counts. The low word's sum tells what it carries to the high one.
             let low = self.value(m, SHIFT_LEFT(), int, [at, m.index(1)])
             let high = self.value(m, BIT_OR(), int, [low, m.index(1)])
-            let lo = self.resized(m, v, false, 32)
-            let up = self.value(m, SHIFT_RIGHT_LOGICAL(), m.held(kind), [v, m.index(32)])
-            let mut hi = self.resized(m, up, false, 32)
+            let lo = self.low(m, v)
+            let mut hi = self.high(m, v, kind)
             let was = self.word(m, b, op, low, lo)
             if op == ATOMIC_I_ADD() {
                 let sum = self.value(m, I_ADD(), int, [was, lo])
@@ -827,7 +1192,7 @@ impl Frame {
             Binary(op, to, a, b) => {
                 let x = self.read(m, a)
                 let y = self.read(m, b)
-                self.make(m, to, self.binary(m, codesOf(op), self.values[a].kind.copy(), x, y))
+                self.make(m, to, self.binary(m, op, self.values[a].kind.copy(), x, y))
             }
             Convert(to, a) => {
                 let v = self.read(m, a)
@@ -984,6 +1349,37 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
     return id
 }
 
+/// The function that divides integers of 64 bits without a sign, and answers the quotient or the
+/// remainder: a division of words where the high word of both is 0, because a device takes longer
+/// for one of 64 bits.
+fn division(m: modify Module, quotient: Bool) -> Int64 {
+    let name = if quotient { "quotient" } else { "remainder" }
+    let had = m.made[name] ?? 0
+    if had > 0 {
+        return had
+    }
+    let mut f = frame(0, [], [], [])
+    let kind = unsigned(64)
+    let ty = m.held(kind)
+    let op = if quotient { U_DIV() } else { U_MOD() }
+    let a = m.id()
+    let b = m.id()
+    let highs = f.word32(m, BIT_OR(), f.high(m, a, kind), f.high(m, b, kind))
+    let small = f.value(m, I_EQUAL(), m.bool(), [highs, m.index(0)])
+    let short = m.id()
+    let long = m.id()
+    f.ins(SELECTION_MERGE(), [long, 0])
+    f.ins(BRANCH_CONDITIONAL(), [small, short, long])
+    f.ins(LABEL(), [short])
+    let word = f.word32(m, op, f.low(m, a), f.low(m, b))
+    f.ins(RETURN_VALUE(), [f.converted(m, word, unsigned(32), kind)])
+    f.ins(LABEL(), [long])
+    f.ins(RETURN_VALUE(), [if m.plain { f.longDivision(m, quotient, a, b) } else { f.value(m, op, ty, [a, b]) }])
+    let id = m.close(f, ty, [ty, ty], [a, b])
+    m.made[name] = id
+    return id
+}
+
 /// The values `does` makes.
 fn madeBy(does: Action) -> Array<Int64> {
     return match does {
@@ -1113,7 +1509,7 @@ fn enter(m: modify Module, code: CheckedCode) -> (Int64, Int64) {
             let kind = kinds[i].copy()
             let mut v = f.slot(m, i, kind)
             if i == count {
-                v = f.value(m, I_ADD(), m.held(kind), [v, f.converted(m, lane, unsigned(32), kind)])
+                v = f.binary(m, Plus {}, kind, v, f.converted(m, lane, unsigned(32), kind))
             }
             args.push(if isBool(kind) { f.truth(m, v) } else { f.narrowed(m, v, kind) })
         }
@@ -1192,9 +1588,10 @@ fn totalsOf(code: CheckedCode) -> Map<Int64, Bool> {
     return totals
 }
 
-fn module(code: CheckedCode, floats: Bool) -> Translation {
+/// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
+fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool) -> Option<Translation> {
     let mut m = Module {
-        ids: 0, floats: false, refusal: None,
+        ids: 0, floats: false, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
         buffers: [], slots: 0, failed: 0
@@ -1216,7 +1613,7 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
     }
     let (main, input) = enter(m, code)
     match m.refusal {
-        Some(why) => { return why.copy() }
+        Some(why) => { return Some(why.copy()) }
         None => {}
     }
     let mut words = [MAGIC(), VERSION_1_3(), 0, m.ids + 1, 0]
@@ -1249,6 +1646,21 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
     words.append(m.decorations.copy())
     words.append(m.globals.copy())
     words.append(m.functions.copy())
+    out.push(words.length)
+    out.append(words)
+    return None
+}
+
+/// The forms of the kernel `code`, the fastest first. A device runs the first whose capabilities
+/// it has, and every device has those of the last.
+fn module(code: CheckedCode, floats: Bool) -> Translation {
+    let mut words: Array<Int64> = []
+    for plain in [false, true] {
+        match write(words, code, floats, plain) {
+            Some(why) => { return why.copy() }
+            None => {}
+        }
+    }
     let mut out: Array<UInt8> = []
     out.reserve(words.length * 4)
     for w in words {

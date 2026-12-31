@@ -16,7 +16,8 @@ A GPU for kernels of integers and `Bool`.
 type FloatGpu = { id: Int64 }
 ```
 
-A GPU that also computes `Float32` as the CPU does: its driver promises to keep subnormals and signed zeros and to round to nearest even.
+A GPU that also computes `Float32` as the CPU does: its driver promises to
+keep subnormals and signed zeros and to round to nearest even.
 
 ## Device
 

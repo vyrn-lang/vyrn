@@ -63,6 +63,8 @@ struct gpu {
     char driver[VYRN_TEXT_BYTES], id[2 * VK_UUID_SIZE + 1];
     VkPhysicalDeviceMemoryProperties memory;
     struct vyrn_gpu_floats floats;
+    /* Whether it has integers of 64 bits, and arrays of 16 and 8. */
+    VkBool32 int64, small16, small8;
     uint32_t family;
     /* 0 unopened, 1 open, -1 refused or lost. */
     int state;
@@ -120,7 +122,7 @@ static PFN_vkGetInstanceProcAddr loader(void) {
 #endif
 }
 
-/* Fills `g` for `physical`; 0 for a device that lacks what every kernel may use. */
+/* Fills `g` for `physical`; 0 for a device that runs no kernel. */
 static int suits(struct gpu* g, VkPhysicalDevice physical) {
     g->physical = physical;
     VkPhysicalDeviceVulkan12Properties p12 = {0};
@@ -155,8 +157,9 @@ static int suits(struct gpu* g, VkPhysicalDevice physical) {
     has.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     has.pNext = &v11;
     vkGetPhysicalDeviceFeatures2(physical, &has);
-    if (!has.features.shaderInt64 || !v11.storageBuffer16BitAccess || !v12.storageBuffer8BitAccess)
-        return 0;
+    g->int64 = has.features.shaderInt64;
+    g->small16 = v11.storageBuffer16BitAccess;
+    g->small8 = v12.storageBuffer8BitAccess;
 
     VkQueueFamilyProperties families[32];
     uint32_t n = 32;
@@ -231,13 +234,13 @@ static int open_device(struct gpu* g) {
     queue.pQueuePriorities = &priority;
     VkPhysicalDeviceVulkan12Features v12 = {0};
     v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    v12.storageBuffer8BitAccess = VK_TRUE;
+    v12.storageBuffer8BitAccess = g->small8;
     VkPhysicalDeviceVulkan11Features v11 = {0};
     v11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     v11.pNext = &v12;
-    v11.storageBuffer16BitAccess = VK_TRUE;
+    v11.storageBuffer16BitAccess = g->small16;
     VkPhysicalDeviceFeatures base = {0};
-    base.shaderInt64 = VK_TRUE;
+    base.shaderInt64 = g->int64;
     /* A module that reads past an array then reads a value of this program or 0. */
     base.robustBufferAccess = VK_TRUE;
     /* A device on another API than Vulkan must be asked for this. */
@@ -297,8 +300,46 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* 
     return native || !dropped;
 }
 
+/* Whether `g` has each capability the module `code` of `words` words names. */
+static int is_able(const struct gpu* g, const uint8_t* code, size_t words) {
+    const struct {
+        uint32_t capability, has;
+    } needs[] = {{VYRN_INT64, g->int64}, {VYRN_STORAGE_16, g->small16}, {VYRN_STORAGE_8, g->small8}};
+    /* The capabilities come first. */
+    for (size_t at = 5; at + 2 <= words; at += 2) {
+        uint32_t op[2];
+        memcpy(op, code + 4 * at, sizeof op);
+        if (op[0] != (2u << 16 | OP_CAPABILITY)) break;
+        for (size_t n = 0; n < sizeof needs / sizeof *needs; n++)
+            if (op[1] == needs[n].capability && !needs[n].has) return 0;
+    }
+    return 1;
+}
+
+/* The first form of the kernel `*code` that `g` is able to run, and its bytes in `*len`; 0 if
+   there is none. Each form is a module after its number of words (`std/spirv`). */
+static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
+    const uint8_t* at = *code;
+    for (size_t left = *len; left >= 4;) {
+        uint32_t words;
+        memcpy(&words, at, sizeof words);
+        at += 4;
+        left -= 4;
+        if (words > left / 4) break;
+        if (is_able(g, at, words)) {
+            *code = at;
+            *len = 4 * (size_t)words;
+            return 1;
+        }
+        at += 4 * (size_t)words;
+        left -= 4 * (size_t)words;
+    }
+    return because("%s has no form of it to run", g->name);
+}
+
 /* The kernel `code`, made on first use; NULL where the device refuses it. */
 static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uint32_t buffers) {
+    if (!pick_form(g, &code, &len)) return NULL;
     for (uint32_t i = 0; i < g->made; i++) {
         struct kernel* k = &g->kernels[i];
         if (k->len == len && k->buffers == buffers && !memcmp(k->code, code, len))

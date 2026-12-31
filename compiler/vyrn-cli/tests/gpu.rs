@@ -150,6 +150,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "records.vyrn",
         "elements.vyrn",
         "balls.vyrn",
+        "wide.vyrn",
     ] {
         for words in modules(&dir, &program(src), &["--set", "native-float"]) {
             validate(&dir, &words);
@@ -159,7 +160,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         }
     }
     println!("{count} modules");
-    assert!(count > 60, "{count} modules");
+    assert!(count > 120, "{count} modules");
 }
 
 fn local_size(words: &[u32]) -> Option<[u32; 3]> {
@@ -233,6 +234,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("started.vyrn", 8, 0, ""),
         ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
+        ("wide.vyrn", 5, 3, ""),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);
@@ -355,6 +357,76 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
     assert!(shared > 100, "the second device ran {shared} kernels");
 }
 
+/// Builds `src`, a Vulkan loader over the machine's, in `dir`, and answers where the machine's is.
+#[cfg(target_os = "linux")]
+fn loader(dir: &Path, src: &str) -> String {
+    // It loads the machine's loader.
+    assert!(!gpu::devices().is_empty(), "no Vulkan device");
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let real = (maps.lines())
+        .filter_map(|l| l.split_whitespace().last())
+        .find(|f| f.contains("/libvulkan.so"))
+        .expect("the Vulkan loader");
+    let clang = vyrn_codegen::toolchain::find_clang().expect("clang");
+    let made = (Command::new(clang).args(["-shared", "-fPIC", "-o"]))
+        .arg(dir.join("libvulkan.so.1"))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(src),
+        )
+        .output()
+        .expect("clang runs");
+    assert!(made.status.success(), "{}", norm(&made.stderr));
+    real.to_owned()
+}
+
+/// A GPU with no integers of 64 bits and no arrays of 16 or 8 runs each kernel in its second form,
+/// and prints what the CPU does.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
+    let dir = scratch("gpu-plain");
+    let real = loader(&dir, "plain_gpu.c");
+    let mut ran = 0;
+    for entry in std::fs::read_dir(program("")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // One measures time, and one asks what a device does with a subnormal.
+        if ["speed.vyrn", "subnormals.vyrn"].contains(&name.as_str()) {
+            continue;
+        }
+        let exe = dir.join(format!("{name}-exe"));
+        let out = (vyrn().args(["build", "--set", "native-float", "-o"]))
+            .args([&exe, &path])
+            .output()
+            .expect("vyrn build");
+        assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
+        let run = |gpu: &str| {
+            let out = (Command::new(&exe).env("LD_LIBRARY_PATH", &dir))
+                .envs([("VYRN_GPU", gpu), ("VYRN_GPU_LOG", "1")])
+                .env("REAL_VULKAN", &real)
+                .output()
+                .expect("the program runs");
+            let log = norm(&out.stderr);
+            let (gpu, said): (Vec<&str>, Vec<&str>) =
+                log.lines().partition(|l| l.starts_with("gpu: "));
+            assert!(!log.contains(" did not "), "{name}: {log}");
+            let lanes = gpu.iter().filter(|l| l.contains(" lanes")).count();
+            let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
+            (printed, lanes)
+        };
+        let (cpu, none) = run("off");
+        assert_eq!(none, 0, "{name}");
+        let (plain, lanes) = run(&gpu::devices()[0].0);
+        assert_eq!(plain, cpu, "{name}");
+        assert!(lanes > 0, "{name} ran nowhere");
+        ran += lanes;
+    }
+    println!("{ran} kernels");
+}
+
 /// The first device of a group takes all lanes, and gives every total, where the second has no
 /// room for the kernel. The program stops where the second runs out of room halfway, as where a
 /// GPU by itself does not run a kernel. `Gpu.all()` runs one kernel on each device.
@@ -363,27 +435,12 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
 #[ignore = "needs two Vulkan devices and clang (scripts/ci/gpu.sh)"]
 fn a_group_with_a_full_gpu_loses_nothing_in_silence() {
     let (dir, pair) = (scratch("gpu-full"), pair());
-    // `pair` loaded the machine's loader.
-    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
-    let real = (maps.lines())
-        .find_map(|l| {
-            l.split_whitespace()
-                .last()
-                .filter(|f| f.contains("/libvulkan.so"))
-        })
-        .expect("the Vulkan loader");
-    let clang = vyrn_codegen::toolchain::find_clang().expect("clang");
-    let made = (Command::new(clang).args(["-shared", "-fPIC", "-o"]))
-        .arg(dir.join("libvulkan.so.1"))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/full_gpu.c"))
-        .output()
-        .expect("clang runs");
-    assert!(made.status.success(), "{}", norm(&made.stderr));
+    let real = loader(&dir, "full_gpu.c");
     let file = on_a_group(&dir, "joined.vyrn");
     let run = |gpu: &str, room: &str| {
         let out = (vyrn().arg("run").arg(&file))
             .envs([("VYRN_GPU", gpu), ("VYRN_GPU_LOG", "1")])
-            .envs([("FULL_AFTER", room), ("REAL_VULKAN", real)])
+            .envs([("FULL_AFTER", room), ("REAL_VULKAN", &real)])
             .env("LD_LIBRARY_PATH", &dir)
             .output()
             .expect("vyrn run");
@@ -546,8 +603,8 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
         let built = modules(&dir, &main(open, of), flags);
         assert_eq!(
             built.len(),
-            2,
-            "the kernel that opens the device, and the fill"
+            4,
+            "two forms of the kernel that opens the device, and of the fill"
         );
         for words in built {
             assert_eq!(gpu::adapt(&words, ALL).as_ref(), Some(&words));
