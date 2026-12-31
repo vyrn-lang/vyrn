@@ -593,15 +593,19 @@ fn viewed(mut n: Name, lists: [&[St]; 2], body: &Body) -> Option<Name> {
     Some(n)
 }
 
-/// Every name the row `s` itself uses, the one it stores into included.
+/// Every name the row `s` itself uses: the one it stores into and those a check that
+/// runs reads included.
 fn each(s: &St, f: &mut dyn FnMut(Name)) {
     s.operands(&mut |v, _| {
         if let Val::Name(n) = v {
             f(*n)
         }
     });
-    if let St::Store { place, .. } = s {
-        place.root().into_iter().for_each(f);
+    match s {
+        St::Store { place, .. } => place.root().into_iter().for_each(f),
+        // A clause's check stands alone, so no other row may read what it reads.
+        St::Check(c) if c.runs() => crate::elide::guard_names(&c.guard, f),
+        _ => {}
     }
 }
 

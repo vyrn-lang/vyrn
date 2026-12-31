@@ -189,10 +189,30 @@ fn callsWhatFails(n: Int64, d: Int64) -> Int64 {
     return 0
 }
 
+fn sumOfSome(xs: Array<Int64> where value.length > 2) -> Int64 {
+    let mut sum = 0
+    for x in xs { sum = sum * 2 + x }
+    return sum
+}
+
+// 1 left: the array is checked before it is read.
+fn ruled(n: Int64) -> Int64 {
+    let xs: Array<Int64> where value.length > 2 = squares(n)
+    let mut sum = 0
+    for x in xs { sum = sum * 2 + x }
+    return sum
+}
+
+// 1 left: the function that reads the array has a rule about it.
+fn ruledCall(n: Int64) -> Int64 {
+    return sumOfSome(squares(n))
+}
+
 fn main() -> Int64 {
     print(bothTwice(5)) print(early(1)) print(early(4)) print(texts(0)) print(texts(5)) print(appended(5))
     print(records(77)) print(inALoop(["a,b", "", "ccc"])) print(writesIt(1)) print(prints(2)) print(fails(3))
     print(failsQuietly(4)) print(chained(5)) print(named(4)) print(lined("ab\r\nabcd\n\nabc"))
     print(filed(5).length) print(filed(4)[0].name) print(oddBits(77)) print(someFiled(6)) print(callsWhatFails(3, 9))
+    print(ruled(4)) print(ruledCall(5))
     return 0
 }
