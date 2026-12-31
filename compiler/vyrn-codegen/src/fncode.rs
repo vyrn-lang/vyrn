@@ -186,10 +186,12 @@ pub fn calls(program: &Program) -> bool {
 /// The body `target` runs, specialized over the functions it captures.
 fn target_body<'w>(world: &'w World, target: &Target) -> Option<Cow<'w, Body>> {
     match target {
-        Target::Fn(name) => world.body_of(name).map(Cow::Borrowed),
-        Target::Lambda(name, _, _, fns) if fns.is_empty() => world.body_of(name).map(Cow::Borrowed),
+        Target::Fn(name) => world.emitted_of(name).map(Cow::Borrowed),
+        Target::Lambda(name, _, _, fns) if fns.is_empty() => {
+            world.emitted_of(name).map(Cow::Borrowed)
+        }
         Target::Lambda(name, _, _, fns) => {
-            let body = world.body_of(name)?;
+            let body = world.emitted_of(name)?;
             let known = |n: &Name| {
                 let source = &body.names[n.index()].source;
                 Some((*n, fns.iter().find(|(s, _)| s == source)?.1.clone()))
@@ -727,7 +729,7 @@ impl<'b> Frame<'_, '_, 'b> {
     /// Whether the `where` rule of the type `ty` holds of `v`: its predicate, which runs as any
     /// function does.
     fn ruled(&mut self, ty: &str, v: &Val) -> Result<usize, String> {
-        let pred = (self.w.world).body_of(&vyrn_frontend::ctor::pred_name(ty));
+        let pred = (self.w.world).emitted_of(&vyrn_frontend::ctor::pred_name(ty));
         let args = [(Arg::Val(v.clone()), Capability::Read)];
         let holds = self.run(pred.ok_or("a `where` rule with no body")?, &[], &args)?;
         holds.ok_or_else(|| "a `where` rule that answers nothing".into())
@@ -989,7 +991,7 @@ impl<'b> Frame<'_, '_, 'b> {
         let world = self.w.world;
         let body = match (kind, Target::called(callee, targets)) {
             (Callee::Bound, Some(t)) => target_body(world, t),
-            (Callee::Bound, None) => world.body_of(callee).map(Cow::Borrowed),
+            (Callee::Bound, None) => world.emitted_of(callee).map(Cow::Borrowed),
             (Callee::Fn(id), _) => {
                 let f = &self.w.program.functions[id.index()];
                 let args = f.type_params.iter().map(|p| {
@@ -998,8 +1000,8 @@ impl<'b> Frame<'_, '_, 'b> {
                 });
                 let args = args.collect::<Option<Vec<_>>>();
                 match args.as_deref() {
-                    Some([]) => world.body_at(*id),
-                    Some(args) => world.body_of(&vyrn_lower::spell(&f.name, args)),
+                    Some([]) => world.emitted_at(*id),
+                    Some(args) => world.emitted_of(&vyrn_lower::spell(&f.name, args)),
                     None => None,
                 }
                 .map(Cow::Borrowed)

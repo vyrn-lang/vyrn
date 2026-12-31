@@ -13574,6 +13574,8 @@ fn fold_frames(
             Stated {
                 body,
                 decided: Default::default(),
+                emitted: Default::default(),
+                traps: Default::default(),
                 cases,
                 covered: Default::default(),
             }
@@ -13684,7 +13686,7 @@ pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
 fn typed(
     program: &Program,
     own: &Ownership,
-    r: &mut Refused,
+    r: &mut Refused<'_>,
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
@@ -13716,7 +13718,7 @@ fn typed(
     found.extend(crate::lanes::refused(top));
     found.extend(crate::attempts::refused(top));
     found.extend(crate::typed::copies(top, &own.proto));
-    found.extend(crate::typed::logic_values(top, &|t| program.logic_type(t)));
+    found.extend(crate::typed::logic_values(top, &|t| r.logic.of(t)));
     // One sentence per line: a declaration's predicate is also the body
     // of its constructor, and the instances of a generic function share
     // their groups.
@@ -13731,9 +13733,7 @@ fn typed(
     // A std module's proofs run where the module is checked itself, as its
     // stored rows are written by its own load; an importer reads them as
     // proved, as it reads those rows.
-    let std = file
-        .as_deref()
-        .is_some_and(|k| std_keys(program).contains(k));
+    let std = file.as_deref().is_some_and(|k| r.std.contains(k));
     let mut unshown: Vec<(Diagnostic, Raises)> = Vec::new();
     // A quantifier is no run-time check, so a body that states one is
     // proved by `vcgen` as a body with a `proof` block is.
@@ -14022,13 +14022,17 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 
 /// The kernel's refusals and the typed judgment's, as `augment` gathers them.
 #[derive(Default)]
-struct Refused {
+struct Refused<'p> {
     kernel: Vec<Refusal>,
     /// What [`World::passed`] holds.
     passed: HashMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: std::collections::HashSet<NodeId>,
+    /// The declared types only a proof holds a value of.
+    logic: vyrn_frontend::ast::LogicTypes<'p>,
+    /// [`std_keys`].
+    std: HashSet<&'p str>,
 }
 
 /// Places the releases the plan did not place. For every body the core can
@@ -14046,7 +14050,11 @@ struct Refused {
 pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let given = crate::stdrows::Given::of(program);
     let own = &mut w.ownership;
-    let mut r = Refused::default();
+    let mut r = Refused {
+        logic: program.logic_types(),
+        std: std_keys(program),
+        ..Refused::default()
+    };
     let _p = vyrn_frontend::prof::phase("placer");
     // The judgment memo, when the host armed one (`movecheck::Judgments`) and
     // this is the refusal analysis: a body whose key is unchanged is served
@@ -14359,6 +14367,13 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     w.allocating = allocating;
     w.waiting_values = waiting_values;
     w.state_uses = Arc::new(uses);
+    // Only the joined loops of an emitted body ask it.
+    if w.facts.is_some() || vyrn_frontend::movecheck::emitting() {
+        w.stated_effects = (program.functions.iter())
+            .chain(program.intrinsics())
+            .filter_map(|f| Some((f.name.clone(), vyrn_frontend::effects::declared(f)?)))
+            .collect();
+    }
     for (s, r) in (states.iter_mut().filter(|s| s.built().is_some())).zip(read) {
         s.kept = r;
     }

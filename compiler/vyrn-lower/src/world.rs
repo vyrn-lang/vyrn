@@ -10,8 +10,9 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
-use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
+use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St, Target};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
+use vyrn_frontend::effects::{atom, Effects};
 use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::own::{self, Ownership};
@@ -60,6 +61,9 @@ pub struct World {
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
     pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
+    /// The effects each declaration without a body states: an intrinsic's
+    /// clause, and `extern` for a host import.
+    pub(crate) stated_effects: HashMap<Name, Effects>,
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
@@ -80,6 +84,8 @@ pub struct World {
     /// Whether a body's checks are decided. A generator's program keeps every
     /// one: it runs once, and proving them costs more than running them.
     decides: bool,
+    /// Set where each loop is emitted as written ([`World::keep_loops`]).
+    loops_kept: OnceLock<()>,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -441,6 +447,10 @@ fn unreached_from(
 pub(crate) struct Stated {
     pub(crate) body: Body,
     pub(crate) decided: OnceLock<Body>,
+    /// The decided body with its loops joined ([`crate::join`]), `None` where none is.
+    pub(crate) emitted: OnceLock<Option<Body>>,
+    /// Whether a call of the body may trap ([`crate::verdict::call_traps`]).
+    pub(crate) traps: OnceLock<bool>,
     /// The cases of the body's `proof` block, empty for a body that states
     /// a quantifier and none; `None` for a body with neither.
     pub(crate) cases: Option<Vec<vyrn_frontend::ast::ProofCase>>,
@@ -502,6 +512,7 @@ impl World {
             records,
             proved: program.proved.clone(),
             decides: crate::core::decides() && !program.host.gen,
+            loops_kept: OnceLock::new(),
             ..World::default()
         };
         world.reads.replace(rows);
@@ -528,6 +539,29 @@ impl World {
         self.body_at(self.fn_id(name)?)
     }
 
+    /// Emits each loop as written: a debugger shows an array that a joined loop
+    /// has not.
+    pub fn keep_loops(&self) {
+        self.loops_kept.get_or_init(|| ());
+    }
+
+    /// The body an emitter writes for the function emitted under `name`: the decided
+    /// one ([`World::body_of`]) with its loops joined ([`crate::join`]).
+    pub fn emitted_of(&self, name: &str) -> Option<&Body> {
+        self.emitted_at(self.fn_id(name)?)
+    }
+
+    /// [`World::emitted_of`] for the function table's row `id`.
+    pub fn emitted_at(&self, id: FnId) -> Option<&Body> {
+        let decided = self.body_at(id)?;
+        if !self.decides || self.facts.is_none() || self.loops_kept.get().is_some() {
+            return Some(decided);
+        }
+        let s = self.bodies.get(&id)?.as_ref()?;
+        let new = (s.emitted).get_or_init(|| crate::join::joined(decided, self));
+        Some(new.as_ref().unwrap_or(decided))
+    }
+
     /// Decides the body of each of `fs` ([`World::body_of`]) on every thread.
     /// When an undecided body no manifest proves reads the summaries, they
     /// are solved first, on this thread, so their solve has every worker:
@@ -543,7 +577,7 @@ impl World {
             self.summaries();
         }
         let weight = |f: &&vyrn_frontend::ast::Function| f.block().stmts.len();
-        vyrn_frontend::par::in_parallel(fs, weight, || (), |(), f| _ = self.body_of(&f.name));
+        vyrn_frontend::par::in_parallel(fs, weight, || (), |(), f| _ = self.emitted_of(&f.name));
     }
 
     /// [`World::body_of`] for the function table's row `id`. A body of a
@@ -1464,6 +1498,44 @@ impl World {
     /// the placer did not build, which no judgment answers for.
     pub fn state_use(&self, f: FnId) -> Option<&crate::effects::StateUse> {
         self.state_uses.get(&f)
+    }
+
+    /// What the call `rhs` may do. `None` where the world cannot name the body
+    /// it runs, or a caller supplies one: then it may do anything.
+    pub(crate) fn call_effects(&self, rhs: &Rhs) -> Option<Effects> {
+        let holds = |ts: &[Target]| {
+            (ts.iter()).any(|t| matches!(t, Target::Lambda(.., fns) if !fns.is_empty()))
+        };
+        let Rhs::Call {
+            callee,
+            kind,
+            targets,
+            awaits: None,
+            ..
+        } = rhs
+        else {
+            return None;
+        };
+        // `print` has a prelude row that states no effect; its declaration does.
+        if let Some(e) = self.stated_effects.get(callee.as_str()) {
+            return Some(*e);
+        }
+        if let Some(e) = atom(callee) {
+            return Some(e.set());
+        }
+        let of = |f| {
+            (self.state_use(f))
+                .filter(|u| !u.opens && u.writes.is_empty())
+                .map(|u| u.effects)
+        };
+        match kind {
+            Callee::Fn(_) => self.summaries().runs(rhs).and_then(of),
+            // A lambda that holds a known function calls it as a value.
+            Callee::Bound if !holds(targets) => self.fn_id(callee).and_then(of),
+            Callee::Builtin | Callee::Ctor => Some(Effects::PURE),
+            Callee::Reserved if callee.starts_with('@') => Some(Effects::PURE),
+            _ => None,
+        }
     }
 
     /// Every function of `program` whose effect set holds `waits`, in source

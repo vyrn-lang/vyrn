@@ -1,8 +1,67 @@
 //! SHA-256 (FIPS 180-4) in std only, so the frontend pulls no crate for it. It
 //! keys the generator cache and verifies every content-addressed
-//! blob.
+//! blob. [`QuickMap`] is for the maps a build asks most.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// A map whose order decides nothing. It does not guard against keys chosen to
+/// collide, as std's default does: a source that wants a slow build has
+/// shorter ways.
+pub type QuickMap<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
+
+/// A hasher of one addition and one multiplication a word, as rustc's own
+/// maps use (`rustc-hash`). std's default takes about ten times as long for a
+/// short key.
+#[derive(Default, Clone, Copy)]
+pub struct Quick(u64);
+
+impl Quick {
+    fn word(&mut self, x: u64) {
+        self.0 = (self.0.wrapping_add(x)).wrapping_mul(0xf135_7aea_2e62_a9c5);
+    }
+}
+
+impl Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut words = bytes.chunks_exact(8);
+        for w in &mut words {
+            // A chunk of eight bytes is one word.
+            self.word(w.try_into().map_or(0, u64::from_le_bytes));
+        }
+        let mut last = [0; 8];
+        let rest = words.remainder();
+        last[..rest.len()].copy_from_slice(rest);
+        self.word(u64::from_le_bytes(last));
+    }
+
+    fn write_u8(&mut self, x: u8) {
+        self.word(x.into());
+    }
+
+    fn write_u16(&mut self, x: u16) {
+        self.word(x.into());
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.word(x.into());
+    }
+
+    fn write_u64(&mut self, x: u64) {
+        self.word(x);
+    }
+
+    fn write_usize(&mut self, x: usize) {
+        self.word(x as u64);
+    }
+
+    /// The map picks a bucket by the low bits, which a multiplication mixes
+    /// least.
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

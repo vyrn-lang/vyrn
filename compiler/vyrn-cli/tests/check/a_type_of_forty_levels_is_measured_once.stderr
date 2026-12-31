@@ -1,0 +1,1 @@
+a_type_of_forty_levels_is_measured_once.vyrn:47:0: `S<A25>` breaks the `where` of `S`: `sizeOf<T>()` is 536870912, and it must be 1073741824

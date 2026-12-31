@@ -1,0 +1,49 @@
+// Each level holds two of the last: a walk of every path takes 2^40 steps.
+type A0 = { a: Int64, b: Int8 }
+type A1 = { a: A0, b: A0 }
+type A2 = { a: A1, b: A1 }
+type A3 = { a: A2, b: A2 }
+type A4 = { a: A3, b: A3 }
+type A5 = { a: A4, b: A4 }
+type A6 = { a: A5, b: A5 }
+type A7 = { a: A6, b: A6 }
+type A8 = { a: A7, b: A7 }
+type A9 = { a: A8, b: A8 }
+type A10 = { a: A9, b: A9 }
+type A11 = { a: A10, b: A10 }
+type A12 = { a: A11, b: A11 }
+type A13 = { a: A12, b: A12 }
+type A14 = { a: A13, b: A13 }
+type A15 = { a: A14, b: A14 }
+type A16 = { a: A15, b: A15 }
+type A17 = { a: A16, b: A16 }
+type A18 = { a: A17, b: A17 }
+type A19 = { a: A18, b: A18 }
+type A20 = { a: A19, b: A19 }
+type A21 = { a: A20, b: A20 }
+type A22 = { a: A21, b: A21 }
+type A23 = { a: A22, b: A22 }
+type A24 = { a: A23, b: A23 }
+type A25 = { a: A24, b: A24 }
+type A26 = { a: A25, b: A25 }
+type A27 = { a: A26, b: A26 }
+type A28 = { a: A27, b: A27 }
+type A29 = { a: A28, b: A28 }
+type A30 = { a: A29, b: A29 }
+type A31 = { a: A30, b: A30 }
+type A32 = { a: A31, b: A31 }
+type A33 = { a: A32, b: A32 }
+type A34 = { a: A33, b: A33 }
+type A35 = { a: A34, b: A34 }
+type A36 = { a: A35, b: A35 }
+type A37 = { a: A36, b: A36 }
+type A38 = { a: A37, b: A37 }
+type A39 = { a: A38, b: A38 }
+type A40 = { a: A39, b: A39 }
+
+type S<T> = { v: Array<T> }
+where sizeOf<T>() == 1073741824
+
+fn f(x: S<A26>, y: Array<A40>, z: S<A25>) -> Int64 { return 0 }
+
+fn main() -> Int64 { return 0 }

@@ -1,0 +1,2 @@
+a_call_that_breaks_a_limit_inside_a_type_is_refused.vyrn:14:0: in `Outer<9>`, `P<Int64, 9>` breaks the `where` of `P`, `sizeOf<T>() * N <= 16`: `sizeOf<T>() * N` is 72
+  fix: `make<9>` makes this type: give `make` another argument

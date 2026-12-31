@@ -16,13 +16,13 @@
 //! comparison across tables. Atoms are ordered by their keys, never by the
 //! order a body met them.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use vyrn_frontend::ast::{BinOp, Capability, NodeId, Type, UnOp};
 use vyrn_frontend::core::{
     Arg, Body, BorrowKind, Callee, Lit, Name, Op, Place, Rhs, St, Target, Val,
 };
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::types::{resolved, Decls};
 
 /// The largest Boolean structure decided whole: its distinct atoms, and the
@@ -304,7 +304,7 @@ struct Atom {
 #[derive(Default)]
 struct Bdd {
     nodes: Vec<(Id, Ref, Ref)>,
-    ids: HashMap<(Id, Ref, Ref), Ref>,
+    ids: QuickMap<(Id, Ref, Ref), Ref>,
 }
 
 #[derive(Clone, Copy)]
@@ -318,7 +318,7 @@ impl Bdd {
         let leaf = (Id(u32::MAX), FALSE, FALSE);
         Bdd {
             nodes: vec![leaf, leaf],
-            ids: HashMap::new(),
+            ids: QuickMap::default(),
         }
     }
 
@@ -344,10 +344,10 @@ impl Bdd {
         op: Op2,
         a: Ref,
         b: Ref,
-        rank: &HashMap<Id, usize>,
+        rank: &QuickMap<Id, usize>,
         work: &mut usize,
     ) -> Option<Ref> {
-        let mut memo = HashMap::new();
+        let mut memo = QuickMap::default();
         self.apply_in(op, a, b, rank, work, &mut memo)
     }
 
@@ -356,9 +356,9 @@ impl Bdd {
         op: Op2,
         a: Ref,
         b: Ref,
-        rank: &HashMap<Id, usize>,
+        rank: &QuickMap<Id, usize>,
         work: &mut usize,
-        memo: &mut HashMap<(Ref, Ref), Ref>,
+        memo: &mut QuickMap<(Ref, Ref), Ref>,
     ) -> Option<Ref> {
         match op {
             Op2::And if a == FALSE || b == FALSE => return Some(FALSE),
@@ -422,7 +422,7 @@ pub struct Table<'d> {
     /// Whether a call row of a body may trap ([`crate::verdict::TrapFree`]).
     calls: &'d dyn Fn(&Body, &Rhs) -> bool,
     nodes: Vec<Node>,
-    ids: HashMap<Node, Id>,
+    ids: QuickMap<Node, Id>,
     keys: Vec<Option<Rc<str>>>,
     bdd: Bdd,
 }
@@ -433,7 +433,7 @@ impl<'d> Table<'d> {
             decls,
             calls,
             nodes: Vec::new(),
-            ids: HashMap::new(),
+            ids: QuickMap::default(),
             keys: Vec::new(),
             bdd: Bdd::new(),
         }
@@ -471,7 +471,12 @@ impl<'d> Table<'d> {
             return k.clone();
         }
         let mut out = String::new();
-        self.spell(id, &mut out, &mut HashMap::new(), &mut HashMap::new());
+        self.spell(
+            id,
+            &mut out,
+            &mut QuickMap::default(),
+            &mut QuickMap::default(),
+        );
         let k: Rc<str> = out.into();
         self.keys[id.0 as usize] = Some(k.clone());
         k
@@ -481,8 +486,8 @@ impl<'d> Table<'d> {
         &self,
         id: Id,
         out: &mut String,
-        seen: &mut HashMap<Id, usize>,
-        bseen: &mut HashMap<Ref, usize>,
+        seen: &mut QuickMap<Id, usize>,
+        bseen: &mut QuickMap<Ref, usize>,
     ) {
         use std::fmt::Write;
         let node = self.node(id);
@@ -548,8 +553,8 @@ impl<'d> Table<'d> {
         &self,
         r: Ref,
         out: &mut String,
-        seen: &mut HashMap<Id, usize>,
-        bseen: &mut HashMap<Ref, usize>,
+        seen: &mut QuickMap<Id, usize>,
+        bseen: &mut QuickMap<Ref, usize>,
     ) {
         use std::fmt::Write;
         if Bdd::leaf(r) {
@@ -666,7 +671,7 @@ impl<'d> Table<'d> {
     /// the keys' order; else split into conjuncts over disjoint atoms; else
     /// in an order sifting finds; else each subterm on its own.
     fn canon(&mut self, root: Id, level: Level) -> Canon {
-        let mut atoms = HashMap::new();
+        let mut atoms = QuickMap::default();
         self.atoms(
             root,
             level,
@@ -709,13 +714,20 @@ impl<'d> Table<'d> {
     fn fits(
         &mut self,
         root: Id,
-        atoms: &HashMap<Id, Atom>,
+        atoms: &QuickMap<Id, Atom>,
         order: &[Id],
     ) -> Option<(Ref, Ref, usize)> {
         let rank = order.iter().enumerate().map(|(i, v)| (*v, i)).collect();
         let mut work = BUDGET.atoms * BUDGET.nodes;
         let mut bdd = std::mem::take(&mut self.bdd);
-        let r = self.build(&mut bdd, root, atoms, &rank, &mut work, &mut HashMap::new());
+        let r = self.build(
+            &mut bdd,
+            root,
+            atoms,
+            &rank,
+            &mut work,
+            &mut QuickMap::default(),
+        );
         let size = r.map(|(t, f)| bdd.size(&[t, f]));
         self.bdd = bdd;
         let (t, f) = r?;
@@ -727,7 +739,12 @@ impl<'d> Table<'d> {
     /// `order`'s order, moves to the position where the pair is smallest,
     /// the first such. Trials build in a scratch table. `None` when no
     /// order it tries fits the budget.
-    fn sift(&mut self, root: Id, atoms: &HashMap<Id, Atom>, mut order: Vec<Id>) -> Option<Vec<Id>> {
+    fn sift(
+        &mut self,
+        root: Id,
+        atoms: &QuickMap<Id, Atom>,
+        mut order: Vec<Id>,
+    ) -> Option<Vec<Id>> {
         let size_of = |t: &Table<'_>, order: &[Id]| {
             let rank = order.iter().enumerate().map(|(i, v)| (*v, i)).collect();
             let mut work = BUDGET.atoms * BUDGET.nodes;
@@ -738,7 +755,7 @@ impl<'d> Table<'d> {
                 atoms,
                 &rank,
                 &mut work,
-                &mut HashMap::new(),
+                &mut QuickMap::default(),
             )?;
             Some(scratch.size(&[a, b]))
         };
@@ -776,7 +793,7 @@ impl<'d> Table<'d> {
         }
         let mut sets = Vec::new();
         for &p in &parts {
-            let mut mine = HashMap::new();
+            let mut mine = QuickMap::default();
             self.atoms(p, level, &mut mine, &mut std::collections::HashSet::new());
             if mine.values().any(|a| !a.defs.is_empty()) || self.has_trap(p) {
                 return None;
@@ -879,7 +896,7 @@ impl<'d> Table<'d> {
         &mut self,
         id: Id,
         level: Level,
-        out: &mut HashMap<Id, Atom>,
+        out: &mut QuickMap<Id, Atom>,
         seen: &mut std::collections::HashSet<Id>,
     ) {
         if !seen.insert(id) {
@@ -967,10 +984,10 @@ impl<'d> Table<'d> {
         &self,
         bdd: &mut Bdd,
         id: Id,
-        atoms: &HashMap<Id, Atom>,
-        rank: &HashMap<Id, usize>,
+        atoms: &QuickMap<Id, Atom>,
+        rank: &QuickMap<Id, usize>,
         work: &mut usize,
-        memo: &mut HashMap<Id, (Ref, Ref)>,
+        memo: &mut QuickMap<Id, (Ref, Ref)>,
     ) -> Option<(Ref, Ref)> {
         if let Some(r) = memo.get(&id) {
             return Some(*r);
@@ -1227,7 +1244,7 @@ fn lin_add(
 }
 
 /// The value variables of `atoms`, and every variable, definedness included.
-fn vars_of(atoms: &HashMap<Id, Atom>) -> (Vec<Id>, Vec<Id>) {
+fn vars_of(atoms: &QuickMap<Id, Atom>) -> (Vec<Id>, Vec<Id>) {
     let mut vals = Vec::new();
     let mut all = Vec::new();
     for a in atoms.values() {
@@ -1572,6 +1589,7 @@ impl<'b> Walk<'_, '_, 'b> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     type Decl = HashMap<String, vyrn_frontend::ast::TypeDecl>;
 
