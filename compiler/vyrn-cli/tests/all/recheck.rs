@@ -462,9 +462,7 @@ export fn kitOther(x: Int64) -> Int64 {
 /// one body checks that body and those checked on every check, and no other.
 #[test]
 fn an_edit_of_an_imported_module_rechecks_what_it_changed() {
-    let path = common::examples_dir().join("fib.vyrn");
-    let path = std::path::PathBuf::from(path.canonicalize().unwrap());
-    let path = std::path::PathBuf::from(path.to_string_lossy().trim_start_matches(r"\\?\"));
+    let (path, _) = program("examples/fib.vyrn");
     let kit = path.with_file_name("recheckKit.vyrn");
     let kit = OriginMaps::norm_path_key(&kit.to_string_lossy());
     let root = r#"import { print } from "std/io"
@@ -578,10 +576,7 @@ fn user() -> Int64 { return big(2) + max(1, 2) }
             false,
         ),
     ];
-    let path = common::examples_dir()
-        .join("fib.vyrn")
-        .canonicalize()
-        .unwrap();
+    let (path, _) = program("examples/fib.vyrn");
     let kit_path = path.with_file_name("recheckKit.vyrn");
     let kit_path = OriginMaps::norm_path_key(&kit_path.to_string_lossy());
     let step = |what, root: &str, kit: String, refused| Edit {
