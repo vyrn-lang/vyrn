@@ -1937,6 +1937,12 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
     );
     for v in vyrn_lower::verdict::table(&program, &world) {
         let f = &program.functions[v.id.index()];
+        // The compiler declares the type of a literal, such as `"on"`: no one wrote its rule.
+        let made = |ty: &str| (program.type_decls.iter()).any(|d| d.name == ty && d.line == 0);
+        if ruled(&f.name).is_some_and(|(_, ty)| made(ty)) {
+            continue;
+        }
+        let rule = rule_of(&program, &f.name);
         let proved = |n: usize| match n {
             1 => "yes, the logic kernel proves its removed check".to_string(),
             n => format!("yes, the logic kernel proves its {n} removed checks"),
@@ -1949,11 +1955,17 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
             Ok(form) => format!("yes, {}", form.text()),
             Err(u) => format!("no, {}", u.text(true)),
         };
-        let name = (rule_of(&program, &f.name))
-            .unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
+        let name = rule.unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
         for note in world.contract_notes(v.id) {
             println!("    {}", note.text());
+        }
+    }
+    for (id, notes) in insight::theorems(&program, &world) {
+        let name = program.functions[id.index()].name.clone();
+        let name = program.spellings.speech(None).name(&name);
+        for (line, note) in notes {
+            println!("  {name}: line {line}: {note}");
         }
     }
     for d in program.type_decls.iter().filter(|d| d.module.is_none()) {
@@ -2243,12 +2255,17 @@ fn fn_head(program: &vyrn_frontend::ast::Program, id: vyrn_frontend::ast::FnId) 
 /// A `where` type's predicate or check function as a reader names it: `the rule of `T``,
 /// `the check of `T``; `None` for any other function.
 fn rule_of(program: &vyrn_frontend::ast::Program, name: &str) -> Option<String> {
-    use vyrn_frontend::ctor;
-    let (what, ty) = match name.strip_prefix(ctor::PRED_PREFIX) {
-        Some(ty) => ("rule", ty),
-        None => ("check", name.strip_prefix(&ctor::ctor_name(""))?),
-    };
+    let (what, ty) = ruled(name)?;
     Some(format!("the {what} of `{}`", program.spellings.written(ty)))
+}
+
+/// The `where` type whose predicate or check function is `name`, with which of the two it is.
+fn ruled(name: &str) -> Option<(&'static str, &str)> {
+    use vyrn_frontend::ctor;
+    match name.strip_prefix(ctor::PRED_PREFIX) {
+        Some(ty) => Some(("rule", ty)),
+        None => Some(("check", name.strip_prefix(ctor::CTOR_PREFIX)?)),
+    }
 }
 
 /// `vyrn why --provenance <file>`: per function of the file that returns an

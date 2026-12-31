@@ -5484,3 +5484,59 @@ fn main() -> Int64 {
     assert_eq!(common::norm(&out.stdout), "x2a1\ny3a1\n4\na1\n");
     assert_eq!(common::norm(&out.stderr), "");
 }
+
+const LENT_CONSTANT: &str = r#"import { print } from "std/io"
+type R = { s: String, xs: Array<String> }
+type Full = { s: String }
+type Bare = { n: Int64 }
+type U = Full | Bare
+fn text(s: modify String) -> Unit { s = s + "z" }
+fn constant(s: modify String) -> Unit { s = "b" }
+fn list(xs: modify Array<String>) -> Unit { xs = ["n\{1}", "n\{2}"] }
+fn entry(m: modify Map<String, String>) -> Unit { m["k\{1}"] = "v\{1}" }
+fn record(r: modify R) -> Unit { r = R { s: "r\{1}", xs: ["x\{1}"] } }
+fn option(o: modify Option<String>) -> Unit { o = Some("o\{1}") }
+fn union(u: modify U) -> Unit { u = Full { s: "u\{1}" } }
+fn left(n: Int64) -> Int64 {
+    let mut s = "a"
+    if n == 0 { return 0 }
+    text(s)
+    if n == 1 { return s.byteLength }
+    constant(s)
+    return s.byteLength
+}
+fn main() -> Int64 {
+    let mut s = "a"
+    while s.byteLength < 4 { text(s) }
+    let mut once = ""
+    if s == "azzz" { text(once) } else { constant(once) }
+    let mut again = "a"
+    text(again)
+    again = "c"
+    text(again)
+    let taken = again
+    let mut xs: Array<String> = []
+    list(xs)
+    let mut m: Map<String, String> = [:]
+    entry(m)
+    let mut r = R { s: "a", xs: [] }
+    record(r)
+    let mut part = R { s: "a", xs: [] }
+    text(part.s)
+    let mut o: Option<String> = None
+    option(o)
+    let mut u: U = Bare { n: 1 }
+    union(u)
+    print("\{s} \{once} \{taken} \{xs.length} \{m.length} \{r.s} \{part.s} \{o ?? ""}")
+    print("\{left(0)}\{left(1)}\{left(2)}")
+    return 0
+}
+"#;
+
+/// A name that starts with a constant owns what a `modify` call leaves in it.
+#[test]
+fn a_constant_a_modify_call_replaces_is_freed() {
+    let dir = common::scratch("lent-constant");
+    let want = "azzz z cz 2 1 r1 az o1\n021\n";
+    prints(&dir.join("s.vyrn"), LENT_CONSTANT, "a lent constant", want);
+}

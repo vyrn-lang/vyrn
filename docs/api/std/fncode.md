@@ -218,10 +218,33 @@ type Not = {  }
 
 The other `Bool`, or an integer with each bit flipped.
 
+## Leading
+
+```vyrn
+type Leading = {  }
+```
+
+How many of an integer's bits are 0 above its highest 1, or below its lowest: all of them if
+it is 0.
+
+## Trailing
+
+```vyrn
+type Trailing = {  }
+```
+
+## Ones
+
+```vyrn
+type Ones = {  }
+```
+
+How many of an integer's bits are 1.
+
 ## UnaryOp
 
 ```vyrn
-type UnaryOp = Negate | Not
+type UnaryOp = Negate | Not | Leading | Trailing | Ones
 ```
 
 ## Const
@@ -251,6 +274,15 @@ type Convert = { to: Int64, a: Int64 }
 ```
 
 Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`.
+
+## Bits
+
+```vyrn
+type Bits = { to: Int64, a: Int64 }
+```
+
+Makes `to` of the bits of `a`: a `Float32` of a `UInt32`, or a `UInt32` of a `Float32`. The sign
+and the payload of a NaN that arithmetic made are the machine's.
 
 ## Count
 
@@ -347,7 +379,7 @@ Ends this run of the entry: a check failed. The program finds out which.
 ## Action
 
 ```vyrn
-type Action = Const | Unary | Binary | Convert | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
+type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
 ```
 
 ## Row

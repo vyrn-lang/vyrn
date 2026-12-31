@@ -382,6 +382,46 @@ version line (`vyrn_lower::VERSION`) and promises no stability;
 `tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
 
+### Theorems that replace code
+
+A proved theorem `where slow(xs) == fast(xs)` lets a build run the cheaper side where the
+source has the other. It needs no mark. `vyrn_lower::swaps` takes the theorems of every
+module the program loads, if the claim is an equality of two values that can run, with no
+premise. It writes each side as a function over the theorem's parameters, named after the
+theorem with `@left` and `@right`, so the checker, the lowering and the ownership kernel
+treat a side as any other function. If one of them refuses a side, the theorem is not used.
+For a generic theorem, the lowering makes both sides at the types with which some body
+calls all that one side calls.
+
+A side replaces the other if no count of it is higher and it has fewer loops or fewer
+arrays. The counts are of loops, arrays and calls, each by how many loops it stands in, and
+they include what the called functions do. Calls alone never decide. So each replacement
+lowers a count, and no set of theorems can go in a circle. One body takes at most 64.
+Where several theorems fit, the cheapest side wins, and then the module's path and the line
+decide. Nothing is timed, so two builds of one source are the same.
+
+`vyrn_lower::join::swapped` runs on a decided body before the loops are joined. It looks for
+the rows of the dearer side, and leaves the code as written if
+
+- one of the two sides, with the functions given to it, prints, writes, reads what others
+  write, may fail or may not end,
+- another row reads what the replaced rows make,
+- a row between them changes what they read,
+- a function given to the call is not known, as a parameter of the caller.
+
+A theorem of an imported module is proved in the build of the program that may use it, once
+for all its uses. A proof takes some laws for granted: that `==` of a `K: Eq` is equality,
+and the theorems of a protocol. So a theorem with such a bound is used only for a type that
+is proved to keep those laws. An `intrinsic` theorem has no proof, and is never used.
+
+The logic kernel checks the theorem, and the ownership kernel checks the new body. No proof
+covers the step between them: that the rows found are the theorem's side.
+
+`vyrn why --cost` names each theorem that replaces code, with what the code then has fewer
+of, and says why one that fits is not used. `examples/provedswaps.vyrn` shows both.
+`vyrn debug` runs the code as written. Not covered yet: a theorem of std that the program
+does not cite, and a dearer side that holds a lambda.
+
 ### Joined loops
 
 `vyrn_lower::join` runs one loop where the source has a loop that pushes to an
@@ -1037,9 +1077,14 @@ set 0:
 
 A group is 64 lanes, and a lane past the number of lanes stores nothing. A
 callee is one SPIR-V function per set of arrays it reads, because a buffer is
-no value a function takes. The device needs `shaderInt64`,
-`storageBuffer8BitAccess` and `storageBuffer16BitAccess` where a kernel uses such
-an integer.
+no value a function takes.
+
+The bytes hold two forms of a kernel, each a module after its number of words. The first
+uses `shaderInt64`, `storageBuffer8BitAccess` and `storageBuffer16BitAccess` where the
+kernel has such an integer. The second (`Module.plain`) needs none of them: an integer of
+64 bits is two words, and an array with elements of 8 or 16 bits is an array of words, where
+a store clears its bits and sets them by two atomic steps. `gpu.c` runs the first form whose
+capabilities the device has (`pick_form`).
 
 `spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
 that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
@@ -1072,10 +1117,11 @@ knows before its first fill.
 
 `device` is a set of bits, one for each device of the host's list. A library may also hand
 its host a table of its own by the intrinsic `askDevice(work, host)`, which returns the
-table with what the host wrote into it. `std/gpu` reads each device's name and kind that
-way, and picks and orders devices in Vyrn (`listed`).
+table with what the host wrote into it. `std/gpu` reads what each device says of itself that
+way (`DeviceInfo`), and picks and orders devices in Vyrn (`listed`).
 
-If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
+A `Gpu` has one bit. `DeviceGroup` calls the `Shares` members of its devices' type, which
+`std/gpu` answers with the bits of all. If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
 lanes, and then half of its share of the rest by its measured speed. A kernel stores its
 results from element 0 and gets its first lane as an argument, so a part is the same
 module over a smaller array. An array the lanes change is copied to each device whole.
@@ -1087,7 +1133,8 @@ if a lane failed.
 A lane that fails a check leaves every function it is in, writes no result and
 sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
 the lanes in order on the CPU, so the first that fails prints its message there.
-Where none fails, the device was lost, and `fill` panics with that.
+Where none fails, no device ran the kernel. `fill` then asks the host why (`Asked::Why`) and
+panics with the text it writes into the table. The emitter asks the same for a `parallel` loop.
 
 `std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
 compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
@@ -1123,8 +1170,8 @@ with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back if no
 lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
-barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach, through the instances of
+generic functions too (`World::runners`), the intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
 among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 

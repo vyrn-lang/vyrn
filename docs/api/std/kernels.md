@@ -48,6 +48,51 @@ The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn 
 its own elements of an array from outside the loop, so the turns may run at once, and
 the loop gives what it gives in order.
 
+## DeviceKind
+
+```vyrn
+type DeviceKind = "discrete" | "integrated" | "virtual" | "software" | "other"
+```
+
+How a device is attached to the machine: `"other"` if its driver does not say.
+
+## DeviceInfo
+
+```vyrn
+type DeviceInfo = { name: String, kind: DeviceKind, largestArray: Int64, maker: Option<String>, driver: Option<String>, id: Option<String>, memory: Option<Int64>, freeMemory: Option<Int64> }
+```
+
+What a device says of itself. It says nothing about what a kernel may use: the device's type
+does.
+
+### `name: String`
+
+The name its driver gives it.
+
+### `largestArray: Int64`
+
+The bytes of the largest array a kernel can read or return.
+
+### `maker: Option<String>`
+
+The company that made it; `None` if std does not know its number.
+
+### `driver: Option<String>`
+
+The driver and its version, as the driver writes them.
+
+### `id: Option<String>`
+
+A name that is the same after a restart, unless the card moved to another slot.
+
+### `memory: Option<Int64>`
+
+The bytes of its largest memory. An integrated device shares it with the CPU.
+
+### `freeMemory: Option<Int64>`
+
+The bytes of it the program may still take. Other programs change it.
+
 ## Turns
 
 ```vyrn
@@ -142,6 +187,38 @@ fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap +
 ```
 
 The answers of the runs folded by `f` from `zero`: what `reduce` answers.
+
+## Shares
+
+```vyrn
+protocol Shares { fn fillTogether(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn sendTogether(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>; fn lanesTogether(each: Array<Self>, n: Int64) -> Turns }
+```
+
+A device that can share one kernel with others of its type. Each member is one of `Kernels`
+for all of `each` together, and gives what one of them would.
+
+## DeviceGroup
+
+```vyrn
+type DeviceGroup<D> = { each: Array<D> }
+```
+
+Devices of one type that run each kernel together. A faster one takes more of the lanes, and
+the results are those of one device.
+
+## DeviceGroup.of
+
+```vyrn
+fn DeviceGroup.of<D>(each: Array<D> where value.length > 0) -> DeviceGroup<D>
+```
+
+## DeviceGroup.devices
+
+```vyrn
+fn DeviceGroup.devices<D>(self: DeviceGroup<D>) -> Array<D>
+```
+
+The devices in it.
 
 ## Cpu
 

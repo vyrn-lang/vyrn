@@ -1,0 +1,22 @@
+/// Each item of `xs` through `f`.
+export fn mapped<A, B>(xs: Array<A>, f: fn(A) -> B) -> Array<B> {
+    let mut out: Array<B> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+/// Whether `p` takes an item of `xs`. It stops at the first.
+export fn anyOf<A>(xs: Array<A>, p: fn(A) -> Bool) -> Bool {
+    for x in xs {
+        if p(x) { return true }
+    }
+    return false
+}
+
+/// It is wrong: the answer depends on `f`. The proof fails, so no build uses it.
+export theorem anyMapped<A>(xs: Array<A>, f: fn(A) -> A, p: fn(A) -> Bool)
+where anyOf(mapped(xs, f), p) == anyOf(xs, p) {
+    rfl
+}
