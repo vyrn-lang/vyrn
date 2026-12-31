@@ -419,7 +419,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "Stream",
     "Task",
     "Array",
-    "SmallArray",
+    "BoundedArray",
     "Simd",
     "Map",
     "Option",

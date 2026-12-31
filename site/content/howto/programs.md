@@ -7,7 +7,7 @@ order: 4
 
 ## In the repository {#repository}
 
-The directory [examples](https://github.com/vyrn-lang/vyrn/tree/main/examples) contains more than 350 programs. Most of them test a single rule of the compiler. The ones below are complete programs.
+The directory [examples](https://github.com/vyrn-lang/vyrn/tree/main/examples) contains more than 350 programs. Most of them test a single rule of the compiler. The ones below are complete programs. A link to one opens it in the playground, which has a button to its page on GitHub.
 
 ## Whole projects {#projects}
 

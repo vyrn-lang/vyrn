@@ -46,7 +46,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@tallyBytes", Memory, "Map: tally keyed by raw bytes; the key exists only on a miss"),
     ("@at", Memory, "Array: indexed read; also traps out of bounds"),
     ("@list", Memory, "a fixed and a growable array share one representation"),
-    ("@toArray", Memory, "SmallArray: copy the inline/spilled buffer out"),
+    ("@toArray", Memory, "BoundedArray: copy the inline/spilled buffer out"),
     ("@pop", Memory, "Array: shrink by one, writing back through the binding"),
     ("@swapRemove", Memory, "Array: swap-and-shrink; also traps"),
     ("@replace", Memory, "Array: store in place, the old element out; also traps"),

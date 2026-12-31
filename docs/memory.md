@@ -45,8 +45,10 @@ not yield `st` releases it at the join. `xs = if c { xs.push(1) } else { xs }`
 hands `xs` back to itself and stays legal.
 
 A value that owns no heap (a number, a `Bool`, a record or union of them)
-copies on `let` and on assignment. It still moves into a `consume` parameter:
-a `consume` parameter always takes its argument, whatever the type.
+copies on `let` and on assignment. A number, a `Bool` or another built-in value
+that owns no heap is copied into a `consume` parameter too, and `f(consume n)`
+gives it up. A record or a union still moves there, because its declaration may
+make it a right that is used once.
 
 ## `.copy()` is the only way to have two
 
@@ -176,7 +178,7 @@ fn atSet(modify self, i: Int64) -> modify T {
 
 This is a projection. The body is a prologue of statements and one final
 `return <place>`, where the place is a field and element chain rooted in
-`self`. A projection is never called: its body is inlined at the access site,
+`self`, or an `if` whose arms are two such places. A projection is never called: its body is inlined at the access site,
 so the borrow cannot outlive the expression that reads it. `a[i]` uses `at`,
 `a[i] = v` uses `atSet`, and `for` uses `nth`; any other name is called as
 `x.name(args)`. A projection on a free function is refused, because a free
@@ -570,7 +572,7 @@ ended, the rest.
 
 The target is wasm32. A pointer is 4 bytes.
 
-- The `intrinsic type` declarations of `Array`, `SmallArray` and `Map` in
+- The `intrinsic type` declarations of `Array`, `BoundedArray` and `Map` in
   std state each header's fields in run-time order, and the emitter reads
   them through `prelude::layouts`. An `Int32` field is an address.
   `std/runtime` loads a field as `load64At(base, "Array.len")`; the core

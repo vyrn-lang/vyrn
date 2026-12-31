@@ -1,5 +1,5 @@
 fn spare<N: UInt32>() -> Int64 {
-    let xs: SmallArray<Int64, N - 3> = []
+    let xs: BoundedArray<Int64, N - 3> = []
     return xs.length
 }
 

@@ -1,0 +1,62 @@
+// An array literal builds a value of any type with a `FromItems` impl.
+
+import { print } from "std/io"
+import { Set } from "std/set"
+
+type Stack<T> = { items: Array<T>, most: Int64 }
+
+impl<T> FromItems for Stack<T> {
+    type Item = T
+    fn fromItems<N: UInt32>(items: consume Array<T, N>) -> Stack<T> {
+        let mut all: Array<T> = []
+        for x in consume items {
+            all.push(x)
+        }
+        return Stack { items: all, most: Int64(N) }
+    }
+}
+
+type Names = Stack<String>
+
+fn total(s: Stack<Int64>) -> Int64 {
+    let mut sum = 0
+    for x in s.items {
+        sum += x
+    }
+    return sum
+}
+
+fn count<T>(s: Stack<T>) -> Int64 {
+    return s.items.length
+}
+
+fn pair<T>(a: consume T, b: consume T) -> Stack<T> {
+    return [a, b]
+}
+
+fn main() -> Int64 {
+    let seen: Set<String> = ["b\{1}", "a", "b\{1}"]
+    print(seen)
+    print(seen == ["a", "b1"])
+
+    // The elements take the type the impl gives them.
+    let bytes: Stack<UInt8> = [1, 2, 255]
+    print(bytes.items[2])
+    print(total([1, 2, 3]))
+    print(count(["x", "y"]))
+
+    // An alias, a literal in a literal, functions and an empty literal.
+    let names: Names = ["Ann \{1}"]
+    print(names.items[0])
+    let nested: Stack<Stack<String>> = [["i\{1}"], [], ["j", "k"]]
+    print("\{nested.most} \{nested.items[2].items[1]}")
+    let steps: Stack<fn(Int64) -> Int64> = [x -> x + bytes.most, x -> x * 2]
+    let step = steps.items[0]
+    print(step(1))
+    print(pair("p\{1}", "q\{2}").items[1])
+
+    // With no type to build, a literal is an array.
+    let plain = [1, 2]
+    print(plain.length)
+    return 0
+}

@@ -1,0 +1,37 @@
+// The search for the place stops at 1, so a value that belongs first is put second.
+import { Order, Desc, Asc, Elem, before, sorted } from "std/order"
+
+fn sortDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+    let mut down: Array<Elem<O>> = []
+    down.reserve(n)
+    let mut left = n
+    while left > 0 && xs.length > 0
+    where all(k in 1..down.length, !before<O>(down[k - 1], down[k])) {
+        let mut carried = xs.swapRemove(xs.length - 1)
+        let mut at = down.length
+        while at > 1 && before<O>(down[at - 1], carried)
+        where 0 <= at && at <= down.length && all(k in at..down.length, before<O>(down[k], carried)) {
+            at = at - 1
+        }
+        while at < down.length
+        where 0 <= at && at <= down.length
+        && all(k in 1..at, !before<O>(down[k - 1], down[k]))
+        && all(k in at + 1..down.length, !before<O>(down[k - 1], down[k]))
+        && (at >= 1 ==> all(k in at - 1..at, !before<O>(down[k], carried)))
+        && (down.length >= at + 1 ==> all(k in at..at + 1, !before<O>(carried, down[k]))) {
+            carried = down.replace(at, carried)
+            at = at + 1
+        }
+        down.push(carried)
+        left = left - 1
+    }
+    return down
+} proof {
+    case result => omega
+}
+
+fn main() -> Int64 {
+    let mut xs: Array<Int64> = [2, 3, 1]
+    let down = sortDown<Asc<Int64>>(xs, 3)
+    return down.length
+}

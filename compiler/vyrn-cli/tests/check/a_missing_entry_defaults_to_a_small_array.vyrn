@@ -1,0 +1,5 @@
+import { SmallArray } from "std/smallarray"
+fn main() -> Int64 {
+    let few: Map<String, SmallArray<String, 2>> = [:]
+    return (few["a"] ?? []).length + (few["b"] ?? ["x"]).length
+}

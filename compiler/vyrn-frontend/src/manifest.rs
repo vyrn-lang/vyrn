@@ -257,6 +257,16 @@ pub fn languages_of(
     languages(doc.get("languages"), slash_dir, exists)
 }
 
+/// Reads the `dependencies` key of the manifest text `json`, each alias with
+/// its specifier. It serves the host [`languages_of`] serves.
+pub fn dependencies_of(json: &str) -> Result<Vec<(String, String)>, String> {
+    str_map(
+        &crate::schema::parse_json(json)?,
+        "dependencies",
+        "names to version strings",
+    )
+}
+
 /// The toolchain's own languages: entries before a project's, so a project's
 /// entry over the same file wins. Their globs match anywhere.
 const DEFAULT_LANGUAGES: [(&str, &str); 1] = [("**/*.syntax", "std/grammar")];
@@ -648,6 +658,25 @@ fn settings(v: Option<&Json>, at: &str) -> Result<Vec<(String, String)>, String>
         .collect()
 }
 
+/// Reads the key `k` of a manifest, an object of strings that maps `what`.
+/// A present key of another shape is refused, not read as empty; empty would
+/// surface later as an unrelated "cannot resolve import".
+fn str_map(doc: &Json, k: &str, what: &str) -> Result<Vec<(String, String)>, String> {
+    let Some(v) = doc.get(k) else {
+        return Ok(Vec::new());
+    };
+    (object(v, k, " of strings")?.iter())
+        .map(|(name, v)| match v {
+            Json::Str(s) => Ok((name.clone(), s.clone())),
+            other => Err(format!(
+                "`{k}.{name}` must be a string, found {} \u{2014} vyrn.json's \
+                 `{k}` maps {what}",
+                json_kind(other)
+            )),
+        })
+        .collect()
+}
+
 /// The entries of `v`, the value of the key `at`.
 fn object<'a>(v: &'a Json, at: &str, of: &str) -> Result<&'a [(String, Json)], String> {
     match v {
@@ -667,34 +696,6 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     let str_key = |k: &str| match doc.get(k) {
         Some(Json::Str(s)) => Some(s.clone()),
         _ => None,
-    };
-    // A present `dependencies` or `toolchain` that is not an object of strings is
-    // refused, not read as empty; empty would surface later as an unrelated
-    // "cannot resolve import".
-    let str_map = |k: &str, what: &str| -> Result<Vec<(String, String)>, String> {
-        match doc.get(k) {
-            None => Ok(Vec::new()),
-            Some(Json::Obj(entries)) => {
-                let mut out = Vec::new();
-                for (name, v) in entries {
-                    match v {
-                        Json::Str(s) => out.push((name.clone(), s.clone())),
-                        other => {
-                            return Err(format!(
-                                "`{k}.{name}` must be a string, found {} \u{2014} vyrn.json's \
-                                 `{k}` maps {what}",
-                                json_kind(other)
-                            ))
-                        }
-                    }
-                }
-                Ok(out)
-            }
-            Some(other) => Err(format!(
-                "`{k}` must be an object of strings, found {}",
-                json_kind(other)
-            )),
-        }
     };
     // A present list key that is not an array of strings is refused, as a map
     // key is.
@@ -716,7 +717,7 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
             )),
         }
     };
-    let dependencies = str_map("dependencies", "names to version strings")?;
+    let dependencies = str_map(&doc, "dependencies", "names to version strings")?;
     let settings = settings(doc.get("settings"), "settings")?;
     let build_settings = match doc.get("build") {
         None => Vec::new(),
@@ -739,7 +740,7 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     })?;
     // An unknown tool name is refused where it is written: a typo that declared
     // nothing would leave the build on PATH, a silent fallback.
-    let toolchain = str_map("toolchain", "names to version strings")?;
+    let toolchain = str_map(&doc, "toolchain", "names to version strings")?;
     for (name, _) in &toolchain {
         if !crate::toolpin::KNOWN_TOOLS.contains(&name.as_str()) {
             return Err(crate::toolpin::unknown_tool(name));
@@ -841,12 +842,17 @@ impl Lock {
     /// not an unpinned project: an unpinned specifier is fetched and re-pinned to
     /// whatever arrives. A missing file is `Ok`: never pinned.
     pub fn load(path: PathBuf) -> Result<Lock, String> {
-        let mut entries: BTreeMap<String, (String, String)> = BTreeMap::new();
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         };
+        Lock::parse(path, &text)
+    }
+
+    /// Reads `text`, the lock at `path`, for a host that holds the file itself.
+    pub fn parse(path: PathBuf, text: &str) -> Result<Lock, String> {
+        let mut entries: BTreeMap<String, (String, String)> = BTreeMap::new();
         let mut laws = String::new();
         for (i, line) in text.lines().enumerate() {
             let no = i + 1;
@@ -888,6 +894,15 @@ impl Lock {
     /// Returns the lock beside the manifest in `project_dir`.
     pub fn in_project(project_dir: &str) -> Result<Lock, String> {
         Lock::load(Path::new(project_dir).join("vyrn.lock"))
+    }
+
+    /// The URL and the sha256 of `spec`. Only a build pins a specifier.
+    pub fn pin(&self, spec: &str) -> Result<&(String, String), String> {
+        self.entries.get(spec).ok_or_else(|| {
+            format!(
+                "`{spec}` is not pinned in vyrn.lock \u{2014} run `vyrn check` once to fetch it"
+            )
+        })
     }
 
     /// Writes this lock's changes over the file as it is now, so a pin another

@@ -1303,6 +1303,18 @@ pub struct Stated {
     pub says: Arc<str>,
 }
 
+impl Stated {
+    /// The atom in an instance of its function: the call it makes at the type
+    /// arguments `subst` gives.
+    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        if let Head::Call(_, ts) = &mut self.atom.head {
+            for t in ts {
+                *t = crate::types::substitute_bound(t, subst);
+            }
+        }
+    }
+}
+
 impl Opaque {
     /// The atom with each name replaced as [`Atom::with`] replaces it.
     pub fn with(&self, by: &dyn Fn(usize) -> Option<Val>) -> Option<Opaque> {

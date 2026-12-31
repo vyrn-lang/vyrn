@@ -1954,7 +1954,7 @@ fn invariants(
         matches!(
             resolve(t),
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
         )
     };
     let mut of: BTreeSet<RecordFact> = BTreeSet::new();

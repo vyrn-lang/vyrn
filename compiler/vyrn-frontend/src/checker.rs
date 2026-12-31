@@ -392,7 +392,7 @@ pub fn reserved(name: &str) -> bool {
 }
 
 /// Whether the parser reads `name` as a built-in type wherever a type stands.
-fn type_word(name: &str) -> bool {
+pub(crate) fn type_word(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_uppercase()) && crate::lexer::CONTEXTUAL.contains(&name)
 }
 
@@ -1816,14 +1816,16 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             // argument's value at the site, with nowhere to write.
             let modifies =
                 f.params.first().map(|p| p.capability) == Some(crate::ast::Capability::Modify);
-            let root = crate::project::place_root(y);
-            let read_root = modifies
-                && root.as_ref().is_some_and(|r| {
-                    f.params
-                        .iter()
-                        .any(|p| p.name == *r && p.capability != crate::ast::Capability::Modify)
-                });
-            if root.is_none() || read_root {
+            let places = crate::project::arms(y);
+            let no_place = places.iter().any(|y| {
+                crate::project::place_root(y).is_none_or(|r| {
+                    let read = |p: &crate::ast::Param| {
+                        p.name == r && p.capability != crate::ast::Capability::Modify
+                    };
+                    modifies && f.params.iter().any(read)
+                })
+            });
+            if no_place {
                 push(cerr_at!(
                     f.line,
                     f.name_span(checker.spellings),
@@ -1846,7 +1848,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
                 push(s);
             }
             if modifies {
-                checker.stores_through(y);
+                places.iter().for_each(|y| checker.stores_through(y));
             }
             for s in checker.errors.borrow_mut().drain(..) {
                 push(s);
@@ -1969,16 +1971,17 @@ fn rooted_where_the_site_owns<'s>(
             }
         }
     }
-    match crate::project::place_root(y) {
-        Some(root) if roots.contains(&root) => {}
-        Some(root) => push(cerr_at!(
+    let foreign = (crate::project::arms(y).into_iter())
+        .filter_map(crate::project::place_root)
+        .find(|root| !roots.contains(root));
+    if let Some(root) = foreign {
+        push(cerr_at!(
             f.line,
             f.name_span(sp),
             ProjectionForeignRoot,
             name = f.name,
             root
-        )),
-        None => {}
+        ));
     }
 }
 
@@ -2913,8 +2916,14 @@ impl<'a> Checker<'a> {
                 got = args.len() - 1
             ));
         }
+        // The receiver may name the caller's own `N`, which is not the impl's.
+        let pairs = self.rename_apart(&imp.type_params);
+        let head = crate::types::substitute(&imp.ty, pairs.as_slice());
         let mut subst: HashMap<String, Bound> = HashMap::new();
-        self.unify(&imp.ty, recv, &mut subst, line)?;
+        self.unify(&head, recv, &mut subst, line)?;
+        let subst: HashMap<String, Bound> = (pairs.iter())
+            .filter_map(|(tp, f)| Some((tp.name.clone(), subst.remove(f)?)))
+            .collect();
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
             let got = self.expr(arg, scope, Some(&want), fn_ret)?;
@@ -5184,6 +5193,26 @@ impl<'a> Checker<'a> {
         Some(ty.clone())
     }
 
+    /// The `fromItems` of the impl through which an array literal expected as
+    /// `ty` builds it, and the impl's type arguments, up to the first that
+    /// `ty` leaves open. `None` where no impl is for `ty`.
+    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>)> {
+        let role = crate::prelude::Role::FromItems;
+        if !self.impls.has_member(role.name(), ty, role.member(0)) {
+            return None;
+        }
+        let key = crate::types::type_key(ty)?;
+        let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
+        let mut solved = HashMap::new();
+        crate::types::solve_param(&imp.ty, ty, &mut solved);
+        let given = |tp: &TypeParam| match solved.remove(&tp.name)? {
+            Bound::Type(t) if !self.open_params(&t).is_empty() => None,
+            b => b.arg(),
+        };
+        let args = imp.type_params.iter().map_while(given).collect();
+        Some((imp.member(role.member(0))?, args))
+    }
+
     /// Whether an integer literal expected as `ty` builds it through its
     /// `FromNat` impl.
     fn from_nat(&self, ty: &Type) -> bool {
@@ -5909,7 +5938,9 @@ impl<'a> Checker<'a> {
         let ty = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
         if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
             self.record_projection(p, scope, fn_ret, |c, sc| {
-                c.record_modify_place(&p.place, sc, fn_ret, line)
+                for place in crate::project::arms(&p.place) {
+                    c.record_modify_place(place, sc, fn_ret, line);
+                }
             });
         }
     }
@@ -6563,6 +6594,12 @@ impl<'a> Checker<'a> {
                 Ok(Type::option(Type::Named(name.clone().into())))
             }
             Expr::ArrayLit { elems, line, id: _ } => {
+                if let Some((ty, (callee, args))) =
+                    expected.and_then(|t| Some((t, self.from_items(t)?)))
+                {
+                    let call = self.expansions.from_items(expr, ty, callee, args);
+                    return self.expr(call, scope, Some(ty), fn_ret);
+                }
                 // Match the resolved expectation: it may be an alias.
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
@@ -6573,7 +6610,7 @@ impl<'a> Checker<'a> {
                     return match expected {
                         Some(t) if t.array_of().is_some() => Ok(t.clone()),
                         Some(t) => match t.as_intrinsic() {
-                            Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
+                            Some((Intrinsic::BoundedArray, ..)) => Ok(t.clone()),
                             Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
                             None => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
                         },
@@ -6627,8 +6664,8 @@ impl<'a> Checker<'a> {
                     self.prove_coercion(e, &elem_ty, *line)?;
                     self.prove_string_interpolation(e, &elem_ty, scope, fn_ret, *line)?;
                 }
-                if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
-                    Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
+                if let Some((Intrinsic::BoundedArray, _, n)) = expected.and_then(Type::as_inline) {
+                    Ok(Type::inline(Intrinsic::BoundedArray, elem_ty, n))
                 } else if grows {
                     Ok(Type::array(elem_ty))
                 } else {
@@ -7437,6 +7474,15 @@ impl<'a> Checker<'a> {
     ) -> Result<Type, Diagnostic> {
         let joined = match result.take() {
             None => bty,
+            // A type the caller has not solved, as the receiver of a member
+            // of `SmallArray<T, N>` is expected, takes the arm's own.
+            Some(rt)
+                if crate::types::decl_name(&rt) == crate::types::decl_name(&bty)
+                    && self.open_params(&bty).is_empty()
+                    && !self.open_params(&rt).is_empty() =>
+            {
+                bty
+            }
             // Two records of other names, and a record and a union, join by
             // name before one is read as the other by its fields.
             Some(rt) if self.by_name(&rt, &bty) => {
@@ -7588,7 +7634,9 @@ impl<'a> Checker<'a> {
                 (self.literal_int(other)).is_some_and(|t| t != Type::Int) || self.from_nat(other)
             }
             Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
-            Expr::ArrayLit { .. } => self.base(other).elem().is_some(),
+            Expr::ArrayLit { .. } => {
+                self.base(other).elem().is_some() || self.from_items(other).is_some()
+            }
             Expr::MapLit { .. } => self.base(other).map_of().is_some(),
             e if vector::unsized_call(e) => vector::of(&self.base(other)).is_some(),
             e if is_none(e) => crate::types::option_payload(&self.base(other)).is_some(),
@@ -9289,12 +9337,12 @@ impl<'a> Checker<'a> {
                 self.grow(name, &at, &Type::array(elem), scope)?;
             }
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
-            // a `SmallArray<T, N>` binding.
+            // a `BoundedArray<T, N>` binding.
             let base = self.base(&at);
             let at_n = base.as_intrinsic();
             let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, at_n) {
                 (t, _) if let Some(inner) = t.array_of() => (inner.clone(), Box::new(Type::array)),
-                (_, Some((k @ Intrinsic::SmallArray, inner, n))) => {
+                (_, Some((k @ Intrinsic::BoundedArray, inner, n))) => {
                     let n = Arg::Const(n.clone());
                     let head = Head::Intrinsic(k);
                     (
@@ -9312,7 +9360,12 @@ impl<'a> Checker<'a> {
                     if err {
                         return Ok(Type::Err);
                     }
-                    if crate::types::option_payload(other).is_some() {
+                    let missing = crate::types::option_payload(other);
+                    let list = |t: &Type| {
+                        let t = self.base(t);
+                        t.array_of().is_some() || t.as_intrinsic().is_some()
+                    };
+                    if missing.is_some_and(list) {
                         let entry = match &args[0] {
                             Expr::Call { args, .. } if args.len() == 2 => {
                                 let on = self.expr(&args[0], scope, None, fn_ret)?;
@@ -9416,18 +9469,6 @@ impl<'a> Checker<'a> {
                 }
             }
             return Ok(elem);
-        }
-        // The one conversion from `SmallArray<T, N>` to `Array<T>`.
-        if name == "@toArray" {
-            let at = self.expr(&args[0], scope, None, fn_ret)?;
-            let elem = match self.base(&at) {
-                Type::Err => return Ok(Type::Err),
-                other => match other.as_intrinsic() {
-                    Some((Intrinsic::SmallArray, e, _)) => e.clone(),
-                    _ => return Err(cerr!(line, ToArrayReceiver, other)),
-                },
-            };
-            return Ok(Type::array(elem));
         }
         // An interpolation's join (`parser::template`): every piece is a
         // `String`, at any count.
@@ -10241,7 +10282,7 @@ impl<'a> Checker<'a> {
             }
             let rty = crate::types::substitute(ret, &subst);
             // A constant argument builds the instance's types, which the
-            // declaration's own check never saw: `SmallArray<T, N>` at `N = 0`.
+            // declaration's own check never saw: `BoundedArray<T, N>` at `N = 0`.
             if (type_params.iter()).any(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor)) {
                 for t in params.iter().chain([ret]) {
                     self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
@@ -12628,17 +12669,14 @@ mod tests {
     }
 
     #[test]
-    fn smallarray_basic_surface_type_checks() {
+    fn a_bounded_arrays_basic_surface_type_checks() {
         let src = "fn main() -> Int64 {\n\
-             let mut xs: SmallArray<Int64, 4> = []\n\
+             let mut xs: BoundedArray<Int64, 4> = []\n\
              xs.push(1)\n\
              xs.push(2)\n\
              xs[0] = 9\n\
-             let a = xs.toArray()\n\
              let p = match xs.pop() { Some(v) => v, None => 0 }\n\
              let r = xs.swapRemove(0)\n\
-             drop a\n\
-             drop xs\n\
              return xs.length + p + r }";
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }

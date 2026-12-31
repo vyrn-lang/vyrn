@@ -155,7 +155,7 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         }
         Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
         // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
-        // `SmallArray`, `Template`, `Fn`, `Param`, `Unit`, `Never`,
+        // `BoundedArray`, `Template`, `Fn`, `Param`, `Unit`, `Never`,
         // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
         other => match other.as_inline() {
             Some((Intrinsic::ArrayN, inner, n)) if !decode => {
@@ -472,7 +472,7 @@ mod tests {
             Type::app("Box", [Type::Int]),
             Type::array(Type::Int),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
-            Type::inline(Intrinsic::SmallArray, Type::Int, 4),
+            Type::inline(Intrinsic::BoundedArray, Type::Int, 4),
             Type::map(Type::string(), Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),

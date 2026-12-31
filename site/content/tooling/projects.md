@@ -94,7 +94,7 @@ The [playground](/play.html) opens a public repository from GitHub, GitLab, Code
 
 The file opens with completion, types and errors, and the page has a button to the same file on its host. Edits stay in the reader's browser.
 
-A dependency of `vyrn.json` is not loaded, so a file that imports one shows an error there.
+The packages in `vyrn.json` load too, if the repository holds its `vyrn.lock` and they come from one of these hosts. A package whose text does not match the hash in the lock is refused.
 
 ## C libraries {#c}
 

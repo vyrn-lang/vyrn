@@ -151,7 +151,7 @@ fn sections() -> Vec<Section> {
         sec("fn try_construct", Decision, Neither),
         sec("fn chain_open", Mapping, Neither),
         sec("fn map_into", Builtin, Neither),
-        sec("fn sa_parts", Builtin, Neither),
+        sec("fn bounded_each", Builtin, Neither),
         sec("fn at", Encoding, Neither),
         sec("struct Num", Mapping, Neither),
         sec("type Spill", Mapping, Neither),

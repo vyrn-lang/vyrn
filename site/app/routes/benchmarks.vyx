@@ -2,15 +2,15 @@
 import { Head } from "std/ui"
 import { pageHeadOf } from "../nav"
 import { Tab } from "std/components"
-import { axisPanels, nativeVsRust, benchMachine, benchRuns, envRows, run1File, run1Href } from "../bench"
+import { Panel, sections, benchMachine, benchRuns, envRows, run1File, run1Href } from "../bench"
 
 export fn head() -> Head {
     return pageHeadOf("/benchmarks")
 }
 
-fn programTabs() -> Array<Tab> {
+fn programTabs(panels: Array<Panel>) -> Array<Tab> {
     let mut out: Array<Tab> = []
-    for p in axisPanels() {
+    for p in panels {
         out.push(Tab { id: p.key.copy(), label: p.name.copy() })
     }
     return out
@@ -25,17 +25,22 @@ fn programTabs() -> Array<Tab> {
         <p class="pkgmeta">{{ benchMachine() }} · p50 and p99 of {{ benchRuns() }} runs</p>
     </section>
 
-    <section class="band" id="programs">
-        <h2>Results by program</h2>
-        <p>A lane is one engine's build, then its run at p50, with the hatch reaching p99; light grey is startup. A row is a deviation when Vyrn native is more than ten per cent off Rust, the noise of this machine.</p>
-        <Tabs class="tabset axes" label="Choose a program" :tabs="programTabs()">
-        <TabPane class="progrow lanebox" v-for="p in axisPanels()" :key="p.key" :id="p.key">
+    <section class="band" id="reading">
+        <h2>How to read a result</h2>
+        <p>A lane is one engine's build, then its run at p50, with the hatch reaching p99; light grey is startup. A row is a deviation when Vyrn native is more than ten per cent off Rust, the noise of this machine. If Rust does not run a program, the row compares Vyrn with the fastest engine that does.</p>
+    </section>
+
+    <section class="band" v-for="s in sections()" :key="s.about.id" :id="s.about.id">
+        <h2>{{ s.about.name }}</h2>
+        <p>{{ s.about.intro }} <a :href="s.about.source" rel="noreferrer">{{ s.about.credit }}</a></p>
+        <Tabs class="tabset axes" :label='"Choose a program of " + s.about.name' :tabs="programTabs(s.panels)">
+        <TabPane class="progrow lanebox" v-for="p in s.panels" :key="p.key" :id="p.key">
             <header>
-                <h3><a :href="p.game" rel="noreferrer">{{ p.name }}</a></h3>
+                <h3><a :href="p.page" rel="noreferrer">{{ p.name }}</a></h3>
                 <span class="size">N = {{ p.n }}</span>
-                <span v-if="p.spark.pts.length > 0"><Spark :spark="p.spark"/></span>
+                <span v-if="p.spark.traces.length > 0"><Spark :spark="p.spark"/></span>
                 <span class="spacer"></span>
-                <span class="bverdict">{{ nativeVsRust(p.key) }} Rust · {{ p.verdict }}</span>
+                <span class="bverdict">{{ p.ratio }} {{ p.base }} · {{ p.verdict }}</span>
             </header>
             <div><LaneChart :lanes="p.lanes" :label='"Time to an answer for " + p.name + ", fastest first"' :tail="true"/></div>
             <p class="bcause" v-if="p.cause.byteLength > 0"><b>{{ p.label }}</b> — {{ p.cause }}</p>
@@ -48,7 +53,7 @@ fn programTabs() -> Array<Tab> {
         <ul>
             <li>Plain C11, safe standard-library Rust, plain JavaScript under node and bun. No hand-written vector code and no threads.</li>
             <li>Vyrn wasm-opt is the WebAssembly build after <code>wasm-opt -O3</code>; plain Vyrn wasm is the module as the compiler writes it.</li>
-            <li>All seven print the same bytes. {{ benchRuns() }} runs per engine at its own defaults; p50 and p99 by nearest rank.</li>
+            <li>All engines of a program print the same bytes. {{ benchRuns() }} runs per engine at its own defaults; p50 and p99 by nearest rank.</li>
             <li>Build time and build peak memory are medians of three builds. Output is the shipped file: the executable, the <code>.wasm</code> module, or the source for node and bun.</li>
             <li>The harness runs by hand, not in CI. The record is <a :href="run1Href()" rel="noreferrer">{{ run1File() }}</a>; the line beside a program's name is Vyrn's time across all records.</li>
         </ul>

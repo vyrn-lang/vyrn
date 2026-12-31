@@ -11,6 +11,7 @@
 //! A constant and a lone parameter, the forms nearly every type holds, have
 //! their own variant, so building or cloning one allocates no term list.
 
+use crate::ast::{BinOp, Expr, Id};
 use std::fmt;
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -34,6 +35,23 @@ pub enum Atom {
     Max(Vec<Norm>),
     /// A constant past `i128`. It absorbs every operation and fits no kind.
     Overflow,
+}
+
+fn binary(op: BinOp, lhs: Expr, rhs: Expr, line: usize) -> Expr {
+    Expr::Binary {
+        op,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+        line,
+        id: Id::NEW,
+    }
+}
+
+/// `min(a, min(b, c))` for `Norm::MIN` and `[a, b, c]`.
+fn extremum(word: &str, ns: &[Norm], line: usize) -> Expr {
+    (ns.iter().map(|n| n.to_expr(line)))
+        .reduce(|a, b| Expr::call(word, vec![a, b], line))
+        .expect("an extremum has two arguments or more")
 }
 
 impl Norm {
@@ -64,6 +82,28 @@ impl Norm {
             },
             _ => Norm(Repr::Poly(terms)),
         }
+    }
+
+    /// The `Int64` expression whose value this is where each parameter it names is
+    /// in scope.
+    pub fn to_expr(&self, line: usize) -> Expr {
+        let of = |a: &Atom| match a {
+            Atom::Param(p) => Expr::var(p.clone(), line),
+            Atom::Div(a, b) => binary(BinOp::Div, a.to_expr(line), b.to_expr(line), line),
+            Atom::Rem(a, b) => binary(BinOp::Rem, a.to_expr(line), b.to_expr(line), line),
+            Atom::Min(ns) => extremum(Norm::MIN, ns, line),
+            Atom::Max(ns) => extremum(Norm::MAX, ns, line),
+            Atom::Overflow => Expr::int(i64::MAX),
+        };
+        let term = |(m, c): &(Vec<Atom>, i128)| {
+            let lead = (m.is_empty() || *c != 1).then(|| Expr::int(*c as i64));
+            (lead.into_iter().chain(m.iter().map(of)))
+                .reduce(|a, b| binary(BinOp::Mul, a, b, line))
+                .expect("a term is a constant or has an atom")
+        };
+        (self.terms().iter().map(term))
+            .reduce(|a, b| binary(BinOp::Add, a, b, line))
+            .unwrap_or_else(|| Expr::int(0))
     }
 
     /// The terms, sorted, with the constant's empty monomial first.

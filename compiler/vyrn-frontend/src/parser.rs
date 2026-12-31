@@ -114,6 +114,30 @@ impl Skimmed {
         Some(((open.line, open.col), (close.line, close.col)))
     }
 
+    /// The line and column of the last `}` of `f`'s declaration: of its proof
+    /// block where one follows its body, otherwise of its body. `None` when
+    /// the parse did not skim the body.
+    pub fn end(&self, f: &Function) -> Option<(usize, usize)> {
+        let (_, _, body, _) = self.body(f)?;
+        let after = &self.tokens[body.end..];
+        let proof = matches!(after, [w, b, ..] if b.tok == Tok::LBrace
+            && matches!(&w.tok, Tok::Ident(w) if w == "proof"));
+        let mut depth = 0usize;
+        let close = after.iter().skip(1).find(|t| {
+            match t.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        let last = match proof {
+            true => close?,
+            false => self.tokens[body.clone()].last()?,
+        };
+        Some((last.line, last.col))
+    }
+
     /// The line and column of the first token of `f`'s declaration, its first
     /// doc line or its `export` included, or `None` when the parse did not
     /// skim its body.
@@ -1621,7 +1645,7 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                self.type_param_binder(true);
+                let type_params = self.type_param_binder(true).0;
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1633,6 +1657,7 @@ impl<'a> Build<'a> {
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
+                    type_params,
                     exported,
                     doc,
                     line,
@@ -3552,9 +3577,8 @@ impl<'a> Build<'a> {
                     None => Type::array(inner),
                 }
             }
-            // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
-            // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" | "Simd" => {
+            // `BoundedArray<T, N>`: up to `N` elements, in place.
+            "BoundedArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
@@ -3562,7 +3586,7 @@ impl<'a> Build<'a> {
                 self.eat_close();
                 let k = match name {
                     "Simd" => Intrinsic::Simd,
-                    _ => Intrinsic::SmallArray,
+                    _ => Intrinsic::BoundedArray,
                 };
                 Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }

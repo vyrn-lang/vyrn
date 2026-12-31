@@ -1,1 +1,1 @@
-type S = SmallArray<Int64, 2> where value.length > 0
+type S = BoundedArray<Int64, 2> where value.length > 0

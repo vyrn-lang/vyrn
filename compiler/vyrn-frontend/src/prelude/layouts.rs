@@ -14,6 +14,14 @@ pub mod array {
     pub const CAP: usize = 1;
 }
 
+/// `BoundedArray`.
+pub mod bounded_array {
+    use super::LayoutPart;
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::I64, LayoutPart::Inline];
+    pub const LEN: usize = 0;
+    pub const INLINE: usize = 1;
+}
+
 /// `Map`.
 pub mod map {
     use super::LayoutPart;
@@ -25,19 +33,9 @@ pub mod map {
     pub const IDX: usize = 4;
 }
 
-/// `SmallArray`.
-pub mod small_array {
-    use super::LayoutPart;
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::I64, LayoutPart::I64, LayoutPart::Ptr, LayoutPart::Inline];
-    pub const LEN: usize = 0;
-    pub const CAP: usize = 1;
-    pub const DATA: usize = 2;
-    pub const INLINE: usize = 3;
-}
-
 /// Each type by name, with its fields' names and parts in declared order.
 pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
     ("Array", &["len", "cap"], array::PARTS),
+    ("BoundedArray", &["len", "inline"], bounded_array::PARTS),
     ("Map", &["keys", "vals", "len", "cap", "idx"], map::PARTS),
-    ("SmallArray", &["len", "cap", "data", "inline"], small_array::PARTS),
 ];

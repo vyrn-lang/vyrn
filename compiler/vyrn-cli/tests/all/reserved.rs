@@ -119,3 +119,76 @@ fn an_extern_takes_no_builtins_name() {
         assert!(got.contains(&want), "{got}");
     }
 }
+
+/// A type word converts where it is called, so no function takes one. The refusal names
+/// the declaration alone, in the root and in an imported module, though std's own text
+/// spells most of the words.
+#[test]
+fn no_function_takes_a_type_word() {
+    let dir = common::scratch("type-words");
+    let words: Vec<&str> = (vyrn_frontend::lexer::CONTEXTUAL.iter().copied())
+        .filter(|w| w.starts_with(|c: char| c.is_ascii_uppercase()))
+        .collect();
+    assert!(words.contains(&"Int64"), "{words:?}");
+    let main = "import { print } from \"std/io\"\n\
+                import { parseInt64 } from \"std/num\"\n\
+                fn main() -> Int64 {\n    print(parseInt64(\"1\") ?? 0)\n    return 0\n}\n";
+    let (own, root) = (dir.join("own.vyrn"), dir.join("root.vyrn"));
+    std::fs::write(&root, format!("import {{ one }} from \"./lib\"\n{main}")).unwrap();
+    for w in words {
+        let decl = format!("fn {w}(x: String) -> String {{ return x }}\n");
+        std::fs::write(&own, format!("{decl}{main}")).unwrap();
+        let lib = format!("{decl}export fn one() -> Int64 {{ return 1 }}\n");
+        std::fs::write(dir.join("lib.vyrn"), lib).unwrap();
+        for (f, at) in [(&own, "own.vyrn:1:4"), (&root, "lib.vyrn:1:4")] {
+            let got = vyrn("check", f);
+            let want = format!("{at}: `{w}` is a reserved name\n");
+            assert!(got.ends_with(&want) && got.lines().count() == 1, "{got}");
+        }
+    }
+}
+
+/// Beside another module's declaration of a builtin's name, imported as something else,
+/// the name still means the builtin.
+#[test]
+fn an_alias_leaves_the_builtin_its_name() {
+    let dir = common::scratch("alias-beside");
+    let write = |file: &str, text: &str| {
+        let f = dir.join(file);
+        std::fs::write(&f, text).unwrap();
+        f
+    };
+    write(
+        "lib.vyrn",
+        "export fn toJson(v: Int64) -> String { return \"mine\" }\n",
+    );
+    let f = write(
+        "r.vyrn",
+        "import { toJson as lj } from \"./lib\"\n\
+         import { print } from \"std/io\"\n\
+         type P = { a: Int64 }\n\
+         fn main() -> Int64 {\n    \
+         print(\"\\{lj(1)} \\{toJson(P { a: 1 })}\")\n    return 0\n}\n",
+    );
+    assert_eq!(vyrn("run", &f), "mine {\"a\":1}\n");
+    // The other rows take arguments of their own, so only the scope is read here.
+    for b in vyrn_frontend::prelude::builtins() {
+        let n = b.name;
+        if !n.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        write(
+            "lib.vyrn",
+            &format!("export fn {n}(v: Int64) -> Int64 {{ return v }}\n"),
+        );
+        let f = write(
+            "r.vyrn",
+            &format!(
+                "import {{ {n} as mine }} from \"./lib\"\n\
+                 fn main() -> Int64 {{\n    let x = {n}(1)\n    return mine(0)\n}}\n"
+            ),
+        );
+        let got = vyrn("check", &f);
+        assert!(!got.contains("is not in scope"), "{n}: {got}");
+    }
+}

@@ -1,12 +1,13 @@
 //! What each line of the open document costs, as inlay hints, and what the last profile counted,
 //! as code lenses.
 //!
-//! The rows are `vyrn why --cost`'s, read from [`Analysis::cost`]. In the full style
-//! the words are its words: the label is the row's few plain words, the tooltip its full text in Markdown. When the
-//! document's last `vyrn run --profile` matches its source ([`vyrn_lower::profile`]), each
-//! allocating row also shows the blocks that run made there, and each function the blocks it made.
-//! In the compact style ([`crate::compact_hints`]) a row is one glyph of [`vyrn_frontend::glyphs::GLYPHS`] with its
-//! count, and its hover says the result, what it rests on, and links to the full text.
+//! The rows are `vyrn why --cost`'s, read from [`Analysis::cost`]. In the full style the words
+//! are its words: the label is the row's few plain words, the tooltip its full text in Markdown.
+//! When the document's last `vyrn run --profile` matches its source ([`vyrn_lower::profile`]),
+//! each allocating row also shows the blocks that run made there, and each function the blocks
+//! it made. In the compact style ([`crate::compact_hints`]) a row is one glyph of
+//! [`vyrn_frontend::glyphs::GLYPHS`] with its count, and its hover says the result, what it
+//! rests on, and links to the full text.
 
 use lsp_types::{
     InlayHint, InlayHintLabel, InlayHintTooltip, MarkupContent, MarkupKind, Position, Range, Url,

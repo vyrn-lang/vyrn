@@ -739,7 +739,7 @@ fn main() -> Int64 {
             assert_eq!(run_multi(&root, &files), Ok(7), "{n}");
             let root = format!(
                 "import {{ z }} from \"./lib\" \n type {n} = UInt32 where value >= 1 \n\
-                 type Ring<T, N: {n}> = {{ items: SmallArray<T, N>, head: Int64 }} \n\
+                 type Ring<T, N: {n}> = {{ items: BoundedArray<T, N>, head: Int64 }} \n\
                  fn size<N: {n}>(r: Ring<Int64, N>) -> Int64 {{ return N + z() }} \n\
                  fn main() -> Int64 {{ let r: Ring<Int64, 4> = Ring {{ items: [], head: 0 }} \n\
                      return size(r) }}"

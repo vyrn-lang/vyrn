@@ -89,7 +89,8 @@ fn overContinue()
 fn overForIn()
   {
     let @t1! = fn ringList()
-    let @t2 = read @t1!.length
+    let @borrow = read @t1!
+    let @t2 = read @borrow.length
     let @t3 = lit 0
     loop
       let @t4 = prim lt(@t3, @t2)
@@ -97,8 +98,8 @@ fn overForIn()
       else
         break
       {
-        proved array-index @t1![@t3]  (line 63 #0)
-        let r = read @t1![@t3]
+        proved array-index @borrow[@t3]  (line 63 #0)
+        let r = read @borrow[@t3]
         let @t5 = prim add(@t3, lit 1)
         @t3 = @t5  (Nothing)
         do builtin print(read lit "seen")
