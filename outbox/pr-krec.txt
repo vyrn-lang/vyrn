@@ -1,0 +1,23 @@
+kind: pr
+head: kernel-records-by-field
+base: main
+title: fix(lower): a kernel takes a record by its fields, not by their order
+
+A GPU kernel no longer swaps the fields of a record that it passes to a function whose record declares them in another order.
+
+## What changed
+
+- Two records of the same fields are one type, whatever order each declares. A kernel took a record as its numbers in the declared order, so a call that passed `{ low, high }` to a parameter `{ high, low }` swapped the two on the GPU, without an error: 201 where the CPU gives 102.
+- `verdict::leaves` now lists the fields in memory order, which both records share.
+- `tests/gpu/records.vyrn` has such a call.
+
+## Numbers
+
+- compiler/*/src: +4, -3 lines. No std change, no pin moved.
+
+## Gates
+
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] the GPU tests on two lavapipe devices: 5 pass
+- [x] the census pins: 24 pass
+- [ ] the workspace tests and the other suites: CI runs them
