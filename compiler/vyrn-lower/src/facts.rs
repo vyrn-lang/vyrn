@@ -28,6 +28,7 @@ use std::rc::Rc;
 
 use vyrn_frontend::ast::FnId;
 use vyrn_frontend::core::Name;
+use vyrn_frontend::hash::QuickMap;
 
 /// A value the facts speak about: an integer name, the length of an array or
 /// String name (bytes for a String), or the length of a record name's array or
@@ -1358,7 +1359,7 @@ impl State {
             .collect();
         lengths.sort_unstable();
         lengths.dedup();
-        let mut best: HashMap<&[(Term, i64)], &Lin> = HashMap::new();
+        let mut best: QuickMap<&[(Term, i64)], &Lin> = QuickMap::default();
         for p in self.facts.iter() {
             let e = best.entry(p.terms.as_slice()).or_insert(p);
             if p.c < e.c {
@@ -1638,7 +1639,7 @@ pub struct Prover<'a> {
     /// the axioms of these.
     lengths: Vec<Term>,
     /// For each term list, the fact with the least constant.
-    best: HashMap<&'a [(Term, i64)], &'a Lin>,
+    best: QuickMap<&'a [(Term, i64)], &'a Lin>,
 }
 
 /// A premise of a search: a fact of the state, or a length axiom held

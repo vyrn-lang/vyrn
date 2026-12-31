@@ -486,6 +486,59 @@ fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rh
     }
 }
 
+/// Whether the call `rhs` of `b` may trap: by itself, or by a check or a trap of a
+/// body its calls reach. A function that reaches itself may, so the answer is the
+/// same whichever function is asked first.
+pub(crate) fn call_traps(world: &World, b: &Body, rhs: &Rhs) -> bool {
+    call_traps_under(world, b, rhs, &mut Vec::new())
+}
+
+fn call_traps_under(world: &World, b: &Body, rhs: &Rhs, open: &mut Vec<FnId>) -> bool {
+    if !matches!(rhs, Rhs::Call { .. }) {
+        return backtracks(rhs);
+    }
+    let Some(effects) = world.call_effects(rhs) else {
+        return true;
+    };
+    if effects.has(Effect::Trap) || unstated(world, world.ownership.proto.types(), b, rhs) {
+        return true;
+    }
+    let runs = match rhs {
+        Rhs::Call {
+            kind: Callee::Fn(_),
+            ..
+        } => world.summaries().runs(rhs),
+        Rhs::Call {
+            kind: Callee::Bound,
+            callee,
+            ..
+        } => world.fn_id(callee),
+        _ => return false,
+    };
+    runs.is_none_or(|f| fn_traps(world, f, open))
+}
+
+fn fn_traps(world: &World, f: FnId, open: &mut Vec<FnId>) -> bool {
+    let (Some(body), Some(Some(s))) = (world.body_at(f), world.bodies.get(&f)) else {
+        return true;
+    };
+    if let Some(t) = s.traps.get() {
+        return *t;
+    }
+    if open.contains(&f) {
+        return true;
+    }
+    open.push(f);
+    let traps = rows(&body.stmts).any(|(row, _)| match row {
+        St::Trap => true,
+        St::Check(c) => c.runs(),
+        St::Let(_, rhs) | St::Do { rhs, .. } => call_traps_under(world, body, rhs, open),
+        _ => false,
+    });
+    open.pop();
+    *s.traps.get_or_init(|| traps)
+}
+
 /// What a call row does about traps.
 enum Reach {
     /// It cannot trap: a builtin without the `trap` atom, a constructor, or

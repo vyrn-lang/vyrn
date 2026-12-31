@@ -1,0 +1,265 @@
+// A loop that pushes and the loop that reads the array run as one loop where no row
+// can tell. The line above each function says how many arrays the built program still
+// makes in it, which `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+let mut total: Int64 = 0
+
+type P = { name: String, at: Int64 }
+
+fn note(x: Int64) -> Int64 { total = total + x return total }
+fn double(x: Int64) -> Int64 { return x * 2 }
+fn odd(x: Int64) -> Bool { return x % 2 == 1 }
+
+// 0 left: the reader skips elements.
+fn skips(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { if i % 2 == 0 { out.push(i) } }
+    let mut sum = 0
+    for x in out { if x % 3 == 0 { continue } sum = sum + x }
+    return sum
+}
+
+// 0 left: each element is a string of its own.
+fn texts(n: Int64) -> Int64 {
+    let mut out: Array<String> = []
+    for i in 0..n { out.push("item \{i}") }
+    let mut sum = 0
+    for x in out { sum = sum + x.byteLength }
+    return sum
+}
+
+// 0 left: the reader builds text.
+fn joinedText(n: Int64) -> String {
+    let mut out: Array<String> = []
+    for i in 0..n { out.push("<\{i}>") }
+    let mut all = ""
+    for x in out { all = "\{all}\{x}" }
+    return all
+}
+
+// 1 left: both sides print, so their lines would mix.
+fn prints(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { print("make \{i}") out.push(i) }
+    let mut sum = 0
+    for x in out { print("read \{x}") sum = sum + x }
+    return sum
+}
+
+// 0 left: only the reader prints, and the maker always ends.
+fn readerPrints(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(i * i) }
+    for x in out { print("got \{x}") }
+    return n
+}
+
+// 0 left: only the maker prints, and the reader always ends.
+fn makerPrints(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { print("put \{i}") out.push(i * i) }
+    let mut sum = 0
+    for x in out { sum = sum + x }
+    return sum
+}
+
+// 1 left: the maker may end the program after the reader's first line.
+fn failsAfter(n: Int64, d: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(12 / (d - i)) }
+    for x in out { print("share \{x}") }
+    return n
+}
+
+// 1 left: the maker reads what the reader writes.
+fn shares(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    let mut sum = 1
+    for i in 0..n { out.push(i + sum) }
+    for x in out { sum = sum + x }
+    return sum
+}
+
+// 1 left: the reader reads the maker's last value.
+fn last(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    let mut m = 0
+    for i in 0..n { m = m + i out.push(i) }
+    let mut sum = 0
+    for x in out { sum = sum + x * m }
+    return sum
+}
+
+// 1 left: the array is named after the loop.
+fn after(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(i) }
+    let mut sum = 0
+    for x in out { sum = sum + x }
+    return sum + out.length
+}
+
+// 1 left: the reader stops early.
+fn early(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(i) }
+    let mut sum = 0
+    for x in out { if x > 3 { break } sum = sum + x }
+    return sum
+}
+
+// 1 left: the reader names the array it reads.
+fn itself(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(i) }
+    let mut sum = 0
+    for x in out { sum = sum + x * out.length }
+    return sum
+}
+
+// 0 left: the maker keeps a copy of what it pushes.
+fn again(n: Int64) -> Int64 {
+    let mut out: Array<String> = []
+    let mut s = "a"
+    for i in 0..n { s = "\{s}b" out.push(s.copy()) }
+    let mut sum = 0
+    for x in out { sum = sum * 3 + x.byteLength }
+    return sum + s.byteLength
+}
+
+// 0 left: the reader pushes to a second array, which a third loop reads.
+fn twice(n: Int64) -> Int64 {
+    let mut a: Array<Int64> = []
+    for i in 0..n { a.push(i) }
+    let mut b: Array<Int64> = []
+    for x in a { b.push(x * x) }
+    let mut sum = 0
+    for y in b { sum = sum + y }
+    return sum
+}
+
+// 1 left: the second array is read after its loop.
+fn keeps(n: Int64) -> Int64 {
+    let mut a: Array<String> = []
+    for i in 0..n { a.push("n\{i}") }
+    let mut b: Array<String> = []
+    for x in a { b.push(x.copy()) }
+    return b.length + b[0].byteLength
+}
+
+// 0 left: the pair stands in a loop.
+fn nested(n: Int64) -> Int64 {
+    let mut sum = 0
+    for k in 0..n {
+        let mut out: Array<Int64> = []
+        for i in 0..k { out.push(i * k) }
+        for x in out { sum = sum + x }
+    }
+    return sum
+}
+
+// 1 left: both sides use module state.
+fn state(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(note(i)) }
+    let mut sum = 0
+    for x in out { sum = sum + x * note(1) }
+    return sum
+}
+
+// 0 left: the calls do nothing else.
+fn calls(n: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { if odd(i) { out.push(double(i)) } }
+    let mut sum = 0
+    for x in out { sum = sum + double(x) }
+    return sum
+}
+
+// 0 left: a text is pushed on one path only.
+fn onePath(n: Int64) -> Int64 {
+    let mut out: Array<String> = []
+    for i in 0..n { let s = "a\{i}" if odd(i) { out.push(s) } }
+    let mut sum = 0
+    for x in out { sum = sum * 2 + x.byteLength }
+    return sum
+}
+
+// 0 left: the pushed text's name is written again.
+fn renamed(n: Int64) -> Int64 {
+    let mut out: Array<String> = []
+    let mut s = "a"
+    for i in 0..n { let t = "\{s}\{i}" out.push(s) s = t }
+    let mut sum = 0
+    for x in out { sum = sum * 2 + x.byteLength }
+    return sum + s.byteLength
+}
+
+// 0 left: each element holds a text.
+fn records(n: Int64) -> Int64 {
+    let mut out: Array<P> = []
+    for i in 0..n { out.push(P { name: "p\{i}", at: i }) }
+    let mut sum = 0
+    for p in out { sum = sum + p.name.byteLength * p.at }
+    return sum
+}
+
+// 0 left: each element is a literal.
+fn literals(n: Int64) -> Int64 {
+    let mut out: Array<String> = []
+    for i in 0..n { out.push("ab") }
+    let mut sum = 0
+    for x in out { if sum > 5 { continue } sum = sum + x.byteLength }
+    return sum
+}
+
+// 1 left: each element is an array, which the inner loop reads in place.
+fn rowsOf(n: Int64) -> Int64 {
+    let mut out: Array<Array<Int64>> = []
+    for i in 0..n { let mut row: Array<Int64> = [] for k in 0..i { row.push(k) } out.push(row) }
+    let mut sum = 0
+    for row in out { for v in row { sum = sum + v } }
+    return sum
+}
+
+// 0 left: the maker borrows a parameter's texts.
+fn words(ws: Array<String>) -> Int64 {
+    let mut out: Array<Int64> = []
+    for w in ws { out.push(w.byteLength) }
+    let mut best = 0
+    for x in out { if x > best { best = x } }
+    return best
+}
+
+// 1 left: the maker reads the array the reader pushes to.
+fn feeds(n: Int64) -> Int64 {
+    let mut seen: Array<Int64> = [1]
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(seen.length + i) }
+    for x in out { seen.push(x) }
+    let mut sum = 0
+    for x in seen { sum = sum * 2 + x }
+    return sum
+}
+
+// 0 left: both sides may end the program, and neither prints.
+fn divides(n: Int64, d: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(100 / (i + d)) }
+    let mut sum = 0
+    for x in out { sum = sum + 1000 / (x + 1) }
+    return sum
+}
+
+fn main() -> Int64 {
+    print(skips(20)) print(texts(12)) print(joinedText(12)) print(prints(3)) print(shares(5))
+    print(last(5)) print(after(5)) print(early(9)) print(itself(5)) print(again(5)) print(twice(6))
+    print(keeps(5)) print(nested(6))
+    print(state(4)) print(calls(9)) print(onePath(7)) print(renamed(5)) print(records(5))
+    print(literals(9)) print(rowsOf(6)) print(words(["a", "abc", "ab"])) print(feeds(4)) print(divides(5, 1))
+    print(readerPrints(3)) print(makerPrints(3)) print(failsAfter(3, 4))
+    print(total)
+    return 0
+}

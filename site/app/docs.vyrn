@@ -130,6 +130,12 @@ test "every signature the reference renders is a whole declaration" {
     assert(total > 300)
 }
 
+test "a type a module keeps to itself shows no member" {
+    let names = apiEntries("font").map(e -> e.name.copy())
+    assert(names.includes("Font.draw"))
+    assert(!names.includes("Tables.glyph"))
+}
+
 test "every module has a name, a summary and an export, or is internal" {
     let mods = apiModules()
     assert(mods.length > 20)

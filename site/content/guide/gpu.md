@@ -31,6 +31,26 @@ A GPU wins when each element takes a lot of work and there are many elements. Ea
 
 The 1,000 squares above are faster on the CPU. To compare the two on your machine, run a program a second time with `VYRN_GPU=off`.
 
+## Go on while the GPU works {#start}
+
+`fill` waits for the result. `start` returns at once:
+
+[gpustart](../../guide/gpustart.vyrn#gpufill)
+
+1. `device.start` Hands the work to the GPU. On the CPU, the work is done when `start` returns.
+2. `running.finish()` Waits for the GPU and returns the array.
+
+## Use several GPUs {#several}
+
+`Gpu.all()` returns every GPU of the machine, the fastest kind first. `Gpu.of` combines them into one device:
+
+[gpuall](../../guide/gpuall.vyrn#gpufill)
+
+1. `Gpu.all()` Each GPU can also be used by itself, with a `start` of its own.
+2. `Gpu.of(gpus)` Splits each call between the GPUs. A faster GPU computes more of the elements.
+
+Each GPU receives its own copy of the arrays that the function reads. Several GPUs therefore help when each element takes a lot of work.
+
 ## What the function can contain {#kernel}
 
 The compiler checks each function that is passed to a device:
@@ -65,5 +85,5 @@ The GPU needs an installed Vulkan driver. In a program built for a web page, `Gp
 | Variable | Effect |
 | --- | --- |
 | `VYRN_GPU=off` | `Gpu.open()` returns `None` |
-| `VYRN_GPU=Radeon` | uses the GPU whose name contains `Radeon` |
+| `VYRN_GPU=Radeon` | uses only GPUs whose name contains `Radeon` |
 | `VYRN_GPU_LOG=1` | prints the device that ran each call |

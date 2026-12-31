@@ -1,0 +1,6 @@
+a_limit_is_a_condition_on_the_parameters.vyrn:1:0: `N + 1` is no condition on the type's parameters: it compares numbers, the parameters that are numbers and `sizeOf<T>()`
+a_limit_is_a_condition_on_the_parameters.vyrn:2:0: `N` is no condition on the type's parameters: it compares numbers, the parameters that are numbers and `sizeOf<T>()`
+a_limit_is_a_condition_on_the_parameters.vyrn:3:0: `sizeOf<T>()` is no condition on the type's parameters: it compares numbers, the parameters that are numbers and `sizeOf<T>()`
+a_limit_is_a_condition_on_the_parameters.vyrn:4:0: `Name` is another name for a type, so it has no `where` on its parameters: declare a record, or state it on the type that `Name` names
+a_limit_is_a_condition_on_the_parameters.vyrn:5:0: the compiler cannot decide the `where` of `Itself` for `Itself<Int8>`: `sizeOf<Itself<Int8>>() <= 8 && sizeOf<T>() == 1`
+a_limit_is_a_condition_on_the_parameters.vyrn:8:0: `UInt<12>` breaks the `where` of `UInt`: `N` is 12, and it must be 8, 16, 32 or 64

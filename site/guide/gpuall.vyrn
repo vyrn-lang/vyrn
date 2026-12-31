@@ -1,0 +1,18 @@
+import { print } from "std/io"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn everyGpu() -> Device {
+    let gpus = Gpu.all()
+    if gpus.length == 0 {
+        return Cpu.threads()
+    }
+    return Gpu.of(gpus)
+}
+
+fn main() -> Int64 {
+    let device = everyGpu()
+    let squares = device.fill(1000, i -> i * i)
+    print("\{squares.length} squares, the last is \{squares[999]}")
+    return 0
+}

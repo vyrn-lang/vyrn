@@ -82,9 +82,10 @@ called from a program"). `vyrn run`, which holds that library and needs no clang
 and a native binary run the kernel through the machine's Vulkan driver, on a discrete GPU
 first. A module of `vyrn build --target wasm` and a page call no C, so `Gpu.open()` is
 `None` there. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
-picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
+picks the devices with that name, a software one included. `VYRN_GPU_LOG=1`
 prints a line per kernel on stderr: the device, whether it ran, and the bytes
-it copied to the device and back, and a line per array copied by itself. The
+it copied to the device and back, and a line per array copied by itself, from another
+GPU too. A group prints a line for each GPU with the lanes it ran. The
 first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake

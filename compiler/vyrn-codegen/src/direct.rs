@@ -26,6 +26,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::Arg as TyArg;
 use vyrn_frontend::ast::Bound;
@@ -268,6 +269,7 @@ pub fn compile_debug(
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
     crate::check_instantiations(program, &world)?;
+    world.keep_loops();
     compile_inner(program, world, true, translate).map_err(|e| program.spellings.unlinked(e))
 }
 
@@ -2386,9 +2388,28 @@ enum Asked {
 }
 
 /// The words of the table before its spans: where its own first word is, what is asked, the
-/// lanes, how they run, where the kernel's code is and its size, and where the word at
-/// [`memory_number`] is.
-const WORK_HEAD: u32 = 7;
+/// device, the lanes, how they run, where the kernel's code is and its size, and where the
+/// word at [`memory_number`] is.
+const WORK_HEAD: u32 = 8;
+
+/// The words of a span: where its bytes are, how many there are, and what the kernel does
+/// with them.
+const WORK_SPAN: u32 = 3;
+
+/// What a kernel does with a span: reads it, answers it, or changes it in place. One whose
+/// elements are totals says by which operator, and how many bytes an element has.
+fn span_role(total: Option<BinOp>, bytes: u32) -> i32 {
+    let by = match total {
+        None => return SPAN_CHANGED,
+        Some(BinOp::BitAnd) => 2,
+        Some(BinOp::BitOr) => 3,
+        Some(BinOp::BitXor) => 4,
+        Some(_) => 1,
+    };
+    SPAN_CHANGED | by << 4 | (bytes as i32) << 8
+}
+const SPAN_RESULTS: i32 = 1;
+const SPAN_CHANGED: i32 = 2;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -2502,19 +2523,19 @@ fn zero(t: ValType) -> Instruction<'static> {
 /// type alone, so any `Cx` may reuse another's.
 #[derive(Default)]
 struct Caches {
-    layouts: HashMap<Type, Arc<Layout>>,
+    layouts: QuickMap<Type, Arc<Layout>>,
     /// [`Cx::repr`]'s answers.
-    reprs: HashMap<Type, Repr>,
+    reprs: QuickMap<Type, Repr>,
     /// [`Cx::flat`]'s answers.
-    flats: HashMap<Type, Option<Arc<Flat>>>,
+    flats: QuickMap<Type, Option<Arc<Flat>>>,
     /// [`Cx::fields`]'s answers.
-    members: HashMap<Type, Option<Arc<[Field]>>>,
+    members: QuickMap<Type, Option<Arc<[Field]>>>,
 }
 
 impl Caches {
     /// Adds the answers of `other` this one lacks.
     fn absorb(&mut self, other: Caches) {
-        fn join<V>(a: &mut HashMap<Type, V>, mut b: HashMap<Type, V>) {
+        fn join<V>(a: &mut QuickMap<Type, V>, mut b: QuickMap<Type, V>) {
             if a.len() < b.len() {
                 std::mem::swap(a, &mut b);
             }
@@ -2649,7 +2670,7 @@ impl<'a> Cx<'a> {
     fn cached<V: Clone>(
         &self,
         ty: &Type,
-        pick: impl Fn(&Caches) -> &HashMap<Type, V>,
+        pick: impl Fn(&Caches) -> &QuickMap<Type, V>,
     ) -> Option<V> {
         match pick(&self.seed).get(ty) {
             Some(v) => Some(v.clone()),
@@ -3058,8 +3079,8 @@ impl<'a> Cx<'a> {
         };
         // In a program that does not wait, every awaited call finishes at its start, so no
         // frame waits.
-        let waits = self.waits.is_some() && self.world.body_of(key).is_some_and(|b| b.waits());
-        let in_place = (self.world.body_of(key))
+        let waits = self.waits.is_some() && self.world.emitted_of(key).is_some_and(|b| b.waits());
+        let in_place = (self.world.emitted_of(key))
             .filter(|_| ret.out().is_some() && !f.is_export_extern)
             .and_then(|body| {
                 let n = vyrn_lower::core::returned_param(body)?;
@@ -3626,7 +3647,7 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
 fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Frame, String> {
     let mut b = Frame::new(&[], &[], &[], 0);
     let mut f = top_level(cx);
-    let from_core = cx.world.body_of("").filter(|core| {
+    let from_core = cx.world.emitted_of("").filter(|core| {
         f.core = Some(core);
         f.core_enter(core);
         f.core_walkable()
@@ -4119,7 +4140,7 @@ fn core_target_of(cx: &Cx<'_>, b: &FnBinding) -> Option<Target> {
         };
     }
     let (key, fns) = cx.lambda_key(b.target.sig.index)?;
-    cx.world.body_of(&key)?;
+    cx.world.emitted_of(&key)?;
     let (tys, params) = b.target.sig.params.split_at_checked(b.target.ncaps)?;
     let slot = Type::Fn(params.to_vec(), Box::new(b.target.sig.ret_ty.clone()));
     let caps: Vec<_> = (b.cap_srcs.iter().cloned())
@@ -4136,7 +4157,7 @@ fn core_body<'c>(
     binds: &HashMap<String, FnBinding>,
     cx: &'c Cx<'_>,
 ) -> Option<Cow<'c, vyrn_frontend::core::Body>> {
-    let body = cx.world.body_of(key)?;
+    let body = cx.world.emitted_of(key)?;
     let bound: Option<Vec<(Name, Target)>> = (body.params.iter())
         .filter_map(|&n| Some((n, binds.get(&body.names[n.index()].source)?)))
         .map(|(n, b)| Some((n, core_target_of(cx, b)?)))
@@ -7333,7 +7354,7 @@ impl<'p> Fn_<'_, 'p> {
     /// The spellings of the lambda frame `key` names: its captures, which it borrows, and then
     /// its own parameters, each in the frame's order.
     fn lambda_frame(&self, key: &str) -> Option<(Vec<(String, Type)>, Vec<String>)> {
-        let body = self.cx.world.body_of(key)?;
+        let body = self.cx.world.emitted_of(key)?;
         let (caps, params): (Vec<&NameInfo>, Vec<&NameInfo>) = (body.params.iter())
             .map(|n| &body.names[n.index()])
             .partition(|i| i.borrow_kind == Some(BorrowKind::Capture));
@@ -15028,7 +15049,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(ty) = ret.cloned() else {
             return internal("a fork the checker did not type", line);
         };
-        let frees: Vec<bool> = match self.cx.world.body_of(callee) {
+        let frees: Vec<bool> = match self.cx.world.emitted_of(callee) {
             Some(body) if kind.direct() => (body.params.iter())
                 .map(|p| {
                     matches!(
@@ -15338,12 +15359,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::I32Const(1));
                     Type::Bool
                 }
-                Away::Send => {
+                Away::Send | Away::Ask => {
                     b.ins(&Instruction::LocalGet(xs));
                     ty
                 }
                 Away::Forget => Type::Unit,
             });
+        }
+        if op == Away::Ask {
+            b.ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::Call(self.device_host(targets.first())?))
+                .ins(&Instruction::Drop)
+                .ins(&Instruction::LocalGet(xs));
+            return Ok(ty);
         }
         let size = self.stride(&of, line)?;
         // The bytes the host names the array by.
@@ -15365,13 +15393,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Const(1))
                     .ins(&Instruction::I32Add)
                     .ins(&Instruction::LocalSet(bytes));
-                self.ask(b, &hosts, Asked::Drop, (from, bytes));
+                self.ask(b, &hosts, Asked::Drop, None, (from, bytes));
                 b.ins(&Instruction::Drop);
                 Type::Unit
             }
             Away::Send => {
                 let host = self.device_host(targets.first())?;
-                self.ask(b, &[host], Asked::Send, (from, bytes));
+                self.core_arg(m, b, "a device's hold", args, 1, Some(&Type::Int), line)?;
+                let device = b.local(ValType::I32);
+                b.ins(&Instruction::I32WrapI64)
+                    .ins(&Instruction::LocalSet(device));
+                self.ask(b, &[host], Asked::Send, Some(device), (from, bytes));
                 b.ins(&Instruction::Drop).ins(&Instruction::LocalGet(xs));
                 ty
             }
@@ -15381,7 +15413,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::I64Const(0))
                     .ins(&Instruction::I64LtS)
                     .ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                self.ask(b, &hosts, Asked::Home, (from, bytes));
+                self.ask(b, &hosts, Asked::Home, None, (from, bytes));
                 b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
                 arr_count(b, xs);
                 b.ins(&Instruction::LocalSet(n))
@@ -15400,6 +15432,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::End);
                 Type::Bool
             }
+            Away::Ask => unreachable!(),
         })
     }
 
@@ -15431,10 +15464,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// A [`WORK_HEAD`] table with room for `spans` spans, as an `Array<Int32>` in the frame: its
     /// address and that of its first word.
     fn work(&mut self, b: &mut Frame, asked: Asked, spans: u32) -> (u32, u32) {
-        let block = b.alloc(arr_data_at() + 4 * (WORK_HEAD + 2 * spans), 8);
+        let size = WORK_HEAD + WORK_SPAN * spans;
+        let block = b.alloc(arr_data_at() + 4 * size, 8);
         for off in [arr_len(), arr_cap()] {
             b.slot(block)
-                .ins(&Instruction::I64Const((WORK_HEAD + 2 * spans).into()))
+                .ins(&Instruction::I64Const(size.into()))
                 .ins(&Instruction::I64Store(at(off)));
         }
         let words = block + arr_data_at();
@@ -15444,7 +15478,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .slot(words + 4)
             .ins(&Instruction::I32Const(asked as i32))
             .ins(&Instruction::I32Store(word_at(0)))
-            .slot(words + 24)
+            .slot(words + 28)
             .ins(&Instruction::I32Const(
                 (STATICS_LIMIT + memory_number()) as i32,
             ))
@@ -15453,11 +15487,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Asks each of `hosts` about the two words the locals `pair` hold, until one says yes, and
-    /// pushes whether one did. A [`Asked::Drop`] goes to all.
+    /// pushes whether one did. A [`Asked::Drop`] goes to all. Only a [`Asked::Send`] names a
+    /// `device`: an array is known by where it is.
     ///
     /// A memory with no number has no array on a device, so only a [`Asked::Send`] asks for one.
     /// It is the memory of a thread of `std/par` that ran no kernel.
-    fn ask(&mut self, b: &mut Frame, hosts: &[u32], asked: Asked, pair: (u32, u32)) {
+    fn ask(
+        &mut self,
+        b: &mut Frame,
+        hosts: &[u32],
+        asked: Asked,
+        device: Option<u32>,
+        pair: (u32, u32),
+    ) {
         let may_hold = !matches!(asked, Asked::Send);
         if may_hold {
             b.ins(&Instruction::I32Const(
@@ -15468,12 +15510,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         let (block, words) = self.work(b, asked, 1);
         for (k, l) in [
-            (2, None),
+            (2, device),
             (3, None),
             (4, None),
             (5, None),
+            (6, None),
             (WORK_HEAD, Some(pair.0)),
             (WORK_HEAD + 1, Some(pair.1)),
+            (WORK_HEAD + 2, None),
         ] {
             b.slot(words + 4 * k)
                 .ins(&match l {
@@ -15555,7 +15599,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(bytes)
     }
 
-    /// `std/gpu`'s `runLanes(n, keep, f, code, host)`: an `Array` with room for `n` results, filled by a
+    /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: an `Array` with room for `n` results, filled by a
     /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
     /// check. With `keep` the results stay on the GPU, and the array is away
     /// ([`Fn_::away_op`]). `f`'s captures follow `code` in `args`, and
@@ -15578,10 +15622,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let (size, head) = (self.stride(&of, line)?, arr_data_at());
         self.core_arg(m, b, "a kernel run", args, 0, Some(&Type::Int), line)?;
         let (n, out) = (b.local(ValType::I64), b.local(ValType::I32));
-        let (keep, ran) = (b.local(ValType::I32), b.local(ValType::I32));
+        let (how, away) = (b.local(ValType::I32), b.local(ValType::I32));
+        let (device, ran) = (b.local(ValType::I32), b.local(ValType::I32));
         b.ins(&Instruction::LocalSet(n));
-        self.core_arg(m, b, "a kernel run", args, 1, Some(&Type::Bool), line)?;
-        b.ins(&Instruction::LocalSet(keep))
+        self.core_arg(m, b, "a kernel run", args, 1, Some(&Type::Int), line)?;
+        b.ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::LocalSet(device));
+        self.core_arg(m, b, "a kernel run", args, 2, Some(&INT32), line)?;
+        b.ins(&Instruction::LocalTee(how))
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::I32Ne)
+            .ins(&Instruction::LocalSet(away))
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Const(size.into()))
             .ins(&Instruction::I64Mul)
@@ -15591,10 +15642,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalSet(out));
         let cx = self.cx;
         let module = b.local(ValType::I32);
-        self.core_arg(m, b, "a kernel run", args, 2, None, line)?;
+        self.core_arg(m, b, "a kernel run", args, 3, None, line)?;
         b.ins(&Instruction::LocalSet(module));
         let mut captures = Vec::new();
-        for (v, _) in args.get(3..).unwrap_or_default() {
+        for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
             for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
                 captures.push((v, path, leaf));
@@ -15619,7 +15670,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let (v, path, t) = &captures[i];
                 f.leaf(m, b, v, path, t, line)
             },
-            &|b| _ = b.ins(&Instruction::LocalGet(keep)),
+            &|_, _| 0,
+            &|b| _ = b.ins(&Instruction::LocalGet(device)),
+            &|b| _ = b.ins(&Instruction::LocalGet(how)),
         )?;
         b.ins(&Instruction::LocalSet(ran));
         // The length is `n` where the results are here, and the capacity `-n` where they are away.
@@ -15627,7 +15680,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Const(0))
             .ins(&Instruction::LocalGet(ran))
-            .ins(&Instruction::LocalGet(keep))
+            .ins(&Instruction::LocalGet(away))
             .ins(&Instruction::I32GtU)
             .ins(&Instruction::Select)
             .ins(&Instruction::I64Store(at(arr_len())))
@@ -15637,7 +15690,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I64Sub)
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::LocalGet(ran))
-            .ins(&Instruction::LocalGet(keep))
+            .ins(&Instruction::LocalGet(away))
             .ins(&Instruction::I32And)
             .ins(&Instruction::Select)
             .ins(&Instruction::I64Store(at(arr_cap())))
@@ -15646,8 +15699,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Runs the kernel `code` over `n` lanes on the device of `host`, and pushes whether it ran
-    /// and no lane failed. `push` pushes the capture of an index of `types`, and `how` what the
-    /// host's `how` is. The results of a kernel that answers any go to the array `results`, by
+    /// and no lane failed. `push` pushes the capture of an index of `types`, `role` says what the
+    /// kernel does with it if it is an array of so many bytes an element, and `device` and
+    /// `how` push those words of the table. The results of a kernel that answers any go to the array `results`, by
     /// their size.
     #[allow(clippy::too_many_arguments)]
     fn kernel(
@@ -15661,6 +15715,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         n: u32,
         line: usize,
         push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
+        role: &dyn Fn(usize, u32) -> i32,
+        device: &dyn Fn(&mut Frame),
         how: &dyn Fn(&mut Frame),
     ) -> Result<(), String> {
         if !self.cx.device_code {
@@ -15700,17 +15756,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::LocalSet(w.len));
                 }
                 long(b, slot, &|b| _ = b.ins(&Instruction::LocalGet(w.len)));
-                word(b, spans + 8 * bound, &|b| {
+                let span = spans + 4 * WORK_SPAN * bound;
+                word(b, span, &|b| {
                     b.ins(&Instruction::LocalGet(w.data))
                         .ins(&Instruction::I32Const(w.skip as i32))
                         .ins(&Instruction::I32Add);
                 });
-                word(b, spans + 8 * bound + 4, &|b| {
+                word(b, span + 4, &|b| {
                     b.ins(&Instruction::LocalGet(w.len))
                         .ins(&Instruction::I32WrapI64)
                         .ins(&Instruction::I32Const(w.stride as i32))
                         .ins(&Instruction::I32Mul);
                 });
+                let is = role(i, w.stride);
+                word(b, span + 8, &|b| _ = b.ins(&Instruction::I32Const(is)));
                 bound += 1;
                 continue;
             }
@@ -15732,28 +15791,34 @@ impl<'a, 'p> Fn_<'a, 'p> {
         word(b, spans + 4, &|b| {
             b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
         });
+        word(b, spans + 8, &|b| _ = b.ins(&Instruction::I32Const(0)));
         if let Some((out, size)) = results {
-            word(b, spans + 8, &|b| arr_data(b, out));
-            word(b, spans + 12, &|b| {
+            let span = spans + 4 * WORK_SPAN;
+            word(b, span, &|b| arr_data(b, out));
+            word(b, span + 4, &|b| {
                 b.ins(&Instruction::LocalGet(n))
                     .ins(&Instruction::I32WrapI64)
                     .ins(&Instruction::I32Const(size as i32))
                     .ins(&Instruction::I32Mul);
+            });
+            word(b, span + 8, &|b| {
+                b.ins(&Instruction::I32Const(SPAN_RESULTS));
             });
         }
         let (code_at, size) = (b.local(ValType::I32), b.local(ValType::I32));
         code(m, b);
         b.ins(&Instruction::LocalSet(size))
             .ins(&Instruction::LocalSet(code_at));
-        word(b, words + 8, &|b| {
+        word(b, words + 8, device);
+        word(b, words + 12, &|b| {
             b.ins(&Instruction::LocalGet(n))
                 .ins(&Instruction::I32WrapI64);
         });
-        word(b, words + 12, how);
-        word(b, words + 16, &|b| {
+        word(b, words + 16, how);
+        word(b, words + 20, &|b| {
             _ = b.ins(&Instruction::LocalGet(code_at))
         });
-        word(b, words + 20, &|b| _ = b.ins(&Instruction::LocalGet(size)));
+        word(b, words + 24, &|b| _ = b.ins(&Instruction::LocalGet(size)));
         b.slot(work)
             .ins(&Instruction::Call(host))
             .slot(lane + 16)
@@ -16032,7 +16097,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let Some(jobs) = devices.jobs(with) else {
                     return internal("a translator no row names", line);
                 };
+                // The device is in the high half of what is below 0 ([`Fn_::on_device`]).
                 b.ins(&Instruction::I64Const(jobs));
+                self.core_arg(m, b, "a device's turns", args, 0, Some(&Type::Int), line)?;
+                b.ins(&Instruction::I64Const(1 << 32))
+                    .ins(&Instruction::I64Mul)
+                    .ins(&Instruction::I64Sub);
                 return Ok(Type::Int);
             }
             Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, line),
@@ -16783,7 +16853,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::LocalGet(full))
                 .ins(&Instruction::I32Load(word_at(part("Region.end"))))
                 .ins(&Instruction::LocalSet(end));
-            self.ask(b, &hosts, Asked::Drop, (full, end));
+            self.ask(b, &hosts, Asked::Drop, None, (full, end));
             b.ins(&Instruction::Drop);
         }
         b.ins(&Instruction::LocalGet(full))

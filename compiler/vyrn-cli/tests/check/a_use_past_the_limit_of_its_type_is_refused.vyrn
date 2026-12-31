@@ -1,0 +1,30 @@
+type Packet<T, N: UInt32> = { items: Array<T, N>, count: Int64 }
+    where sizeOf<T>() * N <= 1024 && count >= 0
+
+type Ring<N: UInt32> = { at: Int64 }
+    where N == 2 || N == 4 || N == 8
+
+type Point = { x: Int64, y: Int32 }
+
+// A point takes 16 bytes, so 64 of them fit and 65 do not.
+fn most(p: Packet<Point, 64>) -> Int64 {
+    return p.count
+}
+
+fn more(p: Packet<Point, 65>) -> Int64 {
+    return p.count
+}
+
+fn wider(p: Packet<Packet<Int64, 64>, 2>) -> Int64 {
+    return p.count
+}
+
+fn ring<N: UInt32>() -> Ring<N> {
+    return Ring { at: 0 }
+}
+
+fn main() -> Int64 {
+    let good = ring<8>()
+    let bad = ring<3>()
+    return good.at + bad.at
+}

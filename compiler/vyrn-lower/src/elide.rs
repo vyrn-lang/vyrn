@@ -1243,7 +1243,7 @@ impl Moves {
     /// How a builtin row that states `map` moves its receiver.
     fn of(map: ShapeMap) -> Moves {
         match map {
-            ShapeMap::Copies(0) | ShapeMap::Writes(_) => Moves::Keeps,
+            ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Fills => Moves::Keeps,
             ShapeMap::Pushes(_) | ShapeMap::Appends(_) => Moves::Grows,
             ShapeMap::DropsLast | ShapeMap::SwapsOut(_) | ShapeMap::Empties => Moves::Shrinks,
             ShapeMap::Copies(_) | ShapeMap::Unknown => Moves::Any,
@@ -2624,7 +2624,11 @@ fn through_borrow<'p>(p: &'p Place, defs: &[Option<&'p Rhs>], uses: &[u32]) -> &
 fn grows(map: ShapeMap) -> bool {
     matches!(
         map,
-        ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Pushes(_) | ShapeMap::Appends(_)
+        ShapeMap::Copies(0)
+            | ShapeMap::Writes(_)
+            | ShapeMap::Fills
+            | ShapeMap::Pushes(_)
+            | ShapeMap::Appends(_)
     )
 }
 
@@ -4447,7 +4451,7 @@ impl<'a> Walk<'a> {
         let follows = |t: &Lin, x: Name| {
             let k = t.coef(Term::Len(x));
             match map {
-                ShapeMap::Copies(0) | ShapeMap::Writes(_) => true,
+                ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Fills => true,
                 ShapeMap::Pushes(_) | ShapeMap::Appends(_) => k >= 0,
                 ShapeMap::DropsLast | ShapeMap::SwapsOut(_) => k <= 0,
                 _ => k == 0,
@@ -4507,7 +4511,7 @@ impl<'a> Walk<'a> {
                     None => return,
                 }
             }
-            ShapeMap::Unknown => return,
+            ShapeMap::Fills | ShapeMap::Unknown => return,
         };
         if !ts.is_empty() {
             st.elems.insert(n, ts);
@@ -6938,7 +6942,7 @@ impl<'a> Walk<'a> {
             | ShapeMap::Pushes(_)
             | ShapeMap::DropsLast
             | ShapeMap::SwapsOut(_) => return None,
-            ShapeMap::Copies(0) | ShapeMap::Writes(_) => (old.clone(), old),
+            ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Fills => (old.clone(), old),
             ShapeMap::Empties => (Lin::k(0), Lin::k(0)),
             ShapeMap::Appends(i) => {
                 let sum = old.add(&len(i)?)?;
@@ -6974,8 +6978,12 @@ impl<'a> Walk<'a> {
         }
         // A `modify` builtin that may change an element keeps no template of it.
         if let (Callee::Builtin | Callee::Reserved, Rhs::Call { callee, .. }) = (kind, rhs) {
-            let keeps = prelude::builtin(callee)
-                .is_some_and(|r| !matches!(r.shape(), ShapeMap::Unknown | ShapeMap::Copies(1..)));
+            let keeps = prelude::builtin(callee).is_some_and(|r| {
+                !matches!(
+                    r.shape(),
+                    ShapeMap::Unknown | ShapeMap::Fills | ShapeMap::Copies(1..)
+                )
+            });
             if !keeps {
                 for (a, _) in args.iter().filter(|(_, c)| *c == Capability::Modify) {
                     if let Some(n) = root(a) {
@@ -8596,7 +8604,7 @@ fn mark(
 }
 
 /// Hands `f` each name the check `g` compares.
-fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
+pub(crate) fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
     let mut val = |v: &Val| {
         if let Val::Name(n) = v {
             f(*n)

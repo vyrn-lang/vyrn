@@ -374,10 +374,50 @@ unlowered: the kernel reports "internal error: the core cannot state ..." and
 the emitter refuses the body. A gap is a compiler defect.
 
 `vyrn emit-lowered <file>` prints the core of the root module: the bodies the
-emitter reads (`World::body_of`), never a second build. Its format carries a
+emitter reads (`World::emitted_of`), never a second build. Its format carries a
 version line (`vyrn_lower::VERSION`) and promises no stability;
 `tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
+
+### Joined loops
+
+`vyrn_lower::join` runs one loop where the source has a loop that pushes to an
+array and a loop that reads it. Each push runs one turn of the reader, and the
+array is gone. The law is `keepsWhatIsRead`, a theorem in
+`compiler/vyrn-cli/tests/check/code_that_pushes_holds_what_is_read_of_the_array.vyrn`:
+if each push changes what is read by one step, the code that pushes may hold what
+is read in place of the array. The theorem is about a small language written in
+Vyrn. The pass checks that the rows of a body meet its premises, and no proof covers
+that check. The ownership kernel judges each joined body, and a body it refuses is
+built as written.
+
+The pass joins two loops if
+
+- only the pushes, the reader and the array's release name the array,
+- neither loop reads a name that the other writes,
+- the reader has no `break` and no `return`,
+- at most one of them prints, writes or calls what the compiler does not know, and
+  then the other always ends and cannot fail.
+
+A function that a loop calls counts with everything its body does, checks that can
+fail included.
+
+If both loops may fail, the program still fails, but the message may be the
+other loop's.
+
+A call that makes the array, or that only loops over it, has its body placed at the
+call first, if every parameter is `read` and each function argument is a lambda or a
+declared function. A chain such as `xs.map(f).filter(p).fold(0, g)` runs as one loop. A
+row between the two loops that the reader needs, such as the first value of a sum, moves
+before both if it needs no check and has no effect. The rows of a call that is not joined
+stay a call. A body grows by at most 512 placed rows, and the copies of one turn, one
+for each push after the first, add at most 256. These counts and the rows are all the
+pass reads, so two builds of one source are the same.
+
+The pass runs after the checks are decided and the releases are placed. `emit-lowered`
+prints its result, `vyrn why` and the proofs read the body before it, and
+`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
+and `examples/joinedmaps.vyrn` say of each function what stays.
 
 ## The kernel: three judgments over the core
 
@@ -990,18 +1030,33 @@ they take (`std/gpu`). `reduce` gives a lane to each full run and folds the last
 and the answers on the CPU.
 
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
-`runLanes(n, keep, f, code, host)` with `code` from `translated`, and each `f` gives an
+`runLanes(n, device, how, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
 `CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
 one way from a kernel to a device: the emitter knows no GPU and no import of its own.
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
-table is, what is asked, the lanes, how they run, where the code is and its size, where
-the memory's number is, and then the address and the length of each binding
-(`std/c/gpu.h`). Bit 0 of how they run is `keep`. `std/gpu`'s host passes the table to
+table is, what is asked, the devices, the lanes, how they run, where the code is and its
+size, where the memory's number is, and then for each binding its address, its length and
+its role: read, results, or changed in place (`std/c/gpu.h`). `how` is 0 where the results
+come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
 `FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
+
+`device` is a set of bits, one for each device of the host's list. A library may also hand
+its host a table of its own by the intrinsic `askDevice(work, host)`, which returns the
+table with what the host wrote into it. `std/gpu` reads each device's name and kind that
+way, and picks and orders devices in Vyrn (`listed`).
+
+If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
+lanes, and then half of its share of the rest by its measured speed. A kernel stores its
+results from element 0 and gets its first lane as an argument, so a part is the same
+module over a smaller array. An array the lanes change is copied to each device whole.
+Afterwards the copies are joined (`merge`) by the operator of a total, which the binding's
+role names, and otherwise by the bits each device changed, because no two lanes write one
+element. The results reach the program's memory after the last part, or not at all
+if a lane failed.
 
 A lane that fails a check leaves every function it is in, writes no result and
 sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
@@ -1021,13 +1076,15 @@ allows, and the floor counts the host itself for no artifact (`sends::hosts_alon
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
 stays where it is. `gpu.c` holds a buffer of the device under the block's address and
 the number of its memory (`held`), which it writes into the memory the first time
-(`Heap.memory` of `std/runtime`), and a run binds that buffer where a span has the
-address of one, with no copy. `keep` runs the lanes with `keep` set, and the
+(`Heap.memory` of `std/runtime`). Each device has buffers of its own, and a run on a device that lacks one
+first copies it from a device that has it, through the program's memory. A run binds that buffer where a span has the
+address of one, with no copy. `keep` runs the lanes with `how` 1, and the
 elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. A release asks the host to forget it, and a memory with no
+kernel still copies nothing. With `how` 2 the array is away too, and the host
+waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
 number asks nothing. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
 blocks. In a kernel every array is on the device, so the checks of `at` are
@@ -1038,11 +1095,11 @@ A `parallel` loop whose device may be a `std/gpu` one is a kernel too
 (`fncode::turns`): its body as the threads' function has it (`lanes::outline`),
 with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back if no
-lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
+lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns(with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
-among the program's translators (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
+intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
 `vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
