@@ -471,15 +471,41 @@ pub(crate) const GEN_SEP: &str = "\u{1f}";
 /// control character (#589), and each file under `std_root` spelled `std/<name>.vyrn` as a
 /// panic site spells it, so a refusal in std reads the same on every machine.
 pub fn shown_key(key: &str, std_root: Option<&str>) -> String {
-    let root = std_root.map(|r| format!("{}/", normalize(r)));
-    let shown = |part: &str| match root.as_deref().and_then(|r| part.strip_prefix(r)) {
-        Some(rest) => format!("std/{rest}"),
-        None => part.to_string(),
-    };
-    key.split(GEN_SEP)
-        .map(shown)
-        .collect::<Vec<_>>()
-        .join(" at ")
+    let mut out = String::with_capacity(key.len() + 4);
+    push_shown_key(&mut out, key, std_root);
+    out
+}
+
+/// Appends [`shown_key`] of `key` to `out`.
+fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
+    let root = std_root.map(normal);
+    for (i, part) in key.split(GEN_SEP).enumerate() {
+        if i > 0 {
+            out.push_str(" at ");
+        }
+        match root.as_deref().and_then(|r| under(part, r)) {
+            Some(rest) => {
+                out.push_str("std/");
+                out.push_str(rest);
+            }
+            None => out.push_str(part),
+        }
+    }
+}
+
+/// `path` below the folder `dir`, which ends in no slash.
+fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    path.strip_prefix(dir)?.strip_prefix('/')
+}
+
+/// [`normalize`], borrowing a path that is in that form already.
+fn normal(path: &str) -> Cow<'_, str> {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    let kept = |seg: &str| !matches!(seg, "" | "." | "..") && !seg.contains('\\');
+    match rest.split('/').all(kept) {
+        true => Cow::Borrowed(path),
+        false => Cow::Owned(normalize(path)),
+    }
 }
 
 /// Returns the importer file a generated module's banner key names
@@ -4020,8 +4046,13 @@ fn interface_parse(
         return Ok(p);
     }
     let entry = (!gen_cache_off()).then(|| {
-        let shown = shown_key(key, opts.std_root.as_deref());
-        let seed = format!("{INTERFACE_TAG}\0{shown}\0{hash}");
+        let room = INTERFACE_TAG.len() + key.len() + hash.len() + 8;
+        let mut seed = String::with_capacity(room);
+        seed.push_str(INTERFACE_TAG);
+        seed.push('\0');
+        push_shown_key(&mut seed, key, opts.std_root.as_deref());
+        seed.push('\0');
+        seed.push_str(&hash);
         format!("interface-{}", crate::hash::sha256_hex(seed.as_bytes()))
     });
     let stored = (entry.as_deref())
@@ -5655,7 +5686,7 @@ pub fn gen_cache_off() -> bool {
 /// records still has its stamp or hashes the same. An input recorded as absent
 /// must still be absent. A hit is the thread's entry for the key from then on.
 fn cached(
-    keys: &EntryKeys,
+    keys: &EntryKeys<'_>,
     gen_mod_key: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
@@ -5962,42 +5993,41 @@ fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<
 /// generator graph on every hit. The entry records them among its inputs, so a
 /// hit checks them and misses if any changed. Two versions of a generator
 /// share one key and take turns owning the entry.
-fn generator_cache_keys(
+fn generator_cache_keys<'a>(
     gen_mod_key: &str,
     name: &str,
-    call: &GenCall<'_>,
-    opts: &LoadOptions,
-) -> EntryKeys {
-    let mut blob = String::new();
+    call: &'a GenCall<'_>,
+    opts: &'a LoadOptions,
+) -> EntryKeys<'a> {
     let mut aliases: Vec<_> = opts.aliases.iter().collect();
     aliases.sort();
     let mut inputs: Vec<&String> = call.allowed.iter().collect();
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
-    let slashed = |d: &str| match d {
-        "" => String::new(),
-        d => normalize(d) + "/",
-    };
-    let std_root = slashed(opts.std_root.as_deref().unwrap_or(""));
-    let project = slashed(&call.project);
+    let std_root = normal(opts.std_root.as_deref().unwrap_or(""));
+    let project = normal(&call.project);
+    // A folder ends in its slash, so that `hide` finds it as it finds a path.
+    let slash = |d: &str| if d.is_empty() { "" } else { "/" };
     let parts = [
-        gen_mod_key,
-        name,
-        &call.arg_repr,
-        &project,
-        &std_root,
-        &count,
+        [gen_mod_key, ""],
+        [name, ""],
+        [&call.arg_repr, ""],
+        [&project, slash(&project)],
+        [&std_root, slash(&std_root)],
+        [&count, ""],
     ]
     .into_iter()
-    .chain(inputs.into_iter().map(String::as_str))
+    .chain(inputs.iter().map(|i| [i.as_str(), ""]))
     .chain(
         aliases
-            .into_iter()
-            .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
+            .iter()
+            .flat_map(|(a, t)| [[a.as_str(), ""], [t.as_str(), ""]]),
     );
-    for part in parts {
+    let mut blob = String::with_capacity(1024);
+    for [part, end] in parts {
         blob.push_str(part);
+        blob.push_str(end);
         blob.push('\0');
     }
     let roots = Roots::of(opts, &call.project);
@@ -6009,74 +6039,88 @@ fn generator_cache_keys(
     }
 }
 
-/// The absolute folders a load's paths start with, each with its slash: the std
-/// tree's, then the project's. A shared cache entry names them by number, so
+/// The absolute folders a load's paths start with, each without its last slash:
+/// the std tree, then the project. A shared cache entry names them by number, so
 /// two worktrees read one entry.
 #[derive(Default)]
-struct Roots(Vec<String>);
+struct Roots<'a>([Option<Cow<'a, str>>; 2]);
 
 /// Opens a root's number in a shared entry. No path and no key holds it.
 const ROOT_MARK: char = '\u{1}';
 
-impl Roots {
-    fn of(opts: &LoadOptions, project: &str) -> Roots {
-        let dirs = opts.std_root.as_deref().into_iter().chain([project]);
-        Roots(
-            dirs.filter(|d| std::path::Path::new(d).is_absolute())
-                .map(|d| normalize(d).trim_end_matches('/').to_string() + "/")
-                .collect(),
-        )
+impl<'a> Roots<'a> {
+    fn of(opts: &'a LoadOptions, project: &'a str) -> Roots<'a> {
+        Roots([opts.std_root.as_deref(), Some(project)].map(|d| {
+            d.filter(|d| std::path::Path::new(d).is_absolute())
+                .map(normal)
+        }))
+    }
+
+    /// The folders with their numbers.
+    fn each(&self) -> impl Iterator<Item = (char, &str)> {
+        ('0'..)
+            .zip(&self.0)
+            .filter_map(|(i, d)| Some((i, d.as_deref()?)))
     }
 
     /// `text` with each root that starts a path replaced by its number. `None`
-    /// where the text holds no root, or holds the mark itself.
+    /// where no path starts with one, or the text holds the mark itself. A path
+    /// starts a line, a field or a quoted text; elsewhere the match is the tail
+    /// of another path.
     fn hide(&self, text: &str) -> Option<String> {
-        if text.contains(ROOT_MARK) || !self.0.iter().any(|r| text.contains(r.as_str())) {
+        if text.contains(ROOT_MARK) {
             return None;
         }
-        let mut out = text.to_string();
-        for (i, root) in self.0.iter().enumerate() {
-            let mut next = String::with_capacity(out.len());
-            let mut from = 0;
-            for (at, _) in out.match_indices(root.as_str()) {
-                next.push_str(&out[from..at]);
-                // A path starts a line, a field or a quoted text; elsewhere the
-                // match is the tail of another path.
-                match out[..at].ends_with(['\0', '\n', '\t', ':', '"', '\u{1f}']) || at == 0 {
-                    true => next.push_str(&format!("{ROOT_MARK}{i}/")),
-                    false => next.push_str(root),
-                }
-                from = at + root.len();
+        let mut out = String::new();
+        let mut from = 0;
+        let starts = text.match_indices(['\0', '\n', '\t', ':', '"', '\u{1f}']);
+        for at in std::iter::once(0).chain(starts.map(|(at, _)| at + 1)) {
+            let path = &text[at..];
+            let Some((i, rest)) = self.each().find_map(|(i, d)| Some((i, under(path, d)?))) else {
+                continue;
+            };
+            if out.is_empty() {
+                out.reserve(text.len());
             }
-            next.push_str(&out[from..]);
-            out = next;
+            out.push_str(&text[from..at]);
+            out.extend([ROOT_MARK, i, '/']);
+            from = text.len() - rest.len();
         }
-        Some(out)
+        (from > 0).then(|| out + &text[from..])
     }
 
     /// Inverse of [`Roots::hide`] under this load's roots.
-    fn show(&self, text: &str) -> String {
-        let numbered = self.0.iter().enumerate();
-        numbered.fold(text.to_string(), |t, (i, root)| {
-            t.replace(&format!("{ROOT_MARK}{i}/"), root)
-        })
+    fn show<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let mut parts = text.split(ROOT_MARK);
+        let first = parts.next().unwrap_or_default();
+        if first.len() == text.len() {
+            return Cow::Borrowed(text);
+        }
+        let mut out = String::with_capacity(2 * text.len());
+        out.push_str(first);
+        for part in parts {
+            let root = self.each().find(|(i, _)| part.starts_with(*i));
+            out.push_str(root.map_or("", |(_, d)| d));
+            out.push_str(root.map_or(part, |_| &part[1..]));
+        }
+        Cow::Owned(out)
     }
 }
 
 /// Where a generation's entry lies. `own` names the load's folders. `shared`
 /// has them hidden ([`Roots`]) and is `None` where the call names none.
-struct EntryKeys {
+struct EntryKeys<'a> {
     own: String,
     shared: Option<String>,
-    roots: Roots,
+    roots: Roots<'a>,
 }
 
-impl EntryKeys {
+impl EntryKeys<'_> {
     /// The keys a lookup tries, each with the roots its entry hides. The own one
     /// goes first: a worktree whose std or input differs from another's keeps
     /// its entry, however often the other writes the shared one.
-    fn each(&self) -> impl Iterator<Item = (&str, &Roots)> {
-        const NONE: &Roots = &Roots(Vec::new());
+    fn each(&self) -> impl Iterator<Item = (&str, &Roots<'_>)> {
+        const NONE: &Roots = &Roots([None, None]);
         let shared = self.shared.as_deref().map(|k| (k, &self.roots));
         std::iter::once((self.own.as_str(), NONE)).chain(shared)
     }
@@ -6189,7 +6233,7 @@ fn render_cache_entry(
     stamps: &Stamps,
     gens: Option<&[GenFn]>,
     output: &Written,
-    roots: &Roots,
+    roots: &Roots<'_>,
 ) -> Option<String> {
     let mut body = format!("{}\n", inputs.len());
     for (p, h) in inputs {
@@ -6208,13 +6252,10 @@ fn render_cache_entry(
         body.push('\n');
     }
     body.push_str(&written_table(output));
-    if !roots.0.is_empty() {
+    if roots.each().next().is_some() {
         body = roots.hide(&body)?;
-        let spells = |r: &String| {
-            let dir = r.trim_end_matches('/');
-            output.source.contains(dir) || body.contains(dir)
-        };
-        if roots.0.iter().any(spells) || output.source.contains(ROOT_MARK) {
+        let spells = |(_, dir): (char, &str)| output.source.contains(dir) || body.contains(dir);
+        if roots.each().any(spells) || output.source.contains(ROOT_MARK) {
             return None;
         }
     }
@@ -6367,7 +6408,7 @@ fn read_written_table<'a>(
 fn read_cache_entry(
     key: &str,
     text: &str,
-    roots: &Roots,
+    roots: &Roots<'_>,
     session: Option<&crate::session::Session>,
 ) -> Option<CacheEntry> {
     let warn = || warn_foreign_entry(key, session);
@@ -11704,18 +11745,20 @@ mod tests {
     /// and the project by number, and each load reads its own folders back.
     #[test]
     fn a_shared_entry_reads_back_under_another_folder() {
-        let at = |dir: &str| {
-            let opts = LoadOptions {
-                std_root: Some(format!("{dir}/std")),
-                alias_base: Some(format!("{dir}/app")),
-                ..Default::default()
-            };
-            let importer = format!("{dir}/app/m.vyrn");
-            let consts = [crate::consteval::ConstVal::Str("./in".into())];
-            let call = gen_call(&importer, &consts, &importer, &opts);
-            generator_cache_keys(&format!("{dir}/std/g.vyrn"), "mk", &call, &opts)
-        };
-        let (one, two) = (at(DIRS[0]), at(DIRS[1]));
+        let consts = [crate::consteval::ConstVal::Str("./in".into())];
+        let opts = DIRS.map(|dir| LoadOptions {
+            std_root: Some(format!("{dir}/std")),
+            alias_base: Some(format!("{dir}/app")),
+            ..Default::default()
+        });
+        let calls = [0, 1].map(|i| {
+            let importer = format!("{}/app/m.vyrn", DIRS[i]);
+            gen_call(&importer, &consts, &importer, &opts[i])
+        });
+        let [one, two] = [0, 1].map(|i| {
+            let module = format!("{}/std/g.vyrn", DIRS[i]);
+            generator_cache_keys(&module, "mk", &calls[i], &opts[i])
+        });
         assert_ne!(one.own, two.own);
         assert_eq!(one.shared, two.shared);
         let key = one.shared.as_deref().unwrap();
