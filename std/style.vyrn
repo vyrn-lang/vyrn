@@ -5,7 +5,7 @@
 /// import { Screen, Sheet, Style, elementOf } from "std/style"
 ///
 /// fn main() -> Int64 {
-///     let sheet = Sheet.read([".card { padding: 0.5rem 1rem; color: #4f46e5 } .card:hover { opacity: 0.5 }"])
+///     let mut sheet = Sheet.read([".card { padding: 0.5rem 1rem; color: #4f46e5 } .card:hover { opacity: 0.5 }"])
 ///     let card = elementOf("div", [("class", "card")])
 ///     let style = sheet.styleOf([card], Style.of(), Screen { wide: 800.0, high: 600.0, dark: false })
 ///     print("\{style.padding[3].px} units at the left, opacity \{style.opacity}")
@@ -14,7 +14,8 @@
 /// ```
 ///
 /// A property, a value or a selector outside that part is never skipped in silence:
-/// `sheet.refused` has a line for each.
+/// `sheet.refused` has a line for each. A value that comes through `var(..)` is read when an element
+/// uses it, so its line is there after `styleOf`.
 
 import { assertEq } from "std/assert"
 import { Color } from "std/draw"
@@ -121,7 +122,8 @@ type Group = { against: Bool, picks: Array<Compound> }
 
 type Declared = { name: String, value: String, urgent: Bool }
 
-type Rule = { picks: Array<Compound>, weight: Int64, only: Array<String>, declared: Array<Declared> }
+/// `head` is the rule's selectors as they are written.
+type Rule = { head: String, picks: Array<Compound>, weight: Int64, only: Array<String>, declared: Array<Declared> }
 
 /// The rules of an app.
 export type Sheet = { rules: Array<Rule>, export refused: Array<String> }
@@ -223,6 +225,7 @@ impl Sheet {
         return sheet
     }
 
+    /// Adds a line to `refused`, once.
     fn refuse(modify self, what: String) {
         if self.refused.indexOf(what) == None {
             self.refused.push(what.copy())
@@ -268,7 +271,10 @@ impl Sheet {
     fn rule(modify self, head: String, body: String, only: Array<String>) {
         let mut declared: Array<Declared> = []
         for d in pieces(body, ';') {
-            let colon = d.indexOf(":") ?? 0
+            let Some(colon) = d.indexOf(":") else {
+                self.refuse("`\{d}` in `\{head}`")
+                continue
+            }
             let raw = part(d, 0, colon).trim()
             let name = if raw.startsWith("--") { raw } else { raw.toLower() }
             let mut value = part(d, colon + 1, d.byteLength).trim()
@@ -276,10 +282,10 @@ impl Sheet {
             if urgent {
                 value = part(value, 0, value.byteLength - 10).trim()
             }
-            // A value with a variable is known only where it is used.
+            // A value with a variable is known only where it is used, by `styleOf`.
             let mut trial = Style.of()
-            let fits = name.startsWith("--") || (value.contains("var(") && applied(trial, Style.of(), name, "inherit", Screen { wide: 0.0, high: 0.0, dark: false }))
-            if !fits && !applied(trial, Style.of(), name, value, Screen { wide: 0.0, high: 0.0, dark: false }) {
+            let later = name.startsWith("--") || (value.contains("var(") && inherited(trial, Style.of(), name))
+            if !later && !applied(trial, Style.of(), name, value, Screen { wide: 0.0, high: 0.0, dark: false }) {
                 self.refuse("`\{name}: \{value}` in `\{head}`")
             } else {
                 declared.push(Declared { name: name.copy(), value: value, urgent: urgent })
@@ -291,7 +297,7 @@ impl Sheet {
                 for p in picks {
                     weight += heft(p)
                 }
-                self.rules.push(Rule { picks: picks, weight: weight, only: only.copy(), declared: declared.copy() })
+                self.rules.push(Rule { head: head.copy(), picks: picks, weight: weight, only: only.copy(), declared: declared.copy() })
             } else {
                 self.refuse("the selector `\{one}`")
             }
@@ -299,8 +305,9 @@ impl Sheet {
     }
 
     /// The style of the last element of `path`, which leads to it from the root. `around` is its
-    /// parent's.
-    fn styleOf(self, path: Array<Styled>, around: Style, screen: Screen) -> Style {
+    /// parent's. A declaration whose variables make no value of its property sets nothing, and
+    /// `refused` gains a line for it.
+    fn styleOf(modify self, path: Array<Styled>, around: Style, screen: Screen) -> Style {
         // By weight, and among equals in order. An `!important` one is heavier than any other.
         let mut found: Array < (Int64, Int64, Int64) > = []
         for r in 0..self.rules.length {
@@ -340,8 +347,18 @@ impl Sheet {
                 if name.startsWith("--") || (name == "font-size" || name == "font") != first {
                     continue
                 }
-                if let Some(value) = filled(self.rules[r].declared[d].value, style.variables, 0) {
-                    applied(style, around, name, value, screen)
+                let written = self.rules[r].declared[d].value.copy()
+                if !written.contains("var(") {
+                    applied(style, around, name, written, screen)
+                    continue
+                }
+                if let Some(value) = filled(written, style.variables, 0) {
+                    let mut next = style.copy()
+                    if applied(next, around, name, value, screen) {
+                        style = next
+                    } else {
+                        self.refuse("`\{name}: \{value}` of `\{written}` in `\{self.rules[r].head}`")
+                    }
                 }
             }
         }
@@ -396,15 +413,29 @@ fn judged(query: String, screen: Screen) -> Option<Bool> {
         let colon = inner.indexOf(":") ?? inner.byteLength
         let name = part(inner, 0, colon).trim()
         let value = part(inner, colon + 1, inner.byteLength).trim()
-        if name == "prefers-color-scheme" { all = all && (value == "dark") == screen.dark } else if name == "scripting" {
+        if name == "prefers-color-scheme" {
+            all = all && (value == "dark") == screen.dark
+        } else if name == "scripting" {
             all = all && value == "enabled"
-        } else if name == "hover" || name == "any-hover" { all = all && value != "none" } else if name == "forced-colors" { all = all && value == "none" } else if name == "prefers-reduced-motion" {
+        } else if name == "hover" || name == "any-hover" {
+            all = all && value != "none"
+        } else if name == "forced-colors" {
+            all = all && value == "none"
+        } else if name == "prefers-reduced-motion" {
             all = all && value == "no-preference"
         } else {
             let Some(l) = length(value, 16.0, screen) else { return None }
-            if name == "min-width" { all = all && screen.wide >= l.px } else if name == "max-width" { all = all && screen.wide <= l.px } else if name == "min-height" {
+            if name == "min-width" {
+                all = all && screen.wide >= l.px
+            } else if name == "max-width" {
+                all = all && screen.wide <= l.px
+            } else if name == "min-height" {
                 all = all && screen.high >= l.px
-            } else if name == "max-height" { all = all && screen.high <= l.px } else { return None }
+            } else if name == "max-height" {
+                all = all && screen.high <= l.px
+            } else {
+                return None
+            }
         }
     }
     return Some(all)
@@ -464,7 +495,11 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
         }
         let name = part(text, from, to)
         i = to
-        if mark == '.' { p.classes.push(name) } else if mark == '#' { p.attrs.push(Wanted { name: "id", value: Some(name) }) } else if mark == ':' {
+        if mark == '.' {
+            p.classes.push(name)
+        } else if mark == '#' {
+            p.attrs.push(Wanted { name: "id", value: Some(name) })
+        } else if mark == ':' {
             if (name == "is" || name == "where" || name == "not") && i < raw.length && raw[i] == '(' {
                 let mut end = i + 1
                 let mut open = 1
@@ -484,7 +519,11 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                 }
                 p.groups.push(Group { against: name == "not", picks: picks })
                 i = end
-            } else if known.indexOf(name) != None { p.states.push(name) } else { return None }
+            } else if known.indexOf(name) != None {
+                p.states.push(name)
+            } else {
+                return None
+            }
         } else { p.tag = name.toLower() }
     }
     return Some(p)
@@ -624,7 +663,13 @@ fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
     }
     let per = if unit == "px" || unit == "" { 1.0 } else if unit == "rem" { 16.0 } else if unit == "em" { em } else if unit == "ch" { em / 2.0 } else if unit == "vw" {
         screen.wide / 100.0
-    } else if unit == "vh" { screen.high / 100.0 } else if unit == "pt" { 4.0 / 3.0 } else { -1.0 }
+    } else if unit == "vh" {
+        screen.high / 100.0
+    } else if unit == "pt" {
+        4.0 / 3.0
+    } else {
+        -1.0
+    }
     return if per < 0.0 { None } else { Some(Length { px: n * per, part: 0.0 }) }
 }
 
@@ -641,7 +686,9 @@ fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
             total = Length { px: total.px + sign * t.px, part: total.part + sign * t.part }
             sign = if w == "-" { -1.0 } else { 1.0 }
             term = None
-        } else if w == "*" || w == "/" { by = w.copy() } else if by != "" {
+        } else if w == "*" || w == "/" {
+            by = w.copy()
+        } else if by != "" {
             let Some(t) = term else { return None }
             let Some((n, unit)) = number(w) else { return None }
             if unit != "" || (by == "/" && n == 0.0) {
@@ -767,11 +814,142 @@ fn placed(value: String) -> String {
     return if value == "flex-start" || value == "left" || value == "normal" { "start" } else if value == "flex-end" || value == "right" { "end" } else { value.copy() }
 }
 
+/// Gives `s` what `around`, the style of its parent, has for property `name`. It is false for a
+/// property outside the part of CSS this module has.
+fn inherited(s: modify Style, around: Style, name: String) -> Bool {
+    for (group, end) in [("margin", ""), ("padding", ""), ("inset", ""), ("border", ""), ("border", "-width")] {
+        if !name.endsWith(end) {
+            continue
+        }
+        let sides = sideOf(part(name, 0, name.byteLength - end.byteLength), group)
+        for i in sides {
+            if group == "margin" {
+                s.margin[i] = around.margin[i].copy()
+            } else if group == "padding" {
+                s.padding[i] = around.padding[i]
+            } else if group == "inset" {
+                s.inset[i] = around.inset[i].copy()
+            } else {
+                s.border[i] = around.border[i]
+            }
+        }
+        if sides.length > 0 {
+            if group == "border" && end == "" {
+                s.borderColor = around.borderColor
+            }
+            return true
+        }
+    }
+    if let Some(i) = ["top", "right", "bottom", "left"].indexOf(name) {
+        s.inset[i] = around.inset[i].copy()
+        return true
+    }
+    if name == "width" {
+        s.width = around.width.copy()
+    } else if name == "height" {
+        s.height = around.height.copy()
+    } else if name == "min-width" {
+        s.minWidth = around.minWidth.copy()
+    } else if name == "min-height" {
+        s.minHeight = around.minHeight.copy()
+    } else if name == "max-width" {
+        s.maxWidth = around.maxWidth.copy()
+    } else if name == "max-height" {
+        s.maxHeight = around.maxHeight.copy()
+    } else if name == "flex-basis" {
+        s.basis = around.basis.copy()
+    } else if name == "color" {
+        s.ink = around.ink
+    } else if name == "background" || name == "background-color" {
+        s.back = around.back
+    } else if name == "border-color" {
+        s.borderColor = around.borderColor
+    } else if name == "outline-color" {
+        s.outlineColor = around.outlineColor
+    } else if name == "border-radius" {
+        s.radius = around.radius
+    } else if name == "outline" {
+        s.outline = around.outline
+        s.outlineColor = around.outlineColor
+    } else if name == "outline-offset" {
+        s.outlineOffset = around.outlineOffset
+    } else if name == "box-shadow" {
+        s.shadows = around.shadows.copy()
+    } else if name == "font-size" {
+        s.size = around.size
+    } else if name == "font-weight" {
+        s.weight = around.weight
+    } else if name == "font-family" {
+        s.family = around.family.copy()
+    } else if name == "line-height" {
+        s.line = around.line
+    } else if name == "font" {
+        s.size = around.size
+        s.weight = around.weight
+        s.line = around.line
+        s.family = around.family.copy()
+    } else if name == "text-align" {
+        s.align = around.align.copy()
+    } else if name == "text-decoration" {
+        s.underline = around.underline
+        s.strike = around.strike
+    } else if name == "white-space" {
+        s.nowrap = around.nowrap
+    } else if name == "display" {
+        s.display = around.display.copy()
+    } else if name == "flex-direction" {
+        s.direction = around.direction.copy()
+    } else if name == "flex-wrap" {
+        s.wrap = around.wrap
+    } else if name == "flex-grow" {
+        s.grow = around.grow
+    } else if name == "flex-shrink" {
+        s.shrink = around.shrink
+    } else if name == "flex" {
+        s.grow = around.grow
+        s.shrink = around.shrink
+        s.basis = around.basis.copy()
+    } else if name == "gap" {
+        s.rowGap = around.rowGap
+        s.columnGap = around.columnGap
+    } else if name == "row-gap" {
+        s.rowGap = around.rowGap
+    } else if name == "column-gap" {
+        s.columnGap = around.columnGap
+    } else if name == "align-items" {
+        s.items = around.items.copy()
+    } else if name == "align-self" {
+        s.own = around.own.copy()
+    } else if name == "justify-content" {
+        s.justify = around.justify.copy()
+    } else if name == "position" {
+        s.position = around.position.copy()
+    } else if name == "overflow" || name == "overflow-y" {
+        s.overflow = around.overflow.copy()
+    } else if name == "box-sizing" {
+        s.borderBox = around.borderBox
+    } else if name == "opacity" {
+        s.opacity = around.opacity
+    } else if name == "visibility" {
+        s.visible = around.visible
+    } else if name == "cursor" {
+        s.cursor = around.cursor.copy()
+    } else if name == "pointer-events" {
+        s.touchable = around.touchable
+    } else {
+        // A list has no marks here, and a control no look of the system's.
+        return name == "list-style" || name == "appearance"
+    }
+    return true
+}
+
 /// Sets property `name` of `s` to `value`. It is false for one outside the part of CSS this
 /// module has.
 fn applied(s: modify Style, around: Style, name: String, value: String, screen: Screen) -> Bool {
+    if value == "inherit" {
+        return inherited(s, around, name)
+    }
     let em = s.size
-    let keep = value == "inherit"
     let words = pieces(value, ' ')
     let first = if words.length > 0 { words[0].copy() } else { "" }
 
@@ -779,9 +957,6 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     for group in ["margin", "inset", "padding"] {
         let sides = sideOf(name, group)
         if sides.length > 0 {
-            if keep {
-                return true
-            }
             let each = spread(words, sides.length)
             if each.length == 0 {
                 return false
@@ -805,7 +980,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     let at = ["top", "right", "bottom", "left"].indexOf(name) ?? -1
     if at >= 0 {
-        if value != "auto" && !keep && length(value, em, screen) == None {
+        if value != "auto" && length(value, em, screen) == None {
             return false
         }
         s.inset[at] = length(value, em, screen)
@@ -814,7 +989,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     let sizes = ["width", "height", "min-width", "min-height", "max-width", "max-height", "flex-basis"].indexOf(name) ?? -1
     if sizes >= 0 {
         let l = length(value, em, screen)
-        if l == None && !keep && !oneOf(value, ["auto", "none", "fit-content"]) {
+        if l == None && !oneOf(value, ["auto", "none", "fit-content"]) {
             return false
         }
         if sizes == 0 {
@@ -846,13 +1021,16 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     }
     let edges = sideOf(name, "border")
     if edges.length > 0 {
-        if keep {
-            return true
-        }
         let mut wide = 0.0
         let mut tint = s.ink
         for w in words {
-            if w == "solid" { if wide == 0.0 { wide = 3.0 } } else if w == "none" { wide = 0.0 } else if let Some(l) = length(w, em, screen) {
+            if w == "solid" {
+                if wide == 0.0 {
+                    wide = 3.0
+                }
+            } else if w == "none" {
+                wide = 0.0
+            } else if let Some(l) = length(w, em, screen) {
                 wide = l.px
             } else {
                 let Some(c) = color(w, s.ink) else { return false }
@@ -872,7 +1050,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return false
         }
         for i in 0..sides.length {
-            let Some(l) = length(each[i], em, screen) else { return keep }
+            let Some(l) = length(each[i], em, screen) else { return false }
             s.border[sides[i]] = l.px
         }
         return true
@@ -882,9 +1060,6 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         let mut c = color(value, s.ink)
         if value == "none" && marks == 1 {
             c = Some(clear())
-        }
-        if keep {
-            c = Some(if marks == 0 { around.ink } else if marks < 3 { around.back } else { around.borderColor })
         }
         let Some(tint) = c else { return false }
         if marks == 0 {
@@ -899,7 +1074,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         return true
     }
     if name == "border-radius" {
-        let Some(l) = length(first, em, screen) else { return keep }
+        let Some(l) = length(first, em, screen) else { return false }
         s.radius = l
         return words.length == 1
     }
@@ -913,20 +1088,20 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             } else if let Some(c) = color(w, s.ink) {
                 s.outlineColor = c
             } else if w != "solid" {
-                return keep
+                return false
             }
         }
         s.outline = wide
         return true
     }
     if name == "outline-offset" {
-        let Some(l) = length(value, em, screen) else { return keep }
+        let Some(l) = length(value, em, screen) else { return false }
         s.outlineOffset = l.px
         return true
     }
     if name == "box-shadow" {
         s.shadows = []
-        if value == "none" || keep {
+        if value == "none" {
             return true
         }
         for one in pieces(value, ',') {
@@ -951,33 +1126,22 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
 
     // Text.
     if name == "font-size" {
-        if keep {
-            s.size = around.size
-        } else {
-            let Some(l) = length(value, around.size, screen) else { return false }
-            s.size = l.within(around.size)
-        }
-        return true
-    }
-    if name == "font" && keep {
-        s.size = around.size
-        s.weight = around.weight
-        s.line = around.line
-        s.family = around.family.copy()
+        let Some(l) = length(value, around.size, screen) else { return false }
+        s.size = l.within(around.size)
         return true
     }
     if name == "font-weight" {
-        let w = if keep { Some(around.weight) } else if value == "normal" { Some(400) } else if value == "bold" { Some(700) } else { Int64.parse(value) }
+        let w = if value == "normal" { Some(400) } else if value == "bold" { Some(700) } else { Int64.parse(value) }
         s.weight = w ?? s.weight
         return w != None
     }
     if name == "font-family" {
-        s.family = if keep { around.family.copy() } else { first.replace("\"", "").replace(",", "") }
+        s.family = first.replace("\"", "").replace(",", "")
         return true
     }
     if name == "line-height" {
-        if keep || value == "normal" {
-            s.line = if keep { around.line } else { 1.25 }
+        if value == "normal" {
+            s.line = 1.25
             return true
         }
         let Some((n, unit)) = number(value) else { return false }
@@ -990,34 +1154,34 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         return true
     }
     if name == "text-align" {
-        s.align = if keep { around.align.copy() } else { placed(value) }
-        return keep || oneOf(placed(value), ["start", "center", "end"])
+        s.align = placed(value)
+        return oneOf(placed(value), ["start", "center", "end"])
     }
     if name == "text-decoration" {
         s.underline = value == "underline"
         s.strike = value == "line-through"
-        return keep || oneOf(value, ["none", "underline", "line-through"])
+        return oneOf(value, ["none", "underline", "line-through"])
     }
     if name == "white-space" {
         s.nowrap = value == "nowrap"
-        return keep || oneOf(value, ["normal", "nowrap"])
+        return oneOf(value, ["normal", "nowrap"])
     }
 
     // Boxes in boxes.
     if name == "display" {
         s.display = value.copy()
-        return keep || oneOf(value, ["none", "block", "inline", "inline-block", "flex", "inline-flex"])
+        return oneOf(value, ["none", "block", "inline", "inline-block", "flex", "inline-flex"])
     }
     if name == "flex-direction" {
         s.direction = value.copy()
-        return keep || oneOf(value, ["row", "column"])
+        return oneOf(value, ["row", "column"])
     }
     if name == "flex-wrap" {
         s.wrap = value == "wrap"
-        return keep || oneOf(value, ["wrap", "nowrap"])
+        return oneOf(value, ["wrap", "nowrap"])
     }
     if name == "flex-grow" || name == "flex-shrink" {
-        let Some((n, unit)) = number(value) else { return keep }
+        let Some((n, unit)) = number(value) else { return false }
         if name == "flex-grow" {
             s.grow = n
         } else {
@@ -1026,9 +1190,6 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         return unit == ""
     }
     if name == "flex" {
-        if keep {
-            return true
-        }
         s.grow = 0.0
         s.shrink = if value == "none" { 0.0 } else { 1.0 }
         s.basis = None
@@ -1051,7 +1212,13 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                     s.shrink = n
                 }
                 seen += 1
-            } else if w == "auto" { s.basis = None } else if let Some(l) = length(w, em, screen) { s.basis = Some(l) } else { return false }
+            } else if w == "auto" {
+                s.basis = None
+            } else if let Some(l) = length(w, em, screen) {
+                s.basis = Some(l)
+            } else {
+                return false
+            }
         }
         return true
     }
@@ -1060,7 +1227,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         if each.length == 0 {
             return false
         }
-        let Some(a) = length(each[0], em, screen) else { return keep }
+        let Some(a) = length(each[0], em, screen) else { return false }
         let Some(b) = length(each[1], em, screen) else { return false }
         if name != "column-gap" {
             s.rowGap = a
@@ -1077,51 +1244,51 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         } else {
             s.own = v.copy()
         }
-        return keep || oneOf(v, ["start", "center", "end", "stretch", "baseline", "auto"])
+        return oneOf(v, ["start", "center", "end", "stretch", "baseline", "auto"])
     }
     if name == "justify-content" {
         s.justify = placed(value)
-        return keep || oneOf(s.justify, ["start", "center", "end", "space-between", "space-around", "space-evenly"])
+        return oneOf(s.justify, ["start", "center", "end", "space-between", "space-around", "space-evenly"])
     }
     if name == "position" {
         s.position = value.copy()
-        return keep || oneOf(value, ["static", "relative", "absolute"])
+        return oneOf(value, ["static", "relative", "absolute"])
     }
     if name == "overflow" || name == "overflow-y" {
         s.overflow = if value == "scroll" { "auto" } else { value.copy() }
-        return keep || oneOf(value, ["visible", "hidden", "auto", "scroll"])
+        return oneOf(value, ["visible", "hidden", "auto", "scroll"])
     }
     if name == "box-sizing" {
         s.borderBox = value == "border-box"
-        return keep || oneOf(value, ["border-box", "content-box"])
+        return oneOf(value, ["border-box", "content-box"])
     }
     if name == "opacity" {
-        let Some((n, unit)) = number(value) else { return keep }
+        let Some((n, unit)) = number(value) else { return false }
         s.opacity = if unit == "%" { n / 100.0 } else { n }
         return unit == "" || unit == "%"
     }
     if name == "visibility" {
         s.visible = value != "hidden"
-        return keep || oneOf(value, ["visible", "hidden"])
+        return oneOf(value, ["visible", "hidden"])
     }
     if name == "cursor" {
-        s.cursor = if keep { around.cursor.copy() } else { value.copy() }
+        s.cursor = value.copy()
         return true
     }
     if name == "pointer-events" {
         s.touchable = value != "none"
-        return keep || oneOf(value, ["none", "auto"])
+        return oneOf(value, ["none", "auto"])
     }
     // What has nothing to change in a window: a list has no marks and a control no look of the
     // system's.
     if name == "list-style" || name == "appearance" {
-        return keep || value == "none"
+        return value == "none"
     }
     return false
 }
 
 test "the heavier rule wins, then the later one" {
-    let sheet = Sheet.read([".a { color: red; padding: 1px 2px } p { color: blue } .a { padding-left: 1em } p.a:hover { color: #0f08 } #x { color: green !important }"])
+    let mut sheet = Sheet.read([".a { color: red; padding: 1px 2px } p { color: blue } .a { padding-left: 1em } p.a:hover { color: #0f08 } #x { color: green !important }"])
     assertEq("\{sheet.refused}", "[]")
     let screen = Screen { wide: 800.0, high: 600.0, dark: false }
     let mut p = elementOf("p", [("class", "b a")])
@@ -1135,7 +1302,7 @@ test "the heavier rule wins, then the later one" {
 }
 
 test "selectors follow the path to the element" {
-    let sheet = Sheet.read(["main > .row b { opacity: 0.5 } .row:not(.off, [hidden]) { flex: 1 } :is(b, i)[data-n='1'] { font-weight: 700 }"])
+    let mut sheet = Sheet.read(["main > .row b { opacity: 0.5 } .row:not(.off, [hidden]) { flex: 1 } :is(b, i)[data-n='1'] { font-weight: 700 }"])
     let screen = Screen { wide: 800.0, high: 600.0, dark: false }
     let main = elementOf("main", [])
     let row = elementOf("div", [("class", "row")])
@@ -1150,7 +1317,7 @@ test "selectors follow the path to the element" {
 }
 
 test "variables, sums and queries" {
-    let sheet = Sheet.read([
+    let mut sheet = Sheet.read([
         ":root { --gap: 0.5rem; --twice: calc(var(--gap) * 2 + 10%) } p { width: var(--twice); height: var(--no, 3px); margin: var(--no) }",
         "@media (prefers-color-scheme: dark) { p { color: white } } @media (max-width: 26rem) { p { gap: min(20rem, 100vw) } }",
     ])
@@ -1165,6 +1332,25 @@ test "variables, sums and queries" {
 }
 
 test "what this module has not is refused by name" {
-    let sheet = Sheet.read(["p { rotate: 45deg; color: red; width: 3 } p::before { color: red } p + p { color: red } @keyframes x { from { color: red } }"])
+    let mut sheet = Sheet.read(["p { rotate: 45deg; color: red; width: 3 } p::before { color: red } p + p { color: red } @keyframes x { from { color: red } }"])
     assertEq(String.join(sheet.refused, "; "), "`rotate: 45deg` in `p`; `width: 3` in `p`; the selector `p::before`; the selector `p + p`; `@keyframes x`")
+}
+
+test "a value through a variable fits its property or is refused" {
+    let mut sheet = Sheet.read(["p { --x: 3; --y: 3px 4px bogus; --z: 7px; width: 5px; width: var(--x); padding: 1px; padding: var(--y); height: var(--z); margin: var(--none) }"])
+    assertEq("\{sheet.refused}", "[]")
+    let s = sheet.styleOf([elementOf("p", [])], Style.of(), Screen { wide: 800.0, high: 600.0, dark: false })
+    assertEq("\{(s.width ?? none).px} \{s.padding[0].px} \{s.padding[1].px} \{(s.height ?? none).px}", "5.0 1.0 1.0 7.0")
+    assertEq(String.join(sheet.refused, "; "), "`width: 3` of `var(--x)` in `p`; `padding: 3px 4px bogus` of `var(--y)` in `p`")
+}
+
+test "any property may be the parent's" {
+    let mut sheet = Sheet.read(["main { margin: 1px 2px; border: 3px solid red; width: 4px; flex: 5; top: 6px } p { margin: inherit; border-width: inherit; width: inherit; flex: inherit; inset: inherit } p { width }"])
+    assertEq("\{sheet.refused}", "[`width` in `p`]")
+    let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+    let main = elementOf("main", [])
+    let around = sheet.styleOf([main.copy()], Style.of(), screen)
+    let s = sheet.styleOf([main.copy(), elementOf("p", [])], around, screen)
+    assertEq("\{s.margin == around.margin} \{s.border == around.border} \{s.width == around.width} \{s.grow} \{s.inset == around.inset}", "true true true 5.0 true")
+    assertEq("\{s.borderColor == around.borderColor}", "false")
 }

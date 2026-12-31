@@ -93,6 +93,27 @@ fn squeezed(text: String) -> String {
     return String.fromBytesOr(out, "")
 }
 
+/// The elements a window cannot show as a page does.
+let absent: Array<String> = [
+    "audio", "br", "canvas", "details", "dialog", "embed", "iframe", "img", "math", "meter", "object", "picture", "pre", "progress", "select", "svg", "table",
+    "textarea", "video",
+]
+
+/// The kinds of `input` that a window can show.
+let fields: Array<String> = ["", "text", "search", "email", "tel", "url", "password", "number", "checkbox", "radio"]
+
+/// What to say of an element that a window cannot show.
+fn unshown(tag: String, attrs: Array < (String, String) >) -> Option<String> {
+    if absent.includes(tag) {
+        return Some("the element `\{tag}`")
+    }
+    let kind = attrOf(attrs, "type") ?? ""
+    if tag == "input" && !fields.includes(kind) {
+        return Some("an `input` of type `\{kind}`")
+    }
+    return None
+}
+
 fn inlined(display: String) -> Bool { return display.startsWith("inline") }
 fn flexed(display: String) -> Bool { return display.endsWith("flex") }
 fn bigger(a: Float64, b: Float64) -> Float64 { return if a > b { a } else { b } }
@@ -137,8 +158,9 @@ fn asked(size: Option<Length>, whole: Float64, rim: Float64, borderBox: Bool) ->
 impl PlacedView {
     fn of() -> PlacedView { return PlacedView { boxes: [], order: [], scrolled: [:], spread: [], paragraphs: [], known: [:] } }
 
-    /// Places `view` in a window of the size of `screen`.
-    fn show(modify self, view: Html, sheet: Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) {
+    /// Places `view` in a window of the size of `screen`. `sheet.refused` gains a line for each
+    /// thing in it that a window cannot show.
+    fn show(modify self, view: Html, sheet: modify Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) {
         self.boxes = []
         self.order = []
         self.spread = []
@@ -150,6 +172,12 @@ impl PlacedView {
         let mut place: Array<Int64> = []
         let root = self.build(view, sheet, Style.of(), path, place, 0, 1, screen, at, fonts, page)
         if root < 0 {
+            if let Raw(_) = view {
+                sheet.refuse("a view that is markup")
+            }
+            if let Text(_) = view {
+                sheet.refuse("a view that is a text without an element")
+            }
             return
         }
         self.boxes[root].style.display = if flexed(self.boxes[root].style.display) { "flex" } else { "block" }
@@ -195,7 +223,7 @@ impl PlacedView {
     }
 
     /// The box of `node`, or -1 if it shows nothing. `place` leads to it, and `path` to its parent.
-    fn build(modify self, node: Html, sheet: Sheet, around: Style, path: modify Array<Styled>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64 {
+    fn build(modify self, node: Html, sheet: modify Sheet, around: Style, path: modify Array<Styled>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64 {
         if let El(tag, given, kids) = node {
             let attrs = attrsOf(given)
             let mut e = elementOf(tag, attrs)
@@ -242,6 +270,11 @@ impl PlacedView {
             }
             path.push(e)
             let mut style = sheet.styleOf(path, around, screen)
+            if style.display != "none" {
+                if let Some(what) = unshown(tag, attrs) {
+                    sheet.refuse(what)
+                }
+            }
             let me = self.boxes.length
             let face = facing(fonts, style)
             self.boxes.push(Box { tag: tag.copy(), style: style.copy(), attrs: attrs, path: place.copy(), kids: [], text: "", lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: 0.0, base: 0.0, measured: -1 })
@@ -265,6 +298,7 @@ impl PlacedView {
                             continue
                         }
                         if let Raw(_) = kids[i] {
+                            sheet.refuse("markup by `v-html` in `\{tag}`")
                             continue
                         }
                     }
@@ -329,7 +363,9 @@ impl PlacedView {
             while from < run.length && self.blank(run[from]) {
                 from += 1
             }
-            if run.length - from == 1 && self.boxes[run[from]].measured >= 0 { out.push(run[from]) } else if run.length > from {
+            if run.length - from == 1 && self.boxes[run[from]].measured >= 0 {
+                out.push(run[from])
+            } else if run.length > from {
                 let mut row = style.below()
                 row.settle()
                 row.display = "flex"
@@ -413,7 +449,9 @@ impl PlacedView {
         let size = self.boxes[i].style.size
         let mut wide = 0.0
         let fixed = asked(self.boxes[i].style.width, -1.0, edge, border)
-        if fixed >= 0.0 { wide = fixed } else if self.boxes[i].measured >= 0 {
+        if fixed >= 0.0 {
+            wide = fixed
+        } else if self.boxes[i].measured >= 0 {
             let k = self.boxes[i].measured
             if most || self.boxes[i].style.nowrap {
                 for l in self.paragraphs[k].lines(1e12, size) {
@@ -943,4 +981,11 @@ test "white space is one space, and a path is inside itself" {
 
 test "free room is shared between and around" {
     assertEq("\{spaced("space-between", 30.0, 4)} \{spaced("space-around", 30.0, 3)} \{spaced("space-evenly", 30.0, 2)}", "(0.0, 10.0) (5.0, 10.0) (10.0, 10.0)")
+}
+
+test "what a window cannot show has a name" {
+    assertEq(unshown("img", []), Some("the element `img`"))
+    assertEq(unshown("input", [("type", "range")]), Some("an `input` of type `range`"))
+    assertEq(unshown("input", [("type", "text")]), None)
+    assertEq(unshown("p", []), None)
 }

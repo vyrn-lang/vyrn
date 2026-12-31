@@ -14,7 +14,9 @@ fn main() -> Int64 {
 ```
 
 State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
-reads, and `app` names each rule outside it and opens no window. A [`AppPage`](#apppage) is the same app
+reads. Pictures, `select`, `textarea`, tables and `v-html` are not there yet. `app` names
+whatever it cannot show on the standard error, and if that is in the first view, it opens no
+window. A [`AppPage`](#apppage) is the same app
 without a window, so a test clicks and types in it and compares its pixels.
 
 ## AppFont
@@ -31,7 +33,8 @@ A font of an app: the name `font-family` finds it by, and how bold it is.
 fn readFonts(paths: Array<String>) -> Array<AppFont>
 ```
 
-The fonts in the files `paths`, each of weight 400. A file that is no font is left out.
+The fonts in the files `paths`, each of weight 400. A file that is not there or is no font is
+left out and named on the standard error.
 
 ## AppPage
 
@@ -59,7 +62,17 @@ A page with the rules of `css` and the fonts to write with, of which there is on
 fn AppPage.refused(self: AppPage) -> Array<String>
 ```
 
-What of the page's CSS is outside the part `std/style` reads, a line for each.
+What a window cannot show, a line for each: the CSS that `std/style` does not read, and
+after `show` the elements of the view too.
+
+## AppPage.name
+
+```vyrn
+fn AppPage.name(self: AppPage, title: String, from: Int64) -> Int64
+```
+
+Prints what the app `title` cannot show, from line `from` of it on, and answers how many
+lines there are.
 
 ## AppPage.resize
 
@@ -368,4 +381,5 @@ fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Array<AppFo
 ```
 
 Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
-event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong.
+event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
+a later view has that a window cannot show is named too, and the app goes on.
