@@ -1691,7 +1691,7 @@ examples/placeorder.vyrn	g	yes	no, its effect set is write-output
 examples/placeorder.vyrn	peek	no, it keeps an index check	no, its effect set is module-state
 examples/placeorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/polyrecursion.vyrn	main	no, it calls `f`, which is not trap-free	no, its effect set is alloc, write-output
-examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, its effect set is alloc
+examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, the value of line 14 is P<E>, not an integer, Float32, Bool or a read array or record of them
 examples/polyrecursion.vyrn	mk	yes	no, the value of line 7 is E, not an integer, Float32, Bool or a read array or record of them
 examples/processes.vyrn	version	no, it calls `runCommand`, which is not trap-free	no, its effect set is alloc, waits, process
 examples/processes.vyrn	main	no, it calls `exit`	no, its effect set is alloc, write-output, trap, waits, process
