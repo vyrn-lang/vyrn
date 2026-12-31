@@ -1977,27 +1977,36 @@ pub const STRING_FAULT: &str = "text$stringFault";
 /// declares, which is what a call reads before the link renames it.
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
     // Every name a program spells asks, so the intrinsics are listed by each
-    // of their spellings once.
-    static OPS: std::sync::OnceLock<crate::hash::QuickMap<&str, Vec<&str>>> =
-        std::sync::OnceLock::new();
-    let ops = OPS.get_or_init(|| {
-        let mut ops: crate::hash::QuickMap<&str, Vec<&str>> = Default::default();
-        for o in crate::prelude::intrinsic_ops() {
-            let member = crate::types::impl_method_member(o.name);
-            let names = [Some(o.name), Some(unprefixed(o.name)), member];
-            let mut names: Vec<&str> = names.into_iter().flatten().collect();
-            names.sort_unstable();
-            names.dedup();
-            for n in names {
-                let routes = o.route(false).into_iter().chain(o.gen_route);
-                ops.entry(n).or_default().extend(routes);
+    // of their spellings once: the routes sorted by spelling, and where those
+    // of one spelling stand.
+    type Ops = (
+        Vec<(&'static str, &'static str)>,
+        crate::hash::QuickMap<&'static str, std::ops::Range<usize>>,
+    );
+    static OPS: std::sync::OnceLock<Ops> = std::sync::OnceLock::new();
+    let (routes, at) = OPS.get_or_init(|| {
+        let all = crate::prelude::intrinsic_ops();
+        let mut routes = Vec::with_capacity(all.len() * 6);
+        for o in all {
+            let (plain, member) = (unprefixed(o.name), crate::types::impl_method_member(o.name));
+            let plain = Some(plain).filter(|n| *n != o.name);
+            let member = member.filter(|n| *n != o.name && Some(*n) != plain);
+            for n in [Some(o.name), plain, member].into_iter().flatten() {
+                let of = o.route(false).into_iter().chain(o.gen_route);
+                routes.extend(of.map(|r| (n, r)));
             }
         }
-        ops
+        routes.sort_by_key(|(n, _)| *n);
+        let mut at: crate::hash::QuickMap<&str, std::ops::Range<usize>> = Default::default();
+        at.reserve(routes.len());
+        for (i, (n, _)) in routes.iter().enumerate() {
+            at.entry(n).or_insert(i..i).end = i + 1;
+        }
+        (routes, at)
     });
     let row = crate::prelude::builtin(name).into_iter();
     (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
-        .chain(ops.get(name).into_iter().flatten().copied())
+        .chain((at.get(name).into_iter()).flat_map(|r| routes[r.clone()].iter().map(|(_, r)| *r)))
 }
 
 /// A reserved spelling as its module declares it: `runtime$argsV` is `argsV`.
