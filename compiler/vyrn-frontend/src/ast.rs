@@ -586,6 +586,9 @@ pub struct Program {
     /// The imported modules' theorems, each with its module: a tactic that
     /// cites one has it proved then, so no check proves one no proof cites.
     pub lemmas: Vec<Theorem>,
+    /// The theorems whose two sides run, each side as a function a build may put
+    /// in the place of the other. Empty but where a host emits.
+    pub swaps: Vec<Swap>,
     /// The theorems each module's imports name, which its tactics cite by
     /// the name the import binds. Empty for a program no load linked.
     pub theorem_imports: std::sync::Arc<[TheoremImport]>,
@@ -706,6 +709,24 @@ pub struct NamedBlock {
     /// Whether annotations mark it, so its body states its plan where
     /// `std/test`'s `planning` asks for it.
     pub marked: bool,
+}
+
+/// A theorem that two calls are equal, with each side as the body of a function
+/// over the theorem's parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swap {
+    pub theorem: Name,
+    /// The theorem's module, `None` for the root.
+    pub module: Option<Name>,
+    pub line: usize,
+    pub sides: [FnId; 2],
+    /// Whether this build proved it.
+    pub proved: bool,
+}
+
+impl Swap {
+    /// What the name of each side ends with, after the theorem's.
+    pub const ENDS: [&'static str; 2] = ["@left", "@right"];
 }
 
 /// `theorem name<T>(params) where claim { tactics }`: a statement over the
@@ -2027,6 +2048,11 @@ impl Function {
             annotations: Vec::new(),
             rules: None,
         }
+    }
+
+    /// Whether the function is a side of a theorem ([`Swap`]), which no source declares.
+    pub fn is_side(&self) -> bool {
+        self.line == 0 && Swap::ENDS.iter().any(|e| self.name.ends_with(e))
     }
 
     /// Whether the wasm host supplies the function under the name it is spelled

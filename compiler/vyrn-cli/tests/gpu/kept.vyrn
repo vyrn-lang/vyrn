@@ -18,6 +18,15 @@ fn chained<D: Kernels>(dev: D, n: Int64) {
     print("\{sent[n - 1]} \{dev.fill(4, i -> sent[i % n] * 2)[3]}")
 }
 
+/// The first read of a loop brings the elements back, and the next ones see them.
+fn summed(a: DeviceArray<Int64>) -> Int64 {
+    let mut sum = 0
+    for k in 0..a.length {
+        sum += a[k] ^ k
+    }
+    return sum
+}
+
 /// The threads read an array another device holds, and one dies in each round.
 fn handed<D: Kernels>(dev: D, n: Int64) -> Int64 {
     let mut total = 0
@@ -55,7 +64,7 @@ fn main() -> Int64 {
     print("\{none.length} \{dev.reduceKept(none, 7, (x, y) -> x + y)} \{none.copy().length}")
     let empty: Array<Int64> = []
     print("\{dev.send(empty).toArray().length}")
-    print("\{handed(dev, 5000)}")
+    print("\{handed(dev, 5000)} \{summed(dev.keep(300, i -> i * 3))}")
     held(dev, 300)
     // The last lane divides by zero.
     let xs = [5, 2, 0]

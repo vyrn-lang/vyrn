@@ -1718,7 +1718,7 @@ examples/protocol.vyrn	Bool.pretty	yes	no, the result is String, no integer, Flo
 examples/protocol.vyrn	String.pretty	yes	no, its effect set is alloc
 examples/protocol.vyrn	Option.pretty	yes	no, its effect set is alloc
 examples/protocol.vyrn	describe	yes	no, its effect set is alloc
-examples/protocol_base.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output
+examples/protocol_base.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output, trap
 examples/protocol_base.vyrn	String.label	yes	no, its effect set is alloc
 examples/protocol_base.vyrn	Loud.label	yes	no, its effect set is alloc
 examples/protocol_base.vyrn	where$pFew	yes	yes, emulated Int64
@@ -1754,6 +1754,21 @@ examples/protorec.vyrn	Crate.bump	yes	yes, emulated Int64
 examples/protorec.vyrn	Crate.label	yes	no, its effect set is alloc
 examples/protorec.vyrn	Box.grow	yes	yes, emulated Int64
 examples/protorec.vyrn	describe	yes	no, its effect set is alloc
+examples/provedswaps.vyrn	make	yes	no, its effect set is alloc
+examples/provedswaps.vyrn	chain	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	temp	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	prints	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	fails	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	keeps	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	changes	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	moves	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	captured	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	inLoop	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	both	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	plain	no, it calls `renamed`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	loose	no, it calls `renamed`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	Loose.eq	yes	no, `self` is Loose, no integer, Float32, Bool, record of them or read array of either
 examples/pushorder.vyrn	key	yes	no, its effect set is alloc
 examples/pushorder.vyrn	latest	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/pushorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state

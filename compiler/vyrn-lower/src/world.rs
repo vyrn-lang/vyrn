@@ -94,6 +94,12 @@ pub struct World {
     decides: bool,
     /// Set where each loop is emitted as written ([`World::keep_loops`]).
     loops_kept: OnceLock<()>,
+    /// The theorems a build may replace code by ([`Program::swaps`]).
+    pub(crate) swaps: Vec<vyrn_frontend::ast::Swap>,
+    /// Which of `swaps` this build proved, by its place there.
+    pub(crate) shown: OnceLock<HashSet<usize>>,
+    /// Which side of each stands in the place of which ([`crate::join::rules`]).
+    rules: OnceLock<crate::join::Rules>,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -433,6 +439,10 @@ fn unreached_from(
             || f.is_extern
             || f.is_export_extern
     };
+    // A build may put a call of either side of a theorem anywhere, so both run.
+    let swapped = (program.swaps.iter())
+        .flat_map(|s| s.sides)
+        .filter(|s| enters(&program.functions[s.index()]));
     // Where a load emits, only what no run reaches is given
     // (`vyrn_frontend::loader::parse_reached`), so what calls or stores such a
     // function never runs: a union's member over a case's.
@@ -445,6 +455,7 @@ fn unreached_from(
         .map(FnId::nth)
         .collect();
     work.extend((fns..w.fns.rows.len()).map(FnId::nth));
+    work.extend(swapped.filter(|s| !given[s.index()]));
     let stored = &w.ownership.record.stored;
     work.extend(
         stored
@@ -540,6 +551,7 @@ impl World {
             ),
             decides: crate::core::decides() && !program.host.gen,
             loops_kept: OnceLock::new(),
+            swaps: program.swaps.clone(),
             ..World::default()
         };
         world.reads.replace(rows);
@@ -587,6 +599,22 @@ impl World {
         let s = self.bodies.get(&id)?.as_ref()?;
         let new = (s.emitted).get_or_init(|| crate::join::joined(decided, self));
         Some(new.as_ref().unwrap_or(decided))
+    }
+
+    /// What the proved theorems let a build put in the place of what.
+    pub(crate) fn rules(&self) -> &crate::join::Rules {
+        self.rules.get_or_init(|| crate::join::rules(self))
+    }
+
+    /// Whether the core built `f`, or an instance of it.
+    pub(crate) fn has_body(&self, f: FnId) -> bool {
+        let of = |r: &FnRow| r.generic.as_ref().is_some_and(|(g, _)| *g == f);
+        self.bodies.contains_key(&f) || self.fns.rows.iter().any(of)
+    }
+
+    /// Whether this build proved `swaps[i]`.
+    pub(crate) fn proved_swap(&self, i: usize) -> bool {
+        self.swaps[i].proved || self.shown.get().is_some_and(|s| s.contains(&i))
     }
 
     /// Decides the body of each of `fs` ([`World::body_of`]) on every thread.
