@@ -40,16 +40,22 @@ fn main() -> Int64 {
             // The copy ends here, and these take the buffers of arrays that ended.
             for k in 0..3 {
                 let other = gpu.keep(64, i -> Int32(63 - i))
-                if other[k] != 63 - Int32(k) { wrong += 1 }
+                if other[k] != 63 - Int32(k) {
+                    wrong += 1
+                }
             }
         }
         let pixels = renderer.pixels() ?? []
         for x in 0..64 {
             let mut high = 0
             for y in 0..64 {
-                if pixels[y * 64 + x] != 0 { high += 1 }
+                if pixels[y * 64 + x] != 0 {
+                    high += 1
+                }
             }
-            if high != Int64(columns[x]) { wrong += 1 }
+            if high != Int64(columns[x]) {
+                wrong += 1
+            }
         }
     }
     print(if wrong == 0 { "40 frames as they should be" } else { "\{wrong} columns are wrong" })

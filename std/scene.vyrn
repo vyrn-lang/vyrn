@@ -165,7 +165,9 @@ fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int6
     let patch = i / 192
     let t = i % 192 / 3
     // A triangle past the last one has no area.
-    if t >= size(s, patch).triangles { return corner(s, patch, 0) }
+    if t >= size(s, patch).triangles {
+        return corner(s, patch, 0)
+    }
     let three = joins(s, patch, t)
     return corner(s, patch, if i % 3 == 0 { three.a } else if i % 3 == 1 { three.b } else { three.c })
 }

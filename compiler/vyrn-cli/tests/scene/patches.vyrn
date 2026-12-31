@@ -40,7 +40,9 @@ fn wrongIn(pixels: Array<UInt32>, across: Int64) -> Int64 {
         let x = i % 64 * across / 64
         let y = (63 - i / 64) * across / 64
         let blue: UInt32 = if (x + y) % 2 == 1 { 255 } else { 0 }
-        if pixels[i] & 255 != blue || pixels[i] >> 16 != 0 { wrong += 1 }
+        if pixels[i] & 255 != blue || pixels[i] >> 16 != 0 {
+            wrong += 1
+        }
     }
     return wrong
 }
@@ -64,7 +66,9 @@ fn main() -> Int64 {
         } else {
             let mut bare = 0
             for v in pixels {
-                if v >> 16 != 0 { bare += 1 }
+                if v >> 16 != 0 {
+                    bare += 1
+                }
             }
             print("\{across}: \{bare} pixels are bare")
         }

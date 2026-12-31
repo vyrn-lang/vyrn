@@ -97,23 +97,41 @@ fn drawTurn(renderer: read Renderer, turn: Int64, p: read Pipelines) -> Bool {
     let gray = vec3(0.5, 0.5, 0.5)
     let Some(frame) = renderer.next() else { return false }
     frame.background(gray)
-    if turn == 0 { frame.draw(p.solids, 12, page([square(0.25, 0.9, red), square(0.5, 0.2, blue)])) }
-    if turn == 1 { frame.draw(p.solids, 12, page([square(0.5, 0.2, blue), square(0.25, 0.9, red)])) }
+    if turn == 0 {
+        frame.draw(p.solids, 12, page([square(0.25, 0.9, red), square(0.5, 0.2, blue)]))
+    }
+    if turn == 1 {
+        frame.draw(p.solids, 12, page([square(0.5, 0.2, blue), square(0.25, 0.9, red)]))
+    }
     let mut one = page([square(0.5, 0.5, red)])
     if turn == 2 || turn == 3 {
         one.turned = true
-        if turn == 2 { frame.draw(p.solids, 6, one) } else { frame.draw(p.both, 6, one) }
+        if turn == 2 {
+            frame.draw(p.solids, 6, one)
+        } else {
+            frame.draw(p.both, 6, one)
+        }
     }
     one.alpha = 0.25
-    if turn == 4 { frame.draw(p.mixed, 6, one) }
-    if turn == 5 { frame.draw(p.added, 6, one) }
+    if turn == 4 {
+        frame.draw(p.mixed, 6, one)
+    }
+    if turn == 5 {
+        frame.draw(p.added, 6, one)
+    }
     if turn == 6 {
         frame.draw(p.solids, 6, page([square(0.5, 0.9, blue)]))
         frame.draw(p.over, 6, page([square(0.25, 0.1, red)]))
     }
-    if turn == 7 { frame.draw(p.values, 12, page([square(0.5, 0.2, blue), square(0.25, 0.9, red)])) }
-    if turn == 8 { frame.draw(p.halves, 6, one) }
-    if turn == 9 { frame.draw(p.steps, 6, one) }
+    if turn == 7 {
+        frame.draw(p.values, 12, page([square(0.5, 0.2, blue), square(0.25, 0.9, red)]))
+    }
+    if turn == 8 {
+        frame.draw(p.halves, 6, one)
+    }
+    if turn == 9 {
+        frame.draw(p.steps, 6, one)
+    }
     return true
 }
 

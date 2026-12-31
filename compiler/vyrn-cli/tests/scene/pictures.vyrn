@@ -33,9 +33,15 @@ fn tile(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
         let v = p.crisp().sharp(c.x, c.y)
         return ink(vec3(v.x, v.y, v.z))
     }
-    if how == 2 { return ink(vec3(twice.x, twice.y, twice.z)) }
-    if how == 3 { return ink(vec3(smooth.w, smooth.w, smooth.w)) }
-    if how == 4 { return ink(c.seen) }
+    if how == 2 {
+        return ink(vec3(twice.x, twice.y, twice.z))
+    }
+    if how == 3 {
+        return ink(vec3(smooth.w, smooth.w, smooth.w))
+    }
+    if how == 4 {
+        return ink(c.seen)
+    }
     return ink(vec3(smooth.x, smooth.y, smooth.z))
 }
 
@@ -84,7 +90,9 @@ fn main() -> Int64 {
     let Ok(squares) = renderer.picture(board, 256) else { return 1 }
     let Ok(numbers) = renderer.picture([0xff80ff00], 1, "numbers") else { return 1 }
     let Ok(target) = renderer.target(32, 32) else { return 1 }
-    if let Ok(_) = renderer.picture(four, 3) { print("a picture with a short row") }
+    if let Ok(_) = renderer.picture(four, 3) {
+        print("a picture with a short row")
+    }
     print(renderer.failure())
     let mut wrong = 0
     for turn in 0..3 {

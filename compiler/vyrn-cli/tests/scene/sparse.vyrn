@@ -44,16 +44,22 @@ fn main() -> Int64 {
         }
         let pixels = renderer.pixels() ?? []
         let mut want: Array<Bool> = []
-        for _ in 0..4096 { want.push(false) }
+        for _ in 0..4096 {
+            want.push(false)
+        }
         let mut p = first / step * step
         while p < count {
-            if p >= first { want[p % 4096] = true }
+            if p >= first {
+                want[p % 4096] = true
+            }
             p += step
         }
         let mut wrong = 0
         for i in 0..4096 {
             let there = pixels[(63 - i / 64) * 64 + i % 64] != 0
-            if there != want[i] { wrong += 1 }
+            if there != want[i] {
+                wrong += 1
+            }
         }
         print("\{count}: \{wrong} pixels are wrong")
     }

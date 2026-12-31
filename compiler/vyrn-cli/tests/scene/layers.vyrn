@@ -21,7 +21,9 @@ fn whole(page: Page, i: Int64) -> Corner {
 
 /// Numbers past 1 and below 0, and no pixel in the left half.
 fn numbers(page: Page, c: Corner, pixel: Pixel) -> Ink {
-    if pixel.x < 32.0 { return nothing() }
+    if pixel.x < 32.0 {
+        return nothing()
+    }
     return ink(vec3(1.0, 2.0, 3.0), 4.0).beside(vec4(5.0, 6.0, 7.0, 8.0), vec4(-9.0, -10.0, -11.0, -12.0), vec4(pixel.x, pixel.y, 15.0, 16.0))
 }
 
@@ -68,11 +70,15 @@ fn main() -> Int64 {
     }
     let mut wrong = 0
     for p in renderer.pixels() ?? [0] {
-        if p != 0xffffff { wrong += 1 }
+        if p != 0xffffff {
+            wrong += 1
+        }
     }
     print("\{wrong} pixels are wrong")
     let Some(frame) = renderer.next() else { return 1 }
-    if args().length > 0 { frame.intoAll([layers[0], small], vec3(0.0, 0.0, 0.0)) }
+    if args().length > 0 {
+        frame.intoAll([layers[0], small], vec3(0.0, 0.0, 0.0))
+    }
     frame.draw(four, 6, Page { layers: layers.copy() })
     return 0
 }
