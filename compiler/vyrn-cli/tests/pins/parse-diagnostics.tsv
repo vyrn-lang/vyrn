@@ -2183,6 +2183,7 @@ examples/isort.vyrn	0	cbf29ce484222325	20	19	8ee4b4d8895b0750
 examples/jchain.vyrn	0	cbf29ce484222325	20	16	2a16b030bfe22694
 examples/joinedcalls.vyrn	0	cbf29ce484222325	20	17	212917bffdafffcc
 examples/joinedloops.vyrn	0	cbf29ce484222325	20	18	d8bab89f53b67b11
+examples/joinedmaps.vyrn	0	cbf29ce484222325	20	17	99a8098b2a82ab78
 examples/joinedvalues.vyrn	0	cbf29ce484222325	20	19	48646ce101c7bff1
 examples/jsonbytes.vyrn	0	cbf29ce484222325	20	18	0b335cbe1fc685c3
 examples/jsoncodec.vyrn	0	cbf29ce484222325	20	18	8d20a50fbb96f722

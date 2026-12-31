@@ -19,9 +19,18 @@ fn check(file: &str, functions: usize) {
     let named = |l: &str| Some(l.strip_prefix("fn ")?.split('(').next()?.to_string());
     let makers = (lines.iter().filter(|l| l.contains("-> Array<"))).filter_map(|l| named(l));
     let mut makes: Vec<String> = makers.map(|n| format!("= fn {n}(")).collect();
-    makes.extend(["= make array()", "= fn String.split(", "= fn String.lines("].map(String::from));
+    let std = [
+        "= make array()",
+        "= fn String.split(",
+        "= fn String.lines(",
+        "= fn Mappable$Array$map(",
+        "= fn Filterable$Array$filter(",
+    ];
+    makes.extend(std.map(String::from));
     let made = |name: &str| {
-        let body = dump.split(&format!("\nfn {name}(")).nth(1);
+        // A function given a lambda is dumped as the instance built for it.
+        let heads = [format!("\nfn {name}("), format!("\nfn {name}__from0(")];
+        let body = heads.iter().find_map(|h| dump.split(h.as_str()).nth(1));
         let body = body.and_then(|b| b.split("\nfn ").next());
         let body = body.unwrap_or_else(|| panic!("the dump holds no `{name}`"));
         makes.iter().map(|m| body.matches(m).count()).sum::<usize>()
@@ -48,4 +57,9 @@ fn a_loop_that_pushes_joins_the_loop_that_reads() {
 #[test]
 fn a_call_that_makes_an_array_joins_the_loop_that_reads() {
     check("examples/joinedcalls.vyrn", 17);
+}
+
+#[test]
+fn a_function_given_to_a_call_runs_in_the_joined_loop() {
+    check("examples/joinedmaps.vyrn", 25);
 }
