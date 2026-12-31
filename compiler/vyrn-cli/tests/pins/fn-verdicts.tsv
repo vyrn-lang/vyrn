@@ -528,6 +528,8 @@ examples/dotenv.vyrn	main	no, it calls `parseEnvFile`, which is not trap-free	no
 examples/dotsize.vyrn	size	yes	yes, emulated Int64
 examples/dotsize.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/dotsize.vyrn	Ring.size	yes	yes, emulated Int64
+examples/drawing.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output, fs-read, module-state, trap
+examples/drawing.vyrn	show	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/dropparam.vyrn		does not check	does not check
 examples/dsl/calc.editor.vyrn	placeOf	no, it keeps an index check	no, `text` is String, no integer, Float32, Bool, record of them or read array of either
 examples/dsl/calc.editor.vyrn	vyrnCheckCalc	no, it calls `parseLedger`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
@@ -4004,6 +4006,45 @@ std/dotenv.vyrn	blank	yes	yes, packed UInt8
 std/dotenv.vyrn	blanks	no, it keeps an index check	no, `text` is String, no integer, Float32, Bool, record of them or read array of either
 std/dotenv.vyrn	lineEnd	yes	no, `text` is String, no integer, Float32, Bool, record of them or read array of either
 std/dotenv.vyrn	told	no, it calls `parseEnvFile`, which is not trap-free	no, its effect set is alloc, trap
+std/draw.vyrn	Color.of	yes	yes, emulated Int64
+std/draw.vyrn	Color.faded	yes	no, `part` is Float64, and WGSL has no 64-bit float
+std/draw.vyrn	Color.word	yes	yes, packed UInt8
+std/draw.vyrn	filled	yes	yes, native
+std/draw.vyrn	outlined	yes	yes, native
+std/draw.vyrn	shaded	yes	yes, native
+std/draw.vyrn	inked	yes	yes, native
+std/draw.vyrn	pictured	yes	yes, native
+std/draw.vyrn	tile	yes	yes, emulated Int64
+std/draw.vyrn	held	yes	no, `x` is Float64, and WGSL has no 64-bit float
+std/draw.vyrn	placed	yes	no, its effect set is module-state
+std/draw.vyrn	less	yes	yes, native
+std/draw.vyrn	more	yes	yes, native
+std/draw.vyrn	Canvas.of	yes	no, its effect set is alloc
+std/draw.vyrn	Canvas.begin	yes	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.font	yes	no, its effect set is alloc
+std/draw.vyrn	Canvas.sides	yes	no, its effect set is module-state
+std/draw.vyrn	Canvas.put	no, it keeps an index check	no, its effect set is alloc
+std/draw.vyrn	Canvas.fill	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.outline	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.shadow	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.picture	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.clip	no, it keeps an index check	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.unclip	yes	no, its effect set is alloc
+std/draw.vyrn	Canvas.text	no, it keeps an index check	no, its effect set is alloc
+std/draw.vyrn	Canvas.glyph	no, it keeps an index check	no, its effect set is alloc
+std/draw.vyrn	Canvas.measured	no, it keeps an index check	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.reach	no, it keeps an index check	no, `self` is Canvas, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	reached	yes	no, the value of line 243 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	tiled	no, it keeps an index check	no, its effect set is alloc
+std/draw.vyrn	overlap	yes	yes, emulated Int64
+std/draw.vyrn	root	yes	yes, emulated Int64
+std/draw.vyrn	beyond	yes	yes, emulated Int64
+std/draw.vyrn	covered	yes	no, the value of line 298 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	shade	no, it keeps a division check	yes, emulated Int64
+std/draw.vyrn	between	yes	yes, emulated Int64
+std/draw.vyrn	sampled	no, it keeps an index check	no, the value of line 334 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	mixed	no, it keeps a shift check	yes, emulated Int64
+std/draw.vyrn	pixel	no, it keeps a division check	no, the value of line 354 is Unit, no integer, Float32, Bool, record of them or read array of either
 std/embed.vyrn	embedFile	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/event.vyrn	onPlain	yes	no, its effect set is alloc
 std/event.vyrn	onMouse	yes	no, its effect set is alloc, trap
@@ -7379,6 +7420,81 @@ std/websocket.vyrn	where$p"unreachable"	yes	no, `value` is String, no integer, F
 std/websocket.vyrn	where$c"unreachable"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/websocket.vyrn	where$p"untrusted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/websocket.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	why	no, it calls `vyrn_window_error`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	Window.open	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	Window.id	yes	yes, emulated Int64
+std/window.vyrn	Window.size	no, it calls `vyrn_window_tell`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.scale	no, it calls `vyrn_window_tell`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.show	no, it calls `vyrn_window_show`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.setTitle	no, it calls `vyrn_window_title`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	Window.setFullScreen	no, it calls `vyrn_window_full`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.setIcon	no, it calls `vyrn_window_icon`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.setTyping	no, it calls `vyrn_window_typing`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.setCaret	no, it calls `vyrn_window_caret`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Window.askFiles	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	Window.askSave	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	Window.askFolder	no, it calls `vyrn_window_ask`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	flat	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/window.vyrn	listed	no, it calls `flat`, which is not trap-free	no, its effect set is alloc, trap
+std/window.vyrn	marked	no, it calls `flat`, which is not trap-free	no, its effect set is alloc, trap
+std/window.vyrn	Tray.open	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	Tray.setEntries	no, it calls `vyrn_window_tray_menu`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	useGamepads	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	rumble	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	setMotion	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	windowEvents	no, it keeps an index check	no, its effect set is alloc, foreign, module-state, trap
+std/window.vyrn	replaces	yes	no, `next` is WindowEvent, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	inputOf	no, it keeps an index check	no, its effect set is alloc, foreign, module-state, trap
+std/window.vyrn	tilted	no, it keeps an index check	no, its effect set is alloc
+std/window.vyrn	chosen	no, it calls `vyrn_window_path`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	codeOf	yes	no, its effect set is alloc, module-state
+std/window.vyrn	keyOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/window.vyrn	setPointerShape	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign, module-state
+std/window.vyrn	isDark	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	copyText	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	pastedText	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_start	no, it calls the extern `vyrn_window_start$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_error	no, it calls the extern `vyrn_window_error$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_open	no, it calls the extern `vyrn_window_open$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_close	no, it calls the extern `vyrn_window_close$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_show	no, it calls the extern `vyrn_window_show$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_tell	no, it calls the extern `vyrn_window_tell$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_title	no, it calls the extern `vyrn_window_title$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_full	no, it calls the extern `vyrn_window_full$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_typing	no, it calls the extern `vyrn_window_typing$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_caret	no, it calls the extern `vyrn_window_caret$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_icon	no, it calls the extern `vyrn_window_icon$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_next	no, it calls the extern `vyrn_window_next$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_text	no, it calls the extern `vyrn_window_text$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_path	no, it calls the extern `vyrn_window_path$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_pads	no, it calls the extern `vyrn_window_pads$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_rumble	no, it calls the extern `vyrn_window_rumble$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_tilts	no, it calls the extern `vyrn_window_tilts$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_ask	no, it calls the extern `vyrn_window_ask$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_tray	no, it calls the extern `vyrn_window_tray$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_tray_menu	no, it calls the extern `vyrn_window_tray_menu$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_tray_end	no, it calls the extern `vyrn_window_tray_end$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_cursor	no, it calls the extern `vyrn_window_cursor$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_dark	no, it calls the extern `vyrn_window_dark$c`	no, its effect set is foreign
+std/window.vyrn	vyrn_window_copy	no, it calls the extern `vyrn_window_copy$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	vyrn_window_paste	no, it calls the extern `vyrn_window_paste$c`	no, its effect set is alloc, foreign, trap
+std/window.vyrn	WindowError.toString	yes	no, its effect set is alloc
+std/window.vyrn	Window.release	no, it calls `vyrn_window_close`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	Tray.release	no, it calls `vyrn_window_tray_end`, which is not trap-free	no, its effect set is foreign
+std/window.vyrn	PointerKind.eq	yes	no, `self` is PointerKind, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	WindowInput.toString	yes	no, its effect set is alloc
+std/window.vyrn	Modifiers.toString	yes	no, its effect set is alloc
+std/window.vyrn	Pointer.toString	yes	no, its effect set is alloc
+std/window.vyrn	PointerKind.toString	yes	no, its effect set is alloc
+std/window.vyrn	where$pKeyPlace	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cKeyPlace	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$pPadAxis	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cPadAxis	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$pPadButton	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cPadButton	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$pPointerShape	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cPointerShape	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	named	yes	no, its effect set is alloc
 std/wire.vyrn	Wire.open	no, it keeps a where clause check	no, its effect set is alloc, socket, module-state, trap, waits
 std/wire.vyrn	Wire.encrypted	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
 std/wire.vyrn	Wire.isEncrypted	yes	no, `self` is Wire, no integer, Float32, Bool, record of them or read array of either
