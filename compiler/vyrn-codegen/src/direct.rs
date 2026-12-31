@@ -269,6 +269,7 @@ pub fn compile_debug(
         return Err("a compile needs the load's shared projection expansions".to_string());
     }
     crate::check_instantiations(program, &world)?;
+    world.keep_loops();
     compile_inner(program, world, true, translate).map_err(|e| program.spellings.unlinked(e))
 }
 
@@ -3059,8 +3060,8 @@ impl<'a> Cx<'a> {
         };
         // In a program that does not wait, every awaited call finishes at its start, so no
         // frame waits.
-        let waits = self.waits.is_some() && self.world.body_of(key).is_some_and(|b| b.waits());
-        let in_place = (self.world.body_of(key))
+        let waits = self.waits.is_some() && self.world.emitted_of(key).is_some_and(|b| b.waits());
+        let in_place = (self.world.emitted_of(key))
             .filter(|_| ret.out().is_some() && !f.is_export_extern)
             .and_then(|body| {
                 let n = vyrn_lower::core::returned_param(body)?;
@@ -3627,7 +3628,7 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
 fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Frame, String> {
     let mut b = Frame::new(&[], &[], &[], 0);
     let mut f = top_level(cx);
-    let from_core = cx.world.body_of("").filter(|core| {
+    let from_core = cx.world.emitted_of("").filter(|core| {
         f.core = Some(core);
         f.core_enter(core);
         f.core_walkable()
@@ -4120,7 +4121,7 @@ fn core_target_of(cx: &Cx<'_>, b: &FnBinding) -> Option<Target> {
         };
     }
     let (key, fns) = cx.lambda_key(b.target.sig.index)?;
-    cx.world.body_of(&key)?;
+    cx.world.emitted_of(&key)?;
     let (tys, params) = b.target.sig.params.split_at_checked(b.target.ncaps)?;
     let slot = Type::Fn(params.to_vec(), Box::new(b.target.sig.ret_ty.clone()));
     let caps: Vec<_> = (b.cap_srcs.iter().cloned())
@@ -4137,7 +4138,7 @@ fn core_body<'c>(
     binds: &HashMap<String, FnBinding>,
     cx: &'c Cx<'_>,
 ) -> Option<Cow<'c, vyrn_frontend::core::Body>> {
-    let body = cx.world.body_of(key)?;
+    let body = cx.world.emitted_of(key)?;
     let bound: Option<Vec<(Name, Target)>> = (body.params.iter())
         .filter_map(|&n| Some((n, binds.get(&body.names[n.index()].source)?)))
         .map(|(n, b)| Some((n, core_target_of(cx, b)?)))
@@ -7334,7 +7335,7 @@ impl<'p> Fn_<'_, 'p> {
     /// The spellings of the lambda frame `key` names: its captures, which it borrows, and then
     /// its own parameters, each in the frame's order.
     fn lambda_frame(&self, key: &str) -> Option<(Vec<(String, Type)>, Vec<String>)> {
-        let body = self.cx.world.body_of(key)?;
+        let body = self.cx.world.emitted_of(key)?;
         let (caps, params): (Vec<&NameInfo>, Vec<&NameInfo>) = (body.params.iter())
             .map(|n| &body.names[n.index()])
             .partition(|i| i.borrow_kind == Some(BorrowKind::Capture));
@@ -15021,7 +15022,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(ty) = ret.cloned() else {
             return internal("a fork the checker did not type", line);
         };
-        let frees: Vec<bool> = match self.cx.world.body_of(callee) {
+        let frees: Vec<bool> = match self.cx.world.emitted_of(callee) {
             Some(body) if kind.direct() => (body.params.iter())
                 .map(|p| {
                     matches!(

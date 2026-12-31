@@ -374,10 +374,47 @@ unlowered: the kernel reports "internal error: the core cannot state ..." and
 the emitter refuses the body. A gap is a compiler defect.
 
 `vyrn emit-lowered <file>` prints the core of the root module: the bodies the
-emitter reads (`World::body_of`), never a second build. Its format carries a
+emitter reads (`World::emitted_of`), never a second build. Its format carries a
 version line (`vyrn_lower::VERSION`) and promises no stability;
 `tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
+
+### Joined loops
+
+`vyrn_lower::join` runs one loop where the source has a loop that pushes to an
+array and a loop that reads it. Each push runs one turn of the reader, and the
+array is gone. The law is `keepsWhatIsRead`, a theorem in
+`compiler/vyrn-cli/tests/check/code_that_pushes_holds_what_is_read_of_the_array.vyrn`:
+if each push changes what is read by one step, the code that pushes may hold what
+is read in place of the array. The theorem is about a small language written in
+Vyrn. The pass checks that the rows of a body meet its premises, and no proof covers
+that check. The ownership kernel judges each joined body, and a body it refuses is
+built as written.
+
+The pass joins two loops if
+
+- only the pushes, the reader and the array's release name the array,
+- neither loop reads a name that the other writes,
+- the reader has no `break` and no `return`,
+- at most one of them prints, writes or calls what the compiler does not know, and
+  then the other always ends and cannot fail.
+
+A function that a loop calls counts with everything its body does, checks that can
+fail included.
+
+If both loops may fail, the program still fails, but the message may be the
+other loop's.
+
+A call that makes the array has its body placed at the call first, if every
+parameter is `read` and none is a function. The rows of a call that is not joined
+stay a call. A body grows by at most 512 placed rows, and the copies of one turn, one
+for each push after the first, add at most 256. These counts and the rows are all the
+pass reads, so two builds of one source are the same.
+
+The pass runs after the checks are decided and the releases are placed. `emit-lowered`
+prints its result, `vyrn why` and the proofs read the body before it, and
+`vyrn debug` runs without it. `examples/joinedloops.vyrn` and
+`examples/joinedcalls.vyrn` say of each function what stays.
 
 ## The kernel: three judgments over the core
 
