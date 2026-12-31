@@ -83,9 +83,10 @@ fn tile() -> Int64 { return 32 }
 /// How many bytes of glyphs a canvas keeps. Beyond it they are drawn anew.
 let mostInk = 16777216
 
-/// A page to draw on. It keeps its fonts and the glyphs it drew from one `begin` to the next.
+/// A page to draw on. It keeps its fonts and the glyphs it drew from one `begin` to the next, and
+/// has no pixels before the first. `outer` holds the clips that hold again after `inside`.
 export type Canvas = {
-    export wide: Int64, export high: Int64, export scale: Float64, back: UInt32, clips: Array<Sides>, shapes: Array<Shape>,
+    export wide: Int64, export high: Int64, export scale: Float64, back: UInt32, inside: Sides, outer: Array<Sides>, shapes: Array<Shape>,
     ink: Array<UInt8>, texels: Array<UInt32>, fonts: Array<Font>, glyphs: Map<Int64, Glyph>
 }
 
@@ -102,13 +103,16 @@ fn placed(x: Float64) -> Int32 {
     return if x < 0.0 { 0 - Int32(Int64(round(held(0.0 - x, most) * 16.0))) } else { Int32(Int64(round(held(x, most) * 16.0))) }
 }
 
+/// The widest a corner is rounded, 65,536 pixels, for which `root` still finds each distance.
+fn widest() -> Int32 { return 1048576 }
+
 fn less(a: Int32, b: Int32) -> Int32 { return if a < b { a } else { b } }
 fn more(a: Int32, b: Int32) -> Int32 { return if a > b { a } else { b } }
 
 impl Canvas {
     /// A canvas with no fonts and no size.
     fn of() -> Canvas {
-        return Canvas { wide: 0, high: 0, scale: 1.0, back: 0, clips: [], shapes: [], ink: [], texels: [], fonts: [], glyphs: [:] }
+        return Canvas { wide: 0, high: 0, scale: 1.0, back: 0, inside: Sides { left: 0, top: 0, right: 0, bottom: 0 }, outer: [], shapes: [], ink: [], texels: [], fonts: [], glyphs: [:] }
     }
 
     /// Clears the canvas to `back` and gives it a size in units, each `scale` pixels. A window
@@ -120,7 +124,8 @@ impl Canvas {
         self.back = back.word()
         self.shapes = []
         self.texels = []
-        self.clips = [Sides { left: 0, top: 0, right: Int32(self.wide * 16), bottom: Int32(self.high * 16) }]
+        self.inside = Sides { left: 0, top: 0, right: Int32(self.wide * 16), bottom: Int32(self.high * 16) }
+        self.outer = []
         if self.ink.length > mostInk {
             self.ink = []
             self.glyphs = [:]
@@ -139,10 +144,9 @@ impl Canvas {
     }
 
     fn put(modify self, kind: Int32, box: Sides, radius: Int32, by: Int32, color: UInt32, at: Int64, across: Int64, down: Int64) {
-        let clip = self.clips[self.clips.length - 1]
-        let round = more(0, less(radius, less((box.right - box.left) / 2, (box.bottom - box.top) / 2)))
+        let round = more(0, less(less(radius, widest()), less((box.right - box.left) / 2, (box.bottom - box.top) / 2)))
         self.shapes.push(Shape {
-            kind: kind, box: box, clip: clip, radius: round, by: more(by, 0), color: color, at: Int32(at), across: Int32(across), down: Int32(down),
+            kind: kind, box: box, clip: self.inside, radius: round, by: more(by, 0), color: color, at: Int32(at), across: Int32(across), down: Int32(down),
         })
     }
 
@@ -175,14 +179,15 @@ impl Canvas {
 
     /// Draws only inside `area` from here on, until `unclip`.
     fn clip(modify self, area: Area) {
-        let (a, b) = (self.sides(area), self.clips[self.clips.length - 1])
-        self.clips.push(Sides { left: more(a.left, b.left), top: more(a.top, b.top), right: less(a.right, b.right), bottom: less(a.bottom, b.bottom) })
+        let (a, b) = (self.sides(area), self.inside)
+        self.outer.push(b)
+        self.inside = Sides { left: more(a.left, b.left), top: more(a.top, b.top), right: less(a.right, b.right), bottom: less(a.bottom, b.bottom) }
     }
 
     /// Ends the last `clip`.
     fn unclip(modify self) {
-        if self.clips.length > 1 {
-            self.clips.pop()
+        if let Some(before) = self.outer.pop() {
+            self.inside = before
         }
     }
 
@@ -488,4 +493,25 @@ test "a shape outside the page colors nothing" {
     for p in page.paint(Cpu.threads()) {
         assertEq(p, 7)
     }
+}
+
+test "what is drawn before the first begin colors nothing" {
+    let mut page = Canvas.of()
+    let all = Area { x: 0.0, y: 0.0, wide: 2.0, high: 1.0 }
+    page.clip(all)
+    page.unclip()
+    page.unclip()
+    page.fill(all, Color.of(1))
+    page.outline(all, Color.of(2), 1.0)
+    page.picture(all, [0xff000003], 1)
+    assertEq(page.paint(Cpu.threads()).length, 0)
+    page.begin(2.0, 1.0, 1.0, Color.of(7))
+    assert(page.paint(Cpu.threads()) == [7, 7])
+}
+
+test "a corner is round in a box of any width" {
+    let mut page = Canvas.of()
+    page.begin(1.0, 1.0, 1.0, Color.of(7))
+    page.fill(Area { x: 0.0, y: 0.0, wide: 400000.0, high: 400000.0 }, Color.of(0), 200000.0)
+    assert(page.paint(Cpu.threads()) == [7])
 }

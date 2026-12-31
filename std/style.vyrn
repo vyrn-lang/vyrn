@@ -650,7 +650,9 @@ fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
             let m = if by == "/" { 1.0 / n } else { n }
             term = Some(Length { px: t.px * m, part: t.part * m })
             by = ""
-        } else if w.startsWith("(") && w.endsWith(")") { term = sum(part(w, 1, w.byteLength - 1), em, screen) } else {
+        } else if w.startsWith("(") && w.endsWith(")") {
+            term = sum(part(w, 1, w.byteLength - 1), em, screen)
+        } else {
             term = length(w, em, screen)
             if term == None {
                 return None
@@ -974,7 +976,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         return true
     }
     if name == "line-height" {
-        if keep || value == "normal" { s.line = if keep { around.line } else { 1.25 }
+        if keep || value == "normal" {
+            s.line = if keep { around.line } else { 1.25 }
             return true
         }
         let Some((n, unit)) = number(value) else { return false }
