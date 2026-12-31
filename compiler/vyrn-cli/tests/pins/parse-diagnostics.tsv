@@ -2193,7 +2193,7 @@ examples/intkeys.vyrn	0	cbf29ce484222325	20	17	ff2da1ccdf46b1d6
 examples/intsizes.vyrn	0	cbf29ce484222325	20	16	f4f2f58516352b59
 examples/isort.vyrn	0	cbf29ce484222325	20	19	8ee4b4d8895b0750
 examples/jchain.vyrn	0	cbf29ce484222325	20	16	2a16b030bfe22694
-examples/joinedcalls.vyrn	0	cbf29ce484222325	20	18	75bfed4e9c696bf9
+examples/joinedcalls.vyrn	0	cbf29ce484222325	20	17	87d47430c9f24d2b
 examples/joinedloops.vyrn	0	cbf29ce484222325	20	18	d8bab89f53b67b11
 examples/joinedmaps.vyrn	0	cbf29ce484222325	20	17	99a8098b2a82ab78
 examples/joinedvalues.vyrn	0	cbf29ce484222325	20	19	48646ce101c7bff1
@@ -2413,6 +2413,7 @@ examples/simdoob.vyrn	0	cbf29ce484222325	20	17	2d8c099dc9d82af8
 examples/simdoobstore.vyrn	0	cbf29ce484222325	20	17	cc59061904886a5b
 examples/simdround.vyrn	0	cbf29ce484222325	20	16	a373005ec68113f2
 examples/simdsizes.vyrn	0	cbf29ce484222325	20	18	ee5cababd4c55188
+examples/simdstoredindex.vyrn	0	cbf29ce484222325	20	15	1d072a2bd2476d5a
 examples/simdwide.vyrn	0	cbf29ce484222325	20	19	b503e43c2acb0b26
 examples/sizedints.vyrn	0	cbf29ce484222325	20	15	569f947eba5926ef
 examples/sizedplaces.vyrn	0	cbf29ce484222325	20	19	03b03feec41bf1ef
