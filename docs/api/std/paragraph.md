@@ -1,7 +1,7 @@
 # std/paragraph
 
-Breaks a text into lines at any width. The text is measured once, and `lines` is
-arithmetic on what that gave.
+Measures a text once and breaks it into lines at any width. `lines` is arithmetic
+on what the measuring gave.
 
 A line may end after spaces, after a hyphen or a dash between letters, and between
 Chinese, Japanese and Korean characters, but not before a closing mark or after an
