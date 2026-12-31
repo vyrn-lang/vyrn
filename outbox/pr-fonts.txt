@@ -1,0 +1,32 @@
+kind: pr
+head: fonts-read-and-drawn-in-vyrn
+base: main
+title: feat(std): fonts and lines of text in Vyrn
+
+A program that draws its own text needed FreeType. `std/font` reads and draws fonts, and `std/paragraph` breaks a text into lines.
+
+## What changed
+
+- `std/font`: TrueType, OpenType with CFF outlines, `.ttc` collections and large CJK fonts; `glyph`, `advance`, `kern`, `draw`. No hinting, colour glyphs, variable axes or shaping.
+- `std/paragraph`: `Paragraph.of(text, font)` measures once, and `lines(width, size)` is arithmetic after that.
+- The site's reference listed members of types a module does not export (46 for `std/spirv`). It no longer does.
+
+It holds PR 645, so the recorded results are written once for both.
+
+## Numbers
+
+- Against FreeType without hinting, on four fonts and 75,395 glyphs: the same glyph for every character and every advance equal.
+- Kerning equals HarfBuzz on 80,000 pairs of four fonts.
+- 2,514 lines of 16 texts (Latin, Cyrillic, Greek, Chinese, Japanese, Korean) at nine widths equal Chrome's, with `line-break: strict` and `overflow-wrap: anywhere`.
+- About 170,000 damaged font files: no trap, the slowest two glyphs 23 ms.
+- A program grows by 36 KB. FreeType linked in adds 1.2 MB.
+- With `sizes-in-the-declaration` 02860f9b joined: 2,439 workspace tests in release. With its 6edcd978 joined: the same tests with debug assertions, the 34 long suites and std's proofs, the editor server, the site's own tests, 168 site node tests. 215 web and editor node tests.
+- The lock and the verdict pin gain the two modules' rows and lose none. The wasm manifest gains `examples/fonts.vyrn` and moves no other row.
+- Allocations: before the join, equal to main within 0.001 percent. Joined, 17 programs are over main by more than 0.1 percent, at most 5.37 (`simdoob`), within the 5.5 percent budget that 6805b0e2 of `sizes-in-the-declaration` states.
+
+## Gates
+
+- [x] workspace tests in release, 2,439 passed, and the same with debug assertions, on the branch before its last join
+- [x] std's proofs, the ignored suites, the editor server, vyrn-genwasm, the web and editor node tests, and the site's tests on that join
+- [x] joined with PR 645: 105 recorded-result tests pass, with canon, fn-verdicts, parse-diagnostics and the wasm manifest written again; docs/api is up to date
+- [ ] tests/gpu, guardmut and the corpus diff: CI runs them
