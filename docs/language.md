@@ -254,6 +254,7 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
+- A key is a `String`, an integer of any size, a `Bool`, or a type of your own that implements `Hashable`. A float is no key.
 - `m[k]` answers `Option<V>`, which reads the value in place, and so does `m[k] ?? []`: `(m[k] ?? []).length` copies nothing. `m[k].copy() ?? []` is a value of its own. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `(m[k] ?? []).push(v)` and `(n[k] ?? 0) += 1` change the entry where it lies. If the key is missing, they add it with the default first. The right side of `??` runs only then, and the pushed value is made before the entry is looked up. The key is stored if it is missing, so the map takes it, as in `m[k] = v`: write `(m[name.copy()] ?? []).push(v)` to keep `name`. `m[k].push(v)` and `n[k] += 1` are refused, because the key may be missing.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.

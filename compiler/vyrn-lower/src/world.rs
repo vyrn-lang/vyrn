@@ -1511,9 +1511,7 @@ impl World {
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
             let (instances, stated) = (Arc::new(instances), Arc::clone(&self.stated_effects));
-            crate::elide::summaries(
-                bodies, types, &closed, records, instances, state, stated,
-            )
+            crate::elide::summaries(bodies, types, &closed, records, instances, state, stated)
         })
     }
 

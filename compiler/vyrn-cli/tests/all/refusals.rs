@@ -4536,7 +4536,7 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("map-key-unbounded", src),
-        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `K`\n"
+        "main.vyrn:1:0: a `Map` key is `String`, an integer, `Bool`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `K`\n"
     );
 }
 
@@ -4611,5 +4611,27 @@ fn the_emitter_refuses_what_the_module_cannot_hold() {
     assert_eq!(
         built_src("no-main", library),
         "error: direct backend: program has no `main`"
+    );
+}
+
+/// Every integer size and `Bool` keys a map, in a generic function too.
+#[test]
+fn a_map_takes_every_integer_and_bool_as_a_key() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_map_takes_every_integer_and_bool_as_a_key.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "2 of 3: -128=first 127=three gone two\n\
+         2 of 3: 0=first 255=three gone two\n\
+         2 of 3: -300=first 300=three gone two\n\
+         2 of 3: 1=first 65535=three gone two\n\
+         2 of 3: -2000000000=first 7=three gone two\n\
+         2 of 3: 1=first 4000000000=three gone two\n\
+         2 of 3: -9000000000=first 9000000000=three gone two\n\
+         2 of 3: 1=first 18446744073709551615=three gone two\n\
+         2 3 2\nhttp 2\n5000 0 4999 12497500\ntrue\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

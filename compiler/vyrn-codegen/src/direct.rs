@@ -1470,8 +1470,8 @@ fn abi_section(
 /// and a place in its order.
 const MAP_INDEX_BYTES: i32 = 16;
 
-/// Which key family a `Map` runs on: `Int64` values and packed user keys,
-/// which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
+/// Which key family a `Map` runs on: 64-bit integers, and any other key that is its
+/// bytes, which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
 /// impl is the runtime's FNV lane; or any other key, hashed and compared
 /// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1484,7 +1484,7 @@ enum MapKey {
 
 impl MapKey {
     /// The `(kind, klen)` pair `std/runtime`'s `mapFind` takes: 0 for a byte-block column, 1
-    /// for an `Int64` column, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s
+    /// for a column of 64-bit integers, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s
     /// alone, and a key its impls compare has none.
     fn kind(self) -> Option<(i32, i32)> {
         match self {
@@ -10924,15 +10924,13 @@ impl<'p> Fn_<'_, 'p> {
         let k = match mk {
             MapKey::I64 => {
                 let k = b.local(ValType::I64);
-                self.part(m, b, parts, key, &Type::Int, line)?;
+                self.part(m, b, parts, key, key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
             MapKey::Pack(_) => {
-                let raw = b.local(ValType::I32);
                 self.part(m, b, parts, key, key_t, line)?;
-                b.ins(&Instruction::LocalSet(raw));
-                self.pack_key(b, raw, key_t, line)?
+                self.pack_key(b, key_t, line)?
             }
             MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
@@ -11245,7 +11243,10 @@ impl<'p> Fn_<'_, 'p> {
     /// Which key family a map runs on ([`MapKey`]).
     fn map_key(&mut self, key_t: &Type, line: usize) -> Result<MapKey, String> {
         Ok(match self.cx.resolve(key_t) {
-            Type::Int => MapKey::I64,
+            t if t.is_integral() || t == Type::Bool => match self.cx.layout(key_t, line)?.size {
+                8 => MapKey::I64,
+                n => MapKey::Pack(n),
+            },
             t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_hashed(&t, self.cx.types) {
                 false => MapKey::Pack(self.cx.layout(key_t, line)?.size),
                 true if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
@@ -11265,16 +11266,22 @@ impl<'p> Fn_<'_, 'p> {
             .map_or(Type::string(), |(k, _)| k)
     }
 
-    /// Packs a user key into a zeroed frame slot, so a byte compare is field-wise equality.
-    /// `src` holds the key's address; returns a local holding the slot's.
-    fn pack_key(
-        &mut self,
-        b: &mut Frame,
-        src: u32,
-        key_t: &Type,
-        line: usize,
-    ) -> Result<u32, String> {
+    /// Packs the key on the stack into a zeroed frame slot, so a byte compare is field-wise
+    /// equality. Returns a local holding the slot's address.
+    fn pack_key(&mut self, b: &mut Frame, key_t: &Type, line: usize) -> Result<u32, String> {
         let l = self.cx.layout(key_t, line)?;
+        if let Repr::Scalar(v) = self.cx.repr(key_t, line)? {
+            let (key, dst) = (b.local(v), b.local(ValType::I32));
+            b.ins(&Instruction::LocalSet(key));
+            let off = b.alloc(l.size, l.align);
+            b.slot(off);
+            b.ins(&Instruction::LocalTee(dst));
+            b.ins(&Instruction::LocalGet(key));
+            b.ins(&self.cx.store(key_t, 0));
+            return Ok(dst);
+        }
+        let src = b.local(ValType::I32);
+        b.ins(&Instruction::LocalSet(src));
         let off = b.alloc(l.size, l.align);
         let dst = b.local(ValType::I32);
         b.slot(off);
@@ -11355,15 +11362,13 @@ impl<'p> Fn_<'_, 'p> {
         let k = match mk {
             MapKey::I64 => {
                 let k = b.local(ValType::I64);
-                self.core_val(m, b, key, &Type::Int, line)?;
+                self.core_val(m, b, key, &key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
             MapKey::Pack(_) => {
-                let raw = b.local(ValType::I32);
                 self.core_val(m, b, key, &key_t, line)?;
-                b.ins(&Instruction::LocalSet(raw));
-                self.pack_key(b, raw, &key_t, line)?
+                self.pack_key(b, &key_t, line)?
             }
             MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);

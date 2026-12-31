@@ -8090,11 +8090,15 @@ impl<'a> Builder<'a> {
         ops.peek()?;
         let t = self.ty_of(args.first()?).ok()?;
         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-        let key = vyrn_frontend::types::built_in_key(&t)?;
+        let key = vyrn_frontend::types::built_in_key(&t);
+        // An impl for `Int<N>` serves each size.
+        let family = (t.int_size()).map(|(signed, _)| match signed {
+            true => Intrinsic::Int.key(),
+            false => Intrinsic::UInt.key(),
+        });
         let of = |o: &prelude::IntrinsicOp| {
-            let (p, rest) = o.name.split_once('$')?;
-            let k = rest.split_once('$')?.0;
-            (k == key && prelude::BUILT_IN.contains(&(p, key))).then_some(())
+            let k = Some(o.name.split_once('$')?.1.split_once('$')?.0);
+            (k == key || k == family).then_some(())
         };
         ops.find(|o| of(o).is_some()).and_then(|o| o.route(false))
     }

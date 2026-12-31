@@ -28,7 +28,7 @@ When the compiler releases each value is the subject of [memory.md](memory.md).
 
 ### Maps
 
-A `Map` is an insertion-ordered entry array with a power-of-two open-addressing index. An `Int64` key hashes with the SplitMix64 finalizer and compares by value. A `String` or packed record key hashes with FNV-1a and compares by bytes. Any other key stores its `Hashable` hash before its bytes; the emitted code calls the key's `hash` and `eq`, and the runtime probes by the stored hash.
+A `Map` is an insertion-ordered entry array with a power-of-two open-addressing index. A 64-bit integer key hashes with the SplitMix64 finalizer and compares by value. A `String`, a smaller integer, a `Bool` or a packed record hashes with FNV-1a and compares by bytes. Any other key stores its `Hashable` hash before its bytes; the emitted code calls the key's `hash` and `eq`, and the runtime probes by the stored hash.
 
 ### The host boundary
 
