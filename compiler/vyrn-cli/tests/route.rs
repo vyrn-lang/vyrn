@@ -352,16 +352,16 @@ fn a_quick_build_needs_no_tools() {
         return;
     }
     let path = examples_dir().join("nbody.vyrn");
-    let build = |to: &str, threads: &str| {
-        let dir = scratch(to);
+    let dirs = [scratch("quick-one"), scratch("quick-four")];
+    let build = |dir: &Path, threads: &str| {
         let exe = dir.join("built");
         let built = vyrn()
             .args(["build", "--quick"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
-            .env("HOME", &dir)
-            .env("PATH", &dir)
+            .env("HOME", dir)
+            .env("PATH", dir)
             .env("CLANG", dir.join("none"))
             .env("VYRN_WASM2C", dir.join("none"))
             .env("VYRN_SIMDE", dir.join("none"))
@@ -372,7 +372,7 @@ fn a_quick_build_needs_no_tools() {
         assert_eq!(norm(&built.stderr), "");
         exe
     };
-    let (one, four) = (build("quick-one", "1"), build("quick-four", "4"));
+    let (one, four) = (build(&dirs[0], "1"), build(&dirs[1], "4"));
     assert!(std::fs::read(&one).unwrap() == std::fs::read(&four).unwrap());
     let run = vyrn().arg("run").arg(&path).output().expect("vyrn run");
     let own = Command::new(&one).output().expect("run the program");
