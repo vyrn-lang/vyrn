@@ -3,9 +3,9 @@
 //! cache lives in [`vyrn_frontend::manifest`], because the LSP must reach the
 //! same verdict without the network. The sha256 is verified on every load.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 // The lock and cache readers live in `vyrn_frontend::manifest`: the LSP reads
 // them too, and a second reader of a pin is a second answer.
@@ -160,14 +160,14 @@ pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
 /// lock -> vendor -> cache -> network (unless offline). A new resolution marks
 /// the lock dirty; the caller saves it after a successful load.
 pub struct RemoteResolver {
-    pub lock: RefCell<Lock>,
+    pub lock: Mutex<Lock>,
     /// The vendor location; `None` means no manifest.
     pub project_dir: Option<String>,
     pub offline: bool,
     /// Each local path read or listed, stamped before its first read, so a
     /// later stamp that differs is an edit the build did not see. `None`
     /// records nothing; `vyrn dev` arms it and watches what it records.
-    pub seen: Option<RefCell<Stamps>>,
+    pub seen: Option<Mutex<Stamps>>,
 }
 
 /// A file's or a directory's modification time and length; `None` when it is
@@ -183,11 +183,16 @@ pub fn stamp(path: &str) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// What `m` holds. A thread that stopped while it held it left whole entries.
+pub fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl RemoteResolver {
     /// Records `path` in [`RemoteResolver::seen`], if armed.
     fn note(&self, path: &str) {
         if let Some(seen) = &self.seen {
-            (seen.borrow_mut().entry(path.to_string())).or_insert_with(|| stamp(path));
+            (held(seen).entry(path.to_string())).or_insert_with(|| stamp(path));
         }
     }
 }
@@ -195,7 +200,7 @@ impl RemoteResolver {
 impl RemoteResolver {
     fn read_remote(&self, spec: &str) -> Result<String, String> {
         // 1. Locked: content by hash, wherever it lives.
-        let locked = self.lock.borrow().entries.get(spec).cloned();
+        let locked = held(&self.lock).entries.get(spec).cloned();
         if let Some((url, sha)) = locked {
             if let Some(r) = pinned_blob(self.project_dir.as_deref(), &sha) {
                 return r;
@@ -231,7 +236,7 @@ impl RemoteResolver {
                 let _ = write_blob(&vendor_dir(dir), &sha, &bytes);
             }
         }
-        let mut lock = self.lock.borrow_mut();
+        let mut lock = held(&self.lock);
         lock.entries.insert(spec.to_string(), (url, sha));
         lock.dirty = true;
         String::from_utf8(bytes).map_err(|_| "module is not UTF-8".into())
@@ -268,6 +273,9 @@ impl vyrn_frontend::loader::ModuleResolver for RemoteResolver {
         }
         self.note(resolved);
         DiskResolver.stamp(resolved)
+    }
+    fn shared(&self) -> Option<&(dyn vyrn_frontend::loader::ModuleResolver + Sync)> {
+        Some(self)
     }
     fn gen_cache_get(&self, key: &str) -> Option<String> {
         DiskResolver.gen_cache_get(key)
@@ -378,7 +386,7 @@ mod tests {
             ("https://x.dev/one.vyrn".into(), sha.clone()),
         );
         let r = RemoteResolver {
-            lock: RefCell::new(lock),
+            lock: Mutex::new(lock),
             project_dir: Some(project.clone()),
             offline: true,
             seen: None,
@@ -399,7 +407,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let lock = Lock::load(dir.join("vyrn.lock")).unwrap();
         let r = RemoteResolver {
-            lock: RefCell::new(lock),
+            lock: Mutex::new(lock),
             project_dir: None,
             offline: true,
             seen: None,

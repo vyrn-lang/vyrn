@@ -1010,7 +1010,7 @@ impl Project {
             None => dir.join("vyrn.lock"),
         };
         let resolver = remote::RemoteResolver {
-            lock: std::cell::RefCell::new(remote::Lock::load(lock)?),
+            lock: std::sync::Mutex::new(remote::Lock::load(lock)?),
             project_dir: manifest.as_ref().map(|m| m.dir.clone()),
             offline: flags.offline,
             seen: None,
@@ -1035,7 +1035,7 @@ impl Project {
     /// Saves the pins added since the last save. A failed write is an error:
     /// an unpinned build is not reproducible.
     fn save_lock(&self) -> Result<(), ExitCode> {
-        let mut lock = self.resolver.lock.borrow_mut();
+        let mut lock = remote::held(&self.resolver.lock);
         if lock.dirty {
             if let Err(e) = lock.save() {
                 eprintln!("error: cannot write {}: {e}", lock.path.display());
@@ -3770,7 +3770,7 @@ fn update(call: &Call) -> Outcome {
     }
     let dir = Some(manifest.dir.as_str());
     for (name, version) in &tools {
-        let mut lock = p.resolver.lock.borrow_mut();
+        let mut lock = remote::held(&p.resolver.lock);
         failed(if locked {
             verify_tool(name, version, &lock, dir, flags.offline)
         } else {
@@ -3778,7 +3778,7 @@ fn update(call: &Call) -> Outcome {
         })?;
     }
     for (name, spec) in &targets {
-        let mut lock = p.resolver.lock.borrow_mut();
+        let mut lock = remote::held(&p.resolver.lock);
         // Removing the entry makes a normal run re-resolve it; a locked run
         // reads through the existing pin, which verifies the hash.
         if !locked {
@@ -3848,7 +3848,7 @@ fn vendor(call: &Call) -> Outcome {
         eprintln!("error: no vyrn.json found");
         return Err(ExitCode::FAILURE);
     };
-    let lock = p.resolver.lock.borrow();
+    let lock = remote::held(&p.resolver.lock);
     let vend = remote::vendor_dir(&manifest.dir);
     let cache = remote::cache_dir();
     let mut missing = 0;
@@ -4919,7 +4919,7 @@ impl Watch {
             Ok(p) => p,
             Err(e) => return (Err(said(e)), roots.into()),
         };
-        p.resolver.seen = Some(std::cell::RefCell::new(roots.into()));
+        p.resolver.seen = Some(std::sync::Mutex::new(roots.into()));
         let read = |root: &str| {
             std::fs::read_to_string(root).map_err(|e| said(format!("cannot read {root}: {e}")))
         };
@@ -4942,7 +4942,8 @@ impl Watch {
             });
         (
             built,
-            p.resolver.seen.take().unwrap_or_default().into_inner(),
+            (p.resolver.seen.take())
+                .map_or_else(Default::default, |s| std::mem::take(&mut *remote::held(&s))),
         )
     }
 }
