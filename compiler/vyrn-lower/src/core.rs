@@ -5475,6 +5475,11 @@ impl<'a> Builder<'a> {
                     Some((k, v)) => {
                         ity = Type::array(k.clone());
                         let snapshot = self.keys_of(Val::Name(it), (k, v), *line, out);
+                        // A map the loop took is done with once its keys are copied.
+                        if self.body.names[it.index()].releases {
+                            self.body.names[it.index()].binding = None;
+                            out.push(St::Drop(it, Site::None, 0, None));
+                        }
                         self.keyed(snapshot, sid);
                         snapshot
                     }
