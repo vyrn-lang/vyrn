@@ -384,10 +384,16 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
-/// Whether a top-level declaration may not take `name`: a [`RESERVED`] name
-/// or a variant `std/option` or `std/result` declares.
+/// Whether no function may take `name`: a type word of the grammar, which converts
+/// where it is called, or a variant `std/option` or `std/result` declares. A builtin's
+/// name is free: the link renames a declaration of one apart from it.
 pub fn reserved(name: &str) -> bool {
-    RESERVED.contains(&name) || crate::sums::of_variant(name).is_some()
+    type_word(name) || crate::sums::of_variant(name).is_some()
+}
+
+/// Whether the parser reads `name` as a built-in type wherever a type stands.
+pub(crate) fn type_word(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase()) && crate::lexer::CONTEXTUAL.contains(&name)
 }
 
 /// The parameters a call to `f` writes: all but the caller's line
@@ -422,67 +428,6 @@ impl<'a> Sigs<'a> {
         (&self.params[at.clone()], ret)
     }
 }
-
-/// Names the compiler owns: builtin functions and builtin type names. A
-/// top-level declaration may not take one, nor a variant of an ambient sum
-/// ([`reserved`]). The loader reads it too, so a user `fn at` does not claim
-/// the builtin `at` in every `std/` module.
-pub const RESERVED: &[&str] = &[
-    "print",
-    "match",
-    "logger",
-    "bytes",
-    "args",
-    "readLine",
-    "readFile",
-    "writeFile",
-    "writeFileBytes",
-    "writeStdout",
-    "renameFile",
-    "fsyncFile",
-    "readFileBytes",
-    "stringOf",
-    "listDir",
-    "listDirKinds",
-    "appPath",
-    "moduleInterface",
-    "moduleCode",
-    // The log levels (`info`, ...) are not reserved: the sugar carries `@info`
-    // (see `crate::prelude::Builtin::method`).
-    "value",
-    "schemaOf",
-    "contractOf",
-    "jsonSchema",
-    "toJson",
-    "fromJson",
-    "pop",
-    "swapRemove",
-    "blackBox",
-    "panic",
-    "fromArray",
-    "fromStep",
-    "close",
-    "boxStream",
-    "unboxStream",
-    "pullAt",
-    "hostFetch",
-    "hostSocket",
-    "hostProcess",
-    "hostTls",
-    "orderBefore",
-    "Int64",
-    "Int32",
-    "Int16",
-    "Int8",
-    "Float64",
-    "Float32",
-    "UInt8",
-    "UInt16",
-    "UInt32",
-    "UInt64",
-    // `r[i] = v` looks up `atSet`.
-    "atSet",
-];
 
 /// Returns the diagnostics, every `derive` site, the refused set, the root's
 /// bindings and the record. The refused set holds the functions and module
@@ -830,9 +775,7 @@ fn check_accum_inner(
         // reads one as the built-in type wherever a type stands. The link drops
         // what the home of an ambient type (`prelude::ambient_type`) or sum
         // declares of it.
-        let word = t.name.starts_with(|c: char| c.is_ascii_uppercase())
-            && crate::lexer::CONTEXTUAL.contains(&t.name.as_str());
-        if word || crate::sums::homing(&t.name).is_some() {
+        if type_word(&t.name) || crate::sums::homing(&t.name).is_some() {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -881,7 +824,13 @@ fn check_accum_inner(
         // judgment: a name declared twice is judged under each declaration
         // (`vyrn_lower::pipeline`), and any other refused name leaves with
         // the bodies that name it.
-        let rule = if reserved(name) {
+        // An extern keeps its spelling, which a builtin or an intrinsic answers to.
+        let builtin = || {
+            f.is_extern
+                && (crate::prelude::builtin(name).is_some()
+                    || program.intrinsics().iter().any(|i| i.name == *name))
+        };
+        let rule = if reserved(name) || builtin() {
             rule!(ReservedName, name)
         } else if fn_decls.contains_key(name.as_str()) {
             rule!(FunctionDefinedTwice, name = DeclName(name))
@@ -1546,7 +1495,6 @@ fn check_accum_inner(
         protocol_places: &protocol_places,
         impls: &program.impls,
         expansions: &program.expansions,
-        shadows: &program.surface_shadows,
         extern_fns: &extern_fns,
         gen_fns: &gen_fns,
         islands: &program.islands[..],
@@ -2307,7 +2255,6 @@ struct Cx<'a> {
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
     host: Host,
-    shadows: &'a std::collections::HashSet<(Option<Name>, String)>,
     /// `extern` functions, which cannot be function values.
     extern_fns: &'a std::collections::HashSet<String>,
     /// `gen fn`s, which cannot be function values.
@@ -2467,10 +2414,7 @@ struct Frame {
     /// Inside a `gen fn` body: `Code` and the code-quote builtins are legal.
     /// A `gen fn` body is never emitted.
     in_gen: bool,
-    /// The module being checked; `None` is the root. With `shadows`
-    /// ([`ast::Program::surface_shadows`], filled by the loader), it decides
-    /// whether a surface builtin such as `render` or `lex` is the builtin or a function
-    /// this module declares or imports.
+    /// The module being checked; `None` is the root.
     here: Option<Name>,
     /// Whether the module is the root. Only the root is indexed: two modules
     /// share a position.
@@ -9298,41 +9242,24 @@ impl<'a> Checker<'a> {
         // argument, a result taken from context, a union parameter, or a
         // refusal about the element type.
 
-        // Generation-only: no backend lowers it, so the one refusal lives here.
-        if matches!(name, "moduleInterface" | "moduleCode") && !self.frame.borrow().in_gen {
-            return Err(cerr!(line, GenOnly, name = name));
-        }
-        // Code quotes, generation-only. `ast::QUOTE` is the desugar of a
-        // `vyrn"..."` literal. The surface names are
-        // common words and not reserved: a function or binding of the same
-        // name in THIS module shadows them (not one in another module).
-        // A word builtin in a method call, or at another argument count, is not
-        // the builtin: `w.at(1)` and `at(w, 1)` are `Index`'s.
-        let word_miss = crate::ast::is_word_builtin(name)
+        // A row whose effect is generation's is refused anywhere else, since no
+        // backend lowers it. Its name may be a protocol member's too: `w.at(1)` and
+        // `at(w, 1)` are `Index`'s where the builtin takes another count. A call of
+        // another count outside a generator names nothing.
+        let row = crate::prelude::builtin(name);
+        let gen_only = row.is_some_and(|r| r.effect == Some(crate::effects::Effect::GenOnly));
+        let member = gen_only
             && (dot
-                || crate::prelude::builtin(name)
-                    .and_then(|r| r.arity.as_ref())
-                    .is_some_and(|a| !a.counts.contains(&args.len())));
-        let surface = crate::ast::is_surface_builtin(name) && !word_miss;
-        let unshadowed = surface && !self.shadows_here(name) && self.lookup(scope, name).is_none();
-        if name == crate::ast::QUOTE || (surface && unshadowed) {
+                || (self.protocol_methods.contains(name) || !self.frame.borrow().in_gen)
+                    && (row.and_then(|r| r.arity.as_ref()))
+                        .is_some_and(|a| !a.counts.contains(&args.len())));
+        let row = row.filter(|_| !member && (!gen_only || self.lookup(scope, name).is_none()));
+        if gen_only && row.is_some() {
             if !self.frame.borrow().in_gen {
-                let surface = match name {
-                    "render" => "`render` is",
-                    "lex" => "`lex` is",
-                    "codeRuns" => "`codeRuns` is",
-                    "testImports" => "`testImports` is",
-                    "vyrnModule" => "`vyrnModule` is",
-                    "vyrnType" => "`vyrnType` is",
-                    "syntaxParser" => "`syntaxParser` is",
-                    "syntaxReporter" => "`syntaxReporter` is",
-                    "name" => "`name` is",
-                    "diag" => "`diag` is",
-                    "codeAt" => "`codeAt` is",
-                    "at" => "`at` is",
-                    _ => "`vyrn\"\u{2026}\"` code quotes are",
-                };
-                return Err(cerr!(line, GenOnlySurface, surface));
+                return Err(match name == crate::ast::QUOTE {
+                    true => cerr!(line, GenOnlyQuote),
+                    false => cerr!(line, GenOnly, name),
+                });
             }
             let code = || Type::Named("Code".into());
             if name == crate::ast::QUOTE {
@@ -9347,8 +9274,6 @@ impl<'a> Checker<'a> {
                 return Ok(code());
             }
         }
-        // A surface builtin a declaration here shadows is that declaration's.
-        let row = crate::prelude::builtin(name).filter(|_| !word_miss && (!surface || unshadowed));
         if let Some(row) = row {
             if let Some(a) = &row.arity {
                 if !a.counts.contains(&args.len()) {
@@ -9734,9 +9659,6 @@ impl<'a> Checker<'a> {
         }
         // `contractOf(C)`: the argument is a contract name, not a value.
         if name == "contractOf" {
-            if !self.frame.borrow().in_gen {
-                return Err(cerr!(line, GenOnly, name = "contractOf"));
-            }
             if args.len() != 1 {
                 return Err(cerr!(line, ContractOfArity, got = args.len()));
             }
@@ -9765,11 +9687,7 @@ impl<'a> Checker<'a> {
             });
             return Ok(Type::string());
         }
-        // A tagged template's hole desugars to `value(x)`.
-        if name == "value" {
-            if args.len() != 1 {
-                return Err(cerr!(line, TakesOne, name = "value", got = args.len()));
-            }
+        if name == crate::ast::TAG_VALUE {
             let written = self.expr(&args[0], scope, None, fn_ret)?;
             let t = self.base(&written);
             if matches!(t, Type::Err) {
@@ -11456,13 +11374,6 @@ impl<'a> Checker<'a> {
         Ok(Type::Named(decl.name.clone().into()))
     }
 
-    /// Whether the module being checked declares or imports `name`, which
-    /// shadows an unreserved surface builtin in this module only.
-    fn shadows_here(&self, name: &str) -> bool {
-        self.shadows
-            .contains(&(self.frame.borrow().here.clone(), name.to_string()))
-    }
-
     /// The locals in `scope` the invariant `e` of the `while` on `line` names,
     /// with their types. A name the loop's `body` binds is refused: it names no
     /// value at the head.
@@ -12678,28 +12589,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("pop"), "{e}");
-    }
-
-    /// Every atom the generation fence refuses is a name the compiler owns, so
-    /// a deleted builtin cannot leave a stale row in the lattice's `gen`
-    /// column.
-    #[test]
-    fn comptime_forbidden_names_are_reserved() {
-        for (n, _) in crate::effects::atoms() {
-            if crate::effects::gen_allows(n) {
-                continue;
-            }
-            // A name no source can spell needs no reservation: the runtime's
-            // primitives and the `@` internals, log levels included.
-            if n.contains('$') || n.starts_with('@') {
-                continue;
-            }
-            assert!(
-                RESERVED.contains(&n),
-                "`{n}` is forbidden inside a `gen fn` but is not a name the \
-                 compiler owns \u{2014} it now forbids any user function spelled that way"
-            );
-        }
     }
 
     #[test]

@@ -17799,7 +17799,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 callee,
                 args,
                 ..
-            } if callee == "value" => match args.as_slice() {
+            } if callee == TAG_VALUE => match args.as_slice() {
                 [(Arg::Val(v), _)] => value_scalar(&self.cx.resolve(&self.core_ty(v, &Type::Int))),
                 _ => None,
             },
