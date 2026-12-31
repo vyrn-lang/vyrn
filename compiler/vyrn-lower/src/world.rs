@@ -57,6 +57,10 @@ pub struct World {
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
     pub(crate) allocating: HashMap<FnId, Arc<str>>,
+    /// The functions that do nothing but allocate and return, as the effect judgment
+    /// found them: no trap, no output and no module state. What [`crate::idle`] may
+    /// leave out where nothing reads the result.
+    pub(crate) quiet: HashSet<FnId>,
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
     pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
@@ -596,6 +600,9 @@ impl World {
             }
             // What the body's own proof shows holds whatever that one finds.
             crate::vcgen::mark(&mut body, self.covered(s));
+            if self.facts.is_some() {
+                crate::idle::leave_out(self, &mut body);
+            }
             body
         }))
     }

@@ -6205,7 +6205,22 @@ impl<'a> Builder<'a> {
             let refusal = rule!(ConditionNotBool, word, t);
             self.body.mistyped.push(Said::of(line, cond, refusal));
         }
+        if let Some(b) = self.decided(cond) {
+            return Ok(Val::Lit(Lit::Bool(b)));
+        }
         self.read_val(cond, out)
+    }
+
+    /// The value of the condition `e` where only constants decide it. Both branches are
+    /// still judged, and the body an emitter reads keeps the one taken ([`crate::idle`]).
+    fn decided(&self, e: &Expr) -> Option<bool> {
+        let decide = crate::decide::Decide {
+            program: self.program,
+            types: self.proto.types(),
+        };
+        decide.condition(e, &|n| {
+            self.lookup(n).is_some() || self.consts.contains_key(n)
+        })
     }
 
     /// The constant a read of a const parameter no binding shadows is.
@@ -9524,7 +9539,10 @@ impl<'a> Builder<'a> {
         // The left operand runs where the expression does, and the emitter
         // drains its temporaries at the operator (`Fn_::binary`).
         self.frame.drain += 1;
-        let cond = self.read_val(lhs, out)?;
+        let cond = match self.decided(lhs) {
+            Some(b) => Val::Lit(Lit::Bool(b)),
+            None => self.read_val(lhs, out)?,
+        };
         let (mark, scope) = (self.frame.after.len(), self.frame.scope.len());
         let mut taken = Vec::new();
         let v = self.read_val(rhs, &mut taken)?;
@@ -13370,7 +13388,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let mut waiting_values = Vec::new();
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
-    let ((mut state, read, answers, reached, allocating, impure), uses, ran) = judge_built(
+    let ((mut state, read, answers, reached, allocating, quiet, impure), uses, ran) = judge_built(
         program,
         &lowered,
         own,
@@ -13428,6 +13446,16 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     impure.push((name.to_string(), e));
                 }
             }
+            let does_nothing = |at: usize| crate::idle::allocates_only(judged.effects[at]);
+            let served_quiet = (states.iter().filter(|s| s.answered().is_some()))
+                .zip(served_at)
+                .filter(|(_, at)| does_nothing(**at))
+                .map(|(s, _)| s.job.id());
+            let quiet: HashSet<FnId> = (refs.iter().enumerate())
+                .filter(|(at, _)| does_nothing(*at))
+                .filter_map(|(_, b)| b.id)
+                .chain(served_quiet)
+                .collect();
             let allocs = |at: usize| judged.effects[at].has(vyrn_frontend::effects::Effect::Alloc);
             // A served body is judged too, at the frame `served_at` names.
             let served_files = (states.iter().filter(|s| s.answered().is_some()))
@@ -13546,6 +13574,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 answers,
                 reached,
                 allocating,
+                quiet,
                 impure,
             )
         },
@@ -13561,6 +13590,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     drop((tops, late));
     w.reached = reached;
     w.allocating = allocating;
+    w.quiet = quiet;
     w.waiting_values = waiting_values;
     w.state_uses = Arc::new(uses);
     for (s, r) in (states.iter_mut().filter(|s| s.built().is_some())).zip(read) {
