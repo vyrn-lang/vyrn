@@ -1,0 +1,715 @@
+/// Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
+///
+/// ```vyrn ignore
+/// import { print } from "std/io"
+/// import { app, readFonts } from "std/desktop"
+/// import { components } from "std/vyx"
+/// import { tasks, vyxCss } from components("./ui")
+///
+/// fn main() -> Int64 {
+///     return app("Tasks", () -> tasks("Tasks"), vyxCss(), readFonts(["fonts/Inter.otf"]))
+/// }
+/// ```
+///
+/// State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
+/// reads, and `app` names each rule outside it and opens no window. A [`AppPage`] is the same app
+/// without a window, so a test clicks and types in it and compares its pixels.
+
+import { assertEq } from "std/assert"
+import { urlEncode } from "std/codecs"
+import { fireEvent, showView } from "std/dom"
+import { Area, Canvas, Color } from "std/draw"
+import { Font } from "std/font"
+import { readFileBytes } from "std/fs"
+import { Device, Gpu } from "std/gpu"
+import { Html } from "std/html"
+import { printError } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+import { Layout, Pointed, Weighted, attrOf, leadsTo, lineReach, pathName } from "std/layout"
+import { floor } from "std/math"
+import { Screen, Sheet } from "std/style"
+import {
+    Closed, Composing, Focused, KeyDown, KeyUp, Modifiers, PointerDown, PointerLeft, PointerMoved, PointerUp, Resized, Scrolled, Themed, Typed, Window,
+    copyText, isDark, pastedText, setPointerShape, windowEvents,
+} from "std/window"
+
+/// A font of an app: the name `font-family` finds it by, and how bold it is.
+export type AppFont = { export family: String, export weight: Int64, export font: Font }
+
+/// The fonts in the files `paths`, each of weight 400. A file that is no font is left out.
+export fn readFonts(paths: Array<String>) -> Array<AppFont> {
+    let mut out: Array<AppFont> = []
+    for p in paths {
+        if let Some(font) = Font.read(readFileBytes(p) ?? []) { out.push(AppFont { family: "", weight: 400, font: font }) }
+    }
+    return out
+}
+
+/// How elements look before the app's own rules.
+fn usual() -> String {
+    return """
+address, article, aside, blockquote, dd, div, dl, dt, fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p,
+pre, section, ul { display: block }
+[hidden], input[type=hidden], template { display: none }
+h1 { font-size: 2em; font-weight: 700; margin: 0.67em 0 }
+h2 { font-size: 1.5em; font-weight: 700; margin: 0.83em 0 }
+h3 { font-size: 1.17em; font-weight: 700; margin: 1em 0 }
+p, ul, ol, dl { margin: 1em 0 }
+b, strong { font-weight: 700 }
+small { font-size: 0.8333em }
+s, del { text-decoration: line-through }
+u { text-decoration: underline }
+hr { border-top: 1px solid #808080; margin: 0.5em 0 }
+a[href] { color: #1d4ed8; text-decoration: underline; cursor: pointer }
+label { display: inline-block }
+button { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border: 1px solid #767676; border-radius: 3px;
+    background: #efefef; color: #000000; box-sizing: border-box; line-height: 1.25 }
+input { display: inline-block; padding: 1px 2px; border: 1px solid #767676; background: #ffffff; color: #000000; overflow: hidden; cursor: text; line-height: 1.25 }
+input[type=checkbox], input[type=radio] { width: 13px; height: 13px; padding: 0; border-radius: 3px; cursor: default; box-sizing: border-box }
+input[type=radio] { border-radius: 50% }
+input:checked { background: #1d4ed8; border-color: #1d4ed8 }
+button:disabled, input:disabled { opacity: 0.5 }
+:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px }
+"""
+}
+
+/// What is written in the field that has the focus. `caret` and `anchor` are bytes of `value`, and
+/// the text between them is selected. `before` is the value the field had when it got the focus.
+type Edit = { value: String, caret: Int64, anchor: Int64, before: String, composing: String }
+
+/// An app without a window: a view, where its elements stand, and what the user did to them.
+export type AppPage = {
+    sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: Layout, screen: Screen, scale: Float64,
+    over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64,
+    edit: Edit, written: Map<String, String>
+}
+
+fn report(event: String, path: Array<Int64>, bubbles: Bool, more: Array < (String, String) >) -> String {
+    let mut out = "event=\{event}&path=\{pathName(path)}\{if bubbles { "&bubbles=true" } else { "" }}"
+    for (name, value) in more { out += "&\{name}=\{urlEncode(value)}" }
+    return out
+}
+
+fn pressedWith(with: Modifiers) -> Array < (String, String) > {
+    let mut out: Array < (String, String) > = []
+    if with.alt { out.push(("altKey", "true")) }
+    if with.control { out.push(("ctrlKey", "true")) }
+    if with.system { out.push(("metaKey", "true")) }
+    if with.shift { out.push(("shiftKey", "true")) }
+    return out
+}
+
+fn part(text: String, from: Int64, to: Int64) -> String { return text.slice(from, to) ?? "" }
+
+/// The place of the character before or after `at`.
+fn next(text: String, at: Int64, by: Int64) -> Int64 {
+    let raw = text.bytes()
+    let mut i = at + by
+    while i > 0 && i < raw.length && raw[i] >= 128 && raw[i] < 192 { i += by }
+    return if i < 0 { 0 } else if i > raw.length { raw.length } else { i }
+}
+
+/// The place where the word before or after `at` ends.
+fn word(text: String, at: Int64, by: Int64) -> Int64 {
+    let raw = text.bytes()
+    let mut i = at
+    let mut seen = false
+    while (by < 0 && i > 0) || (by > 0 && i < raw.length) {
+        let blank = raw[if by < 0 { i - 1 } else { i }] == ' '
+        if blank && seen { break }
+        if !blank { seen = true }
+        i += by
+    }
+    return i
+}
+
+impl AppPage {
+    /// A page with the rules of `css` and the fonts to write with, of which there is one at least.
+    fn of(css: Array<String>, fonts: Array<AppFont> where value.length > 0) -> AppPage {
+        let mut canvas = Canvas.of()
+        let mut faces: Array<Weighted> = []
+        for f in fonts { faces.push(Weighted { family: f.family.copy(), weight: f.weight, face: canvas.font(f.font.copy()) }) }
+        let mut rules = [usual()]
+        for c in css { rules.push(c.copy()) }
+        return AppPage {
+            sheet: Sheet.read(rules), canvas: canvas, fonts: faces, layout: Layout.of(), screen: Screen { wide: 0.0, high: 0.0, dark: false }, scale: 1.0,
+            over: None, focus: None, held: None, keys: false, x: -1.0, y: -1.0, edit: Edit { value: "", caret: 0, anchor: 0, before: "", composing: "" }, written: [:]
+        }
+    }
+
+    /// What of the page's CSS is outside the part `std/style` reads, a line for each.
+    fn refused(self) -> Array<String> { return self.sheet.refused.copy() }
+
+    /// Gives the page the size of a window, in units of `scale` pixels, and says whether it is dark.
+    fn resize(modify self, wide: Float64, high: Float64, scale: Float64 = 1.0, dark: Bool = false) {
+        self.screen = Screen { wide: wide, high: high, dark: dark }
+        self.scale = scale
+    }
+
+    /// Places `view`. Call it with a new view after each thing the user did.
+    fn show(modify self, view: consume Html) {
+        self.place(view)
+        // What stood under the pointer may have moved.
+        let over = self.under()
+        if over != self.over {
+            self.over = over
+            self.place(view)
+        }
+        showView(view)
+        if let Some(path) = self.focus.copy() {
+            let b = self.boxAt(path)
+            if b < 0 { self.focus = None } else if self.writes(b) {
+                let now = self.valueOf(b)
+                if now != self.edit.value {
+                    self.edit.value = now
+                    self.edit.caret = self.edit.value.byteLength
+                    self.edit.anchor = self.edit.caret
+                }
+            }
+        }
+    }
+
+    fn place(modify self, view: Html) {
+        let at = Pointed { over: self.over.copy(), focus: self.focus.copy(), pressed: self.held != None, keys: self.keys }
+        self.layout.show(view, self.sheet, self.screen, at, self.fonts, self.canvas)
+    }
+
+    /// The element under the pointer.
+    fn under(self) -> Option<Array<Int64>> {
+        let b = self.layout.hit(self.x, self.y)
+        return if b < 0 { None } else { Some(self.layout.boxes[b].path.copy()) }
+    }
+
+    /// The element at `path`, or -1.
+    fn boxAt(self, path: Array<Int64>) -> Int64 {
+        for i in 0..self.layout.boxes.length { if self.layout.boxes[i].tag != "" && self.layout.boxes[i].path == path { return i } }
+        return -1
+    }
+
+    fn attribute(self, b: Int64, name: String) -> Option<String> { return attrOf(self.layout.boxes[b].attrs, name) }
+
+    fn kindOf(self, b: Int64) -> String { return self.attribute(b, "type") ?? "" }
+
+    /// Whether box `b` is a field to write in.
+    fn writes(self, b: Int64) -> Bool {
+        let kind = self.kindOf(b)
+        return self.layout.boxes[b].tag == "input" && kind != "checkbox" && kind != "radio"
+    }
+
+    /// The value of a field: the view's, or what was written in one the view says nothing of.
+    fn valueOf(self, b: Int64) -> String {
+        if let Some(v) = self.attribute(b, "value") { return v }
+        return (self.written[pathName(self.layout.boxes[b].path)] ?? "").copy()
+    }
+
+    fn enabled(self, b: Int64) -> Bool { return self.attribute(b, "disabled") == None }
+
+    fn takesFocus(self, b: Int64) -> Bool {
+        let tag = self.layout.boxes[b].tag
+        let asked = self.attribute(b, "tabindex")
+        if asked != None { return asked != Some("-1") }
+        return self.enabled(b) && self.layout.boxes[b].style.visible && (tag == "button" || tag == "input" || (tag == "a" && self.attribute(b, "href") != None))
+    }
+
+    /// The element at or around `path` that `is` holds for, or -1.
+    fn around(self, path: Array<Int64>, is: fn(AppPage, Int64) -> Bool) -> Int64 {
+        let mut found = -1
+        for i in 0..self.layout.boxes.length {
+            if self.layout.boxes[i].tag != "" && leadsTo(self.layout.boxes[i].path, path) && is(self, i) {
+                if found < 0 || self.layout.boxes[i].path.length > self.layout.boxes[found].path.length { found = i }
+            }
+        }
+        return found
+    }
+
+    /// Gives the focus to `path`, or takes it from every element.
+    fn focusOn(modify self, path: Option<Array<Int64>>, keys: Bool) {
+        self.keys = keys
+        if path == self.focus { return }
+        if let Some(old) = self.focus.copy() {
+            let b = self.boxAt(old)
+            if b >= 0 && self.writes(b) && self.edit.value != self.edit.before { fireEvent(report("change", old, true, [("value", self.edit.value.copy())])) }
+            fireEvent(report("blur", old, false, []))
+        }
+        self.focus = path.copy()
+        self.edit = Edit { value: "", caret: 0, anchor: 0, before: "", composing: "" }
+        if let Some(new) = path {
+            let b = self.boxAt(new)
+            if b >= 0 && self.writes(b) {
+                let v = self.valueOf(b)
+                self.edit = Edit { value: v.copy(), caret: v.byteLength, anchor: if keys { 0 } else { v.byteLength }, before: v, composing: "" }
+            }
+            fireEvent(report("focus", new, false, []))
+        }
+    }
+
+    /// The pointer moved to a place in the window. It is true if that changed how the page looks.
+    fn move(modify self, x: Float64, y: Float64) -> Bool {
+        self.x = x
+        self.y = y
+        if self.held != None {
+            if let Some(path) = self.focus.copy() {
+                let b = self.boxAt(path)
+                if b >= 0 && self.writes(b) && self.held == self.focus {
+                    self.edit.caret = self.caretAt(b, x)
+                    return true
+                }
+            }
+        }
+        let over = self.under()
+        if over == self.over { return false }
+        self.over = over
+        return true
+    }
+
+    /// The shape of the pointer where it is, by its name in CSS.
+    fn shape(self) -> String {
+        if let Some(path) = self.over {
+            let b = self.boxAt(path)
+            if b >= 0 { return self.layout.boxes[b].style.cursor.copy() }
+        }
+        return "default"
+    }
+
+    /// The main button of the pointer went down.
+    fn press(modify self, x: Float64, y: Float64) {
+        self.move(x, y)
+        self.held = self.over.copy()
+        let Some(path) = self.over.copy() else { return }
+        fireEvent(report("mousedown", path, true, self.pointed()))
+        let b = self.around(path, (p, i) -> p.takesFocus(i))
+        self.focusOn(if b < 0 { None } else { Some(self.layout.boxes[b].path.copy()) }, false)
+        if b >= 0 && self.writes(b) {
+            self.held = self.focus.copy()
+            self.edit.caret = self.caretAt(b, x)
+            self.edit.anchor = self.edit.caret
+        }
+    }
+
+    fn pointed(self) -> Array < (String, String) > { return [("button", "0"), ("clientX", Int64(self.x).toString()), ("clientY", Int64(self.y).toString())] }
+
+    /// The main button went up. Over what it went down on, that is a click.
+    fn release(modify self, x: Float64, y: Float64) {
+        self.x = x
+        self.y = y
+        self.over = self.under()
+        let was = self.held.copy()
+        self.held = None
+        let Some(path) = self.over.copy() else { return }
+        fireEvent(report("mouseup", path, true, self.pointed()))
+        let Some(down) = was else { return }
+        // The click belongs to the innermost element that both are in.
+        let mut same: Array<Int64> = []
+        for i in 0..path.length {
+            if i >= down.length || down[i] != path[i] { break }
+            same.push(path[i])
+        }
+        self.activate(same, self.pointed())
+    }
+
+    /// A press and a release at one place.
+    fn click(modify self, x: Float64, y: Float64) {
+        self.press(x, y)
+        self.release(x, y)
+    }
+
+    /// Clicks the element at `path`, then does what its kind does by itself.
+    fn activate(modify self, path: Array<Int64>, more: Array < (String, String) >) {
+        let off = self.around(path, (p, i) -> !p.enabled(i))
+        if off >= 0 { return }
+        if fireEvent(report("click", path, true, more)) { return }
+        let mut b = self.around(path, (p, i) -> p.layout.boxes[i].tag == "input" || p.layout.boxes[i].tag == "button" || p.layout.boxes[i].tag == "label")
+        if b < 0 { return }
+        if self.layout.boxes[b].tag == "label" {
+            let wanted = self.attribute(b, "for")
+            let label = self.layout.boxes[b].path.copy()
+            b = -1
+            for i in 0..self.layout.boxes.length {
+                if self.layout.boxes[i].tag == "input" && b < 0 && (if wanted == None { leadsTo(label, self.layout.boxes[i].path) } else { self.attribute(i, "id") == wanted }) { b = i }
+            }
+            if b < 0 || !self.enabled(b) { return }
+            if self.writes(b) {
+                self.focusOn(Some(self.layout.boxes[b].path.copy()), false)
+                return
+            }
+        }
+        let at = self.layout.boxes[b].path.copy()
+        let kind = self.kindOf(b)
+        if kind == "checkbox" || kind == "radio" {
+            let checked = kind == "radio" || self.attribute(b, "checked") == None
+            let now = [("value", self.valueOf(b)), ("checked", if checked { "true" } else { "" })]
+            fireEvent(report("input", at, true, now))
+            fireEvent(report("change", at, true, now))
+        } else if self.layout.boxes[b].tag == "button" && (kind == "" || kind == "submit") { self.submit(at) }
+    }
+
+    /// Sends the form around `path`, if there is one.
+    fn submit(modify self, path: Array<Int64>) {
+        let form = self.around(path, (p, i) -> p.layout.boxes[i].tag == "form")
+        if form < 0 { return }
+        let at = self.layout.boxes[form].path.copy()
+        let mut fields: Array < (String, String) > = []
+        for i in 0..self.layout.boxes.length {
+            if self.layout.boxes[i].tag != "input" || !leadsTo(at, self.layout.boxes[i].path) || !self.enabled(i) { continue }
+            let Some(name) = self.attribute(i, "name") else { continue }
+            if self.writes(i) || self.attribute(i, "checked") != None {
+                let value = if self.writes(i) { self.valueOf(i) } else { self.attribute(i, "value") ?? "on" }
+                fields.push(("field", "name=\{urlEncode(name)}&value=\{urlEncode(value)}"))
+            }
+        }
+        fireEvent(report("submit", at, true, fields))
+    }
+
+    /// The wheel turned by `down` units over the pointer. It is true if something scrolled.
+    fn scroll(modify self, down: Float64) -> Bool {
+        let Some(path) = self.over.copy() else { return false }
+        if fireEvent(report("wheel", path, true, [("deltaY", Int64(down).toString())])) { return false }
+        let b = self.around(path, (p, i) -> p.layout.boxes[i].style.overflow == "auto" && p.layout.boxes[i].content > p.layout.boxes[i].area.high + 0.5)
+        if b < 0 { return false }
+        let name = pathName(self.layout.boxes[b].path)
+        let most = self.layout.boxes[b].content - self.layout.boxes[b].area.high
+        let was = self.layout.scrolled[name] ?? 0.0
+        let to = if was + down < 0.0 { 0.0 } else if was + down > most { most } else { was + down }
+        self.layout.scrolled[name] = to
+        return to != was
+    }
+
+    /// Writes `said` where the caret is, over what is selected.
+    fn write(modify self, said: String) {
+        let Some(path) = self.focus.copy() else { return }
+        let b = self.boxAt(path)
+        if b < 0 || !self.writes(b) || self.attribute(b, "readonly") != None { return }
+        let from = if self.edit.caret < self.edit.anchor { self.edit.caret } else { self.edit.anchor }
+        let to = if self.edit.caret < self.edit.anchor { self.edit.anchor } else { self.edit.caret }
+        let new = part(self.edit.value, 0, from) + said + part(self.edit.value, to, self.edit.value.byteLength)
+        self.edit.caret = from + said.byteLength
+        self.edit.anchor = self.edit.caret
+        self.edit.composing = ""
+        if new == self.edit.value { return }
+        self.edit.value = new.copy()
+        self.written[pathName(path)] = new.copy()
+        fireEvent(report("input", path, true, [("value", new)]))
+    }
+
+    /// An input method shows `said` at the caret, not yet written.
+    fn compose(modify self, said: String) { self.edit.composing = said.copy() }
+
+    /// The next element that takes the focus, in the order of the view.
+    fn tab(modify self, by: Int64) {
+        let mut all: Array<Int64> = []
+        let mut now = -1
+        for i in 0..self.layout.boxes.length {
+            if self.layout.boxes[i].tag == "" || !self.takesFocus(i) { continue }
+            if self.focus == Some(self.layout.boxes[i].path.copy()) { now = all.length }
+            all.push(i)
+        }
+        if all.length == 0 { return }
+        let to = if now < 0 { if by > 0 { 0 } else { all.length - 1 } } else { (now + by + all.length) % all.length }
+        self.focusOn(Some(self.layout.boxes[all[to]].path.copy()), true)
+    }
+
+    /// A key went down. Text it writes comes by `write`.
+    fn key(modify self, key: String, code: String = "", with: Modifiers = Modifiers { shift: false, control: false, alt: false, system: false }, again: Bool = false) {
+        let path = self.focus.copy() ?? []
+        let mut more = pressedWith(with)
+        more.push(("key", key.copy()))
+        more.push(("code", code.copy()))
+        if again { more.push(("repeat", "true")) }
+        if fireEvent(report("keydown", path, true, more)) { return }
+        if key == "Tab" {
+            self.tab(if with.shift { -1 } else { 1 })
+            return
+        }
+        let b = if self.focus == None { -1 } else { self.boxAt(path) }
+        if b < 0 { return }
+        if !self.writes(b) {
+            if key == " " || (key == "Enter" && self.layout.boxes[b].tag != "input") { self.activate(path, []) }
+            return
+        }
+        let command = with.control || with.system
+        let end = self.edit.value.byteLength
+        let mut to = -1
+        if key == "ArrowLeft" { to = if command { word(self.edit.value, self.edit.caret, -1) } else { next(self.edit.value, self.edit.caret, -1) } }
+        if key == "ArrowRight" { to = if command { word(self.edit.value, self.edit.caret, 1) } else { next(self.edit.value, self.edit.caret, 1) } }
+        if key == "Home" { to = 0 }
+        if key == "End" { to = end }
+        if to >= 0 {
+            // Without shift an arrow leaves a selection at its side.
+            if !with.shift && self.edit.caret != self.edit.anchor && !command {
+                let low = self.edit.caret < self.edit.anchor
+                if key == "ArrowLeft" && !low { to = self.edit.anchor }
+                if key == "ArrowLeft" && low { to = self.edit.caret }
+                if key == "ArrowRight" && low { to = self.edit.anchor }
+                if key == "ArrowRight" && !low { to = self.edit.caret }
+            }
+            self.edit.caret = to
+            if !with.shift { self.edit.anchor = to }
+            return
+        }
+        if key == "Backspace" || key == "Delete" {
+            let by = if key == "Delete" { 1 } else { -1 }
+            if self.edit.caret == self.edit.anchor { self.edit.caret = if command { word(self.edit.value, self.edit.caret, by) } else { next(self.edit.value, self.edit.caret, by) } }
+            self.write("")
+            return
+        }
+        if key == "Enter" {
+            if self.edit.value != self.edit.before {
+                self.edit.before = self.edit.value.copy()
+                fireEvent(report("change", path, true, [("value", self.edit.value.copy())]))
+            }
+            self.submit(path)
+            return
+        }
+        if !command { return }
+        if code == "KeyA" {
+            self.edit.anchor = 0
+            self.edit.caret = end
+        }
+        if code == "KeyC" || code == "KeyX" {
+            let some = self.selected()
+            if some != "" && self.kindOf(b) != "password" {
+                copyText(some)
+                if code == "KeyX" { self.write("") }
+            }
+        }
+        if code == "KeyV" { self.write(pastedText().replace("\n", " ")) }
+    }
+
+    fn selected(self) -> String {
+        return if self.edit.caret < self.edit.anchor { part(self.edit.value, self.edit.caret, self.edit.anchor) } else { part(self.edit.value, self.edit.anchor, self.edit.caret) }
+    }
+
+    /// `value` as the field `b` shows it.
+    fn shown(self, b: Int64, value: String) -> String {
+        if self.kindOf(b) != "password" { return value.copy() }
+        let mut out = ""
+        for c in value.bytes() { if c < 128 || c >= 192 { out += "\u{2022}" } }
+        return out
+    }
+
+    /// The inside of field `b`.
+    fn inside(self, b: Int64) -> Area {
+        let a = self.layout.boxes[b].area
+        let s = self.layout.boxes[b].style.border.copy()
+        let left = s[3] + self.layout.boxes[b].style.padding[3].within(self.layout.boxes[b].base)
+        let right = s[1] + self.layout.boxes[b].style.padding[1].within(self.layout.boxes[b].base)
+        return Area { x: a.x + left, y: a.y + s[0], wide: a.wide - left - right, high: a.high - s[0] - s[2] }
+    }
+
+    fn spanTo(self, b: Int64, at: Int64) -> Float64 {
+        return self.canvas.span(self.layout.boxes[b].face, self.shown(b, part(self.edit.value, 0, at)), self.layout.boxes[b].style.size)
+    }
+
+    /// How far the text of field `b` is moved to the left, so that the caret is seen.
+    fn slid(self, b: Int64) -> Float64 {
+        let over = self.spanTo(b, self.edit.caret) + 2.0 - self.inside(b).wide
+        return if over > 0.0 { over } else { 0.0 }
+    }
+
+    /// The place in the text of field `b` that is nearest to `x`.
+    fn caretAt(self, b: Int64, x: Float64) -> Int64 {
+        let want = x - self.inside(b).x + self.slid(b)
+        let mut at = 0
+        let mut best = 0
+        let mut least = 1e12
+        while true {
+            let off = self.spanTo(b, at) - want
+            let far = if off < 0.0 { 0.0 - off } else { off }
+            if far < least {
+                least = far
+                best = at
+            }
+            if at >= self.edit.value.byteLength { return best }
+            at = next(self.edit.value, at, 1)
+        }
+        return best
+    }
+
+    /// The pixels of the page, each `0xRRGGBB`, in rows of [`wide`].
+    fn paint<D: Kernels>(modify self, dev: D) -> Array<UInt32> {
+        self.canvas.begin(self.screen.wide, self.screen.high, self.scale, Color.of(if self.screen.dark { 0x121212 } else { 0xffffff }))
+        for n in 0..self.layout.order.length { self.draw(self.layout.order[n].box, self.layout.order[n].clip, self.layout.order[n].opacity) }
+        return self.canvas.paint(dev)
+    }
+
+    /// How many pixels a row of [`paint`] has.
+    fn wide(self) -> Int64 { return self.canvas.wide }
+
+    fn draw(modify self, b: Int64, clip: Area, opacity: Float64) {
+        if !self.layout.boxes[b].style.visible || opacity <= 0.0 { return }
+        let s = self.layout.boxes[b].style.copy()
+        let a = self.layout.boxes[b].area.copy()
+        self.canvas.clip(clip)
+        let round = s.radius.within(if a.wide < a.high { a.wide } else { a.high })
+        for h in s.shadows {
+            let grown = Area { x: a.x + h.x - h.grown, y: a.y + h.y - h.grown, wide: a.wide + 2.0 * h.grown, high: a.high + 2.0 * h.grown }
+            self.canvas.shadow(grown, h.color.faded(opacity), h.blur, round + h.grown)
+        }
+        if s.back.alpha > 0 { self.canvas.fill(a, s.back.faded(opacity), round) }
+        let edge = s.borderColor.faded(opacity)
+        if edge.alpha > 0 {
+            if s.border[0] == s.border[1] && s.border[1] == s.border[2] && s.border[2] == s.border[3] { if s.border[0] > 0.0 { self.canvas.outline(a, edge, s.border[0], round) } } else {
+                if s.border[0] > 0.0 { self.canvas.fill(Area { x: a.x, y: a.y, wide: a.wide, high: s.border[0] }, edge) }
+                if s.border[2] > 0.0 { self.canvas.fill(Area { x: a.x, y: a.y + a.high - s.border[2], wide: a.wide, high: s.border[2] }, edge) }
+                if s.border[3] > 0.0 { self.canvas.fill(Area { x: a.x, y: a.y, wide: s.border[3], high: a.high }, edge) }
+                if s.border[1] > 0.0 { self.canvas.fill(Area { x: a.x + a.wide - s.border[1], y: a.y, wide: s.border[1], high: a.high }, edge) }
+            }
+        }
+        if s.outline > 0.0 && s.outlineColor.alpha > 0 {
+            let by = s.outlineOffset + s.outline
+            self.canvas.outline(Area { x: a.x - by, y: a.y - by, wide: a.wide + 2.0 * by, high: a.high + 2.0 * by }, s.outlineColor.faded(opacity), s.outline, if round > 0.0 { round + by } else { 0.0 })
+        }
+        let ink = s.ink.faded(opacity)
+        let face = self.layout.boxes[b].face
+        let (up, down) = lineReach(self.canvas, face, s.size)
+        let per = s.line * s.size
+        for n in 0..self.layout.boxes[b].lines.length {
+            let l = self.layout.boxes[b].lines[n]
+            let words = part(self.layout.boxes[b].text, l.from, l.to)
+            let spare = a.wide - l.width
+            let x = a.x + (if s.align == "center" { spare / 2.0 } else if s.align == "end" { spare } else { 0.0 })
+            let base = a.y + Float64(n) * per + floor((per - up - down) / 2.0) + up
+            let end = self.canvas.text(face, words, x, base, s.size, ink)
+            let thick = if s.size > 14.0 { s.size / 14.0 } else { 1.0 }
+            if s.underline { self.canvas.fill(Area { x: x, y: base + s.size * 0.12, wide: end - x, high: thick }, ink) }
+            if s.strike { self.canvas.fill(Area { x: x, y: base - s.size * 0.3, wide: end - x, high: thick }, ink) }
+        }
+        if self.layout.boxes[b].tag == "input" {
+            if self.writes(b) { self.drawField(b, clip, opacity) } else if self.attribute(b, "checked") != None {
+                // A tick is a letter few fonts have, so a mark is a smaller box.
+                let by = a.wide * 0.3
+                self.canvas.fill(Area { x: a.x + by, y: a.y + by, wide: a.wide - 2.0 * by, high: a.high - 2.0 * by }, Color.of(0xffffff).faded(opacity), round)
+            }
+        }
+        self.canvas.unclip()
+    }
+
+    fn drawField(modify self, b: Int64, clip: Area, opacity: Float64) {
+        let area = self.inside(b)
+        let size = self.layout.boxes[b].style.size
+        let ink = self.layout.boxes[b].style.ink.faded(opacity)
+        let face = self.layout.boxes[b].face
+        let (up, down) = lineReach(self.canvas, face, size)
+        let base = area.y + (area.high - up - down) / 2.0 + up
+        let mine = self.focus == Some(self.layout.boxes[b].path.copy())
+        let value = if mine { self.edit.value.copy() } else { self.valueOf(b) }
+        self.canvas.clip(area)
+        if value == "" && !(mine && self.edit.composing != "") {
+            if let Some(hint) = self.attribute(b, "placeholder") { self.canvas.text(face, hint, area.x, base, size, ink.faded(0.55)) }
+        }
+        if !mine { self.canvas.text(face, self.shown(b, value), area.x, base, size, ink) } else {
+            let left = area.x - self.slid(b)
+            let caret = left + self.spanTo(b, self.edit.caret)
+            let anchor = left + self.spanTo(b, self.edit.anchor)
+            if caret != anchor {
+                let from = if caret < anchor { caret } else { anchor }
+                let to = if caret < anchor { anchor } else { caret }
+                self.canvas.fill(Area { x: from, y: base - up, wide: to - from, high: up + down }, Color.of(0x3b82f6).faded(0.35 * opacity))
+            }
+            let mut end = self.canvas.text(face, self.shown(b, part(value, 0, self.edit.caret)), left, base, size, ink)
+            if self.edit.composing != "" {
+                let to = self.canvas.text(face, self.edit.composing, end, base, size, ink)
+                self.canvas.fill(Area { x: end, y: base + down * 0.6, wide: to - end, high: 1.0 }, ink)
+                end = to
+            }
+            self.canvas.text(face, self.shown(b, part(value, self.edit.caret, value.byteLength)), end, base, size, ink)
+            self.canvas.fill(Area { x: end, y: base - up, wide: if self.scale < 1.5 { 1.0 } else { 1.5 }, high: up + down }, ink)
+        }
+        self.canvas.unclip()
+    }
+
+    /// Where the caret is, for an input method, or `None` if no field has the focus.
+    fn caret(self) -> Option<Area> {
+        let Some(path) = self.focus else { return None }
+        let b = self.boxAt(path)
+        if b < 0 || !self.writes(b) { return None }
+        let area = self.inside(b)
+        return Some(Area { x: area.x - self.slid(b) + self.spanTo(b, self.edit.caret), y: area.y, wide: 1.0, high: area.high })
+    }
+
+    /// Where each element stands, by its path from the root, such as `0.2`.
+    fn areas(self) -> Array < (String, Area) > {
+        let mut out: Array < (String, Area) > = []
+        for b in self.layout.boxes { if b.tag != "" { out.push((pathName(b.path), b.area.copy())) } }
+        return out
+    }
+
+    /// The text the page shows, in order, with a space between two pieces of it.
+    fn words(self) -> String {
+        let mut out: Array<String> = []
+        for seen in self.layout.order {
+            let said = self.layout.boxes[seen.box].text.trim()
+            if said != "" { out.push(said) }
+        }
+        return String.join(out, " ")
+    }
+
+    /// Where the first element with `name` as its `id` or one of its classes stands.
+    fn find(self, name: String) -> Option<Area> {
+        for b in self.layout.boxes {
+            if b.tag == "" { continue }
+            if attrOf(b.attrs, "id") == Some(name.copy()) || (attrOf(b.attrs, "class") ?? "").split(" ").indexOf(name) != None { return Some(b.area.copy()) }
+        }
+        return None
+    }
+}
+
+/// Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
+/// event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong.
+export fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Array<AppFont>, wide: Int64 = 800, high: Int64 = 600) -> Int64 {
+    if fonts.length == 0 {
+        printError("\{title}: no font to write with")
+        return 1
+    }
+    let mut page = AppPage.of(css, fonts)
+    if page.refused().length > 0 {
+        for r in page.refused() { printError("\{title}: a window has no \{r}") }
+        return 1
+    }
+    let opened = Window.open(title, wide, high)
+    if let Err(e) = opened { printError("\{title}: \{e}") }
+    let Ok(window) = opened else { return 1 }
+    let device: Device = Gpu.open() ?? Cpu.threads()
+    let mut open = true
+    while open {
+        let mut anew = false
+        for event in windowEvents() {
+            let e = event.what
+            let mut changed = true
+            if let Closed = e { open = false }
+            if let PointerMoved(p) = e { changed = page.move(p.x, p.y) }
+            if let PointerLeft(_) = e { changed = page.move(-1.0, -1.0) }
+            if let PointerDown(p, button, _) = e { if button == 1 { page.press(p.x, p.y) } }
+            if let PointerUp(p, button, _) = e { if button == 1 { page.release(p.x, p.y) } }
+            if let Scrolled(_, _, _, down) = e { changed = page.scroll(down * 48.0) }
+            if let KeyDown(key, code, with, again) = e { page.key(key, code, with, again) }
+            if let KeyUp(_, _, _) = e { changed = false }
+            if let Typed(said) = e { page.write(said) }
+            if let Composing(said) = e { page.compose(said) }
+            if changed {
+                anew = true
+                // The next event finds the elements where this one left them.
+                let (w, h) = window.size()
+                page.resize(w, h, window.scale(), isDark())
+                page.show(view())
+            }
+        }
+        if anew && open {
+            setPointerShape(page.shape())
+            if let Some(at) = page.caret() { window.setCaret(at.x, at.y, at.wide, at.high) }
+            window.show(page.paint(device), page.wide())
+        }
+    }
+    return 0
+}
+
+test "a caret steps by characters and by words" {
+    assertEq("\{next("aé€", 0, 1)} \{next("aé€", 1, 1)} \{next("aé€", 6, -1)} \{next("aé€", 0, -1)}", "1 3 3 0")
+    assertEq("\{word("two  words", 10, -1)} \{word("two  words", 5, -1)} \{word("two  words", 3, 1)}", "5 0 10")
+}
+
+test "an event is written as a page's is" {
+    assertEq(report("input", [0, 2], true, [("value", "a&b")]), "event=input&path=0.2&bubbles=true&value=a%26b")
+}
+
+test "what the usual rules ask for is there" { assertEq("\{Sheet.read([usual()]).refused}", "[]") }

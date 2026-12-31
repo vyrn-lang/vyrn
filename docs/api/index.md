@@ -26,6 +26,7 @@
 - [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
+- [std/desktop](std/desktop.md) — Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
@@ -72,6 +73,7 @@
 - [std/kerneltests](std/kerneltests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
+- [std/layout](std/layout.md) — Places the elements of a view in a window: blocks, rows and columns of flexbox, and lines
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
 - [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
@@ -121,6 +123,7 @@
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
+- [std/style](std/style.md) — Reads the part of CSS a desktop app draws, and gives each element of a view its style.
 - [std/sum](std/sum.md) — The exact sum of an `Array<Float64>`, written in Vyrn.
 - [std/symbolmap](std/symbolmap.md) — The symbol map of a generated module: for each
 - [std/syntax](std/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
