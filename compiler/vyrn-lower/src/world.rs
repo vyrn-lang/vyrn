@@ -1433,9 +1433,15 @@ impl World {
     fn declared(&self) -> &crate::elide::Summaries {
         self.declared.get_or_init(|| {
             let mut clauses: Vec<_> = (self.bodies.iter())
-                .filter_map(|(f, s)| Some((*f, s.as_ref()?.body.ensures.clone()?)))
+                .filter_map(|(id, s)| {
+                    Some(vyrn_frontend::core::Ensured {
+                        id: *id,
+                        solved: Vec::new(),
+                        clause: s.as_ref()?.body.ensures.clone()?,
+                    })
+                })
                 .collect();
-            clauses.sort_by_key(|(f, _)| f.index());
+            clauses.sort_by_key(|e| e.id.index());
             let mut sums = crate::elide::Summaries::declared(clauses);
             sums.stated_effects = Arc::clone(&self.stated_effects);
             sums

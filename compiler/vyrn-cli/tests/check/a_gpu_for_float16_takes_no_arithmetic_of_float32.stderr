@@ -1,0 +1,1 @@
+error: a device cannot run the lambda of line 7: it has a `Float32`, which only a GPU opened by `FloatGpu.open<Float32>()` computes, at line 7

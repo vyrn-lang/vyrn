@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use vyrn_cli as _;
 
-/// What a device promises of `Float32` (`struct vyrn_gpu_floats`): that it keeps subnormals,
+/// What a device promises of a float of one width (`struct vyrn_gpu_floats`): that it keeps subnormals,
 /// rounds to nearest even, and keeps signed zeros, infinities and NaN.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,21 +30,21 @@ mod gpu {
     use std::ffi::{c_char, c_int, CStr};
 
     extern "C" {
-        fn vyrn_gpu_device(device: u32, floats: *mut Floats) -> *const c_char;
-        fn vyrn_gpu_adapt(code: *mut u32, words: *mut usize, floats: *const Floats) -> c_int;
+        fn vyrn_gpu_device(device: u32, floats: *mut [Floats; 2]) -> *const c_char;
+        fn vyrn_gpu_adapt(code: *mut u32, words: *mut usize, floats: *const [Floats; 2]) -> c_int;
     }
 
-    /// Each device that runs every kernel, by name, with what it promises. The C takes one thread
+    /// Each device that runs every kernel, by name, with what it promises of `Float32` and `Float16`. The C takes one thread
     /// at a time.
-    pub fn devices() -> &'static [(String, Floats)] {
-        static ALL: std::sync::OnceLock<Vec<(String, Floats)>> = std::sync::OnceLock::new();
+    pub fn devices() -> &'static [(String, [Floats; 2])] {
+        static ALL: std::sync::OnceLock<Vec<(String, [Floats; 2])>> = std::sync::OnceLock::new();
         ALL.get_or_init(ask)
     }
 
-    fn ask() -> Vec<(String, Floats)> {
+    fn ask() -> Vec<(String, [Floats; 2])> {
         let mut out = Vec::new();
         loop {
-            let mut floats = Floats::default();
+            let mut floats = <[Floats; 2]>::default();
             // SAFETY: the library writes `floats` and answers NULL or a string it never frees.
             let name = unsafe {
                 let name = vyrn_gpu_device(out.len() as u32, &mut floats);
@@ -59,7 +59,7 @@ mod gpu {
 
     /// `module` as a device that promises `floats` takes it, or `None` where it was built strict
     /// and the device promises less than it asks.
-    pub fn adapt(module: &[u32], floats: Floats) -> Option<Vec<u32>> {
+    pub fn adapt(module: &[u32], floats: [Floats; 2]) -> Option<Vec<u32>> {
         let (mut out, mut words) = (module.to_vec(), module.len());
         // SAFETY: the library writes at most the `words` words `out` holds.
         let runs = unsafe { vyrn_gpu_adapt(out.as_mut_ptr(), &mut words, &floats) };
@@ -152,6 +152,8 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "balls.vyrn",
         "wide.vyrn",
         "narrow.vyrn",
+        "half.vyrn",
+        "both.vyrn",
     ] {
         for words in modules(
             &dir,
@@ -159,7 +161,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
             &["--set", "std/spirv.nativeFloat=true"],
         ) {
             validate(&dir, &words);
-            validate(&dir, &gpu::adapt(&words, Floats::default()).unwrap());
+            validate(&dir, &gpu::adapt(&words, <[Floats; 2]>::default()).unwrap());
             assert_eq!(local_size(&words), Some([group, 1, 1]), "{src}");
             count += 1;
         }
@@ -183,7 +185,7 @@ fn local_size(words: &[u32]) -> Option<[u32; 3]> {
 
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
 /// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
-/// ran on the CPU in silence fails here. `FloatGpu.open()` is `None` where the device does not
+/// ran on the CPU in silence fails here. `FloatGpu.open<Float32>()` is `None` where the device does not
 /// promise the CPU's results, and `--set std/spirv.nativeFloat=true` opens it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
@@ -240,7 +242,9 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
         ("wide.vyrn", 5, 3, ""),
-        ("narrow.vyrn", 3, 5, ""),
+        ("narrow.vyrn", 3, 6, ""),
+        ("half.vyrn", 0, 3, ""),
+        ("both.vyrn", 0, 3, ""),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);
@@ -261,7 +265,13 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         assert_eq!(cpu.1.is_empty(), says.is_empty(), "{name}: {}", cpu.1);
         for (gpu, promises) in devices {
             let all = (cpu.clone(), ints + floats, ints + floats);
-            let want = match *promises == ALL {
+            // What `Float32` needs, or for these programs `Float16` too or alone.
+            let exact = match name {
+                "half.vyrn" => promises[1] == ALL,
+                "both.vyrn" => *promises == [ALL; 2],
+                _ => promises[0] == ALL,
+            };
+            let want = match exact {
                 true => all.clone(),
                 false => {
                     let named = devices.iter().filter(|d| d.0.contains(gpu.as_str()));
@@ -275,7 +285,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             );
             assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
             // A device that takes a subnormal as a zero gives something else for one.
-            if name != "subnormals.vyrn" || promises.subnormals == 1 {
+            if name != "subnormals.vyrn" || promises[0].subnormals == 1 {
                 assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
             }
         }
@@ -293,14 +303,22 @@ fn pair() -> &'static str {
 /// The program `name` in `dir`, with a group of every device where it opens one.
 fn on_a_group(dir: &Path, name: &str) -> PathBuf {
     let mut src = std::fs::read_to_string(program(name)).unwrap();
-    for (of, device) in [("FloatGpu", "FloatDevice"), ("Gpu", "Device")] {
-        let group = format!("DeviceGroup.of({of}.all())");
-        src = (src.replace(&format!("{of}.open() ?? Cpu.threads()"), &group))
-            .replace(&format!(" {of}.open()"), &format!(" Some({group})"));
-        for (ty, end) in [(of, ","), (device, ","), (device, ")")] {
+    for (of, name, device) in [
+        ("<Float32>", "FloatGpu", "FloatDevice"),
+        ("<Float16>", "FloatGpu", "FloatDevice"),
+        ("<(Float32, Float16)>", "FloatGpu", "FloatDevice"),
+        ("", "Gpu", "Device"),
+    ] {
+        let (group, one) = (
+            format!("DeviceGroup.of({name}.all{of}())"),
+            format!("{name}{of}"),
+        );
+        src = (src.replace(&format!("{name}.open{of}() ?? Cpu.threads()"), &group))
+            .replace(&format!(" {name}.open{of}()"), &format!(" Some({group})"));
+        for (ty, end) in [(&*one, ","), (device, ","), (device, ")")] {
             src = src.replace(
                 &format!(": {ty}{end}"),
-                &format!(": DeviceGroup<{of}>{end}"),
+                &format!(": DeviceGroup<{one}>{end}"),
             );
         }
     }
@@ -387,7 +405,7 @@ fn loader(dir: &Path, src: &str) -> String {
     real.to_owned()
 }
 
-/// A GPU with no integers of 64 bits and no arrays of 16 or 8 runs each kernel in its second form,
+/// A GPU with no integers of 64 bits, no floats of 16 and no arrays of 16 or 8 runs each kernel in its last form,
 /// and prints what the CPU does.
 #[cfg(target_os = "linux")]
 #[test]
@@ -636,37 +654,38 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             ..ALL
         },
     ];
-    let main = |open: &str, of: &str| {
+    let main = |open: &str, given: &str, of: &str| {
         let src = format!(
             "import {{ {open} }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
-             fn main() -> Int64 {{\n    let Some(dev) = {open}.open() else {{ return 1 }}\n    \
+             fn main() -> Int64 {{\n    let Some(dev) = {open}.open{given}() else {{ return 1 }}\n    \
              return dev.fill(9, i -> {of}(i) + {of}(i)).length\n}}\n"
         );
         let file = dir.join("twice.vyrn");
         std::fs::write(&file, src).unwrap();
         file
     };
-    for (open, of, flags, runs) in [
-        ("FloatGpu", "Float32", &[][..], false),
+    for (open, given, of, flags, runs) in [
+        ("FloatGpu", "<Float32>", "Float32", &[][..], false),
         (
             "FloatGpu",
+            "<Float32>",
             "Float32",
             &["--set", "std/spirv.nativeFloat=true"],
             true,
         ),
         // A module with no `Float32` asks for no control.
-        ("Gpu", "Int32", &[], true),
+        ("Gpu", "", "Int32", &[], true),
     ] {
-        let built = modules(&dir, &main(open, of), flags);
+        let built = modules(&dir, &main(open, given, of), flags);
         assert_eq!(
             built.len(),
             4,
             "two forms of the kernel that opens the device, and of the fill"
         );
         for words in built {
-            assert_eq!(gpu::adapt(&words, ALL).as_ref(), Some(&words));
+            assert_eq!(gpu::adapt(&words, [ALL; 2]).as_ref(), Some(&words));
             for offers in lacks {
-                let fitted = gpu::adapt(&words, offers);
+                let fitted = gpu::adapt(&words, [offers, Floats::default()]);
                 assert_eq!(fitted.is_some(), runs, "{offers:?}");
                 assert_eq!(
                     fitted.is_some_and(|f| f.len() < words.len()),
@@ -675,6 +694,21 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             }
         }
     }
+    // A device exact for `Float16` alone takes the two forms of each kernel that compute it by
+    // the device's instructions, and no other.
+    let file = dir.join("half.vyrn");
+    std::fs::write(
+        &file,
+        "import { FloatGpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\n\
+         import { toFloat16 } from \"std/narrow\"\nfn main() -> Int64 {\n    \
+         let Some(dev) = FloatGpu.open<Float16>() else { return 1 }\n    \
+         return dev.fill(9, i -> toFloat16(0.5) + toFloat16(0.25)).length\n}\n",
+    )
+    .unwrap();
+    let taken: Vec<bool> = (modules(&dir, &file, &[]).iter())
+        .map(|words| gpu::adapt(words, [Floats::default(), ALL]).as_ref() == Some(words))
+        .collect();
+    assert_eq!(taken, [true, true, false, false].repeat(2));
 }
 
 /// A module that may call no C has no device: `vyrn build --target wasm` and a page take a program

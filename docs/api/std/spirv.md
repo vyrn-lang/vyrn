@@ -10,6 +10,8 @@ lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` run
 
 A kernel has two forms, each after its number of words. A device without integers of 64 bits,
 or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
+A kernel for a GPU that computes `Float16` has two more forms before them, which use the
+device's own instructions for it. The others compute a `Float16` as `std/narrow` does.
 
 [`shaders`](#shaders) writes the two shaders of a pipeline of `std/scene` instead.
 
@@ -19,16 +21,11 @@ or without arrays of 8 or 16, runs the second, which computes the same with inte
 fn spirv(code: CheckedCode) -> Translation
 ```
 
-The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
-
-## floatSpirv
-
-```vyrn
-fn floatSpirv(code: CheckedCode) -> Translation
-```
-
-The module of a kernel that may compute `Float32`. A device runs it if it keeps subnormals
-and signed zeros and rounds to nearest even. Under `--set std/spirv.nativeFloat=true` any device may.
+The forms of the kernel `code`, the fastest first. A device runs the first whose capabilities
+it has, and every device has those of the last. A `Float32` and the arithmetic of a `Float16`
+are refused, unless `translated<T>` names it: `T` is the type or a tuple with it. A device runs such a kernel if
+it keeps subnormals and signed zeros and rounds to nearest even. Under
+`--set std/spirv.nativeFloat=true` any device may.
 
 ## shaders
 

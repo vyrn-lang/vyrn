@@ -8,10 +8,12 @@
 ///
 /// A kernel has two forms, each after its number of words. A device without integers of 64 bits,
 /// or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
+/// A kernel for a GPU that computes `Float16` has two more forms before them, which use the
+/// device's own instructions for it. The others compute a `Float16` as `std/narrow` does.
 ///
 /// [`shaders`] writes the two shaders of a pipeline of `std/scene` instead.
 
-import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, Func, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation, Root } from "std/fncode"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
 /// binds: the most each device allows.
@@ -23,7 +25,8 @@ fn MOST_BUFFERS() -> Int64 { return 16 }
 /// does not promise the CPU's results, and may differ from them.
 export setting nativeFloat: Bool = false
 
-fn FLOATS() -> String { return "a `Float32`, which only a GPU that promises the CPU's results computes" }
+fn HALVES() -> String { return "arithmetic of `Float16`, which only a GPU opened by `FloatGpu.open<Float16>()` computes" }
+fn FLOATS() -> String { return "a `Float32`, which only a GPU opened by `FloatGpu.open<Float32>()` computes" }
 
 // The numbers of the SPIR-V specification.
 fn MAGIC() -> Int64 { return 0x07230203 }
@@ -68,9 +71,12 @@ fn U_TO_F() -> Int64 { return 112 }
 fn U_CONVERT() -> Int64 { return 113 }
 fn S_CONVERT() -> Int64 { return 114 }
 fn BITCAST() -> Int64 { return 124 }
+fn IS_NAN() -> Int64 { return 156 }
 fn F_NEGATE() -> Int64 { return 127 }
 fn I_ADD() -> Int64 { return 128 }
+fn F_CONVERT() -> Int64 { return 115 }
 fn F_ADD() -> Int64 { return 129 }
+fn F_EQUAL() -> Int64 { return 180 }
 fn I_SUB() -> Int64 { return 130 }
 fn F_SUB() -> Int64 { return 131 }
 fn I_MUL() -> Int64 { return 132 }
@@ -129,6 +135,7 @@ fn GL_COMPUTE() -> Int64 { return 5 }
 fn LOCAL_SIZE() -> Int64 { return 17 }
 fn SHADER() -> Int64 { return 1 }
 fn INT64() -> Int64 { return 11 }
+fn FLOAT16() -> Int64 { return 9 }
 fn STORAGE_16() -> Int64 { return 4433 }
 fn STORAGE_8() -> Int64 { return 4448 }
 fn DENORM_PRESERVE() -> Int64 { return 4464 }
@@ -152,7 +159,6 @@ fn OFFSET() -> Int64 { return 35 }
 fn NO_CONTRACTION() -> Int64 { return 42 }
 fn GLOBAL_INVOCATION_ID() -> Int64 { return 28 }
 fn F_DIV() -> Int64 { return 136 }
-fn F_EQUAL() -> Int64 { return 180 }
 fn F_UNEQUAL() -> Int64 { return 183 }
 fn F_LESS() -> Int64 { return 184 }
 fn F_LESS_EQUAL() -> Int64 { return 188 }
@@ -207,9 +213,10 @@ fn COMPONENT() -> Int64 { return 31 }
 type Buffer = { var: Int64, element: Layout, slot: Int64, total: Bool }
 
 /// A module being written. In one that is `plain` no value has 64 bits and no buffer holds fewer
-/// than 32: an integer of 64 bits is two words, and an array of small numbers is words.
+/// than 32: an integer of 64 bits is two words, and an array of small numbers is words. One of
+/// `halves` computes a `Float16` by the device's instructions.
 type Module = {
-    ids: Int64, floats: Bool, plain: Bool, refusal: Option<Translation>,
+    ids: Int64, floats: Bool, halves: Bool, plain: Bool, refusal: Option<Translation>,
     capabilities: Map<Int64, Bool>, known: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>,
     decorations: Array<Int64>, globals: Array<Int64>, functions: Array<Int64>,
     buffers: Array<Buffer>, slots: Int64, failed: Int64, extended: Int64, draws: Bool, stage: Stage
@@ -382,6 +389,13 @@ impl Module {
         }
     }
 
+    /// Refuses value `v` of function `at` if it is a `Float32`.
+    fn keepWhole(modify self, code: CheckedCode, at: Int64, line: Int64, v: Int64) {
+        if isFloat(code.fns[at].values[v].kind) {
+            self.refuse(refused(at, line, FLOATS()))
+        }
+    }
+
     /// The structure of `members` that `what` names. Two of one form may stand for different things,
     /// so each name has its own. The second answer says if it is a new one.
     fn structure(modify self, what: String, members: Array<Int64>) -> (Int64, Bool) {
@@ -451,7 +465,6 @@ impl Module {
     /// The type of `bits` a buffer holds `kind` in: no buffer holds a `Bool`.
     fn stored(modify self, kind: Kind, bits: Int64) -> Int64 {
         if isFloat(kind) {
-            self.floats = true
             return self.ty(TYPE_FLOAT(), [32])
         }
         return self.int(bits, signed(kind))
@@ -1503,6 +1516,28 @@ impl Frame {
         return v
     }
 
+    /// `op` of `args`, each a `Float16` in the low half of a word, or a `Float32` to round.
+    fn halved(modify self, m: modify Module, op: Int64, args: Array<Int64>) -> Int64 {
+        let half = m.ty(TYPE_FLOAT(), [16])
+        let pair = m.ty(TYPE_VECTOR(), [half, 2])
+        let word = m.held(unsigned(16))
+        let mut given: Array<Int64> = []
+        for a in args {
+            given.push(if op == F_CONVERT() { a } else { self.value(m, COMPOSITE_EXTRACT(), half, [self.value(m, BITCAST(), pair, [a]), 0]) })
+        }
+        if op == F_EQUAL() {
+            return self.value(m, op, m.bool(), given)
+        }
+        let v = self.value(m, op, half, given)
+        if op != F_CONVERT() {
+            put(m.decorations, DECORATE(), [v, NO_CONTRACTION()])
+        }
+        let zero = m.shared(CONSTANT(), [half], [0])
+        let bits = self.value(m, BITCAST(), word, [self.value(m, COMPOSITE_CONSTRUCT(), pair, [v, zero])])
+        // A device gives any NaN, and `toFloat16` one.
+        return self.value(m, SELECT(), word, [self.value(m, IS_NAN(), m.bool(), [v]), m.constant(unsigned(16), 0x7e00), bits])
+    }
+
     /// Calls the function `callee` of `code` with `given`, a value or an array per parameter.
     fn call(modify self, m: modify Module, code: CheckedCode, callee: Int64, given: Array<Int64>) -> Int64 {
         if m.draws {
@@ -1518,6 +1553,10 @@ impl Frame {
                 ByPlace(_) => { args.push(self.variable(m, given[i])) }
                 ByValue(_) => { args.push(self.read(m, given[i])) }
             }
+        }
+        let half = halfOp(code.fns[callee])
+        if m.halves && half > 0 {
+            return self.halved(m, half, args)
         }
         let f = written(m, code, callee, buffers)
         if m.stage.sloped[f] ?? false {
@@ -1804,11 +1843,72 @@ fn madeBy(does: Action) -> Array<Int64> {
     }
 }
 
-/// Refuses the first `Float32` that `rows` of function `at` of `code` make.
+/// The instruction that does what `f` does, if `f` is one of the functions of `Float16`; 0 if it
+/// is not. No instruction divides as the CPU does.
+fn halfOp(f: Func) -> Int64 {
+    if f.file != "std/narrow.vyrn" {
+        return 0
+    }
+    return match f.name {
+        "Float16.add" => F_ADD(),
+        "Float16.sub" => F_SUB(),
+        "Float16.mul" => F_MUL(),
+        "Float16.eq" => F_EQUAL(),
+        "toFloat16" => F_CONVERT(),
+        _ => 0,
+    }
+}
+
+/// Marks in `met` each function that `rows` call and `m` writes. If `m` computes no float, a call that
+/// computes a `Float16` is refused.
+fn meet(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>, met: modify Map<Int64, Bool>) {
+    for r in rows {
+        match r.does {
+            Call(callee, _, _) => {
+                let half = halfOp(code.fns[callee])
+                if half > 0 && half != F_CONVERT() && !m.halves {
+                    m.refuse(refused(at, r.line, HALVES()))
+                }
+                if m.halves && code.fns[callee].name == "Float16.div" && code.fns[callee].file == "std/narrow.vyrn" {
+                    m.refuse(refused(at, r.line, "a division of `Float16`, which a GPU rounds in its own way"))
+                }
+                if !(m.halves && half > 0) && !met.has(callee) {
+                    met[callee] = true
+                    meet(m, code, callee, code.fns[callee].rows, met)
+                }
+            }
+            If(_, then, other) => {
+                meet(m, code, at, then, met)
+                meet(m, code, at, other, met)
+            }
+            Cycle(body) => { meet(m, code, at, body, met) }
+            Const(_, _) => {}
+            Unary(_, _, _) => {}
+            Binary(_, _, _, _) => {}
+            Convert(_, _) => {}
+            Bits(_, _) => {}
+            Count(_, _) => {}
+            Load(_, _, _, _) => {}
+            Store(_, _, _, _) => {}
+            Join(_, _, _, _) => {}
+            Set(_, _) => {}
+            Leave => {}
+            Again => {}
+            Return(_) => {}
+            Fail => {}
+        }
+    }
+}
+
+/// Refuses the first `Float32` but a constant for `toFloat16` that `rows` of function `at` of `code` make.
 fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>) {
     for r in rows {
+        let mut whole = false
+        if let Const(_, _) = r.does {
+            whole = m.halves
+        }
         for made in madeBy(r.does) {
-            if isFloat(code.fns[at].values[made].kind) {
+            if !whole && isFloat(code.fns[at].values[made].kind) {
                 m.refuse(refused(at, r.line, FLOATS()))
             }
         }
@@ -1820,8 +1920,8 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
             Cycle(body) => { refuseFloats(m, code, at, body) }
             Const(_, _) => {}
             Unary(_, _, _) => {}
-            Binary(_, _, _, _) => {}
-            Convert(_, _) => {}
+            Binary(_, _, a, _) => { m.keepWhole(code, at, r.line, a) }
+            Convert(_, a) => { m.keepWhole(code, at, r.line, a) }
             Bits(_, _) => {}
             Count(_, _) => {}
             Load(_, _, _, _) => {}
@@ -1993,15 +2093,20 @@ fn totalsOf(code: CheckedCode) -> Map<Int64, Bool> {
 }
 
 /// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
-fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool) -> Option<Translation> {
+fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, halves: Bool, plain: Bool) -> Option<Translation> {
     let mut m = Module {
-        ids: 0, floats: false, plain: plain, refusal: None,
+        ids: 0, floats: floats, halves: halves, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
         buffers: [], slots: 0, failed: 0, extended: 0, draws: false, stage: noStage()
     }
     if !floats {
+        let mut met: Map<Int64, Bool> = [0: true]
+        meet(m, code, 0, code.fns[0].rows, met)
         for i in 0..code.fns.length {
+            if !met.has(i) {
+                continue
+            }
             for p in code.fns[i].params {
                 let takes = match p {
                     ByArray(element, _) => hasFloat(element),
@@ -2023,10 +2128,17 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
     let mut words = [MAGIC(), VERSION_1_3(), 0, m.ids + 1, 0]
     let mut modes: Array<Int64> = []
     put(modes, EXECUTION_MODE(), [main, LOCAL_SIZE(), GROUP(), 1, 1])
-    if m.floats {
+    if m.halves {
+        m.capabilities[FLOAT16()] = true
+    }
+    if m.floats || m.halves {
         for (capability, mode) in [(DENORM_PRESERVE(), MODE_DENORM_PRESERVE()), (ROUND_TO_EVEN(), MODE_ROUND_TO_EVEN()), (SIGNED_ZERO_INF_NAN(), MODE_SIGNED_ZERO_INF_NAN())] {
             m.capabilities[capability] = true
-            put(modes, EXECUTION_MODE(), [main, mode, 32])
+            for (has, bits) in [(m.floats, 32), (m.halves, 16)] {
+                if has {
+                    put(modes, EXECUTION_MODE(), [main, mode, bits])
+                }
+            }
         }
         if nativeFloat {
             put(modes, MODULE_PROCESSED(), text("native-float"))
@@ -2039,7 +2151,7 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
     if m.capabilities.has(STORAGE_8()) {
         put(words, EXTENSION(), text("SPV_KHR_8bit_storage"))
     }
-    if m.floats {
+    if m.floats || m.halves {
         put(words, EXTENSION(), text("SPV_KHR_float_controls"))
     }
     if m.extended > 0 {
@@ -2057,11 +2169,35 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
 }
 
 /// The forms of the kernel `code`, the fastest first. A device runs the first whose capabilities
-/// it has, and every device has those of the last.
-fn module(code: CheckedCode, floats: Bool) -> Translation {
+/// it has, and every device has those of the last. A `Float32` and the arithmetic of a `Float16`
+/// are refused, unless `translated<T>` names it: `T` is the type or a tuple with it. A device runs such a kernel if
+/// it keeps subnormals and signed zeros and rounds to nearest even. Under
+/// `--set std/spirv.nativeFloat=true` any device may.
+export gen fn spirv(code: CheckedCode) -> Translation {
+    let mut floats = false
+    let mut halves = false
+    let mut named: Array<Int64> = if code.given.length > 0 { [0] } else { [] }
+    if code.given.length > 0 && code.given[0].kind == "tuple" {
+        named = code.given[0].members.map(m -> m.args[0])
+    }
+    for i in named {
+        let n = code.given[i]
+        match n.spelling {
+            "Float32" => { floats = true }
+            "Float16" => { halves = true }
+            _ => {
+                if n.kind == "record" && n.members.length == 0 {
+                    continue
+                } return refused(0, 0, "`\{n.spelling}` to compute, which `std/spirv` writes no code for") }
+        }
+    }
     let mut words: Array<Int64> = []
-    for plain in [false, true] {
-        match write(words, code, floats, plain) {
+    // A device without instructions for a `Float16` computes it in a `Float32`.
+    for (wide, own, plain) in [(floats, true, false), (floats, true, true), (floats || halves, false, false), (floats || halves, false, true)] {
+        if own && !halves {
+            continue
+        }
+        match write(words, code, wide, own, plain) {
             Some(why) => { return why.copy() }
             None => {}
         }
@@ -2069,6 +2205,7 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
     return translation(bytesOf(words))
 }
 
+/// The bytes of `words` of 32 bits.
 fn bytesOf(words: Array<Int64>) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
     out.reserve(words.length * 4)
@@ -2078,17 +2215,6 @@ fn bytesOf(words: Array<Int64>) -> Array<UInt8> {
         }
     }
     return out
-}
-
-/// The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
-export gen fn spirv(code: CheckedCode) -> Translation {
-    return module(code, false)
-}
-
-/// The module of a kernel that may compute `Float32`. A device runs it if it keeps subnormals
-/// and signed zeros and rounds to nearest even. Under `--set std/spirv.nativeFloat=true` any device may.
-export gen fn floatSpirv(code: CheckedCode) -> Translation {
-    return module(code, true)
 }
 
 // The two shaders of a pipeline. `std/scene` writes them as one function, `drawn`: the corner
@@ -2451,7 +2577,7 @@ fn shared(globals: Array<Int64>, model: Int64) -> Array<Int64> {
 /// why there is none.
 fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Translation> {
     let mut m = Module {
-        ids: 0, floats: false, plain: plain, refusal: None,
+        ids: 0, floats: true, halves: false, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
         buffers: [], slots: 0, failed: 0, extended: 0, draws: true, stage: noStage()

@@ -41,6 +41,7 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_STORAGE_16 4433
 #define VYRN_STORAGE_8 4448
 /* Each float control's capability and execution mode. */
+#define VYRN_FLOAT16 9
 #define VYRN_DENORM_PRESERVE 4464
 #define VYRN_DENORM_PRESERVE_MODE 4459
 #define VYRN_SIGNED_ZERO 4466
@@ -48,7 +49,7 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_ROUND_RTE 4467
 #define VYRN_ROUND_RTE_MODE 4462
 
-/* The float controls a device offers for a 32-bit float. */
+/* The float controls a device offers for a float of one width. */
 struct vyrn_gpu_floats {
     uint32_t subnormals, round_to_even, signed_zero_inf_nan;
 };
@@ -119,9 +120,10 @@ struct vyrn_gpu_shared {
    writes its answer into the table. One thread at a time, here and below. */
 int32_t vyrn_gpu_work(const int32_t* work, int32_t words);
 
-/* The name of a device and what it offers; NULL past the last. */
-const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats);
+/* The name of a device and what it offers for a 32-bit float and then for one of 16 bits; NULL
+   past the last. */
+const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats floats[2]);
 
-/* Removes from a module what a device with `floats` lacks; 0 where it may not run there. */
-int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* floats);
+/* Removes from a module what a device with `floats`, the two above, lacks; 0 where it may not run there. */
+int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats floats[2]);
 #endif

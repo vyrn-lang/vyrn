@@ -4,7 +4,7 @@ import { Cpu, Kernels } from "std/kernels"
 import { float32Bits } from "std/num"
 
 fn main() -> Int64 {
-    let dev = FloatGpu.open() ?? Cpu.threads()
+    let dev = FloatGpu.open<Float32>() ?? Cpu.threads()
     let tenth: Float32 = 0.1
     let xs = dev.fill(1000, i -> Float32(i) * tenth)
     // Each addition rounds, so another order gives another sum.

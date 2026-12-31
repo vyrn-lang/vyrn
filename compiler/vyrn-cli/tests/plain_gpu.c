@@ -1,5 +1,6 @@
-/* The Vulkan loader at REAL_VULKAN, but no device has integers of 64 bits, or arrays of 16 or 8,
-   or mesh shaders, as on many phones. With REFUSES_DRAWING set, no device opens that would draw. */
+/* The Vulkan loader at REAL_VULKAN, but no device has integers of 64 bits, floats of 16, arrays of
+   16 or 8, or mesh shaders, as on many phones. With REFUSES_DRAWING set, no device opens that
+   would draw. */
 #define _GNU_SOURCE
 #include "../../../std/c/gpu.h"
 #include "../../../std/c/gpu_vk.h"
@@ -34,7 +35,7 @@ static void VKAPI_PTR fewer_features(VkPhysicalDevice device, VkPhysicalDeviceFe
     VkPhysicalDeviceVulkan11Features* v11 = linked(has, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     VkPhysicalDeviceVulkan12Features* v12 = linked(has, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
     if (v11) v11->storageBuffer16BitAccess = 0;
-    if (v12) v12->storageBuffer8BitAccess = 0;
+    if (v12) v12->storageBuffer8BitAccess = v12->shaderFloat16 = 0;
 }
 
 static VkResult VKAPI_PTR without_meshes(VkPhysicalDevice of, const char* layer, uint32_t* n, VkExtensionProperties* out) {
@@ -47,7 +48,7 @@ static VkResult VKAPI_PTR without_meshes(VkPhysicalDevice of, const char* layer,
 static VkResult VKAPI_PTR create_with_fewer(VkPhysicalDevice of, const VkDeviceCreateInfo* info, const VkAllocationCallbacks* with, VkDevice* device) {
     const VkPhysicalDeviceVulkan11Features* v11 = linked(info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     const VkPhysicalDeviceVulkan12Features* v12 = linked(info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
-    if (info->pEnabledFeatures->shaderInt64 || v11->storageBuffer16BitAccess || v12->storageBuffer8BitAccess) return FEATURE_NOT_PRESENT;
+    if (info->pEnabledFeatures->shaderInt64 || v11->storageBuffer16BitAccess || v12->storageBuffer8BitAccess || v12->shaderFloat16) return FEATURE_NOT_PRESENT;
     if (getenv("REFUSES_DRAWING") && linked(info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES)) return FEATURE_NOT_PRESENT;
     return create_device(of, info, with, device);
 }
@@ -56,7 +57,7 @@ static VkResult VKAPI_PTR create_plain(VkDevice device, const VkShaderModuleCrea
     const uint32_t capability = 2u << 16 | 17;
     for (size_t at = 5; info->pCode[at] == capability; at += 2) {
         const uint32_t needs = info->pCode[at + 1];
-        if (needs == VYRN_INT64 || needs == VYRN_STORAGE_16 || needs == VYRN_STORAGE_8) return INVALID_SHADER;
+        if (needs == VYRN_INT64 || needs == VYRN_FLOAT16 || needs == VYRN_STORAGE_16 || needs == VYRN_STORAGE_8) return INVALID_SHADER;
     }
     return create_module(device, info, with, module);
 }

@@ -99,10 +99,10 @@ shader reads as they are, such as the directions of a normal map.
 ## Ink
 
 ```vyrn
-type Ink = { color: Vec3, alpha: Float32, kept: Bool }
+type Ink = { color: Vec3, alpha: Float32, kept: Bool, second: Vec4, third: Vec4, fourth: Vec4 }
 ```
 
-The color of a pixel, or none.
+The color of a pixel, or none, and what goes into further pictures.
 
 ## ink
 
@@ -112,6 +112,15 @@ fn ink(color: Vec3, alpha: Float32 = 1) -> Ink
 
 The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pipeline that is
 `seeThrough` or `glowing`.
+
+## Ink.beside
+
+```vyrn
+fn Ink.beside(self: Ink, second: Vec4, third: Vec4 = vec4(..), fourth: Vec4 = vec4(..)) -> Ink
+```
+
+The same color, with numbers for the pictures after the first that `frame.intoAll` names. The
+pipeline has the style `layers`. A picture holds each number as a `Float16`.
 
 ## nothing
 
@@ -185,6 +194,25 @@ fn Style.onTop(self: Style) -> Style
 
 Drawn over everything before it, near or far.
 
+## Style.layers
+
+```vyrn
+fn Style.layers(self: Style, count: Int32 where value >= 1 && value <= 4) -> Style
+```
+
+Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.
+
+## Style.sparse
+
+```vyrn
+fn Style.sparse(self: Style) -> Style
+```
+
+For `patches` of which fewer than one in ten has a triangle, such as those in sight of a large
+world. The GPU then asks for 64 sizes at once before it starts a patch. With more triangles
+it is slower: a frame of a million patches took 0.8 ms and not 1.9 ms on a Tesla T4 if one in
+a hundred had triangles, and 30 ms and not 7 ms if all had.
+
 ## Pipeline
 
 ```vyrn
@@ -230,15 +258,17 @@ Draws on a GPU, into a window or into a picture of its own.
 ## Renderer.of
 
 ```vyrn
-fn Renderer.of(gpu: Gpu, window: Window, samples: Samples = 4, sync: Sync = "on") -> Result<Renderer, SceneRefused>
+fn Renderer.of<F>(gpu: FloatGpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
 ```
 
 A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
+With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
+has HDR. Otherwise it is as bright as 1.
 
 ## Renderer.hidden
 
 ```vyrn
-fn Renderer.hidden(gpu: Gpu, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused>
+fn Renderer.hidden<F>(gpu: FloatGpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused>
 ```
 
 A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
@@ -302,6 +332,21 @@ fn Renderer.next(self: Renderer) -> Option<Frame>
 The next frame, which is shown when the program lets go of it. This waits while the GPU is
 two frames behind. `None` if the GPU failed: `failure` says why.
 
+## Renderer.light
+
+```vyrn
+fn Renderer.light(self: Renderer) -> (Float64, Float64)
+```
+
+## Renderer.headroom
+
+```vyrn
+fn Renderer.headroom(self: Renderer) -> Float32
+```
+
+How many times brighter than white the screen can be now. It is 1 without HDR or `bright`, and it
+changes when the window moves to another screen.
+
 ## Renderer.stop
 
 ```vyrn
@@ -359,6 +404,16 @@ fn Frame.into(self: Frame, target: Picture, color: Vec3) -> Unit
 Turns to `target`, a picture `renderer.target` made, and fills it with `color`. The next draws go
 into it, up to `background` or the next `into`, and later draws read it. A shader that reads the
 picture it draws into gets black. The top of a [`View`](#view) is the picture's top.
+
+## Frame.intoAll
+
+```vyrn
+fn Frame.intoAll(self: Frame, targets: Array<Picture>, color: Vec3) -> Unit
+```
+
+Turns to several pictures of one size, for a pipeline whose style has as many `layers`. The
+first starts with `color`, and the others with zeros. Later draws read them, so a scene with
+many lights is drawn once and lit in one draw more.
 
 ## Frame.background
 

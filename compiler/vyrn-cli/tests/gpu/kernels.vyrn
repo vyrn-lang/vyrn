@@ -8,7 +8,7 @@ import { floatKernels, integerKernels } from "std/kerneltests"
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     for line in integerKernels(dev) { print(line) }
-    let floats = FloatGpu.open() ?? Cpu.threads()
+    let floats = FloatGpu.open<Float32>() ?? Cpu.threads()
     for line in floatKernels(floats) { print(line) }
     print("done")
     return 0

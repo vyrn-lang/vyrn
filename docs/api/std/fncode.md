@@ -415,12 +415,14 @@ what the program computes without that machine, and the two may round differentl
 ## CheckedCode
 
 ```vyrn
-type CheckedCode = { fns: Array<Func>, answer: Option<Layout> }
+type CheckedCode = { fns: Array<Func>, answer: Option<Layout>, given: Array<TypeNode> }
 ```
 
 The functions a function calls and itself, the entry, at 0. The entry's parameters are what it
 captures and then its own. `answer` says how an array holds what the entry answers, a part for
-each result, and is `None` if it answers nothing.
+each result, and is `None` if it answers nothing. `given` is the type `T` of
+`translated<T>(f, with)` first, and then the types in it, or is empty if the call names none.
+A tuple is a node of kind `tuple`.
 
 ## Translation
 
@@ -433,12 +435,13 @@ What a translator answers.
 ## translated
 
 ```vyrn
-fn translated<A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+fn translated<T, A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
 ```
 
 The bytes the translator `with` makes of `f`'s checked code while the program compiles.
 `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
-`CheckedCode` holds, the program does not compile.
+`CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
+`CheckedCode.given`, such as what a device was opened for.
 
 ## translation
 

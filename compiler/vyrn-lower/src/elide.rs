@@ -56,8 +56,8 @@ use vyrn_frontend::core::check::{
     Raises, Side, Site, Verdict, Why,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, HeadTerm, Lit, Name, NameInfo, Op, Place, Rhs,
-    St, Target, Test, Val,
+    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Ensured, HeadTerm, Lit, Name, NameInfo, Op,
+    Place, Rhs, St, Target, Test, Val,
 };
 use vyrn_frontend::par::in_parallel;
 
@@ -684,11 +684,26 @@ impl Summaries {
     }
 
     /// The summaries a demanded walk reads ([`demanded`]): each callee's
-    /// declared result clause, by the row a direct call names, and nothing
-    /// inferred. A call to a generic function reads none.
-    pub fn declared(clauses: impl IntoIterator<Item = (FnId, Ensures)>) -> Summaries {
+    /// declared result clause at its type arguments, by the row a direct call
+    /// names, and nothing inferred. Two instances of one function whose
+    /// clauses differ share its row, so the second reads none.
+    pub fn declared(clauses: impl IntoIterator<Item = Ensured>) -> Summaries {
         let mut s = Summaries::default();
-        for (f, e) in clauses {
+        for Ensured {
+            id: f,
+            solved,
+            clause: e,
+        } in clauses
+        {
+            let known = s.at.get(&f).map(|i| &s.values[*i].ensures);
+            let same = known.map(|k| k.as_ref() == Some(&e));
+            if same != Some(false) && !solved.is_empty() {
+                let of = Arc::make_mut(&mut s.instances).entry(f).or_default();
+                of.push((solved, f));
+            }
+            if same.is_some() {
+                continue;
+            }
             s.at.insert(f, s.values.len());
             s.values.push(Summary {
                 params: Vec::new(),

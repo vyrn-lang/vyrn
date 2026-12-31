@@ -1,0 +1,7 @@
+import { FloatGpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = FloatGpu.open < (Float32, Float64) > () ?? Cpu.threads()
+    return dev.fill(4, i -> i).length
+}
