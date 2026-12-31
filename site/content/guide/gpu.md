@@ -23,6 +23,15 @@ order: 3
 1. `device.map` Calls the function with each element. The result has one number for each square.
 2. `device.reduce` Combines all elements into one value, here their sum. `0` is the sum of an empty array.
 
+## Fill an array of records {#records}
+
+The function can also return a record:
+
+[gpurecord](../../guide/gpurecord.vyrn#gpufill)
+
+1. `Colour` A record of numbers. Its fields can be integers, `Bool`, `Float32` and other records.
+2. `device.fill` Returns an `Array<Colour>` with one record for each pixel.
+
 ## When the GPU is faster {#faster}
 
 A GPU wins when each element takes a lot of work and there are many elements. Each call has a fixed cost of about half a millisecond, plus the time to copy the result back.
@@ -58,6 +67,7 @@ The compiler checks each function that is passed to a device:
 | Allowed | A compile error |
 | --- | --- |
 | integers, `Bool`, `Float32` | `Float64` |
+| records of these | a record with a `String` or an array in it, unions |
 | reading an array of these | building a string or an array |
 | `for turn in 0..200` | a `while` loop the compiler cannot prove to end |
 

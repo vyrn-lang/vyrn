@@ -1384,8 +1384,8 @@ pub struct Translated {
     pub reads: Vec<String>,
 }
 
-/// The bytes the translator `program` links as `with` makes of the functions `fns`, an array
-/// literal of `Func`, under the build's `settings`. It runs as the generator of a `toJson` site
+/// The bytes the translator `program` links as `with` makes of the `CheckedCode` of the
+/// fields `code`, under the build's `settings`. It runs as the generator of a `toJson` site
 /// does ([`derive`]).
 ///
 /// # Errors
@@ -1394,7 +1394,7 @@ pub struct Translated {
 pub fn translate(
     program: &Program,
     with: &str,
-    fns: &Expr,
+    code: &[(String, Expr)],
     settings: &[String],
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
@@ -1412,7 +1412,9 @@ pub fn translate(
     let code = Expr::StructLit {
         id: crate::ast::Id::NEW,
         name: "CheckedCode".into(),
-        fields: vec![("fns".into(), fns.clone()), ("settings".into(), set)],
+        fields: (code.iter().cloned())
+            .chain([("settings".into(), set)])
+            .collect(),
         line: 0,
     };
     let text = answer(program, with, &code, true, engine, linker).map_err(|f| match f {

@@ -2623,12 +2623,12 @@ impl Made<'_> {
     }
 }
 
-/// Runs the translator a program names over the functions of a [`crate::fncode::Code`], while the
+/// Runs the translator a program names over the fields of a [`crate::fncode::Code`], while the
 /// program compiles, and returns the bytes it answers ([`vyrn_frontend::gen::translate`]).
 pub type Translate<'a> =
     &'a dyn Fn(
         &str,
-        &Expr,
+        &[(String, Expr)],
     ) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated>;
 
 /// The [`Translate`] of a compile that runs no generator.
@@ -2638,7 +2638,7 @@ pub type Translate<'a> =
 /// Always.
 pub fn no_translator(
     with: &str,
-    _: &Expr,
+    _: &[(String, Expr)],
 ) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated> {
     Err(vyrn_frontend::gen::Untranslated::Failed {
         with: with.to_string(),

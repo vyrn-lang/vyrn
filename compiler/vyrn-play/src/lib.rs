@@ -1053,9 +1053,9 @@ fn compiled(
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
     let opts = options(Default::default());
-    vyrn_codegen::direct::compile(program, world, &|with, fns| {
+    vyrn_codegen::direct::compile(program, world, &|with, code| {
         let linker = (project.root(), &opts, &*files as _);
-        vyrn_frontend::gen::translate(program, with, fns, &[], Some(&*engine), Some(linker))
+        vyrn_frontend::gen::translate(program, with, code, &[], Some(&*engine), Some(linker))
     })
 }
 

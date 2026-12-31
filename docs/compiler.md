@@ -963,8 +963,9 @@ compiler holds no GPU knowledge. `std/spirv` is one such library, and
 reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
 calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
-once per target. A record is each scalar and array it holds, in field order
-(`verdict::leaves`). Each check no pass proved is an `If` around a `Fail`. The
+once per target. A record is each scalar and array it holds, in memory order
+(`verdict::leaves`), so a function answers one value per number of its result, and an array of
+records has an `Element` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 
 `with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
@@ -977,7 +978,7 @@ code. `--set name,..` gives a build names a translator reads in
 build refuses any other name.
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
-integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
+integer, `Bool` or `Float32`, record of them or `read` array of either, a call it cannot
 resolve, and allocation. A function's `name` and `file` are the same on every machine for one of std, so a
 translator may write its machine's own instruction where a program calls that function
 (`examples/translator.vyrn`); std/spirv replaces none, because the results may differ from the
