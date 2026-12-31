@@ -111,7 +111,7 @@ site/play/proof/main.vyrn	exported	1	6	11
 site/refused/unproved.vyrn	refused	-	-	-
 std/arith.vyrn	exported	197	272	316
 std/bodymodel.vyrn	exported	228	577	676
-std/lawful.vyrn	exported	27	69	87
+std/lawful.vyrn	exported	34	83	101
 std/logic.vyrn	exported	29	45	61
 std/mapmodel.vyrn	exported	13	43	62
 std/perm.vyrn	exported	10	188	218
