@@ -3,9 +3,10 @@
 ///
 /// Every function is an `intrinsic fn`: the emitter maps each call to one wasm
 /// instruction or one host-import `call`. A load, a store, `copy` and `fill`
-/// trap out of bounds, and a host call may trap, so each declares `trap`. The
-/// loader limits the audience to `std/runtime`, so a user import is refused.
+/// trap out of bounds, and a host call may trap, so each declares `trap`.
 /// An address is an `Int32` because the route is wasm32.
+
+export module to "std/runtime", "std/par", "std/places", "std/turns"
 
 /// `i32.load8_u`: the byte at `addr`.
 export intrinsic fn load8(addr: Int32) -> UInt8 effects trap

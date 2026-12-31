@@ -14,4 +14,5 @@ fn main() -> Int64 {
     print(n)
     return 0
 }
+import { fromArray } from "std/stream"
 import { print } from "std/io"

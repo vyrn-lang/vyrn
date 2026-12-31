@@ -17,7 +17,7 @@ use vyrn_frontend::hash::sha256_hex;
 use crate::common;
 
 /// The transcript's SHA-256.
-const CORPUS_DIGEST: &str = "33a2a22b6faed5baf7b6601d7cc8696215280e4e14ec6f7c6b2fb5e18fd446b7";
+const CORPUS_DIGEST: &str = "7262dc2900b3546d8303440e6b6757d12bc89d29b25c91759190cc457af4db87";
 
 fn repo_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -404,6 +404,30 @@ const TARGETS: &[Target] = &[
         ],
     },
     Target {
+        tag: "keys",
+        decls: "type Name = String where value.byteLength > 1 \
+ type Keyed = { b: Map<UInt8, Int64>, t: Map<Bool, Int64>, a: Map<Age, Int64>, n: Map<Name, Int64> }",
+        ty: "Keyed",
+        show: "toJson(x)",
+        inputs: &[
+            "{\"b\":{\"255\":1,\"0\":2},\"t\":{\"true\":1},\"a\":{\"5\":1},\"n\":{\"ab\":1}}",
+            "{\"b\":{\"256\":1,\"07\":2,\"7\":3},\"t\":{\"yes\":1},\"a\":{\"x\":1},\"n\":{\"a\":1}}",
+            "{\"b\":{},\"t\":{},\"a\":{\"-1\":1},\"n\":{}}",
+        ],
+    },
+    Target {
+        tag: "keys2",
+        decls: "type Digit = Int64 where value > 0 && value < 9 \
+ type Quoted = String where value.byteLength > 1 \
+ type Wide = { d: Map<Digit, Int64>, q: Map<Quoted, Int64>, w: Map<UInt64, Int64> }",
+        ty: "Wide",
+        show: "toJson(x)",
+        inputs: &[
+            "{\"d\":{\"8\":1},\"q\":{\"a\\\"\\n\\\\\":1},\"w\":{\"18446744073709551615\":1,\"9223372036854775808\":2}}",
+            "{\"d\":{\"0\":1,\"9\":2},\"q\":{\"\\\"\":1},\"w\":{\"18446744073709551616\":1}}",
+        ],
+    },
+    Target {
         tag: "anon",
         decls: "type TAn = { p: { x: Int8, y: Option<UInt16> }, t: Option<Bool> }",
         ty: "TAn",
@@ -554,6 +578,32 @@ fn the_decode_corpus_answers_exactly_this() {
         row("u64", "{\"v\":18446744073709551615}"),
         "ok {\"v\":18446744073709551615}"
     );
+    // A map's key is read as its type, and by its rule.
+    let keyed = TARGETS.iter().find(|t| t.tag == "keys").expect("target");
+    assert_eq!(
+        row("keys", keyed.inputs[0]),
+        format!("ok {}", keyed.inputs[0])
+    );
+    let odd = row("keys", keyed.inputs[1]);
+    for says in [
+        "expected a `UInt8` as a key, found \"256\"",
+        "found \"07\"",
+        "expected `true` or `false` as a key, found \"yes\"",
+        "n.a",
+    ] {
+        assert!(odd.contains(says), "{says}: {odd}");
+    }
+    // A key's escapes come back as they were, both parts of its rule are tested, and
+    // a `UInt64` key passes `Int64`'s maximum.
+    let wide = TARGETS.iter().find(|t| t.tag == "keys2").expect("target");
+    assert_eq!(
+        row("keys2", wide.inputs[0]),
+        format!("ok {}", wide.inputs[0])
+    );
+    let odd = row("keys2", wide.inputs[1]);
+    for says in ["d.0:", "d.9:", "`Quoted`", "found \"18446744073709551616\""] {
+        assert!(odd.contains(says), "{says}: {odd}");
+    }
     // A sized integer one past its bound is a type issue, not a wrap.
     assert_eq!(row("i8", "{\"v\":127}"), "ok {\"v\":127}");
     assert_eq!(
@@ -712,4 +762,32 @@ fn the_decode_corpus_answers_exactly_this() {
          change is deliberate, diff it against the previous one and repin.",
         dir.join("transcript.txt").display()
     );
+}
+
+/// The schema of a map says which texts its keys may be.
+#[test]
+fn a_maps_schema_says_which_keys_it_takes() {
+    let dir = common::scratch("map-key-schema");
+    let prog = dir.join("keys.vyrn");
+    let source = "type K = { u: Map<UInt8, Int64>, b: Map<Bool, Int64>, i: Map<Int64, Int64>, s: Map<String, Int64> }\n\
+                  fn main() -> Int64 {\n    print(jsonSchema<K>())\n    return 0\n}\n";
+    std::fs::write(&prog, common::with_imports(source)).unwrap();
+    let out = vyrn().arg("run").arg(&prog).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    for (field, names) in [
+        ("u", r#""propertyNames":{"pattern":"^(0|[1-9][0-9]*)$"}"#),
+        ("b", r#""propertyNames":{"enum":["true","false"]}"#),
+        ("i", r#""propertyNames":{"pattern":"^-?(0|[1-9][0-9]*)$"}"#),
+    ] {
+        let at = said.find(&format!("\"{field}\":")).unwrap_or(said.len());
+        let first = said[at..]
+            .find("\"propertyNames\"")
+            .map(|n| &said[at + n..]);
+        assert!(
+            first.is_some_and(|text| text.starts_with(names)),
+            "{field}: {said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(said.matches("propertyNames").count(), 3, "{said}");
 }

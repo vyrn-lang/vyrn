@@ -190,10 +190,10 @@ the playground serves an embedded `std/`. The loader:
   `runtime$` prefix, `std/task` with the `task$` prefix into a program that
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
-- enforces the fences: only `std/runtime` may import `std/mem`, and nothing
-  may import `std/runtime` (`runtime_fence`), or `std/c`, whose import
-  `foreign::expand` writes. The audience (`audience.rs`)
-  and the floor (`floor.rs`) fence the rest.
+- refuses an import that the module's own `export module to` or `export to` leaves out
+  (`loader::admits`). `std/mem`, `std/runtime` and `std/c` each name their importers this
+  way; `foreign::expand` writes the import of `std/c`, at no line, and it is not judged.
+  The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
 the names it references, keyed by its text, and each generator cache entry the
@@ -975,9 +975,8 @@ a generator (`gen::translate`), with the same cache, so a kernel seen before cos
 no run. The bodies are emitted on many threads, and a translation waits for the
 merge: the emitter leaves a hole for the bytes and their size
 (`Const::Translated`), and `Made::translation` fills it once per translator and
-code. `--set name,..` gives a build names a translator reads in
-`CheckedCode.settings`. Its answer states each it reads (`Translation.reading`), and the
-build refuses any other name.
+code. A translator reads what a build chooses from a `setting` of its own module, as any module
+does (Build settings).
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
 integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
@@ -1014,7 +1013,7 @@ that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
 three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
 through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
-lacks where `--set native-float` marked the module.
+lacks where `--set std/spirv.nativeFloat=true` marked the module.
 
 ### A kernel called from a program
 

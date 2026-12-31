@@ -1,0 +1,62 @@
+import { print } from "std/io"
+
+type Port = UInt16 where value > 0
+
+// One body for every key: stores, a replaced value, a removal, growth past the
+// first index, the order of insertion and a copy.
+fn tour<K: Hashable + Show>(a: K, b: K, c: K) -> String {
+    let mut m: Map<K, String> = [:]
+    m[a.copy()] = "one"
+    m[b.copy()] = "two"
+    m[c.copy()] = "three"
+    m[a.copy()] = "first"
+    let kept = m.copy()
+    m.remove(b)
+    let mut out = "\{m.length} of \{kept.length}:"
+    for k in m {
+        out = out + " \{k}=\{m[k] ?? "none"}"
+    }
+    return out + (if m.has(b) { " kept" } else { " gone" }) + " " + (kept[b] ?? "none")
+}
+
+fn main() -> Int64 {
+    let low8: Int8 = -128
+    let high8: Int8 = 127
+    print(tour<Int8>(low8, 0, high8))
+    print(tour<UInt8>(0, 200, 255))
+    print(tour<Int16>(-300, 0, 300))
+    print(tour<UInt16>(1, 40000, 65535))
+    print(tour<Int32>(-2000000000, 0, 7))
+    print(tour<UInt32>(1, 2, 4000000000))
+    print(tour<Int64>(-9000000000, 0, 9000000000))
+    print(tour<UInt64>(1, 2, 18446744073709551615))
+
+    let mut seen: Map<Bool, Int64> = [true: 1]
+    seen[false] = 2
+    seen[true] = 3
+    print("\{seen.length} \{seen[true] ?? 0} \{seen[false] ?? 0}")
+
+    let mut ports: Map<Port, String> = [:]
+    ports[443] = "https"
+    ports[80] = "http"
+    print("\{ports[80] ?? "none"} \{ports.keys().length}")
+
+    // Enough keys to grow the index many times.
+    let mut squares: Map<Int32, Int64> = [:]
+    let mut i: Int32 = 0
+    while i < 5000 {
+        squares[i - 2500] = Int64(i)
+        i = i + 1
+    }
+    let mut sum = 0
+    for e in squares.entries() {
+        sum = sum + e.value
+    }
+    print("\{squares.length} \{squares[-2500] ?? 9} \{squares[2499] ?? 9} \{sum}")
+
+    // A number hashes by its value, at any size.
+    let small: Int8 = 5
+    let wide: UInt64 = 5
+    print(small.hash() == 5.hash() && wide.hash() == 5.hash() && true.hash() == 1.hash())
+    return 0
+}

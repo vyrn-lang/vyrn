@@ -1,1 +1,3 @@
+import { fromArray } from "std/stream"
+
 fn main() -> Int64 { let xs: Array<Int64> = [1, 2] let s = fromArray(xs) close(s) return xs.length }

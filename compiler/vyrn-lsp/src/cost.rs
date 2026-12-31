@@ -14,23 +14,11 @@ use lsp_types::{
 };
 use std::collections::BTreeMap;
 use vyrn_frontend::core::Span;
-use vyrn_frontend::glyphs::{compact, groups, Group, More, Row, KEPT, PROOFS};
+use vyrn_frontend::glyphs::{compact, groups, Group, More, Row, PROOFS};
 use vyrn_frontend::{Analysis, CheckProof, CostLine, FnCost, SymbolKind};
 use vyrn_lower::profile::{self, Found, Profile, Sites};
 
 use crate::{char_col_to_utf16, line_of_text, uri_path};
-
-/// Whether a run counts blocks for a row of `verb`.
-fn blocks(verb: &str) -> bool {
-    !matches!(
-        verb,
-        KEPT | "check refused"
-            | "call kept"
-            | "backtracks"
-            | "clause unstated"
-            | "sent to a device"
-    ) && !PROOFS.contains(&verb)
-}
 
 /// The last run of the document at `path`, if its stamp is the buffer's `src` and the modules
 /// `analysis` linked.
@@ -64,7 +52,7 @@ fn ran(run: &Sites, f: &FnCost, row: &CostLine) -> [u64; 2] {
 /// the last run.
 fn label(f: &FnCost, row: &CostLine, run: Option<&Sites>) -> String {
     match run {
-        Some(run) if row.verb != KEPT => {
+        Some(run) if row.blocks => {
             format!("{} \u{b7} {} blocks", row.label, ran(run, f, row)[0])
         }
         _ => row.label.clone(),
@@ -80,7 +68,7 @@ fn tooltip(f: &FnCost, row: &CostLine, run: Option<&Sites>) -> String {
         d => out += &format!(" (in {d} nested loops)"),
     }
     match run {
-        Some(run) if row.verb != KEPT => {
+        Some(run) if row.blocks => {
             let [blocks, bytes] = ran(run, f, row);
             out + &format!("\n\nLast run: {blocks} blocks, {bytes} bytes.")
         }
@@ -151,7 +139,7 @@ pub fn range(src: &str, span: &Span) -> Range {
 fn compact_rows(f: &FnCost, rows: &[&CostLine], run: Option<&Sites>) -> Vec<Row> {
     let mut out: Vec<Row> = rows.iter().map(|r| compact(r)).collect();
     // A check or a kept call makes no block, so a run counts none for it.
-    let blocking: Vec<&&CostLine> = rows.iter().filter(|r| blocks(r.verb)).collect();
+    let blocking: Vec<&&CostLine> = rows.iter().filter(|r| r.blocks).collect();
     if let Some(run) = run.filter(|_| !blocking.is_empty()) {
         let [blocks, bytes] = (blocking.iter())
             .map(|r| ran(run, f, r))
@@ -322,7 +310,7 @@ fn ran_lenses(analysis: &Analysis, run: &Profile) -> Vec<serde_json::Value> {
     }
     if let Some(sites) = counted(run) {
         for f in &analysis.cost {
-            let makes = |r: &&CostLine| r.verb != KEPT && !PROOFS.contains(&r.verb);
+            let makes = |r: &&CostLine| r.blocks;
             let rows: Vec<&CostLine> = f.lines.iter().filter(makes).collect();
             if !rows.is_empty() {
                 let blocks: u64 = rows.iter().map(|r| ran(&sites, f, r)[0]).sum();

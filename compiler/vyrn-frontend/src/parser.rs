@@ -153,17 +153,13 @@ impl Skimmed {
     }
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
-    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
-    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it calls after a `.`, as a
     /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
     /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
     /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
     /// in an `impl` of `T`.
     pub fn idents(&self) -> HashSet<String> {
-        let homes = crate::prelude::TYPE_HOME_FNS
-            .iter()
-            .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
-        let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
+        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
         let mut out = HashSet::new();
         let mut buf = String::new();
         for (_, _, range, head) in &self.bodies {
@@ -994,9 +990,10 @@ fn build(
         lemmas: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
+        module_to: Default::default(),
+        module_to_line: 0,
         instance_state: std::sync::Arc::default(),
-        log_level: DEFAULT_LOG_LEVEL,
-        log_sink: LogSink::Stderr,
+        // The loader fills this once every module is linked.
         keyed: false,
         words: Vec::new(),
         host: Host::default(),
@@ -1021,12 +1018,16 @@ fn build(
     let mut bodies = Vec::new();
     let events = std::mem::take(&mut run.events);
     let mut b = Build::take(tokens, &mut run.holes, &events, answers);
+    (program.module_to, program.module_to_line) = b.module_to();
     while b.at < events.len() {
         b.aliases.clear();
         b.item(&mut program, &mut bodies, imported, &run.skips);
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    if !program.module_to.is_empty() {
+        program.narrow_exports();
+    }
     program.keyed = b.keyed;
     program.words = b.words;
     (program, bodies)
@@ -1611,6 +1612,11 @@ impl<'a> Build<'a> {
                 g.doc = doc;
                 program.globals.push(g);
             }
+            _ if self.at_word("setting") => {
+                let mut g = self.global_decl();
+                (g.doc, g.setting) = (doc, true);
+                program.globals.push(g);
+            }
             _ if self.at_word("contract") => {
                 let mut c = self.contract_decl();
                 c.doc = doc;
@@ -1687,7 +1693,6 @@ impl<'a> Build<'a> {
                 f.export_to = export_to;
                 program.functions.push(f);
             }
-            _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
                 let mut t = self.theorem(doc);
                 t.exported = exported;
@@ -1775,16 +1780,35 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// The paths of an `export to "a", "b"` clause; empty without one.
-    fn export_to(&mut self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.eat_word("to") {
-            out.push(self.plain_str());
-            while self.eat(&Tok::Comma) {
-                out.push(self.plain_str());
-            }
+    /// The paths of the file's `export module to "a", "b"`; empty without one, and the cursor
+    /// stays at the first item then.
+    fn module_to(&mut self) -> (std::sync::Arc<[String]>, usize) {
+        let start = self.at;
+        // A step over a doc leaves its text to the item that owns it.
+        while matches!(self.peek(), Tok::Doc(_)) {
+            self.at += 1;
         }
-        out
+        if !self.eat(&Tok::Export) || !self.at_word("module") {
+            self.at = start;
+            return Default::default();
+        }
+        let line = self.line();
+        self.at += 1;
+        let to = self.export_to();
+        self.eat_semi();
+        (to, line)
+    }
+
+    /// The paths of an `export to "a", "b"` clause; empty without one.
+    fn export_to(&mut self) -> std::sync::Arc<[String]> {
+        if !self.eat_word("to") {
+            return Default::default();
+        }
+        let mut out = vec![self.plain_str()];
+        while self.eat(&Tok::Comma) {
+            out.push(self.plain_str());
+        }
+        out.into()
     }
 
     /// `protocol Name { type A  fn m(self, p: T, ..) -> R; .. }`: method
@@ -1920,7 +1944,7 @@ impl<'a> Build<'a> {
         }
         ProtocolDecl {
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             name,
             doc: None,
@@ -2013,7 +2037,7 @@ impl<'a> Build<'a> {
         ContractDecl {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             members,
@@ -2374,7 +2398,7 @@ impl<'a> Build<'a> {
         (
             Function {
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 name,
                 doc: None,
@@ -2401,25 +2425,6 @@ impl<'a> Build<'a> {
             },
             result_cap,
         )
-    }
-
-    /// `logging { level: <name>, sink: <dest> }`, each field optional.
-    fn logging_config(&mut self, program: &mut Program) {
-        self.at += 1;
-        self.eat(&Tok::LBrace);
-        while !self.eat(&Tok::RBrace) {
-            let key = self.ident();
-            self.eat(&Tok::Colon);
-            match key.as_str() {
-                "level" => {
-                    let name = self.ident();
-                    program.log_level = log_level_ordinal(&name)
-                        .unwrap_or_else(|| unreachable!("the grammar names each level"));
-                }
-                _ => program.log_sink = self.log_sink(),
-            }
-            self.eat(&Tok::Comma);
-        }
     }
 
     /// `theorem name<T>(params) where claim { tactics }`.
@@ -2450,7 +2455,7 @@ impl<'a> Build<'a> {
             tactics,
             is_intrinsic: false,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             of: None,
             given_by: None,
             module: None,
@@ -2571,20 +2576,6 @@ impl<'a> Build<'a> {
         out
     }
 
-    fn log_sink(&mut self) -> LogSink {
-        let name = self.ident();
-        match name.as_str() {
-            "stderr" => LogSink::Stderr,
-            "stdout" => LogSink::Stdout,
-            _ => {
-                self.eat(&Tok::LParen);
-                let path = self.plain_str();
-                self.eat(&Tok::RParen);
-                LogSink::File(path)
-            }
-        }
-    }
-
     /// `import { a, b } from "path"`; `from` is contextual. `import type { .. }`
     /// marks a JSON Schema import; the loader dispatches on the path's extension.
     /// `import * as ns from <source>` binds one name and adds none of the target's
@@ -2665,7 +2656,7 @@ impl<'a> Build<'a> {
                     limit: None,
                     released: false,
                     exported: false,
-                    export_to: Vec::new(),
+                    export_to: Default::default(),
                     module: None,
                     name: synthetic.clone(),
                     doc: None,
@@ -2692,7 +2683,7 @@ impl<'a> Build<'a> {
                 released: false,
                 name,
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 doc: None,
                 type_params: t.type_params,
@@ -3129,7 +3120,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3288,7 +3279,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3417,7 +3408,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -3605,7 +3596,6 @@ impl<'a> Build<'a> {
             "Prop" => Type::PROP,
             "String" => Type::string(),
             "Unit" => Type::Unit,
-            "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
             "Stream" => Type::stream(one(self)),
             "Task" => Type::task(one(self)),
@@ -3734,6 +3724,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            setting: false,
             held: None,
         }
     }
@@ -5250,7 +5241,6 @@ mod tests {
             &["protocol P { ", " }"],
             &["contract C { ", " }"],
             &["contract C { fn m(", ") }"],
-            &["logging { ", " }"],
             &["import { ", " } from \"x\""],
             &["import { a } from ", ""],
             &["import * as a from ", "(1)"],
@@ -5749,11 +5739,26 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         let g = p.functions.iter().find(|f| f.name == "g").unwrap();
         assert!(g.is_gen && g.exported);
-        assert_eq!(g.export_to, ["./a", "std/b"]);
+        assert_eq!(*g.export_to, ["./a", "std/b"]);
         assert!(p
             .type_decls
             .iter()
             .any(|t| t.name == "to" && t.export_to.is_empty()));
+    }
+
+    /// `export module to` narrows each export that names no importers, and is a name elsewhere.
+    #[test]
+    fn module_to_narrows_the_exports_of_the_file() {
+        let p = parse_src(
+            "/// What the module is.\n\nexport module to \"./a\", \"std/b\"\n\
+             export fn f(module: Int64) -> Int64 { return module }\n\
+             export to \"./c\" type T = Int64\n\
+             fn own() {}",
+        );
+        assert_eq!(*p.module_to, ["./a", "std/b"]);
+        assert_eq!(*p.functions[0].export_to, ["./a", "std/b"]);
+        assert_eq!(*p.type_decls[0].export_to, ["./c"]);
+        assert!(p.functions[1].export_to.is_empty());
     }
 
     #[test]

@@ -353,11 +353,11 @@ that machine, and the two may round differently.
 ## CheckedCode
 
 ```vyrn
-type CheckedCode = { fns: Array<Func>, settings: Array<String> }
+type CheckedCode = { fns: Array<Func> }
 ```
 
 The functions a function calls and itself, the entry, at 0. The entry's parameters are what
-it captures and then its own. `settings` are the names `vyrn build --set` gives the build.
+it captures and then its own.
 
 ## Translation
 
@@ -366,15 +366,6 @@ type Translation = { text: String }
 ```
 
 What a translator answers.
-
-## Translation.reading
-
-```vyrn
-fn Translation.reading(self: Translation, setting: String) -> Translation
-```
-
-The answer, and that the translator reads `setting`. `vyrn build --set` refuses a name no
-translator of the program states.
 
 ## translated
 

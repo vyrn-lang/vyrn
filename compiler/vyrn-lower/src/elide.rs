@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 use vyrn_frontend::ast::{
     BinOp, Capability, Field, FnId, Head, Intrinsic, NodeId, Type, TypeDecl, UnOp,
 };
-use vyrn_frontend::effects::Effect;
+use vyrn_frontend::effects::{Effect, Effects};
 use vyrn_frontend::prelude::{self, ShapeMap, LENGTH};
 use vyrn_frontend::prim::Cmp;
 
@@ -283,6 +283,8 @@ pub struct Summaries {
     state: Arc<HashMap<FnId, StateUse>>,
     /// What a call may do to each `modify` argument's lengths ([`frames`]).
     frames: Frames,
+    /// The effects each declaration without a body states ([`Walk::origin_of`]).
+    pub(crate) stated_effects: Arc<HashMap<vyrn_frontend::ast::Name, Effects>>,
 }
 
 /// What [`invariants`] reads besides the bodies, made once per program.
@@ -747,6 +749,7 @@ struct View<'a> {
     facts: &'a RecordFacts,
     state: &'a HashMap<FnId, StateUse>,
     frames: &'a Frames,
+    stated_effects: &'a HashMap<vyrn_frontend::ast::Name, Effects>,
 }
 
 impl<'a> View<'a> {
@@ -802,9 +805,22 @@ impl<'a> From<&'a Summaries> for View<'a> {
             facts: &s.facts,
             state: &s.state,
             frames: &s.frames,
+            stated_effects: &s.stated_effects,
         }
     }
 }
+
+/// The effects that read what is outside the program.
+const OUTSIDE: [Effect; 8] = [
+    Effect::ReadInput,
+    Effect::FsRead,
+    Effect::FsList,
+    Effect::FsInfo,
+    Effect::Args,
+    Effect::Env,
+    Effect::Clock,
+    Effect::Random,
+];
 
 /// The row whose body a direct call row runs ([`direct_call`], [`runs`]).
 fn instance(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
@@ -869,6 +885,7 @@ pub fn summaries<'a>(
     records: Option<&Records>,
     instances: Arc<Instances>,
     state: Arc<HashMap<FnId, StateUse>>,
+    stated_effects: Arc<HashMap<vyrn_frontend::ast::Name, Effects>>,
 ) -> Summaries {
     let mut bodies: Vec<(FnId, &Body)> = bodies.collect();
     bodies.sort_by_key(|(f, _)| f.index());
@@ -990,6 +1007,7 @@ pub fn summaries<'a>(
                     facts: &RecordFacts::default(),
                     state: &state,
                     frames: &frames,
+                    stated_effects: &stated_effects,
                 };
                 invariants(&bodies, scans, decls, r, view, &closed, keep.as_deref())
             }
@@ -1002,6 +1020,7 @@ pub fn summaries<'a>(
             facts: &facts,
             state: &state,
             frames: &frames,
+            stated_effects: &stated_effects,
         };
         let start: BTreeSet<usize> =
             in_parallel(&bodies, weigh, || (), |(), (_, b)| seeds(b, decls, view))
@@ -1019,6 +1038,7 @@ pub fn summaries<'a>(
             facts: &facts,
             state: &state,
             frames: &frames,
+            stated_effects: &stated_effects,
         };
         let pres = in_parallel(
             &bodies,
@@ -1074,6 +1094,7 @@ pub fn summaries<'a>(
                 facts: &facts,
                 state: &state,
                 frames: &frames,
+                stated_effects: &stated_effects,
             };
             callers.retain(|b| rows(&b.stmts).any(|(s, _)| view.pre(s).is_some()));
             let batch: Vec<&Body> = callers.drain(..(callers.len() * 2).div_ceil(3)).collect();
@@ -1102,6 +1123,7 @@ pub fn summaries<'a>(
                 facts: &facts,
                 state: &state,
                 frames: &frames,
+                stated_effects: &stated_effects,
             };
             let proved = in_parallel(
                 &under,
@@ -1146,6 +1168,7 @@ pub fn summaries<'a>(
             facts,
             state,
             frames,
+            stated_effects,
         };
     }
 }
@@ -1728,6 +1751,8 @@ fn element_rows(
     frames: &mut Frames,
 ) {
     let (at, values, facts) = (HashMap::new(), Vec::new(), RecordFacts::default());
+    // These walks give no check a reason, so none asks where a value comes from.
+    let stated_effects = HashMap::new();
     loop {
         let live = |(f, b): &&(FnId, &Body)| {
             (0..b.params.len()).any(|k| frames.get(&(*f, k)).is_some_and(|r| r.result || r.own))
@@ -1740,6 +1765,7 @@ fn element_rows(
             facts: &facts,
             state,
             frames,
+            stated_effects: &stated_effects,
         };
         let found: Vec<(FnId, (Vec<bool>, Vec<bool>))> = (todo.iter())
             .map(|(f, b)| (*f, rows_of(b, decls, view)))
@@ -1799,6 +1825,8 @@ fn solve(
     state: &HashMap<FnId, StateUse>,
     frames: &Frames,
 ) -> Vec<Summary> {
+    // These walks give no check a reason, so none asks where a value comes from.
+    let stated_effects = HashMap::new();
     let mut seen = vec![false; bodies.len()];
     start.iter().for_each(|&i| seen[i] = true);
     // Per body, the bodies whose facts its facts went into: visited again
@@ -1814,6 +1842,7 @@ fn solve(
             facts,
             state,
             frames,
+            stated_effects: &stated_effects,
         };
         returns(bodies[i].1, decls, view, &values[i])
     };
@@ -7676,19 +7705,8 @@ impl<'a> Walk<'a> {
                     Origin::Call(n, None)
                 }
                 Callee::Builtin
-                    if matches!(
-                        prelude::builtin(callee).and_then(|b| b.effect),
-                        Some(
-                            Effect::ReadInput
-                                | Effect::FsRead
-                                | Effect::FsList
-                                | Effect::FsInfo
-                                | Effect::Args
-                                | Effect::Env
-                                | Effect::Clock
-                                | Effect::Random
-                        )
-                    ) =>
+                    if (self.sums.stated_effects.get(callee.as_str()))
+                        .is_some_and(|e| OUTSIDE.iter().any(|o| e.has(*o))) =>
                 {
                     Origin::Input(n)
                 }

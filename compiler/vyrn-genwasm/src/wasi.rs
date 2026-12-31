@@ -93,6 +93,21 @@ pub struct Wasi {
 }
 
 impl Wasi {
+    /// Whether the guest left a file or a directory open.
+    pub fn holds_files(&self) -> bool {
+        !self.files.is_empty() || !self.dirs.is_empty()
+    }
+
+    /// When the guest's monotonic clock began.
+    pub fn started(&self) -> std::time::Instant {
+        self.started
+    }
+
+    /// Lets the monotonic clock count on from another guest's start.
+    pub fn count_from(&mut self, started: std::time::Instant) {
+        self.started = started;
+    }
+
     fn new(policy: &Policy, argv: &[String]) -> Wasi {
         let environ = match policy.ambient {
             Some(_) => (policy.env.iter())

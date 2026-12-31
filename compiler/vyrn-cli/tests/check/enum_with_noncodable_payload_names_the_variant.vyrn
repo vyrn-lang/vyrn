@@ -1,4 +1,4 @@
-type Boxed = { value: Logger }
+type Boxed = { value: fn() -> Int64 }
 
 type Empty = {}
 

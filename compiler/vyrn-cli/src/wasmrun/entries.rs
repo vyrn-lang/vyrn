@@ -60,6 +60,7 @@ impl Entries {
             crew: None,
             lanes: None,
             halts: None,
+            outside: None,
             resident: true,
             debugged: false,
             stops: true,

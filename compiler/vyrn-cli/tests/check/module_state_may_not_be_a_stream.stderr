@@ -1,1 +1,1 @@
-module_state_may_not_be_a_stream.vyrn:1:0: `Stream<Int64>` may not be module state: it holds a `Scoped` value, which stays in the scope that made it, and module state outlives every scope
+module_state_may_not_be_a_stream.vyrn:3:0: `Stream<Int64>` may not be module state: it holds a `Scoped` value, which stays in the scope that made it, and module state outlives every scope

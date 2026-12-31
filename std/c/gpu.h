@@ -11,7 +11,7 @@
 
 /* The entry point of a kernel's module. */
 #define VYRN_ENTRY "main"
-/* What a module built with `--set native-float` names in its OpModuleProcessed. */
+/* What a module built with `--set std/spirv.nativeFloat=true` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */
 #define VYRN_SLOTS 0

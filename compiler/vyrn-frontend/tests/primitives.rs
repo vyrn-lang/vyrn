@@ -80,12 +80,6 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("task$taskLeave", Compiler, "the hand-off of a running task's block to its root, which frees it"),
     ("task$taskWait", Compiler, "a wait on one of the run queue's own operations, which no host starts"),
     ("print", Syscall, "fd_write on stdout"),
-    ("logger", Syscall, "the handle for the five level methods below"),
-    ("@trace", Syscall, "fd_write on the configured sink, below a folded threshold"),
-    ("@debug", Syscall, "as `@trace`"),
-    ("@info", Syscall, "as `@trace`"),
-    ("@warn", Syscall, "as `@trace`"),
-    ("@error", Syscall, "as `@trace`"),
     ("bytes", View, "String -> Array<UInt8>, whole or a byte range: what all four runtime modules stand on"),
     ("text$stringFromBytes", View, "the only Array<UInt8> -> String construction there is"),
     ("stringOf", View, "String -> Option<String>, a byte range of a String copied with no UTF-8 check, which no Vyrn body can spell"),
@@ -286,7 +280,7 @@ fn the_backends_dispatch_on_nothing_the_census_omits() {
             .unwrap_or_else(|| panic!("the region closing `{to}`"));
         &src[i..i + from.len() + j]
     };
-    let regions: Vec<&str> = ["effect", "logs", "lanes"]
+    let regions: Vec<&str> = ["effect", "lanes"]
         .iter()
         .map(|f| cut(direct, &format!("    fn {f}("), "\n    fn "))
         .collect();
@@ -310,19 +304,19 @@ fn the_backends_dispatch_on_nothing_the_census_omits() {
     );
 }
 
-/// No builtin has two definitions.
+/// No intrinsic has two definitions.
 ///
 /// The failure is silent: `routed_builtin` runs before the dispatch, so the
 /// censused arm stops being reached.
 #[test]
 fn nothing_is_both_censused_and_routed() {
-    for b in vyrn_frontend::prelude::builtins() {
-        if let Some(reserved) = b.route {
+    for o in vyrn_frontend::prelude::intrinsic_ops() {
+        if let Some(reserved) = o.route(false) {
             assert!(
-                !CENSUS.iter().any(|(n, ..)| *n == b.name),
+                !CENSUS.iter().any(|(n, ..)| *n == o.name),
                 "`{}` is routed to `{reserved}` AND censused as a Rust \
                  primitive — one of the two is now dead code",
-                b.name
+                o.name
             );
         }
     }
@@ -330,8 +324,6 @@ fn nothing_is_both_censused_and_routed() {
 
 /// The refusals re-checked, pinned with their reasons.
 ///
-/// `logger` needs a write to a file descriptor Vyrn cannot name, and its
-/// threshold folds, so routing turns a deleted call into a runtime comparison.
 /// `stringFromBytes` is the only construction of a `String` from bytes. `parse`
 /// wraps where `std/num` refuses.
 #[test]
@@ -342,7 +334,7 @@ fn the_refusals_keep_their_reasons() {
         "`slice` is a `String` method in `std/strings` — a census row for it \
          is a Rust implementation nobody reaches"
     );
-    for (name, why) in [("logger", Syscall), ("text$stringFromBytes", View)] {
+    for (name, why) in [("text$stringFromBytes", View)] {
         assert_eq!(
             by_name.get(name),
             Some(&why),

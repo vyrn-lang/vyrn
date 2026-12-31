@@ -571,10 +571,6 @@ pub struct Program {
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
-    /// The logging threshold ordinal; a log call below it is dropped at compile
-    /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
-    pub log_level: usize,
-    pub log_sink: LogSink,
     /// Kept out of `functions`, so a shipped binary contains no tests and the
     /// string pool and regex collection skip them. See [`NamedBlock`].
     pub tests: Vec<NamedBlock>,
@@ -594,6 +590,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
+    /// The paths of `export module to "a", "b"`: the only modules that may import this one.
+    pub module_to: std::sync::Arc<[String]>,
+    /// The line of `export module to`.
+    pub module_to_line: usize,
     /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
     /// declaration's `module` spells them. Each instance keeps their module
     /// state for itself, so a `--workers` handler may use it.
@@ -722,7 +722,7 @@ pub struct Theorem {
     /// Whether another module may import it, as a function's.
     pub exported: bool,
     /// The modules `export to` names; empty for every module.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,
@@ -808,26 +808,6 @@ pub struct TacticArm {
     pub to: crate::gen::Pos,
 }
 
-/// A logging destination.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LogSink {
-    /// The default: keeps logs off the program's stdout.
-    Stderr,
-    Stdout,
-    /// Truncated and opened for writing at program start.
-    File(String),
-}
-
-/// `Info`: `trace` and `debug` are dropped unless a `logging` block lowers it.
-pub const DEFAULT_LOG_LEVEL: usize = 2;
-
-/// Whether `n` is a record only generation reads, with no declaration: what `lex`,
-/// `vyrnModule` and `vyrnType` answer. A program pays nothing for one it does not name;
-/// `types::record_fields` states the fields.
-pub fn is_gen_record(n: &str) -> bool {
-    matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
-}
-
 /// The call a tagged template's hole desugars to: it boxes a scalar as a `Value`, and
 /// any other type as what its `Show` renders.
 pub const TAG_VALUE: &str = "@value";
@@ -895,23 +875,6 @@ pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
 }
 
-/// The five log levels, lowest first, in the spelling a call carries: the sugar
-/// turns `log.info(m)` into `@info(log, m)`. The index is the ordinal a
-/// `logging` block compares against. The words are not reserved: a module that
-/// declares or imports `info` gets the word back.
-pub const LOG_LEVELS: [&str; 5] = ["@trace", "@debug", "@info", "@warn", "@error"];
-
-/// Returns the ordinal of a log-level name, or `None` for an unknown name.
-pub fn log_level_ordinal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| l[1..] == *name)
-}
-
-/// Returns the ordinal of a log call's internal spelling (`@info` is 2), or
-/// `None` for any other call name.
-pub fn log_internal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| *l == name)
-}
-
 /// A top-level module-state binding: `let [mut] name [: Type] = init`. It lives
 /// for the whole program, is shared by every function, and is never dropped.
 #[derive(Debug, Clone, PartialEq)]
@@ -929,6 +892,9 @@ pub struct GlobalDecl {
     /// diagnostics uniform.
     pub module: Option<Name>,
     pub line: usize,
+    /// `export setting name: Type = init`: a constant whose value a build may give
+    /// ([`crate::settings`]).
+    pub setting: bool,
     /// Set for a program that continues another ([`crate::loader::LoadOptions::held`]).
     /// The initializer of the root's is then a placeholder ([`crate::held::State::ty`]).
     pub held: Option<Held>,
@@ -1059,7 +1025,7 @@ pub struct TypeDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1262,7 +1228,7 @@ pub struct ProtocolDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1492,7 +1458,7 @@ pub struct ContractDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1661,7 +1627,20 @@ pub struct ImplBlock {
     pub col: usize,
 }
 
+/// The function a server calls for each request ([`Function::is_served`]).
+pub const SERVED: &str = "handle";
+
 impl Function {
+    /// Whether this is `fn handle(req: Request) -> Response`, which makes its module a
+    /// server.
+    pub fn is_served(&self) -> bool {
+        let named = |t: &Type, name: &str| matches!(t, Type::Named(n) if n == name);
+        self.name == SERVED
+            && !self.is_extern
+            && matches!(&self.params[..], [p] if named(&p.ty, "Request"))
+            && named(&self.ret, "Response")
+    }
+
     /// The parameters after the receiver; none for a static member.
     pub fn operands(&self) -> &[Param] {
         match self.params.split_first() {
@@ -1792,7 +1771,7 @@ pub struct Function {
     /// The module specifiers of `export to "a", "b"`, as written: only those
     /// modules may import the declaration. Empty when every module may, and
     /// always empty when not `exported`.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1828,7 +1807,7 @@ pub struct Function {
     /// `gen fn`: an ordinary function that may also be an `import .. from
     /// gen(args)` target, run by the loader at compile time. The checker holds
     /// it and its transitive callees to comptime purity: no `extern`, module
-    /// state, `writeFile`, `readLine`, `args` or logging sinks.
+    /// state, `writeFile`, `readLine`, or `args`.
     pub is_gen: bool,
     /// `mut fn`: declares that the function changes state. Nothing checks it.
     /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus
@@ -2009,7 +1988,7 @@ impl Function {
         Function {
             name: name.into(),
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -2329,9 +2308,6 @@ pub enum Type {
     /// in the body as `O` is. A substitution that makes `O` an order makes
     /// it the order's element type ([`crate::types::substitute`]).
     Elem(Box<Type>),
-    /// A handle from `logger(name)` that the five level methods are called on.
-    /// Lowers to a `ptr` to its name.
-    Logger,
     /// `fn(T, U) -> R`, a function value type.
     Fn(Vec<Type>, Box<Type>),
     /// A deferred record field, `body: lazy String`, legal in field position
@@ -2944,7 +2920,6 @@ macro_rules! children {
             | Type::Named(_)
             | Type::Literal(_)
             | Type::Param(_)
-            | Type::Logger
             | Type::Never
             | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
         };
@@ -3215,8 +3190,8 @@ impl Type {
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
         "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Literal", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
-        "Fn", "Lazy", "Never", "Err",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Fn", "Lazy",
+        "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -3242,7 +3217,6 @@ impl Type {
             Type::App(..) => "App",
             Type::Order(_) => "Order",
             Type::Elem(_) => "Elem",
-            Type::Logger => "Logger",
             Type::Fn(..) => "Fn",
             Type::Lazy(_) => "Lazy",
             Type::Never => "Never",
@@ -3384,7 +3358,6 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
                 f.write_str(">")
             }
-            Type::Logger => write!(f, "Logger"),
             Type::Fn(params, ret) => {
                 let ps: Vec<String> = params.iter().map(|p| say(p).to_string()).collect();
                 write!(f, "fn({})", ps.join(", "))?;
@@ -4525,6 +4498,24 @@ impl LogicTypes<'_> {
 }
 
 impl Program {
+    /// Gives [`Program::module_to`] to each export that names no importers of its own.
+    pub fn narrow_exports(&mut self) {
+        let functions = (self.functions.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let types = (self.type_decls.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let protocols = (self.protocols.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let contracts = (self.contracts.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let theorems = (self.theorems.iter_mut().chain(&mut self.lemmas))
+            .map(|d| (d.exported, &mut d.export_to));
+        for (exported, own) in (functions.chain(types).chain(protocols))
+            .chain(contracts)
+            .chain(theorems)
+        {
+            if exported && own.is_empty() {
+                *own = self.module_to.clone();
+            }
+        }
+    }
+
     /// Each derivation a member of this program may be spelled from: its own
     /// protocols' (an importer's memberless impl may ask for one), and a
     /// prelude protocol's where a memberless impl here asks for it.

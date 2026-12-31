@@ -1,5 +1,6 @@
 // Refused on purpose: a read after `fromArray` took the array.
 
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 
 fn main() -> Int64 {
