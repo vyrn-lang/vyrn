@@ -600,9 +600,9 @@ fn a_deeply_nested_manifest_above_the_cwd_is_a_diagnostic_not_an_abort() {
 fn a_catastrophic_backtracking_pattern_traps_at_its_budget() {
     let src = |pattern: &str| {
         format!(
-            "import {{ compile, find }} from \"std/regex\"\n\n\
-             fn main() -> Int64 {{\n    match compile(\"{pattern}\") {{\n        \
-             Ok(re) => match find(re, \"{}\", 0) {{\n            \
+            "import {{ Regex }} from \"std/regex\"\n\n\
+             fn main() -> Int64 {{\n    match Regex.compile(\"{pattern}\") {{\n        \
+             Ok(re) => match re.find(\"{}\") {{\n            \
              Some(m) => print(\"found\"),\n            None => print(\"none\"),\n        \
              }},\n        Err(w) => print(w),\n    }}\n    return 0\n}}\n",
             "a".repeat(30)

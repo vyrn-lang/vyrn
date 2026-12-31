@@ -1421,7 +1421,7 @@ mod tests {
     fn a_stored_row_judges_a_projection_as_the_importer_runs_it() {
         let calls = row_calls("stream.vyrn", "cursorGet");
         assert!(
-            calls.iter().any(|c| c == "alive"),
+            calls.iter().any(|c| c == "Slots.alive"),
             "cursorGet calls {calls:?}"
         );
     }

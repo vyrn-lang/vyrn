@@ -1873,18 +1873,18 @@ fn shortened() -> Int64 {
 /// start traps at the call, not at the first read of the haystack.
 #[test]
 fn a_negative_match_start_traps_at_the_call() {
-    let src = "import { compile, find } from \"std/regex\"
+    let src = "import { Regex } from \"std/regex\"
 fn at(from: Int64) -> Int64 {
-    let re = match compile(\"ab\") {
+    let re = match Regex.compile(\"ab\") {
         Ok(r) => r,
         Err(w) => panic(\"compile: \\{w}\"),
     }
-    return match find(re, \"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
+    return match re.find(\"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
 }
 ";
     let (err, _) = oracle(src, "    print(at(0).toString())", "at");
     assert_eq!(err, "");
-    let (err, rows) = oracle(src, "    print(at(0 - 1).toString())", "find");
+    let (err, rows) = oracle(src, "    print(at(0 - 1).toString())", "Regex.find");
     assert_eq!(
         err,
         "error: validation failed for parameter `from` of `nextMatch`\n"
