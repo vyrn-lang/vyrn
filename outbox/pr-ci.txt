@@ -1,0 +1,33 @@
+kind: pr
+head: build-the-compiler-once-in-ci
+base: main
+title: ci: build the compiler once and test it in many jobs
+
+A pull request's CI took 16 to 18 minutes again, because 14 jobs each compiled the compiler. One job now builds it, and the others download what it built.
+
+## What changed
+
+- `build` makes every debug test binary of a host once, and `build-release` the release ones on Linux. The test jobs download them (`scripts/ci/build.sh`, `unpack.sh`).
+- The workspace suite runs in three shards, the corpus judgments in three jobs and the native route in three. `stdproofs` is a job of its own.
+- A push to main fills one dependency cache for each host and build, for Linux, arm and Windows. Only main writes caches, so pull requests no longer push each other's out of the repository's 10 GB.
+- `CI gate` keeps its name and needs every new job.
+
+## Numbers
+
+On run 52895282261, 13 of 14 jobs found no cache. The times below are from the archives on a 4-core container, not on a GitHub runner.
+
+| | in CI before | from the archive |
+|---|---|---|
+| gen-engine | 316 s | 27 s |
+| wasmhash | 425 s | 99 s |
+| fixtures | 424 s | 57 s |
+| a workspace shard | 758 and 910 s | 122 to 174 s |
+
+The two builds take 295 s and 282 s with no cache. Expected, not measured: about 11 minutes for a pull request. The caches fill only once this is on main, so this pull request's own run builds without them.
+
+## Gates
+
+- [x] from the archives: 2,427 workspace tests, wasmhash, fixtures, gen-engine, residue, benching, sweep, codegen, pages, leanexport and one group of judgments
+- [x] actionlint is clean
+- [ ] first run in this pull request: the other two groups of judgments, guardmut, stdproofs, route, the kernels on a software GPU and nanoda_bin
+- [ ] first run in the merge queue: Windows and arm; on main: macOS
