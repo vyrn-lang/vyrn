@@ -518,8 +518,33 @@ fn module() -> Cases {
             shapes.push(Shape::Constant(at, v));
         }
     }
+    // What a division by a constant turns into depends on the constant.
+    let divisors = [
+        2,
+        3,
+        5,
+        6,
+        7,
+        60,
+        641,
+        1000,
+        1_000_000_007,
+        0x7FFF_FFFF,
+        0xFFFF_FFFE,
+        0xFFFF_FFF9,
+        6_700_417_000_001,
+        u64::MAX - 1,
+        u64::MAX - 2,
+        u64::MAX - 9,
+        i64::MAX as u64,
+    ]
+    .map(|v| Shape::Constant(1, v));
     for op in ops() {
-        for &s in &shapes {
+        let divides = op.0.contains("Div") || op.0.contains("Rem");
+        let more = divisors
+            .iter()
+            .filter(|_| divides && op.1[0] != F64 && op.1[0] != F32);
+        for &s in shapes.iter().chain(more) {
             if let Some(f) = body(&op, s) {
                 add(format!("{} {:?} {s:?}", op.0, op.1), f);
             }

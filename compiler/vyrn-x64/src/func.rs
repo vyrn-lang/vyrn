@@ -13,6 +13,7 @@ use crate::asm::{
     Alu, Asm, Bits, Cond, Float, FloatOp, Label, Lane, Mem, Narrow, Reg, Reloc, Round, Shift, Size,
     Unary, Xmm,
 };
+use crate::divide;
 use crate::homes::{self, is_float, Home};
 use crate::module::Module;
 use wasmparser::{BlockType, MemArg, Operator, ValType};
@@ -1228,11 +1229,12 @@ impl Gen<'_, '_> {
             At::Const(c) => Some(c),
             _ => None,
         };
-        if let Some(c) = c.filter(|c| !signed && *c > 0 && c & (c - 1) == 0) {
+        if let Some(c) = c.filter(|c| !signed && (*c as u64).is_power_of_two()) {
+            let mask = c.wrapping_sub(1);
             let a = self.int(v);
             let to = self.result(Some(a));
-            if rest && i32::try_from(c - 1).is_err() {
-                self.a.mov_imm(ROOM, c - 1);
+            if rest && i32::try_from(mask).is_err() {
+                self.a.mov_imm(ROOM, mask);
                 if to != a {
                     self.a.mov(s, to, a);
                 }
@@ -1242,14 +1244,18 @@ impl Gen<'_, '_> {
                     self.a.mov(s, to, a);
                 }
                 if rest {
-                    self.a.alu_imm(Alu::And, s, to, (c - 1) as i32);
-                } else if c > 1 {
+                    self.a.alu_imm(Alu::And, s, to, mask as i32);
+                } else if c != 1 {
                     self.a
                         .shift_imm(Shift::Shr, s, to, c.trailing_zeros() as u8);
                 }
             }
             self.done(a, to);
             return self.push(to, ty);
+        }
+        let by_product = |c: &i64| if signed { !matches!(c, -1..=1) } else { *c > 1 };
+        if let Some(c) = c.filter(by_product) {
+            return self.divide_by(v, c, ty, signed, rest);
         }
         // The divisor stays out of `rax` and `rdx`.
         let b = match by.at {
@@ -1313,6 +1319,99 @@ impl Gen<'_, '_> {
         } else {
             (Reg::Rax, Reg::Rdx)
         };
+        self.free(other);
+        self.push(to, ty);
+    }
+
+    /// Divides `v` by the constant `c`, which is not -1, 0 or 1, without a division. An
+    /// unsigned `c` is below 2^63 and no power of 2.
+    fn divide_by(&mut self, v: Value, c: i64, ty: ValType, signed: bool, rest: bool) {
+        let s = size(ty);
+        let half = ty == ValType::I32;
+        // The number stays out of `rax` and `rdx`, and fills all 64 bits.
+        let mut n = self.int(v);
+        if half || matches!(n, Reg::Rax | Reg::Rdx) {
+            let sign = (half && signed).then_some(Size::B8);
+            if half {
+                self.a.extend(sign, Narrow::B4, ROOM, n);
+            } else {
+                self.a.mov(Size::B8, ROOM, n);
+            }
+            self.free(n);
+            n = ROOM;
+        }
+        self.claim(Reg::Rax);
+        self.claim(Reg::Rdx);
+        let (x, q) = (Reg::Rax, Reg::Rdx);
+        let d = if signed { c.unsigned_abs() } else { c as u64 };
+        if d.is_power_of_two() {
+            // A negative number rounds up: it takes `d - 1` more before the shift.
+            let k = d.trailing_zeros() as u8;
+            self.a.mov(Size::B8, q, n);
+            if k > 1 {
+                self.a.shift_imm(Shift::Sar, Size::B8, q, 63);
+            }
+            self.a.shift_imm(Shift::Shr, Size::B8, q, 64 - k);
+            self.a.alu(Alu::Add, Size::B8, q, n);
+            self.a.shift_imm(Shift::Sar, Size::B8, q, k);
+        } else {
+            let m = match (half, signed) {
+                (true, _) => divide::Magic {
+                    by: divide::half(d as u32),
+                    carries: false,
+                    shift: 0,
+                },
+                (_, true) => divide::signed(d),
+                (_, false) => divide::unsigned(d),
+            };
+            self.a.mov_imm(x, m.by as i64);
+            let op = if signed { Unary::Imul } else { Unary::Mul };
+            self.a.unary(op, Size::B8, n);
+            if signed {
+                // The product took a factor of 2^63 and more as a negative one.
+                if m.by >> 63 != 0 {
+                    self.a.alu(Alu::Add, Size::B8, q, n);
+                }
+                if m.shift > 0 {
+                    self.a.shift_imm(Shift::Sar, Size::B8, q, m.shift);
+                }
+                self.a.mov(Size::B8, x, n);
+                self.a.shift_imm(Shift::Shr, Size::B8, x, 63);
+                self.a.alu(Alu::Add, Size::B8, q, x);
+            } else if m.carries {
+                // `(q + n) >> shift`, whose sum has 65 bits.
+                self.a.mov(Size::B8, x, n);
+                self.a.alu(Alu::Sub, Size::B8, x, q);
+                self.a.shift_imm(Shift::Shr, Size::B8, x, 1);
+                self.a.alu(Alu::Add, Size::B8, q, x);
+                if m.shift > 1 {
+                    self.a.shift_imm(Shift::Shr, Size::B8, q, m.shift - 1);
+                }
+            } else if m.shift > 0 {
+                self.a.shift_imm(Shift::Shr, Size::B8, q, m.shift);
+            }
+        }
+        // The rest has the sign of the number, whatever the divisor's.
+        if rest {
+            if d.is_power_of_two() {
+                self.a
+                    .shift_imm(Shift::Shl, Size::B8, q, d.trailing_zeros() as u8);
+            } else if let Ok(d) = i32::try_from(d) {
+                self.a.imul_imm(s, q, q, d);
+            } else {
+                self.a.mov_imm(x, d as i64);
+                self.a.imul(s, q, x);
+            }
+            self.a.mov(s, x, n);
+            self.a.alu(Alu::Sub, s, x, q);
+        } else if signed && c < 0 {
+            self.a.unary(Unary::Neg, s, q);
+        } else if half && signed {
+            // The upper half is 0 again.
+            self.a.mov(s, q, q);
+        }
+        self.free(n);
+        let (to, other) = if rest { (x, q) } else { (q, x) };
         self.free(other);
         self.push(to, ty);
     }

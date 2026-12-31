@@ -6,6 +6,7 @@
 //! encodes them.
 
 pub mod asm;
+mod divide;
 mod elf;
 mod func;
 mod homes;
