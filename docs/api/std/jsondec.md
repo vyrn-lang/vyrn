@@ -286,71 +286,23 @@ fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: Int64) -
 
 Appends `late[a..b]`, end excluded, to `iss`.
 
-## dStr
+## scalar
 
 ```vyrn
-fn dStr(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String>
+fn scalar<T>(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<T>
 ```
 
-## dBool
+`T.read`, as generated code calls it.
+
+## dKey
 
 ```vyrn
-fn dBool(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Bool>
+fn dKey<K>(key: String, path: String, iss: modify Array<Issue>) -> Array<K>
 ```
 
-## dInt64
-
-```vyrn
-fn dInt64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Int64>
-```
-
-A JSON integer-syntax number as an exact `Int64`. A fraction, an exponent or
-a magnitude outside `Int64` is `expected integer`, never a rounded value.
-
-## dIntKey
-
-```vyrn
-fn dIntKey(key: String, path: String, iss: modify Array<Issue>) -> Array<Int64>
-```
-
-An object key read as an `Int64`, the wire form of `Map<Int64, V>`, in the
-map at `path`. Only the canonical text (`n.toString()`) passes: `"007"`
-and `"+7"` would otherwise collapse into the key `"7"` with no Issue.
-
-## dIntRange
-
-```vyrn
-fn dIntRange(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, lo: Int64, hi: Int64) -> Array<Int64>
-```
-
-`dInt64` restricted to `[lo, hi]`, for the sized signed integers.
-
-## dUIntMax
-
-```vyrn
-fn dUIntMax(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, hi: UInt64) -> Array<UInt64>
-```
-
-A JSON integer-syntax number as an exact `UInt64` in `[0, hi]`.
-`parseInt64` cannot serve: it has no room above `Int64.max`.
-
-## dFloat64
-
-```vyrn
-fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float64>
-```
-
-A JSON number as a `Float64`, correctly rounded (`std/num`). Integer syntax is
-accepted: `1` decodes into a `Float64` target as `1.0`.
-
-## dFloat32
-
-```vyrn
-fn dFloat32(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float32>
-```
-
-A JSON number as a `Float32`, rounded once: decimal -> `Float64` ->
-`Float32` rounds twice and is wrong near a `Float32` tie.
+An object key read as a `K`, in the map at `path`. Only the text `toString`
+writes passes: `"007"` and `"+7"` would otherwise collapse into the key `7`
+with no Issue.
 
 ## jsonDecoders
 

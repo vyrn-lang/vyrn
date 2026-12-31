@@ -804,6 +804,18 @@ cannot bind module state `{name}` to a Unit value
 
 [Example](../compiler/vyrn-cli/tests/check/module_state_may_not_be_a_stream.vyrn)
 
+## SettingType
+
+the setting `{name}` has type {ty}, and a build can write only a `Bool`, an integer or a member with no fields of a union
+
+[Example](../compiler/vyrn-cli/tests/check/a_setting_of_text_is_refused.vyrn)
+
+## SettingDefault
+
+the default of the setting `{name}` is not a constant: write `true`, `false`, an integer or the name of a member with no fields
+
+[Example](../compiler/vyrn-cli/tests/check/a_default_of_a_setting_is_a_constant.vyrn)
+
 ## InitMismatch
 
 `{name}` declared {declared} but initializer is {vty}
@@ -2985,12 +2997,6 @@ a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call
 
 `{importer}` is {from} and cannot import `{imported}`, which is {to}
 
-## AudienceRuntime
-
-`{shown}` cannot import `{fenced}`, whose audience is the runtime
-
-[Example](../compiler/vyrn-cli/tests/check/foreign_c_helpers_are_fenced.vyrn)
-
 ## ImplAwayFromType
 
 `impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`
@@ -3141,6 +3147,18 @@ single-quoted strings are not allowed: '..' is a single byte (e.g. 'a', '\n', '\
 
 [Example](../compiler/vyrn-cli/tests/check/row_single_quoted_string.vyrn)
 
+## SettingNotExported
+
+a build sets a `setting` from outside its module, so it is exported: `export setting name: Bool = false`
+
+[Example](../compiler/vyrn-cli/tests/check/a_setting_is_exported.vyrn)
+
+## ModuleToFirst
+
+`export module to` names who may import the file, so it stands once, before the first declaration
+
+[Example](../compiler/vyrn-cli/tests/check/module_to_stands_first.vyrn)
+
 ## ModuleStateExport
 
 module state is not exportable: export accessor functions (a top-level `let` is module-private in every module)
@@ -3149,7 +3167,7 @@ module state is not exportable: export accessor functions (a top-level `let` is 
 
 ## ExportNeedsDecl
 
-`export` must be followed by `fn`, `type`, `protocol`, `contract`, `extern fn`, `gen fn`, `mut fn`, or `theorem`
+`export` must be followed by `fn`, `type`, `protocol`, `contract`, `setting`, `extern fn`, `gen fn`, `mut fn`, or `theorem`
 
 [Example](../compiler/vyrn-cli/tests/check/row_export_needs_decl.vyrn)
 
@@ -3368,6 +3386,18 @@ namespace `{name}` is not a value
 `{name}` exists in `{target}` but is not exported: add `export` to its declaration
 
 [Example](../compiler/vyrn-cli/tests/check/an_annotation_writes_with_its_declarations_visibility.vyrn)
+
+## SettingImported
+
+`{name}` of `{target}` is a setting, which only its own module reads: export a function that returns it
+
+[Example](../compiler/vyrn-cli/tests/check/a_setting_that_is_imported_is_refused.vyrn)
+
+## ModuleOnlyTo
+
+`{target}` may be imported only by {importers}
+
+[Example](../compiler/vyrn-cli/tests/check/foreign_c_helpers_are_fenced.vyrn)
 
 ## ExportedOnlyTo
 
