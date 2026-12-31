@@ -345,6 +345,7 @@ fn a_started_kernel_that_fails_a_check_stops_at_finish() {
     std::fs::write(&file, src).unwrap();
     let out = (vyrn().arg("run").arg(&file))
         .env("VYRN_GPU", &gpu::devices()[0].0)
+        .env_remove("VYRN_GPU_LOG")
         .output()
         .expect("vyrn run");
     assert_eq!(norm(&out.stdout), "started\n");
