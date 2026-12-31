@@ -918,19 +918,30 @@ export fn mapRemoveAt(hdr: Int32, ks: Int32, esz: Int32, i: Int32) {
     }
 }
 
-/// How many of the first `n` cells of `order` hold an answer.
+/// How many of the first `n` cells of `order` hold an answer. A walk filled the
+/// last one, and a queue the first few, so the search asks for those first.
 fn mapSeen(order: Int32, n: Int32) -> Int32 {
+    if n == 0 || Int32(load32(order + n * 4 - 4)) > 0 {
+        return n
+    }
     let mut lo: Int32 = 0
-    let mut hi = n
-    // The last cell first: a walk asks for the entry after the one it had.
-    let mut mid = n - 1
+    let mut hi: Int32 = 1
+    while hi < n && Int32(load32(order + hi * 4 - 4)) > 0 {
+        lo = hi
+        hi = hi * 2
+    }
+    if n < hi {
+        hi = n
+    }
+    // Cell `hi - 1` holds no answer.
+    hi = hi - 1
     while lo < hi {
+        let mid = (lo + hi) / 2
         if Int32(load32(order + mid * 4)) > 0 {
             lo = mid + 1
         } else {
             hi = mid
         }
-        mid = (lo + hi) / 2
     }
     return lo
 }
