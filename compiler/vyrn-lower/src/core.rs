@@ -2938,15 +2938,19 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        let named = |p: &str| bound.iter().any(|b| b.protocol == p) && via.is_none_or(|v| v == p);
-        self.program.every_protocol(named).find_map(|(i, p)| {
+        // `protocol B: A` grants a `T: B` the members of `A`.
+        let grants = |held: &str, p: &str| prelude::grants(&self.program.protocols, held, p);
+        let named =
+            |p: &str| via.is_none_or(|v| v == p) && bound.iter().any(|b| grants(&b.protocol, p));
+        let found = self.program.every_protocol(&named).find_map(|(i, p)| {
             let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
             let id = MethodId {
                 protocol: i,
                 member: j as u32,
             };
             Some((id, &p.methods[j]))
-        })
+        });
+        found
     }
 
     /// The projection `name` that `recv`'s type declares. Another type's
