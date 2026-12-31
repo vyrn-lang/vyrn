@@ -1269,12 +1269,8 @@ impl<'b> Frame<'_, '_, 'b> {
         let [(Arg::Val(v), _)] = args else {
             return Ok(None);
         };
-        if let Some(Spec::Typed(params, ret)) = vyrn_lower::core::builtin_row(callee, false) {
-            let ([from], Ok(to)) = (params.as_slice(), self.w.kind(ret)) else {
-                return Ok(None);
-            };
-            // The one pair of them a kernel holds. (`direct::builtin_spec`)
-            let Ok(from) = self.w.kind(from) else {
+        if let Some(Spec::Bits(from, to)) = vyrn_lower::core::builtin_row(callee, false) {
+            let (Ok(from), Ok(to)) = (self.w.kind(from), self.w.kind(to)) else {
                 return Ok(None);
             };
             let v = self.val(v, from)?;
