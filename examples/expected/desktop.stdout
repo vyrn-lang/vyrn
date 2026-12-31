@@ -1,0 +1,44 @@
+outside the CSS of a window: []
+and of another sheet: [`rotate: 45deg` in `p`, the selector `p + p`]
+at first: O V O OO OOO OOOO
+  [] 0.0, 0.0: 90.0 by 100.0
+  [0] 5.0, 5.0: 80.0 by 16.5
+  [0.0] 5.0, 7.0: 7.0 by 12.5
+  [0.1] 63.0, 5.0: 22.0 by 16.5
+  [1] 5.0, 25.5: 80.0 by 16.5
+  [1.0] 5.0, 25.5: 61.0 by 16.5
+  [1.1] 72.0, 27.25: 13.0 by 13.0
+  [3] 5.0, 46.0: 80.0 by 49.0
+  [3.0] 5.0, 46.0: 80.0 by 12.5
+  [3.1] 5.0, 58.5: 80.0 by 12.5
+  [3.2] 5.0, 71.0: 80.0 by 12.5
+  [3.3] 5.0, 83.5: 80.0 by 12.5
+after a click: OOO V AVO OVA VOVA O OO OOO OOOO
+  [0.0] 5.0, 7.0: 21.0 by 12.5
+  [2] 5.0, 46.0: 80.0 by 15.0
+  [2.1] 25.3, 48.0: 17.5 by 11.0
+  [3] 5.0, 65.0: 80.0 by 30.0
+  [3.0] 5.0, 65.0: 80.0 by 12.5
+  [3.1] 5.0, 77.5: 80.0 by 12.5
+  [3.2] 5.0, 90.0: 80.0 by 12.5
+  [3.3] 5.0, 102.5: 80.0 by 12.5
+after a text and Backspace: OOO V AVO OVA VOVA AO O OO OOO OOOO
+cut and pasted twice: OOO V AVO OVA VOVA AOAO O OO OOO OOOO
+  [2] 5.0, 46.0: 80.0 by 30.0
+  [3] 5.0, 80.0: 80.0 by 15.0
+  [3.0] 5.0, 80.0: 80.0 by 12.5
+  [3.1] 5.0, 92.5: 80.0 by 12.5
+  [3.2] 5.0, 105.0: 80.0 by 12.5
+  [3.3] 5.0, 117.5: 80.0 by 12.5
+after the box is checked by a key: OOOO V AVO OVA VOVA AOAO O OO OOO OOOO
+  [0.0] 5.0, 7.0: 28.0 by 12.5
+scrolled: true, and at the end: false
+after the wheel: OOOO V AVO OVA VOVA AOAO O OO OOO OOOO
+  [3.0] 5.0, 45.0: 80.0 by 12.5
+  [3.1] 5.0, 57.5: 80.0 by 12.5
+  [3.2] 5.0, 70.0: 80.0 by 12.5
+  [3.3] 5.0, 82.5: 80.0 by 12.5
+after the form is sent: O V O OO OOO OOOO
+  [0.0] 5.0, 7.0: 7.0 by 12.5
+  [3] 5.0, 46.0: 80.0 by 49.0
+90 pixels a row, all of them 1765675026

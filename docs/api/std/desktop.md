@@ -1,0 +1,371 @@
+# std/desktop
+
+Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
+
+```vyrn ignore
+import { print } from "std/io"
+import { app, readFonts } from "std/desktop"
+import { components } from "std/vyx"
+import { tasks, vyxCss } from components("./ui")
+
+fn main() -> Int64 {
+    return app("Tasks", () -> tasks("Tasks"), vyxCss(), readFonts(["fonts/Inter.otf"]))
+}
+```
+
+State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
+reads, and `app` names each rule outside it and opens no window. A [`AppPage`](#apppage) is the same app
+without a window, so a test clicks and types in it and compares its pixels.
+
+## AppFont
+
+```vyrn
+type AppFont = { family: String, weight: Int64, font: Font }
+```
+
+A font of an app: the name `font-family` finds it by, and how bold it is.
+
+## readFonts
+
+```vyrn
+fn readFonts(paths: Array<String>) -> Array<AppFont>
+```
+
+The fonts in the files `paths`, each of weight 400. A file that is no font is left out.
+
+## AppPage
+
+```vyrn
+type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, clipboard: String }
+```
+
+An app without a window: a view, where its elements stand, and what the user did to them.
+
+### `clipboard: String`
+
+What a copy took last and a paste writes. [`app`](#app) keeps it equal to the system's.
+
+## AppPage.of
+
+```vyrn
+fn AppPage.of(css: Array<String>, fonts: Array<AppFont> where value.length > 0) -> AppPage
+```
+
+A page with the rules of `css` and the fonts to write with, of which there is one at least.
+
+## AppPage.refused
+
+```vyrn
+fn AppPage.refused(self: AppPage) -> Array<String>
+```
+
+What of the page's CSS is outside the part `std/style` reads, a line for each.
+
+## AppPage.resize
+
+```vyrn
+fn AppPage.resize(modify self: AppPage, wide: Float64, high: Float64, scale: Float64 = 1, dark: Bool = false) -> Unit
+```
+
+Gives the page the size of a window, in units of `scale` pixels, and says whether it is dark.
+
+## AppPage.show
+
+```vyrn
+fn AppPage.show(modify self: AppPage, view: consume Html) -> Unit
+```
+
+Places `view`. Call it with a new view after each thing the user did.
+
+## AppPage.place
+
+```vyrn
+fn AppPage.place(modify self: AppPage, view: Html) -> Unit
+```
+
+## AppPage.under
+
+```vyrn
+fn AppPage.under(self: AppPage) -> Option<Array<Int64>>
+```
+
+The element under the pointer.
+
+## AppPage.boxAt
+
+```vyrn
+fn AppPage.boxAt(self: AppPage, path: Array<Int64>) -> Int64
+```
+
+The element at `path`, or -1.
+
+## AppPage.attribute
+
+```vyrn
+fn AppPage.attribute(self: AppPage, b: Int64, name: String) -> Option<String>
+```
+
+## AppPage.kindOf
+
+```vyrn
+fn AppPage.kindOf(self: AppPage, b: Int64) -> String
+```
+
+## AppPage.writes
+
+```vyrn
+fn AppPage.writes(self: AppPage, b: Int64) -> Bool
+```
+
+Whether box `b` is a field to write in.
+
+## AppPage.valueOf
+
+```vyrn
+fn AppPage.valueOf(self: AppPage, b: Int64) -> String
+```
+
+The value of a field: the view's, or what was written in one the view says nothing of.
+
+## AppPage.enabled
+
+```vyrn
+fn AppPage.enabled(self: AppPage, b: Int64) -> Bool
+```
+
+## AppPage.takesFocus
+
+```vyrn
+fn AppPage.takesFocus(self: AppPage, b: Int64) -> Bool
+```
+
+## AppPage.around
+
+```vyrn
+fn AppPage.around(self: AppPage, path: Array<Int64>, is: fn(AppPage, Int64) -> Bool) -> Int64
+```
+
+The element at or around `path` that `is` holds for, or -1.
+
+## AppPage.focusOn
+
+```vyrn
+fn AppPage.focusOn(modify self: AppPage, path: Option<Array<Int64>>, keys: Bool) -> Unit
+```
+
+Gives the focus to `path`, or takes it from every element.
+
+## AppPage.move
+
+```vyrn
+fn AppPage.move(modify self: AppPage, x: Float64, y: Float64) -> Bool
+```
+
+The pointer moved to a place in the window. It is true if that changed how the page looks.
+
+## AppPage.shape
+
+```vyrn
+fn AppPage.shape(self: AppPage) -> String
+```
+
+The shape of the pointer where it is, by its name in CSS.
+
+## AppPage.press
+
+```vyrn
+fn AppPage.press(modify self: AppPage, x: Float64, y: Float64) -> Unit
+```
+
+The main button of the pointer went down.
+
+## AppPage.pointed
+
+```vyrn
+fn AppPage.pointed(self: AppPage) -> Array<(String, String)>
+```
+
+## AppPage.release
+
+```vyrn
+fn AppPage.release(modify self: AppPage, x: Float64, y: Float64) -> Unit
+```
+
+The main button went up. Over what it went down on, that is a click.
+
+## AppPage.click
+
+```vyrn
+fn AppPage.click(modify self: AppPage, x: Float64, y: Float64) -> Unit
+```
+
+A press and a release at one place.
+
+## AppPage.activate
+
+```vyrn
+fn AppPage.activate(modify self: AppPage, path: Array<Int64>, more: Array<(String, String)>) -> Unit
+```
+
+Clicks the element at `path`, then does what its kind does by itself.
+
+## AppPage.submit
+
+```vyrn
+fn AppPage.submit(modify self: AppPage, path: Array<Int64>) -> Unit
+```
+
+Sends the form around `path`, if there is one.
+
+## AppPage.scroll
+
+```vyrn
+fn AppPage.scroll(modify self: AppPage, down: Float64) -> Bool
+```
+
+The wheel turned by `down` units over the pointer. It is true if something scrolled.
+
+## AppPage.write
+
+```vyrn
+fn AppPage.write(modify self: AppPage, said: String) -> Unit
+```
+
+Writes `said` where the caret is, over what is selected.
+
+## AppPage.compose
+
+```vyrn
+fn AppPage.compose(modify self: AppPage, said: String) -> Unit
+```
+
+An input method shows `said` at the caret, not yet written.
+
+## AppPage.tab
+
+```vyrn
+fn AppPage.tab(modify self: AppPage, by: Int64) -> Unit
+```
+
+The next element that takes the focus, in the order of the view.
+
+## AppPage.key
+
+```vyrn
+fn AppPage.key(modify self: AppPage, key: String, code: String = "", with: Modifiers = Modifiers { .. }, again: Bool = false) -> Unit
+```
+
+A key went down. Text it writes comes by `write`.
+
+## AppPage.selected
+
+```vyrn
+fn AppPage.selected(self: AppPage) -> String
+```
+
+## AppPage.shown
+
+```vyrn
+fn AppPage.shown(self: AppPage, b: Int64, value: String) -> String
+```
+
+`value` as the field `b` shows it.
+
+## AppPage.inside
+
+```vyrn
+fn AppPage.inside(self: AppPage, b: Int64) -> Area
+```
+
+The inside of field `b`.
+
+## AppPage.spanTo
+
+```vyrn
+fn AppPage.spanTo(self: AppPage, b: Int64, at: Int64) -> Float64
+```
+
+## AppPage.slid
+
+```vyrn
+fn AppPage.slid(self: AppPage, b: Int64) -> Float64
+```
+
+How far the text of field `b` is moved to the left, so that the caret is seen.
+
+## AppPage.caretAt
+
+```vyrn
+fn AppPage.caretAt(self: AppPage, b: Int64, x: Float64) -> Int64
+```
+
+The place in the text of field `b` that is nearest to `x`.
+
+## AppPage.paint
+
+```vyrn
+fn AppPage.paint<D>(modify self: AppPage, dev: D) -> Array<UInt32>
+```
+
+The pixels of the page, each `0xRRGGBB`, in rows of `wide`.
+
+## AppPage.wide
+
+```vyrn
+fn AppPage.wide(self: AppPage) -> Int64
+```
+
+How many pixels a row of `paint` has.
+
+## AppPage.draw
+
+```vyrn
+fn AppPage.draw(modify self: AppPage, b: Int64, clip: Area, opacity: Float64) -> Unit
+```
+
+## AppPage.drawField
+
+```vyrn
+fn AppPage.drawField(modify self: AppPage, b: Int64, clip: Area, opacity: Float64) -> Unit
+```
+
+## AppPage.caret
+
+```vyrn
+fn AppPage.caret(self: AppPage) -> Option<Area>
+```
+
+Where the caret is, for an input method, or `None` if no field has the focus.
+
+## AppPage.areas
+
+```vyrn
+fn AppPage.areas(self: AppPage) -> Array<(String, Area)>
+```
+
+Where each element stands, by its path from the root, such as `0.2`.
+
+## AppPage.words
+
+```vyrn
+fn AppPage.words(self: AppPage) -> String
+```
+
+The text the page shows, in order, with a space between two pieces of it.
+
+## AppPage.find
+
+```vyrn
+fn AppPage.find(self: AppPage, name: String) -> Option<Area>
+```
+
+Where the first element with `name` as its `id` or one of its classes stands.
+
+## app
+
+```vyrn
+fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Array<AppFont>, wide: Int64 = 800, high: Int64 = 600) -> Int64
+```
+
+Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
+event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong.

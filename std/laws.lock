@@ -126,11 +126,14 @@ deflate	inflate
 deflate	crc32
 deflate	gzip
 deflate	gunzip
+desktop	readFonts
+desktop	app
 diag	report
 diag	reportHere
 dom	every
 dom	keydown
 dom	patchView
+dom	holdView
 dom	mountedView
 dom	subscribeTo
 dom	stopEvent
@@ -424,6 +427,11 @@ kernels	fullRun
 kerneltests	integerKernels
 kerneltests	floatKernels
 kerneltests	subnormalKernels
+layout	pathName
+layout	leadsTo
+layout	attrsOf
+layout	attrOf
+layout	lineReach
 live	sse
 live	ws
 log	setLogging
@@ -838,6 +846,7 @@ stream	keptEnd
 stream	Stream.close
 strings	stringOf
 strings	validUtf8
+style	elementOf
 sum	sum
 symbolmap	symbol
 symbolmap	strField
