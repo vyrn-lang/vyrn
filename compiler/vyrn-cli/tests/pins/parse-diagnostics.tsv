@@ -209,6 +209,7 @@ compiler/vyrn-cli/tests/check/a_function_that_does_not_wait_is_a_value_of_a_wait
 compiler/vyrn-cli/tests/check/a_function_that_keeps_every_key_of_its_map.vyrn	0	cbf29ce484222325	20	19	93d01b2360d7a0d6
 compiler/vyrn-cli/tests/check/a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn	0	cbf29ce484222325	20	19	96f4220a85d84d43
 compiler/vyrn-cli/tests/check/a_function_that_reaches_a_wait_waits.vyrn	0	cbf29ce484222325	20	18	1bd71abc971c2751
+compiler/vyrn-cli/tests/check/a_function_that_states_its_effects_parses_a_whole_number.vyrn	0	cbf29ce484222325	20	13	d711569c70c4a211
 compiler/vyrn-cli/tests/check/a_function_type_may_name_a_recursive_type.vyrn	0	cbf29ce484222325	20	17	e62989c5cc344ed8
 compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn	0	cbf29ce484222325	20	19	87feb9dc82c0db71
 compiler/vyrn-cli/tests/check/a_function_with_no_clause_keeps_the_keys.vyrn	0	cbf29ce484222325	20	17	a3a507d88b036e2f
@@ -2800,7 +2801,7 @@ std/metrics.vyrn	0	cbf29ce484222325	20	17	ab9610f053b6b4e5
 std/mysql.vyrn	0	cbf29ce484222325	20	15	17dc9131f3f99210
 std/narrow.vyrn	0	cbf29ce484222325	20	19	bb0617e9e5d3ffce
 std/net.vyrn	0	cbf29ce484222325	20	15	1feb698303574142
-std/num.vyrn	0	cbf29ce484222325	20	16	70a06889012781ef
+std/num.vyrn	0	cbf29ce484222325	20	17	7a1af48e2040b6d6
 std/openapi.vyrn	0	cbf29ce484222325	20	15	8320c87d40b703c2
 std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	16	c0f128bd4f1b6207
