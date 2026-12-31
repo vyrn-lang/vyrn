@@ -540,6 +540,7 @@ interleaves its own waiting requests as the one instance does; an idle worker
 takes the next connection. Startup refuses it, naming the call path, if `handle` changes module
 state, through a call or a function value too. `main` runs once, and each instance
 starts from a copy of the memory it leaves, so state that `handle` only reads is the same in all of them.
+So the server needs about that much memory for each worker.
 Startup also refuses a program that, before it serves, leaves a file or a connection open, calls C or uses the GPU, because a copy of the memory does not hold those. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 
