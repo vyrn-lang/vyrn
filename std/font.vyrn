@@ -328,7 +328,9 @@ impl Tables {
                     let v = (s + i + 2) % m
                     let x = px[u] * a + py[u] * c + dx
                     let y = px[u] * b + py[u] * d + dy
-                    if on[u] { p.line(x, y) i += 1 } else {
+                    if on[u] {
+                        p.line(x, y) i += 1
+                    } else {
                         p.quad(x, y, px[v] * a + py[v] * c + dx, px[v] * b + py[v] * d + dy)
                         i += 2
                     }
@@ -365,7 +367,9 @@ impl Tables {
             at += 4
             let mut x = 0
             let mut y = 0
-            if flags & 1 != 0 { x = self.i16(at) y = self.i16(at + 2) at += 4 } else {
+            if flags & 1 != 0 {
+                x = self.i16(at) y = self.i16(at + 2) at += 4
+            } else {
                 x = (self.u8(at) ^ 128) - 128
                 y = (self.u8(at + 1) ^ 128) - 128
                 at += 2
@@ -443,7 +447,9 @@ impl Tables {
             return self.local
         }
         let mut n = 0
-        if self.u8(self.select) == 0 { n = self.u8(self.select + 1 + g) } else {
+        if self.u8(self.select) == 0 {
+            n = self.u8(self.select + 1 + g)
+        } else {
             let mut i = 0
             while i < self.u16(self.select + 1) && self.u16(self.select + 3 + i * 3) <= g {
                 i += 1
