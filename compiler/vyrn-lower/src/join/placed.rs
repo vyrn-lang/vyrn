@@ -9,6 +9,7 @@ use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Memory, Name, NameInfo, Place, Rhs, Site, St, Val,
 };
 
+use super::Does;
 use crate::World;
 
 /// The rows of the function the call `rhs` runs, which end with the array it
@@ -20,6 +21,60 @@ pub(super) fn placed(
     body: &mut Body,
     world: &World,
 ) -> Option<(Vec<St>, usize)> {
+    let Called {
+        of,
+        args,
+        whole,
+        out,
+        ..
+    } = called(rhs, body, world)?;
+    let mut stmts = falls(whole, out)?;
+    let mut fresh = Fresh::of(&mut body.names);
+    fresh.to.insert(out, to);
+    for (p, (arg, _)) in of.params.iter().zip(args).rev() {
+        let info = &of.names[p.index()];
+        let rhs = match arg {
+            Arg::Val(Val::Name(n)) if info.heap => Rhs::Read(Place::Name(*n)),
+            Arg::Val(v) => Rhs::Val(v.clone()),
+            Arg::Place(p) => Rhs::Read(p.clone()),
+        };
+        // The argument is the caller's, so its names stay.
+        let p = fresh.bind(*p, info);
+        stmts.insert(0, St::Let(p, rhs));
+    }
+    let n = of.params.len();
+    // A name may be bound by no row: the value an `if` leaves is stored alone.
+    for (i, info) in of.names.iter().enumerate() {
+        fresh.bind(Name(i as u32), info);
+    }
+    fresh.rows(&mut stmts[n..])?;
+    let made =
+        |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if *n == to && vs.is_empty());
+    let at = stmts.iter().position(made)?;
+    Some((stmts, at))
+}
+
+/// A call whose body can be placed.
+pub(super) struct Called<'a> {
+    of: &'a Body,
+    args: &'a [(Arg, Capability)],
+    /// The rows of the body, without the blocks around all of them.
+    whole: &'a [St],
+    /// The row of `whole` that makes the array.
+    made: usize,
+    /// The array it answers.
+    out: Name,
+}
+
+impl Called<'_> {
+    /// What the rows from the array on do. The rows before it keep their place.
+    pub(super) fn does(&self, world: &World) -> Does {
+        Does::of(&self.whole[self.made..], self.of, world)
+    }
+}
+
+/// The function the call `rhs` in `body` runs, `None` where its body cannot be placed.
+pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<Called<'a>> {
     let Rhs::Call {
         args,
         kind: Callee::Fn(_),
@@ -58,7 +113,8 @@ pub(super) fn placed(
     };
     let makes =
         |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if n == out && vs.is_empty());
-    if !of.params.iter().all(plain) || !whole.iter().any(makes) {
+    let made = whole.iter().position(makes)?;
+    if !of.params.iter().all(plain) {
         return None;
     }
     // A check that fails names its line, which is one of its own body's file.
@@ -66,30 +122,13 @@ pub(super) fn placed(
     if of.file != body.file && rows(whole).any(checks) {
         return None;
     }
-    let mut stmts = falls(whole, *out)?;
-    let mut fresh = Fresh::of(&mut body.names);
-    fresh.to.insert(*out, to);
-    for (p, (arg, _)) in of.params.iter().zip(args).rev() {
-        let info = &of.names[p.index()];
-        let rhs = match arg {
-            Arg::Val(Val::Name(n)) if info.heap => Rhs::Read(Place::Name(*n)),
-            Arg::Val(v) => Rhs::Val(v.clone()),
-            Arg::Place(p) => Rhs::Read(p.clone()),
-        };
-        // The argument is the caller's, so its names stay.
-        let p = fresh.bind(*p, info);
-        stmts.insert(0, St::Let(p, rhs));
-    }
-    let n = of.params.len();
-    // A name may be bound by no row: the value an `if` leaves is stored alone.
-    for (i, info) in of.names.iter().enumerate() {
-        fresh.bind(Name(i as u32), info);
-    }
-    fresh.rows(&mut stmts[n..])?;
-    let made =
-        |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if *n == to && vs.is_empty());
-    let at = stmts.iter().position(made)?;
-    Some((stmts, at))
+    Some(Called {
+        of,
+        args,
+        whole,
+        made,
+        out: *out,
+    })
 }
 
 /// `list`, a list that ends with a return of `out`, with each return a fall
