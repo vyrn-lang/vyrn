@@ -6,6 +6,7 @@
     "code": {
       "numbers": true,
       "called": "function",
+      "generics": true,
       "capital": "type",
       "built": "type",
       "member": "property",

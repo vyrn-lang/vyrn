@@ -15,6 +15,8 @@
 /// }
 /// ```
 
+import { assert } from "std/assert"
+
 /// Joins `xs` with `sep` between each pair; no element gives empty `Code`.
 export gen fn join(xs: Array<Code>, sep: Code) -> Code {
     let mut out = vyrn""
@@ -56,4 +58,38 @@ export gen fn ifChainOr(arms: Array<Code>, last: Code) -> Code {
         return last
     }
     return ifChain(arms) + vyrn" else " + vyrn"{ \{last} }"
+}
+
+/// Whether the reflected type `kind` is an integer: `Int` or `UInt`, then its
+/// size in bits.
+export fn isIntegerKind(kind: String) -> Bool {
+    return sized(kind, "Int") || sized(kind, "UInt")
+}
+
+/// Whether the reflected type `kind` is a float: `Float`, then its size in bits.
+export fn isFloatKind(kind: String) -> Bool {
+    return sized(kind, "Float")
+}
+
+/// Whether `kind` is `family` and a number of bits.
+fn sized(kind: String, family: String) -> Bool {
+    if kind.startsWith(family) == false || kind.byteLength == family.byteLength {
+        return false
+    }
+    for i in family.byteLength..kind.byteLength {
+        if kind[i] < '0' || kind[i] > '9' {
+            return false
+        }
+    }
+    return true
+}
+
+test "a kind is a number by its family, whatever its size" {
+    for k in ["Int8", "Int64", "UInt32", "UInt64"] {
+        assert(isIntegerKind(k) && !isFloatKind(k))
+    }
+    assert(isFloatKind("Float32") && !isIntegerKind("Float32"))
+    for k in ["", "U", "Int", "UInt", "Interval", "Integer8", "Float", "record", "String"] {
+        assert(!isIntegerKind(k) && !isFloatKind(k))
+    }
 }

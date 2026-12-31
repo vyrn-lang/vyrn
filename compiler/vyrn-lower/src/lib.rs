@@ -20,8 +20,10 @@ mod fact_flow;
 mod factcert;
 pub use factcert::{Modeled, MODELED};
 pub mod attempts;
+mod decide;
 pub mod facts;
 mod fixpoint;
+mod idle;
 pub mod insight;
 mod join;
 pub mod kernel;
@@ -829,19 +831,20 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             _ => apply_arg(&Bound::Type(Type::Param(f.into())), &self.chain),
         };
-        let Some(callee) = self.impls.static_member(&fixed, name) else {
+        let Some((callee, on)) = self.impls.static_member(&fixed, name, self.decls) else {
             return;
         };
         let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
             return;
         };
         let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
-        let solved = member_args(
+        let mut solved = member_args(
             target,
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &[],
         );
+        solved.extend(on);
         self.calls.push((callee, solved));
     }
 
@@ -1750,7 +1753,9 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
     use vyrn_frontend::prelude::{row_role, Role};
     row_role(internal).or_else(|| {
-        matches!(internal, "print" | vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+        let renders = vyrn_frontend::prelude::intrinsic_op(internal)
+            .is_some_and(|op| matches!(op.spec, vyrn_frontend::prelude::Spec::Renders(_)));
+        (renders || internal == vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
     })
 }
 

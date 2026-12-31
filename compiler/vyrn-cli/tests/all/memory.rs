@@ -209,6 +209,7 @@ fn main() -> Int64 {
     print(given)
     return n + second.id + f(1) + doubled
 }
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 "#;
 
@@ -783,6 +784,7 @@ fn shapes_fixture() -> String {
     format!(
         r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
+import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
 import {{ stringFromBytes }} from "std/text"
 
@@ -2736,7 +2738,7 @@ import { print } from "std/io"
 // and a stream closed unread.
 #[test]
 fn a_stream_releases_each_element_once() {
-    let src = r#"import { merge } from "std/stream"
+    let src = r#"import { fromArray, merge } from "std/stream"
 
 type R = { name: String, n: Int64 }
 
@@ -3483,6 +3485,28 @@ fn start() -> Int64 { return "ab".byteLength }
 "#;
     let ran = audited_run("ruleholds", &format!("{head}\n{holds}"));
     assert_eq!(ran, (Some(0), "b2 3 2 2 2 1\n".to_string()));
+}
+
+// A generic type at an argument of its own is nested, not recursive: it owns heap where
+// its parts do. One that owns none is a plain value, which a second name copies.
+#[test]
+fn a_nested_generic_record_owns_what_its_parts_do() {
+    let src = r#"import { print } from "std/io"
+type Two<T> = { a: T, b: T }
+type Tree<T> = { v: T, kids: Array<Tree<T>> }
+fn main() -> Int64 {
+    let deep = Two { a: Two { a: 1, b: 2 }, b: Two { a: 3, b: 4 } }
+    let one = deep
+    let two = deep
+    let text = Two { a: Two { a: "a\{deep.a.a}", b: "b" }, b: Two { a: "c", b: "d" } }
+    let copy = text.copy()
+    let tree = Tree { v: Two { a: 5, b: 6 }, kids: [Tree { v: Two { a: 7, b: 8 }, kids: [] }] }
+    print("\{one.a.b} \{two.b.b} \{copy.a.a} \{text.b.b} \{tree.kids[0].v.b}")
+    return 0
+}
+"#;
+    let want = "2 4 a1 d 8\n".to_string();
+    assert_eq!(audited_run("nestedgeneric", src), (Some(0), want));
 }
 
 // A union runs the release of the case it holds, once, wherever the union ends,
@@ -5337,4 +5361,36 @@ fn a_value_its_own_closure_reads_is_freed_when_it_is_replaced() {
         (run.status.code(), out.as_str(), err.as_ref()),
         (Some(0), "20 e0xctxbt e1xbtxct q0r1kr1zkr1zzk r1zzz 8\n", "")
     );
+}
+
+/// A stream that ends, is left or is closed unread frees its step and what the step
+/// captured, through every wrapper around it.
+#[test]
+fn a_stream_frees_what_its_step_captured() {
+    let src = r#"
+import { print } from "std/io"
+import { unfold, fromArray, take } from "std/stream"
+fn main() -> Int64 {
+    let tag = "a\{1}"
+    let words = ["x\{2}", "y\{3}", "z\{4}"]
+    for w in take(fromArray(words).map(w -> w + tag).filter(w -> w != tag), 2) {
+        print(w)
+    }
+    for n in unfold(0, c -> Some(tag.byteLength)).map(n -> n + tag.byteLength) {
+        print(n)
+        break
+    }
+    close(unfold(0, c -> Some(tag.copy())))
+    print(tag)
+    return 0
+}
+"#;
+    let dir = common::scratch("stream-captures");
+    let file = dir.join("main.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let mut run = common::vyrn();
+    run.arg("run").arg(&file).env("VYRN_LEAK_CHECK", "1");
+    let out = run.output().expect("vyrn run");
+    assert_eq!(common::norm(&out.stdout), "x2a1\ny3a1\n4\na1\n");
+    assert_eq!(common::norm(&out.stderr), "");
 }

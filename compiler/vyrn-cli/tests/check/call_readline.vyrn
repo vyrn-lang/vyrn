@@ -1,1 +1,2 @@
+import { readLine } from "std/io"
 fn main() -> Int64 { let l = readLine("x") return 0 }

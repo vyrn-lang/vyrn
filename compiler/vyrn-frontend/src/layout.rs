@@ -225,8 +225,8 @@ fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shap
             }
         }
         Type::Bool => leaf(Leaf::I1),
-        // A logger handle is a pointer to its name string, a task one to its block.
-        Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),
+        // A task handle is a pointer to its block.
+        Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
         // The address of its heap block ([`array_block`]); 0 is the empty array.
@@ -860,7 +860,6 @@ mod tests {
             Type::map(Type::string(), Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
-            Type::Logger,
             Type::Fn(vec![Type::Int], b(Type::Unit)),
             Type::Lazy(b(Type::Int)),
             Type::Never,

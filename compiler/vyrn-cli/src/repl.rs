@@ -40,7 +40,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
 ];
 
 pub fn repl_cmd(call: &Call) -> Outcome {
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let failed = |e: String| {
         said(e);
         ExitCode::FAILURE

@@ -31,7 +31,7 @@
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
 - [std/draw](std/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
-- [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
+- [std/env](std/env.md) — What a program is started with: its arguments, and the environment variables, the
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
@@ -63,7 +63,7 @@
 - [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/int32](std/int32.md) — The home of `Int32`: its methods are those of every size, in `std/int64`.
 - [std/int64](std/int64.md) — The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
-- [std/io](std/io.md) — Standard output and standard error: `print` and `printError` write a value and a newline.
+- [std/io](std/io.md) — Standard input, output and error: `print` and `printError` write a value and a newline,
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
@@ -73,7 +73,7 @@
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
-- [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
+- [std/log](std/log.md) — Log lines with a name and a level: `logger("api").info("ready")` writes
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
@@ -91,6 +91,7 @@
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/paragraph](std/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
+- [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as

@@ -6,6 +6,7 @@
 /// takes the sign of the left operand, as they do there, and both trap at zero.
 
 import { panic, assert, assertEq } from "std/assert"
+import { Parse } from "std/parse"
 
 /// An integer of any size.
 export type BigInt = {
@@ -137,24 +138,6 @@ impl BigInt {
         return signed(n < 0, [UInt32(bits & 4294967295), UInt32(bits >> 32)])
     }
 
-    /// The number `s` writes in decimal, with an optional `-` or `+`; `None`
-    /// for any other text.
-    fn parse(s: String) -> Option<BigInt> {
-        let start = if s.startsWith("-") || s.startsWith("+") { 1 } else { 0 }
-        if s.byteLength == start {
-            return None
-        }
-        let mut digits: Array<UInt32> = []
-        for i in start..s.byteLength {
-            let b = s[i]
-            if b < '0' || b > '9' {
-                return None
-            }
-            grow(digits, 10, UInt32(b - '0'))
-        }
-        return Some(signed(s.startsWith("-"), digits))
-    }
-
     /// The number as an `Int64`, or `None` if it does not fit one.
     fn toInt64(self) -> Option<Int64> {
         if self.digits.length > 2 {
@@ -205,6 +188,31 @@ impl BigInt {
     /// Whether the number is below zero.
     fn isNegative(self) -> Bool {
         return self.negative
+    }
+}
+
+impl Parse for BigInt {
+    /// The number `s` writes in decimal, with an optional `-` or `+`; `None`
+    /// for any other text.
+    fn parse(s: String) -> Option<BigInt> {
+        let start = if s.startsWith("-") || s.startsWith("+") { 1 } else { 0 }
+        if s.byteLength == start {
+            return None
+        }
+        let mut digits: Array<UInt32> = []
+        for i in start..s.byteLength {
+            let b = s[i]
+            if b < '0' || b > '9' {
+                return None
+            }
+            grow(digits, 10, UInt32(b - '0'))
+        }
+        return Some(signed(s.startsWith("-"), digits))
+    }
+
+    /// What `parse` takes, for a refusal.
+    fn expects() -> String {
+        return "a whole number"
     }
 }
 

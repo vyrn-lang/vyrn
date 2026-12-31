@@ -139,7 +139,9 @@ impl Coverage {
         let std = std_root();
         let in_std = |f: &str| std.as_deref().is_some_and(|s| f.starts_with(s));
         let own = |f: &str| {
-            let skipped = f.split('/').any(|part| SKIPPED.contains(&part));
+            let skipped = f
+                .split('/')
+                .any(|part| vyrn_frontend::manifest::NO_SOURCE.contains(&part));
             let of_std = in_std(f) && !in_std(&absolute(root));
             !skipped && !of_std && vyrn_frontend::loader::generated_importer(f).is_none()
         };

@@ -1025,6 +1025,7 @@ pub fn fn_costs(program: &Program, world: &World) -> Vec<FnCost> {
             .map(|((line, verb), row)| CostLine {
                 line: line as usize,
                 verb: verb.word(),
+                blocks: verb.blocks(),
                 depth: row.depth,
                 label: row.label(verb),
                 text: row.text(verb),
