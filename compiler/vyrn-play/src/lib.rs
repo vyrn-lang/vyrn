@@ -1070,11 +1070,13 @@ fn module_or_diags(
     // The load and the backend must walk one expansion of each desugared site
     // (`schemaOf<T>()`, a user container's `a[i]`), or the core's rows, keyed
     // by the load's nodes, miss the backend's.
-    let (mut program, world) = match load(src, project, vyrn_frontend::project::Expansions::shared()).0
-    {
-        Ok(p) => p,
-        Err(diags) => return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes(),
-    };
+    let (mut program, world) =
+        match load(src, project, vyrn_frontend::project::Expansions::shared()).0 {
+            Ok(p) => p,
+            Err(diags) => {
+                return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes()
+            }
+        };
     program.host.no_c = true;
     match compile(&program, world) {
         Ok(bytes) => bytes,
