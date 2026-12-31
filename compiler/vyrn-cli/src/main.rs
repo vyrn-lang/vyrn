@@ -2336,10 +2336,8 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
 fn why_capability(flags: GlobalFlags, cap: &str, name: &str) -> Outcome {
     use vyrn_frontend::floor::{self, Capability};
     let Some(cap) = Capability::parse(cap) else {
-        eprintln!(
-            "error: unknown capability `{cap}` (expected one of: {})",
-            floor::CAPABILITIES
-        );
+        let known = Capability::ALL.map(Capability::name).join(", ");
+        eprintln!("error: unknown capability `{cap}` (expected one of: {known})");
         return Err(ExitCode::from(2));
     };
     // An entry's path or an artifact's name. File identity first, so two
@@ -4488,20 +4486,15 @@ fn serve_cmd(call: &Call) -> Outcome {
 /// `fn handle(req: Request) -> Response`, spelled exactly, and whether it has a
 /// `main`.
 fn serves(source: &str) -> (bool, bool) {
-    use vyrn_frontend::ast::Type;
     let Ok(tokens) = vyrn_frontend::lexer::lex(source) else {
         return (false, false);
     };
     let (program, _) = vyrn_frontend::parser::parse_accum(tokens);
-    let handle = |f: &vyrn_frontend::ast::Function| {
-        f.name == "handle"
-            && !f.is_extern
-            && f.params.len() == 1
-            && f.params[0].ty == Type::Named("Request".into())
-            && f.ret == Type::Named("Response".into())
-    };
     let fns = &program.functions;
-    (fns.iter().any(handle), fns.iter().any(|f| f.name == "main"))
+    (
+        fns.iter().any(|f| f.is_served()),
+        fns.iter().any(|f| f.name == "main"),
+    )
 }
 
 /// `source`, with [`SERVER_MAIN`] where it has a `handle` and no `main`.
@@ -4768,8 +4761,9 @@ fn refuse_workers_if_stateful(
     world: &vyrn_lower::World,
 ) -> Option<String> {
     // The loader renames the root's `handle` apart when an import declares one.
-    let handle = (program.functions.iter())
-        .find(|f| f.module.is_none() && program.spellings.written(&f.name) == "handle")?;
+    let handle = (program.functions.iter()).find(|f| {
+        f.module.is_none() && program.spellings.written(&f.name) == vyrn_frontend::ast::SERVED
+    })?;
     let (path, global) = world.state_path(world.fn_id(&handle.name)?)?;
     let rows = world.fn_rows();
     let written = |n: &str| program.spellings.written(n).to_string();

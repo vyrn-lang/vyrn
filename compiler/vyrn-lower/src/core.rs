@@ -8138,8 +8138,7 @@ impl<'a> Builder<'a> {
             producer,
             views,
             view_copies,
-            constructs: vyrn_frontend::sums::of_variant(callee).is_some()
-                || matches!(callee, "Success" | "Failure"),
+            constructs: vyrn_frontend::sums::of_variant(callee).is_some(),
             cap: self.own.arg_caps.at(of, ix),
         };
         if mc::arg_verdict(&s) == mc::ArgVerdict::Released {
@@ -10921,7 +10920,7 @@ impl<'a> Builder<'a> {
             vec![Capability::Consume; args.len()]
         } else if name.starts_with('@') {
             vec![Capability::Read; args.len()]
-        } else if matches!(name, "print") {
+        } else if prelude::intrinsic_op(name).is_some() {
             vec![Capability::Read; args.len()]
         } else if matches!(
             name,

@@ -1611,7 +1611,20 @@ pub struct ImplBlock {
     pub col: usize,
 }
 
+/// The function a server calls for each request ([`Function::is_served`]).
+pub const SERVED: &str = "handle";
+
 impl Function {
+    /// Whether this is `fn handle(req: Request) -> Response`, which makes its module a
+    /// server.
+    pub fn is_served(&self) -> bool {
+        let named = |t: &Type, name: &str| matches!(t, Type::Named(n) if n == name);
+        self.name == SERVED
+            && !self.is_extern
+            && matches!(&self.params[..], [p] if named(&p.ty, "Request"))
+            && named(&self.ret, "Response")
+    }
+
     /// The parameters after the receiver; none for a static member.
     pub fn operands(&self) -> &[Param] {
         match self.params.split_first() {

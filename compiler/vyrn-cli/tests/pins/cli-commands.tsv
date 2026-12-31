@@ -1,12 +1,12 @@
 command	lines	sentences
 test	1317	2
-why	1061	15
+why	1059	15
 bench	496	11
 dev	456	16
 (dispatch)	427	4
 build	315	18
 doc	299	9
-serve, dev	287	6
+serve, dev	288	6
 run	282	5
 test, bench	264	0
 routes	228	1
@@ -21,7 +21,7 @@ add	62	3
 new	54	5
 emit-wat, emit-lean, emit-lowered	53	3
 check	48	0
-run, build	37	0
 emit-gen	33	3
 laws	33	2
+run, build	32	0
 serve	16	2

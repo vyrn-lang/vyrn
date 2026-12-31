@@ -1553,12 +1553,9 @@ fn check_accum_inner(
     }
 
     // 4. `main`, a whole-program error at line 0. A library (any export), a
-    // file with tests or benches, and a served module (exactly
-    // `fn handle(req: Request) -> Response`) need none.
+    // file with tests or benches, and a server need
+    // none.
     let sig = |name: &str| fn_decls.get(name).map(|d| sigs.get(d.index()));
-    let has_served_handle = sig("handle").is_some_and(|(params, ret)| {
-        params == [Type::Named("Request".into())] && *ret == Type::Named("Response".into())
-    });
     let is_library = program.functions.iter().map(|f| f.exported).any(|e| e)
         || program.type_decls.iter().any(|t| t.exported)
         || program.protocols.iter().any(|p| p.exported)
@@ -1566,7 +1563,7 @@ fn check_accum_inner(
         || !program.tests.is_empty()
         || !program.benches.is_empty()
         || !program.theorems.is_empty()
-        || has_served_handle;
+        || program.functions.iter().any(Function::is_served);
     match sig("main") {
         None if !is_library => out.push(cerr!(0, NoMain)),
         None => {}

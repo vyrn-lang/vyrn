@@ -45,10 +45,6 @@ pub enum Capability {
     Process,
 }
 
-/// The vocabulary, for a diagnostic that names it back; it must match
-/// [`Capability::parse`].
-pub const CAPABILITIES: &str = "fs, stdin, args, env, extern, foreign, net, socket, process";
-
 impl Capability {
     /// The manifest-facing spelling.
     pub fn name(self) -> &'static str {
@@ -65,21 +61,23 @@ impl Capability {
         }
     }
 
+    /// Every capability, in the order a message lists them.
+    pub const ALL: [Capability; 9] = [
+        Capability::Fs,
+        Capability::Stdin,
+        Capability::Args,
+        Capability::Env,
+        Capability::Extern,
+        Capability::Foreign,
+        Capability::Net,
+        Capability::Socket,
+        Capability::Process,
+    ];
+
     /// Returns the capability `s` names: the inverse of [`Capability::name`], used
     /// by `vyrn why --capability`.
     pub fn parse(s: &str) -> Option<Capability> {
-        Some(match s {
-            "fs" => Capability::Fs,
-            "stdin" => Capability::Stdin,
-            "args" => Capability::Args,
-            "env" => Capability::Env,
-            "extern" => Capability::Extern,
-            "foreign" => Capability::Foreign,
-            "net" => Capability::Net,
-            "socket" => Capability::Socket,
-            "process" => Capability::Process,
-            _ => return None,
-        })
+        Capability::ALL.into_iter().find(|c| c.name() == s)
     }
 
     /// What a module that carries it does, for the first line of the diagnostic.

@@ -1736,7 +1736,9 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
     use vyrn_frontend::prelude::{row_role, Role};
     row_role(internal).or_else(|| {
-        matches!(internal, "print" | vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+        let renders = vyrn_frontend::prelude::intrinsic_op(internal)
+            .is_some_and(|op| matches!(op.spec, vyrn_frontend::prelude::Spec::Renders(_)));
+        (renders || internal == vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
     })
 }
 
