@@ -7979,7 +7979,10 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     let (_, parser) = prelude_row(&mut client, &uri, &text, "syntaxParser(path)", 1);
     assert_eq!(parser, "fn syntaxParser(path: String) -> Code", "{parser}");
     let (_, reporter) = prelude_row(&mut client, &uri, &text, "syntaxReporter(path)", 1);
-    assert_eq!(reporter, "fn syntaxReporter(path: String) -> Code", "{reporter}");
+    assert_eq!(
+        reporter, "fn syntaxReporter(path: String) -> Code",
+        "{reporter}"
+    );
 }
 
 /// The generator's path string jumps to the file it names.

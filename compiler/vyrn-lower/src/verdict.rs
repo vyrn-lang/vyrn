@@ -827,13 +827,14 @@ pub fn line_of(s: &St, b: &Body) -> Option<usize> {
 }
 
 /// Each scalar and array a value of `ty` holds, by the fields that lead to it: one with no
-/// field where `ty` is no record. A kernel takes a record as these.
+/// field where `ty` is no record. A kernel takes a record as these. They stand in memory order,
+/// which two records of the same fields share whatever order each declares.
 pub fn leaves(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
     let Some(fields) = vyrn_frontend::types::record_fields(ty, types) else {
         return vec![(Vec::new(), ty.clone())];
     };
-    (fields.iter())
-        .flat_map(|f| {
+    (vyrn_frontend::layout::in_layout_order(&fields, types).iter())
+        .flat_map(|(f, _)| {
             (leaves(&f.ty, types).into_iter()).map(|(mut path, leaf)| {
                 path.insert(0, f.name.clone());
                 (path, leaf)
