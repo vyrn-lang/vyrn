@@ -8851,6 +8851,7 @@ impl<'a> Builder<'a> {
     }
 
     fn read_val_inner(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
+        let e = self.unconverted(e);
         let ty = self.ty_of(e).ok().map(Cow::into_owned);
         let owns = ty.as_ref().is_some_and(|t| self.owns(t));
         let is_place = match e {
@@ -9012,7 +9013,27 @@ impl<'a> Builder<'a> {
         Ok(v)
     }
 
+    /// `e` without the conversions to the type it already has. `Int32(n)` of an
+    /// `Int32` is `n`.
+    fn unconverted(&self, mut e: &'a Expr) -> &'a Expr {
+        while let Expr::Call { name, args, .. } = e {
+            let ([of], Some(to)) = (
+                args.as_slice(),
+                vyrn_frontend::types::numeric_conv_target(name),
+            ) else {
+                break;
+            };
+            let from = self.ty_of(of);
+            if !from.is_ok_and(|t| *vyrn_frontend::types::resolved(&t, self.proto.types()) == to) {
+                break;
+            }
+            e = of;
+        }
+        e
+    }
+
     fn val_here(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Val, Gap> {
+        let e = self.unconverted(e);
         // The rebind flag covers this expression only: in
         // `n = n + size(if c { names } else { .. })` the join still owns.
         let rebinding = std::mem::take(&mut self.frame.rebinding);
@@ -10082,6 +10103,7 @@ impl<'a> Builder<'a> {
     }
 
     fn rhs_inner(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Rhs, Gap> {
+        let e = self.unconverted(e);
         match e {
             // Named again because this match is exhaustive on purpose: a new
             // `Expr` variant must fail to compile. `lit_of` says what each is.
