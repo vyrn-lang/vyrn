@@ -91,9 +91,9 @@ test("every declared command has a title that names the language", () => {
 // fine and does nothing at all when clicked.
 test("every CodeLens invokes a registered command", () => {
   const invoked = new Set(
-    [...source.matchAll(/command:\s*"(vyrn\.[A-Za-z]+)"/g)].map((m) => m[1]),
+    [...source.matchAll(/(?:command:|over\([^;]*?,)\s*"(vyrn\.[A-Za-z]+)"/g)].map((m) => m[1]),
   );
-  assert.ok(invoked.size > 0, "no CodeLens commands found — the shape changed");
+  assert.ok(invoked.has("vyrn.run") && invoked.has("vyrn.bench"), "no CodeLens commands found — the shape changed");
   const unknown = [...invoked].filter((c) => !registered.has(c)).sort();
   assert.deepEqual(unknown, [], `CodeLenses pointing at nothing: ${unknown.join(", ")}`);
 });

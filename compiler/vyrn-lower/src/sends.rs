@@ -65,7 +65,7 @@ pub fn translators(b: &Body) -> impl Iterator<Item = (&str, &str)> {
 const HOSTED: fn(&Spec) -> bool = |s| {
     matches!(
         s,
-        Spec::Kernels | Spec::DeviceTurns | Spec::Away(Away::Send)
+        Spec::Kernels | Spec::DeviceTurns | Spec::Away(Away::Send | Away::Ask)
     )
 };
 

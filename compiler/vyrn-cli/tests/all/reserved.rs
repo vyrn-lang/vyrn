@@ -192,3 +192,10 @@ fn an_alias_leaves_the_builtin_its_name() {
         assert!(!got.contains("is not in scope"), "{n}: {got}");
     }
 }
+
+/// `at(w, 0)` is the `at` of `w`'s own type, not the built-in a generator calls.
+#[test]
+fn a_projection_called_by_its_name_is_its_receivers() {
+    let example = common::examples_dir().join("projectionfree.vyrn");
+    assert_eq!(vyrn("run", &example), "2\n2\n3\n");
+}

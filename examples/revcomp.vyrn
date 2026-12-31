@@ -1,6 +1,6 @@
 // reverse-complement, from the Computer Language Benchmarks Game.
 
-import { print } from "std/io"
+import { print, readLine, writeStdout } from "std/io"
 
 let benchOrder = 2000000
 

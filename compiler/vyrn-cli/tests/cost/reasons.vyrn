@@ -1,4 +1,5 @@
 // One function per reason `vyrn why --cost` gives a kept check.
+import { readLine } from "std/io"
 type Cursor = { at: Int64 }
 
 fn make() -> Array<Int64> {

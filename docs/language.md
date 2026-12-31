@@ -22,7 +22,7 @@ fn main() -> Int64 {
 - A statement ends at the end of its line. `;` is an optional separator, so `let x = 1; let y = 2` is two statements.
 - `//` starts a comment. `///` is a documentation comment on the declaration that follows, or on a field of its outermost record; `vyrn doc`, editor hover, `jsonSchema` and `@cli` help read it. There are no block comments.
 - Names are lowerCamelCase for values and functions, UpperCamelCase for types and variants.
-- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `logging`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
+- Keywords: `fn let mut if else while for in drop protocol import export impl self return true false type where match region break continue`. The words `gen`, `extern`, `test`, `bench`, `contract`, `read`, `modify`, `consume`, `await`, `fork`, `lazy`, `parallel` and `as` are keywords only where the grammar expects them.
 
 Literals:
 
@@ -53,10 +53,20 @@ A file holds these top-level forms, in any order:
 | `protocol`, `impl` | Named method sets and their implementations. |
 | `contract` | The exports a module may have, read by generators. |
 | `let`, `let mut` | Module state. |
-| `logging { .. }` | The log threshold and sink (root module only). |
+| `export setting` | A constant that a build may give another value. |
 | `test "name" { .. }`, `bench "name" { .. }` | Tests and benchmarks. |
 
 `export` before a `fn`, `type`, `protocol`, `contract` or `theorem` makes it visible to importers. Declaration order does not matter, except that a module-state initializer may read only earlier state.
+
+### Build settings
+
+`export setting lowest: Level = Trace` declares a constant of its module whose value a build may change, by `--set std/log.lowest=Warn` or in `vyrn.json` (tooling.md).
+
+- The type is `Bool`, an integer type, or a union of types with no fields. The default is a literal or the name of a member.
+- Only its own module reads it, as module state. An import of it is refused: export a function that returns it. `setting` is a name everywhere else.
+- A value the type does not hold, and a setting or a module that does not exist, are errors before the program is checked.
+- An `if` whose condition is a constant keeps only the branch it takes. A condition is a constant where it is built from literals, module `let`s with constant initializers, settings, comparisons, `&&`, `||`, `!`, `match` and calls of functions with no type parameter whose body is one `return` of the same. Both branches are checked all the same.
+- A call of a function whose body is empty after that is left out, with the values made only for its arguments. A value whose making calls anything that writes, reads state, waits or can stop the program is still made.
 
 ### Annotations
 
@@ -244,6 +254,7 @@ scores["ada"] = 6          // an update keeps the key's slot
 let ada = scores["ada"]    // Option<Int64>
 ```
 
+- A key is a `String`, an integer of any size, a `Bool`, or a type of your own that implements `Hashable`. A float is no key.
 - `m[k]` answers `Option<V>`, which reads the value in place, and so does `m[k] ?? []`: `(m[k] ?? []).length` copies nothing. `m[k].copy() ?? []` is a value of its own. `m[k] = v` inserts or updates. A remove and a later insert move the key to the end.
 - `(m[k] ?? []).push(v)` and `(n[k] ?? 0) += 1` change the entry where it lies. If the key is missing, they add it with the default first. The right side of `??` runs only then, and the pushed value is made before the entry is looked up. The key is stored if it is missing, so the map takes it, as in `m[k] = v`: write `(m[name.copy()] ?? []).push(v)` to keep `name`. `m[k].push(v)` and `n[k] += 1` are refused, because the key may be missing.
 - `m.has(k)`, `m.remove(k)` (answers whether a key was removed), `m.keys()` (an `Array<K>` in order) and `m.length`.
@@ -253,7 +264,7 @@ let ada = scores["ada"]    // Option<Int64>
 - A key implements `Hashable`: a `String` or an `Int64` (`std/builtins`), a type parameter bounded by `Hashable`, or a user record or union with an `impl Hashable`, written or [implied](#implied-impls). The map hashes a record of scalars or a union of records with no fields by its bytes and never calls the impl. For a key that owns heap or a payload the map calls both impls: `hash` once per lookup or insert, `eq` on each entry with an equal hash.
 - A float key is refused, because `NaN != NaN` and `+0.0 == -0.0` break key equality. Any other key type is refused by name.
 
-On the wire a map is a JSON object.
+On the wire a map is a JSON object. A key that is an integer or a `Bool` is the text it prints as, and no other text for it is read: `"07"` is an issue. A key of a refinement type keeps its rule. A map keyed by a record or a union of records has no JSON form.
 
 ### Records
 
@@ -836,7 +847,7 @@ fn total(s: consume Stream<Int64>) -> Int64 {
 }
 ```
 
-- `fromArray(xs)` makes a stream from an array. `unfold(seed, step)` from `std/stream` makes a pull-based one whose step reads and writes a `Cursor`; it may never end.
+- `std/stream` makes streams. `fromArray(xs)` takes the elements of an array, and `unfold(seed, step)` makes a pull-based one whose step reads and writes a `Cursor`; it may never end.
 - A stream is disposed by `for v in s` (a `break` or early `return` also disposes it), by passing it to a `consume` parameter, by returning it, or by `close(s)` or `drop s`.
 - A `consume` parameter carries the obligation into the callee. A `read` or `modify` parameter borrows the stream: the caller keeps the obligation, and the callee may not dispose of it.
 - A stream that is never disposed is refused: "`s` is a `Stream` and is never disposed".
@@ -1166,7 +1177,6 @@ fn one<F<_>: Pointed>(x: Int64) -> F<Int64> { return F.wrap(x) }
 - `F<_>: Mappable + Zip` names every protocol a body needs; one protocol does not imply another.
 - The prelude declares six constructor protocols, so every `xs.map(f)` resolves without an import: `Mappable` (`map`), `Filterable` (`filter`), `Foldable` (`fold`), `Zip` (`wrap`, `zipWith`), `Chain` (`andThen`) and `Traverse` (`traverse<G<_>: Zip, A, B>`, which maps into `G` and turns the result inside out). std implements them for `Array`, `BoundedArray`, `SmallArray`, `Map`, `Stream`, `Option`, `Result` and `Validation` (`docs/std.md` lists which). `Validation` is `Zip` and not `Chain`, so `fields.traverse(parseField)` into it gathers every `Issue`.
 - An array literal is the growable array where it stands as a receiver or against an unsolved constructor: `[1, 2].map(f)` and `double([1, 2])` bind `Array<_>`. A bound inline array implements none of these protocols, as it has no `Array` method.
-- `s.map(f)` on a stream links `std/stream` in a program that calls `fromArray` or `fromStep`; a module that only receives a stream imports from `std/stream`.
 
 The compiler knows these protocol names, and a program implements them without declaring or importing them. The prelude declares each of them, so an impl of one is checked as an impl of any declared protocol is; a program's own declaration of the name replaces the prelude's. Their members name associated types, so each impl's members fix its own key, element and copy types.
 
@@ -1273,10 +1283,11 @@ import type { User, Port } from "./user.schema.json"
 - `import { a as b }` binds `a` under the local name `b`. `import * as ns` reaches the exports as `ns.name`.
 - Importing a name the module does not export is refused. An import cycle is refused.
 - `export to "./editor", "std/ui" fn f()` names the only modules that may import `f`. Each path resolves as an import written in the exporting module would; one that does not resolve is refused. Any other import of `f`, a namespace use of it, or a generator call of it is refused with a sentence naming the permitted importers. An import a generator writes is judged as whoever wrote its `import` keyword: the module that holds the quote for quote text, and the input file for text `codeAt` copied. The declaration is still an export everywhere else: in `moduleInterface`, a contract and the module's own uses. `vyrn doc` leaves it off the module's page, and editor completion offers it only where it may be imported. `to` is a word only after `export`, before a path; an `extern fn` takes none.
+- `export module to "./editor", "std/ui"` before the first declaration of a file names the only modules that may import the file at all, a namespace import included. Paths resolve as in `export to`, and an export with its own `export to` keeps that list. `module` is a name everywhere else.
 - Every module links into one program. Two modules may export one name; a module that imports both under the same name is refused. Rename one with `as`, or import it as a namespace. A private name stays private to its module.
 - An `impl` applies program-wide, wherever it is written.
 - `print` comes from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`. A module that calls one without the import is refused with the import line to add.
-- `main` and `logging` are root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
+- `main` is root-module only. Module state exists in every module and is private to it; `export let` is refused, so export accessor functions.
 
 `import type { .. } from "x.schema.json"` synthesizes refinement types from a JSON Schema document. Bounds, lengths and patterns become `where` clauses, `required` decides `Option`, `$defs` entries are importable, a `const` becomes a literal type, and an `enum` of strings, integers or booleans a union of literal types. A `oneOf` of `$ref`s is the union of the records they name, and one of tagged members, as `jsonSchema` writes a union, is the union of a record per tag, which the import may name. `Ok` and `Err` together are a `Result`. A case that holds no object is refused, because a case is a record. A root `title` that is also a `$defs` key is refused. A schema keyword Vyrn cannot express is refused, never weakened.
 
@@ -1323,7 +1334,7 @@ import { squareOf } from squares()
 
 - The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. `vyrn emit-gen file.vyrn` prints what each generator wrote.
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
-- A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy, logging sink or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
+- A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
 - A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project answers as spelled under `std/` or a dependency's name, and any other stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
@@ -1484,15 +1495,15 @@ The declaration is what the program trusts, so it is never exported: one module 
 
 ## Input and output
 
-`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. The file calls are `std/fs`'s and a module imports them; the other calls below are builtins and need no import. Paths are relative to the working directory.
+`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. A module imports each call below; the file calls are `std/fs`'s. Paths are relative to the working directory.
 
 | Call | Result |
 |---|---|
-| `writeStdout(bytes)` | Writes raw bytes. |
-| `args()` | `Array<String>`: the arguments after the program name. |
+| `writeStdout(bytes)`, from `std/io` | Writes raw bytes. |
+| `args()`, from `std/env` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
 | `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
-| `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
+| `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
 | `appendFile(p, s)`, `appendFileBytes(p, b)` | `Result<Bool, String>`. Writes at the end; a missing file is created. |
@@ -1510,13 +1521,22 @@ The declaration is what the program trusts, so it is never exported: one module 
 
 ### Logging
 
-`logger(name)` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `log.with("user", id)` is a logger that ends each line with ` user=42`, and a value with a space, a quote or a control character is written in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request. The root module may configure the threshold and the sink:
+`logger(name)` of `std/log` returns a logger, and `log.trace`, `log.debug`, `log.info`, `log.warn` and `log.error` write `[LEVEL] name: message` to standard error. `setLogging(level, sink)` chooses the lowest level that is written and the sink the lines go to:
 
 ```vyrn
-logging { level: debug, sink: stderr }
+import { setLogging, Debug, Stdout } from "std/log"
+
+fn main() -> Int64 {
+    setLogging(Debug, Stdout)
+    return 0
+}
 ```
 
-A call below the threshold is removed at compile time. The default threshold is `info`. The sink is `stderr`, `stdout` or `file("path")`.
+The setting is one for the program and starts as `Info` and `Stderr`. The last call wins, so the program makes it and a library does not. A server without a `main` makes it in a top-level `let`: `let logging = setLogging(Info, Stdout)`. A call below the lowest level writes nothing, but its text is built.
+
+A sink is `Stderr`, `Stdout`, `LogFile { path: "app.log" }`, or a value of any type with `impl LogSink`, whose `write` gets each line as a `LogLine`: its level, logger, message and fields.
+
+`log.with("user", 42)` is a logger that has a field on each line. A field's value is a number, a `Bool`, a `String`, an `Option` of one, or a value of any type with `impl LogValue`, and a sink reads it as `LogData`. The sinks of `std/log` write ` user=42`. They put a value with a space, a quote or a control character in quotes with its escapes, so it cannot forge a field or a line. Fields add up: `let request = log.with("request", n)` serves a whole request.
 
 ## Tests and benchmarks
 

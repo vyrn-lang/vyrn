@@ -90,7 +90,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
     TypeDecl {
         name,
         exported: false,
-        export_to: Vec::new(),
+        export_to: Default::default(),
         module: None,
         doc: None,
         type_params: Vec::new(),

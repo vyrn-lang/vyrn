@@ -559,7 +559,6 @@ impl Owned {
             | Type::Unit
             | Type::Literal(_)
             | Type::Union(_)
-            | Type::Logger
             | Type::Never
             | Type::Err => None,
             // A function value's capture block is one allocation, and its
@@ -1006,7 +1005,7 @@ mod tests {
                     },
                 ]),
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 doc: None,
                 type_params: vec![],

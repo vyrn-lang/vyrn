@@ -2,4 +2,5 @@
 // `args()` is a builtin's fresh array, so `let a = args()[0]` copies the
 // String out and releases the array whole, as a declared function's result
 // is (the generator host's argv). Run with no arguments, the guard is false.
+import { args } from "std/env"
 fn vyrnTestMain() -> Int64 { let n = args().length if n > 0 { let a = args()[0] return a.byteLength } return 5 }

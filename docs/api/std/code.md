@@ -49,3 +49,20 @@ fn ifChainOr(arms: Array<Code>, last: Code) -> Code
 ```
 
 [`ifChain`](#ifchain) closed by `else { last }`; no arms is `last` alone.
+
+## isIntegerKind
+
+```vyrn
+fn isIntegerKind(kind: String) -> Bool
+```
+
+Whether the reflected type `kind` is an integer: `Int` or `UInt`, then its
+size in bits.
+
+## isFloatKind
+
+```vyrn
+fn isFloatKind(kind: String) -> Bool
+```
+
+Whether the reflected type `kind` is a float: `Float`, then its size in bits.

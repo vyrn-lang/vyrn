@@ -18,7 +18,7 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 
 | Vyrn | JSON |
 | --- | --- |
-| a record, a map with string keys | an object |
+| a record, a map with string, integer or `Bool` keys | an object |
 | an array | an array |
 | an `Option` field that is `None` | the field is left out |
 | a union case with fields | `{"Paid":{"seats":3}}` |

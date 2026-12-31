@@ -1,0 +1,1 @@
+a_setting_of_text_is_refused.vyrn:1:0: the setting `name` has type String, and a build can write only a `Bool`, an integer or a member with no fields of a union

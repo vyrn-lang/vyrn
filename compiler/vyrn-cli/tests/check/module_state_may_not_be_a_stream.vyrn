@@ -1,1 +1,3 @@
+import { fromArray } from "std/stream"
+
 let g = fromArray([1, 2])

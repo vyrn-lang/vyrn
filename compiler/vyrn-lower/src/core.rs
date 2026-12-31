@@ -805,12 +805,9 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
     ROWS.get_or_init(|| {
         let all = prelude::builtins();
         let specs = all.iter().filter_map(|b| Some((b.name, b.spec.clone()?)));
-        let routes = all.iter().flat_map(|b| {
-            b.route
-                .iter()
-                .chain(&b.gen_route)
-                .map(|f| (b.name, Spec::Routes(*f)))
-        });
+        let routes = all
+            .iter()
+            .flat_map(|b| (b.gen_route.iter()).map(|f| (b.name, Spec::Routes(*f))));
         let ops = prelude::intrinsic_ops().iter().flat_map(|o| {
             let gen = o.gen_route.map(|g| (o.name, Spec::Routes(g)));
             std::iter::once((o.name, o.spec.clone())).chain(gen)
@@ -1286,7 +1283,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 if union {
                     return Some(rule!(UnionConstruct, name));
                 }
-                if tries && !(matches!(base, Type::Int | Type::Bool) || base.is_string()) {
+                if tries && !base.is_scalar() {
                     return Some(rule!(TryConstructNotScalar, name));
                 }
                 let [arg] = &args[..] else {
@@ -1530,8 +1527,8 @@ fn misfit(
 }
 
 /// The refusal of a call to `name` whose `fn` argument does not fit its
-/// parameter. `impl_member` is the function the checker chose for a call
-/// through an impl, `xs.map(f)`. `solved` is the instance as far as the checker solved it; for
+/// parameter. `target` is the function it calls: for one through an impl, `xs.map(f)`, the
+/// member the checker chose. `solved` is the instance as far as the checker solved it; for
 /// a body as written it names its own type parameters. `bound` answers
 /// whether a name is a binding, which a function of that name does not
 /// shadow.
@@ -1539,7 +1536,7 @@ fn misfit(
 fn fn_slot(
     program: &Program,
     fns: &Fns,
-    (name, impl_member): (&str, Option<&str>),
+    (name, target): (&str, &str),
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
@@ -1550,7 +1547,7 @@ fn fn_slot(
 ) -> Option<Said> {
     use vyrn_frontend::types::{resolve, substitute};
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
-    let (_, f) = (fns.declared(program, name)).or_else(|| fns.declared(program, impl_member?))?;
+    let (_, f) = fns.declared(program, target)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
@@ -6955,11 +6952,29 @@ impl<'a> Builder<'a> {
         ret: Option<&Type>,
         checked: &[(String, Bound)],
     ) -> Option<Vec<(String, Bound)>> {
+        self.member_args(f, args, ret, checked, None)
+    }
+
+    /// [`Builder::impl_args`] of a static member, whose call has no receiver:
+    /// `on` is what the type it is called on fixes.
+    fn member_args<'t>(
+        &self,
+        f: &str,
+        args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
+        ret: Option<&Type>,
+        checked: &[(String, Bound)],
+        on: Option<&HashMap<String, Bound>>,
+    ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
         if g.type_params.is_empty() {
             return Some(Vec::new());
         }
-        let subst = crate::member_args(g, args, ret, checked);
+        let mut subst = crate::member_args(g, args, ret, checked);
+        subst.extend(
+            on.into_iter()
+                .flatten()
+                .map(|(p, b)| (p.clone(), b.clone())),
+        );
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -8080,11 +8095,15 @@ impl<'a> Builder<'a> {
         ops.peek()?;
         let t = self.ty_of(args.first()?).ok()?;
         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
-        let key = vyrn_frontend::types::built_in_key(&t)?;
+        let key = vyrn_frontend::types::built_in_key(&t);
+        // An impl for `Int<N>` serves each size.
+        let family = (t.int_size()).map(|(signed, _)| match signed {
+            true => Intrinsic::Int.key(),
+            false => Intrinsic::UInt.key(),
+        });
         let of = |o: &prelude::IntrinsicOp| {
-            let (p, rest) = o.name.split_once('$')?;
-            let k = rest.split_once('$')?.0;
-            (k == key && prelude::BUILT_IN.contains(&(p, key))).then_some(())
+            let k = Some(o.name.split_once('$')?.1.split_once('$')?.0);
+            (k == key || k == family).then_some(())
         };
         ops.find(|o| of(o).is_some()).and_then(|o| o.route(false))
     }
@@ -8371,8 +8390,7 @@ impl<'a> Builder<'a> {
             producer,
             views,
             view_copies,
-            constructs: vyrn_frontend::sums::of_variant(callee).is_some()
-                || matches!(callee, "Success" | "Failure"),
+            constructs: vyrn_frontend::sums::of_variant(callee).is_some(),
             cap: self.own.arg_caps.at(of, ix),
         };
         if mc::arg_verdict(&s) == mc::ArgVerdict::Released {
@@ -10348,10 +10366,12 @@ impl<'a> Builder<'a> {
                 };
                 let decls = self.proto.types();
                 let member = self.own.record.node_substs.get(&id);
+                let member = member.map(|(f, _)| f).filter(|f| *f != name);
+                let member = member.filter(|f| self.declared(f).is_some());
                 let at = fn_slot(
                     self.program,
                     self.fns,
-                    (name, member.map(|(f, _)| f.as_str())),
+                    (name, member.unwrap_or(name)),
                     args,
                     *line,
                     solved,
@@ -10360,6 +10380,9 @@ impl<'a> Builder<'a> {
                     &bound,
                     &self.body.speech(),
                 );
+                // A member through a bound has its own name here, which may also be a function's
+                // of some module.
+                let at = at.filter(|_| member.is_some() || !self.by_receiver(name, args, e));
                 self.body.mistyped.extend(at);
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 // A builtin that takes a function reads its instance, as a
@@ -10388,10 +10411,10 @@ impl<'a> Builder<'a> {
                     }
                     let consts = solved.iter().any(|(_, a)| a.norm().is_some());
                     let fns = &self.program.functions;
-                    let callee = consts
-                        .then(|| fns.iter().find(|f| f.name == *name))
+                    let target = consts
+                        .then(|| fns.iter().find(|f| f.name == *callee))
                         .flatten();
-                    if let Some(f) = callee {
+                    if let Some(f) = target {
                         let at = |n: &String| solved.iter().find(|(p, _)| p == n);
                         let mut targs: Vec<Bound> = (f.type_params.iter())
                             .filter_map(|p| Some(at(&p.name)?.1.clone()))
@@ -11126,6 +11149,35 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether the call `e` of `name` is one of a method: `recv.name(..)` is the method and
+    /// `name(..)` the function, where the module reaches both and the receiver's type answers
+    /// the method (`Checker::calls_method`).
+    fn by_receiver(&self, name: &str, args: &[Expr], e: &Expr) -> bool {
+        let Expr::Call {
+            form: CallForm::Method | CallForm::Protocol(_),
+            ..
+        } = e
+        else {
+            return false;
+        };
+        let decls = self.proto.types();
+        (args.first()).is_none_or(|r| {
+            // The checker picked by the type the body writes: a parameter's
+            // bound answers in every instance.
+            let impls = &self.program.impls;
+            match node_ty(self.own, r.id()) {
+                Some(t @ (Type::Param(_) | Type::App(Head::Param(_), _))) => {
+                    impls.answers_dot(t, name, decls)
+                }
+                _ => (self.ty_of(r).ok()).is_none_or(|t| impls.answers_dot(&t, name, decls)),
+            }
+        }) && (self.program.spellings).reaches_method(
+            &self.program.protocols,
+            self.body.file.as_deref(),
+            name,
+        )
+    }
+
     /// The call `name(args)` producing `ret`. `dest` is the call expression
     /// where the caller has one: a constructor's payload slots take their types
     /// from its checked type (`Some(lit)` into `Option<Key>`).
@@ -11230,7 +11282,11 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let named = stat.and_then(|f| self.static_member(f, name));
-        let name = named.as_deref().unwrap_or(name);
+        // A bound's member is asked before any function: `T.read(..)` never means
+        // a `fn read` the program declares.
+        let bounded =
+            (stat.filter(|_| named.is_none())).and_then(|f| self.bounded_member(name, f, None));
+        let name = named.as_ref().map_or(name, |(f, _)| f.as_str());
         let decls = self.proto.types();
         let via = match dest {
             Some(Expr::Call {
@@ -11253,32 +11309,6 @@ impl<'a> Builder<'a> {
         // buffer back through the result, so the receiver is taken by the
         // call.
         let rebuilds = prelude::rebuilds(name);
-        // `recv.name(..)` is the method and `name(..)` the function, where
-        // the module reaches both and the receiver's type answers the method
-        // (`Checker::calls_method`).
-        let by_receiver = || {
-            matches!(
-                dest,
-                Some(Expr::Call {
-                    form: CallForm::Method | CallForm::Protocol(_),
-                    ..
-                })
-            ) && (args.first()).is_none_or(|r| {
-                // The checker picked by the type the body writes: a parameter's
-                // bound answers in every instance.
-                let impls = &self.program.impls;
-                match node_ty(self.own, r.id()) {
-                    Some(t @ (Type::Param(_) | Type::App(Head::Param(_), _))) => {
-                        impls.answers_dot(t, name, decls)
-                    }
-                    _ => (self.ty_of(r).ok()).is_none_or(|t| impls.answers_dot(&t, name, decls)),
-                }
-            }) && (self.program.spellings).reaches_method(
-                &self.program.protocols,
-                self.body.file.as_deref(),
-                name,
-            )
-        };
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
         let mut member = None;
@@ -11291,14 +11321,25 @@ impl<'a> Builder<'a> {
                 Type::Fn(..)
             )
         });
-        let mut caps: Vec<Capability> = if let Some(n) = bound {
+        let mut caps: Vec<Capability> = if let Some((id, sig)) = bounded {
+            kind = Callee::Method;
+            member = Some(id);
+            sig.caps()
+        } else if let Some(n) = bound {
             // A function value reads every argument: the checker refuses a
             // target that takes one otherwise (`Checker::reads_every_param`).
             kind = Callee::Value(n);
             vec![Capability::Read; args.len()]
-        } else if let Some((id, f)) = self.declared(name).filter(|_| !by_receiver()) {
+        } else if let Some((id, f)) = self
+            .declared(name)
+            .filter(|_| !dest.is_some_and(|d| self.by_receiver(name, args, d)))
+        {
             kind = Callee::Fn(id);
             f.params.iter().map(|p| p.capability).collect()
+        } else if let Some(p) = self.placed(name, args.first()) {
+            // The receiver's type declares it, so it comes before a built-in of the name.
+            kind = Callee::Projection;
+            p.params.iter().map(|p| p.capability).collect()
         } else if prelude::signature(name).is_some() {
             kind = Callee::Builtin;
             // The emitter turns a routed builtin into a call to its target, so
@@ -11308,7 +11349,7 @@ impl<'a> Builder<'a> {
             // so a program cannot break the assumption.
             debug_assert!(
                 prelude::builtin(name).is_none_or(|b| {
-                    (b.route.iter().chain(&b.gen_route)).all(|r| {
+                    b.gen_route.iter().all(|r| {
                         let target = self.program.functions.iter().filter(|f| f.name == *r);
                         target.flat_map(|f| &f.params).all(|p| p.clause.is_none())
                     })
@@ -11329,9 +11370,6 @@ impl<'a> Builder<'a> {
             kind = Callee::Method;
             let m = &self.program.functions[id.index()];
             m.params.iter().map(|p| p.capability).collect()
-        } else if let Some(p) = self.placed(name, args.first()) {
-            kind = Callee::Projection;
-            p.params.iter().map(|p| p.capability).collect()
         } else if let Some(f) = self.routed_member(name, args) {
             // A built-in impl's member whose body `std/runtime` writes:
             // `x.hash()` on an `Int64` calls that body.
@@ -11411,10 +11449,9 @@ impl<'a> Builder<'a> {
             let receiver = self.minted(&Val::Name(it), made, recv);
             let read = self.length_of(it, &ty, line, out)?;
             return Ok(self.read_out(read, Type::Int, receiver, line, out));
-        } else if let Some((id, sig)) = match stat {
-            Some(f) => self.bounded_member(name, f, None),
-            None => (args.first()).and_then(|r| self.protocol_member(name, r, via)),
-        } {
+        } else if let Some((id, sig)) =
+            (args.first()).and_then(|r| self.protocol_member(name, r, via))
+        {
             // A protocol member no impl answers, called on a bounded type
             // parameter in a generic read as written: its signature is what
             // a caller reads (`MethodSig::recv`).
@@ -11442,7 +11479,7 @@ impl<'a> Builder<'a> {
             vec![Capability::Consume; args.len()]
         } else if name.starts_with('@') {
             vec![Capability::Read; args.len()]
-        } else if matches!(name, "print") {
+        } else if prelude::intrinsic_op(name).is_some() {
             vec![Capability::Read; args.len()]
         } else if matches!(
             name,
@@ -11757,8 +11794,9 @@ impl<'a> Builder<'a> {
             // `impl Show` has no node, so its arguments solve it here.
             None if named.is_some() || (dest.is_none() && matches!(kind, Callee::Fn(_))) => {
                 let tys = args.iter().map(|a| self.ty_of(a).ok());
+                let on = named.as_ref().map(|(_, on)| on);
                 let solved = self
-                    .impl_args(name, tys, ret.as_ref(), &[])
+                    .member_args(name, tys, ret.as_ref(), &[], on)
                     .unwrap_or_default();
                 (name.to_string(), kind, solved)
             }
@@ -11887,10 +11925,9 @@ impl<'a> Builder<'a> {
 
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
-    fn static_member(&self, f: &str, name: &str) -> Option<String> {
-        self.program
-            .impls
-            .static_member(self.statics?.get(f)?, name)
+    fn static_member(&self, f: &str, name: &str) -> Option<(String, HashMap<String, Bound>)> {
+        let b = self.statics?.get(f)?;
+        (self.program.impls).static_member(b, name, self.proto.types())
     }
 
     /// Whether the program declares `f` as a non-generic function.
@@ -11949,6 +11986,8 @@ impl<'a> Builder<'a> {
                         AtRead::of(p.capability).map_or(value, |r| Target::Param(n, r))
                     }
                     Some(_) => value,
+                    // An intrinsic keeps the function it consumes, so it takes a value.
+                    None if f.is_intrinsic && p.capability == Capability::Consume => value,
                     None if self.concrete_fn(v) => Target::Fn(v.clone()),
                     None if self.declared(v).is_some() => return Vec::new(),
                     // Module state.
@@ -14174,7 +14213,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let mut waiting_values = Vec::new();
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
-    let ((mut state, read, answers, reached, allocating, impure), uses, ran) = judge_built(
+    let ((mut state, read, answers, reached, allocating, quiet, impure), uses, ran) = judge_built(
         program,
         &lowered,
         own,
@@ -14232,6 +14271,16 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     impure.push((name.to_string(), e));
                 }
             }
+            let does_nothing = |at: usize| crate::idle::allocates_only(judged.effects[at]);
+            let served_quiet = (states.iter().filter(|s| s.answered().is_some()))
+                .zip(served_at)
+                .filter(|(_, at)| does_nothing(**at))
+                .map(|(s, _)| s.job.id());
+            let quiet: HashSet<FnId> = (refs.iter().enumerate())
+                .filter(|(at, _)| does_nothing(*at))
+                .filter_map(|(_, b)| b.id)
+                .chain(served_quiet)
+                .collect();
             let allocs = |at: usize| judged.effects[at].has(vyrn_frontend::effects::Effect::Alloc);
             // A served body is judged too, at the frame `served_at` names.
             let served_files = (states.iter().filter(|s| s.answered().is_some()))
@@ -14350,6 +14399,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 answers,
                 reached,
                 allocating,
+                quiet,
                 impure,
             )
         },
@@ -14365,15 +14415,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     drop((tops, late));
     w.reached = reached;
     w.allocating = allocating;
+    w.quiet = quiet;
     w.waiting_values = waiting_values;
     w.state_uses = Arc::new(uses);
-    // Only the joined loops of an emitted body ask it.
-    if w.facts.is_some() || vyrn_frontend::movecheck::emitting() {
-        w.stated_effects = (program.functions.iter())
-            .chain(program.intrinsics())
-            .filter_map(|f| Some((f.name.clone(), vyrn_frontend::effects::declared(f)?)))
-            .collect();
-    }
     for (s, r) in (states.iter_mut().filter(|s| s.built().is_some())).zip(read) {
         s.kept = r;
     }
@@ -14701,8 +14745,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // worklist below still places its rows. A generator compiled during the
     // load still needs its facts.
     let folds = !judging || vyrn_frontend::movecheck::emitting();
+    let mut init = None;
     if folds {
         let state = module_state_in(program, own, &w.fns, &lowered.globals);
+        let filled = state.is_ok();
         let mut tops: Vec<Body> = state.into_iter().collect();
         // Rebuilt only where the pass above wrote a row for the function; the
         // rest fold the body that pass already built. The rebuilds read `own`
@@ -14747,6 +14793,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             &mut w.fns,
             &mut w.bodies,
         );
+        init = tops.into_iter().next().filter(|_| filled);
     }
     // A worklist to a fixpoint. Each body is built, placed, and built again,
     // because the first build read the plan before the rows its own placement
@@ -14804,6 +14851,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     w.calls.replace(calls);
     if folds {
         w.unreached = crate::world::unreached(program, w);
+        w.constants = (init.as_ref())
+            .map(|b| crate::decide::module_state(program, w, b))
+            .unwrap_or_default();
     }
     w.facts = folds.then_some(facts);
     (w.refusals, w.typed) = (r.kernel, r.typed);

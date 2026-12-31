@@ -40,6 +40,7 @@ use vyrn_frontend::manifest::{
     dependencies_of, language_entry, language_of, languages_of, Language, Lock,
 };
 use vyrn_frontend::rules::{IntoHole, Rule};
+use vyrn_frontend::runs::Act;
 use vyrn_frontend::schema::Json;
 use vyrn_frontend::symbols::{After, ShownGoal};
 use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
@@ -1055,7 +1056,7 @@ fn compiled(
     let opts = options(Default::default());
     vyrn_codegen::direct::compile(program, world, &|with, fns| {
         let linker = (project.root(), &opts, &*files as _);
-        vyrn_frontend::gen::translate(program, with, fns, &[], Some(&*engine), Some(linker))
+        vyrn_frontend::gen::translate(program, with, fns, Some(&*engine), Some(linker))
     })
 }
 
@@ -1356,10 +1357,9 @@ struct Lens {
 }
 
 fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
-    let Ok(tokens) = lexer::lex(src) else {
+    if lexer::lex(src).is_err() {
         return Vec::new();
-    };
-    let program = parser::parse_accum(tokens).0;
+    }
     let mut out = Vec::new();
     let mut lens = |line, title: String, act, name: &str, to| {
         let name = name.to_string();
@@ -1371,16 +1371,21 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
             to,
         });
     };
-    if let Some(f) = program.functions.iter().find(|f| f.name == "main") {
-        lens(f.line, "\u{25b6} Run".into(), "run", "", (f.line, 1));
-    }
-    if let Some(first) = program.tests.first() {
-        let all = "\u{25b6} Run all tests".into();
-        lens(first.line, all, "tests", "", (first.line, 1));
-    }
-    for t in &program.tests {
-        let one = "\u{25b6} Run test".into();
-        lens(t.line, one, "test", &t.name, (t.line, 1));
+    let mut all = true;
+    for r in vyrn_frontend::runs::runs(src) {
+        match r.act {
+            Act::Run => lens(r.line, "\u{25b6} Run".into(), "run", "", (r.line, 1)),
+            Act::Test => {
+                if std::mem::take(&mut all) {
+                    let title = "\u{25b6} Run all tests".into();
+                    lens(r.line, title, "tests", "", (r.line, 1));
+                }
+                let title = "\u{25b6} Run test".into();
+                lens(r.line, title, "test", &r.name, (r.line, 1));
+            }
+            // A page has no clock fine enough to time one.
+            Act::Bench => {}
+        }
     }
     let found = judged(src, project, &vyrn_lower::JUDGE);
     for t in &found.theorems {

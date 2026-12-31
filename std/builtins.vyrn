@@ -41,9 +41,18 @@ impl Iterate for String {
     intrinsic fn nth(read self, i: Int64) -> read Int64
 }
 
-/// A `Map` keyed by `Int64` hashes the key with SplitMix64's finalizer, the
-/// mix `std/random` uses.
-impl Hashable for Int64 {
+/// The hash of an integer is SplitMix64's finalizer, the mix `std/random` uses,
+/// over its value in 64 bits. Two integers of one value hash alike at any size.
+impl<N: UInt32> Hashable for Int<N> {
+    intrinsic fn hash(self) -> UInt64
+}
+
+impl<N: UInt32> Hashable for UInt<N> {
+    intrinsic fn hash(self) -> UInt64
+}
+
+/// `false` hashes as 0 does and `true` as 1.
+impl Hashable for Bool {
     intrinsic fn hash(self) -> UInt64
 }
 

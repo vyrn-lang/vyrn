@@ -553,10 +553,6 @@ fn compile_linked(
         externs,
         world,
         erased: Default::default(),
-        log_level: program.log_level,
-        log_sink: program.log_sink.clone(),
-        // Reserved only for a file sink, so a console-sink module reserves nothing.
-        log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
         named: debug || vyrn_frontend::loader::named_build() || program.host.cover,
@@ -933,17 +929,6 @@ fn compile_linked(
         return internal("a `main` that does not return Int64", 0);
     }
     let (main, main_waits) = (main.index, main.waits);
-    // The log `file(..)` sink: one descriptor opened once and held for the run. `path_open`
-    // with CREAT|TRUNC is `fopen(path, "w")`.
-    //
-    // On failure the slot holds -1 and `write_all`'s errno test swallows every write, as the
-    // interpreter does. A browser has no preopens, so its file sink is silent rather than trapping.
-    let log_open = cx.log_fd.map(|at| {
-        let LogSink::File(path) = &cx.log_sink else {
-            unreachable!("log_fd implies a file sink")
-        };
-        (at, cx.rt.intern(&mut m, path), cx.rt.open_at)
-    });
     // The leak instrument, in an audited build: the four wordings are interned here
     // and passed to `auditInit`. Nothing else reaches the two functions, so an unaudited build
     // sweeps them.
@@ -1033,12 +1018,6 @@ fn compile_linked(
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
         }
-        if let Some((at, ..)) = log_open {
-            b.ins(&Instruction::I32Const(at as i32))
-                .ins(&Instruction::I32Load(word()))
-                .ins(&Instruction::Call(wasi.at("fd_close")))
-                .ins(&Instruction::Drop);
-        }
         // After the flush, so a leaking program's output precedes the report, and before the
         // exit, because the report replaces the exit code with 135.
         if let Some(ti) = teardown_index {
@@ -1091,16 +1070,6 @@ fn compile_linked(
             b.ins(&Instruction::I32Const(table as i32));
             b.ins(&Instruction::Call(init));
             b.instrument_since(at);
-        }
-        // Before the initializers, because a top-level `let` may log.
-        if let Some((at, path, open_at)) = log_open {
-            b.ins(&Instruction::I32Const(at as i32))
-                .ins(&Instruction::I32Const(path as i32))
-                .ins(&Instruction::I32Const(OFLAGS_CREAT_TRUNC))
-                .ins(&Instruction::I64Const(RIGHT_FD_WRITE))
-                .ins(&Instruction::I32Const(0))
-                .ins(&Instruction::Call(open_at))
-                .ins(&Instruction::I32Store(word()));
         }
         if has_globals {
             b.ins(&Instruction::Call(init_index));
@@ -1501,8 +1470,8 @@ fn abi_section(
 /// and a place in its order.
 const MAP_INDEX_BYTES: i32 = 16;
 
-/// Which key family a `Map` runs on: `Int64` values and packed user keys,
-/// which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
+/// Which key family a `Map` runs on: 64-bit integers, and any other key that is its
+/// bytes, which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
 /// impl is the runtime's FNV lane; or any other key, hashed and compared
 /// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1515,7 +1484,7 @@ enum MapKey {
 
 impl MapKey {
     /// The `(kind, klen)` pair `std/runtime`'s `mapFind` takes: 0 for a byte-block column, 1
-    /// for an `Int64` column, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s
+    /// for a column of 64-bit integers, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s
     /// alone, and a key its impls compare has none.
     fn kind(self) -> Option<(i32, i32)> {
         match self {
@@ -2322,14 +2291,6 @@ struct Base<'a> {
     world: Arc<vyrn_lower::World>,
     /// The call rows the World's judgment removes ([`vyrn_lower::verdict::erased`]).
     erased: vyrn_lower::verdict::Erased,
-    /// The log threshold, as an ordinal. Compile-time, so a disabled log site emits no write.
-    log_level: usize,
-    /// Where a log line goes. Compile-time-known, so the write names its
-    /// descriptor directly rather than looking one up.
-    log_sink: LogSink,
-    /// The four bytes holding the file sink's descriptor. `None` for a console sink, which
-    /// reserves nothing.
-    log_fd: Option<u32>,
     /// The [`Caches`] the signatures filled, which every [`Cx`] reads before its own.
     seed: Caches,
     /// Whether this is a profile build: the `SITE` global, the audit's rows and the operation
@@ -2388,9 +2349,28 @@ enum Asked {
 }
 
 /// The words of the table before its spans: where its own first word is, what is asked, the
-/// lanes, how they run, where the kernel's code is and its size, and where the word at
-/// [`MEMORY_NUMBER`] is.
-const WORK_HEAD: u32 = 7;
+/// device, the lanes, how they run, where the kernel's code is and its size, and where the
+/// word at [`MEMORY_NUMBER`] is.
+const WORK_HEAD: u32 = 8;
+
+/// The words of a span: where its bytes are, how many there are, and what the kernel does
+/// with them.
+const WORK_SPAN: u32 = 3;
+
+/// What a kernel does with a span: reads it, answers it, or changes it in place. One whose
+/// elements are totals says by which operator, and how many bytes an element has.
+fn span_role(total: Option<BinOp>, bytes: u32) -> i32 {
+    let by = match total {
+        None => return SPAN_CHANGED,
+        Some(BinOp::BitAnd) => 2,
+        Some(BinOp::BitOr) => 3,
+        Some(BinOp::BitXor) => 4,
+        Some(_) => 1,
+    };
+    SPAN_CHANGED | by << 4 | (bytes as i32) << 8
+}
+const SPAN_RESULTS: i32 = 1;
+const SPAN_CHANGED: i32 = 2;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -2598,7 +2578,7 @@ impl Made<'_> {
             return Ok(made.clone());
         }
         let made = (self.translate)(with, &lit).map_err(|e| code.refused(e))?;
-        let made = Arc::new(made.bytes);
+        let made = Arc::new(made);
         self.translated.insert(key, made.clone());
         Ok(made)
     }
@@ -2607,20 +2587,14 @@ impl Made<'_> {
 /// Runs the translator a program names over the functions of a [`crate::fncode::Code`], while the
 /// program compiles, and returns the bytes it answers ([`vyrn_frontend::gen::translate`]).
 pub type Translate<'a> =
-    &'a dyn Fn(
-        &str,
-        &Expr,
-    ) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated>;
+    &'a dyn Fn(&str, &Expr) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated>;
 
 /// The [`Translate`] of a compile that runs no generator.
 ///
 /// # Errors
 ///
 /// Always.
-pub fn no_translator(
-    with: &str,
-    _: &Expr,
-) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated> {
+pub fn no_translator(with: &str, _: &Expr) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated> {
     Err(vyrn_frontend::gen::Untranslated::Failed {
         with: with.to_string(),
         why: "nothing here runs it".to_string(),
@@ -3003,7 +2977,7 @@ impl<'a> Cx<'a> {
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
                 None if vyrn_frontend::prelude::ambient_type(n).is_some()
                     || vyrn_frontend::ast::is_gen_handle(n)
-                    || vyrn_frontend::ast::is_gen_record(n) => {}
+                    || vyrn_frontend::prelude::is_gen_record(n) => {}
                 None => return Some(format!("the unknown type `{n}`")),
             },
             _ => {}
@@ -3406,7 +3380,7 @@ fn f_shell(line: usize) -> Function {
     Function {
         name: LAMBDA.into(),
         exported: false,
-        export_to: Vec::new(),
+        export_to: Default::default(),
         module: None,
         doc: None,
         type_params: Vec::new(),
@@ -7117,66 +7091,6 @@ impl<'p> Fn_<'_, 'p> {
         Ok(decl.ret.clone())
     }
 
-    /// Writes one log line, `[LEVEL] name: message\n`, to the configured descriptor, with
-    /// `name` and `message` on the stack. Only a call whose level clears the threshold gets
-    /// here. Five `write_all`s avoid allocating a joined string.
-    fn log_write(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        level: &str,
-        line: usize,
-    ) -> Result<(), String> {
-        let prefix = format!("[{}] ", level.trim_start_matches('@').to_uppercase());
-        let (at, plen) = (m.intern_bytes(&prefix), prefix.len() as i32);
-        let colon = m.intern_bytes(": ");
-        let nl = m.intern_bytes("\n");
-        let (name, msg) = (
-            self.scratch(b, ValType::I32, 7),
-            self.scratch(b, ValType::I32, 8),
-        );
-        b.ins(&Instruction::LocalSet(msg));
-        b.ins(&Instruction::LocalSet(name));
-        let write_all = self.cx.rt.write_all;
-        // WASI's stdout (1) or stderr (2), or the descriptor `_start` opened for a file sink.
-        let fd = |b: &mut Frame| match self.cx.log_fd {
-            Some(at) => {
-                b.ins(&Instruction::I32Const(at as i32));
-                b.ins(&Instruction::I32Load(word()));
-            }
-            None => {
-                b.ins(&Instruction::I32Const(match self.cx.log_sink {
-                    LogSink::Stdout => 1,
-                    _ => 2,
-                }));
-            }
-        };
-        if self.cx.log_fd.is_none() && matches!(self.cx.log_sink, LogSink::File(_)) {
-            return internal("a `file(..)` log sink with no descriptor", line);
-        }
-        let konst = |b: &mut Frame, p: Hole, n: i32| {
-            fd(b);
-            b.hole(p.0)
-                .ins(&Instruction::I32Const(n))
-                .ins(&Instruction::Call(write_all))
-                .ins(&Instruction::Drop);
-        };
-        konst(b, at, plen);
-        let string = |b: &mut Frame, l: u32| {
-            fd(b);
-            b.ins(&Instruction::LocalGet(l));
-            str_bytes(b);
-            b.ins(&Instruction::LocalGet(l));
-            str_len32(b);
-            b.ins(&Instruction::Call(write_all)).ins(&Instruction::Drop);
-        };
-        string(b, name);
-        konst(b, colon, 2);
-        string(b, msg);
-        konst(b, nl, 1);
-        Ok(())
-    }
-
     /// Pushes the out-pointer for an aggregate result before the arguments; `None` for a
     /// non-aggregate. It is the consumer's storage when that holds this type, else a new slot.
     /// A result left in a parameter ([`Sig::in_place`]) pushes nothing here: [`Fn_::moved_in`]
@@ -8074,11 +7988,14 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::Drop);
             }
         }
-        // Frees the step's capture block: the stream owns its fn value. An empty
-        // capture set is payload 0, which `free` refuses.
+        // The stream owns its step, so what the step captured goes with it: a wrapper's
+        // step holds the function it was given.
+        let f = b.local(ValType::I32);
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Load(word_at(sl.fields[3])));
-        b.ins(&Instruction::Call(self.cx.rt.free));
+        b.ins(&Instruction::I32Const(sl.fields[2] as i32));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(f));
+        self.rel_at(m, b, f, &step, line)?;
         self.depth -= 1;
         b.ins(&Instruction::End);
         Ok(())
@@ -11010,15 +10927,13 @@ impl<'p> Fn_<'_, 'p> {
         let k = match mk {
             MapKey::I64 => {
                 let k = b.local(ValType::I64);
-                self.part(m, b, parts, key, &Type::Int, line)?;
+                self.part(m, b, parts, key, key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
             MapKey::Pack(_) => {
-                let raw = b.local(ValType::I32);
                 self.part(m, b, parts, key, key_t, line)?;
-                b.ins(&Instruction::LocalSet(raw));
-                self.pack_key(b, raw, key_t, line)?
+                self.pack_key(b, key_t, line)?
             }
             MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
@@ -11331,7 +11246,10 @@ impl<'p> Fn_<'_, 'p> {
     /// Which key family a map runs on ([`MapKey`]).
     fn map_key(&mut self, key_t: &Type, line: usize) -> Result<MapKey, String> {
         Ok(match self.cx.resolve(key_t) {
-            Type::Int => MapKey::I64,
+            t if t.is_integral() || t == Type::Bool => match self.cx.layout(key_t, line)?.size {
+                8 => MapKey::I64,
+                n => MapKey::Pack(n),
+            },
             t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_hashed(&t, self.cx.types) {
                 false => MapKey::Pack(self.cx.layout(key_t, line)?.size),
                 true if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
@@ -11351,16 +11269,22 @@ impl<'p> Fn_<'_, 'p> {
             .map_or(Type::string(), |(k, _)| k)
     }
 
-    /// Packs a user key into a zeroed frame slot, so a byte compare is field-wise equality.
-    /// `src` holds the key's address; returns a local holding the slot's.
-    fn pack_key(
-        &mut self,
-        b: &mut Frame,
-        src: u32,
-        key_t: &Type,
-        line: usize,
-    ) -> Result<u32, String> {
+    /// Packs the key on the stack into a zeroed frame slot, so a byte compare is field-wise
+    /// equality. Returns a local holding the slot's address.
+    fn pack_key(&mut self, b: &mut Frame, key_t: &Type, line: usize) -> Result<u32, String> {
         let l = self.cx.layout(key_t, line)?;
+        if let Repr::Scalar(v) = self.cx.repr(key_t, line)? {
+            let (key, dst) = (b.local(v), b.local(ValType::I32));
+            b.ins(&Instruction::LocalSet(key));
+            let off = b.alloc(l.size, l.align);
+            b.slot(off);
+            b.ins(&Instruction::LocalTee(dst));
+            b.ins(&Instruction::LocalGet(key));
+            b.ins(&self.cx.store(key_t, 0));
+            return Ok(dst);
+        }
+        let src = b.local(ValType::I32);
+        b.ins(&Instruction::LocalSet(src));
         let off = b.alloc(l.size, l.align);
         let dst = b.local(ValType::I32);
         b.slot(off);
@@ -11441,15 +11365,13 @@ impl<'p> Fn_<'_, 'p> {
         let k = match mk {
             MapKey::I64 => {
                 let k = b.local(ValType::I64);
-                self.core_val(m, b, key, &Type::Int, line)?;
+                self.core_val(m, b, key, &key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
             MapKey::Pack(_) => {
-                let raw = b.local(ValType::I32);
                 self.core_val(m, b, key, &key_t, line)?;
-                b.ins(&Instruction::LocalSet(raw));
-                self.pack_key(b, raw, &key_t, line)?
+                self.pack_key(b, &key_t, line)?
             }
             MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
@@ -11573,36 +11495,6 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(s));
                 self.stream_release(m, b, Place::Local(s), &elem, line)?;
             }
-        }
-        Ok(Type::Unit)
-    }
-
-    /// The builtins [`Spec::Logs`] names.
-    ///
-    /// A `Logger` is its name string, so `logger(name)` is the identity. A level call
-    /// evaluates both operands whatever the threshold, as the interpreter does.
-    /// Below the compile-time threshold it emits no write, so a disabled site costs nothing.
-    fn logs(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        name: &str,
-        args: &[(Val, Capability)],
-        line: usize,
-    ) -> Result<Type, String> {
-        if name == "logger" {
-            self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
-            return Ok(Type::Logger);
-        }
-        self.core_arg(m, b, name, args, 0, Some(&Type::Logger), line)?;
-        self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
-        if log_internal(name).unwrap_or(0) < self.cx.log_level {
-            // Below the threshold: the two values are the only thing this
-            // site leaves behind, and `Unit` means nobody consumes them.
-            b.ins(&Instruction::Drop);
-            b.ins(&Instruction::Drop);
-        } else {
-            self.log_write(m, b, name, line)?;
         }
         Ok(Type::Unit)
     }
@@ -12853,12 +12745,6 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
 
     rt
 }
-
-/// The `path_open` right and flags `_start` opens a `file(..)` log sink with, from the
-/// `wasi_snapshot_preview1` witx: `oflags::creat | trunc` is `fopen(path, "w")`, and
-/// `right::fd_write` is the one right the sink needs.
-const RIGHT_FD_WRITE: i64 = 1 << 6;
-const OFLAGS_CREAT_TRUNC: i32 = 1 | 8;
 
 /// The type of `.length` or `.byteLength` on `base`, or `None`. `base` is already resolved.
 ///
@@ -14893,8 +14779,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
-                Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
-                Some(Spec::Logs) => Ok(Type::Unit),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
@@ -15314,12 +15198,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::I32Const(1));
                     Type::Bool
                 }
-                Away::Send => {
+                Away::Send | Away::Ask => {
                     b.ins(&Instruction::LocalGet(xs));
                     ty
                 }
                 Away::Forget => Type::Unit,
             });
+        }
+        if op == Away::Ask {
+            b.ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::Call(self.device_host(targets.first())?))
+                .ins(&Instruction::Drop)
+                .ins(&Instruction::LocalGet(xs));
+            return Ok(ty);
         }
         let size = self.stride(&of, line)?;
         // The bytes the host names the array by.
@@ -15341,13 +15232,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Const(1))
                     .ins(&Instruction::I32Add)
                     .ins(&Instruction::LocalSet(bytes));
-                self.ask(b, &hosts, Asked::Drop, (from, bytes));
+                self.ask(b, &hosts, Asked::Drop, None, (from, bytes));
                 b.ins(&Instruction::Drop);
                 Type::Unit
             }
             Away::Send => {
                 let host = self.device_host(targets.first())?;
-                self.ask(b, &[host], Asked::Send, (from, bytes));
+                self.core_arg(m, b, "a device's hold", args, 1, Some(&Type::Int), line)?;
+                let device = b.local(ValType::I32);
+                b.ins(&Instruction::I32WrapI64)
+                    .ins(&Instruction::LocalSet(device));
+                self.ask(b, &[host], Asked::Send, Some(device), (from, bytes));
                 b.ins(&Instruction::Drop).ins(&Instruction::LocalGet(xs));
                 ty
             }
@@ -15357,7 +15252,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::I64Const(0))
                     .ins(&Instruction::I64LtS)
                     .ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                self.ask(b, &hosts, Asked::Home, (from, bytes));
+                self.ask(b, &hosts, Asked::Home, None, (from, bytes));
                 b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
                 arr_count(b, xs);
                 b.ins(&Instruction::LocalSet(n))
@@ -15376,6 +15271,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::End);
                 Type::Bool
             }
+            Away::Ask => unreachable!(),
         })
     }
 
@@ -15407,10 +15303,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// A [`WORK_HEAD`] table with room for `spans` spans, as an `Array<Int32>` in the frame: its
     /// address and that of its first word.
     fn work(&mut self, b: &mut Frame, asked: Asked, spans: u32) -> (u32, u32) {
-        let block = b.alloc(arr_data_at() + 4 * (WORK_HEAD + 2 * spans), 8);
+        let size = WORK_HEAD + WORK_SPAN * spans;
+        let block = b.alloc(arr_data_at() + 4 * size, 8);
         for off in [arr_len(), arr_cap()] {
             b.slot(block)
-                .ins(&Instruction::I64Const((WORK_HEAD + 2 * spans).into()))
+                .ins(&Instruction::I64Const(size.into()))
                 .ins(&Instruction::I64Store(at(off)));
         }
         let words = block + arr_data_at();
@@ -15420,7 +15317,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .slot(words + 4)
             .ins(&Instruction::I32Const(asked as i32))
             .ins(&Instruction::I32Store(word_at(0)))
-            .slot(words + 24)
+            .slot(words + 28)
             .ins(&Instruction::I32Const(
                 (STATICS_LIMIT + MEMORY_NUMBER) as i32,
             ))
@@ -15429,11 +15326,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Asks each of `hosts` about the two words the locals `pair` hold, until one says yes, and
-    /// pushes whether one did. A [`Asked::Drop`] goes to all.
+    /// pushes whether one did. A [`Asked::Drop`] goes to all. Only a [`Asked::Send`] names a
+    /// `device`: an array is known by where it is.
     ///
     /// A memory with no number has no array on a device, so only a [`Asked::Send`] asks for one.
     /// It is the memory of a thread of `std/par` that ran no kernel.
-    fn ask(&mut self, b: &mut Frame, hosts: &[u32], asked: Asked, pair: (u32, u32)) {
+    fn ask(
+        &mut self,
+        b: &mut Frame,
+        hosts: &[u32],
+        asked: Asked,
+        device: Option<u32>,
+        pair: (u32, u32),
+    ) {
         let may_hold = !matches!(asked, Asked::Send);
         if may_hold {
             b.ins(&Instruction::I32Const(
@@ -15444,12 +15349,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         let (block, words) = self.work(b, asked, 1);
         for (k, l) in [
-            (2, None),
+            (2, device),
             (3, None),
             (4, None),
             (5, None),
+            (6, None),
             (WORK_HEAD, Some(pair.0)),
             (WORK_HEAD + 1, Some(pair.1)),
+            (WORK_HEAD + 2, None),
         ] {
             b.slot(words + 4 * k)
                 .ins(&match l {
@@ -15531,7 +15438,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(bytes)
     }
 
-    /// `std/gpu`'s `runLanes(n, keep, f, code, host)`: an `Array` with room for `n` results, filled by a
+    /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: an `Array` with room for `n` results, filled by a
     /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
     /// check. With `keep` the results stay on the GPU, and the array is away
     /// ([`Fn_::away_op`]). `f`'s captures follow `code` in `args`, and
@@ -15554,10 +15461,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let (size, head) = (self.stride(&of, line)?, arr_data_at());
         self.core_arg(m, b, "a kernel run", args, 0, Some(&Type::Int), line)?;
         let (n, out) = (b.local(ValType::I64), b.local(ValType::I32));
-        let (keep, ran) = (b.local(ValType::I32), b.local(ValType::I32));
+        let (how, away) = (b.local(ValType::I32), b.local(ValType::I32));
+        let (device, ran) = (b.local(ValType::I32), b.local(ValType::I32));
         b.ins(&Instruction::LocalSet(n));
-        self.core_arg(m, b, "a kernel run", args, 1, Some(&Type::Bool), line)?;
-        b.ins(&Instruction::LocalSet(keep))
+        self.core_arg(m, b, "a kernel run", args, 1, Some(&Type::Int), line)?;
+        b.ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::LocalSet(device));
+        self.core_arg(m, b, "a kernel run", args, 2, Some(&INT32), line)?;
+        b.ins(&Instruction::LocalTee(how))
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::I32Ne)
+            .ins(&Instruction::LocalSet(away))
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Const(size.into()))
             .ins(&Instruction::I64Mul)
@@ -15567,10 +15481,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalSet(out));
         let cx = self.cx;
         let module = b.local(ValType::I32);
-        self.core_arg(m, b, "a kernel run", args, 2, None, line)?;
+        self.core_arg(m, b, "a kernel run", args, 3, None, line)?;
         b.ins(&Instruction::LocalSet(module));
         let mut captures = Vec::new();
-        for (v, _) in args.get(3..).unwrap_or_default() {
+        for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
             for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
                 captures.push((v, path, leaf));
@@ -15595,7 +15509,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let (v, path, t) = &captures[i];
                 f.leaf(m, b, v, path, t, line)
             },
-            &|b| _ = b.ins(&Instruction::LocalGet(keep)),
+            &|_, _| 0,
+            &|b| _ = b.ins(&Instruction::LocalGet(device)),
+            &|b| _ = b.ins(&Instruction::LocalGet(how)),
         )?;
         b.ins(&Instruction::LocalSet(ran));
         // The length is `n` where the results are here, and the capacity `-n` where they are away.
@@ -15603,7 +15519,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::I64Const(0))
             .ins(&Instruction::LocalGet(ran))
-            .ins(&Instruction::LocalGet(keep))
+            .ins(&Instruction::LocalGet(away))
             .ins(&Instruction::I32GtU)
             .ins(&Instruction::Select)
             .ins(&Instruction::I64Store(at(arr_len())))
@@ -15613,7 +15529,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I64Sub)
             .ins(&Instruction::LocalGet(n))
             .ins(&Instruction::LocalGet(ran))
-            .ins(&Instruction::LocalGet(keep))
+            .ins(&Instruction::LocalGet(away))
             .ins(&Instruction::I32And)
             .ins(&Instruction::Select)
             .ins(&Instruction::I64Store(at(arr_cap())))
@@ -15622,8 +15538,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Runs the kernel `code` over `n` lanes on the device of `host`, and pushes whether it ran
-    /// and no lane failed. `push` pushes the capture of an index of `types`, and `how` what the
-    /// host's `how` is. The results of a kernel that answers any go to the array `results`, by
+    /// and no lane failed. `push` pushes the capture of an index of `types`, `role` says what the
+    /// kernel does with it if it is an array of so many bytes an element, and `device` and
+    /// `how` push those words of the table. The results of a kernel that answers any go to the array `results`, by
     /// their size.
     #[allow(clippy::too_many_arguments)]
     fn kernel(
@@ -15637,6 +15554,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         n: u32,
         line: usize,
         push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
+        role: &dyn Fn(usize, u32) -> i32,
+        device: &dyn Fn(&mut Frame),
         how: &dyn Fn(&mut Frame),
     ) -> Result<(), String> {
         if !self.cx.device_code {
@@ -15676,17 +15595,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::LocalSet(w.len));
                 }
                 long(b, slot, &|b| _ = b.ins(&Instruction::LocalGet(w.len)));
-                word(b, spans + 8 * bound, &|b| {
+                let span = spans + 4 * WORK_SPAN * bound;
+                word(b, span, &|b| {
                     b.ins(&Instruction::LocalGet(w.data))
                         .ins(&Instruction::I32Const(w.skip as i32))
                         .ins(&Instruction::I32Add);
                 });
-                word(b, spans + 8 * bound + 4, &|b| {
+                word(b, span + 4, &|b| {
                     b.ins(&Instruction::LocalGet(w.len))
                         .ins(&Instruction::I32WrapI64)
                         .ins(&Instruction::I32Const(w.stride as i32))
                         .ins(&Instruction::I32Mul);
                 });
+                let is = role(i, w.stride);
+                word(b, span + 8, &|b| _ = b.ins(&Instruction::I32Const(is)));
                 bound += 1;
                 continue;
             }
@@ -15708,28 +15630,34 @@ impl<'a, 'p> Fn_<'a, 'p> {
         word(b, spans + 4, &|b| {
             b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
         });
+        word(b, spans + 8, &|b| _ = b.ins(&Instruction::I32Const(0)));
         if let Some((out, size)) = results {
-            word(b, spans + 8, &|b| arr_data(b, out));
-            word(b, spans + 12, &|b| {
+            let span = spans + 4 * WORK_SPAN;
+            word(b, span, &|b| arr_data(b, out));
+            word(b, span + 4, &|b| {
                 b.ins(&Instruction::LocalGet(n))
                     .ins(&Instruction::I32WrapI64)
                     .ins(&Instruction::I32Const(size as i32))
                     .ins(&Instruction::I32Mul);
+            });
+            word(b, span + 8, &|b| {
+                b.ins(&Instruction::I32Const(SPAN_RESULTS));
             });
         }
         let (code_at, size) = (b.local(ValType::I32), b.local(ValType::I32));
         code(m, b);
         b.ins(&Instruction::LocalSet(size))
             .ins(&Instruction::LocalSet(code_at));
-        word(b, words + 8, &|b| {
+        word(b, words + 8, device);
+        word(b, words + 12, &|b| {
             b.ins(&Instruction::LocalGet(n))
                 .ins(&Instruction::I32WrapI64);
         });
-        word(b, words + 12, how);
-        word(b, words + 16, &|b| {
+        word(b, words + 16, how);
+        word(b, words + 20, &|b| {
             _ = b.ins(&Instruction::LocalGet(code_at))
         });
-        word(b, words + 20, &|b| _ = b.ins(&Instruction::LocalGet(size)));
+        word(b, words + 24, &|b| _ = b.ins(&Instruction::LocalGet(size)));
         b.slot(work)
             .ins(&Instruction::Call(host))
             .slot(lane + 16)
@@ -15990,9 +15918,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return self.effect(m, b, callee, args, line);
             }
-            Some(Spec::Logs) => {
-                return self.logs(m, b, callee, args, line);
-            }
             // A pull binds two names, and [`Fn_::core_stmts`] emits it.
             Some(Spec::Pulls) => return internal("a pull apart from its loop head", line),
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
@@ -16008,7 +15933,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let Some(jobs) = devices.jobs(with) else {
                     return internal("a translator no row names", line);
                 };
+                // The device is in the high half of what is below 0 ([`Fn_::on_device`]).
                 b.ins(&Instruction::I64Const(jobs));
+                self.core_arg(m, b, "a device's turns", args, 0, Some(&Type::Int), line)?;
+                b.ins(&Instruction::I64Const(1 << 32))
+                    .ins(&Instruction::I64Mul)
+                    .ins(&Instruction::I64Sub);
                 return Ok(Type::Int);
             }
             Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, line),
@@ -16760,7 +16690,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::LocalGet(full))
                 .ins(&Instruction::I32Load(word_at(REGION_END)))
                 .ins(&Instruction::LocalSet(end));
-            self.ask(b, &hosts, Asked::Drop, (full, end));
+            self.ask(b, &hosts, Asked::Drop, None, (full, end));
             b.ins(&Instruction::Drop);
         }
         b.ins(&Instruction::LocalGet(full))
@@ -19908,7 +19838,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Translated
                 | Spec::Away(_)
                 | Spec::Claims
-                | Spec::Logs
                 | Spec::Traps(_),
             ) => true,
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
@@ -20718,9 +20647,6 @@ mod tests {
             gappend: HashMap::new(),
             externs: HashMap::new(),
             // `Program`'s defaults: nothing here logs.
-            log_level: DEFAULT_LOG_LEVEL,
-            log_sink: LogSink::Stderr,
-            log_fd: None,
             audit: false,
             profile: false,
             named: false,

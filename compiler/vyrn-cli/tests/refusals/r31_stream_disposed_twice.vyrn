@@ -1,4 +1,6 @@
 // A stream's obligation is discharged exactly once.
+import { fromArray } from "std/stream"
+
 fn main() -> Int64 {
     let a: Array<Int64> = [1, 2]
     let s = fromArray(a)

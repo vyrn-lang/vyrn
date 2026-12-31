@@ -1,6 +1,6 @@
 import { read } from "./calcread"
 import { eval } from "./calctree"
-import { print } from "std/io"
+import { print, readLine } from "std/io"
 
 fn calculate(text: String) -> Result<Int64, String> {
     return eval(read(text)?)
