@@ -1,4 +1,4 @@
-// `pad(Aes ..)` builds a `SmallArray<Int64, 1100>`, which no frame holds.
+// `pad(Aes ..)` builds a `BoundedArray<Int64, 1100>`, which no frame holds.
 protocol Block {
     let SIZE: UInt32
 }
@@ -9,8 +9,8 @@ impl Block for Aes {
     let SIZE: UInt32 = 1100
 }
 
-fn pad<B: Block>(b: B) -> SmallArray<Int64, B.SIZE> {
-    let xs: SmallArray<Int64, B.SIZE> = []
+fn pad<B: Block>(b: B) -> BoundedArray<Int64, B.SIZE> {
+    let xs: BoundedArray<Int64, B.SIZE> = []
     return xs
 }
 

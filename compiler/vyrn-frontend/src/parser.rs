@@ -114,6 +114,30 @@ impl Skimmed {
         Some(((open.line, open.col), (close.line, close.col)))
     }
 
+    /// The line and column of the last `}` of `f`'s declaration: of its proof
+    /// block where one follows its body, otherwise of its body. `None` when
+    /// the parse did not skim the body.
+    pub fn end(&self, f: &Function) -> Option<(usize, usize)> {
+        let (_, _, body, _) = self.body(f)?;
+        let after = &self.tokens[body.end..];
+        let proof = matches!(after, [w, b, ..] if b.tok == Tok::LBrace
+            && matches!(&w.tok, Tok::Ident(w) if w == "proof"));
+        let mut depth = 0usize;
+        let close = after.iter().skip(1).find(|t| {
+            match t.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        let last = match proof {
+            true => close?,
+            false => self.tokens[body.clone()].last()?,
+        };
+        Some((last.line, last.col))
+    }
+
     /// The line and column of the first token of `f`'s declaration, its first
     /// doc line or its `export` included, or `None` when the parse did not
     /// skim its body.
@@ -129,17 +153,13 @@ impl Skimmed {
     }
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
-    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
-    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it calls after a `.`, as a
     /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
     /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
     /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
     /// in an `impl` of `T`.
     pub fn idents(&self) -> HashSet<String> {
-        let homes = crate::prelude::TYPE_HOME_FNS
-            .iter()
-            .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
-        let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
+        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
         let mut out = HashSet::new();
         let mut buf = String::new();
         for (_, _, range, head) in &self.bodies {
@@ -540,7 +560,7 @@ pub(crate) fn if_let(
 fn is_separator(tokens: &[Token]) -> bool {
     tokens.iter().all(|t| {
         let (kind, text) = crate::lexer::token_name_and_text(&t.tok);
-        match kind.as_str() {
+        match kind {
             "eof" | "keyword" => true,
             "punct" => !matches!(text.as_str(), "(" | ")" | "{" | "}" | "[" | "]"),
             _ => false,
@@ -970,11 +990,10 @@ fn build(
         lemmas: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
+        module_to: Default::default(),
+        module_to_line: 0,
         instance_state: std::sync::Arc::default(),
-        log_level: DEFAULT_LOG_LEVEL,
-        log_sink: LogSink::Stderr,
         // The loader fills this once every module is linked.
-        surface_shadows: std::collections::HashSet::new(),
         keyed: false,
         anys: Default::default(),
         words: Vec::new(),
@@ -1000,12 +1019,16 @@ fn build(
     let mut bodies = Vec::new();
     let events = std::mem::take(&mut run.events);
     let mut b = Build::take(tokens, &mut run.holes, &events, answers);
+    (program.module_to, program.module_to_line) = b.module_to();
     while b.at < events.len() {
         b.aliases.clear();
         b.item(&mut program, &mut bodies, imported, &run.skips);
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    if !program.module_to.is_empty() {
+        program.narrow_exports();
+    }
     program.keyed = b.keyed;
     program.anys = b.anys;
     program.words = b.words;
@@ -1149,6 +1172,7 @@ struct TypeParts {
     type_bounds: crate::ast::Bounds,
     base: Type,
     predicate: Option<Expr>,
+    limit: Option<Expr>,
     preds: Vec<(String, Expr)>,
 }
 
@@ -1594,6 +1618,11 @@ impl<'a> Build<'a> {
                 g.doc = doc;
                 program.globals.push(g);
             }
+            _ if self.at_word("setting") => {
+                let mut g = self.global_decl();
+                (g.doc, g.setting) = (doc, true);
+                program.globals.push(g);
+            }
             _ if self.at_word("contract") => {
                 let mut c = self.contract_decl();
                 c.doc = doc;
@@ -1630,6 +1659,7 @@ impl<'a> Build<'a> {
                 self.at += 2;
                 let name = self.ident();
                 let type_params = self.type_param_binder(true).0;
+                let mark = self.scope(&type_params);
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1638,10 +1668,13 @@ impl<'a> Build<'a> {
                     }
                     self.eat(&Tok::RBrace);
                 }
+                let limit = self.eat(&Tok::Where).then(|| self.expr());
+                self.consts.close(mark);
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
                     type_params,
+                    limit,
                     exported,
                     doc,
                     line,
@@ -1666,7 +1699,6 @@ impl<'a> Build<'a> {
                 f.export_to = export_to;
                 program.functions.push(f);
             }
-            _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
                 let mut t = self.theorem(doc);
                 t.exported = exported;
@@ -1754,16 +1786,35 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// The paths of an `export to "a", "b"` clause; empty without one.
-    fn export_to(&mut self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.eat_word("to") {
-            out.push(self.plain_str());
-            while self.eat(&Tok::Comma) {
-                out.push(self.plain_str());
-            }
+    /// The paths of the file's `export module to "a", "b"`; empty without one, and the cursor
+    /// stays at the first item then.
+    fn module_to(&mut self) -> (std::sync::Arc<[String]>, usize) {
+        let start = self.at;
+        // A step over a doc leaves its text to the item that owns it.
+        while matches!(self.peek(), Tok::Doc(_)) {
+            self.at += 1;
         }
-        out
+        if !self.eat(&Tok::Export) || !self.at_word("module") {
+            self.at = start;
+            return Default::default();
+        }
+        let line = self.line();
+        self.at += 1;
+        let to = self.export_to();
+        self.eat_semi();
+        (to, line)
+    }
+
+    /// The paths of an `export to "a", "b"` clause; empty without one.
+    fn export_to(&mut self) -> std::sync::Arc<[String]> {
+        if !self.eat_word("to") {
+            return Default::default();
+        }
+        let mut out = vec![self.plain_str()];
+        while self.eat(&Tok::Comma) {
+            out.push(self.plain_str());
+        }
+        out.into()
     }
 
     /// `protocol Name { type A  fn m(self, p: T, ..) -> R; .. }`: method
@@ -1899,7 +1950,7 @@ impl<'a> Build<'a> {
         }
         ProtocolDecl {
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             name,
             doc: None,
@@ -1992,7 +2043,7 @@ impl<'a> Build<'a> {
         ContractDecl {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             members,
@@ -2353,7 +2404,7 @@ impl<'a> Build<'a> {
         (
             Function {
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 name,
                 doc: None,
@@ -2380,25 +2431,6 @@ impl<'a> Build<'a> {
             },
             result_cap,
         )
-    }
-
-    /// `logging { level: <name>, sink: <dest> }`, each field optional.
-    fn logging_config(&mut self, program: &mut Program) {
-        self.at += 1;
-        self.eat(&Tok::LBrace);
-        while !self.eat(&Tok::RBrace) {
-            let key = self.ident();
-            self.eat(&Tok::Colon);
-            match key.as_str() {
-                "level" => {
-                    let name = self.ident();
-                    program.log_level = log_level_ordinal(&name)
-                        .unwrap_or_else(|| unreachable!("the grammar names each level"));
-                }
-                _ => program.log_sink = self.log_sink(),
-            }
-            self.eat(&Tok::Comma);
-        }
     }
 
     /// `theorem name<T>(params) where claim { tactics }`.
@@ -2429,7 +2461,7 @@ impl<'a> Build<'a> {
             tactics,
             is_intrinsic: false,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             of: None,
             given_by: None,
             module: None,
@@ -2486,6 +2518,7 @@ impl<'a> Build<'a> {
             "omega" => Tactic::Omega,
             "bounds" => Tactic::Bounds,
             "decide" => Tactic::Decide,
+            "turns" => Tactic::Turns,
             "induction" => {
                 let on = self.ident();
                 Tactic::Induction(on, self.tactic_arms())
@@ -2547,20 +2580,6 @@ impl<'a> Build<'a> {
             }
         }
         out
-    }
-
-    fn log_sink(&mut self) -> LogSink {
-        let name = self.ident();
-        match name.as_str() {
-            "stderr" => LogSink::Stderr,
-            "stdout" => LogSink::Stdout,
-            _ => {
-                self.eat(&Tok::LParen);
-                let path = self.plain_str();
-                self.eat(&Tok::RParen);
-                LogSink::File(path)
-            }
-        }
     }
 
     /// `import { a, b } from "path"`; `from` is contextual. `import type { .. }`
@@ -2640,9 +2659,10 @@ impl<'a> Build<'a> {
                     proved: false,
                     written: None,
                     sum: None,
+                    limit: None,
                     released: false,
                     exported: false,
-                    export_to: Vec::new(),
+                    export_to: Default::default(),
                     module: None,
                     name: synthetic.clone(),
                     doc: None,
@@ -2665,10 +2685,11 @@ impl<'a> Build<'a> {
                 proved: false,
                 written: None,
                 sum: None,
+                limit: t.limit,
                 released: false,
                 name,
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 doc: None,
                 type_params: t.type_params,
@@ -2698,6 +2719,7 @@ impl<'a> Build<'a> {
         let base = self.type_();
         let preds = self.field_preds.take().unwrap_or_default();
         let predicate = self.eat(&Tok::Where).then(|| self.expr());
+        let (limit, predicate) = crate::limits::split(predicate, &type_params);
         self.eat_semi();
         self.consts.close(mark);
         TypeParts {
@@ -2707,6 +2729,7 @@ impl<'a> Build<'a> {
             type_bounds,
             base,
             predicate,
+            limit,
             preds,
         }
     }
@@ -3103,7 +3126,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3262,7 +3285,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3391,7 +3414,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -3581,7 +3604,6 @@ impl<'a> Build<'a> {
             "Prop" => Type::PROP,
             "String" => Type::string(),
             "Unit" => Type::Unit,
-            "Logger" => Type::Logger,
             // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
             "Stream" => Type::stream(one(self)),
             "Task" => Type::task(one(self)),
@@ -3598,9 +3620,8 @@ impl<'a> Build<'a> {
                     None => Type::array(inner),
                 }
             }
-            // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
-            // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" | "Simd" => {
+            // `BoundedArray<T, N>`: up to `N` elements, in place.
+            "BoundedArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
@@ -3608,9 +3629,15 @@ impl<'a> Build<'a> {
                 self.eat_close();
                 let k = match name {
                     "Simd" => Intrinsic::Simd,
-                    _ => Intrinsic::SmallArray,
+                    _ => Intrinsic::BoundedArray,
                 };
                 Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
+            }
+            "SimdMask" => {
+                self.eat(&Tok::Lt);
+                let n = self.type_arg();
+                self.eat_close();
+                Type::App(Head::Intrinsic(Intrinsic::SimdMask), [n].into())
             }
             // `Map<K, V>`: insertion-ordered. The checker enforces the key
             // rule, because a validated string type resolves to `String` only there.
@@ -3705,6 +3732,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            setting: false,
             held: None,
         }
     }
@@ -4853,7 +4881,7 @@ impl<'a> Build<'a> {
         let mut values = Vec::new();
         for _ in exprs {
             let e = self.hole();
-            values.push(Expr::call("value", vec![e], line));
+            values.push(Expr::call(crate::ast::TAG_VALUE, vec![e], line));
         }
         let values_lit = Expr::ArrayLit {
             id: Id::NEW,
@@ -5223,7 +5251,6 @@ mod tests {
             &["protocol P { ", " }"],
             &["contract C { ", " }"],
             &["contract C { fn m(", ") }"],
-            &["logging { ", " }"],
             &["import { ", " } from \"x\""],
             &["import { a } from ", ""],
             &["import * as a from ", "(1)"],
@@ -5346,9 +5373,6 @@ test \"t\" {{ assert(c(1) == 1) }}"
     #[test]
     fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
-            if crate::checker::RESERVED.contains(&surface) {
-                continue;
-            }
             let member = match crate::prelude::rebuilds(internal) {
                 true => surface,
                 false => internal,
@@ -5725,11 +5749,26 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         let g = p.functions.iter().find(|f| f.name == "g").unwrap();
         assert!(g.is_gen && g.exported);
-        assert_eq!(g.export_to, ["./a", "std/b"]);
+        assert_eq!(*g.export_to, ["./a", "std/b"]);
         assert!(p
             .type_decls
             .iter()
             .any(|t| t.name == "to" && t.export_to.is_empty()));
+    }
+
+    /// `export module to` narrows each export that names no importers, and is a name elsewhere.
+    #[test]
+    fn module_to_narrows_the_exports_of_the_file() {
+        let p = parse_src(
+            "/// What the module is.\n\nexport module to \"./a\", \"std/b\"\n\
+             export fn f(module: Int64) -> Int64 { return module }\n\
+             export to \"./c\" type T = Int64\n\
+             fn own() {}",
+        );
+        assert_eq!(*p.module_to, ["./a", "std/b"]);
+        assert_eq!(*p.functions[0].export_to, ["./a", "std/b"]);
+        assert_eq!(*p.type_decls[0].export_to, ["./c"]);
+        assert!(p.functions[1].export_to.is_empty());
     }
 
     #[test]

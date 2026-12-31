@@ -1568,6 +1568,7 @@ fn a_rebuilt_value_with_its_own_name_is_freed_and_shares_no_storage() {
     std::fs::write(
         &file,
         r##"import { print } from "std/io"
+import { SmallArray } from "std/smallarray"
 type R = { xs: Array<String>, s: SmallArray<String, 2>, m: Map<String, Int64> }
 
 fn returned(n: Int64) -> Array<String> {
@@ -1607,7 +1608,8 @@ fn looped(n: Int64) -> Int64 {
 fn field(n: Int64) -> String {
     let mut r = R { xs: ["\{n}a"], s: ["\{n}c"], m: ["\{n}": 1] }
     let q = r.xs.push("\{n}b")
-    let s = r.s.push("\{n}d")
+    r.s.push("\{n}d")
+    let s = r.s.copy()
     let m = r.m.tally("\{n}t", 2)
     r.xs = ["\{n}z"]
     r.s = ["\{n}z"]
@@ -1621,7 +1623,9 @@ fn again(n: Int64) -> String {
     e = ["\{n}z"]
     e.push("\{n}y")
     let mut s: SmallArray<String, 2> = ["\{n}"]
-    let t = s.push("\{n}b").push("\{n}c")
+    s.push("\{n}b")
+    s.push("\{n}c")
+    let t = s.copy()
     s = ["\{n}z"]
     return "\{k[0]} \{k.length} \{e[0]} \{e.length} \{t[0]} \{t.length} \{s[0]} \{s.length}"
 }
@@ -1652,5 +1656,43 @@ fn main() -> Int64 {
             "1c\n210212\n44\n5a 2 5c 2 2 5z 5z 0\n6 2 6z 2 6 3 6z 1\n",
             ""
         )
+    );
+}
+
+/// A loop over a map nobody else owns copies its keys and is then done with the map, on
+/// every way out of the loop.
+#[test]
+fn a_map_only_the_loop_owns_is_released_once() {
+    let dir = scratch("looped");
+    let file = dir.join("m.vyrn");
+    std::fs::write(
+        &file,
+        "import { print } from \"std/io\"\n\
+         fn made(n: Int64) -> Map<String, Int64> {\n    \
+             let mut m: Map<String, Int64> = [:]\n    \
+             for i in 0..n { m[\"k\\{i}\"] = i }\n    return m\n}\n\
+         fn first(n: Int64) -> Int64 {\n    \
+             for k in made(n) { if k == \"k2\" { return k.byteLength } }\n    return 0\n}\n\
+         fn main() -> Int64 {\n    let mut out: Array<String> = []\n    \
+             for k in made(3) { out.push(k) }\n    let m = made(2)\n    \
+             for k in consume m { out.push(k) }\n    \
+             for k in made(4) { if k == \"k1\" { break } out.push(k) }\n    \
+             print(\"\\{out.length} \\{first(4)}\")\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+        ),
+        (Some(0), "6 2\n".to_string()),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

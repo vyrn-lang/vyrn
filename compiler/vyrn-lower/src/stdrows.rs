@@ -711,7 +711,7 @@ fn once_each(sources: &mut Vec<StoredSource>) {
     sources.retain(|_| keep.next().unwrap_or(false));
 }
 
-const N_LEAVES: usize = 8;
+const N_LEAVES: usize = 7;
 
 /// The types an entry codes as their tag alone, the tag being the index.
 const LEAVES: [Type; N_LEAVES] = [
@@ -720,7 +720,6 @@ const LEAVES: [Type; N_LEAVES] = [
     Type::Float32,
     Type::Bool,
     Type::Unit,
-    Type::Logger,
     Type::Never,
     Type::PROP,
 ];
@@ -979,7 +978,7 @@ impl<'a> Enc<'a> {
                     e.tys(&v.payload);
                 });
             }
-            Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+            Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::BoundedArray)), _) => {
                 let (_, b, n) = t
                     .as_inline()
                     .expect("an intrinsic of an element and a length");
@@ -1242,7 +1241,7 @@ impl<'t> Dec<'t> {
             }
             SMALL => {
                 let n = self.u()?;
-                Type::inline(Intrinsic::SmallArray, self.ty()?, n)
+                Type::inline(Intrinsic::BoundedArray, self.ty()?, n)
             }
             ARRAY => Type::array(self.ty()?),
             STREAM => Type::stream(self.ty()?),

@@ -4,7 +4,7 @@
 
 import { Duration } from "std/duration"
 import { monotonic } from "std/time"
-import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
@@ -105,10 +105,10 @@ export type BenchResult = {
 
 /// Times one bench body and returns its statistics:
 ///
-///   1. warm up for about 50 ms, discarding results;
-///   2. double the per-sample iteration count until one sample takes 1 ms;
-///   3. collect samples until at least 31 and 500 ms, capped at 2 s;
-///   4. compute min, median and mean per-iteration time.
+/// 1. warm up for about 50 ms, discarding results;
+/// 2. double the per-sample iteration count until one sample takes 1 ms;
+/// 3. collect samples until at least 31 and 500 ms, capped at 2 s;
+/// 4. compute min, median and mean per-iteration time.
 ///
 /// The body keeps its work alive with `blackBox`, so the compiler cannot delete
 /// it between iterations.
@@ -182,11 +182,11 @@ export fn benchJson(results: Array<BenchResult>, backend: String, opt: String) -
     for r in results {
         let entry: Array<JsonField> = [
             JsonField { key: "name", value: JStr(r.name.copy()) },
-            JsonField { key: "minNs", value: JNum("\{r.minNs}") },
-            JsonField { key: "medianNs", value: JNum("\{r.medianNs}") },
-            JsonField { key: "meanNs", value: JNum("\{r.meanNs}") },
-            JsonField { key: "samples", value: JNum("\{r.samples}") },
-            JsonField { key: "iters", value: JNum("\{r.iters}") },
+            JsonField { key: "minNs", value: JNum(JsonNumber.of(r.minNs)) },
+            JsonField { key: "medianNs", value: JNum(JsonNumber.of(r.medianNs)) },
+            JsonField { key: "meanNs", value: JNum(JsonNumber.of(r.meanNs)) },
+            JsonField { key: "samples", value: JNum(JsonNumber.of(r.samples)) },
+            JsonField { key: "iters", value: JNum(JsonNumber.of(r.iters)) },
         ]
         benches.push(JObj(entry))
     }

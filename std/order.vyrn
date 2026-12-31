@@ -24,6 +24,9 @@ export type Elem<O> = Never
 /// `Then` satisfy it, and nothing else does.
 export protocol Order {}
 
+/// `before`, as the reads and compares of the order's keys.
+intrinsic fn orderBefore<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool
+
 /// Whether `a` is strictly before `b` under `O`. Two values tie under `O`
 /// when neither is before the other.
 export fn before<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool {
@@ -85,7 +88,7 @@ fn lastUp<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where
 /// Takes the last `n` values of `xs` and returns them sorted by `Desc<O>`,
 /// where values that tie turn their order round.
 fn lastDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
-    if n <= 8 {
+    if n <= 16 {
         return fewDown<O>(xs, n)
     }
     let b = lastUp<O>(xs, n / 2)
@@ -98,25 +101,32 @@ fn lastDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> whe
 fn fewDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
     let mut down: Array<Elem<O>> = []
     down.reserve(n)
-    // What `down` held below `x`, smallest first; empty between inserts.
-    let mut below: Array<Elem<O>> = []
-    for i in 0..n {
-        if let Some(x) = xs.pop() {
-            while let Some(y) = down.pop() {
-                if before<O>(y, x) {
-                    below.push(y)
-                } else {
-                    down.push(y)
-                    break
-                }
-            }
-            down.push(x)
-            while let Some(y) = below.pop() {
-                down.push(y)
-            }
+    let mut left = n
+    // `carried` goes in at `at`, and each element from there on moves one
+    // place up.
+    while left > 0 && xs.length > 0
+    where all(k in 1..down.length, !before<O>(down[k - 1], down[k])) {
+        let mut carried = xs.swapRemove(xs.length - 1)
+        let mut at = down.length
+        while at > 0 && before<O>(down[at - 1], carried)
+        where 0 <= at && at <= down.length && all(k in at..down.length, before<O>(down[k], carried)) {
+            at = at - 1
         }
+        while at < down.length
+        where 0 <= at && at <= down.length
+        && all(k in 1..at, !before<O>(down[k - 1], down[k]))
+        && all(k in at + 1..down.length, !before<O>(down[k - 1], down[k]))
+        && (at >= 1 ==> all(k in at - 1..at, !before<O>(down[k], carried)))
+        && (down.length >= at + 1 ==> all(k in at..at + 1, !before<O>(carried, down[k]))) {
+            carried = down.replace(at, carried)
+            at = at + 1
+        }
+        down.push(carried)
+        left = left - 1
     }
     return down
+} proof {
+    case result => omega
 }
 
 /// The sorted `a` and `b` as one array, largest first. Of two values that
@@ -128,27 +138,35 @@ fn mergeDown<O: Order>(
     let mut xs = a
     let mut ys = b
     let mut down: Array<Elem<O>> = []
-    down.reserve(xs.length + ys.length)
-    while true {
-        if let Some(x) = xs.pop() {
-            if let Some(y) = ys.pop() {
-                if before<O>(y, x) {
-                    ys.push(y)
-                    down.push(x)
-                } else {
-                    xs.push(x)
-                    down.push(y)
-                }
-            } else {
-                down.push(x)
-            }
-        } else if let Some(y) = ys.pop() {
-            down.push(y)
+    down.reserve(xs.length)
+    // The last element is the largest, so `swapRemove` takes it out and moves
+    // no other.
+    while xs.length > 0 && ys.length > 0
+    where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+    && (xs.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1])))
+    && (ys.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1]))) {
+        if before<O>(ys[ys.length - 1], xs[xs.length - 1]) {
+            down.push(xs.swapRemove(xs.length - 1))
         } else {
-            break
+            down.push(ys.swapRemove(ys.length - 1))
+        }
+    }
+    if xs.length > 0 {
+        while xs.length > 0
+        where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+        && (xs.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1]))) {
+            down.push(xs.swapRemove(xs.length - 1))
+        }
+    } else {
+        while ys.length > 0
+        where all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+        && (ys.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1]))) {
+            down.push(ys.swapRemove(ys.length - 1))
         }
     }
     return down
+} proof {
+    case result => omega
 }
 
 /// The sorted `xs` with `v` inserted after every value it is not before.

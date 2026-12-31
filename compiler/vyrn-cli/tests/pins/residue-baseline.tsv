@@ -135,6 +135,7 @@ pagesdemo	clean
 parallel	clean
 patchdemo	clean
 patterns	other
+pickedplaces	other
 pidigits	clean
 placeclauses	other
 placeorder	clean
@@ -179,6 +180,7 @@ simdmem2	clean
 simdoob	other
 simdoobstore	other
 simdround	clean
+simdstoredindex	other
 simdwide	clean
 sizedints	clean
 slots	other

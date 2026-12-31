@@ -7,7 +7,7 @@
 //! inert (a union or a type name no signature spells), and so is a lending
 //! row's result; [`returns`] skips a lending row. A bound
 //! ([`DECODABLE`], `Show`) states a rule about a type argument.
-//! `value`, `@list` and `pullAt` allocate but have no contract, because their
+//! `value` and `@list` allocate but have no contract, because their
 //! result type is one no signature spells.
 
 use crate::ast::{
@@ -21,11 +21,37 @@ use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
 
 mod built_in;
+mod functions;
 #[rustfmt::skip]
 pub mod layouts;
+mod limits;
 mod methods;
 mod protocols;
 mod resizes;
+
+/// The declaration std states a `where` on its parameters with for the built-in
+/// type `k`, or `None` where it states none.
+pub fn stated(k: crate::ast::Intrinsic) -> Option<&'static TypeDecl> {
+    // Each is read at its first use, so a program pays for the types it names.
+    static READ: [OnceLock<TypeDecl>; limits::LIMITS.len()] =
+        [const { OnceLock::new() }; limits::LIMITS.len()];
+    let at = limits::LIMITS.iter().position(|(n, _)| *n == k.name())?;
+    Some(READ[at].get_or_init(|| {
+        let tokens = crate::lexer::lex(limits::LIMITS[at].1).expect("std's declaration lexes");
+        let program = crate::parser::parse(tokens).expect("std's declaration parses");
+        // The types every program has come after the row's own.
+        let mut decls = program.type_decls.into_iter();
+        (decls.find(|d| d.name == k.name())).expect("a row declares its type")
+    }))
+}
+
+/// The declaration of the built-in type `name` with its `where`, as std writes it:
+/// `UInt<N: UInt32> where N == 8 || ..`. `None` where it states none.
+pub fn stated_text(name: &str) -> Option<String> {
+    let (_, d) = limits::LIMITS.iter().find(|(n, _)| *n == name)?;
+    let (head, clause) = d.strip_prefix("type ")?.split_once(" = Int64")?;
+    Some([head, clause].concat())
+}
 
 /// The language's prelude, as Vyrn source. Embedded so a bare file with no
 /// std root still gets these declarations.
@@ -43,20 +69,42 @@ pub const FILE: &str = "<prelude>";
 /// The prelude, parsed once.
 fn prelude() -> &'static Program {
     static PRELUDE: OnceLock<Program> = OnceLock::new();
-    PRELUDE.get_or_init(|| {
+    PRELUDE.get_or_init(|| section(PRELUDE_SRC.split(GEN_SECTION).next().unwrap_or_default()))
+}
+
+/// The types one section of the prelude declares.
+fn section(text: &str) -> Program {
+    let tokens = crate::lexer::lex(text).expect("the prelude lexes");
+    let (mut program, errors) = crate::parser::parse_bare(tokens);
+    assert!(
+        errors.is_empty(),
+        "the prelude does not parse: {}",
+        errors[0].render()
+    );
+    for t in &mut program.type_decls {
+        t.line = 0;
+    }
+    program
+}
+
+/// The first words of the section of [`gen_record`]'s declarations.
+const GEN_SECTION: &str = "// The records only a generator reads.";
+
+/// The declaration of the record `name` that only generation makes or reads, such as
+/// what `lex` answers. No program holds it, so one that does not name it pays nothing.
+pub fn gen_record(name: &str) -> Option<&'static TypeDecl> {
+    static RECORDS: OnceLock<Vec<TypeDecl>> = OnceLock::new();
+    let records = RECORDS.get_or_init(|| {
         let types = &PRELUDE_SRC[..protocols::SECTION];
-        let tokens = crate::lexer::lex(types).expect("the prelude lexes");
-        let (mut program, errors) = crate::parser::parse_bare(tokens);
-        assert!(
-            errors.is_empty(),
-            "the prelude does not parse: {}",
-            errors[0].render()
-        );
-        for t in &mut program.type_decls {
-            t.line = 0;
-        }
-        program
-    })
+        let (_, text) = types.split_once(GEN_SECTION).expect("the section");
+        section(text).type_decls
+    });
+    records.iter().find(|d| d.name == name)
+}
+
+/// Whether [`gen_record`] declares `name`.
+pub fn is_gen_record(name: &str) -> bool {
+    gen_record(name).is_some()
 }
 
 /// Returns the types the compiler puts into every program, the ones builtin
@@ -157,9 +205,9 @@ pub struct Member {
     /// The receiver's capability and, where the member writes one, its type
     /// (`self: Self<A>`); `None` for a static member.
     recv: Option<(Capability, Option<Ty>)>,
-    /// The member's own type parameters, `map<A, B>`: each name, whether it
-    /// is a constructor (`G<_>`), and its bounds.
-    binder: &'static [(&'static str, bool, &'static [&'static str])],
+    /// The member's own type parameters, `map<A, B>`: each name, its kind (a
+    /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
+    binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
     params: &'static [(Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
@@ -169,8 +217,8 @@ pub struct Member {
 
 /// A type a prelude signature spells: one with no name in it, a declared
 /// type by its name, a type parameter or an associated type, a constructor
-/// parameter applied (`Self<A>`), a function type, the implementer or an
-/// array.
+/// parameter applied (`Self<A>`), a function type, the implementer, an array
+/// or an array of a constant length.
 pub enum Ty {
     Of(Type),
     Named(&'static str),
@@ -185,8 +233,17 @@ pub enum Ty {
     },
     /// A bare `Self`: the implementing type.
     Implementer,
-    /// `Array<T>` of a type with no name in it.
-    Array(Type),
+    Array(&'static Ty),
+    /// A declared type at type arguments: `Validation<T>`.
+    Declared {
+        head: &'static str,
+        args: &'static [Ty],
+    },
+    /// `Array<elem, len>`, where `len` is a constant of the member's binder.
+    Inline {
+        elem: &'static Ty,
+        len: &'static str,
+    },
 }
 
 impl Ty {
@@ -203,7 +260,13 @@ impl Ty {
                 Type::Fn(params.iter().map(Ty::ty).collect(), Box::new(ret.ty()))
             }
             Ty::Implementer => Type::Named(crate::ast::SELF.into()),
-            Ty::Array(e) => Type::array(e.clone()),
+            Ty::Array(e) => Type::array(e.ty()),
+            Ty::Declared { head, args } => Type::app(*head, args.iter().map(Ty::ty)),
+            Ty::Inline { elem, len } => {
+                let len = crate::ast::Arg::Const(crate::ast::Norm::param(*len));
+                let elem = crate::ast::Arg::Type(elem.ty());
+                Type::App(Head::Intrinsic(Intrinsic::ArrayN), [elem, len].into())
+            }
         }
     }
 
@@ -262,12 +325,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                     ty: ty.as_ref().map(Ty::ty),
                 }),
                 type_params: (m.binder.iter())
-                    .map(|&(n, ctor, _)| TypeParam {
-                        kind: match ctor {
-                            true => crate::ast::Kind::Ctor,
-                            false => crate::ast::Kind::Type,
-                        },
-                        ..TypeParam::ty(n)
+                    .map(|(n, kind, _)| TypeParam {
+                        kind: kind.clone(),
+                        ..TypeParam::ty(*n)
                     })
                     .collect(),
                 type_bounds: (m.binder.iter())
@@ -293,7 +353,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
         ProtocolDecl {
             name: p.name.to_string(),
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             requires: p.requires.iter().map(|r| r.to_string()).collect(),
@@ -355,10 +415,12 @@ pub fn gives(ty: &Type, name: &str) -> bool {
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
-/// [`BUILT_IN`] states. It allocates nothing, so a checker arm may ask it.
+/// [`BUILT_IN`] states. It allocates nothing past its first call, so a checker
+/// arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
-    let key = crate::types::built_in_key(ty);
-    (BUILT_IN.iter()).any(|&(p, k)| p == protocol && Some(k) == key)
+    static HELD: OnceLock<crate::hash::QuickMap<(&str, &str), ()>> = OnceLock::new();
+    let held = HELD.get_or_init(|| BUILT_IN.iter().map(|&row| (row, ())).collect());
+    crate::types::built_in_key(ty).is_some_and(|k| held.contains_key(&(protocol, k)))
 }
 
 /// A key or an item of a built-in container's `at` or `atSet`, as its impl
@@ -446,12 +508,13 @@ pub enum Role {
     FromNat,
     Contains,
     Lanes,
+    FromItems,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 13] = [
+const UNSPELLED: [Role; 14] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -465,6 +528,7 @@ const UNSPELLED: [Role; 13] = [
     Role::FromNat,
     Role::Contains,
     Role::Lanes,
+    Role::FromItems,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
@@ -700,13 +764,6 @@ pub fn home_links_on_mention(t: &str) -> bool {
 /// key, name)`, sorted: a dot call that spells the name links the home.
 pub static TYPE_HOME_FNS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_home_fns.rs"));
 
-/// Each member of a protocol impl a [`TYPE_HOMES`] module with module state
-/// writes for its own type, as `(type key, name)`, sorted: a dot call that
-/// spells the name links the home where a builtin builds the type. A
-/// stateless home's member is a row of [`TYPE_HOME_FNS`].
-pub static TYPE_HOME_BUILT_FNS: &[(&str, &str)] =
-    include!(concat!(env!("OUT_DIR"), "/type_home_built_fns.rs"));
-
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
         .insert(tp.to_string(), vec![Bounded::plain(bound)]);
@@ -718,7 +775,7 @@ fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
 pub enum Shape {
     Array,
     ArrayN,
-    SmallArray,
+    BoundedArray,
     Map,
     Str,
     /// A number or a `Bool`.
@@ -734,7 +791,7 @@ impl Shape {
         Some(match ty {
             ref arr_ty if let Some(_) = arr_ty.array_of() => Shape::Array,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
-            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
+            Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _) => Shape::BoundedArray,
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Shape::Map,
             ref t if t.is_string() => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
@@ -771,6 +828,8 @@ pub enum ShapeMap {
     SwapsOut(usize),
     /// Each position reads itself, except one, which operand `k` replaces.
     Writes(usize),
+    /// Each position reads itself, except those the call fills from no single operand.
+    Fills,
     /// No position stays.
     Empties,
     /// Each position reads the same position of operand `k`, for each of its
@@ -810,6 +869,8 @@ pub fn shape_map(callee: &str, args: &[(crate::core::Arg, Capability)]) -> Shape
 /// this row. `vyrn_codegen::direct` dispatches on the name itself.
 #[derive(Default)]
 pub struct Builtin {
+    /// A type parameter of its declaration and the bound on it that no source can spell.
+    needs: Option<(&'static str, &'static str)>,
     pub name: &'static str,
     /// The contract a call is checked against, as a user declaration would
     /// be. Its name is the call's, except `at`, which the call `@at` reaches.
@@ -819,10 +880,8 @@ pub struct Builtin {
     /// What the core states about a call's operands and result.
     pub spec: Option<Spec>,
     pub effect: Option<Effect>,
-    /// The reserved spelling of the `std` function a call becomes, with its
-    /// module's prefix (`loader::RT_MODULES`), and the one a generator host
-    /// calls instead.
-    pub route: Option<&'static str>,
+    /// The reserved spelling of the `std` function a call becomes on a generator host,
+    /// with its module's prefix (`loader::RT_MODULES`).
     pub gen_route: Option<&'static str>,
     /// What hover and completion say of it.
     pub says: Option<Says>,
@@ -838,10 +897,9 @@ pub struct Builtin {
     /// The index check a call makes of its operands, which a pass that proves
     /// bounds in range may remove.
     pub indexes: Option<Indexes>,
-    /// The one module that may call it, as an import specifier. The loader
-    /// refuses a call from any other module: a call that could read a value
-    /// at a type no argument fixes is trusted to that module alone.
-    pub home: Option<&'static str>,
+    /// The operand whose elements a call changes in place, for a row with no signature to
+    /// say it. Its length stays.
+    pub changes: Option<usize>,
 }
 
 /// What the editor says of a builtin.
@@ -876,6 +934,17 @@ pub struct Arity {
     /// The refusal of another count, from the row's name, the first admitted
     /// count and the count found.
     pub refuse: fn(&str, usize, usize) -> Rule,
+}
+
+/// A function that `functions.vyrn` declares: what [`functions`] holds of one.
+struct Declared {
+    name: &'static str,
+    type_params: &'static [&'static str],
+    params: &'static [(&'static str, Capability, Ty)],
+    ret: Ty,
+    effect: Option<Effect>,
+    /// Its doc, which the editor shows.
+    doc: &'static str,
 }
 
 /// How the checker types a call's operands and result from its row alone.
@@ -914,11 +983,6 @@ fn panic_type(_: &str, _: usize, _: &Type, t: &Type) -> Rule {
     rule!(PanicType, t)
 }
 
-/// `Elem<O>`, the element type of the order parameter `O`.
-fn elem_of_o() -> Type {
-    Type::Elem(Box::new(Type::Param("O".into())))
-}
-
 fn b(name: &'static str) -> Builtin {
     Builtin {
         name,
@@ -928,10 +992,12 @@ fn b(name: &'static str) -> Builtin {
 
 impl Builtin {
     /// The row's shape map: what the clause of its declaration in
-    /// its home states ([`flows`]), else [`ShapeMap::Unknown`].
+    /// its home states ([`flows`]), else what [`Builtin::changes`] says, else
+    /// [`ShapeMap::Unknown`].
     pub fn shape(&self) -> ShapeMap {
         let mut stated = flows(self.name).iter().filter_map(|f| ShapeMap::of(*f));
-        stated.next().unwrap_or_default()
+        let fills = (self.changes == Some(0)).then_some(ShapeMap::Fills);
+        stated.next().or(fills).unwrap_or_default()
     }
 
     /// [`Builtin::shape`] for a call with `args` operands. It states the
@@ -964,12 +1030,6 @@ impl Builtin {
     fn effect(self, e: Effect) -> Self {
         Builtin {
             effect: Some(e),
-            ..self
-        }
-    }
-    fn route(self, r: &'static str) -> Self {
-        Builtin {
-            route: Some(r),
             ..self
         }
     }
@@ -1011,6 +1071,40 @@ impl Builtin {
             ..self
         }
     }
+    /// [`Builtin::typed`] of the parameters and the result its declaration states.
+    fn typed_as_declared(self, wrong_type: Option<RefuseType>) -> Self {
+        let f = functions::declared(self.name).expect("a declared function");
+        let params = f.params.iter().map(|(_, _, t)| t.ty()).collect();
+        self.typed(params, f.ret.ty(), wrong_type)
+    }
+    /// The signature, effect and words its declaration in `functions.vyrn` states, if it
+    /// has one.
+    fn declared(self) -> Self {
+        let Some(f) = functions::declared(self.name) else {
+            return self;
+        };
+        let params: Vec<_> = (f.params.iter())
+            .map(|(n, c, t)| (*n, *c, t.ty()))
+            .collect();
+        let sig = row(self.name, f.type_params, &params, f.ret.ty(), &[]);
+        Builtin {
+            sig: Some(match self.needs {
+                Some((param, bound)) => bounded(sig, param, bound),
+                None => sig,
+            }),
+            effect: f.effect,
+            says: Some(Says::Words(f.doc)),
+            ..self
+        }
+    }
+    /// Bounds the type parameter `param` of its declaration by `bound`, which no source
+    /// can spell.
+    fn needs(self, param: &'static str, bound: &'static str) -> Self {
+        Builtin {
+            needs: Some((param, bound)),
+            ..self
+        }
+    }
     /// Passes a refused operand after the first `n` ([`Typed::stops`]).
     fn stops(mut self, n: usize) -> Self {
         if let Some(t) = &mut self.typed {
@@ -1030,9 +1124,10 @@ impl Builtin {
             ..self
         }
     }
-    fn home(self, spec: &'static str) -> Self {
+
+    fn changes(self, operand: usize) -> Self {
         Builtin {
-            home: Some(spec),
+            changes: Some(operand),
             ..self
         }
     }
@@ -1040,7 +1135,7 @@ impl Builtin {
 
 /// The rows. Completion offers a shape's methods in this order.
 fn table() -> Vec<Builtin> {
-    use crate::effects::Effect::{Args, GenOnly, ReadInput, Trap, WriteOutput};
+    use crate::effects::Effect::{GenOnly, Trap};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
     use Type::{Bool, Int, Unit};
@@ -1054,26 +1149,13 @@ fn table() -> Vec<Builtin> {
         bits: 8,
         signed: false,
     };
-    let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
-    let lists = &[Array, ArrayN, SmallArray];
+    let lists = &[Array, ArrayN, BoundedArray];
     // A method on a number that is one instruction at each type its homes
     // declare it on. Narrower integers have none: they live in an `i32` that
     // `clz` would count from bit 31.
     let unary = |n| b(n).takes(&[1], takes_none);
     // A function of `Simd`, which the checker types from the vector's own type.
     let vector = |n| b(n).spec(Spec::Lanes);
-    let code = || Type::Named("Code".into());
-    let level = |name| {
-        b(name)
-            .sig(row(
-                name,
-                &[],
-                &[("l", Read, Type::Logger), ("m", Read, str_())],
-                Unit,
-                &[],
-            ))
-            .effect(WriteOutput)
-    };
     let mut rows = vec![
         // The pushed value goes into the array. The receiver is `read` because
         // `push` rebuilds the array rather than mutating it (see [`rebuilds`]).
@@ -1173,7 +1255,6 @@ fn table() -> Vec<Builtin> {
             arr(t()),
             &[],
         )),
-        b("@toArray").takes(&[1], takes_none),
         b("@has")
             .on(&[Map])
             .spec(Spec::Finds)
@@ -1214,45 +1295,40 @@ fn table() -> Vec<Builtin> {
             .says(Says::Member(Role::Show, 0)),
         b("close").sig(row("close", &["T"], &[("s", Consume, stm(t()))], Unit, &[])),
     ];
-    // A seeded row is matched by name, so the unlexable `@info` keeps a user
-    // `fn info(..)` from inheriting the log contract.
-    rows.extend(crate::ast::LOG_LEVELS.iter().map(|&l| level(l)));
     rows.extend([
         // A deep copy of an owned heap value. Completion offers it where the
         // type owns heap by its shape; on a scalar it is the identity.
         b("@copy")
             .takes(&[1], takes_none)
-            .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
+            .on(&[Shape::Str, Array, ArrayN, BoundedArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
             .says(Says::Member(Role::Copy, 0)),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
-        b("@tally")
-            .sig(row(
-                "@tally",
-                &["K"],
-                &[
-                    ("m", Read, Type::map(k(), Int)),
-                    ("k", Read, k()),
-                    ("n", Read, Int),
-                ],
-                Type::map(k(), Int),
-                &[],
-            )),
+        b("@tally").sig(row(
+            "@tally",
+            &["K"],
+            &[
+                ("m", Read, Type::map(k(), Int)),
+                ("k", Read, k()),
+                ("n", Read, Int),
+            ],
+            Type::map(k(), Int),
+            &[],
+        )),
         // A hit compares the bytes in place; a miss builds the String key once
         // and traps on invalid UTF-8.
-        b("@tallyBytes")
-            .sig(row(
-                "@tallyBytes",
-                &[],
-                &[
-                    ("m", Read, Type::map(str_(), Int)),
-                    ("w", Read, arr(u8_())),
-                    ("n", Read, Int),
-                ],
-                Type::map(str_(), Int),
-                &[],
-            )),
+        b("@tallyBytes").sig(row(
+            "@tallyBytes",
+            &[],
+            &[
+                ("m", Read, Type::map(str_(), Int)),
+                ("w", Read, arr(u8_())),
+                ("n", Read, Int),
+            ],
+            Type::map(str_(), Int),
+            &[],
+        )),
         // Value methods, not `Simd.lane(v, k)`: a value-receiver method name is
         // a global default, and `min`/`max`/`abs` are `std/math` exports, so the
         // rest of the vector surface is on the type name. `anyTrue` and
@@ -1263,18 +1339,24 @@ fn table() -> Vec<Builtin> {
             .takes(&[2], |_, _, got| rule!(LaneArity, got)),
         b("@replaceLane")
             .indexes(Indexes::Lane)
-            .takes(&[3], |_, _, got| rule!(ReplaceLaneArity, got = got.saturating_sub(1))),
-        b("@anyTrue")
-            .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
-        b("@allTrue")
-            .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
-        b("@total")
-            .takes(&[1], |_, _, got| rule!(TotalArity, got = got.saturating_sub(1))),
-        b("@select")
-            .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
+            .takes(&[3], |_, _, got| {
+                rule!(ReplaceLaneArity, got = got.saturating_sub(1))
+            }),
+        b("@anyTrue").takes(&[1], |n, _, got| {
+            rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))
+        }),
+        b("@allTrue").takes(&[1], |n, _, got| {
+            rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))
+        }),
+        b("@total").takes(&[1], |_, _, got| {
+            rule!(TotalArity, got = got.saturating_sub(1))
+        }),
+        b("@select").takes(&[3], |_, _, got| {
+            rule!(SelectArity, got = got.saturating_sub(1))
+        }),
         vector("@simd_of"),
         vector("@simd_load").indexes(Indexes::Lanes),
-        vector("@simd_store").indexes(Indexes::Lanes),
+        vector("@simd_store").indexes(Indexes::Lanes).changes(0),
         vector("@simd_splat"),
         // `min` and `max` follow IEEE-754-2019 `minimum` (wasm's rule): NaN
         // propagates and `-0.0 < +0.0`. Not `minNum` (`llvm.minnum`,
@@ -1295,9 +1377,7 @@ fn table() -> Vec<Builtin> {
         // lend and its result is owned. One row serves both arities: the
         // offsets change nothing about ownership.
         b("bytes")
-            .sig(row("bytes", &[], &[("s", Read, str_())], arr(u8_()), &[]))
             .spec(Spec::Builds)
-            .says(Says::Words("The bytes of `s`, copied into a new array. `bytes(s, from, to)` copies only the bytes from `from` up to `to`, without `to`."))
             .takes(&[1, 3], |_, _, got| rule!(BytesArity, got))
             .typed(
                 vec![str_(), Int, Int],
@@ -1309,26 +1389,6 @@ fn table() -> Vec<Builtin> {
             )
             .stops(1)
             .indexes(Indexes::Bytes),
-        // A String cut from a String at two character boundaries is valid UTF-8
-        // with no NUL, so the copy runs no check. The range is the `bytes`
-        // row's check; a cut on a continuation byte is `None`. `String.slice` in
-        // `std/strings` is the one caller, after its own checks.
-        b("stringOf")
-            .sig(row(
-                "stringOf",
-                &[],
-                &[("s", Read, str_()), ("start", Read, Int), ("end", Read, Int)],
-                opt(str_()),
-                &[],
-            ))
-            .spec(Spec::Builds)
-            .indexes(Indexes::Bytes)
-            .home("std/strings")
-            .says(Says::Words("The bytes of `s` from `start` up to `end` as a `String`, or `None` if one of them is inside a character. Only `std/strings` calls it: write `s.slice(start, end)`.")),
-        b("logger")
-            .says(Says::Words("A `Logger` that writes its lines under `name`."))
-            .sig(row("logger", &[], &[("name", Read, str_())], Type::Logger, &[]))
-            .spec(Spec::Logs),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
         // with the message alone, for the loader to stamp.
@@ -1337,89 +1397,24 @@ fn table() -> Vec<Builtin> {
             .effect(Trap)
             .takes(&[1, 2], panic_arity)
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
-        b("blackBox").takes(&[1], takes_one)
-            .sig(row("blackBox", &["T"], &[("x", Read, t())], t(), &[]))
-            .spec(Spec::Barrier),
-        // A stream's close frees what its producer was handed (the array's
-        // buffer, or the step's capture block), so the argument is consumed.
-        // A producer builds the stream's six-word header.
-        b("fromArray")
-            .sig(row(
-                "fromArray",
-                &["T"],
-                &[("xs", Consume, arr(t()))],
-                stm(t()),
-                &[],
-            ))
-            .spec(Spec::Builds)
-            .says(Says::Words("A stream of the elements of an array, which moves into it.")),
-        // The pull producer: the stream carries a cursor (`slot`, `gen`) into a
-        // slab in `std/stream`, and every `next` hands it to `step`. The runtime
-        // dispatches by the step's signature, so it must depend on the element
-        // type alone. The step's third argument, `closing`, is true exactly once,
-        // when `close` asks it to give its slot back.
-        b("fromStep")
-            .sig(row(
-                "fromStep",
-                &["T"],
-                &[
-                    ("slot", Read, Int),
-                    ("gen", Read, Int),
-                    ("step", Consume, step()),
-                ],
-                stm(t()),
-                &[],
-            ))
-            .spec(Spec::Builds)
-            .says(Says::Words("A stream that asks `step` for each value. Only `std/stream` calls it: write `unfold`.")),
-        // The box's address is an `Int64` and says nothing of `T`, so a call
-        // anywhere but `std/stream` could read the stream at any type.
-        b("boxStream")
-            .sig(row("boxStream", &["T"], &[("s", Consume, stm(t()))], Int, &[]))
-            .spec(Spec::Effect(Int))
-            .home("std/stream")
-            .says(Says::Words("Stores a stream in memory and returns its address. Only `std/stream` calls it.")),
-        // `std/order`'s `before` is the one caller: the core lowers each call
-        // into the order's key reads and compares (`vyrn_lower::core`), so no
-        // engine sees it.
-        b(crate::order::BEFORE_BUILTIN)
-            .sig(row(
-                crate::order::BEFORE_BUILTIN,
-                &["O"],
-                &[("a", Read, elem_of_o()), ("b", Read, elem_of_o())],
-                Bool,
-                &[],
-            ))
-            .home(crate::order::SPEC)
-            .says(Says::Words("Whether `a` comes before `b` in the order `O`. Only `std/order` calls it: write `before`.")),
-        // The argument is an address, so nothing is consumed; the result's
-        // stream type carries the disposal obligation.
-        b("unboxStream").takes(&[1], takes_one)
-            .sig(row("unboxStream", &["T"], &[("a", Read, Int)], stm(t()), &[]))
-            .spec(Spec::Builds)
-            .home("std/stream")
-            .says(Says::Words("The stream stored at an address. Only `std/stream` calls it.")),
-        b("pullAt")
-            .takes(&[1], takes_one)
-            .spec(Spec::Builds)
-            .home("std/stream")
-            .says(Says::Words("The next value of the stream stored at an address. Only `std/stream` calls it.")),
+        b("blackBox").takes(&[1], takes_one).spec(Spec::Barrier),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
         // The copy of a value that holds a type with an `impl Copy`, which the core
         // writes for `@copy`. It states no clause, because that `impl` answers what it
         // likes.
-        b("@copyParts").takes(&[1], takes_none).spec(Spec::OwnType).fresh(),
+        b("@copyParts")
+            .takes(&[1], takes_none)
+            .spec(Spec::OwnType)
+            .fresh(),
         // `@copyFrom` as `@copyParts` is `@copy`.
-        b("@copyFromParts")
-            .spec(Spec::Rebuilds)
-            .sig(row(
-                "@copyFromParts",
-                &["T"],
-                &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
-                arr(t()),
-                &[],
-            )),
+        b("@copyFromParts").spec(Spec::Rebuilds).sig(row(
+            "@copyFromParts",
+            &["T"],
+            &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
+            arr(t()),
+            &[],
+        )),
         // String `a + b` keys its operands' releases at this row, and an
         // interpolation each of its pieces at `a`.
         b("@concat").fresh().spec(Spec::Joins).sig(row(
@@ -1429,157 +1424,72 @@ fn table() -> Vec<Builtin> {
             str_(),
             &[],
         )),
-        // Every allocating builtin needs a row, or an unannotated binding to its
-        // result has no type and leaks. `toJson`'s parameter is a union: inert.
-        b("toJson")
-            .says(Says::Words("`x` as JSON text, its fields in the order the type declares them."))
-            .takes(&[1], |_, _, got| rule!(ToJsonArity, got))
-            .sig(row("toJson", &[], &[("x", Read, Unit)], str_(), &[])),
-        // Both fold to literals, whose release is a no-op (`cap == 0`); the
-        // rows exist so the declared reading names the type at every site.
-        b("jsonSchema")
-            .says(Says::Words("The JSON Schema document of the type `T`.")).sig(row("jsonSchema", &["T"], &[], str_(), &[])),
-        b("schemaOf")
-            .says(Says::Words("What the declaration of the type `T` states: its name, its doc, its bounds and its pattern.")).sig(row(
-            "schemaOf",
-            &["T"],
-            &[],
-            Type::Named("Schema".into()),
-            &[],
-        )),
-        b("fromJson")
-            .says(Says::Words("The value that the JSON text `s` holds, checked against every `where` of `T`, or a list of all problems with their paths.")).sig(bounded(
-            row(
-                "fromJson",
-                &["T"],
-                &[("s", Read, str_())],
-                Type::app("Validation", [t()]),
-                &[],
-            ),
-            "T",
-            DECODABLE,
-        )),
-        // I/O: every result, error half included, is the caller's. Each routes
-        // to a typed function over `std/runtime`'s untyped bodies; a generator
-        // host reads a resource through the loader's resolver instead of WASI.
-        b("args")
-            .says(Says::Words("The arguments after the program's name."))
-            .sig(row("args", &[], &[], arr(str_()), &[]))
-            .route("runtime$argsV")
-            .effect(Args),
-        b("readLine")
-            .says(Says::Words("The next line of standard input, or `None` at its end."))
-            .sig(row("readLine", &[], &[], opt(str_()), &[]))
-            .route("runtime$readLineV")
-            .effect(ReadInput),
-        b("writeStdout")
-            .says(Says::Words("Writes bytes to standard output, with no newline."))
-            .sig(row("writeStdout", &[], &[("b", Read, arr(u8_()))], Unit, &[]))
-            .route("runtime$writeStdoutV")
-            .effect(WriteOutput),
+        b("toJson").takes(&[1], |_, _, got| rule!(ToJsonArity, got)),
+        // Both fold to literals, whose release is a no-op (`cap == 0`).
+        b("jsonSchema"),
+        b("schemaOf"),
+        b("fromJson").needs("T", DECODABLE),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
-        b("appPath")
-            .says(Says::Words("The path `p` of an input as seen from the project's directory, the same for every file that names it."))
-            .sig(row("appPath", &[], &[("p", Read, str_())], str_(), &[]))
-            .gen_route("runtime$appPathGenV")
-            .effect(GenOnly),
-        b("moduleInterface")
-            .sig(row(
-                "moduleInterface",
-                &[],
-                &[("p", Read, str_())],
-                Type::Named("ModuleInterface".into()),
-                &[],
-            ))
-            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE))
-            .effect(GenOnly),
-        b("moduleCode")
-            .sig(row(
-                "moduleCode",
-                &[],
-                &[("p", Read, str_())],
-                Type::Named("ModuleCode".into()),
-                &[],
-            ))
-            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE))
-            .effect(GenOnly),
+        b("appPath").gen_route("runtime$appPathGenV"),
+        b("moduleInterface").spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE)),
+        b("moduleCode").spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE)),
         // The argument is a contract name, not a value: inert. The checker
         // refuses anything but a declared contract name.
-        b("contractOf")
-            .sig(row(
-                "contractOf",
-                &[],
-                &[("c", Read, Unit)],
-                Type::Named("ContractInfo".into()),
-                &[],
-            ))
-            .effect(GenOnly),
+        b("contractOf"),
         b("lex")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_LEX))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("Token".into())), None),
+            .typed_as_declared(None),
         b("vyrnModule")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_MODULE))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
+            .typed_as_declared(None),
         b("vyrnType")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_VYRN_TYPE))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("VyrnNode".into())), None),
+            .typed_as_declared(None),
         b("testImports")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_TEST_IMPORTS))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Int), None),
+            .typed_as_declared(None),
         b("codeRuns")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], arr(Type::Named("CodeRun".into())), None),
+            .typed_as_declared(None),
         // The parser a grammar writes, or the report of why it writes none.
         b("syntaxParser")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], code(), None),
+            .typed_as_declared(None),
         // The reports of a grammar's refusals, as a module over its parser.
         b("syntaxReporter")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], code(), None),
+            .typed_as_declared(None),
         b("render")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![code()], str_(), Some(|_, _, _, t| rule!(RenderType, t)))
+            .typed_as_declared(Some(|_, _, _, t| rule!(RenderType, t)))
             .stops(0),
         b("name")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[1], takes_one)
-            .typed(vec![str_()], Type::Named("Name".into()), None),
+            .typed_as_declared(None),
         b("diag")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[3], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![str_(), str_(), str_()], code(), None),
+            .typed_as_declared(None),
         // Input copied as code, checked against the bytes the host read.
         b("codeAt")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[4], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![str_(), Int, Int, str_()], code(), None),
+            .typed_as_declared(None),
         // Where errors in a `Code` show; never its author.
         b("at")
             .spec(Spec::Host)
-            .effect(GenOnly)
             .takes(&[4], |n, want, got| rule!(GenArity, name = n, want, got))
-            .typed(vec![code(), str_(), Int, Int], code(), None),
+            .typed_as_declared(None),
         b(crate::ast::QUOTE).spec(Spec::Host).effect(GenOnly),
         b(crate::checker::GEN_REFLECT).spec(Spec::Host),
         b(crate::checker::GEN_NEXT_INT).spec(Spec::Host),
@@ -1587,6 +1497,7 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_CODE).spec(Spec::Host),
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
     ]);
+    rows = rows.into_iter().map(Builtin::declared).collect();
     // A row's spec has one home: its builder, its first declaration in
     // METHODS, or else the operand types `typed` states.
     for (i, row) in rows.iter_mut().enumerate() {
@@ -1611,6 +1522,9 @@ pub fn intrinsics() -> &'static [Function] {
         let sources = [
             include_str!("../../../std/io.vyrn"),
             include_str!("../../../std/assert.vyrn"),
+            include_str!("../../../std/stream.vyrn"),
+            include_str!("../../../std/strings.vyrn"),
+            include_str!("../../../std/order.vyrn"),
         ];
         (sources.iter())
             .flat_map(|src| {
@@ -1682,7 +1596,7 @@ pub fn home_built_in_methods(
 }
 
 /// The members of std/arrayprotocols' impls (`Resizable` and `Store`), each as
-/// its owner's method (`SmallArray.push`) with its protocol member's clause
+/// its owner's method (`BoundedArray.push`) with its protocol member's clause
 /// and, where it writes none, its doc.
 fn built_in_methods() -> impl Iterator<Item = Function> {
     let ArrayProtocols { impls, protocols } = array_protocols();
@@ -1920,6 +1834,16 @@ pub struct IntrinsicOp {
     /// The function a generator host calls instead, which reads through the
     /// loader's resolver; `None` where the run's route serves both.
     pub gen_route: Option<&'static str>,
+    /// The check a call owes on its operands ([`indexes`]).
+    pub indexes: Option<Indexes>,
+}
+
+/// The check a call of the builtin or intrinsic `name` owes on its operands.
+pub fn indexes(name: &str) -> Option<Indexes> {
+    match builtin(name) {
+        Some(b) => b.indexes,
+        None => intrinsic_op(name)?.indexes,
+    }
 }
 
 impl IntrinsicOp {
@@ -1950,11 +1874,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             name,
             spec,
             gen_route: None,
+            indexes: None,
         };
         let routed = |name, run, gen_route| IntrinsicOp {
             name,
             spec: Spec::Routes(run),
             gen_route,
+            indexes: None,
         };
         let bytes = Type::array(uint(8));
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
@@ -1965,9 +1891,26 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("num$float64Bits", Spec::Typed(vec![Float], uint(64))),
             op("num$float64FromBits", Spec::Typed(vec![uint(64)], Float)),
             op("text$stringFromBytes", Spec::Builds),
+            // A copy with no UTF-8 check: a cut at two character boundaries is valid.
+            IntrinsicOp {
+                indexes: Some(Indexes::Bytes),
+                ..op("stringOf", Spec::Builds)
+            },
+            // A producer builds the stream's six-word header. `close` frees what the
+            // producer was handed, the array's buffer or the step's capture block. The
+            // runtime dispatches a pull by the step's signature.
+            op("fromArray", Spec::Builds),
+            op("fromStep", Spec::Builds),
+            op("boxStream", Spec::Effect(Type::Int)),
+            op("unboxStream", Spec::Builds),
+            op("pullAt", Spec::Builds),
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
+            // Its `bounded`: the elements of an inline array, moved the same way.
+            op("bounded", Spec::Builds),
+            // Its `heaped`: the elements of a `BoundedArray`, moved into a block.
+            op("heaped", Spec::Builds),
             op("panic", Spec::Traps(None)),
             op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),
@@ -1989,6 +1932,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
+            op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
@@ -2004,10 +1948,15 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             ),
             // The built-in `Hashable` impls (`std/builtins`): a call of
             // `hash` by name runs the body a map's lane mixes the key with.
-            routed("Hashable$Int64$hash", "runtime$hashInt64V", None),
+            routed("Hashable$IntN$hash", "runtime$hashInt64V", None),
+            routed("Hashable$UIntN$hash", "runtime$hashInt64V", None),
+            routed("Hashable$Bool$hash", "runtime$hashBoolV", None),
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("env$env", "runtime$envV", None),
             routed("crypto$randomBytes", "runtime$randomBytesV", None),
+            routed("env$args", "runtime$argsV", None),
+            routed("readLine", "runtime$readLineV", None),
+            routed("writeStdout", "runtime$writeStdoutV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeBytes", "runtime$writeFileBytesV", None),
             routed("fs$appendBytes", "runtime$appendFileBytesV", None),
@@ -2060,7 +2009,7 @@ pub fn builtin(name: &str) -> Option<&'static Builtin> {
 
 /// The index in [`builtins`] of the row `name` keys, in constant time.
 pub fn row_of(name: &str) -> Option<usize> {
-    static BY_NAME: OnceLock<std::collections::HashMap<&'static str, usize>> = OnceLock::new();
+    static BY_NAME: OnceLock<crate::hash::QuickMap<&'static str, usize>> = OnceLock::new();
     let at = BY_NAME.get_or_init(|| {
         builtins()
             .iter()
@@ -2105,11 +2054,11 @@ impl Method {
 }
 
 /// The key of the receiver type `ty` in [`METHODS`]: its home's type key, or
-/// for an `Array<T, N>` or a `SmallArray`, which share the home of `Array`,
+/// for an `Array<T, N>` or a `BoundedArray`, which share the home of `Array`,
 /// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::BoundedArray)), _) => {
             Some(k.key())
         }
         t => crate::types::built_in_key(t),
@@ -2185,6 +2134,9 @@ pub enum Away {
     Count,
     /// Ends the device's hold.
     Forget,
+    /// The array itself, a table of words the library's host has read and may have changed. It
+    /// names no array a device holds.
+    Ask,
 }
 
 /// What a builtin's specification row states about its operands and its
@@ -2256,11 +2208,6 @@ pub enum Spec {
     /// call releases it (`close`), or boxes it and answers the box's address
     /// (`boxStream`).
     Effect(Type),
-    /// The logging facade. `logger(name)` hands its String back as the
-    /// `Logger`. A level takes a `Logger` and a message and writes the line,
-    /// or nothing below the build's threshold; both operands are evaluated
-    /// either way.
-    Logs,
     /// The head of a `for` over a stream: advances the receiver in place and
     /// answers whether an element came. A read of the stream at the call's
     /// own name is that element.
@@ -2282,11 +2229,13 @@ pub enum Spec {
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
-    /// `std/kernels`'s `runLanes(n, keep, f, code)`: the results of a device's lanes of `f`,
-    /// which `code` computes, or an empty array with room for them where none ran it.
+    /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
+    /// which `code` computes, or an empty array with room for them where none ran it. `host` is
+    /// the library's function that passes the work to the device.
     Kernels,
-    /// `std/kernels`'s `laneTurns(with)`: the `jobs` of a loop whose turns are a device's lanes,
-    /// a number below 0 that says which translator writes them.
+    /// `std/gpu`'s `laneTurns(device, with, host)`: the `jobs` of a loop whose turns are a
+    /// device's lanes, a number below 0 that says which device's and which translator writes
+    /// them.
     DeviceTurns,
     /// An operation of `std/kernels` on an array a device holds.
     Away(Away),
@@ -2323,9 +2272,10 @@ pub fn returns() -> impl Iterator<Item = (&'static str, &'static Type)> {
 
 /// The capability parameter `i` of `name` declares.
 pub fn capability(name: &str, i: usize) -> Option<Capability> {
-    signature(name)
-        .and_then(|f| f.params.get(i))
-        .map(|p| p.capability)
+    match signature(name) {
+        Some(f) => f.params.get(i).map(|p| p.capability),
+        None => (builtin(name)?.changes == Some(i)).then_some(Capability::Modify),
+    }
 }
 
 /// Whether `name` rebuilds its receiver: the first parameter has the result's
@@ -2340,7 +2290,7 @@ pub fn rebuilds(name: &str) -> bool {
         && matches!(
             f.ret,
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
                 | Type::App(Head::Intrinsic(Intrinsic::Map), _)
         )
 }
@@ -2426,11 +2376,11 @@ mod tests {
                 "Array.push",
                 "Array.pop",
                 "Array.swapRemove",
-                "SmallArray.push",
-                "SmallArray.pop",
-                "SmallArray.swapRemove",
+                "BoundedArray.push",
+                "BoundedArray.pop",
+                "BoundedArray.swapRemove",
                 "Array.replace",
-                "SmallArray.replace",
+                "BoundedArray.replace",
                 "ArrayN.replace"
             ]
         );
@@ -2517,7 +2467,6 @@ mod tests {
         let recv = f.params.first()?;
         Some(match (&recv.ty, recv.capability) {
             (t, _) if crate::vector::of(t).is_some() => Spec::Lanes,
-            (Type::Logger, _) => Spec::Logs,
             (_, Capability::Consume) => Spec::Effect(f.ret.clone()),
             (t, _) if t.is_scalar() && f.params.len() == 1 && f.ret == *t => {
                 Spec::Unary(owners.to_vec())
@@ -2566,7 +2515,6 @@ mod tests {
     fn spec_code(s: &Spec) -> String {
         match s {
             Spec::Lanes => "Spec::Lanes".into(),
-            Spec::Logs => "Spec::Logs".into(),
             Spec::Removes => "Spec::Removes".into(),
             Spec::Rebuilds => "Spec::Rebuilds".into(),
             Spec::Finds => "Spec::Finds".into(),
@@ -2690,7 +2638,7 @@ mod tests {
             .map(|(t, spec)| (t.to_string(), spec.to_string()))
             .collect();
         assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
-        let (mut fresh, mut built) = (Vec::new(), Vec::new());
+        let mut fresh = Vec::new();
         for (stem, program) in std_modules() {
             if TYPE_HOMES
                 .iter()
@@ -2719,30 +2667,17 @@ mod tests {
                     let rows = (imp.methods.iter().chain(&imp.places))
                         .filter(|m| m.params.first().is_some_and(|p| p.name == "self"))
                         .map(|m| (key.to_string(), m.name.to_string()));
-                    match program.globals.is_empty() {
-                        true => fresh.extend(rows),
-                        false => built.extend(rows),
+                    if program.globals.is_empty() {
+                        fresh.extend(rows);
                     }
                 }
             }
         }
         fresh.sort();
-        built.sort();
-        let rows = |t: &[(&str, &str)]| -> Vec<(String, String)> {
-            t.iter()
-                .map(|(t, f)| (t.to_string(), f.to_string()))
-                .collect()
-        };
-        assert_eq!(
-            rows(TYPE_HOME_FNS),
-            fresh,
-            "touch vyrn-frontend/build.rs to rerun it"
-        );
-        assert_eq!(
-            rows(TYPE_HOME_BUILT_FNS),
-            built,
-            "touch vyrn-frontend/build.rs to rerun it"
-        );
+        let built: Vec<(String, String)> = (TYPE_HOME_FNS.iter())
+            .map(|(t, f)| (t.to_string(), f.to_string()))
+            .collect();
+        assert_eq!(built, fresh, "touch vyrn-frontend/build.rs to rerun it");
     }
 
     /// [`BUILT_IN`] is each impl of std whose members are intrinsic: a
@@ -2827,6 +2762,44 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         );
         pin_table("src/prelude/built_in.rs", &fresh);
     }
+
+    /// [`limits`] is the `where` of each `intrinsic type` of std that states one,
+    /// read from source because the parser keeps none.
+    #[test]
+    fn the_limits_are_fresh() {
+        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let mut rows = Vec::new();
+        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
+            let src =
+                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+            let Ok(tokens) = crate::lexer::lex(&src) else {
+                continue;
+            };
+            let Ok(program) = crate::parser::parse(tokens) else {
+                continue;
+            };
+            for t in program.intrinsic_types {
+                let Some(limit) = &t.limit else { continue };
+                let params: Vec<String> = t.type_params.iter().map(|p| p.to_string()).collect();
+                let text = format!(
+                    "type {}<{}> = Int64 where {}",
+                    t.name,
+                    params.join(", "),
+                    crate::checker::pred_summary(limit)
+                );
+                rows.push((t.name, text));
+            }
+        }
+        rows.sort();
+        let mut out = String::from(LIMITS_HEADER);
+        for (name, text) in rows {
+            out.push_str(&format!("    ({name:?}, {text:?}),\n"));
+        }
+        out.push_str("];\n");
+        pin_table("src/prelude/limits.rs", &out);
+    }
+
+    const LIMITS_HEADER: &str = "// Written by prelude::tests::the_limits_are_fresh from the std homes.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\n/// Each `intrinsic type` whose declaration states a `where` on its parameters, by\n/// name, as the declaration a program would write.\n#[rustfmt::skip]\npub const LIMITS: &[(&str, &str)] = &[\n";
 
     /// [`layouts`] is the fields of each `intrinsic type` of std that states
     /// them, in declared order, with one index constant per field. They are
@@ -2994,6 +2967,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "FromNat",
                 "Contains",
                 "Lanes",
+                "FromItems",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3034,6 +3008,93 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         );
     }
 
+    /// The [`Ty`] that spells `t`, as source.
+    fn ty_code(t: &Type) -> String {
+        let list =
+            |ts: &mut dyn Iterator<Item = &Type>| ts.map(ty_code).collect::<Vec<_>>().join(", ");
+        match t {
+            Type::Param(n) => format!("Ty::Param({n:?})"),
+            Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
+            Type::Named(n) => format!("Ty::Named({n:?})"),
+            Type::App(Head::Param(h), args) => {
+                let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
+                format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
+            }
+            Type::App(Head::Decl(h), args) => {
+                let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
+                format!(
+                    "Ty::Declared {{ head: {h:?}, args: &[{}] }}",
+                    list(&mut args)
+                )
+            }
+            Type::Fn(ps, r) => {
+                format!(
+                    "Ty::Fn {{ params: &[{}], ret: &{} }}",
+                    list(&mut ps.iter()),
+                    ty_code(r)
+                )
+            }
+            t if t.array_of().is_some() => {
+                format!("Ty::Array(&{})", ty_code(t.array_of().unwrap()))
+            }
+            Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                let len = args[1]
+                    .norm()
+                    .and_then(|n| n.as_param().map(|n| n.to_string()));
+                let len = len.expect("a length that is a constant parameter");
+                let elem = ty_code(args[0].ty().expect("an element type"));
+                format!("Ty::Inline {{ elem: &{elem}, len: {len:?} }}")
+            }
+            t => {
+                assert!(
+                    t.children().next().is_none(),
+                    "a prelude signature spells {t}"
+                );
+                format!("Ty::Of(Type::{t:?})")
+            }
+        }
+    }
+
+    /// [`functions`] holds each declaration of `functions.vyrn`, and each has a row.
+    #[test]
+    fn the_function_table_is_fresh() {
+        let source = include_str!("functions.vyrn");
+        let tokens = crate::lexer::lex(source).expect("the declarations lex");
+        let (program, errors) = crate::parser::parse_accum(tokens);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut fresh = String::from("// Written by prelude::tests::the_function_table_is_fresh from functions.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Declared, Ty};\nuse crate::ast::{Capability, Type};\nuse crate::effects::Effect;\n\n/// The declaration of the function `name`.\npub(super) fn declared(name: &str) -> Option<&'static Declared> {\n    FUNCTIONS.iter().find(|f| f.name == name)\n}\n\n#[rustfmt::skip]\nstatic FUNCTIONS: &[Declared] = &[\n");
+        for f in &program.functions {
+            assert!(builtin(&f.name).is_some(), "`{}` has no row", f.name);
+            let binder: Vec<String> = (f.type_params.iter())
+                .map(|p| format!("{:?}", p.name))
+                .collect();
+            let params: Vec<String> = (f.params.iter())
+                .map(|p| {
+                    let (name, cap) = (&p.name, p.capability);
+                    format!("({name:?}, Capability::{cap:?}, {})", ty_code(&p.ty))
+                })
+                .collect();
+            let effect = match &f.effects[..] {
+                [] => "None".to_string(),
+                [e] => {
+                    let e = Effect::of_word(e).expect("an effect");
+                    format!("Some(Effect::{e:?})")
+                }
+                more => panic!("`{}` has {} effects, and a row has one", f.name, more.len()),
+            };
+            fresh += &format!(
+                "    Declared {{ name: {:?}, type_params: &[{}], params: &[{}], ret: {}, effect: {effect}, doc: {:?} }},\n",
+                f.name.to_string(),
+                binder.join(", "),
+                params.join(", "),
+                ty_code(&f.ret),
+                f.doc.as_deref().map(one_line).expect("a doc"),
+            );
+        }
+        fresh += "];\n";
+        pin_table("src/prelude/functions.rs", &fresh);
+    }
+
     /// [`PROTOCOLS`] is the prelude's protocol section as the parser reads
     /// it, each role names its protocol, and a lazy parse of one protocol
     /// equals the full parse.
@@ -3042,41 +3103,11 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         let tokens = crate::lexer::lex(PRELUDE_SRC).expect("the prelude lexes");
         let parsed = crate::parser::parse_bare(tokens).0.protocols;
         let section = PRELUDE_SRC.find("\nprotocol ").expect("a protocol") + 1;
-        fn ty(t: &Type) -> String {
-            let list =
-                |ts: &mut dyn Iterator<Item = &Type>| ts.map(ty).collect::<Vec<_>>().join(", ");
-            match t {
-                Type::Param(n) => format!("Ty::Param({n:?})"),
-                Type::Named(n) if n == crate::ast::SELF => "Ty::Implementer".to_string(),
-                Type::Named(n) => format!("Ty::Named({n:?})"),
-                Type::App(Head::Param(h), args) => {
-                    let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
-                    format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
-                }
-                Type::Fn(ps, r) => {
-                    format!(
-                        "Ty::Fn {{ params: &[{}], ret: &{} }}",
-                        list(&mut ps.iter()),
-                        ty(r)
-                    )
-                }
-                t if t.array_of().is_some() => {
-                    format!("Ty::Array(Type::{:?})", t.array_of().unwrap())
-                }
-                t => {
-                    assert!(
-                        t.children().next().is_none(),
-                        "a prelude signature spells {t}"
-                    );
-                    format!("Ty::Of(Type::{t:?})")
-                }
-            }
-        }
         let mut rows = String::new();
         for p in &parsed {
             let assoc: Vec<String> = (p.assoc.iter())
                 .map(|(a, d)| match d {
-                    Some(d) => format!("({a:?}, Some({}))", ty(d)),
+                    Some(d) => format!("({a:?}, Some({}))", ty_code(d)),
                     None => format!("({a:?}, None)"),
                 })
                 .collect();
@@ -3099,7 +3130,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                         "Some((Capability::{:?}, {}))",
                         r.cap,
                         r.ty.as_ref()
-                            .map_or("None".into(), |t| format!("Some({})", ty(t)))
+                            .map_or("None".into(), |t| format!("Some({})", ty_code(t)))
                     ),
                 };
                 let binder: Vec<String> = (m.type_params.iter())
@@ -3111,12 +3142,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                             })
                             .map(|b| format!("{:?}", b.protocol))
                             .collect();
-                        let ctor = tp.kind == crate::ast::Kind::Ctor;
-                        format!("({:?}, {ctor}, &[{}])", tp.name, bounds.join(", "))
+                        let bounds = bounds.join(", ");
+                        format!("({:?}, Kind::{:?}, &[{bounds}])", tp.name, tp.kind)
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
-                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty(t)))
+                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty_code(t)))
                     .collect();
                 let cap = |c: Option<Capability>| {
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
@@ -3127,7 +3158,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     m.doc.as_deref().map(one_line).unwrap_or_default(),
                     binder.join(", "),
                     params.join(", "),
-                    ty(&m.ret),
+                    ty_code(&m.ret),
                     cap(m.result_cap),
                     m.line
                 );
@@ -3194,32 +3225,19 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes, FromItems,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
     }
 
-    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
-
-    /// A row is matched by call name, so a user function with that name would
-    /// inherit its contract.
-    #[test]
-    fn every_seeded_name_is_reserved_or_unspellable() {
-        for f in all() {
-            let n = f.name.as_str();
-            assert!(
-                n.starts_with('@') || crate::checker::RESERVED.contains(&n),
-                "`{n}` has a seeded contract but is neither reserved nor \
-                 unspellable, so a user function of that name would inherit it"
-            );
-        }
-    }
+    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A pass that removes a bounds check reads the shape map; an array row
-    /// that resizes and states none makes it forget every length. A copy
-    /// states that it keeps its receiver's positions, but for one that runs an
-    /// `impl Copy`, which may answer anything.
+    /// that resizes and states none makes it forget every length. A row that
+    /// says it changes its array states one too. A copy states that it keeps
+    /// its receiver's positions, but for one that runs an `impl Copy`, which
+    /// may answer anything.
     #[test]
     fn every_array_resizing_row_states_its_shape_map() {
         let answered = ["@copyParts", "@copyFromParts"];
@@ -3232,7 +3250,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                         matches!(p.ty, Type::App(Head::Intrinsic(Intrinsic::Array), _))
                     });
             assert_eq!(
-                resizes || b.spec == Some(Spec::OwnType),
+                resizes || b.spec == Some(Spec::OwnType) || b.changes == Some(0),
                 b.shape() != ShapeMap::Unknown,
                 "`{}` resizes an array: {resizes}",
                 b.name
@@ -3306,10 +3324,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             ("toJson", "String"),
             ("jsonSchema", "String"),
             ("schemaOf", "Schema"),
-            ("args", "Array<String>"),
-            ("readLine", "Option<String>"),
-            ("writeStdout", "Unit"),
-            ("stringOf", "Option<String>"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),
             ("contractOf", "ContractInfo"),
@@ -3318,7 +3332,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         }
         assert_eq!(of("fromJson"), "Validation<T>");
         // Held back by the module doc; giving one a row is a decision.
-        for held in ["value", "@list", "pullAt"] {
+        for held in ["value", "@list"] {
             assert!(
                 !rets.iter().any(|(k, _)| *k == held),
                 "`{held}` is held back by the audit and may not answer for a call"
@@ -3328,13 +3342,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
 
     #[test]
     fn the_census_facts_are_on_the_signatures() {
-        for (name, i) in [
-            ("@push", 1),
-            ("fromArray", 0),
-            ("fromStep", 2),
-            ("close", 0),
-            ("boxStream", 0),
-        ] {
+        for (name, i) in [("@push", 1), ("close", 0)] {
             assert_eq!(
                 capability(name, i),
                 Some(Capability::Consume),

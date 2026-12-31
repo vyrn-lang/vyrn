@@ -9,11 +9,11 @@ impl Block for Aes {
     let SIZE: UInt32 = 16
 }
 
-fn take<B: Block>(b: B, xs: SmallArray<UInt8, B.SIZE>) -> Int64 {
+fn take<B: Block>(b: B, xs: BoundedArray<UInt8, B.SIZE>) -> Int64 {
     return xs.length
 }
 
 fn main() -> Int64 {
-    let xs: SmallArray<UInt8, 8> = []
+    let xs: BoundedArray<UInt8, 8> = []
     return take(Aes { key: 1 }, xs)
 }

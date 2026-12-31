@@ -418,26 +418,50 @@ impl<'a> Windows<'a> {
 pub struct Devices {
     /// Each translator the program names for such turns, and whether a row may answer turns of it.
     of: Vec<(String, Vec<bool>)>,
+    /// The function that hosts the device of each.
+    by: Vec<String>,
+    hosts: Vec<String>,
 }
 
 impl Devices {
     pub fn of(world: &World) -> Devices {
         let mut seeds: Vec<(String, Vec<FnId>)> = Vec::new();
+        let (mut by, mut hosts) = (Vec::new(), Vec::<String>::new());
         for id in (0..world.fn_rows().len()).map(FnId::nth) {
             let Some(b) = world.body_at(id) else {
                 continue;
             };
-            for with in crate::sends::translators(b) {
+            for host in crate::sends::hosts(b) {
+                if !hosts.iter().any(|h| h == host) {
+                    hosts.push(host.to_string());
+                }
+            }
+            for (with, host) in crate::sends::translators(b) {
                 match seeds.iter_mut().find(|(n, _)| n == with) {
                     Some((_, at)) => at.push(id),
-                    None => seeds.push((with.to_string(), vec![id])),
+                    None => {
+                        seeds.push((with.to_string(), vec![id]));
+                        by.push(host.to_string());
+                    }
                 }
             }
         }
         let of = seeds.into_iter();
         Devices {
             of: of.map(|(n, at)| (n, world.callers_closure(at))).collect(),
+            by,
+            hosts,
         }
+    }
+
+    /// The function that hosts the device of the turns whose `jobs` is `jobs`.
+    pub fn host(&self, jobs: i64) -> &str {
+        &self.by[(-1 - jobs) as usize]
+    }
+
+    /// The functions that host a device.
+    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+        self.hosts.iter().map(String::as_str)
     }
 
     /// The `jobs` that says a loop's turns are lanes of a kernel the translator `with` writes.

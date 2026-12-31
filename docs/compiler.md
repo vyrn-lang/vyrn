@@ -190,10 +190,10 @@ the playground serves an embedded `std/`. The loader:
   `runtime$` prefix, `std/task` with the `task$` prefix into a program that
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
-- enforces the fences: only `std/runtime` may import `std/mem`, and nothing
-  may import `std/runtime` (`runtime_fence`), or `std/c`, whose import
-  `foreign::expand` writes. The audience (`audience.rs`)
-  and the floor (`floor.rs`) fence the rest.
+- refuses an import that the module's own `export module to` or `export to` leaves out
+  (`loader::admits`). `std/mem`, `std/runtime` and `std/c` each name their importers this
+  way; `foreign::expand` writes the import of `std/c`, at no line, and it is not judged.
+  The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
 the names it references, keyed by its text, and each generator cache entry the
@@ -374,10 +374,50 @@ unlowered: the kernel reports "internal error: the core cannot state ..." and
 the emitter refuses the body. A gap is a compiler defect.
 
 `vyrn emit-lowered <file>` prints the core of the root module: the bodies the
-emitter reads (`World::body_of`), never a second build. Its format carries a
+emitter reads (`World::emitted_of`), never a second build. Its format carries a
 version line (`vyrn_lower::VERSION`) and promises no stability;
 `tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
+
+### Joined loops
+
+`vyrn_lower::join` runs one loop where the source has a loop that pushes to an
+array and a loop that reads it. Each push runs one turn of the reader, and the
+array is gone. The law is `keepsWhatIsRead`, a theorem in
+`compiler/vyrn-cli/tests/check/code_that_pushes_holds_what_is_read_of_the_array.vyrn`:
+if each push changes what is read by one step, the code that pushes may hold what
+is read in place of the array. The theorem is about a small language written in
+Vyrn. The pass checks that the rows of a body meet its premises, and no proof covers
+that check. The ownership kernel judges each joined body, and a body it refuses is
+built as written.
+
+The pass joins two loops if
+
+- only the pushes, the reader and the array's release name the array,
+- neither loop reads a name that the other writes,
+- the reader has no `break` and no `return`,
+- at most one of them prints, writes or calls what the compiler does not know, and
+  then the other always ends and cannot fail.
+
+A function that a loop calls counts with everything its body does, checks that can
+fail included.
+
+If both loops may fail, the program still fails, but the message may be the
+other loop's.
+
+A call that makes the array, or that only loops over it, has its body placed at the
+call first, if every parameter is `read` and each function argument is a lambda or a
+declared function. A chain such as `xs.map(f).filter(p).fold(0, g)` runs as one loop. A
+row between the two loops that the reader needs, such as the first value of a sum, moves
+before both if it needs no check and has no effect. The rows of a call that is not joined
+stay a call. A body grows by at most 512 placed rows, and the copies of one turn, one
+for each push after the first, add at most 256. These counts and the rows are all the
+pass reads, so two builds of one source are the same.
+
+The pass runs after the checks are decided and the releases are placed. `emit-lowered`
+prints its result, `vyrn why` and the proofs read the body before it, and
+`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
+and `examples/joinedmaps.vyrn` say of each function what stays.
 
 ## The kernel: three judgments over the core
 
@@ -392,9 +432,9 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-one
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-two
   effects: `alloc`, the I/O effects, `extern`, `foreign`, `socket`, `process`, module state, `trap`,
-  generation-only, `waits`, `net` and `unbounded`, which no atom has: a loop
+  generation-only, `waits`, `net`, `device` and `unbounded`, which no atom has: a loop
   that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `socket` or `process` also waits
   (`Effect::set`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
@@ -645,8 +685,9 @@ the window, so one constructor serves every width. A division, a call and a
 havoc are a `Forget` of what they write, then a `Suppose` of what is known of
 it. The types' windows, a callee's clause and the laws of the relations a body
 reads are supposed too: `oneWay` and `level` for an order's `before`, which
-never holds both ways and what it does not put after chains, and `inTurn` for
-`Then<A, B>`'s, which is `A`'s and then `B`'s among ties. The trusted part is
+never holds both ways and what it does not put after chains, `inTurn` for
+`Then<A, B>`'s, which is `A`'s and then `B`'s among ties, and `reverseOf` for
+`Desc<A>`'s, which is `A`'s with its operands turned round. The trusted part is
 the `Step`: that it does what the body does, and that each thing it supposes
 holds of every run.
 
@@ -693,14 +734,16 @@ the whole body without it. `World::keep_unproved` asks `vcgen::removed` for one
 proof of every removed row, each kept row assumed. A row no search shows is a
 kept one from there on, so that proof names each row it leaves out and shows
 the rest. Where a goal of no row stays open, or the proof runs past its limit,
-it asks for each half with the rest run, down to a row alone. A row no proof
+it asks for each half with the rest run, down to a row alone. The proof asks
+nothing of the result clause, which the function's own proof shows, and leaves
+out a loop's quantifier the model does not read at the instance's types. A row no proof
 shows is kept (`check::Why::NoProof`). What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows
 what the walk removed.
 
 The model has no reading yet of these shapes, so a check the walk shows there
-stays: a borrow of a global, an element of an array of arrays, a `SmallArray`,
+stays: a borrow of a global, an element of an array of arrays, a `BoundedArray`,
 a record inside an `Option`, a length two records share across a call, a
 counter that halves, and what a recursive callee keeps of an array where its
 measure is no smaller. `emit-lowered` marks each `unproven`, and the tests in
@@ -929,13 +972,15 @@ a generator (`gen::translate`), with the same cache, so a kernel seen before cos
 no run. The bodies are emitted on many threads, and a translation waits for the
 merge: the emitter leaves a hole for the bytes and their size
 (`Const::Translated`), and `Made::translation` fills it once per translator and
-code. `--set name,..` gives a build names a translator reads in
-`CheckedCode.settings`. Its answer states each it reads (`Translation.reading`), and the
-build refuses any other name.
+code. A translator reads what a build chooses from a `setting` of its own module, as any module
+does (Build settings).
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
 integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
-resolve, and allocation. The translator refuses what its target cannot do, as
+resolve, and allocation. A function's `name` and `file` are the same on every machine for one of std, so a
+translator may write its machine's own instruction where a program calls that function
+(`examples/translator.vyrn`); std/spirv replaces none, because the results may differ from the
+CPU's. The translator refuses what its target cannot do, as
 `refused(at, line, has)`, and the compiler prints that at the user's line with the
 calls that lead there. A translator that fails itself is named with the function it was
 given. Only the emitter knows which function a call hands on, so
@@ -963,9 +1008,9 @@ an integer.
 `spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
 that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
-three: NVIDIA's 610.88 lacks the first. So the host passes the module through
-`vyrn_gpu_adapt` (`gpu.c`), which refuses such a device, or removes what it
-lacks where `--set native-float` marked the module.
+three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
+through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
+lacks where `--set std/spirv.nativeFloat=true` marked the module.
 
 ### A kernel called from a program
 
@@ -974,37 +1019,62 @@ they take (`std/gpu`). `reduce` gives a lane to each full run and folds the last
 and the answers on the CPU.
 
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
-`runLanes(n, keep, f, code)` with `code` from `translated`, and each `f` gives an
+`runLanes(n, device, how, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
-`CheckedCode` has them, before the lane. The program calls the import
-`vyrn_gpu.hostLanes(code, size, spans, count, lanes, how)` with the address and the
-length of each binding, bit 0 of `how` being `keep`. The host answers 1 where a
-device ran it. On 0 the intrinsic answers an empty array. `Gpu.open()` and
+`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
+one way from a kernel to a device: the emitter knows no GPU and no import of its own.
+It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
+table is, what is asked, the devices, the lanes, how they run, where the code is and its
+size, where the memory's number is, and then for each binding its address, its length and
+its role: read, results, or changed in place (`std/c/gpu.h`). `how` is 0 where the results
+come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
+the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
+intrinsic answers an empty array. `Gpu.open()` and
 `FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
+
+`device` is a set of bits, one for each device of the host's list. A library may also hand
+its host a table of its own by the intrinsic `askDevice(work, host)`, which returns the
+table with what the host wrote into it. `std/gpu` reads each device's name and kind that
+way, and picks and orders devices in Vyrn (`listed`).
+
+If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
+lanes, and then half of its share of the rest by its measured speed. A kernel stores its
+results from element 0 and gets its first lane as an argument, so a part is the same
+module over a smaller array. An array the lanes change is copied to each device whole.
+Afterwards the copies are joined (`merge`) by the operator of a total, which the binding's
+role names, and otherwise by the bits each device changed, because no two lanes write one
+element. The results reach the program's memory after the last part, or not at all
+if a lane failed.
 
 A lane that fails a check leaves every function it is in, writes no result and
 sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
 the lanes in order on the CPU, so the first that fails prints its message there.
 Where none fails, the device was lost, and `fill` panics with that.
 
-One host runs them, `vyrn-codegen/src/gpu.c`: `vyrn` links it for `vyrn run`,
-and a native build compiles it into a program that calls a kernel
-(`nativec::Uses`). It opens the machine's Vulkan loader at run time, so neither
+`std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
+compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
+`vyrn run` needs no C compiler for it. It opens the machine's Vulkan loader at run time, so neither
 needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
 there and a failure at any step are each an answer of 0. It keeps up to 64
-kernels ready, by their bytes. A worker of `std/par`, a generator and the
-browser shim answer 0.
+kernels ready, by their bytes. A module that may call no C has no device
+(`ast::Host::no_c`, and a generator): its emitter calls no host, so `Gpu.open()` is `None`
+there. A function that hands work to a device has the effect `device`, which every target
+allows, and the floor counts the host itself for no artifact (`sends::hosts_alone`).
 
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
-stays where it is. The host holds a buffer of the device under the block's
-address (`gpu.c`, `held`), and a run binds that buffer where a span has the
-address of one, with no copy. `keep` runs the lanes with `keep` set, and the
+stays where it is. `gpu.c` holds a buffer of the device under the block's address and
+the number of its memory (`held`), which it writes into the memory the first time
+(`MEMORY_NUMBER`). Each device has buffers of its own, and a run on a device that lacks one
+first copies it from a device that has it, through the program's memory. A run binds that buffer where a span has the
+address of one, with no copy. `keep` runs the lanes with `how` 1, and the
 elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
-else asks where an array is; `at` then calls `hostHome`, which fills the block,
+else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. A release calls `hostDrop`. An address names a
+kernel still copies nothing. With `how` 2 the array is away too, and the host
+waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
+number asks nothing. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
 blocks. In a kernel every array is on the device, so the checks of `at` are
 constants there. A worker has none of the buffers: a job that reads such an
@@ -1014,11 +1084,11 @@ A `parallel` loop whose device may be a `std/gpu` one is a kernel too
 (`fncode::turns`): its body as the threads' function has it (`lanes::outline`),
 with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back if no
-lane failed; bit `b` of `how` names binding `b`. The proof that no two turns
+lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns(with)`, which `Turns.jobs` carries as -1 less the index of `with`
-among the program's translators (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
+intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
 `vyrn why --cost` follows each lambda to the intrinsic (`vyrn-lower/src/sends.rs`)
@@ -1140,7 +1210,7 @@ wasm` builds a root that is no artifact's entry, and in the playground.
 the standard streams, its arguments, its variables and its input, or `signal`.
 The reply is `ok`, the exit code and both outputs; `notFound`, `denied` or
 `failed` and why; or `interrupt` or `terminate`. One C source answers it on both
-hosts, `process.c`: `vyrn run` links it as `gpu.c` (`vyrn-cli/build.rs`). A job
+hosts, `process.c`, which `vyrn run` links too (`vyrn-cli/build.rs`). A job
 starts before the import returns and is waited for on a thread, and a
 cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 

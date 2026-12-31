@@ -1,3 +1,4 @@
+import { args } from "std/env"
 import { cli, wantsHelp } from "std/cli"
 import { LoadResult, Loaded, Corrupt, Missing, Unreadable, loadFile, writeAtomic } from "std/storage"
 import { print, printError } from "std/io"

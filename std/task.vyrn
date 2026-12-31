@@ -144,10 +144,8 @@ export fn stopTask(task: Int64) {
 /// program keeps beside it:
 ///
 /// ```vyrn
-/// fn waitForMail() {
-///     while inbox.length == 0 {
-///         await news.wait()
-///     }
+/// while inbox.length == 0 {
+///     await news.wait()
 /// }
 /// ```
 ///

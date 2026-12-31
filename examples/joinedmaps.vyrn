@@ -1,0 +1,256 @@
+// A chain of `map`, `filter` and a function that reads the array runs as one loop. The line
+// above each function says how many arrays the built program still makes in it, itself or by
+// a call, which `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+type P = { name: String, at: Int64 }
+
+fn double(n: Int64) -> Int64 {
+    return n * 2
+}
+
+fn told(n: Int64) -> Int64 {
+    print("told \{n}")
+    return n
+}
+
+fn each<A, B>(xs: Array<A>, f: fn(A) -> B) -> Array<B> {
+    let mut out: Array<B> = []
+    for x in xs {
+        out.push(f(x))
+        out.push(f(x))
+    }
+    return out
+}
+
+fn copies<T>(x: T, n: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    for i in 0..n { out.push(x.copy()) }
+    return out
+}
+
+// 0 left: a captured number.
+fn scaled(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut s = 0
+    for y in xs.map(x -> x * k) { s = s + y }
+    return s
+}
+
+// 0 left: a declared function.
+fn doubled(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for y in xs.map(double) { s = s + y }
+    return s
+}
+
+// 0 left: a captured text, and each text made is released.
+fn greeted(xs: Array<String>, who: String) -> Int64 {
+    let mut n = 0
+    for y in xs.map(x -> x + who) { n = n + y.byteLength }
+    return n
+}
+
+// 0 left: two maps and a filter.
+fn chained(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut s = 0
+    for y in xs.map(x -> x + k).filter(x -> x % 2 == 0).map(x -> x * k) { s = s + y }
+    return s
+}
+
+// 1 left: an array takes the records.
+fn named(xs: Array<Int64>, tail: String) -> Array<P> {
+    let mut out: Array<P> = []
+    for p in xs.map(x -> P { name: "p\{x}\{tail}", at: x }) {
+        if p.at % 2 == 1 { out.push(p) }
+    }
+    return out
+}
+
+// 0 left: a captured array and a captured record.
+fn looked(xs: Array<Int64>, all: Array<String>, p: P) -> String {
+    let mut s = ""
+    for y in xs.filter(x -> x >= 0 && x < all.length).map(x -> all[x] + p.name) { s = s + y }
+    return s
+}
+
+// 1 left: the reader writes the text the function reads.
+fn growing(xs: Array<String>) -> String {
+    let mut s = "-"
+    for y in xs.map(x -> x + s) { s = s + y }
+    return s
+}
+
+// 0 left: the reader writes the number the function captured before the loop.
+fn moving(xs: Array<Int64>) -> Int64 {
+    let mut s = 1
+    for y in xs.map(x -> x + s) { s = s + y }
+    return s
+}
+
+// 0 left: the function prints, and the reader only counts.
+fn prints(xs: Array<Int64>) -> Int64 {
+    let mut n = 0
+    for y in xs.map(told) { n = n + y }
+    return n
+}
+
+// 1 left: the function and the reader print.
+fn bothPrint(xs: Array<Int64>) -> Int64 {
+    for y in xs.map(told) { print("read \{y}") }
+    return 0
+}
+
+// 1 left: the function may fail, and the reader prints.
+fn fails(xs: Array<Int64>, d: Int64) -> Int64 {
+    for y in xs.map(x -> 100 / (d - x)) { print("got \{y}") }
+    return 0
+}
+
+// 0 left: the function has a loop of its own over a map.
+fn nested(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut s = 0
+    for y in xs.map(x -> scaled([x, k], x)) { s = s + y }
+    return s
+}
+
+// 0 left: a declared generic function that pushes twice in a turn.
+fn eachTwice(xs: Array<Int64>, tail: String) -> Int64 {
+    let mut n = 0
+    for y in each(xs, x -> "\{x}\{tail}") { n = n + y.byteLength }
+    return n
+}
+
+// 0 left: a generic function with no function argument.
+fn copied(t: String) -> Int64 {
+    let mut n = 0
+    for y in copies(t, 3) { n = n + y.byteLength }
+    for y in copies(4, 3) { n = n + y }
+    return n
+}
+
+fn total(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs { s = s + x }
+    return s
+}
+
+fn spell(xs: Array<String>, by: String) -> String {
+    let mut s = ""
+    for x in xs { s = s + x + by }
+    return s
+}
+
+fn longest(xs: Array<String>) -> Int64 {
+    let mut most = 0
+    for x in xs {
+        if x.byteLength <= most { continue }
+        most = x.byteLength
+    }
+    return most
+}
+
+fn firstBig(xs: Array<Int64>) -> Int64 {
+    for x in xs { if x > 4 { return x } }
+    return 0
+}
+
+fn twoReads(xs: Array<Int64>) -> Int64 {
+    let mut s = xs.length
+    for x in xs { s = s + x }
+    return s
+}
+
+// 0 left: a function reads the array.
+fn summed(xs: Array<Int64>, k: Int64) -> Int64 {
+    return total(xs.map(x -> x * k).filter(x -> x > k))
+}
+
+// 0 left: a function reads the texts that a loop here makes.
+fn spelled(n: Int64, by: String) -> String {
+    let mut out: Array<String> = []
+    for i in 0..n { out.push("\{i}\{by}") }
+    return spell(out, by) + "\{longest(["a\{by}", "b"].map(x -> x + by))}"
+}
+
+fn picked(xs: Array<Int64>, by: Array<String>) -> String {
+    let mut s = "["
+    for x in xs { s = s + by[x % by.length] + "," }
+    return s + "]"
+}
+
+fn tally(xs: Array<String>) -> Map<String, Int64> {
+    let mut m: Map<String, Int64> = [:]
+    for x in xs { m[x.copy()] = (m[x] ?? 0) + 1 }
+    return m
+}
+
+// 0 left: `fold` reads the array, once into a number and once into a text.
+fn folded(xs: Array<Int64>, ws: Array<String>) -> String {
+    let n = xs.map(x -> x * 2).fold(1, (a, x) -> a * x)
+    return ws.map(w -> w + "!").fold("\{n}", (a, w) -> a + w)
+}
+
+// 0 left: the function that reads also reads the array that the lambda captures.
+fn picks(xs: Array<Int64>, ws: Array<String>) -> String {
+    return picked(xs.map(x -> x + ws.length), ws)
+}
+
+// 0 left: a function counts the texts in a map.
+fn tallied(ws: Array<String>) -> Int64 {
+    let m = tally(ws.map(w -> w + w))
+    return m.length * 10 + (m["abab"] ?? 0)
+}
+
+// 1 left: the array that the last call answers.
+fn kept(xs: Array<Int64>, tail: String) -> Array<String> {
+    return xs.filter(x -> x > 1).map(x -> "\{x}\{tail}")
+}
+
+// 1 left: the function that reads may stop early.
+fn stops(xs: Array<Int64>) -> Int64 {
+    return firstBig(xs.map(x -> x * 2))
+}
+
+// 1 left: the function that reads also asks for the length.
+fn readTwice(xs: Array<Int64>) -> Int64 {
+    return twoReads(xs.map(x -> x * 2))
+}
+
+// 1 left: the function that reads is handed the array twice.
+fn both(xs: Array<Int64>, k: Int64) -> Int64 {
+    let ys = xs.map(x -> x + k)
+    let mut s = 0
+    for z in ys.map(y -> y * ys.length) { s = s + z }
+    return s
+}
+
+// 1 left: the function is the caller's parameter.
+fn handed(xs: Array<Int64>, f: fn(Int64) -> Int64) -> Int64 {
+    let mut s = 0
+    for y in xs.map(f) { s = s + y }
+    return s
+}
+
+// 1 left: the function is stored.
+fn stored(xs: Array<Int64>, k: Int64) -> Int64 {
+    let f: fn(Int64) -> Int64 = if k > 1 { x -> x * k } else { double }
+    let mut s = 0
+    for y in xs.map(f) { s = s + y }
+    return s
+}
+
+fn main() -> Int64 {
+    let xs = [1, 2, 3, 4]
+    let words = ["ab", "", "c\{xs.length}"]
+    print(scaled(xs, 3)) print(doubled(xs)) print(greeted(words, "!\{xs.length}")) print(chained(xs, 3))
+    for p in named(xs, "\{words.length}") { print(p.name) }
+    print(looked([2, 0, 7, 1], words, P { name: "<\{xs.length}>", at: 1 })) print(growing(words)) print(moving(xs))
+    print(prints(xs)) print(bothPrint([1, 2])) print(fails([1, 2], 9)) print(nested(xs, 5)) print(eachTwice(xs, "t\{xs.length}"))
+    print(copied("q\{xs.length}")) print(handed(xs, x -> x - 1)) print(handed(xs, double)) print(stored(xs, 1)) print(stored(xs, 5))
+    print(summed(xs, 3)) print(spelled(3, "-\{xs.length}"))
+    for t in kept(xs, "k\{xs.length}") { print(t) }
+    print(folded(xs, words)) print(picks(xs, words)) print(tallied(words))
+    print(stops(xs)) print(readTwice(xs)) print(both(xs, 2))
+    return 0
+}

@@ -67,6 +67,76 @@ fn a_run_calls_the_library() {
     assert_eq!(norm(&out.stdout), PRINTS);
 }
 
+/// What `main` got from C may be an address, which a copy of the memory does not make its own.
+#[test]
+fn workers_are_refused_when_main_calls_c() {
+    let Some(()) = clang() else { return };
+    let program = r#"
+import { Request, Response } from "std/message"
+
+extern "shapes" fn flip(on: Bool) -> Bool
+
+let mut on = false
+
+fn main() -> Int64 {
+    on = flip(on)
+    return 0
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "\{on}")
+}
+"#;
+    let args = ["serve", "--port", "0", "--workers", "2"];
+    let (ok, err) = said("clib-workers", program, &args);
+    assert!(
+        !ok && err.contains("calls the C library `shapes` before it serves"),
+        "{err}"
+    );
+}
+
+/// A library's C is described in the library's directory, and runs only where
+/// the project names it.
+#[test]
+fn a_library_brings_its_own_c() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-from");
+    let lib = dir.join("lib");
+    std::fs::create_dir_all(&lib).expect("make lib");
+    let write = |at: &Path, text: &str| std::fs::write(at, text).expect("write a file");
+    write(&lib.join("one.h"), "int one(void);\n");
+    write(
+        &lib.join("one.c"),
+        "#include \"one.h\"\nint one(void) { return 1; }\n",
+    );
+    write(
+        &lib.join("vyrn.json"),
+        r#"{"c":{"one":{"headers":["one.h"],"include":["."],"sources":["one.c"]}}}"#,
+    );
+    write(
+        &lib.join("one.vyrn"),
+        "extern \"one\" fn one() -> Int32\nexport fn first() -> Int32 { return one() }\n",
+    );
+    write(
+        &dir.join("main.vyrn"),
+        "import { print } from \"std/io\"\nimport { first } from \"./lib/one\"\nfn main() -> Int64 {\n    print(first())\n    return 0\n}\n",
+    );
+    let run = |manifest: &str| {
+        write(&dir.join("vyrn.json"), manifest);
+        let out = (vyrn().args(["run", "main.vyrn"]))
+            .current_dir(&dir)
+            .output()
+            .expect("run vyrn");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    assert_eq!(
+        run(r#"{"c":{"one":{"from":"lib"}}}"#),
+        ("1\n".to_string(), String::new())
+    );
+    let (_, refused) = run("{}");
+    assert!(refused.contains("no C library `one`"), "{refused}");
+}
+
 #[test]
 #[ignore = "needs clang, wasm2c and simde"]
 fn a_native_binary_calls_the_library() {

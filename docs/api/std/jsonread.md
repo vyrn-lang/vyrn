@@ -2,8 +2,10 @@
 
 The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 
-  import { parseJson } from "std/jsonread"
-  import { Json, JsonField, emit } from "std/json"
+```vyrn
+import { parseJson } from "std/jsonread"
+import { Json, JsonField, emit } from "std/json"
+```
 
 The reader imports the writer's tree, never the reverse, so a caller that
 only serializes links `std/json` alone. The name is `parseJson` because
@@ -73,11 +75,10 @@ escape to UTF-8. Refused, it answers `""`.
 ## readJsonNumber
 
 ```vyrn
-fn readJsonNumber(p: modify JsonReader) -> String
+fn readJsonNumber(p: modify JsonReader) -> JsonNumber
 ```
 
-Reads a JSON number, the cursor on `-` or a digit, and returns its raw text.
-Refused, it answers `""`.
+Reads a JSON number, the cursor on `-` or a digit. Refused, it answers `0`.
 
 ## skipJsonNumber
 
@@ -87,7 +88,7 @@ fn skipJsonNumber(p: modify JsonReader) -> Bool
 
 Reads past a JSON number, the cursor on `-` or a digit, and answers whether
 it was one; the number is the source from the cursor's old position to its
-new one. Grammar: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`.
+new one.
 
 ## readJsonKeyword
 
@@ -209,5 +210,5 @@ fn parseJson(src: String) -> Result<Json, String>
 ```
 
 Parses a whole JSON document, or returns a `line N, col M: <reason>` error.
-Numbers are validated and stored as raw text; nesting past `maxDepth` is
+Numbers are exact, as `JsonNumber` holds them; nesting past `maxDepth` is
 an `Err`.

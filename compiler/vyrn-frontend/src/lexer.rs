@@ -37,8 +37,8 @@ thread_local! {
         Default::default();
 }
 
-/// The names the compiler's tables spell, which every lex shares: the contextual keywords, the
-/// reserved names, the builtins and their method spellings, the protocols and
+/// The names the compiler's tables spell, which every lex shares: the contextual keywords,
+/// the builtins and their method spellings, the protocols and
 /// their members, the built-in impls, the type homes, the layouts' fields and
 /// the runtime calls.
 fn known() -> &'static std::collections::HashSet<&'static str> {
@@ -48,7 +48,6 @@ fn known() -> &'static std::collections::HashSet<&'static str> {
         use crate::prelude as p;
         let mut s = std::collections::HashSet::with_capacity(1024);
         s.extend(grammar::CONTEXTUAL);
-        s.extend(crate::checker::RESERVED);
         s.extend((p::builtins().iter()).map(|b| b.name.trim_start_matches('@')));
         s.extend(p::METHODS.iter().map(|m| m.name));
         for pr in p::PROTOCOLS.iter() {
@@ -215,21 +214,21 @@ fn dedent(parts: &mut [String]) {
 
 /// Returns the `(kind, text)` pair the `lex()` builtin gives generators: `kind` is
 /// a stable category name, `text` a literal's decoded value or the spelling.
-pub fn token_name_and_text(tok: &Tok) -> (String, String) {
+pub fn token_name_and_text(tok: &Tok) -> (&'static str, String) {
     match tok {
-        Tok::Int(n) => ("int".to_string(), n.to_string()),
+        Tok::Int(n) => ("int", n.to_string()),
         // A byte literal reads as its integer value.
-        Tok::Byte(n) => ("int".to_string(), n.to_string()),
-        Tok::Float(f) => ("float".to_string(), format!("{f:?}")),
-        Tok::Str(s) => ("string".to_string(), s.clone()),
-        Tok::TemplateStr { parts, .. } => ("template".to_string(), parts.join("")),
-        Tok::Doc(s) => ("doc".to_string(), s.clone()),
-        Tok::Ident(s) => ("ident".to_string(), s.to_string()),
-        Tok::Eof => ("eof".to_string(), String::new()),
+        Tok::Byte(n) => ("int", n.to_string()),
+        Tok::Float(f) => ("float", format!("{f:?}")),
+        Tok::Str(s) => ("string", s.clone()),
+        Tok::TemplateStr { parts, .. } => ("template", parts.join("")),
+        Tok::Doc(s) => ("doc", s.clone()),
+        Tok::Ident(s) => ("ident", s.to_string()),
+        Tok::Eof => ("eof", String::new()),
         t => match t.keyword_text() {
-            Some(w) => ("keyword".to_string(), w.to_string()),
+            Some(w) => ("keyword", w.to_string()),
             None => (
-                "punct".to_string(),
+                "punct",
                 t.punct_text()
                     .expect("every token that is not a literal, a keyword or `Eof` is punctuation")
                     .to_string(),

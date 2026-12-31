@@ -30,12 +30,13 @@
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
 - [std/duration](std/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
-- [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
+- [std/env](std/env.md) — What a program is started with: its arguments, and the environment variables, the
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
 - [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
+- [std/font](std/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
@@ -61,7 +62,7 @@
 - [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/int32](std/int32.md) — The home of `Int32`: its methods are those of every size, in `std/int64`.
 - [std/int64](std/int64.md) — The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
-- [std/io](std/io.md) — Standard output and standard error: `print` and `printError` write a value and a newline.
+- [std/io](std/io.md) — Standard input, output and error: `print` and `printError` write a value and a newline,
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
@@ -71,7 +72,7 @@
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
-- [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
+- [std/log](std/log.md) — Log lines with a name and a level: `logger("api").info("ready")` writes
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
@@ -88,6 +89,8 @@
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/paragraph](std/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
+- [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
@@ -108,12 +111,13 @@
 - [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/smallarray](std/smallarray.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
 - [std/snapshot](std/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
 - [std/spirv](std/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
 - [std/sqlite](std/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
 - [std/sqlpool](std/sqlpool.md) — Queries and transactions over the pool of a database server. `std/postgres`
-- [std/static](std/static.md)
+- [std/static](std/static.md) — A router's pages as files, for a host that only serves files: documents, data, relative links, a sitemap, and a check of every link.
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)

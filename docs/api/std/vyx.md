@@ -8,8 +8,10 @@ built from `std/html` calls. `std/ui`'s `pages` compiles `.vyx` pages,
 layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
 [`vyxParseTemplate`](#vyxparsetemplate) gives a generator or a tool the parsed `<template>`.
 
-  import { components } from "std/vyx"
-  import { itemRow, cart } from components("./components")
+```vyrn
+import { components } from "std/vyx"
+import { itemRow, cart } from components("./components")
+```
 
 `components(dir, kit)` also resolves tags in the folder `kit`, after the
 siblings and the imported providers. A folder the script imports as a namespace
@@ -17,35 +19,38 @@ answers the tags that name it, so a component may wrap one of the same name:
 `import * as base from components("std/components")`, then `<base.Tabs>`.
 
 A `.vyx` file has three sections:
-  <script>   -- optional: a `props { name: Type, ... }` block (the view fn's
-               parameters; `name: Type = expr` may be left out of a call, and
-               `///` lines above an entry say what it is),
-               `import` lines (copied as written, so a
-               relative path resolves beside the `.vyx`; a name a sibling
-               already imports from the same path is dropped), a
-               `state { name: Type = value, ... }` block, and plain
-               `fn`/`let`/`type` helpers (module-private). `let mut` is
-               refused: it would be one variable for every copy. Two
-               components may declare the same name, each its own.
-  <template> -- exactly one root element, compiled to the view fn body. A `v-if`
-               with a `v-else` is a root too: each branch is one.
-  <style>    -- optional, last: CSS scoped to the component. A component with a
-               block stamps `data-v-<id>` on every element its template writes,
-               where `id` is 8 hex digits of the FNV-1a hash of the file's
-               `appPath`. The last compound of each selector gains
-               `[data-v-<id>]` before its pseudo-classes, so `.row:hover`
-               becomes `.row[data-v-<id>]:hover`. A child component's root also
-               carries its caller's id, so a caller styles that root and
-               nothing inside it. `:global(s)` is written as `s` and opts out
-               of the scope from where it stands. The rules inside `@media` and
-               `@supports` are scoped; every other at-rule, `@keyframes` among
-               them, is copied as written. A CSS syntax error is a refusal at
-               its line and column. Only in a component with a block, the
-               compiler warns of a class the template names that no source
-               defines (the block, a sheet a layout links, a `stylesheets`
-               glob), unless the module is themed, and of a rule whose class
-               the template never names, unless a `:class` builds classes at
-               run time (`vyrn_frontend::classes`).
+
+- `<script>`, optional: the props, the state, the imports and the helpers.
+- `<template>`: exactly one root element, compiled to the body of the view function. A
+  `v-if` with a `v-else` is a root too, because each branch is one element.
+- `<style>`, optional and last: CSS scoped to the component.
+
+The script holds:
+
+| Part | Meaning |
+|---|---|
+| `props { name: Type, ... }` | The parameters of the view function. A call may leave out `name: Type = expr`. The `///` lines above an entry describe it. |
+| `state { name: Type = value, ... }` | What each copy of the component keeps between renders. |
+| `import` lines | Copied as written, so a relative path resolves beside the `.vyx`. A name that a sibling already imports from the same path is dropped. |
+| `fn`, `let` and `type` | Helpers private to the module. Two components may declare the same name, each its own. `let mut` is refused, because it would be one variable for every copy. |
+
+A component with a `<style>` block stamps `data-v-<id>` on every element its template
+writes, where `id` is 8 hex digits of the FNV-1a hash of the file's `appPath`. The block
+is rewritten to match:
+
+- The last compound of each selector gains `[data-v-<id>]` before its pseudo-classes:
+  `.row:hover` becomes `.row[data-v-<id>]:hover`.
+- The root of a child component also carries its caller's id. The caller styles that root
+  and nothing inside it.
+- `:global(s)` is written as `s`, and the selector has no scope from there on.
+- The rules inside `@media` and `@supports` are scoped. Every other at-rule, such as
+  `@keyframes`, is copied as written.
+- A CSS syntax error is refused at its line and column.
+
+The compiler checks the classes of a component with a `<style>` block. It warns of a class
+in the template that no source defines: the block, a sheet a layout links or a
+`stylesheets` glob. A themed module has no such warning. It also warns of a rule whose
+class the template does not name, unless a `:class` builds classes at run time.
 
 Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
 rules per component with a block, in directory order, then the chunks of each
@@ -56,58 +61,42 @@ rule. A component only a client program reaches is outside the server's
 router: serve its `vyxCss()` from the server by hand.
 
 Template grammar (Vue-flavored):
-  {{ expr }}                  -> text((expr).toString())     (escaped)
-  v-html="expr"               -> Raw(expr) as the element's content; `expr` is a
-                                `Markup`, which `Raw` never escapes
-  <slot/> / <slot name="x">fallback</slot>  -> what the caller put in the slot, or
-                                the fallback when that is nothing. A child fills a
-                                named slot with `slot="x"`; the view holds it as
-                                `slot_x: Array<Html>`, the unnamed one as `children`
-                                (a slot takes a `name` and a `v-if` chain only)
-  v-if="c" / v-else-if="c" / v-else   -> nested Empty-elided conditionals; a
-                                v-else-if/v-else must be the next element
-                                sibling (whitespace and comments between are
-                                fine)
-  v-for="x in expr"  (+ required :key="expr")   -> keyed loop; neither it nor a
-                                `v-if` goes on a `<template>`, which a browser
-                                does not show
-  :name="expr"  (incl. :class, :value)          -> dynamic attribute: the text of
-                                any `std/attr:AttrText`, and nothing for `None`;
-                                a `Bool` for one HTML reads by presence (`disabled`)
-  name="..."                  -> static attribute (`class` is checked when
-                                themed)
-  <Capitalized :p="e" q="s" r/> / <Capitalized>...</Capitalized>  -> component
-                                call: a prop by its name, `true` for a bare one;
-                                `class`, `@event` and a hyphenated attribute that
-                                is no prop land on the component's root element
-  <List @select="open(event)"/>  -> the prop `onSelect: fn(T)` of the component,
-                                which calls it with what the code reads as
-                                `event`; a prop of type `fn()` hands it nothing
-  @click="remove(item.id)"    -> On(event, handler): the code runs on the event,
-                                which it reads as `event` (`event.key`, see
-                                `std/event`). It may use the props, the loop
-                                variables and the names of the script, and it
-                                changes state through a function
+
+| Template | Meaning |
+|---|---|
+| `{{ expr }}` | `expr.toString()` as text, escaped. |
+| `v-html="expr"` | `Raw(expr)` as the content of the element. `expr` is a `Markup`, which `Raw` does not escape. |
+| `<slot/>`, `<slot name="x">fallback</slot>` | What the caller put in the slot, or the fallback if that is nothing. A slot takes a `name` and a `v-if` chain only. |
+| `slot="x"` on a child | Fills the slot named `x`. The view holds a named slot as `slot_x: Array<Html>` and the unnamed one as `children`. |
+| `v-if="c"`, `v-else-if="c"`, `v-else` | One branch of the chain, or nothing. Each `v-else-if` and `v-else` is the next sibling element. Whitespace and comments may stand between. |
+| `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
+| `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/attr:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
+| `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
+| `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
+| `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
+| `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/event`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
 
 State. The `state` block says what each copy of the component keeps between
 renders. The template and the code of an event read it as `state`, only the code of
 an event may write it, and a function of the script takes it as `state: modify State`:
 
-  <script>
-  props { title: String, open: Bool }
-  state { open: Bool = open, count: Int64 = 0 }
+```vyx
+<script>
+props { title: String, open: Bool }
+state { open: Bool = open, count: Int64 = 0 }
 
-  fn toggle(state: modify State) {
-      state.open = !state.open
-      state.count = state.count + 1
-  }
-  </script>
-  <template>
-  <section>
-    <button @click="toggle(state)">{{ title }}</button>
-    <p v-if="state.open">Opened {{ state.count }} times</p>
-  </section>
-  </template>
+fn toggle(state: modify State) {
+    state.open = !state.open
+    state.count = state.count + 1
+}
+</script>
+<template>
+<section>
+  <button @click="toggle(state)">{{ title }}</button>
+  <p v-if="state.open">Opened {{ state.count }} times</p>
+</section>
+</template>
+```
 
 A copy is known by its place in the template and the `:key` of each `v-for` around
 it, so a row that moves keeps its state and one that goes loses it. A starting value
@@ -132,31 +121,38 @@ import. An imported name is a provider: `std/vyx` emits a nested generator
 import that runs the imported `gen fn` with the tag's attributes as constant
 arguments, and splices its output where the tag stood.
 
-  <script>
-  import { Icon } from "./icon-provider"
-  </script>
-  <template>
-  <p><Icon name="brand:github" label="GitHub"/></p>
-  </template>
+```vyx
+<script>
+import { Icon } from "./icon-provider"
+</script>
+<template>
+<p><Icon name="brand:github" label="GitHub"/></p>
+</template>
+```
 
-A provider is an ordinary module that exports a `gen fn` of this shape:
+A provider is a module that exports a `gen fn` with the tag's name and these four
+parameters. The module it writes exports `provide`, which returns the `Html` of the tag:
 
-  export gen fn <TagName>(attrs: String, file: String, line: Int64, col: Int64) -> Code
+```vyrn
+export gen fn Icon(attrs: String, file: String, line: Int64, col: Int64) -> Code {
+    return vyrn"""
+        import { Html, el, text } from "std/html"
 
-  attrs  the tag's static attributes as a JSON object of strings, in source
-         order, written by `std/json` so `std/jsonread` reads it back exactly;
-         `{}` when there are none.
-  file   the `.vyx` file the tag was written in.
-  line   the tag's 1-based line in that file.
-  col    always 1: a template node carries no column.
+        export fn provide() -> Html {
+            return el("i", [], [text(\{attrs})])
+        }
+        """
+}
+```
 
-The generated module must export
+- `attrs`: the tag's static attributes as a JSON object of strings, in source order, or
+  `{}` if it has none. `std/json` writes it, and `std/jsonread` reads it back exactly.
+- `file`: the `.vyx` file that holds the tag.
+- `line`: the tag's line in that file, counted from 1.
+- `col`: always 1, because a template node carries no column.
 
-  export fn provide() -> Html
-
-which `std/vyx` calls at the tag site through a namespace alias it mints.
-The name is not `render`: a user function named after a surface builtin
-shadows it program-wide, so it would break `render` here.
+`std/vyx` calls `provide` at the tag through a namespace alias it makes. The name is not
+`render`: a user function named after a built-in shadows it in the whole program.
 
 A provider tag takes static attributes only and no children; `:attr`,
 `@event` and children are diagnostics. Compute a value in a sibling `.vyx`

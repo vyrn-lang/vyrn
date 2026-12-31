@@ -494,7 +494,7 @@ fn the_layout_census_only_shrinks() {
                     .strip_prefix("Type::")
                     .map(|r| r.split(|c: char| !c.is_alphanumeric()).next().unwrap_or(""));
                 usize::from(
-                    f == "shape_of"
+                    f == "shape_with"
                         && t.contains("=>")
                         && !t.contains("header(")
                         && head.is_some_and(|h| arms.contains(&h)),
@@ -622,7 +622,7 @@ fn the_layout_census_only_shrinks() {
     for (label, n) in [
         "V Array",
         "V Map",
-        "V SmallArray",
+        "V BoundedArray",
         "V map key column",
         "V heap map",
     ]

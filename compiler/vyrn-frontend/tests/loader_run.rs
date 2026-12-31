@@ -26,6 +26,7 @@ const RT_FILES: &[(&str, &str)] = &[
         include_str!("../../../std/jsondec.vyrn"),
     ),
     ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
+    ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
     ("std/code.vyrn", include_str!("../../../std/code.vyrn")),
     ("std/codecs.vyrn", include_str!("../../../std/codecs.vyrn")),
     ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
@@ -58,7 +59,7 @@ mod tests {
     #[test]
     fn every_route_is_spelled_with_its_modules_prefix() {
         for b in vyrn_frontend::prelude::builtins() {
-            for reserved in b.route.iter().chain(&b.gen_route) {
+            for reserved in &b.gen_route {
                 let owners = RT_MODULES
                     .iter()
                     .filter(|rt| reserved.starts_with(rt.prefix))
@@ -69,7 +70,7 @@ mod tests {
                     b.name
                 );
             }
-            assert_eq!(routed_builtin(b.name, false), b.route);
+            assert_eq!(routed_builtin(b.name, false), None);
         }
         for o in intrinsic_ops() {
             for reserved in o.route(false).iter().chain(&o.gen_route) {
@@ -89,17 +90,6 @@ mod tests {
                     "`{b}` is a desugar, not a route"
                 );
             }
-        }
-        // A route matches on the call name before any type is known, so the name must be
-        // reserved; an `@`-prefixed method name is unspellable and needs no guard. Same
-        // hazard as `movecheck::every_view_and_sink_name_is_reserved` and
-        // `parser::every_method_builtin_is_reserved_or_shadowable`.
-        for (builtin, _) in RT_MODULES.iter().flat_map(|rt| rt.routes()) {
-            assert!(
-                builtin.starts_with('@') || vyrn_frontend::checker::RESERVED.contains(&builtin),
-                "`{builtin}` is routed to a std function but is not reserved, so a \
-                 user declaration of that name would be silently unreachable"
-            );
         }
         assert!(routed_builtin("print", false).is_none());
     }
@@ -751,7 +741,7 @@ fn main() -> Int64 {
             assert_eq!(run_multi(&root, &files), Ok(7), "{n}");
             let root = format!(
                 "import {{ z }} from \"./lib\" \n type {n} = UInt32 where value >= 1 \n\
-                 type Ring<T, N: {n}> = {{ items: SmallArray<T, N>, head: Int64 }} \n\
+                 type Ring<T, N: {n}> = {{ items: BoundedArray<T, N>, head: Int64 }} \n\
                  fn size<N: {n}>(r: Ring<Int64, N>) -> Int64 {{ return N + z() }} \n\
                  fn main() -> Int64 {{ let r: Ring<Int64, 4> = Ring {{ items: [], head: 0 }} \n\
                      return size(r) }}"
@@ -889,17 +879,6 @@ fn main() -> Int64 {
             )
             .unwrap(),
             32
-        );
-    }
-
-    #[test]
-    fn non_root_logging_config_is_an_error() {
-        let lib = "logging { level: trace } export fn f() -> Int64 { return 1 }";
-        let root = "import { f } from \"./lib\" fn main() -> Int64 { return f() }";
-        let e = load_err(root, &[("lib.vyrn", lib)]);
-        assert!(
-            e.contains("only the root module may configure `logging"),
-            "{e}"
         );
     }
 

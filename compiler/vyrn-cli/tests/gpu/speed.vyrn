@@ -3,6 +3,7 @@
 // Each row is the fastest and the middle of 11 turns, and a turn times all three in order. The
 // first GPU turn also makes the kernel ready, and stands alone.
 
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { FloatGpu, Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
@@ -230,6 +231,43 @@ fn loops<D: Kernels>(dev: D, n: Int64) {
     }
 }
 
+/// The same work on one GPU and shared by all of them, in turns.
+fn shared(one: Gpu, all: Gpu, n: Int64) {
+    let xs = oneFill(n, i -> i * 7919 % 100003)
+    let mut times: Array<Array<Duration>> = []
+    for k in 0..6 { times.push([]) }
+    let mut same = true
+    for turn in 0..11 {
+        let mut answers: Array<Int64> = []
+        for who in 0..2 {
+            let dev = if who == 0 { one } else { all }
+            let start = monotonic()
+            let a = dev.fill(n, collatz)
+            let filled = monotonic()
+            let b = dev.map(xs, x -> collatz(x))
+            let mapped = monotonic()
+            let mut counts = oneFill(256, i -> 0)
+            parallel i in dev.lanes(n) {
+                counts[i % 256] += Int64(collatz(i))
+            }
+            let looped = monotonic()
+            times[who].push(filled - start)
+            times[2 + who].push(mapped - filled)
+            times[4 + who].push(looped - mapped)
+            let mut sum = 0
+            for x in a { sum = sum * 31 + Int64(x) }
+            for x in b { sum = sum * 31 + Int64(x) }
+            for x in counts { sum = sum * 31 + x }
+            answers.push(sum)
+        }
+        if answers[0] != answers[1] { same = false }
+    }
+    let names = ["fill", "map", "parallel"]
+    for k in 0..3 {
+        print("collatz \{names[k]} \{n}: one gpu \{row(times[k * 2])}, all gpus \{row(times[k * 2 + 1])}, same results: \{same}")
+    }
+}
+
 fn main() -> Int64 {
     let k = 3
     print("\{workers()} workers; microseconds, fastest (middle) of 11")
@@ -244,6 +282,12 @@ fn main() -> Int64 {
         }
     } else {
         print("no GPU")
+    }
+    let gpus = Gpu.all()
+    if gpus.length > 1 {
+        print("\{gpus.length} GPUs")
+        for n in sizes { shared(gpus[0], Gpu.of(gpus), n) }
+        shared(gpus[0], Gpu.of(gpus), 16000000)
     }
     if let Some(dev) = FloatGpu.open() {
         for n in sizes {

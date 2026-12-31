@@ -2,7 +2,7 @@
 
 Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 the prelude's constructor protocols (`Mappable`, `Filterable`, `Foldable`,
-`Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray` and `Validation`,
+`Zip`, `Chain`, `Traverse`) for `Array`, `BoundedArray` and `Validation`,
 in Vyrn.
 
 ## Mappable for Array<_>
@@ -73,33 +73,33 @@ Applies `f` to every element and collects the results inside `G`:
 `Validation` gathers every `Issue`. A lambda reads its arguments, so
 each step copies the results so far: quadratic in the length.
 
-## Mappable for SmallArray<_, N>
+## Mappable for BoundedArray<_, N>
 
 ```vyrn
-impl<N: UInt32> Mappable for SmallArray<_, N>
+impl<N: UInt32> Mappable for BoundedArray<_, N>
 ```
 
-### `fn map<N: UInt32, A, B>(self: SmallArray<A, N>, f: fn(A) -> B) -> SmallArray<B, N> where value.length == self.length`
+### `fn map<N: UInt32, A, B>(self: BoundedArray<A, N>, f: fn(A) -> B) -> BoundedArray<B, N> where value.length == self.length`
 
 Applies `f` to every element, collecting the results into a new array.
 
-## Filterable for SmallArray<_, N>
+## Filterable for BoundedArray<_, N>
 
 ```vyrn
-impl<N: UInt32> Filterable for SmallArray<_, N>
+impl<N: UInt32> Filterable for BoundedArray<_, N>
 ```
 
-### `fn filter<N: UInt32, A>(self: SmallArray<A, N>, keep: fn(A) -> Bool) -> SmallArray<A, N>`
+### `fn filter<N: UInt32, A>(self: BoundedArray<A, N>, keep: fn(A) -> Bool) -> BoundedArray<A, N>`
 
 Keeps only the elements for which `keep` returns `true`.
 
-## Foldable for SmallArray<_, N>
+## Foldable for BoundedArray<_, N>
 
 ```vyrn
-impl<N: UInt32> Foldable for SmallArray<_, N>
+impl<N: UInt32> Foldable for BoundedArray<_, N>
 ```
 
-### `fn fold<N: UInt32, A, B>(self: SmallArray<A, N>, init: B, f: fn(B, A) -> B) -> B`
+### `fn fold<N: UInt32, A, B>(self: BoundedArray<A, N>, init: B, f: fn(B, A) -> B) -> B`
 
 Left fold: threads `acc` through `f` for every element, starting from `init`.
 
@@ -267,14 +267,6 @@ fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value
 Adds every element of `ys` at the end, in order. The elements move, so
 `ys` cannot be used after the call.
 
-## SmallArray.toArray
-
-```vyrn
-fn SmallArray.toArray<T, N: UInt32>(self: SmallArray<T, N>) -> Array<T>
-```
-
-The elements, copied into an `Array`.
-
 ## Array.pop
 
 ```vyrn
@@ -319,36 +311,36 @@ fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T
 Stores `v` at `i` and returns the element that was there. An index out of
 range stops the program.
 
-## SmallArray.pop
+## BoundedArray.pop
 
 ```vyrn
-fn SmallArray.pop<T, N: UInt32>(modify self: SmallArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
+fn BoundedArray.pop<T, N: UInt32>(modify self: BoundedArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
 ```
 
 Removes the last element and returns it. The result is `None` if the array
 is empty.
 
-## SmallArray.push
+## BoundedArray.push
 
 ```vyrn
-fn SmallArray.push<T, N: UInt32>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
+fn BoundedArray.push<T, N: UInt32>(self: BoundedArray<T, N>, v: consume T) -> BoundedArray<T, N> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
 ```
 
 Adds `v` at the end.
 
-## SmallArray.replace
+## BoundedArray.replace
 
 ```vyrn
-fn SmallArray.replace<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
+fn BoundedArray.replace<T, N: UInt32>(modify self: BoundedArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element that was there. An index out of
 range stops the program.
 
-## SmallArray.swapRemove
+## BoundedArray.swapRemove
 
 ```vyrn
-fn SmallArray.swapRemove<T, N: UInt32>(modify self: SmallArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
+fn BoundedArray.swapRemove<T, N: UInt32>(modify self: BoundedArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
 ```
 
 Removes the element at `i` and returns it. The last element takes its place,

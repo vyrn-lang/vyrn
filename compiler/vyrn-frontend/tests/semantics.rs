@@ -59,6 +59,7 @@ const STD: &[(&str, &str)] = &[
     ("std/math.vyrn", include_str!("../../../std/math.vyrn")),
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
+    ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
     (
         "std/openapi.vyrn",
         include_str!("../../../std/openapi.vyrn"),
@@ -119,9 +120,12 @@ fn run(source: &str) -> Result<i64, String> {
     run_as("main.vyrn", source)
 }
 
-/// The key of a program that calls a builtin only `std/stream` may call, so that it
-/// stands in for that module.
-const STREAM: &str = "std/stream.vyrn";
+/// [`run`] over `source` inside `std/stream`, the one module that sees the box intrinsics.
+fn run_in_stream(source: &str) -> Result<i64, String> {
+    let key = "std/stream.vyrn";
+    let module = STD.iter().find(|(k, _)| *k == key).expect("std/stream").1;
+    run_as(key, &format!("{module}\n{source}"))
+}
 
 /// [`run`], with the program loaded under `key`.
 fn run_as(key: &str, source: &str) -> Result<i64, String> {
@@ -910,44 +914,12 @@ fn tagged_template_may_have_no_hole() {
 }
 
 #[test]
-fn value_boxes_string_and_int_distinctly() {
-    let src = "fn main() -> Int64 { \
-                   let a = match value(7) { IntVal(n) => n, BoolVal(b) => 0, StrVal(s) => 0 - 1 }; \
-                   let b = match value(\"hey\") { IntVal(n) => 0, BoolVal(x) => 0, StrVal(s) => s.byteLength }; \
-                   return a + b; }"; // 7 + 3
+fn a_tag_boxes_string_and_int_distinctly() {
+    let src = "fn sum(p: Array<String>, v: Array<Value>) -> Int64 { let mut n = 0; \
+                   for x in v { n = n + match x { IntVal(i) => i, BoolVal(b) => 0, \
+                   StrVal(s) => s.byteLength }; } return n; } \
+                   fn main() -> Int64 { let h = \"hey\"; return sum\"\\{7}\\{h}\"; }"; // 7 + 3
     assert_eq!(run(src).unwrap(), 10);
-}
-
-#[test]
-fn log_level_requires_a_logger() {
-    // Calling a level on a non-Logger is rejected.
-    let src = "fn main() -> Int64 { info(\"notalogger\", \"x\"); return 0; }";
-    assert!(run(src).is_err());
-}
-
-#[test]
-fn invalid_log_level_is_rejected() {
-    let src = "logging { level: loud } fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("log level"));
-}
-
-#[test]
-fn duplicate_logging_block_is_rejected() {
-    let src = "logging { level: info } logging { level: warn } \
-                   fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("duplicate"));
-}
-
-#[test]
-fn unknown_sink_is_rejected() {
-    let src = "logging { sink: syslog } fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("sink"));
-}
-
-#[test]
-fn file_sink_needs_a_string_path() {
-    let src = "logging { sink: file(main) } fn main() -> Int64 { return 0; }";
-    assert!(run(src).is_err());
 }
 
 /// The native arena runtime has a fixed 64-slot region stack and traps on a 65th nested
@@ -1105,15 +1077,15 @@ fn releasing_a_chain_closes_one_stream_per_link() {
                  close(s) i = i + 1 }} \
                return closed }}"
     );
-    assert_eq!(run(&src), Ok(10000));
+    assert_eq!(run_in_stream(&src), Ok(10000));
 }
 
 #[test]
 fn pull_at_an_address_with_no_stream_traps() {
-    // An address is an ordinary `Int64`, so even `std/stream` can hand `pullAt` a
+    // An address is an ordinary `Int64`, so `std/stream` can hand `pullAt` a
     // number. The wording is the compiled backends'.
     let src = "fn main() -> Int64 { let x: Option<Int64> = pullAt(24) return 0 }";
-    match run_as(STREAM, src) {
+    match run_in_stream(src) {
         Err(e) => assert!(e.contains("no stream in this box"), "unexpected trap: {e}"),
         other => panic!("expected a trap, got {other:?}"),
     }
@@ -1123,7 +1095,7 @@ fn pull_at_an_address_with_no_stream_traps() {
                    fn main() -> Int64 { let a = boxStream(fromStep(0, 1, tick)) \
                      let s: Stream<Int64> = unboxStream(a) close(s) \
                      let t: Stream<Int64> = unboxStream(a) close(t) return 0 }";
-    match run_as(STREAM, src) {
+    match run_in_stream(src) {
         Err(e) => assert!(e.contains("no stream in this box"), "unexpected trap: {e}"),
         other => panic!("expected a trap, got {other:?}"),
     }
@@ -1136,7 +1108,7 @@ fn a_box_address_past_the_32_bit_range_traps_rather_than_wrapping() {
     let src = "fn main() -> Int64 { let h = boxStream(fromArray([7, 8])) \
                  let x: Option<Int64> = pullAt(h + 4294967296) \
                  let s: Stream<Int64> = unboxStream(h) close(s) return 0 }";
-    match run_as(STREAM, src) {
+    match run_in_stream(src) {
         Err(e) => assert!(e.contains("no stream in this box"), "unexpected trap: {e}"),
         other => panic!("expected a trap, got {other:?}"),
     }
@@ -1163,5 +1135,5 @@ fn every_released_stream_asks_its_step_to_close_exactly_once() {
                    fn main() -> Int64 { let mut i = 0 \
                      while i < 100000 { let s = fromStep(i, 1, tick) close(s) i = i + 1 } \
                      return closed }";
-    assert_eq!(run(src), Ok(100000));
+    assert_eq!(run_in_stream(src), Ok(100000));
 }

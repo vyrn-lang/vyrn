@@ -1,6 +1,6 @@
 // regex-redux, from the Computer Language Benchmarks Game.
 import { Regex } from "std/regex"
-import { print } from "std/io"
+import { print, readLine } from "std/io"
 import { panic } from "std/assert"
 
 fn readAll() -> String {

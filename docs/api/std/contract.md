@@ -5,13 +5,22 @@ Check a module against a module contract.
 `checkContract` compares a `contract` declaration with a module's
 `moduleInterface` and returns `Issue`s:
 
-    import { checkContract } from "std/contract"
+```vyrn
+import { checkContract } from "std/contract"
+import { reportHere, Error } from "std/diag"
 
-    gen fn pages(dir: String) -> Code {
-        let iface = moduleInterface(pageFile)
-        let issues = checkContract(iface, contractOf(Page))
-        ...
+contract Plugin {
+    fn title() -> String
+}
+
+export gen fn plugin(path: String) -> Code {
+    let mut out = vyrn""
+    for issue in checkContract(moduleInterface(path), contractOf(Plugin)) {
+        out = out + reportHere(Error, issue.message)
     }
+    return out
+}
+```
 
 The compiler knows only the declaration form, so a third-party generator can
 declare its own contract. Every condition is reported:
@@ -29,10 +38,14 @@ noHead()`) is optional. A `fn` member name declared more than once has
 alternative signatures; the module matches any one, the name is optional when
 any alternative has a default, and `matchedMember` says which one matched:
 
+```vyrn
+contract Page {
     fn head() -> Head = noHead()
     fn head(d: T) -> Head
     fn head(p: P) -> Head
     fn head(p: P, d: T) -> Head
+}
+```
 
 ## checkContract
 

@@ -1,5 +1,5 @@
-// `make<1100>` builds a `SmallArray<Int64, 1100>`, which no frame holds.
-fn make<N: UInt32>() -> SmallArray<Int64, N> {
+// `make<1100>` builds a `BoundedArray<Int64, 1100>`, which no frame holds.
+fn make<N: UInt32>() -> BoundedArray<Int64, N> {
     return []
 }
 

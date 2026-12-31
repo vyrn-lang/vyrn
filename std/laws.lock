@@ -14,15 +14,14 @@ arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, 
 arrays	Array.clear	-> value.length == 0
 arrays	Array.copyFrom	-> value.length == ys.length	-> all(k in 0..ys.length, value[k] == ys[k])
 arrays	Array.append	-> value.length == self.length + ys.length	-> all(k in 0..self.length, value[k] == self[k])	-> all(k in 0..ys.length, value[self.length + k] == ys[k])
-arrays	SmallArray.toArray
 arrays	Array.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
 arrays	Array.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
 arrays	Array.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
-arrays	SmallArray.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
-arrays	SmallArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
-arrays	SmallArray.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
+arrays	BoundedArray.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
+arrays	BoundedArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
+arrays	BoundedArray.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
 arrays	Array.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
-arrays	SmallArray.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
+arrays	BoundedArray.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
 arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
 assert	panic
 assert	assert
@@ -50,7 +49,9 @@ cli	cliValue
 cli	cliIssues
 cli	wantsHelp
 cli	cliMissing
-cli	cliNotNumber
+cli	cliRead
+cli	cliFree
+cli	cliRefusedFree
 cli	cliRefused
 cli	cliUnexpected
 cli	cli
@@ -58,6 +59,8 @@ code	join
 code	arm
 code	ifChain
 code	ifChainOr
+code	isIntegerKind
+code	isFloatKind
 codecs	hexEncode
 codecs	hexEncodeBytes
 codecs	hexDecode
@@ -137,6 +140,7 @@ dotenv	parseEnvFile
 dotenv	readEnvFile
 embed	embedFile
 env	env
+env	args
 event	onPlain
 event	onMouse
 event	onWheel
@@ -178,12 +182,10 @@ fs	fileInfo
 fs	exists
 fs	listDir
 fs	listDirKinds
-gpu	hostLanes
-gpu	hostSend
-gpu	hostHome
-gpu	hostDrop
 gpu	runLanes
 gpu	laneTurns
+gpu	arraySend
+gpu	askDevice
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -311,16 +313,34 @@ icons	iconAttrs
 imports	procImports
 imports	importBlock
 inline	concat
+inline	bounded
+inline	heaped
 inline	append
 int64	IntN.clz
 int64	IntN.ctz
 int64	IntN.popcount
 io	print
 io	printError
+io	writeStdout
+io	readLine
+json	scanNumber	from: value >= 0
+json	numberFault
+json	numberOf
 json	sortKeys
+json	writeRaw
+json	writeString
+json	writeComma
+json	writtenText
 json	emit
 json	emitPretty
 json	jsonEq
+json	writeMark
+json	writeMember
+json	writeKey
+json	writeInt64
+json	writeUInt64
+json	writeFloat64
+json	writeFloat32
 json	jsonEncoders
 json5	parseJson5
 jsondec	fieldsOf
@@ -357,14 +377,16 @@ jsondec	skipMember
 jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
-jsondec	dStr
+jsondec	dString
 jsondec	dBool
-jsondec	dInt64
-jsondec	dIntKey
-jsondec	dIntRange
-jsondec	dUIntMax
+jsondec	dInt
+jsondec	dUInt
 jsondec	dFloat64
 jsondec	dFloat32
+jsondec	keyInt
+jsondec	keyUInt
+jsondec	keyBool
+jsondec	keyString
 jsondec	jsonDecoders
 jsonread	jsonReader
 jsonread	jsonRefused
@@ -388,12 +410,11 @@ jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
 kernels	turnsOf	-> value.count == n
-kernels	arraySend
 kernels	arrayHome
 kernels	arrayCount
 kernels	arrayForget
+kernels	started
 kernels	deviceArray
-kernels	sentArray
 kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
@@ -403,11 +424,8 @@ kerneltests	floatKernels
 kerneltests	subnormalKernels
 live	sse
 live	ws
-log	Logger.trace
-log	Logger.debug
-log	Logger.info
-log	Logger.warn
-log	Logger.error
+log	setLogging
+log	logger
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
@@ -527,6 +545,7 @@ net	askSocket
 net	netReply
 net	takeSocket
 net	lookupHost
+num	exactInt
 num	parseFloat64
 num	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	parseFloat32
@@ -536,6 +555,7 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	appendFloat64
 num	f32Str
 num	toFixed	places: value >= 0
 num	float64Bits
@@ -545,6 +565,7 @@ num	float32FromBits
 openapi	openapi
 option	isSome
 option	isNone
+order	orderBefore
 order	before
 order	sorted	-> value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))	-> !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 order	strict	-> value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))	-> !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
@@ -647,17 +668,17 @@ runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
 runtime	hashInt64V
+runtime	hashBoolV
 runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
-runtime	mapPut
-runtime	mapPutHashed
-runtime	mapReindex
-runtime	mapReserve
+runtime	mapAppend
 runtime	mapRemoveAt
+runtime	mapNth
+runtime	mapSettle
 runtime	mapKeysCopy
-runtime	arrPush
-runtime	saPush
+runtime	arrGrow
+runtime	boundedPush
 runtime	arrReserve
 runtime	arrAppend
 runtime	arrCopyFrom
@@ -766,9 +787,10 @@ serve	clientAddress
 simd	Simd.lane
 simd	Simd.replaceLane
 simd	Simd.total
-simd	Simd.anyTrue
-simd	Simd.allTrue
-simd	Simd.select
+simd	SimdMask.lane
+simd	SimdMask.anyTrue
+simd	SimdMask.allTrue
+simd	SimdMask.select
 slots	newSlots
 slots	insert
 slots	alive
@@ -798,6 +820,11 @@ static	writeStatic
 storage	loadFile
 storage	loadFileOr
 storage	writeAtomic
+stream	fromArray
+stream	fromStep
+stream	boxStream
+stream	unboxStream
+stream	pullAt
 stream	cursorGet
 stream	cursorSet
 stream	unfold
@@ -807,6 +834,7 @@ stream	keep
 stream	keptNext
 stream	keptEnd
 stream	Stream.close
+strings	stringOf
 strings	validUtf8
 sum	sum
 symbolmap	symbol
@@ -943,6 +971,7 @@ ui	uiErrorPayload
 ui	uiDataResponse
 ui	uiDataMiss
 ui	uiErrorResponseOf
+ui	uiParam
 ui	pagesStatic
 ui	pagesStaticWith
 ui	pages

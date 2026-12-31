@@ -338,6 +338,8 @@ pub struct CostLine {
     pub line: usize,
     /// The verb's key in a profile's sites (`vyrn_lower::insight::Verb::word`).
     pub verb: &'static str,
+    /// Whether a run counts blocks for the row (`Verb::blocks`).
+    pub blocks: bool,
     /// The deepest loop nest among the line's facts of this verb.
     pub depth: u32,
     /// The row in a few plain words, for an inlay label.
@@ -1704,11 +1706,10 @@ pub fn prelude_document(
     for b in crate::prelude::builtins() {
         lines.push(String::new());
         lines.extend(row_says(b).map(|(_, doc)| format!("/// {doc}")));
-        for (route, verb) in [(b.route, "Runs"), (b.gen_route, "A generator runs")] {
-            let Some(route) = route else { continue };
+        if let Some(route) = b.gen_route {
             let at = route_site(route, std_root, resolver).and_then(|(f, l)| link(&f, l));
             let at = at.map(|l| format!(" at {l}")).unwrap_or_default();
-            lines.push(format!("/// {verb} `{route}`{at}"));
+            lines.push(format!("/// A generator runs `{route}`{at}"));
         }
         let decl = row_declaration(b, &sp);
         let col = decl
@@ -1774,7 +1775,12 @@ fn row_says(b: &crate::prelude::Builtin) -> Option<(String, &'static str)> {
 
 /// The declaration of an ambient sum ([`crate::sums`]) or of one of its cases
 /// named `name`: its detail and its doc.
+///
+/// A type of the machine that states its parameters answers with its declaration.
 fn sum_symbol(name: &str, sp: &Spellings) -> Option<(String, Option<String>)> {
+    if let Some(d) = crate::prelude::stated_text(name) {
+        return Some((format!("type {d}"), None));
+    }
     let all = crate::sums::homing(name)?.declared();
     let decl = all.iter().find(|d| d.name == name)?;
     Some((type_decl_detail(decl, all, sp), decl.doc.clone()))
@@ -1873,12 +1879,9 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             doc: d.doc.clone(),
         }));
     }
-    // A builtin a call names bare (`toJson`, `args`), by the contract hover
-    // shows. One with a home is left out, as an `export to` is.
-    for b in crate::prelude::builtins()
-        .iter()
-        .filter(|b| b.home.is_none())
-    {
+    // A builtin a call names bare (`toJson`, `appPath`), by the contract hover
+    // shows.
+    for b in crate::prelude::builtins() {
         if let (Some(f), false) = (&b.sig, b.name.starts_with('@')) {
             out.push(Completion {
                 label: b.name.to_string(),
@@ -2739,7 +2742,10 @@ fn decl_symbols(
     for t in &program.intrinsic_types {
         if keep(Of::Type, &t.name, t.exported) {
             // That the compiler supplies it changes nothing for one who uses it.
-            let detail = format!("type {}{}", t.name, binder(&t.type_params));
+            let detail = match crate::prelude::stated_text(&t.name) {
+                Some(d) => format!("type {d}"),
+                None => format!("type {}{}", t.name, binder(&t.type_params)),
+            };
             let s = sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone());
             out.push(one(Of::Type, s));
         }
@@ -3679,6 +3685,10 @@ fn binder(params: &[ast::TypeParam]) -> String {
 pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let name = format!("{}{}", say.name(&t.name), binder(&t.type_params));
+    // The part of the `where` that limits the parameters shows for every type.
+    let limit = (t.limit.as_ref())
+        .map(|l| format!(" where {}", crate::checker::pred_summary(l)))
+        .unwrap_or_default();
     match &t.base {
         Type::Record(fields) => {
             let fs = fields
@@ -3690,7 +3700,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("type {name} = {{ {fs} }}")
+            format!("type {name} = {{ {fs} }}{limit}")
         }
         _ => {
             let s = say.ty(&t.base).to_string();
@@ -3946,6 +3956,19 @@ pub fn module_doc(source: &str) -> ModuleDoc {
             doc: t.doc.clone(),
             members: member_doc_lines(t, &program.type_decls),
         });
+    }
+    // A type of the machine, where its declaration says more than its name.
+    for t in program.intrinsic_types.iter().filter(|t| t.exported) {
+        if let Some(d) = crate::prelude::stated_text(&t.name) {
+            exports.push(DocExport {
+                name: t.name.clone(),
+                kind: SymbolKind::Type,
+                line: t.line,
+                signature: format!("type {d}"),
+                doc: t.doc.clone(),
+                members: Vec::new(),
+            });
+        }
     }
     // Declaration order; a tie (synthetic only) falls back to the name.
     exports.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
@@ -4472,7 +4495,7 @@ fn mods_default_lib() -> SemMods {
 }
 
 /// A built-in method or function the checker handles inline, such as
-/// `Array.push` or `Logger.info`: a [`crate::prelude::Builtin`] row with hover
+/// `Array.push`: a [`crate::prelude::Builtin`] row with hover
 /// text, named by its method spelling. It has no definition site.
 #[derive(Clone)]
 struct BuiltinMethod {
@@ -5437,6 +5460,25 @@ fn main() -> Int64 {
         );
         let r = resolve(&a, 4, 9).expect("y resolves");
         assert!(r.hover.contains("y: Port | Age"), "{}", r.hover);
+    }
+
+    #[test]
+    fn a_type_hovers_with_the_limit_of_its_declaration() {
+        let a = analyze(
+            "type Ring<T, N: UInt32> = { v: Array<T, N> } where sizeOf<T>() * N <= 64
+fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
+    return 0
+}
+",
+        );
+        for (col, limit) in [
+            (9, "where sizeOf<T>() * N <= 64"),
+            (27, "where sizeOf<T>() * N == 16 || "),
+            (48, "where N == 8 || N == 16 || "),
+        ] {
+            let r = resolve(&a, 2, col).expect("a type resolves");
+            assert!(r.hover.contains(limit), "{col}: {}", r.hover);
+        }
     }
 
     #[test]

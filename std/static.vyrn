@@ -10,17 +10,29 @@
 /// They go to `assets/<version>/`, and the version is a hash of all of them, so a page
 /// and its assets are always of one version, also when a browser keeps some of them.
 ///
-///     import { pagesStatic } from "std/ui"
-///     import { pagePaths, route } from pagesStatic("./routes")
+/// ```vyrn
+/// import { StaticSite, writeStatic } from "std/static"
+/// import { pagesStatic } from "std/ui"
+/// import { pagePaths, route } from pagesStatic("./routes")
 ///
-///     fn main() -> Int64 {
-///         let site = StaticSite { route: route, paths: pagePaths(), origin: None, files: [], assets: [], moved: [], stateful: [] }
-///         let problems = writeStatic(site, "out")
-///         for p in problems {
-///             print(p)
-///         }
-///         return if problems.length > 0 { 1 } else { 0 }
+/// fn main() -> Int64 {
+///     let site = StaticSite {
+///         route: route,
+///         paths: pagePaths(),
+///         origin: None,
+///         files: [],
+///         assets: [],
+///         moved: [],
+///         stateful: [],
 ///     }
+///     let problems = writeStatic(site, "out")
+///     for p in problems {
+///         print(p)
+///     }
+///     return if problems.length > 0 { 1 } else { 0 }
+/// }
+/// ```
+
 import { FileError, createDir, readFileBytes, writeFile } from "std/fs"
 import { hexEncode, urlDecode } from "std/codecs"
 import { sha256 } from "std/crypto"

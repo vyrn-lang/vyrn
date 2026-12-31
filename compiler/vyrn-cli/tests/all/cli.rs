@@ -66,7 +66,7 @@ fn run_hands_help_to_the_program() {
     let file = dir.join("h.vyrn");
     std::fs::write(
         &file,
-        "import { print } from \"std/io\"\n\
+        "import { args } from \"std/env\"\nimport { print } from \"std/io\"\n\
          fn main() -> Int64 {\n    print(args()[0])\n    return 0\n}\n",
     )
     .expect("write h.vyrn");
@@ -97,7 +97,7 @@ fn profile_writes_the_table_to_stderr_and_not_to_stdout() {
          \x20   let a = args()\n\
          \x20   print(work(1000) + a.length)\n\
          \x20   return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { args } from \"std/env\"\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -259,7 +259,7 @@ fn the_profile_counts_blocks_per_line() {
     let table = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(
         table.contains(
-            "1,143 blocks; 1,403,648 bytes; 1,143 freed; peak live bytes 337,960; live blocks at exit 0"
+            "1,141 blocks; 1,403,376 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0"
         ),
         "{table}"
     );

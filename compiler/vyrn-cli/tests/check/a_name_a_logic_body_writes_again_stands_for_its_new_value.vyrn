@@ -1,0 +1,16 @@
+// The name stands for its new value after the write.
+import { Nat } from "std/logic"
+
+fn bump(a: Nat) -> Nat {
+    let mut n = a
+    n = n + 1
+    return n
+}
+
+theorem grows(a: Nat) where bump(a) == a + 1 {
+    simp(bump)
+}
+
+fn main() -> Int64 {
+    return 0
+}

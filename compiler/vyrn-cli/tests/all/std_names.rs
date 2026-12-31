@@ -43,6 +43,10 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
     (
+        "Error",
+        "std/log's highest level and std/diag's worst severity; a program that needs both renames one",
+    ),
+    (
         "Key",
         "std/html's attribute that keys an element and std/keys' key a container holds; a program that needs both renames one",
     ),

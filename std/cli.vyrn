@@ -1,9 +1,11 @@
 /// The command line is a record type, and `@cli` writes its parser and help.
 ///
-///   import { cli } from "std/cli"
+/// ```vyrn
+/// import { cli } from "std/cli"
 ///
-///   @cli
-///   export type Serve = { port: Port, verbose: Bool }
+/// @cli
+/// export type Serve = { port: Port, verbose: Bool }
+/// ```
 ///
 /// `@cli` on a record type writes beside it `parse<Name>(argv) ->
 /// Validation<Name>` and `help<Name>() -> String`, exported when the record is.
@@ -15,7 +17,7 @@
 /// | `Bool` | `--verbose` | `false` |
 /// | `Option<T>` | `--host <value>` | `None` |
 /// | bare `T` | `--port <value>` | an `Issue` at path `port` |
-/// | `Array<String>` | the positionals, at most one field | empty |
+/// | `Array<T>` | the positionals, at most one field | empty |
 ///
 /// - The long name is the field name in kebab-case: `dryRun` is `--dry-run`.
 /// - The short name is the first byte of the field name, taken in declaration
@@ -23,7 +25,10 @@
 ///   `@Opt { short: "H" }` on a field names its short letter instead, before
 ///   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
 /// - An unknown option is an `Issue`.
-/// - A value is validated by construction: `--port 99999` reaches
+/// - `T` is any type with an `impl Parse` (`std/parse`), or a refinement type
+///   over one. Its `parse` reads the text, and a refusal says what its `expects`
+///   does.
+/// - A refinement type is validated by construction: `--port 99999` reaches
 ///   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
 ///   `Schema`, so the parser and the program run one check.
 /// - An option's help text is the `///` on its field, or without one the `///`
@@ -31,14 +36,11 @@
 /// - `--help` is a question about argv, not a value in the record: ask it with
 ///   `wantsHelp(argv)` before parsing.
 ///
-/// A field is `Bool`, `Int64`, `String`, a refinement type over `Int64` or
-/// `String`, an `Option` of those, or one `Array<String>` for the positionals.
-/// Anything else fails the generation with a sentence naming the field.
-///
 /// Inspect the synthesized module with:  vyrn emit-gen <file>
 
 import { join } from "std/code"
 import { panic, assert, assertEq } from "std/assert"
+import { Parse } from "std/parse"
 
 /// One declared option, as the generated spec describes it to the walk.
 export to "./cli" type CliOpt = {
@@ -187,9 +189,48 @@ export to "./cli" fn cliMissing(field: String, long: String) -> Issue {
     return cliIssueOf("cli.missing", field, "required option `" + long + "` is missing")
 }
 
-/// A value that is not a whole number.
-export to "./cli" fn cliNotNumber(field: String, long: String) -> Issue {
-    return cliIssueOf("cli.number", field, "option `" + long + "` expects a whole number")
+/// The value of the option field `field`, read by its type's own `parse`. A
+/// text it refuses is an `Issue`, and so is none at all where `required`.
+export to "./cli" fn cliRead<T: Parse>(
+    r: CliRead,
+    field: String,
+    long: String,
+    required: Bool,
+    iss: modify Array<Issue>,
+) -> Option<T> {
+    let Some(text) = cliValue(r, field) else {
+        if required {
+            iss.push(cliMissing(field, long))
+        }
+        return None
+    }
+    let read = T.parse(text)
+    if let None = read {
+        iss.push(cliRefused(field, long, T.expects()))
+    }
+    return read
+}
+
+/// The positionals, each read as [`cliRead`] reads an option.
+export to "./cli" fn cliFree<T: Parse>(
+    r: CliRead,
+    field: String,
+    iss: modify Array<Issue>,
+) -> Array<T> {
+    let mut out: Array<T> = []
+    for text in r.free {
+        if let Some(v) = T.parse(text) {
+            out.push(v)
+        } else {
+            iss.push(cliRefusedFree(field, text, T.expects()))
+        }
+    }
+    return out
+}
+
+/// A positional its type refused.
+export to "./cli" fn cliRefusedFree(field: String, text: String, want: String) -> Issue {
+    return cliIssueOf("cli.invalid", field, "argument `" + text + "` is refused: expects " + want)
 }
 
 /// A value the field's own type refused. `want` is that type's rule, worded from
@@ -211,8 +252,12 @@ type CliPlan = {
     short: String,
     kind: String,
     optional: Bool,
-    base: String,
-    named: String,
+    // The node of the value's type in the record's shape.
+    ty: Int64,
+    // The type `parse` reads where a refinement type checks the value after it.
+    base: Option<String>,
+    // What the refinement type takes, in a refusal's words.
+    want: String,
     bounds: String,
     doc: String,
 }
@@ -260,20 +305,19 @@ gen fn cliTypeOf(name: String, iface: ModuleInterface) -> Option<Schema> {
     return None
 }
 
-/// `Int64`, `String` or `Bool`: the base a field's node reduces to, or `""`
-/// when a command line cannot spell it.
-gen fn cliBaseOf(n: TypeNode, iface: ModuleInterface) -> String {
-    if n.predicate == "" && (n.kind == "Int64" || n.kind == "String" || n.kind == "Bool") {
-        return n.kind.copy()
-    }
+/// The scalar the refinement type `n` narrows; `None` for a type that is read by
+/// its own `parse`. A reflected scalar's kind is its own name, and every other
+/// kind is lower case.
+gen fn cliNarrows(n: TypeNode, iface: ModuleInterface) -> Option<String> {
     if n.kind == "named" && n.args.length == 0 {
-        if let Some(s) = cliTypeOf(n.name, iface) {
-            if s.base == "Int64" || s.base == "String" {
-                return s.base.copy()
+        for t in iface.types {
+            let kind = t.shape[0].kind
+            if t.name == n.name && kind[0] >= 'A' && kind[0] <= 'Z' {
+                return Some(kind.copy())
             }
         }
     }
-    return ""
+    return None
 }
 
 fn cliBytes(n: Int64) -> String {
@@ -307,16 +351,13 @@ fn cliBoundsText(lo: Option<Int64>, hi: Option<Int64>, lengths: Bool) -> String 
     return ""
 }
 
-/// What a refusal says the option expects: the base's noun plus the type's own
-/// bound, or the type's name when the predicate is not a bound.
-fn cliWant(named: String, base: String, bounds: String) -> String {
+/// What a refusal says a refinement type expects: its own bound, or its name
+/// when the predicate is not a bound.
+fn cliWant(named: String, bounds: String, lengths: Bool) -> String {
     if bounds == "" {
         return "a valid `" + named + "`"
     }
-    if base == "Int64" {
-        return "a whole number, " + bounds
-    }
-    return "text, " + bounds
+    return if lengths { "text, " + bounds } else { "a number, " + bounds }
 }
 
 /// The short letter an `@Opt` on field `field` of `t` names, or `None`.
@@ -350,8 +391,27 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
     for f in t.shape[0].members {
         let node = t.shape[f.args[0]]
         let optional = node.kind == "option"
-        let inner = if optional { t.shape[node.args[0]] } else { node }
-        if node.spelling == "Array<String>" {
+        let ty = if optional || node.kind == "array" { node.args[0] } else { f.args[0] }
+        let inner = t.shape[ty]
+        let base = cliNarrows(inner, iface)
+        let named = if inner.kind == "named" { inner.name.copy() } else { "" }
+        let mut bounds = ""
+        let mut doc = ""
+        let mut lengths = false
+        if let Some(s) = cliTypeOf(named, iface) {
+            lengths = s.minLength != None || s.maxLength != None
+            bounds = if lengths {
+                cliBoundsText(s.minLength, s.maxLength, true)
+            } else {
+                cliBoundsText(s.min, s.max, false)
+            }
+            doc = match s.doc {
+                Some(d) => d.copy(),
+                None => "",
+            }
+        }
+        let want = cliWant(named, bounds, lengths)
+        if node.kind == "array" {
             if let Some(_) = cliOptShort(t, f.name) {
                 panic(
                     "std/cli: field `" + f.name + "` of `" + t.name + "` takes the positional arguments, which have no short letter. Remove its `@Opt`.",
@@ -360,7 +420,7 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
             frees = frees + 1
             if frees > 1 {
                 panic(
-                    "std/cli: `" + t.name + "` has more than one `Array<String>` field, so which one takes the positional arguments is not written anywhere. Keep one.",
+                    "std/cli: `" + t.name + "` has more than one `Array` field, so which one takes the positional arguments is not written anywhere. Keep one.",
                 )
             }
             out.push(
@@ -370,40 +430,19 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
                     short: "",
                     kind: "free",
                     optional: false,
-                    base: "",
-                    named: "",
+                    ty: ty,
+                    base: base,
+                    want: want,
                     bounds: "",
                     doc: "",
                 },
             )
         } else {
-            let base = cliBaseOf(inner, iface)
-            if base == "" {
-                panic(
-                    "std/cli: field `" + f.name + "` of `" + t.name + "` has type `" + node.spelling + "`, which a command line cannot spell. M1 understands Bool, Int64, String, a refinement type over Int64 or String, an Option of those, and one Array<String> for the positionals.",
-                )
-            }
-            if base == "Bool" && optional {
+            let flag = inner.kind == "Bool"
+            if flag && optional {
                 panic(
                     "std/cli: field `" + f.name + "` of `" + t.name + "` is `Option<Bool>`. A flag is present or it is not, so `Bool` says all of it.",
                 )
-            }
-            let named = if inner.kind == "named" { inner.name.copy() } else { "" }
-            let mut bounds = ""
-            let mut doc = ""
-            if named != "" {
-                if let Some(s) = cliTypeOf(named, iface) {
-                    let lengths = base == "String"
-                    bounds = if lengths {
-                        cliBoundsText(s.minLength, s.maxLength, true)
-                    } else {
-                        cliBoundsText(s.min, s.max, false)
-                    }
-                    doc = match s.doc {
-                        Some(d) => d.copy(),
-                        None => "",
-                    }
-                }
             }
             if let Some(d) = f.doc {
                 doc = d.copy()
@@ -427,10 +466,11 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
                     field: f.name.copy(),
                     long: "--" + cliKebab(f.name),
                     short: short,
-                    kind: if base == "Bool" { "flag" } else { "value" },
+                    kind: if flag { "flag" } else { "value" },
                     optional: optional,
+                    ty: ty,
                     base: base,
-                    named: named,
+                    want: want,
                     bounds: bounds,
                     doc: doc,
                 },
@@ -562,91 +602,52 @@ gen fn cliLocal(p: CliPlan) -> Name {
     return name("v" + p.field)
 }
 
-/// The assignment that puts an accepted value in the field's local.
-gen fn cliStore(p: CliPlan, value: Name) -> Code {
-    if p.optional {
-        return vyrn"\{cliLocal(p)} = Some(\{value})"
-    }
-    return vyrn"\{cliLocal(p)} = \{value}"
-}
-
-/// The `Port?(n)` hop (the type's own check, which is also the program's), or
-/// the plain assignment when the field's type is not a named refinement type.
-gen fn cliEmitAccept(p: CliPlan, value: Name) -> Code {
-    if p.named == "" {
-        return cliStore(p, value)
-    }
-    let ok = name("ok" + p.field.toAsciiUpperFirst())
-    let want = cliWant(p.named, p.base, p.bounds)
-    return vyrn"""
-        if let Some(\{ok}) = \{name(p.named)}?(\{value}) {
-            \{cliStore(p, ok)}
-        } else {
-            iss.push(cliRefused(\{p.field}, \{p.long}, \{want}))
-        }
-        """
-}
-
 /// One field's contribution to the parse: its local, and the reason it may fail.
-gen fn cliEmitField(p: CliPlan) -> Code {
+gen fn cliEmitField(p: CliPlan, t: TypeCode) -> Code {
     let v = cliLocal(p)
-    if p.kind == "free" {
-        return vyrn"""
-            let mut \{v}: Array<String> = []
-            for one in r.free {
-                \{v}.push(one.copy())
-            }
-            """
-    }
     if p.kind == "flag" {
         return vyrn"let \{v} = cliFlag(r, \{p.field})"
     }
-    // A value option. The local opens empty; the record literal, the one place a
-    // validated type is enforced, is reached only with no issues.
-    let inner = if p.named == "" { p.base.copy() } else { p.named.copy() }
-    let local = if p.optional {
-        vyrn"let mut \{v}: Option<\{name(inner)}> = None"
-    } else if p.base == "Int64" {
-        vyrn"let mut \{v} = 0"
-    } else {
-        vyrn"let mut \{v} = \{""}"
+    let ty = t.nodes[p.ty].code
+    let free = p.kind == "free"
+    let required = !p.optional
+    let Some(base) = p.base else {
+        return if free {
+            vyrn"let \{v} = cliFree<\{ty}>(r, \{p.field}, iss)"
+        } else {
+            vyrn"let \{v} = cliRead<\{ty}>(r, \{p.field}, \{p.long}, \{required}, iss)"
+        }
     }
-    // Every local carries the field's name: two sibling `if let`s that bind one
-    // name, the first moved into a validated construction, are refused as one
-    // moved binding (a checker defect).
-    let text = name("text" + p.field.toAsciiUpperFirst())
-    let num = name("num" + p.field.toAsciiUpperFirst())
-    let accept = if p.base == "Int64" {
-        vyrn"""
-            if let Some(\{num}) = Int64.parse(\{text}) {
-                \{cliEmitAccept(p, num)}
-            } else {
-                iss.push(cliNotNumber(\{p.field}, \{p.long}))
-            }
-            """
-    } else {
-        cliEmitAccept(p, text)
-    }
-    if p.optional {
+    // `Port?(n)` is the type's own check, which is also the program's.
+    let read = name(base)
+    if free {
         return vyrn"""
-            \{local}
-            if let Some(\{text}) = cliValue(r, \{p.field}) {
-                \{accept}
+            let mut \{v}: Array<\{ty}> = []
+            for one in cliFree<\{read}>(r, \{p.field}, iss) {
+                let text = "\\{one}"
+                if let Some(ok) = \{ty}?(one) {
+                    \{v}.push(ok)
+                } else {
+                    iss.push(cliRefusedFree(\{p.field}, text, \{p.want}))
+                }
             }
             """
     }
     return vyrn"""
-        \{local}
-        if let Some(\{text}) = cliValue(r, \{p.field}) {
-            \{accept}
-        } else {
-            iss.push(cliMissing(\{p.field}, \{p.long}))
+        let mut \{v}: Option<\{ty}> = None
+        if let Some(one) = cliRead<\{read}>(r, \{p.field}, \{p.long}, \{required}, iss) {
+            if let Some(ok) = \{ty}?(one) {
+                \{v} = Some(ok)
+            } else {
+                iss.push(cliRefused(\{p.field}, \{p.long}, \{p.want}))
+            }
         }
         """
 }
 
 /// One command record: its spec, its parser, and its help.
-gen fn cliCommand(t: TypeInfo, iface: ModuleInterface) -> Code {
+gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
+    let t = code.info.copy()
     let plans = cliPlansOf(t, iface)
     let n = name(t.name)
     let mut steps: Array<Code> = []
@@ -664,8 +665,13 @@ gen fn cliCommand(t: TypeInfo, iface: ModuleInterface) -> Code {
             """)
     }
     let mut fields: Array<Code> = []
+    let mut given: Array<Code> = []
     for p in plans {
-        steps.push(cliEmitField(p))
+        steps.push(cliEmitField(p, code))
+        if p.kind == "value" && !p.optional {
+            let v = cliLocal(p)
+            given.push(vyrn"let Some(\{v}) = \{v} else { return Invalid(iss) }")
+        }
         fields.push(vyrn"\{name(p.field)}: \{cliLocal(p)}")
     }
     return vyrn"""
@@ -677,6 +683,7 @@ gen fn cliCommand(t: TypeInfo, iface: ModuleInterface) -> Code {
             if iss.length > 0 {
                 return Invalid(iss)
             }
+            \{join(given, vyrn"\n")}
             return Valid(\{n} { \{join(fields, vyrn", ")} })
         }
         \{cliEmitHelp(n, cliHelpText(t, plans))}
@@ -693,8 +700,8 @@ export gen fn cli(t: TypeCode, iface: ModuleInterface) -> Code {
     // The import of this module's helpers is quote text, so it is judged as
     // `std/cli`, which they are exported to.
     return vyrn"""
-        import { CliOpt, readArgv, cliFlag, cliValue, cliIssues, cliMissing, cliNotNumber, cliRefused, cliUnexpected } from "std/cli"
-        \{cliCommand(t.info, iface)}
+        import { CliOpt, readArgv, cliFlag, cliValue, cliIssues, cliRead, cliFree, cliRefused, cliRefusedFree, cliUnexpected } from "std/cli"
+        \{cliCommand(t, iface)}
         """
 }
 
@@ -780,6 +787,6 @@ test "a bound is worded once and read twice" {
     assertEq(cliBoundsText(Some(1), None, true), "at least 1 byte long")
     assertEq(cliBoundsText(Some(2), Some(32), true), "2 to 32 bytes long")
     assertEq(cliBoundsText(None, None, false), "")
-    assertEq(cliWant("Port", "Int64", "1 to 65535"), "a whole number, 1 to 65535")
-    assertEq(cliWant("Even", "Int64", ""), "a valid `Even`")
+    assertEq(cliWant("Port", "1 to 65535", false), "a number, 1 to 65535")
+    assertEq(cliWant("Even", "", false), "a valid `Even`")
 }

@@ -77,21 +77,22 @@ many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
-A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, lanes, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
-ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
-run` and a native binary run the kernel through the machine's Vulkan driver, on
-a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
-picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
+A program that uses `std/gpu` calls std's C library `gpu` (compiler.md, "A kernel
+called from a program"). `vyrn run`, which holds that library and needs no clang for it,
+and a native binary run the kernel through the machine's Vulkan driver, on a discrete GPU
+first. A module of `vyrn build --target wasm` and a page call no C, so `Gpu.open()` is
+`None` there. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
+picks the devices with that name, a software one included. `VYRN_GPU_LOG=1`
 prints a line per kernel on stderr: the device, whether it ran, and the bytes
-it copied to the device and back, and a line per array copied by itself. The
+it copied to the device and back, and a line per array copied by itself, from another
+GPU too. A group prints a line for each GPU with the lanes it ran. The
 first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time
 before it delivers a timer, but the time the program computes never moves a
-later deadline: a loop of work and `sleep(10)` keeps its rate, and wakes at
+later deadline: a loop of work and `sleep(Duration.millis(10))` keeps its rate, and wakes at
 once when it falls behind. So the order of wakes is `vyrn test`'s on every
 host and machine. A reply is delivered when it arrives, and now becomes its
 arrival. `vyrn test` delivers every pending reply, in start order, before the
@@ -133,11 +134,11 @@ save it; `run` and `test` also print its report to stderr:
 
 ```
 $ vyrn run --profile examples/knucleotide.vyrn < examples/knucleotide.stdin
-run: 16,268,104 operations; 197,786 calls; 1,141 blocks; 1,403,632 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
+run: 13,529,618 operations; 227,296 calls; 1,141 blocks; 1,403,376 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
 
 operations   self  with callees          calls  blocks  bytes  function
- 6,080,526  37.4%     6,080,526  37.4%  68,741       0      0  runtime$mapSlotI64
- 3,205,599  19.7%    14,562,825  89.5%       7       0      0  countKmers
+ 2,683,899  19.8%    12,240,349  90.5%       7       0      0  countKmers
+ 2,553,516  18.9%     4,022,928  29.7%  34,986       0      0  runtime$mapFindI64
 ...
 
     bytes  blocks  freed  line
@@ -145,10 +146,10 @@ operations   self  with callees          calls  blocks  bytes  function
 ...
 
 operations          call tree
-16,268,104  100.0%  _start
-16,267,929  100.0%    main
-12,249,660   75.3%      countAll
-12,244,284   75.3%        countKmers
+13,529,618  100.0%  _start
+13,529,443  100.0%    main
+10,080,468   74.5%      countOf
+10,075,362   74.5%        countKmers
 ...
 ```
 
@@ -354,19 +355,17 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--set name,..]`
+### `vyrn build [file] [-o out] [--target wasm]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-`--set name,..` gives the build names that a translator of `std/fncode` reads. A name
-no translator of the program states with `reading` is refused.
-`std/spirv` reads `native-float`. A kernel of `Float32` gives the CPU's bits, NaN
-payloads aside, and runs only where the driver promises to keep subnormals, to
-round to nearest even and to keep signed zeros, infinities and NaN. NVIDIA's 610.88
-does not promise the first. `--set native-float` runs the kernel there too, and
-then a result may differ from the CPU's where a subnormal takes part. It is a build
-option, because whether results must match is the program's property.
+A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only where the
+driver promises to keep subnormals, to round to nearest even and to keep signed zeros,
+infinities and NaN. NVIDIA's 610.88 does not promise the first.
+`--set std/spirv.nativeFloat=true` runs the kernel there too, and then a result may
+differ from the CPU's where a subnormal takes part. It is a build setting, because
+whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
@@ -539,8 +538,11 @@ state keeps what the handler wrote, and heap blocks it held leak.
 
 `--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
-takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
-state transitively, through a call or a function value. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
+takes the next connection. Startup refuses it, naming the call path, if `handle` changes module
+state, through a call or a function value too. `main` runs once, and each instance
+starts from a copy of the memory it leaves, so state that `handle` only reads is the same in all of them.
+So the server needs about that much memory for each worker.
+Startup also refuses a program that, before it serves, leaves a file or a connection open or calls a C library, as `std/gpu` does, because a copy of the memory does not hold those. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 
 ### `vyrn dev [--port N] [--workers N]`
@@ -792,6 +794,8 @@ policy.
 | `server`, `client`, `public` | `vyrn dev`'s server module, client module and static directory |
 | `dependencies` | alias to import specifier; `import { x } from "alias"` |
 | `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen`, `lean` |
+| `settings` | build settings and their values, for every command: `{ "std/log.lowest": "Debug" }` |
+| `build` | `{ "settings": { .. } }`, which `vyrn build` reads over `settings` |
 | `nativeTarget` | the default for `--native-target` |
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
@@ -816,6 +820,17 @@ are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
+
+A dependency that has its own C describes it in the `vyrn.json` of its
+directory. The root project allows it by name with `from`, the path of that
+directory:
+
+```json
+"c": { "sqlite3": { "from": "libs/sqlite" } }
+```
+
+An array beside `from` replaces the dependency's own. `from` cannot name a
+remote import, and the entry it names has no `from` itself.
 
 `on` holds what differs by host: an object of these arrays under `linux`,
 `macos` or `windows`. An array there replaces the library's own on that host.

@@ -1,0 +1,8 @@
+// Two different `N`s coexist as distinct types.
+fn main() -> Int64 {
+    let mut a: BoundedArray<Int64, 4> = []
+    let mut b: BoundedArray<Int64, 8> = []
+    a.push(1)
+    b.push(2)
+    let n = a.length + b.length
+    return n }

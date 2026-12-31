@@ -1,22 +1,31 @@
 /// The symbol map of a generated module: for each
 /// exported symbol, the source declaration it stands for and any derived facts.
 ///
-///   import { symbol, strField, mapJson, symbolMapFn } from "std/symbolmap"
+/// ```vyrn
+/// import { symbol, strField, mapJson, symbolMapFn } from "std/symbolmap"
+/// ```
 ///
 /// The map is a `symbolMap<Slug>() -> String` export baked into the module, so
 /// the generator cache, keyed by content, cannot let it go stale. Third-party
 /// tools read this JSON:
 ///
-///   { "module": "client(./server/api)",
-///     "symbols": [ { "name": "pastes.list",
-///                    "origin": { "file": "server/api/pastes.vyrn", "line": 8,
-///                                "col": 11, "name": "list" },
-///                    "derived": { "kind": "rpc", "path": "/_/pastes/list" } } ] }
+/// ```json
+/// {
+///   "module": "client(./server/api)",
+///   "symbols": [
+///     {
+///       "name": "pastes.list",
+///       "origin": { "file": "server/api/pastes.vyrn", "line": 8, "col": 11, "name": "list" },
+///       "derived": { "kind": "rpc", "path": "/_/pastes/list" }
+///     }
+///   ]
+/// }
+/// ```
 ///
 /// `derived` is whatever `Json` the generator puts there; an empty one is
 /// omitted.
 
-import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { fnv1a } from "std/hash"
 import { assert, assertEq } from "std/assert"
 
@@ -38,8 +47,8 @@ export fn strField(key: String, value: String) -> JsonField {
 fn originJson(o: Origin) -> Json {
     let fs: Array<JsonField> = [
         JsonField { key: "file", value: JStr(o.file.copy()) },
-        JsonField { key: "line", value: JNum(o.line.toString()) },
-        JsonField { key: "col", value: JNum(o.col.toString()) },
+        JsonField { key: "line", value: JNum(JsonNumber.of(o.line)) },
+        JsonField { key: "col", value: JNum(JsonNumber.of(o.col)) },
         JsonField { key: "name", value: JStr(o.name.copy()) },
     ]
     return JObj(fs)

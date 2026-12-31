@@ -7,10 +7,11 @@
 //! ownership passes and the lowering key side tables by node.
 
 use crate::ast::{
-    At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt, Type,
-    TypeDecl,
+    Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt,
+    Type, TypeDecl,
 };
-use crate::types::Impls;
+use crate::types::{Bound, Impls};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// The element-place primitive `@slot(container, index)`: the element or the
@@ -48,8 +49,30 @@ pub struct Projection {
     /// caller's frame.
     pub prologue: Vec<Stmt>,
     /// The yielded place, substituted: a variable, a field of one, or
-    /// [`ELEM`].
+    /// [`ELEM`]. For a `modify` projection it is also an `if` whose arms are
+    /// such places ([`choice`]): a write runs in the arm that is taken.
     pub place: Expr,
+}
+
+/// The condition and the two arms of a place an `if` picks.
+pub fn choice(e: &Expr) -> Option<(&Expr, [&Expr; 2])> {
+    match e {
+        Expr::IfExpr {
+            cond,
+            then_branch,
+            else_branch: Some(els),
+            ..
+        } => Some((cond, [then_branch, els])),
+        _ => None,
+    }
+}
+
+/// Each place `e` may be: the arms of an `if`, nested ones too, or `e`.
+pub fn arms(e: &Expr) -> Vec<&Expr> {
+    match choice(e) {
+        Some((_, [a, b])) => [arms(a), arms(b)].concat(),
+        None => vec![e],
+    }
 }
 
 /// Whether `ty` indexes through the seeded row rather than a user `impl`:
@@ -78,6 +101,8 @@ pub fn is_builtin_container(ty: &Type) -> bool {
 pub struct Expansions {
     shared: bool,
     tables: std::sync::RwLock<Tables>,
+    /// Whether some projection picks its place by an `if`.
+    picks: std::sync::atomic::AtomicBool,
 }
 
 impl Expansions {
@@ -85,13 +110,19 @@ impl Expansions {
     pub fn shared() -> std::sync::Arc<Expansions> {
         std::sync::Arc::new(Expansions {
             shared: true,
-            tables: Default::default(),
+            ..Default::default()
         })
     }
 
     /// Whether this table keeps its trees ([`Expansions::shared`]).
     pub fn is_shared(&self) -> bool {
         self.shared
+    }
+
+    /// Whether any place a call writes may be one of two, so a program with none asks
+    /// no call which of its arguments picks.
+    pub fn picks(&self) -> bool {
+        self.picks.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Forbids making a tree until the guard drops, for a section that builds
@@ -157,6 +188,9 @@ struct Tables {
     /// The `Schema` literal each `schemaOf<T>()` node stands for, keyed by
     /// the call node. See [`Expansions::schema`].
     schemas: HashMap<NodeId, &'static Expr>,
+    /// The calls each array literal of a type with a `FromItems` impl stands
+    /// for, one per type it was expected as. See [`Expansions::from_items`].
+    arrays: HashMap<NodeId, Vec<(Type, &'static Expr)>>,
     /// How many nodes each expansion unit holds.
     used: HashMap<u32, u32>,
     /// Whether [`Expansions::seal`] holds the table: no tree may be made.
@@ -268,7 +302,7 @@ impl Expansions {
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static Projection>, String> {
-        let Some((key, f)) = member(impls, recv, method).filter(|(_, f)| !is_optional(f)) else {
+        let Some((key, m)) = member(impls, recv, method).filter(|(_, m)| !is_optional(m.f)) else {
             return Ok(None);
         };
         memo(
@@ -277,7 +311,13 @@ impl Expansions {
             |t| &mut t.sites,
             (anchor, key, method.to_string()),
             line,
-            |tag| inline(f, recv_expr, args, line, tag),
+            |tag| {
+                let p = inline(&m, recv_expr, args, line, tag)?;
+                if choice(&p.place).is_some() {
+                    (self.picks).store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                Ok(p)
+            },
             |built, n| {
                 built.prologue.iter_mut().for_each(|s| n.stmt(s));
                 n.expr(&mut built.place);
@@ -297,7 +337,7 @@ impl Expansions {
         args: &[Expr],
         line: usize,
     ) -> Result<Option<&'static OptionalProjection>, String> {
-        let Some((key, f)) = member(impls, recv, method).filter(|(_, f)| is_optional(f)) else {
+        let Some((key, m)) = member(impls, recv, method).filter(|(_, m)| is_optional(m.f)) else {
             return Ok(None);
         };
         memo(
@@ -306,7 +346,7 @@ impl Expansions {
             |t| &mut t.optional,
             (recv_expr.id(), key, method.to_string()),
             line,
-            |tag| optional_inline(f, recv_expr, args, line, tag),
+            |tag| optional_inline(&m, recv_expr, args, line, tag),
             |built, n| {
                 built.prologue.iter_mut().for_each(|s| n.stmt(s));
                 n.expr(&mut built.miss);
@@ -399,6 +439,63 @@ impl Expansions {
         self.read().schemas.get(&call.id()).copied()
     }
 
+    /// Returns the call that builds the array literal `lit` as a value of the
+    /// type `ty`: `fromItems([1, 2])` of its impl, `callee`, expanded once.
+    /// Its argument is the literal as an `Array<Item, N>`, which owns no
+    /// buffer. `args` are the type arguments of the impl that `ty` fixes.
+    /// A body can be checked twice, and each check names an open parameter
+    /// apart, so the table holds `ty` with the parameters as written.
+    pub fn from_items(
+        &self,
+        lit: &Expr,
+        ty: &Type,
+        callee: String,
+        args: Vec<Arg>,
+    ) -> &'static Expr {
+        let ty = (crate::types::written_params(ty)).map_or(Cow::Borrowed(ty), Cow::Owned);
+        let known = |t: &Tables| {
+            let made = t.arrays.get(&lit.id())?;
+            made.iter().find(|(of, _)| *of == *ty).map(|(_, e)| *e)
+        };
+        if let Some(e) = known(&self.read()) {
+            return e;
+        }
+        let build = |_: &str| {
+            Ok(Expr::Call {
+                id: Id::of(lit.id()),
+                form: crate::ast::CallForm::Plain,
+                mark: crate::ast::Mark::Plain,
+                name: callee.into(),
+                args: vec![lit.clone()],
+                type_args: args,
+                line: lit.line(),
+            })
+        };
+        let mut t = self.write();
+        let e = t
+            .expand(lit.id(), lit.line(), build, |e, n| n.expr(e))
+            .expect("a call is built from its literal alone");
+        if self.shared {
+            t.arrays
+                .entry(lit.id())
+                .or_default()
+                .push((ty.into_owned(), e));
+        }
+        e
+    }
+
+    /// Returns the call [`Expansions::from_items`] expanded for `lit` as `ty`.
+    /// An instance of a generic body has `ty` at its own arguments, so the
+    /// last call of that head answers where none has the type itself.
+    pub fn from_items_at(&self, lit: &Expr, ty: &Type) -> Option<&'static Expr> {
+        let t = self.read();
+        let made = t.arrays.get(&lit.id())?;
+        let head = |t: &Type| crate::types::decl_name(t).map(str::to_string);
+        (made.iter().find(|(of, _)| of == ty))
+            .or_else(|| made.iter().rev().find(|(of, _)| head(of) == head(ty)))
+            .map(|(_, e)| *e)
+    }
+
     /// Returns the statements a store through a user `place atSet` lowers as:
     /// the prologue, then the store into the place `atSet` yields. The
     /// receiver is the place `name prefix..`, of type `aty`; `index` is the
@@ -448,34 +545,31 @@ impl Expansions {
         else {
             return Ok(None);
         };
-        let Some((_, root, path)) = crate::parser::place_steps(&p.place) else {
+        let mut before = p.prologue.clone();
+        // Each arm of a picked place stores the one scalar.
+        let held = (choice(&p.place).is_some() && rest.is_empty())
+            .then(|| member(impls, Some(aty), "atSet")?.1.gives())
+            .flatten()
+            .filter(|t| t.is_scalar() && !t.is_string() && !is_plain(value))
+            .map(|ty| {
+                let tmp = format!("{HELD}{}.{}", index.id().unit(), index.id().local());
+                let mut held = Stmt::let_(tmp.clone(), value.clone(), line);
+                if let Stmt::Let { ty: t, .. } = &mut held {
+                    *t = Some(ty);
+                }
+                before.push(held);
+                Expr::var(tmp, line)
+            });
+        let value = held.as_ref().unwrap_or(value);
+        let Some(store) = stored_at(&p.place, rest, value, line) else {
             return Err(format!(
                 "line {line}: `{name}[..] = v` goes through an `atSet` projection whose \
                   result has no address \u{2014} a call result or a temporary. A projection \
                   returns a place: a binding, a field of one, or an element of one"
             ));
         };
-        let mut path: Vec<Step> = path.into_iter().map(At::to_step).collect();
-        path.extend(rest.iter().cloned());
-        let (value, id, root) = (value.clone(), Id::NEW, root.to_string());
-        let store = match path.pop() {
-            Some(leaf) => Stmt::Store {
-                id,
-                name: root,
-                base: path,
-                leaf,
-                value,
-                line,
-            },
-            None => Stmt::Assign {
-                id,
-                name: root,
-                value,
-                line,
-            },
-        };
         let mut out = temps;
-        out.extend(p.prologue.iter().cloned());
+        out.append(&mut before);
         out.push(store);
         let mut t = self.write();
         let blk = t.expand(
@@ -581,15 +675,106 @@ impl Expansions {
     }
 }
 
+/// The store of `value` at the steps `rest` below `place`. Where an `if` picks
+/// the place, each arm stores into its own. `None` where a place has no address.
+fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
+    if let Some((cond, [a, b])) = choice(place) {
+        let arm = |p| {
+            Some(Block {
+                id: Id::NEW,
+                stmts: vec![stored_at(p, rest, value, line)?],
+            })
+        };
+        return Some(Stmt::If {
+            id: Id::NEW,
+            cond: cond.clone(),
+            then_block: arm(a)?,
+            else_block: Some(arm(b)?),
+            line,
+        });
+    }
+    let (_, root, path) = crate::parser::place_steps(place)?;
+    let mut path: Vec<Step> = path.into_iter().map(At::to_step).collect();
+    path.extend(rest.iter().cloned());
+    let (value, id, name) = (value.clone(), Id::NEW, root.to_string());
+    Some(match path.pop() {
+        Some(leaf) => Stmt::Store {
+            id,
+            name,
+            base: path,
+            leaf,
+            value,
+            line,
+        },
+        None => Stmt::Assign {
+            id,
+            name,
+            value,
+            line,
+        },
+    })
+}
+
 /// The receiver's type key and its user projection named `method`; `None`
 /// for a builtin container, which indexes through the seeded row.
-fn member<'a>(
-    impls: &'a Impls,
-    recv: Option<&Type>,
-    method: &str,
-) -> Option<(String, &'a Function)> {
-    let (_, f) = impls.place(recv?, method)?;
-    Some((crate::types::type_key(recv?)?.into_owned(), f))
+fn member<'a>(impls: &'a Impls, recv: Option<&Type>, method: &str) -> Option<(String, Member<'a>)> {
+    let (imp, f) = impls.place(recv?, method)?;
+    let key = crate::types::type_key(recv?)?.into_owned();
+    let recv = recv?.clone();
+    Some((
+        key,
+        Member {
+            f,
+            of: Some((imp, recv)),
+        },
+    ))
+}
+
+/// A projection and, where a site inlines it, its impl and the receiver's
+/// type.
+struct Member<'a> {
+    f: &'a Function,
+    of: Option<(&'a ImplBlock, Type)>,
+}
+
+/// The start of the name of a value bound before the arms that store it.
+pub const HELD: &str = "@held";
+
+/// A literal or a name: reading it twice costs and changes nothing.
+fn is_plain(e: &Expr) -> bool {
+    use Expr::{Bool, Float, Int, Var};
+    matches!(e, Int(..) | Float(..) | Bool(..) | Var { .. })
+}
+
+impl Member<'_> {
+    /// The type of the place it yields at the receiver.
+    fn gives(&self) -> Option<Type> {
+        let (imp, recv) = self.of.as_ref()?;
+        let mut solved: HashMap<String, Bound> = HashMap::new();
+        crate::types::solve_param(&imp.ty, recv, &mut solved);
+        Some(crate::types::substitute(&self.f.ret, &solved))
+    }
+
+    /// Writes the impl's type parameters in `body` as what the receiver's type
+    /// fixes them to, and gives `map` the value of each const parameter: the
+    /// caller's names do not include them.
+    fn fix(&self, body: &mut Block, map: &mut HashMap<String, Expr>, line: usize) {
+        let Some((imp, recv)) = self.of.as_ref().filter(|(i, _)| !i.type_params.is_empty()) else {
+            return;
+        };
+        let mut solved: HashMap<String, Bound> = HashMap::new();
+        crate::types::solve_param(&imp.ty, recv, &mut solved);
+        for p in &imp.type_params {
+            let value = match solved.get(&p.name) {
+                Some(Bound::Const(n)) => n.to_expr(line),
+                Some(Bound::Bool(b)) => Expr::Bool(*b, Id::NEW),
+                Some(Bound::Variant(_, v)) => Expr::var(v.clone(), line),
+                _ => continue,
+            };
+            map.insert(p.name.clone(), value);
+        }
+        crate::ctor::each_type_in(body, &mut |t| *t = crate::types::substitute(t, &solved));
+    }
 }
 
 /// Inlines `f` at an access site. The indices of the receiver and then the
@@ -597,14 +782,15 @@ fn member<'a>(
 /// cannot tell apart is substituted: it calls nothing, nothing after it does, and
 /// the body uses it exactly once. Any other binds a temporary. So does the root of
 /// a receiver that is a value, as in `make(4)[0]`: a place needs one to lie in.
-pub fn inline(
-    f: &Function,
+fn inline(
+    m: &Member,
     recv: &Expr,
     args: &[Expr],
     line: usize,
     tag: &str,
 ) -> Result<Projection, String> {
-    let (mut prologue, body) = substituted(f, recv, args, line, tag)?;
+    let f = m.f;
+    let (mut prologue, body) = substituted(m, recv, args, line, tag)?;
     let mut stmts = body;
     let Some(Stmt::Return {
         value: Some(place), ..
@@ -616,21 +802,30 @@ pub fn inline(
             f.name
         ));
     };
-    let place = place.clone();
+    let mut place = place.clone();
     stmts.pop();
     prologue.extend(stmts);
+    // A read names the place the `if` picks, as a `let` of it does. A write
+    // needs the place itself, so its site branches.
+    let reads = (f.params.first()).is_none_or(|p| p.capability != crate::ast::Capability::Modify);
+    if reads && choice(&place).is_some() {
+        let tmp = format!("{OPERAND}{tag}.@@");
+        prologue.push(Stmt::let_(tmp.clone(), place, line));
+        place = Expr::var(tmp, line);
+    }
     Ok(Projection { prologue, place })
 }
 
 /// Renames the body's own bindings, substitutes the receiver and arguments,
 /// and returns the argument-temporary prologue and the substituted statements.
 fn substituted(
-    f: &Function,
+    m: &Member,
     recv: &Expr,
     args: &[Expr],
     line: usize,
     tag: &str,
 ) -> Result<(Vec<Stmt>, Vec<Stmt>), String> {
+    let f = m.f;
     if args.len() + 1 != f.params.len() {
         return Err(format!(
             "line {line}: projection `{}` takes {} argument(s), got {}",
@@ -652,6 +847,9 @@ fn substituted(
         rename_bindings(&mut body, &rename);
     }
 
+    let mut map: HashMap<String, Expr> = HashMap::new();
+    m.fix(&mut body, &mut map, line);
+
     // A use under a lambda or a loop runs once per call or turn, so only an
     // eager use outside both counts as exactly once.
     let once = |name: &str| {
@@ -660,7 +858,6 @@ fn substituted(
             && !is_under_loop(&body, name)
     };
     let mut prologue = Vec::new();
-    let mut map: HashMap<String, Expr> = HashMap::new();
     let mut place = recv.clone();
     let later = args.iter().any(calls);
     settle(&mut place, once("self"), later, tag, line, &mut prologue);
@@ -690,7 +887,7 @@ pub struct OptionalProjection {
 }
 
 /// Whether `e` calls anything, so running it may change what is read after it.
-fn calls(e: &Expr) -> bool {
+pub fn calls(e: &Expr) -> bool {
     let mut found = false;
     crate::ast::each_expr_in(e, &mut |e| {
         found |= matches!(e, Expr::Call { name, .. } if name != AT && name != ELEM);
@@ -740,14 +937,15 @@ pub fn is_optional(f: &Function) -> bool {
 /// the one `if <miss> { return None }`, the hit statements, and the trailing
 /// `return Some(<place>)`. The checker (`check_places`) enforces the shape, so
 /// a mismatch here is its defect and errs rather than mis-lowers.
-pub fn optional_inline(
-    f: &Function,
+fn optional_inline(
+    m: &Member,
     recv: &Expr,
     args: &[Expr],
     line: usize,
     tag: &str,
 ) -> Result<OptionalProjection, String> {
-    let (mut prologue, mut stmts) = substituted(f, recv, args, line, tag)?;
+    let f = m.f;
+    let (mut prologue, mut stmts) = substituted(m, recv, args, line, tag)?;
     let bad = || {
         format!(
             "line {line}: optional projection `{}` must end with \
@@ -1070,18 +1268,26 @@ pub(crate) fn positions(p: &mut Program) {
         else {
             continue;
         };
-        let mut at = e;
-        loop {
-            at = match at {
-                Expr::Field { expr, .. } => expr,
+        let mut left = vec![e];
+        while let Some(at) = left.pop() {
+            match at {
+                Expr::IfExpr {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    left.push(then_branch);
+                    left.extend(else_branch.as_deref_mut());
+                }
+                Expr::Field { expr, .. } => left.push(expr),
                 Expr::Call { name, args, .. } if args.len() == 2 && (name == AT || name == nth) => {
                     if name == nth {
                         *name = ELEM.to_string();
                     }
-                    &mut args[0]
+                    left.push(&mut args[0]);
                 }
-                _ => break,
-            };
+                _ => {}
+            }
         }
     }
 }
@@ -1267,7 +1473,14 @@ mod tests {
             rhs: Box::new(Expr::int(1)),
             line: 1,
         };
-        let pr = inline(f, &recv, std::slice::from_ref(&idx), 1, "t").unwrap();
+        let pr = inline(
+            &Member { f, of: None },
+            &recv,
+            std::slice::from_ref(&idx),
+            1,
+            "t",
+        )
+        .unwrap();
         assert!(pr.prologue.is_empty(), "no temp for a single use");
         let Expr::Call { name, args, .. } = &pr.place else {
             panic!("expected the yielded place to stay a call")
@@ -1290,7 +1503,14 @@ mod tests {
              fn main() { print(1) }\n",
         );
         let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
-        let pr = inline(f, &Expr::var("r", 5), &[Expr::var("side", 5)], 5, "t").unwrap();
+        let pr = inline(
+            &Member { f, of: None },
+            &Expr::var("r", 5),
+            &[Expr::var("side", 5)],
+            5,
+            "t",
+        )
+        .unwrap();
         assert!(
             pr.prologue
                 .iter()
@@ -1350,7 +1570,14 @@ mod tests {
              fn main() { print(1) }\n",
         );
         let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
-        let pr = inline(f, &Expr::var("r", 1), &[Expr::int(3)], 1, "t").unwrap();
+        let pr = inline(
+            &Member { f, of: None },
+            &Expr::var("r", 1),
+            &[Expr::int(3)],
+            1,
+            "t",
+        )
+        .unwrap();
         assert_eq!(pr.prologue.len(), 1);
         assert!(
             matches!(&pr.prologue[0], Stmt::Let { name, .. } if name.starts_with("@b") && name.ends_with(".j"))
@@ -1370,7 +1597,14 @@ mod tests {
              fn main() { print(1) }\n",
         );
         let (_, f) = p.impls.place(&Type::Named("Ring".into()), "at").unwrap();
-        let mut pr = inline(f, &Expr::var("r", 1), &[Expr::int(1)], 1, "t").unwrap();
+        let mut pr = inline(
+            &Member { f, of: None },
+            &Expr::var("r", 1),
+            &[Expr::int(1)],
+            1,
+            "t",
+        )
+        .unwrap();
         // After renaming, `i` has no use outside the lambda, so the argument
         // binds a temporary.
         assert!(

@@ -1,0 +1,40 @@
+/// A translator of one's own reads a function's checked code while the program compiles. This
+/// one names each call, and writes the square root of its machine where the program calls `root`.
+import { print } from "std/io"
+import { CheckedCode, Translation, Call, translated, translation } from "std/fncode"
+
+fn root(n: Int64) -> Int64 {
+    let mut r = 0
+    for i in 0..n {
+        if i * i <= n {
+            r = i
+        }
+    }
+    return r
+}
+
+fn twice(n: Int64) -> Int64 {
+    return n + n
+}
+
+fn work(n: Int64) -> Int64 {
+    return root(n) + twice(n)
+}
+
+export gen fn machine(code: CheckedCode) -> Translation {
+    let mut out = ""
+    for row in code.fns[0].rows {
+        if let Call(callee, _, _) = row.does {
+            let name = code.fns[callee].name
+            let has = name == "root" && code.fns[callee].file == ""
+            out += if has { "sqrt;" } else { "call \{name};" }
+        }
+    }
+    return translation(out.bytes())
+}
+
+fn main() -> Int64 {
+    print("\{work(9)}")
+    print(String.fromBytesOr(translated(work, machine), ""))
+    return 0
+}

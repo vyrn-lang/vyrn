@@ -54,8 +54,6 @@ pub struct Objects {
 pub struct Uses {
     /// The host operations the module starts ([`vyrn_codegen::toolchain::host_ops`]).
     pub ops: Vec<String>,
-    /// The module runs kernels ([`vyrn_codegen::toolchain::GPU_C`]).
-    pub kernels: bool,
     /// The module throws ([`vyrn_codegen::toolchain::throws`]).
     pub throws: bool,
 }
@@ -121,7 +119,7 @@ impl Native {
             key.extend((b.len() as u64).to_le_bytes());
             key.extend(b);
         };
-        part(b"vyrn native cache 1");
+        part(b"vyrn native cache 2");
         part(&version.stdout);
         part(w2c.version.as_bytes());
         part(&read(&simde.join("simde").join("simde-common.h"))?);
@@ -178,12 +176,15 @@ impl Native {
         built
     }
 
-    /// Returns the object of wabt's `<stem>.c`.
+    /// Returns the object of wabt's `<stem>.c`. Its asserts name the file by
+    /// `__FILE__`, so the map drops the tools' folder: a program holds no path
+    /// of the home it was built under.
     pub fn runtime(&self, stem: &str) -> Result<PathBuf, ()> {
+        let dir = show_path(&self.runtime);
         self.object(
             &format!("{stem}.o"),
-            &show_path(&self.runtime.join(format!("{stem}.c"))),
-            &[],
+            &format!("{dir}/{stem}.c"),
+            &[&format!("-fmacro-prefix-map={dir}/=")],
         )
     }
 
@@ -221,7 +222,7 @@ impl Native {
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{} {} {}\n", uses.kernels, uses.throws, uses.ops.join(" "));
+        let mut text = format!("{} {}\n", uses.throws, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -237,11 +238,9 @@ impl Native {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let (kernels, rest) = lines.next()?.split_once(' ')?;
-        let (throws, ops) = rest.split_once(' ')?;
+        let (throws, ops) = lines.next()?.split_once(' ')?;
         let uses = Uses {
             ops: ops.split_whitespace().map(str::to_string).collect(),
-            kernels: kernels.parse().ok()?,
             throws: throws.parse().ok()?,
         };
         let paths = lines
@@ -267,7 +266,6 @@ impl Native {
         let host = vyrn_codegen::toolchain::wasi_host_c(&c.header, foreign);
         let uses = Uses {
             ops: vyrn_codegen::toolchain::host_ops(&c.header),
-            kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),
             throws: vyrn_codegen::toolchain::throws(&c.header),
         };
         Ok((c.texts(), host, uses))
@@ -306,6 +304,8 @@ impl Native {
         let text = |name: &str| {
             let text = String::from_utf8(read(&tmp.join(name))?)
                 .map_err(|e| eprintln!("error: wasm2c wrote {name}: {e}"))?;
+            let text = vyrn_codegen::toolchain::free_reads(&text)
+                .map_err(|e| eprintln!("error: {e} ({name})"))?;
             Ok(if cfg!(all(windows, target_arch = "x86_64")) {
                 vyrn_codegen::toolchain::sysv_multi_returns(&text)
             } else {
@@ -533,7 +533,14 @@ fn sum_of(path: &Path) -> PathBuf {
 /// Marks the entry at `path` as used now, for [`prune`]. A failure
 /// only makes the entry look older.
 fn touch(path: &Path) {
-    if let Ok(f) = std::fs::File::options().append(true).open(path) {
+    let mut open = std::fs::File::options();
+    #[cfg(not(windows))]
+    open.append(true);
+    // The right to change attributes alone (`FILE_WRITE_ATTRIBUTES`): a handle that may write
+    // makes the linker of a build beside this one fail to open the object.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::access_mode(&mut open, 0x100);
+    if let Ok(f) = open.open(path) {
         let _ = f.set_modified(std::time::SystemTime::now());
     }
 }
@@ -716,6 +723,31 @@ mod tests {
         assert_eq!(left(20), [true, false, false, true, true]);
         assert_eq!(left(0), [true, false, false, false, true]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A linker shares what it reads with readers only. A build beside it still marks the
+    /// object as used, so its handle is one that the linker's open does not meet.
+    #[test]
+    #[cfg(windows)]
+    fn an_object_a_linker_reads_is_marked_as_used() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let object = scratch("touch");
+        std::fs::write(&object, "").unwrap();
+        let used = || std::fs::metadata(&object).unwrap().modified().unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let f = std::fs::File::options().write(true).open(&object).unwrap();
+        f.set_modified(old).unwrap();
+        drop(f);
+        assert_eq!(used(), old);
+        let linker = std::fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&object)
+            .unwrap();
+        touch(&object);
+        assert_ne!(used(), old);
+        drop(linker);
+        std::fs::remove_dir_all(object.parent().unwrap()).unwrap();
     }
 
     #[test]

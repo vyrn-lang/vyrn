@@ -390,8 +390,6 @@ struct Recognizer<'t> {
     /// The contract running and its members so far.
     contract: &'t str,
     members: Vec<Member<'t>>,
-    /// Whether the file has a `logging` block already.
-    saw_logging: bool,
 }
 
 /// The token a split `>>` leaves.
@@ -438,7 +436,6 @@ impl<'t> Recognizer<'t> {
             whole: false,
             contract: "",
             members: Vec::new(),
-            saw_logging: false,
         }
     }
 
@@ -834,17 +831,15 @@ impl<'t> Recognizer<'t> {
                     }
                 }
             }
-            Hook::LogHead => {
-                if std::mem::replace(&mut self.saw_logging, true) {
-                    // The refused word is the declaration's first token: recovery skips it.
-                    self.cur = start;
-                    self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
-                }
-            }
             Hook::DeclName | Hook::ImportName => {
                 // `{ Int as Whole }` binds the second name.
                 let bound = name(self.cur.at - 1);
-                if crate::types::is_sized(&bound) {
+                // The home's `intrinsic type Int<N>` declares the built-in one.
+                let at = start.at as usize;
+                let home = at >= 2
+                    && toks[at - 1].tok == Tok::Type
+                    && matches!(&toks[at - 2].tok, Tok::Ident(w) if w == "intrinsic");
+                if crate::types::is_sized(&bound) && !home {
                     self.answered.push(bound.to_string());
                 }
             }

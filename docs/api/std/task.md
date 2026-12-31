@@ -133,10 +133,8 @@ so module state and a forked task may hold it; what the bell is about, the
 program keeps beside it:
 
 ```vyrn
-fn waitForMail() {
-    while inbox.length == 0 {
-        await news.wait()
-    }
+while inbox.length == 0 {
+    await news.wait()
 }
 ```
 

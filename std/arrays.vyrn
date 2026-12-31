@@ -1,6 +1,6 @@
 /// Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 /// the prelude's constructor protocols (`Mappable`, `Filterable`, `Foldable`,
-/// `Zip`, `Chain`, `Traverse`) for `Array`, `SmallArray` and `Validation`,
+/// `Zip`, `Chain`, `Traverse`) for `Array`, `BoundedArray` and `Validation`,
 /// in Vyrn.
 
 import { assert, assertEq } from "std/assert"
@@ -92,10 +92,10 @@ fn pushed<T>(ys: consume Array<T>, y: consume T) -> Array<T> {
     return out
 }
 
-impl<N: UInt32> Mappable for SmallArray<_, N> {
+impl<N: UInt32> Mappable for BoundedArray<_, N> {
     /// Applies `f` to every element, collecting the results into a new array.
-    fn map<A, B>(self: SmallArray<A, N>, f: fn(A) -> B) -> SmallArray<B, N> where value.length == self.length {
-        let mut out: SmallArray<B, N> = []
+    fn map<A, B>(self: BoundedArray<A, N>, f: fn(A) -> B) -> BoundedArray<B, N> where value.length == self.length {
+        let mut out: BoundedArray<B, N> = []
         for x in self {
             out.push(f(x))
         }
@@ -103,10 +103,10 @@ impl<N: UInt32> Mappable for SmallArray<_, N> {
     }
 }
 
-impl<N: UInt32> Filterable for SmallArray<_, N> {
+impl<N: UInt32> Filterable for BoundedArray<_, N> {
     /// Keeps only the elements for which `keep` returns `true`.
-    fn filter<A>(self: SmallArray<A, N>, keep: fn(A) -> Bool) -> SmallArray<A, N> {
-        let mut out: SmallArray<A, N> = []
+    fn filter<A>(self: BoundedArray<A, N>, keep: fn(A) -> Bool) -> BoundedArray<A, N> {
+        let mut out: BoundedArray<A, N> = []
         for x in self {
             if keep(x) {
                 out.push(x.copy())
@@ -116,9 +116,9 @@ impl<N: UInt32> Filterable for SmallArray<_, N> {
     }
 }
 
-impl<N: UInt32> Foldable for SmallArray<_, N> {
+impl<N: UInt32> Foldable for BoundedArray<_, N> {
     /// Left fold: threads `acc` through `f` for every element, starting from `init`.
-    fn fold<A, B>(self: SmallArray<A, N>, init: B, f: fn(B, A) -> B) -> B {
+    fn fold<A, B>(self: BoundedArray<A, N>, init: B, f: fn(B, A) -> B) -> B {
         let mut acc = init
         for x in self {
             acc = f(acc, x)
@@ -461,10 +461,9 @@ test "sortWith orders across the Int64 limits" {
 /// A list of `T` values in order, which can grow and shrink.
 export intrinsic type Array<T> { len: Int64, cap: Int64 }
 
-// `inline` is the first of `N` elements stored in place. `cap == N` means the
-// elements are the inline ones; past that they live at `data`. Its home is
-// `Array<T>`'s, so it states only its layout.
-intrinsic type SmallArray<T, N: UInt32> { len: Int64, cap: Int64, data: Int32, inline: T }
+// `inline` is the first of `N` slots in the value itself, of which the first
+// `len` are live. Its home is `Array<T>`'s, so it states only its layout.
+intrinsic type BoundedArray<T, N: UInt32> { len: Int64, inline: T }
 
 // The builtin methods. The machine supplies each body, so each clause is a
 // postulate (`vyrn why --postulates`), which the prover reads from the table
@@ -488,11 +487,6 @@ impl<T> Array<T> {
     /// Adds every element of `ys` at the end, in order. The elements move, so
     /// `ys` cannot be used after the call.
     intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
-}
-
-impl<T, N: UInt32> SmallArray<T, N> {
-    /// The elements, copied into an `Array`.
-    intrinsic fn toArray(self) -> Array<T>
 }
 
 test "an Option and a Result answer their Fallible members by name" {

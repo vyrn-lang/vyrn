@@ -21,7 +21,7 @@
 /// `fromJson`.
 
 import { Duration } from "std/duration"
-import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldsOf, hasField } from "std/jsondec"
 import { fnv1a } from "std/hash"
@@ -29,7 +29,7 @@ import { importBlock, procImports } from "std/imports"
 import { CloseCode } from "std/http1"
 import { acceptOf } from "std/wsaccept"
 import { HeaderValue, Request, Response } from "std/message"
-import { join } from "std/code"
+import { isFloatKind, isIntegerKind, join } from "std/code"
 // A path segment is wire text and a placeholder binds a value: `httpMatch`
 // decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
 // alphabet `std/ui` uses.
@@ -176,7 +176,7 @@ export fn surface(prefix: String, run: consume Surface) -> Route {
 /// nominal value to the checker:
 ///
 /// ```vyrn
-/// GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().notFoundWhen(|why| why == "no such user")
+/// GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().notFoundWhen(why -> why == "no such user")
 /// ```
 impl Route {
     /// `Cache-Control: max-age=N` on a successful answer. Neither `public`, which
@@ -721,7 +721,7 @@ fn httpScalar(body: String, key: String) -> String {
 fn httpText(v: Json) -> String {
     return match v {
         JStr(s) => s.copy(),
-        JNum(n) => n.copy(),
+        JNum(n) => n.toString(),
         JBool(b) => b.toString(),
         JNull => "",
         JArr(xs) => "",
@@ -980,7 +980,7 @@ export to "./http" fn httpInput(ps: Map<String, String>, sent: Array<UInt8>, num
 fn httpValue(raw: String, isNumber: Bool) -> Json {
     if isNumber {
         return match Int64.parse(raw) {
-            Some(n) => JNum(n.toString()),
+            Some(n) => JNum(JsonNumber.of(n)),
             None => JStr(raw.copy()),
         }
     }
@@ -1029,18 +1029,14 @@ gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
 /// `Int64`); a longer chain reads as text and decodes as a 422.
 gen fn httpIsNumeric(n: TypeNode, iface: ModuleInterface) -> Bool {
     if n.kind != "named" {
-        return httpIsNumericBase(n.kind)
+        return isIntegerKind(n.kind) || isFloatKind(n.kind)
     }
     for t in iface.types {
         if t.name == n.name {
-            return httpIsNumericBase(t.schema.base)
+            return isIntegerKind(t.schema.base) || isFloatKind(t.schema.base)
         }
     }
     return false
-}
-
-fn httpIsNumericBase(spelling: String) -> Bool {
-    return spelling.startsWith("Int") || spelling.startsWith("UInt") || spelling.startsWith("Float")
 }
 
 fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {

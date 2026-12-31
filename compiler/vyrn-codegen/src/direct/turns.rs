@@ -253,7 +253,7 @@ impl<'p> Fn_<'_, 'p> {
                     let small = ty.is_none_or(|t| {
                         matches!(
                             &*self.cx.resolved(&t),
-                            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                            Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
                         )
                     });
                     // A thread's copy of a record that holds its totals has none of the
@@ -968,7 +968,8 @@ fn said_file(b: &vyrn_frontend::core::Body) -> String {
 }
 
 impl Fn_<'_, '_> {
-    /// Runs the turns of `t` on a device's lanes where local `most` is below 0, and leaves the
+    /// Runs the turns of `t` on a device's lanes where local `most` is below 0: -1 less the
+    /// translator's number and, in the high half, the device's. Leaves the
     /// `else` open. Where a lane fails, no array has changed, and the loop runs here in order to
     /// the same trap.
     #[allow(clippy::too_many_arguments)]
@@ -1000,14 +1001,37 @@ impl Fn_<'_, '_> {
         let kernels: Vec<(i64, Arc<_>)> = (t.devices.iter())
             .map(|(jobs, with)| (*jobs, Arc::new((with.clone(), code.clone()))))
             .collect();
+        let Some((first, _)) = kernels.first() else {
+            return internal("a device's turns of no translator", t.line);
+        };
+        let hosts: Vec<&str> = (kernels.iter())
+            .map(|(jobs, _)| cx.devices().host(*jobs))
+            .collect();
+        let host = self.host_index(cx.devices().host(*first))?;
+        // One table goes to one host.
+        if hosts.iter().any(|h| *h != hosts[0]) {
+            return Err(format!(
+                "a `parallel` loop on line {} may run on the devices of two hosts, `{}` and `{}`",
+                t.line,
+                hosts[0],
+                hosts.iter().find(|h| **h != hosts[0]).unwrap_or(&hosts[0])
+            ));
+        }
+        let which = b.local(ValType::I64);
         let code = |m: &mut Log, b: &mut Frame| {
+            b.ins(&Instruction::I64Const(-1))
+                .ins(&Instruction::LocalGet(most))
+                .ins(&Instruction::I64Sub)
+                .ins(&Instruction::I64Const(0xffff_ffff))
+                .ins(&Instruction::I64And)
+                .ins(&Instruction::LocalSet(which));
             let made: [fn(_) -> Const; 2] = [Const::Translated, Const::TranslatedSize];
             for part in made {
                 for (i, (jobs, of)) in kernels.iter().enumerate() {
                     b.hole(m.hole(part(of.clone())).0);
                     if i > 0 {
-                        b.ins(&Instruction::LocalGet(most))
-                            .ins(&Instruction::I64Const(*jobs))
+                        b.ins(&Instruction::LocalGet(which))
+                            .ins(&Instruction::I64Const(-1 - *jobs))
                             .ins(&Instruction::I64Ne)
                             .ins(&Instruction::Select);
                     }
@@ -1015,18 +1039,14 @@ impl Fn_<'_, '_> {
             }
         };
         let types: Vec<Type> = captures.iter().map(|c| c.ty.clone()).collect();
-        // The arrays are bound after the slots.
-        let changed = (1..)
-            .zip(captures.iter().filter(|c| c.array))
-            .filter(|(_, c)| c.written)
-            .fold(0, |bits, (binding, _)| bits | 1 << binding);
+        let changes = captures.iter().any(|c| c.written);
         b.ins(&Instruction::LocalGet(most))
             .ins(&Instruction::I64Const(0))
             .ins(&Instruction::I64LtS)
             .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
         // Turns that write nothing only trap.
-        if changed == 0 {
+        if !changes {
             b.ins(&Instruction::I32Const(0));
         } else {
             b.ins(&Instruction::LocalGet(end))
@@ -1039,6 +1059,7 @@ impl Fn_<'_, '_> {
             self.kernel(
                 m,
                 b,
+                host,
                 &code,
                 &types,
                 None,
@@ -1048,7 +1069,19 @@ impl Fn_<'_, '_> {
                     let c = &captures[i];
                     f.project(b, c.param as u32, &given[c.param].ty, &c.path, t.line)
                 },
-                &|b| _ = b.ins(&Instruction::I32Const(changed)),
+                &|i, bytes| match captures[i].written {
+                    true => span_role(captures[i].total, bytes),
+                    false => 0,
+                },
+                &|b| {
+                    b.ins(&Instruction::I64Const(-1))
+                        .ins(&Instruction::LocalGet(most))
+                        .ins(&Instruction::I64Sub)
+                        .ins(&Instruction::I64Const(32))
+                        .ins(&Instruction::I64ShrU)
+                        .ins(&Instruction::I32WrapI64);
+                },
+                &|b| _ = b.ins(&Instruction::I32Const(0)),
             )?;
             self.depth -= 1;
             b.ins(&Instruction::End);
@@ -1059,7 +1092,7 @@ impl Fn_<'_, '_> {
             b.ins(&Instruction::LocalGet(i));
         }
         b.ins(&Instruction::Call(run));
-        if changed != 0 {
+        if changes {
             b.ins(&Instruction::Call(cx.turns(UNRUN)?));
         }
         b.ins(&Instruction::End).ins(&Instruction::Else);

@@ -89,7 +89,7 @@ fn state_path(src: &str) -> Option<(Vec<String>, Option<String>)> {
     let (w, _) = world(src);
     let (path, global) = w.state_path(w.fn_id("handle").unwrap())?;
     let names = path.iter().map(|f| w.fn_rows()[f.index()].name.to_string());
-    Some((names.collect(), global.map(str::to_string)))
+    Some((names.collect(), global))
 }
 
 fn path(names: &[&str], global: &str) -> Option<(Vec<String>, Option<String>)> {
@@ -127,11 +127,24 @@ fn main() -> Int64 { return handle(1) }
     assert_eq!(state_path(src), path(&["handle", "apply", "bump"], "hits"));
 }
 
+/// State nothing `handle` reaches stores into is the same in every instance.
+#[test]
+fn state_only_read_has_no_state_path() {
+    let src = "
+let mut limit: Int64 = 3
+fn raise() { limit = limit + 1 }
+fn handle(n: Int64) -> Int64 { return n + limit }
+fn main() -> Int64 { raise() return handle(1) }
+";
+    assert_eq!(state_path(src), None);
+}
+
 #[test]
 fn the_state_path_follows_a_stored_function_value() {
     let src = "
 let mut hits: Int64 = 0
-fn stateful(x: Int64) -> Int64 { return x + hits }
+fn stateful(x: Int64) -> Int64 { hits = hits + x
+ return hits }
 fn make() -> fn(Int64) -> Int64 { return stateful }
 fn handle(n: Int64) -> Int64 { let m = make()
  return m(n) }
@@ -149,7 +162,8 @@ type Q = { y: Int64 }
 protocol Pa { fn describe(self) -> Int64 }
 protocol Qa { fn describe(self) -> Int64 }
 impl Pa for P { fn describe(self) -> Int64 { return self.x } }
-impl Qa for Q { fn describe(self) -> Int64 { return self.y + hits } }
+impl Qa for Q { fn describe(self) -> Int64 { hits = hits + 1
+ return self.y } }
 fn handle(n: Int64) -> Int64 { let p = P { x: n }
  return p.describe() }
 fn main() -> Int64 { let q = Q { y: 1 }

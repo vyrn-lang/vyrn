@@ -384,10 +384,16 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
-/// Whether a top-level declaration may not take `name`: a [`RESERVED`] name
-/// or a variant `std/option` or `std/result` declares.
+/// Whether no function may take `name`: a type word of the grammar, which converts
+/// where it is called, or a variant `std/option` or `std/result` declares. A builtin's
+/// name is free: the link renames a declaration of one apart from it.
 pub fn reserved(name: &str) -> bool {
-    RESERVED.contains(&name) || crate::sums::of_variant(name).is_some()
+    type_word(name) || crate::sums::of_variant(name).is_some()
+}
+
+/// Whether the parser reads `name` as a built-in type wherever a type stands.
+pub(crate) fn type_word(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase()) && crate::lexer::CONTEXTUAL.contains(&name)
 }
 
 /// The parameters a call to `f` writes: all but the caller's line
@@ -422,59 +428,6 @@ impl<'a> Sigs<'a> {
         (&self.params[at.clone()], ret)
     }
 }
-
-/// Names the compiler owns: builtin functions and builtin type names. A
-/// top-level declaration may not take one, nor a variant of an ambient sum
-/// ([`reserved`]). The loader reads it too, so a user `fn at` does not claim
-/// the builtin `at` in every `std/` module.
-pub const RESERVED: &[&str] = &[
-    "print",
-    "match",
-    "logger",
-    "bytes",
-    "args",
-    "readLine",
-    "writeStdout",
-    "stringOf",
-    "appPath",
-    "moduleInterface",
-    "moduleCode",
-    // The log levels (`info`, ...) are not reserved: the sugar carries `@info`
-    // (see `crate::prelude::Builtin::method`).
-    "value",
-    "schemaOf",
-    "contractOf",
-    "jsonSchema",
-    "toJson",
-    "fromJson",
-    "pop",
-    "swapRemove",
-    "blackBox",
-    "panic",
-    "fromArray",
-    "fromStep",
-    "close",
-    "boxStream",
-    "unboxStream",
-    "pullAt",
-    "hostFetch",
-    "hostSocket",
-    "hostProcess",
-    "hostTls",
-    "orderBefore",
-    "Int64",
-    "Int32",
-    "Int16",
-    "Int8",
-    "Float64",
-    "Float32",
-    "UInt8",
-    "UInt16",
-    "UInt32",
-    "UInt64",
-    // `r[i] = v` looks up `atSet`.
-    "atSet",
-];
 
 /// Returns the diagnostics, every `derive` site, the refused set, the root's
 /// bindings and the record. The refused set holds the functions and module
@@ -822,9 +775,7 @@ fn check_accum_inner(
         // reads one as the built-in type wherever a type stands. The link drops
         // what the home of an ambient type (`prelude::ambient_type`) or sum
         // declares of it.
-        let word = t.name.starts_with(|c: char| c.is_ascii_uppercase())
-            && crate::lexer::CONTEXTUAL.contains(&t.name.as_str());
-        if word || crate::sums::homing(&t.name).is_some() {
+        if type_word(&t.name) || crate::sums::homing(&t.name).is_some() {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -873,7 +824,13 @@ fn check_accum_inner(
         // judgment: a name declared twice is judged under each declaration
         // (`vyrn_lower::pipeline`), and any other refused name leaves with
         // the bodies that name it.
-        let rule = if reserved(name) {
+        // An extern keeps its spelling, which a builtin or an intrinsic answers to.
+        let builtin = || {
+            f.is_extern
+                && (crate::prelude::builtin(name).is_some()
+                    || program.intrinsics().iter().any(|i| i.name == *name))
+        };
+        let rule = if reserved(name) || builtin() {
             rule!(ReservedName, name)
         } else if fn_decls.contains_key(name.as_str()) {
             rule!(FunctionDefinedTwice, name = DeclName(name))
@@ -1538,7 +1495,6 @@ fn check_accum_inner(
         protocol_places: &protocol_places,
         impls: &program.impls,
         expansions: &program.expansions,
-        shadows: &program.surface_shadows,
         extern_fns: &extern_fns,
         gen_fns: &gen_fns,
         islands: &program.islands[..],
@@ -1597,12 +1553,9 @@ fn check_accum_inner(
     }
 
     // 4. `main`, a whole-program error at line 0. A library (any export), a
-    // file with tests or benches, and a served module (exactly
-    // `fn handle(req: Request) -> Response`) need none.
+    // file with tests or benches, and a server need
+    // none.
     let sig = |name: &str| fn_decls.get(name).map(|d| sigs.get(d.index()));
-    let has_served_handle = sig("handle").is_some_and(|(params, ret)| {
-        params == [Type::Named("Request".into())] && *ret == Type::Named("Response".into())
-    });
     let is_library = program.functions.iter().map(|f| f.exported).any(|e| e)
         || program.type_decls.iter().any(|t| t.exported)
         || program.protocols.iter().any(|p| p.exported)
@@ -1610,7 +1563,7 @@ fn check_accum_inner(
         || !program.tests.is_empty()
         || !program.benches.is_empty()
         || !program.theorems.is_empty()
-        || has_served_handle;
+        || program.functions.iter().any(Function::is_served);
     match sig("main") {
         None if !is_library => out.push(cerr!(0, NoMain)),
         None => {}
@@ -1863,14 +1816,16 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
             // argument's value at the site, with nowhere to write.
             let modifies =
                 f.params.first().map(|p| p.capability) == Some(crate::ast::Capability::Modify);
-            let root = crate::project::place_root(y);
-            let read_root = modifies
-                && root.as_ref().is_some_and(|r| {
-                    f.params
-                        .iter()
-                        .any(|p| p.name == *r && p.capability != crate::ast::Capability::Modify)
-                });
-            if root.is_none() || read_root {
+            let places = crate::project::arms(y);
+            let no_place = places.iter().any(|y| {
+                crate::project::place_root(y).is_none_or(|r| {
+                    let read = |p: &crate::ast::Param| {
+                        p.name == r && p.capability != crate::ast::Capability::Modify
+                    };
+                    modifies && f.params.iter().any(read)
+                })
+            });
+            if no_place {
                 push(cerr_at!(
                     f.line,
                     f.name_span(checker.spellings),
@@ -1893,7 +1848,7 @@ fn check_places(checker: &Checker, program: &Program, out: &mut Vec<Diagnostic>)
                 push(s);
             }
             if modifies {
-                checker.stores_through(y);
+                places.iter().for_each(|y| checker.stores_through(y));
             }
             for s in checker.errors.borrow_mut().drain(..) {
                 push(s);
@@ -2016,16 +1971,17 @@ fn rooted_where_the_site_owns<'s>(
             }
         }
     }
-    match crate::project::place_root(y) {
-        Some(root) if roots.contains(&root) => {}
-        Some(root) => push(cerr_at!(
+    let foreign = (crate::project::arms(y).into_iter())
+        .filter_map(crate::project::place_root)
+        .find(|root| !roots.contains(root));
+    if let Some(root) = foreign {
+        push(cerr_at!(
             f.line,
             f.name_span(sp),
             ProjectionForeignRoot,
             name = f.name,
             root
-        )),
-        None => {}
+        ));
     }
 }
 
@@ -2296,7 +2252,6 @@ struct Cx<'a> {
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
     host: Host,
-    shadows: &'a std::collections::HashSet<(Option<Name>, String)>,
     /// `extern` functions, which cannot be function values.
     extern_fns: &'a std::collections::HashSet<String>,
     /// `gen fn`s, which cannot be function values.
@@ -2456,10 +2411,7 @@ struct Frame {
     /// Inside a `gen fn` body: `Code` and the code-quote builtins are legal.
     /// A `gen fn` body is never emitted.
     in_gen: bool,
-    /// The module being checked; `None` is the root. With `shadows`
-    /// ([`ast::Program::surface_shadows`], filled by the loader), it decides
-    /// whether a surface builtin such as `render` or `lex` is the builtin or a function
-    /// this module declares or imports.
+    /// The module being checked; `None` is the root.
     here: Option<Name>,
     /// Whether the module is the root. Only the root is indexed: two modules
     /// share a position.
@@ -2964,8 +2916,14 @@ impl<'a> Checker<'a> {
                 got = args.len() - 1
             ));
         }
+        // The receiver may name the caller's own `N`, which is not the impl's.
+        let pairs = self.rename_apart(&imp.type_params);
+        let head = crate::types::substitute(&imp.ty, pairs.as_slice());
         let mut subst: HashMap<String, Bound> = HashMap::new();
-        self.unify(&imp.ty, recv, &mut subst, line)?;
+        self.unify(&head, recv, &mut subst, line)?;
+        let subst: HashMap<String, Bound> = (pairs.iter())
+            .filter_map(|(tp, f)| Some((tp.name.clone(), subst.remove(f)?)))
+            .collect();
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
             let want = crate::types::substitute(&p.ty, &subst);
             let got = self.expr(arg, scope, Some(&want), fn_ret)?;
@@ -3432,7 +3390,7 @@ impl<'a> Checker<'a> {
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
-            Type::Named(n) if crate::ast::is_gen_record(n) && self.decl(n).is_none() => {
+            Type::Named(n) if crate::prelude::is_gen_record(n) && self.decl(n).is_none() => {
                 if !self.frame.borrow().in_gen {
                     return Err(cerr!(line, GenOnlyType, name = n));
                 }
@@ -3515,6 +3473,10 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+                let fault = crate::limits::fault(ty, self);
+                if let Some(rule) = fault.or_else(|| crate::limits::within(ty, self)) {
+                    return Err(cerr!(line; rule));
+                }
             }
             // A key implements `Hashable`: a built-in type where std/builtins
             // says so, a parameter by its bound, or a user type by its impl.
@@ -3561,7 +3523,7 @@ impl<'a> Checker<'a> {
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;
                 }
-                let fault = crate::types::size_fault(ty).or_else(|| vector::fault(ty, self));
+                let fault = vector::fault(ty, self).or_else(|| crate::limits::fault(ty, self));
                 if let Some(rule) = fault {
                     return Err(cerr!(line; rule));
                 }
@@ -4079,6 +4041,12 @@ impl<'a> Checker<'a> {
     }
 
     fn check_type_decl_body(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
+        if let Some(rule) = crate::limits::unread(t).or_else(|| crate::limits::mixed(t)) {
+            return Err(cerr!(t.line; rule));
+        }
+        if t.limit.is_some() && !matches!(t.base, Type::Record(_) | Type::Enum(_)) {
+            return Err(cerr!(t.line, LimitAlias, name = DeclName(&t.name)));
+        }
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
         }
@@ -4125,7 +4093,7 @@ impl<'a> Checker<'a> {
                 // makes or reads one.
                 let mut gen_record = false;
                 crate::loader::type_heads(&f.ty, &mut |n| {
-                    gen_record |= crate::ast::is_gen_record(n) && self.decl(n).is_none()
+                    gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
                 });
                 let gen = gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len());
                 if !(t.line == 0 && gen) {
@@ -4741,6 +4709,18 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     self.prove_coercion(&g.init, declared, g.line)?;
+                    if g.setting {
+                        let types = self.types;
+                        if !crate::settings::settable(declared, &|n| {
+                            Some(types.get(n)?.1.base.clone())
+                        }) {
+                            let ty = declared;
+                            return Err(cerr!(g.line, SettingType, name = DeclName(&g.name), ty));
+                        }
+                        if !crate::settings::constant(&g.init) {
+                            return Err(cerr!(g.line, SettingDefault, name = DeclName(&g.name)));
+                        }
+                    }
                 }
                 Ok(g.ty.clone().unwrap_or_else(|| self.slot(vty, g.mutable)))
             });
@@ -5221,6 +5201,26 @@ impl<'a> Checker<'a> {
         }
         self.dispatch(self.impls.method(name, ty, member));
         Some(ty.clone())
+    }
+
+    /// The `fromItems` of the impl through which an array literal expected as
+    /// `ty` builds it, and the impl's type arguments, up to the first that
+    /// `ty` leaves open. `None` where no impl is for `ty`.
+    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>)> {
+        let role = crate::prelude::Role::FromItems;
+        if !self.impls.has_member(role.name(), ty, role.member(0)) {
+            return None;
+        }
+        let key = crate::types::type_key(ty)?;
+        let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
+        let mut solved = HashMap::new();
+        crate::types::solve_param(&imp.ty, ty, &mut solved);
+        let given = |tp: &TypeParam| match solved.remove(&tp.name)? {
+            Bound::Type(t) if !self.open_params(&t).is_empty() => None,
+            b => b.arg(),
+        };
+        let args = imp.type_params.iter().map_while(given).collect();
+        Some((imp.member(role.member(0))?, args))
     }
 
     /// Whether an integer literal expected as `ty` builds it through its
@@ -5948,7 +5948,9 @@ impl<'a> Checker<'a> {
         let ty = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
         if let Ok(Some((_, p))) = self.expansions.modify_site(self.impls, recv, ty, line) {
             self.record_projection(p, scope, fn_ret, |c, sc| {
-                c.record_modify_place(&p.place, sc, fn_ret, line)
+                for place in crate::project::arms(&p.place) {
+                    c.record_modify_place(place, sc, fn_ret, line);
+                }
             });
         }
     }
@@ -6589,12 +6591,7 @@ impl<'a> Checker<'a> {
                         let (want, got) = (d.type_params.len(), type_args.len());
                         return Err(cerr!(*line, TypeArity, name = DeclName(&d.name), want, got));
                     }
-                    Some(d)
-                        if d.members.is_empty()
-                            && (matches!(d.base, Type::Int | Type::Bool) || d.base.is_string()) =>
-                    {
-                        d.base.clone()
-                    }
+                    Some(d) if d.members.is_empty() && d.base.is_scalar() => d.base.clone(),
                     _ => return self.judged(),
                 };
                 if args.len() != 1 {
@@ -6607,6 +6604,12 @@ impl<'a> Checker<'a> {
                 Ok(Type::option(Type::Named(name.clone().into())))
             }
             Expr::ArrayLit { elems, line, id: _ } => {
+                if let Some((ty, (callee, args))) =
+                    expected.and_then(|t| Some((t, self.from_items(t)?)))
+                {
+                    let call = self.expansions.from_items(expr, ty, callee, args);
+                    return self.expr(call, scope, Some(ty), fn_ret);
+                }
                 // Match the resolved expectation: it may be an alias.
                 let written = expected;
                 let expected = expected.map(|t| self.base(t));
@@ -6617,7 +6620,7 @@ impl<'a> Checker<'a> {
                     return match expected {
                         Some(t) if t.array_of().is_some() => Ok(t.clone()),
                         Some(t) => match t.as_intrinsic() {
-                            Some((Intrinsic::SmallArray, ..)) => Ok(t.clone()),
+                            Some((Intrinsic::BoundedArray, ..)) => Ok(t.clone()),
                             Some((k, e, _)) => Ok(Type::inline(k, e.clone(), 0)),
                             None => Err(cerr!(line, ArrayLiteralNotArray, ty = written.unwrap())),
                         },
@@ -6671,8 +6674,8 @@ impl<'a> Checker<'a> {
                     self.prove_coercion(e, &elem_ty, *line)?;
                     self.prove_string_interpolation(e, &elem_ty, scope, fn_ret, *line)?;
                 }
-                if let Some((Intrinsic::SmallArray, _, n)) = expected.and_then(Type::as_inline) {
-                    Ok(Type::inline(Intrinsic::SmallArray, elem_ty, n))
+                if let Some((Intrinsic::BoundedArray, _, n)) = expected.and_then(Type::as_inline) {
+                    Ok(Type::inline(Intrinsic::BoundedArray, elem_ty, n))
                 } else if grows {
                     Ok(Type::array(elem_ty))
                 } else {
@@ -6845,10 +6848,9 @@ impl<'a> Checker<'a> {
         if let Some(f) = private.filter(|_| !self.in_derived(scope)) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
-        // A generation record has no declaration; `types::record_fields` states its
-        // fields. A synthesized decoder builds one in generation code
+        // No program declares a generation record; `prelude::gen_record` does. A synthesized decoder builds one in generation code
         // (`vyrn_genwasm`'s `Decoders::materialize`).
-        if decl.is_none() && !(crate::ast::is_gen_record(name) && self.frame.borrow().in_gen) {
+        if decl.is_none() && !(crate::prelude::is_gen_record(name) && self.frame.borrow().in_gen) {
             return self.judged();
         }
         let named = Type::Named(name.into());
@@ -7482,6 +7484,15 @@ impl<'a> Checker<'a> {
     ) -> Result<Type, Diagnostic> {
         let joined = match result.take() {
             None => bty,
+            // A type the caller has not solved, as the receiver of a member
+            // of `SmallArray<T, N>` is expected, takes the arm's own.
+            Some(rt)
+                if crate::types::decl_name(&rt) == crate::types::decl_name(&bty)
+                    && self.open_params(&bty).is_empty()
+                    && !self.open_params(&rt).is_empty() =>
+            {
+                bty
+            }
             // Two records of other names, and a record and a union, join by
             // name before one is read as the other by its fields.
             Some(rt) if self.by_name(&rt, &bty) => {
@@ -7633,7 +7644,9 @@ impl<'a> Checker<'a> {
                 (self.literal_int(other)).is_some_and(|t| t != Type::Int) || self.from_nat(other)
             }
             Expr::StructLit { name, .. } => crate::types::case_named(other, name, self).is_some(),
-            Expr::ArrayLit { .. } => self.base(other).elem().is_some(),
+            Expr::ArrayLit { .. } => {
+                self.base(other).elem().is_some() || self.from_items(other).is_some()
+            }
             Expr::MapLit { .. } => self.base(other).map_of().is_some(),
             e if vector::unsized_call(e) => vector::of(&self.base(other)).is_some(),
             e if is_none(e) => crate::types::option_payload(&self.base(other)).is_some(),
@@ -9261,41 +9274,24 @@ impl<'a> Checker<'a> {
         // argument, a result taken from context, a union parameter, or a
         // refusal about the element type.
 
-        // Generation-only: no backend lowers it, so the one refusal lives here.
-        if matches!(name, "moduleInterface" | "moduleCode") && !self.frame.borrow().in_gen {
-            return Err(cerr!(line, GenOnly, name = name));
-        }
-        // Code quotes, generation-only. `ast::QUOTE` is the desugar of a
-        // `vyrn"..."` literal. The surface names are
-        // common words and not reserved: a function or binding of the same
-        // name in THIS module shadows them (not one in another module).
-        // A word builtin in a method call, or at another argument count, is not
-        // the builtin: `w.at(1)` and `at(w, 1)` are `Index`'s.
-        let word_miss = crate::ast::is_word_builtin(name)
+        // A row whose effect is generation's is refused anywhere else, since no
+        // backend lowers it. Its name may be a protocol member's too: `w.at(1)` and
+        // `at(w, 1)` are `Index`'s where the builtin takes another count. A call of
+        // another count outside a generator names nothing.
+        let row = crate::prelude::builtin(name);
+        let gen_only = row.is_some_and(|r| r.effect == Some(crate::effects::Effect::GenOnly));
+        let member = gen_only
             && (dot
-                || crate::prelude::builtin(name)
-                    .and_then(|r| r.arity.as_ref())
-                    .is_some_and(|a| !a.counts.contains(&args.len())));
-        let surface = crate::ast::is_surface_builtin(name) && !word_miss;
-        let unshadowed = surface && !self.shadows_here(name) && self.lookup(scope, name).is_none();
-        if name == crate::ast::QUOTE || (surface && unshadowed) {
+                || (self.protocol_methods.contains(name) || !self.frame.borrow().in_gen)
+                    && (row.and_then(|r| r.arity.as_ref()))
+                        .is_some_and(|a| !a.counts.contains(&args.len())));
+        let row = row.filter(|_| !member && (!gen_only || self.lookup(scope, name).is_none()));
+        if gen_only && row.is_some() {
             if !self.frame.borrow().in_gen {
-                let surface = match name {
-                    "render" => "`render` is",
-                    "lex" => "`lex` is",
-                    "codeRuns" => "`codeRuns` is",
-                    "testImports" => "`testImports` is",
-                    "vyrnModule" => "`vyrnModule` is",
-                    "vyrnType" => "`vyrnType` is",
-                    "syntaxParser" => "`syntaxParser` is",
-                    "syntaxReporter" => "`syntaxReporter` is",
-                    "name" => "`name` is",
-                    "diag" => "`diag` is",
-                    "codeAt" => "`codeAt` is",
-                    "at" => "`at` is",
-                    _ => "`vyrn\"\u{2026}\"` code quotes are",
-                };
-                return Err(cerr!(line, GenOnlySurface, surface));
+                return Err(match name == crate::ast::QUOTE {
+                    true => cerr!(line, GenOnlyQuote),
+                    false => cerr!(line, GenOnly, name),
+                });
             }
             let code = || Type::Named("Code".into());
             if name == crate::ast::QUOTE {
@@ -9310,8 +9306,6 @@ impl<'a> Checker<'a> {
                 return Ok(code());
             }
         }
-        // A surface builtin a declaration here shadows is that declaration's.
-        let row = crate::prelude::builtin(name).filter(|_| !word_miss && (!surface || unshadowed));
         let row = match row {
             Some(_) if dot && self.written_member(name, args, scope, fn_ret)? => None,
             row => row,
@@ -9376,12 +9370,12 @@ impl<'a> Checker<'a> {
                 self.grow(name, &at, &Type::array(elem), scope)?;
             }
             // The result keeps the receiver's kind, so `xs = xs.push(v)` keeps
-            // a `SmallArray<T, N>` binding.
+            // a `BoundedArray<T, N>` binding.
             let base = self.base(&at);
             let at_n = base.as_intrinsic();
             let (elem, rebuild): (Type, Box<dyn Fn(Type) -> Type>) = match (&base, at_n) {
                 (t, _) if let Some(inner) = t.array_of() => (inner.clone(), Box::new(Type::array)),
-                (_, Some((k @ Intrinsic::SmallArray, inner, n))) => {
+                (_, Some((k @ Intrinsic::BoundedArray, inner, n))) => {
                     let n = Arg::Const(n.clone());
                     let head = Head::Intrinsic(k);
                     (
@@ -9399,7 +9393,12 @@ impl<'a> Checker<'a> {
                     if err {
                         return Ok(Type::Err);
                     }
-                    if crate::types::option_payload(other).is_some() {
+                    let missing = crate::types::option_payload(other);
+                    let list = |t: &Type| {
+                        let t = self.base(t);
+                        t.array_of().is_some() || t.as_intrinsic().is_some()
+                    };
+                    if missing.is_some_and(list) {
                         let entry = match &args[0] {
                             Expr::Call { args, .. } if args.len() == 2 => {
                                 let on = self.expr(&args[0], scope, None, fn_ret)?;
@@ -9474,36 +9473,6 @@ impl<'a> Checker<'a> {
             }
             return Ok(item.clone());
         }
-        // `boxStream(s)` moves a stream into a heap box and answers its address,
-        // `unboxStream(a)` takes it back out, `pullAt(a)` pulls one element;
-        // `std/stream` builds its lazy combinators on them. The address is an
-        // `Int64` (no pointers), and `unboxStream` of anything else traps.
-        // `movecheck` reads box as a disposal and unbox as an acquisition, so
-        // a chain that fails to close its source does not compile.
-        if name == "unboxStream" || name == "pullAt" {
-            let at = self.expr(&args[0], scope, Some(&Type::Int), fn_ret)?;
-            let at = self.base(&at);
-            if !matches!(at, Type::Err) && at != Type::Int {
-                return Err(cerr!(line, StreamAddress, name, at));
-            }
-            // The address says nothing of its element type, so the context must.
-            let want = if name == "unboxStream" {
-                "Stream<T>"
-            } else {
-                "Option<T>"
-            };
-            let Some(exp) = expected else {
-                return Err(cerr!(line, StreamElementContext, name, want));
-            };
-            let ok = match name {
-                "unboxStream" => self.base(exp).stream_of().is_some(),
-                _ => crate::types::option_payload(&self.base(exp)).is_some(),
-            };
-            if !ok {
-                return Err(cerr!(line, StreamElementMismatch, name, want, exp));
-            }
-            return Ok(exp.clone());
-        }
         if name == "@pop" {
             let elem = self.mut_array_receiver(&args[0], scope, line, "pop", fn_ret)?;
             self.record_modify_place(&args[0], scope, fn_ret, line);
@@ -9533,18 +9502,6 @@ impl<'a> Checker<'a> {
                 }
             }
             return Ok(elem);
-        }
-        // The one conversion from `SmallArray<T, N>` to `Array<T>`.
-        if name == "@toArray" {
-            let at = self.expr(&args[0], scope, None, fn_ret)?;
-            let elem = match self.base(&at) {
-                Type::Err => return Ok(Type::Err),
-                other => match other.as_intrinsic() {
-                    Some((Intrinsic::SmallArray, e, _)) => e.clone(),
-                    _ => return Err(cerr!(line, ToArrayReceiver, other)),
-                },
-            };
-            return Ok(Type::array(elem));
         }
         // An interpolation's join (`parser::template`): every piece is a
         // `String`, at any count.
@@ -9708,9 +9665,6 @@ impl<'a> Checker<'a> {
         }
         // `contractOf(C)`: the argument is a contract name, not a value.
         if name == "contractOf" {
-            if !self.frame.borrow().in_gen {
-                return Err(cerr!(line, GenOnly, name = "contractOf"));
-            }
             if args.len() != 1 {
                 return Err(cerr!(line, ContractOfArity, got = args.len()));
             }
@@ -9739,11 +9693,7 @@ impl<'a> Checker<'a> {
             });
             return Ok(Type::string());
         }
-        // A tagged template's hole desugars to `value(x)`.
-        if name == "value" {
-            if args.len() != 1 {
-                return Err(cerr!(line, TakesOne, name = "value", got = args.len()));
-            }
+        if name == crate::ast::TAG_VALUE {
             let written = self.expr(&args[0], scope, None, fn_ret)?;
             let t = self.base(&written);
             if matches!(t, Type::Err) {
@@ -9929,7 +9879,7 @@ impl<'a> Checker<'a> {
         let seeded = match self.sig(name).is_some() {
             true => None,
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
-                .or_else(|| crate::prelude::checkable(name)),
+                .or_else(|| crate::prelude::checkable(name).filter(|_| !member)),
         };
         let seeded_sig = seeded.map(|f| {
             (
@@ -10140,7 +10090,7 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            // A parameter no argument mentions (`fn newSlots<T>() -> Slots<T>`)
+            // A parameter no argument mentions (`fn Slots.new<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {
@@ -10365,7 +10315,7 @@ impl<'a> Checker<'a> {
             }
             let rty = crate::types::substitute(ret, &subst);
             // A constant argument builds the instance's types, which the
-            // declaration's own check never saw: `SmallArray<T, N>` at `N = 0`.
+            // declaration's own check never saw: `BoundedArray<T, N>` at `N = 0`.
             if (type_params.iter()).any(|tp| !matches!(tp.kind, Kind::Type | Kind::Ctor)) {
                 for t in params.iter().chain([ret]) {
                     self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
@@ -11430,13 +11380,6 @@ impl<'a> Checker<'a> {
         Ok(Type::Named(decl.name.clone().into()))
     }
 
-    /// Whether the module being checked declares or imports `name`, which
-    /// shadows an unreserved surface builtin in this module only.
-    fn shadows_here(&self, name: &str) -> bool {
-        self.shadows
-            .contains(&(self.frame.borrow().here.clone(), name.to_string()))
-    }
-
     /// The locals in `scope` the invariant `e` of the `while` on `line` names,
     /// with their types. A name the loop's `body` binds is refused: it names no
     /// value at the head.
@@ -11786,8 +11729,8 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 }
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,
-/// through any call chain, an `extern`, module state, or an atom
-/// [`crate::effects::gen_refusal`] refuses, naming the effect and the chain.
+/// through any call chain, module state or a declaration
+/// [`crate::effects::decl_gen_refusal`] refuses, naming the effect and the chain.
 /// Every `gen fn` is checked, even one called only at run time, because any
 /// may be an import target.
 fn check_comptime_purity<'a>(
@@ -11948,7 +11891,10 @@ impl<'p, 'm> FenceCx<'p, 'm> {
                     ))
                 })
                 .collect(),
-            globals: program.globals.iter().map(|g| g.name.clone()).collect(),
+            // A setting is one constant for the whole build, so a generator may read it.
+            globals: (program.globals.iter().filter(|g| !g.setting))
+                .map(|g| g.name.clone())
+                .collect(),
             through,
             impls_called,
             owned,
@@ -11964,10 +11910,7 @@ impl<'p, 'm> FenceCx<'p, 'm> {
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
-            false => (calls.iter()).find_map(|c| {
-                let why = self.extern_refusals.get(c.as_str()).cloned();
-                why.or_else(|| crate::effects::gen_refusal(c))
-            }),
+            false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
         };
         // A method call edge reaches the impl the check dispatched it to.
         calls.extend(
@@ -12407,19 +12350,6 @@ fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Resul
 #[cfg(test)]
 mod tests {
 
-    /// `logging { level: .. }` compares against the ordinal, so reordering the
-    /// table would change which calls a threshold suppresses.
-    #[test]
-    fn the_log_level_ordinals_are_the_table_order() {
-        use crate::ast::{log_level_ordinal, DEFAULT_LOG_LEVEL};
-        assert_eq!(log_level_ordinal("trace"), Some(0));
-        assert_eq!(log_level_ordinal("debug"), Some(1));
-        assert_eq!(log_level_ordinal("info"), Some(2));
-        assert_eq!(log_level_ordinal("warn"), Some(3));
-        assert_eq!(log_level_ordinal("error"), Some(4));
-        assert_eq!(log_level_ordinal("shout"), None);
-        assert_eq!(log_level_ordinal("info"), Some(DEFAULT_LOG_LEVEL));
-    }
     use super::*;
     use crate::{lexer::lex, parser::parse};
 
@@ -12558,16 +12488,6 @@ mod tests {
         assert!(e.contains("`Age`"), "{e}");
     }
 
-    #[test]
-    fn io_builtins_have_their_signatures() {
-        // Types flow: args() -> Array<String>, readLine() -> Option<String>.
-        let src = "fn main() -> Int64 { \
-                       let a: Array<String> = args() \
-                       let l: Option<String> = readLine() \
-                       return a.length }";
-        assert!(check_src(src).is_ok(), "{:?}", check_src(src));
-    }
-
     /// A file with exports is a library and needs no `main`; a file with
     /// neither is refused.
     #[test]
@@ -12652,28 +12572,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("pop"), "{e}");
-    }
-
-    /// Every atom the generation fence refuses is a name the compiler owns, so
-    /// a deleted builtin cannot leave a stale row in the lattice's `gen`
-    /// column.
-    #[test]
-    fn comptime_forbidden_names_are_reserved() {
-        for (n, _) in crate::effects::atoms() {
-            if crate::effects::gen_allows(n) {
-                continue;
-            }
-            // A name no source can spell needs no reservation: the runtime's
-            // primitives and the `@` internals, log levels included.
-            if n.contains('$') || n.starts_with('@') {
-                continue;
-            }
-            assert!(
-                RESERVED.contains(&n),
-                "`{n}` is forbidden inside a `gen fn` but is not a name the \
-                 compiler owns \u{2014} it now forbids any user function spelled that way"
-            );
-        }
     }
 
     #[test]
@@ -12804,17 +12702,14 @@ mod tests {
     }
 
     #[test]
-    fn smallarray_basic_surface_type_checks() {
+    fn a_bounded_arrays_basic_surface_type_checks() {
         let src = "fn main() -> Int64 {\n\
-             let mut xs: SmallArray<Int64, 4> = []\n\
+             let mut xs: BoundedArray<Int64, 4> = []\n\
              xs.push(1)\n\
              xs.push(2)\n\
              xs[0] = 9\n\
-             let a = xs.toArray()\n\
              let p = match xs.pop() { Some(v) => v, None => 0 }\n\
              let r = xs.swapRemove(0)\n\
-             drop a\n\
-             drop xs\n\
              return xs.length + p + r }";
         assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }

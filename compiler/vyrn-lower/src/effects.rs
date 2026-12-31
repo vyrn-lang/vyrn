@@ -24,8 +24,7 @@ use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Bounded, Call, Effect, Effects, Given, Mark,
-    Part, Rows, Walked,
+    atom, atoms, declared, Bounded, Call, Effect, Effects, Given, Mark, Part, Rows, Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the
@@ -651,9 +650,10 @@ impl Judged<'_> {
         out
     }
 
-    /// Per body, the body it reaches module state through on a shortest call
-    /// path to a body whose own statements touch it. `None` for such a body
-    /// and for one that reaches no module state. The path passes no frame of
+    /// Per body, the body it reaches a store into module state through on a
+    /// shortest call path to a body whose own statements store. `None` for such
+    /// a body and for one that reaches no store: state nothing stores into is the
+    /// same in every instance. The path passes no frame of
     /// a module of `kept` ([`vyrn_frontend::ast::Program::instance_state`]), so a
     /// handler that joins a task or fetches still runs under `--workers`.
     fn state_steps(&self, refs: &[&Body], kept: &[vyrn_frontend::ast::Name]) -> Vec<Option<usize>> {
@@ -664,7 +664,9 @@ impl Judged<'_> {
         };
         let touches = |i: usize| self.effects[i].has(Effect::ModuleState) && !kept(i);
         let mut depth: Vec<Option<usize>> = (0..self.frames.len())
-            .map(|i| (self.frames[i].own.has(Effect::ModuleState) && !kept(i)).then_some(0))
+            .map(|i| {
+                (self.frames[i].state.iter().any(|(_, stored)| *stored) && !kept(i)).then_some(0)
+            })
             .collect();
         let mut steps = vec![None; self.frames.len()];
         // Round `r` gives depth `r` to each touching body with an edge to depth
@@ -1014,10 +1016,11 @@ fn global_root(p: &Place) -> Option<&String> {
     }
 }
 
-/// Returns the first global `b`'s own statements read or store, as the effect
-/// judgment reads them; `None` when they touch no module state.
-pub fn first_global<'a>(b: &'a Body, own: &'a Owned) -> Option<&'a str> {
-    walk(b, own, None).global
+/// Returns the first global `b`'s own statements store into, as the effect
+/// judgment reads them; `None` when they store into no module state.
+pub fn first_stored(b: &Body, own: &Owned) -> Option<String> {
+    let state = walk(b, own, None).out.state;
+    (state.into_iter().find(|(_, stored)| *stored)).map(|(g, _)| g.to_string())
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
@@ -1076,8 +1079,6 @@ struct Walk<'a> {
     body: &'a Body,
     /// The program's type declarations, which name a `fn` type an argument has.
     decls: &'a HashMap<String, TypeDecl>,
-    /// The first global a place of the frame is rooted at.
-    global: Option<&'a str>,
     /// The rows each of `out.bounded` is about.
     bounded: Vec<&'a [St]>,
     /// The line of the region with an `else` the row before opened.
@@ -1093,7 +1094,6 @@ impl<'a> Walk<'a> {
         Walk {
             body,
             decls,
-            global: None,
             bounded: Vec::new(),
             opened: None,
             waits: None,
@@ -1196,7 +1196,6 @@ impl<'a> Walk<'a> {
         match p {
             Place::Global(g) => {
                 self.out.own = self.out.own.with(Effect::ModuleState);
-                self.global = self.global.or(Some(g));
                 self.uses(g, false);
             }
             Place::Name(_) => {}
@@ -1374,7 +1373,8 @@ fn held<'a>(
 /// A module reaches a capability when an instance declared in it does, as
 /// the placer judged it ([`crate::World::reached`]), unless the instance is a
 /// library function no entry of the program reaches ([`crate::world::unreached`]):
-/// the artifact holds no code of it. The floor keeps its own
+/// the artifact holds no code of it. The same holds of a device's host
+/// ([`crate::sends::hosts_alone`]) in an artifact with no C library. The floor keeps its own
 /// carrier and line and drops the rows this does not confirm. A module-scope `let` and a `where` predicate have no instance, so
 /// they are read from the AST with [`vyrn_frontend::floor::call_carrier`].
 pub fn reaches(
@@ -1431,9 +1431,16 @@ pub fn reaches(
         return out;
     }
     let unreached = crate::world::unreached(program, world);
-    for (_, module, e) in reached.iter().filter(|r| !unreached.contains(&r.0)) {
+    let hosts = match reached.iter().any(|r| r.2.has(Effect::Foreign)) {
+        true => crate::sends::hosts_alone(program),
+        false => Default::default(),
+    };
+    let on_device = |r: &Reach| {
+        (world.fn_rows().get(r.0.index())).is_some_and(|f| hosts.contains(f.name.as_str()))
+    };
+    for r @ (_, module, e) in reached.iter().filter(|r| !unreached.contains(&r.0)) {
         for (effect, cap) in &rows {
-            if e.has(*effect) {
+            if e.has(*effect) && !(*effect == Effect::Foreign && on_device(r)) {
                 add(module.as_deref(), *cap);
             }
         }
@@ -1727,10 +1734,7 @@ pub(crate) fn judge_built<R>(
         .filter_map(|f| Some((f.name.as_str(), declared(f)?)))
         .collect();
     let mut resolve = |name: &str| -> Callee<'_> {
-        // A surface builtin is a word a program may declare: `fn at` is the
-        // program's function, not the gen-only builtin.
-        let declared = vyrn_frontend::ast::is_surface_builtin(name) && by_name.contains_key(name);
-        if let Some(e) = atom(name).filter(|_| !declared) {
+        if let Some(e) = atom(name) {
             return Callee::Atom(e.set());
         }
         if let Some(&e) = externs.get(name) {

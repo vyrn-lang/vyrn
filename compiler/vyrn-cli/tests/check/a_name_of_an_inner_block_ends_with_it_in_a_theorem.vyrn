@@ -1,0 +1,25 @@
+// A block that declares names and goes on: the statements after it read the outer `n`.
+import { Nat } from "std/logic"
+
+fn f(b: Bool, x: Int64) -> Int64 {
+    let n = x
+    if b {
+        let n: Int64 = 2
+        let m = n
+    } else {
+        let m = x
+    }
+    return n
+}
+
+theorem same(x: Int64) where f(true, x) == x {
+    simp(f)
+}
+
+theorem other(x: Int64) where f(false, x) == x {
+    simp(f)
+}
+
+fn main() -> Int64 {
+    return f(true, 0)
+}

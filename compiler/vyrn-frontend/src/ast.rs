@@ -563,15 +563,6 @@ pub struct Program {
     /// Module-state bindings, root module only. Initialized once, in declaration
     /// order, before `main`.
     pub globals: Vec<GlobalDecl>,
-    /// `(module, name)` for every module that can see its own or an imported
-    /// declaration of a [`SURFACE_BUILTINS`] name.
-    ///
-    /// The loader fills this and the checker reads it: the checker never sees
-    /// `imports`, and the loader does not resolve calls. Asking the linked
-    /// program instead lets one module's `fn name` disable the builtin in every
-    /// module (`examples/shadowbuiltin.vyrn`). `None` is the root module, as on
-    /// [`Function::module`].
-    pub surface_shadows: std::collections::HashSet<(Option<Name>, String)>,
     /// Whether a `Map` type or literal may be keyed by a type other than a
     /// built-in one. Such a key's implied `hash` ([`crate::implied`]) is
     /// found after the load has read the names a program spells, so the load
@@ -583,10 +574,6 @@ pub struct Program {
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
-    /// The logging threshold ordinal; a log call below it is dropped at compile
-    /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
-    pub log_level: usize,
-    pub log_sink: LogSink,
     /// Kept out of `functions`, so a shipped binary contains no tests and the
     /// string pool and regex collection skip them. See [`NamedBlock`].
     pub tests: Vec<NamedBlock>,
@@ -606,6 +593,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
+    /// The paths of `export module to "a", "b"`: the only modules that may import this one.
+    pub module_to: std::sync::Arc<[String]>,
+    /// The line of `export module to`.
+    pub module_to_line: usize,
     /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
     /// declaration's `module` spells them. Each instance keeps their module
     /// state for itself, so a `--workers` handler may use it.
@@ -692,6 +683,9 @@ pub struct Host {
     pub test: bool,
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
+    /// Whether the module runs where no C library is: `vyrn build --target wasm`, and a page. No
+    /// device then runs a kernel, and the CPU computes each result.
+    pub no_c: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.
@@ -731,7 +725,7 @@ pub struct Theorem {
     /// Whether another module may import it, as a function's.
     pub exported: bool,
     /// The modules `export to` names; empty for every module.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,
@@ -797,6 +791,9 @@ pub enum Tactic {
     /// Closes a body's goal from its premises and their products.
     Bounds,
     Decide,
+    /// `turns`: reads a loop over an array by what holds at the head of each
+    /// turn.
+    Turns,
     Induction(String, Vec<TacticArm>),
     /// Splits on a hypothesis by its name, or on a proposition.
     Cases(Expr, Vec<TacticArm>),
@@ -814,56 +811,9 @@ pub struct TacticArm {
     pub to: crate::gen::Pos,
 }
 
-/// A logging destination.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LogSink {
-    /// The default: keeps logs off the program's stdout.
-    Stderr,
-    Stdout,
-    /// Truncated and opened for writing at program start.
-    File(String),
-}
-
-/// `Info`: `trace` and `debug` are dropped unless a `logging` block lowers it.
-pub const DEFAULT_LOG_LEVEL: usize = 2;
-
-/// Whether `n` is a record only generation reads, with no declaration: what `lex`,
-/// `vyrnModule` and `vyrnType` answer. A program pays nothing for one it does not name;
-/// `types::record_fields` states the fields.
-pub fn is_gen_record(n: &str) -> bool {
-    matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
-}
-
-/// The builtins spelled as ordinary identifiers rather than with an `@` prefix.
-///
-/// They are not reserved: a module that declares or imports one means its own.
-/// The question is asked of the calling module's scope, never of the linked
-/// program (see [`Program::surface_shadows`]).
-pub const SURFACE_BUILTINS: [&str; 12] = [
-    "render",
-    "lex",
-    "codeRuns",
-    "testImports",
-    "vyrnModule",
-    "vyrnType",
-    "syntaxParser",
-    "syntaxReporter",
-    "name",
-    "diag",
-    "codeAt",
-    "at",
-];
-
-pub fn is_surface_builtin(name: &str) -> bool {
-    SURFACE_BUILTINS.contains(&name)
-}
-
-/// The surface builtins spelled as words a program also uses for methods: `at`
-/// is `Index`'s, and `name` a common one. Each means the builtin only in a call
-/// that is no method call and passes the builtin's argument count.
-pub fn is_word_builtin(name: &str) -> bool {
-    matches!(name, "name" | "diag" | "codeAt" | "at")
-}
+/// The call a tagged template's hole desugars to: it boxes a scalar as a `Value`, and
+/// any other type as what its `Show` renders.
+pub const TAG_VALUE: &str = "@value";
 
 /// The one call a `vyrn"..."` quote desugars to:
 /// `@codeQuote(n, key, part_0, line_0, col_0, [hole, glued, indent, line, from, to,
@@ -928,23 +878,6 @@ pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
 }
 
-/// The five log levels, lowest first, in the spelling a call carries: the sugar
-/// turns `log.info(m)` into `@info(log, m)`. The index is the ordinal a
-/// `logging` block compares against. The words are not reserved: a module that
-/// declares or imports `info` gets the word back.
-pub const LOG_LEVELS: [&str; 5] = ["@trace", "@debug", "@info", "@warn", "@error"];
-
-/// Returns the ordinal of a log-level name, or `None` for an unknown name.
-pub fn log_level_ordinal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| l[1..] == *name)
-}
-
-/// Returns the ordinal of a log call's internal spelling (`@info` is 2), or
-/// `None` for any other call name.
-pub fn log_internal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| *l == name)
-}
-
 /// A top-level module-state binding: `let [mut] name [: Type] = init`. It lives
 /// for the whole program, is shared by every function, and is never dropped.
 #[derive(Debug, Clone, PartialEq)]
@@ -962,6 +895,9 @@ pub struct GlobalDecl {
     /// diagnostics uniform.
     pub module: Option<Name>,
     pub line: usize,
+    /// `export setting name: Type = init`: a constant whose value a build may give
+    /// ([`crate::settings`]).
+    pub setting: bool,
     /// Set for a program that continues another ([`crate::loader::LoadOptions::held`]).
     /// The initializer of the root's is then a placeholder ([`crate::held::State::ty`]).
     pub held: Option<Held>,
@@ -1092,7 +1028,7 @@ pub struct TypeDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1103,6 +1039,9 @@ pub struct TypeDecl {
     pub base: Type,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
+    /// The part of the `where` clause that names only type parameters: what
+    /// each use of the type holds its arguments to ([`crate::limits`]).
+    pub limit: Option<Expr>,
     /// The members of the union this declaration names, each a validated
     /// scalar type, in source order; empty for any other declaration. Only
     /// `ctor::name_unions` fills it, before the checker, with `base` the
@@ -1215,6 +1154,8 @@ impl TypeDecl {
 pub struct IntrinsicType {
     pub name: String,
     pub type_params: Vec<TypeParam>,
+    /// The `where` on its parameters, as [`TypeDecl::limit`] is.
+    pub limit: Option<Expr>,
     pub exported: bool,
     pub doc: Option<String>,
     pub line: usize,
@@ -1290,7 +1231,7 @@ pub struct ProtocolDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1520,7 +1461,7 @@ pub struct ContractDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1689,7 +1630,20 @@ pub struct ImplBlock {
     pub col: usize,
 }
 
+/// The function a server calls for each request ([`Function::is_served`]).
+pub const SERVED: &str = "handle";
+
 impl Function {
+    /// Whether this is `fn handle(req: Request) -> Response`, which makes its module a
+    /// server.
+    pub fn is_served(&self) -> bool {
+        let named = |t: &Type, name: &str| matches!(t, Type::Named(n) if n == name);
+        self.name == SERVED
+            && !self.is_extern
+            && matches!(&self.params[..], [p] if named(&p.ty, "Request"))
+            && named(&self.ret, "Response")
+    }
+
     /// The parameters after the receiver; none for a static member.
     pub fn operands(&self) -> &[Param] {
         match self.params.split_first() {
@@ -1820,7 +1774,7 @@ pub struct Function {
     /// The module specifiers of `export to "a", "b"`, as written: only those
     /// modules may import the declaration. Empty when every module may, and
     /// always empty when not `exported`.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1856,7 +1810,7 @@ pub struct Function {
     /// `gen fn`: an ordinary function that may also be an `import .. from
     /// gen(args)` target, run by the loader at compile time. The checker holds
     /// it and its transitive callees to comptime purity: no `extern`, module
-    /// state, `writeFile`, `readLine`, `args` or logging sinks.
+    /// state, `writeFile`, `readLine`, or `args`.
     pub is_gen: bool,
     /// `mut fn`: declares that the function changes state. Nothing checks it.
     /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus
@@ -2005,6 +1959,12 @@ impl Function {
         (self.body.written_mut()).unwrap_or_else(|| panic!("`{name}` is given and emitted"))
     }
 
+    /// Whether it has the form of a law: a proof, and a body of one step or
+    /// none, which a load keeps with the module's declarations.
+    pub fn is_law(&self) -> bool {
+        !self.proof.is_empty() && (self.body.written()).is_some_and(|b| b.stmts.len() <= 1)
+    }
+
     /// Whether [`short_name`] names the function, which no source declares.
     pub fn is_short(&self) -> bool {
         full_name(&self.name).is_some()
@@ -2043,7 +2003,7 @@ impl Function {
         Function {
             name: name.into(),
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -2353,7 +2313,7 @@ pub enum Type {
     /// A type parameter: opaque in the body, substituted at each call site.
     Param(Name),
     /// A constructor applied to arguments, such as `Box<Int64>` or
-    /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
+    /// `BoundedArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
     App(Head, Args),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
@@ -2363,9 +2323,6 @@ pub enum Type {
     /// in the body as `O` is. A substitution that makes `O` an order makes
     /// it the order's element type ([`crate::types::substitute`]).
     Elem(Box<Type>),
-    /// A handle from `logger(name)` that the five level methods are called on.
-    /// Lowers to a `ptr` to its name.
-    Logger,
     /// `fn(T, U) -> R`, a function value type.
     Fn(Vec<Type>, Box<Type>),
     /// A deferred record field, `body: lazy String`, legal in field position
@@ -2403,10 +2360,9 @@ pub enum Head {
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
     ArrayN,
-    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
-    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
-    /// `cap == N` means inline, `cap > N` spilled.
-    SmallArray,
+    /// `BoundedArray<T, N>`: up to `N` elements in the value itself, with no
+    /// heap. Lowers to `{ i64 len, [N x T] inline }`.
+    BoundedArray,
     /// `Array<T>`: a growable heap array, `{ ptr data, i64 len, i64 cap }`.
     Array,
     /// `Map<K, V>`: an insertion-ordered dictionary of key and value types.
@@ -2425,9 +2381,11 @@ pub enum Intrinsic {
     Task,
     /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
     /// lane-wise operation is an independent operation of `T`, so no
-    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
-    /// are all-ones or all-zeros and as wide as the operands'.
+    /// reassociation happens.
     Simd,
+    /// `SimdMask<N>`: what comparing two vectors of `N` lanes gives. Its lanes are
+    /// all-ones or all-zeros and as wide as the operands'.
+    SimdMask,
     /// `Int<N>`, a signed integer of `N` bits, where `N` is a parameter. At a
     /// size the machine has it is [`Type::Int`] or a [`Type::IntN`]
     /// ([`Type::sized`]).
@@ -2441,7 +2399,7 @@ pub enum Intrinsic {
 }
 
 /// An argument of a [`Type::App`]: a type, an integer constant such as the
-/// `8` in `SmallArray<Int64, 8>`, or a `Bool` or variant constant. Only an
+/// `8` in `BoundedArray<Int64, 8>`, or a `Bool` or variant constant. Only an
 /// integer is arithmetic, so only it is a [`Norm`]; a parameter of any const
 /// kind is referred to as `Const(Norm::param(..))`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2853,11 +2811,13 @@ impl Intrinsic {
     /// result type.
     pub fn params(self) -> &'static [TypeParam] {
         match self {
-            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Simd => {}
+            Intrinsic::ArrayN | Intrinsic::BoundedArray | Intrinsic::Simd => {}
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
-            Intrinsic::Int | Intrinsic::UInt => return &Self::array_params()[1..],
+            Intrinsic::Int | Intrinsic::UInt | Intrinsic::SimdMask => {
+                return &Self::array_params()[1..]
+            }
             Intrinsic::Map => {
                 static KV: std::sync::LazyLock<[TypeParam; 2]> =
                     std::sync::LazyLock::new(|| [TypeParam::ty("K"), TypeParam::ty("V")]);
@@ -2907,12 +2867,13 @@ impl Intrinsic {
     pub fn name(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "Array",
-            Intrinsic::SmallArray => "SmallArray",
+            Intrinsic::BoundedArray => "BoundedArray",
             Intrinsic::Array => "Array",
             Intrinsic::Map => "Map",
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
             Intrinsic::Simd => "Simd",
+            Intrinsic::SimdMask => "SimdMask",
             Intrinsic::Int => "Int",
             Intrinsic::UInt => "UInt",
             Intrinsic::Prop => "Prop",
@@ -2924,7 +2885,7 @@ impl Intrinsic {
     /// `Map`, a `Stream` or a `Task`, or an inline array under its own name.
     pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
+        matches!(self, Array | ArrayN | BoundedArray | Map | Stream | Task)
     }
 }
 
@@ -2974,7 +2935,6 @@ macro_rules! children {
             | Type::Named(_)
             | Type::Literal(_)
             | Type::Param(_)
-            | Type::Logger
             | Type::Never
             | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
         };
@@ -3013,7 +2973,7 @@ impl Type {
         crate::sums::result().of([ok, err])
     }
 
-    /// Returns the element type of an `Array`, `Array<T, N>` or `SmallArray`,
+    /// Returns the element type of an `Array`, `Array<T, N>` or `BoundedArray`,
     /// the sequences an index reads. A `Stream` is pulled, never indexed, so
     /// it answers `None`; a pass that iterates one names it beside this.
     pub fn elem(&self) -> Option<&Type> {
@@ -3036,12 +2996,12 @@ impl Type {
         )
     }
 
-    /// Returns `Simd<lane, n>`.
+    /// Returns `Simd<lane, n>`, and `SimdMask<n>` where the lanes are `Bool`s.
     pub fn simd(lane: Type, n: usize) -> Type {
-        Type::inline(Intrinsic::Simd, lane, n)
+        crate::vector::with(lane, Norm::lit(n as i128))
     }
 
-    /// Returns `Array<T, N>`, `SmallArray<T, N>` or `Simd<T, N>`.
+    /// Returns `Array<T, N>`, `BoundedArray<T, N>` or `Simd<T, N>`.
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
@@ -3058,7 +3018,7 @@ impl Type {
     }
 
     /// Returns the constructor, element and length of `Array<T, N>` or
-    /// `SmallArray<T, N>`, the length a literal or a const parameter.
+    /// `BoundedArray<T, N>`, the length a literal or a const parameter.
     pub fn as_intrinsic(&self) -> Option<(Intrinsic, &Type, &Norm)> {
         match self {
             Type::App(Head::Intrinsic(k), args) => match args.as_slice() {
@@ -3133,10 +3093,8 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        match self.as_inline()? {
-            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
-            _ => None,
-        }
+        let (lane, n) = crate::vector::of(self)?;
+        Some((u8::try_from(n.size()?).ok()?, lane.clone()))
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over
@@ -3247,8 +3205,8 @@ impl Type {
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
         "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Literal", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
-        "Fn", "Lazy", "Never", "Err",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Fn", "Lazy",
+        "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -3274,7 +3232,6 @@ impl Type {
             Type::App(..) => "App",
             Type::Order(_) => "Order",
             Type::Elem(_) => "Elem",
-            Type::Logger => "Logger",
             Type::Fn(..) => "Fn",
             Type::Lazy(_) => "Lazy",
             Type::Never => "Never",
@@ -3416,7 +3373,6 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
                 f.write_str(">")
             }
-            Type::Logger => write!(f, "Logger"),
             Type::Fn(params, ret) => {
                 let ps: Vec<String> = params.iter().map(|p| say(p).to_string()).collect();
                 write!(f, "fn({})", ps.join(", "))?;
@@ -4514,7 +4470,67 @@ impl Binder {
     }
 }
 
+/// [`Program::logic_type`] for a reader that asks for many types: what it finds
+/// of a declared type is kept.
+#[derive(Default)]
+pub struct LogicTypes<'p> {
+    program: Option<&'p Program>,
+    /// The declarations by name, none in a program without std/logic, where
+    /// the search looks through none.
+    decls: std::collections::HashMap<&'p str, &'p TypeDecl>,
+    held: std::cell::RefCell<std::collections::HashMap<&'p str, Option<String>>>,
+}
+
+impl LogicTypes<'_> {
+    /// What [`Program::logic_type`] answers for `ty`.
+    pub fn of(&self, ty: &Type) -> Option<String> {
+        let mut found = None;
+        crate::types::walk_type(ty, &mut |t| match t {
+            _ if found.is_some() => {}
+            t if *t == Type::PROP => found = Some(Intrinsic::Prop.name().to_string()),
+            Type::Named(k) | Type::App(Head::Decl(k), _) => found = self.declared(k.as_str()),
+            _ => {}
+        });
+        found
+    }
+
+    fn declared(&self, name: &str) -> Option<String> {
+        let (&k, &d) = self.decls.get_key_value(name)?;
+        if let Some(held) = self.held.borrow().get(k) {
+            return held.clone();
+        }
+        let program = self.program?;
+        let found = match program.logic_only(&d.module) {
+            true => Some(k.to_string()),
+            false => {
+                let decl = |k: &str| self.decls.get(k).copied();
+                program.logic_in(&d.base, &decl, &mut vec![k])
+            }
+        };
+        self.held.borrow_mut().insert(k, found.clone());
+        found
+    }
+}
+
 impl Program {
+    /// Gives [`Program::module_to`] to each export that names no importers of its own.
+    pub fn narrow_exports(&mut self) {
+        let functions = (self.functions.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let types = (self.type_decls.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let protocols = (self.protocols.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let contracts = (self.contracts.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let theorems = (self.theorems.iter_mut().chain(&mut self.lemmas))
+            .map(|d| (d.exported, &mut d.export_to));
+        for (exported, own) in (functions.chain(types).chain(protocols))
+            .chain(contracts)
+            .chain(theorems)
+        {
+            if exported && own.is_empty() {
+                *own = self.module_to.clone();
+            }
+        }
+    }
+
     /// Each derivation a member of this program may be spelled from: its own
     /// protocols' (an importer's memberless impl may ask for one), and a
     /// prelude protocol's where a memberless impl here asks for it.
@@ -4566,12 +4582,31 @@ impl Program {
     /// type the program declares over one: a value of it exists only in
     /// proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
-        self.logic_in(ty, &mut Vec::new())
+        let decl = |k: &str| self.type_decls.iter().find(|d| d.name == k);
+        self.logic_in(ty, &decl, &mut Vec::new())
+    }
+
+    /// [`Program::logic_type`] for a reader that asks for many types.
+    pub fn logic_types(&self) -> LogicTypes<'_> {
+        let mut decls = std::collections::HashMap::<&str, &TypeDecl>::new();
+        for d in self.type_decls.iter().filter(|_| self.logic.is_some()) {
+            decls.entry(d.name.as_str()).or_insert(d);
+        }
+        LogicTypes {
+            program: Some(self),
+            decls,
+            held: Default::default(),
+        }
     }
 
     /// [`Program::logic_type`], past the declarations of `seen`: a recursive
-    /// type names itself.
-    fn logic_in<'p>(&'p self, ty: &Type, seen: &mut Vec<&'p str>) -> Option<String> {
+    /// type names itself. `decl` finds a type's declaration.
+    fn logic_in<'p>(
+        &'p self,
+        ty: &Type,
+        decl: &dyn Fn(&str) -> Option<&'p TypeDecl>,
+        seen: &mut Vec<&'p str>,
+    ) -> Option<String> {
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
             if found.is_none() && *t == Type::PROP {
@@ -4581,14 +4616,14 @@ impl Program {
                 return;
             }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
-                let Some(d) = self.type_decls.iter().find(|d| &d.name == k) else {
+                let Some(d) = decl(k) else {
                     return;
                 };
                 if self.logic_only(&d.module) {
                     found = Some(k.to_string());
                 } else if !seen.contains(&d.name.as_str()) {
                     seen.push(d.name.as_str());
-                    found = self.logic_in(&d.base, seen);
+                    found = self.logic_in(&d.base, decl, seen);
                 }
             }
         });
@@ -4676,7 +4711,7 @@ impl Program {
         for t in &mut self.type_decls {
             let mut n = unit();
             let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-            for e in t.predicate.iter_mut().chain(anns) {
+            for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
                 n.expr(e);
             }
         }
@@ -5490,8 +5525,8 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 ..
             } if args.first().is_some_and(|recv| (self.1)(name, recv)) => {}
             // A hole of a tag may be what the tag's own type makes of it.
-            Expr::Call { name, .. } if name == "value" => {
-                self.0.extend(["value", crate::ctor::HOLE]);
+            Expr::Call { name, .. } if name == TAG_VALUE => {
+                self.0.extend([TAG_VALUE, crate::ctor::HOLE]);
             }
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } | Expr::Var { name, .. } => {
                 self.0.push(name)
@@ -5717,5 +5752,31 @@ pub fn place_path(e: &Expr) -> Option<(String, String)> {
         // A take (`consume d.title`) is not a place: the frame cannot
         // reach its storage, so it is an owner everywhere.
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_logic_types_answers_as_the_search() {
+        let src = "type Claim = Prop
+type Held = Array<Claim>
+type Twice = Array<Held>
+type Tree = { below: Array<Tree>, n: Int64 }
+";
+        let mut program = crate::parser::parse(crate::lexer::lex(src).unwrap()).unwrap();
+        for (logic, held) in [(None, false), (Some(Some("std/logic".into())), true)] {
+            program.logic = logic;
+            let table = program.logic_types();
+            let of = |name: &str| table.of(&Type::Named(name.into())).is_some();
+            let found = ["Claim", "Held", "Twice", "Tree", "Absent"].map(of);
+            assert_eq!(found, [held, held, held, false, false]);
+            for d in &program.type_decls {
+                let t = Type::Named(d.name.as_str().into());
+                assert_eq!(table.of(&t), program.logic_type(&t), "{t:?}");
+            }
+        }
     }
 }

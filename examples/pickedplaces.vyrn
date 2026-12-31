@@ -1,0 +1,135 @@
+// An element access that picks its place by an `if`: the first `split` elements
+// live in one array and the rest in another. A read borrows the element of the
+// arm taken, and a store, a compound store and a call that changes the element
+// run in that arm.
+import { print } from "std/io"
+
+type Halves<T> = { first: Array<T>, second: Array<T> }
+
+impl<T> Index for Halves<T> {
+    fn at(read self, i: Int64) -> read T {
+        let split = self.first.length
+        return if i < split { self.first[i] } else { self.second[i - split] }
+    }
+}
+
+impl<T> IndexStore for Halves<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        let split = self.first.length
+        return if i < split { self.first[i] } else { self.second[i - split] }
+    }
+}
+
+impl<T> Iterate for Halves<T> {
+    fn size(read self) -> Int64 {
+        return self.first.length + self.second.length
+    }
+    fn nth(read self, i: Int64) -> read T {
+        let split = self.first.length
+        return if i < split { self.first[i] } else { self.second[i - split] }
+    }
+}
+
+// Each element of `inner` is itself a container that picks.
+type Shelf = { inner: Array<Halves<String>> }
+
+impl Index for Shelf {
+    fn at(read self, i: Int64) -> read Halves<String> {
+        return self.inner[i]
+    }
+}
+
+impl IndexStore for Shelf {
+    fn atSet(modify self, i: Int64) -> modify Halves<String> {
+        return self.inner[i]
+    }
+}
+
+type Page = { title: String, lines: Array<String>, seen: Int64 }
+
+fn halves<T>(first: consume Array<T>, second: consume Array<T>) -> Halves<T> {
+    return Halves { first: first, second: second }
+}
+
+fn append(s: modify String, more: String) {
+    s = "\{s}\{more}"
+}
+
+fn swapped(s: modify String, by: consume String) -> String {
+    let old = s.copy()
+    s = by
+    return old
+}
+
+fn edit(s: modify String, f: fn(String) -> String) {
+    s = f(s)
+}
+
+fn told(i: Int64) -> Int64 {
+    print("index \{i}")
+    return i
+}
+
+fn storeOr(xs: modify Halves<String>, i: Int64, v: consume Option<String>) -> Option<Int64> {
+    xs[i] = "\{v?}!"
+    return Some(i)
+}
+
+fn words() {
+    let mut xs = halves(["a".copy(), "bb".copy()], ["ccc".copy()])
+    xs[0] = "x\{xs[1]}"
+    xs[2] = "y\{xs[0]}"
+    append(xs[told(2)], "z")
+    print(swapped(xs[1], "q".copy()))
+    let tail = "-\{xs[1]}"
+    edit(xs[0], s -> "\{s}\{tail}")
+    edit(xs[2], s -> "\{s}\{tail}")
+    xs[1] = match xs[1].byteLength { 1 => "one \{xs[1]}", _ => xs[2].copy() }
+    for x in xs { print(x) }
+    let missed = storeOr(xs, 2, None) ?? -1
+    let stored = storeOr(xs, 2, Some("s".copy())) ?? -1
+    print("\{missed} \{stored} \{xs[2]}")
+}
+
+fn pages() {
+    let mut book = halves(
+        [Page { title: "p".copy(), lines: [], seen: 0 }],
+        [Page { title: "q".copy(), lines: ["1".copy()], seen: 0 }],
+    )
+    book[0].lines.push("n".copy())
+    book[1].lines.push("m of \{book[0].title}")
+    append(book[1].lines[0], "!")
+    book[1].seen += 3
+    if let Some(line) = book[1].lines.pop() { print(line) }
+    for page in book { print("\{page.title} \{page.lines[0]} \{page.seen}") }
+}
+
+fn shelves() {
+    let mut shelf = Shelf { inner: [halves(["i".copy()], ["j".copy()])] }
+    shelf[0][1] = "k\{shelf[0][0]}"
+    append(shelf[0][1], "+")
+    append(shelf[0][0], "-")
+    print("\{shelf[0][0]} \{shelf[0][1]}")
+    let mut deep = halves([], [halves(["n".copy()], ["f".copy()])])
+    deep[0][1] = "deep \{deep[0][0]}"
+    append(deep[0][1], "+")
+    print("\{deep[0][0]} \{deep[0][1]}")
+}
+
+fn functions() {
+    let step = 4
+    let mut fs: Halves<fn(Int64) -> Int64> = halves([], [(x: Int64) -> x])
+    fs[0] = x -> x + step
+    let f = fs[0]
+    print(f(1))
+}
+
+fn main() -> Int64 {
+    words()
+    pages()
+    shelves()
+    functions()
+    let mut n = halves([1], [2, 3])
+    n[2] += 7
+    return n[0] + n[2]
+}

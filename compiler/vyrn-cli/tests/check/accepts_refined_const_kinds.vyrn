@@ -2,7 +2,7 @@
 // invariant holds where it starts because `N >= 1`.
 type Positive = UInt32 where value >= 1
 
-type Pool<T, N: Positive> = { slots: SmallArray<T, N>, free: Int64 }
+type Pool<T, N: Positive> = { slots: BoundedArray<T, N>, free: Int64 }
 
 fn steps<N: Positive>() -> Int64 {
     let mut k = N
@@ -12,15 +12,14 @@ fn steps<N: Positive>() -> Int64 {
     return k
 }
 
-fn room<T, N: Positive>(xs: SmallArray<T, N>) -> Int64 {
+fn room<T, N: Positive>(xs: BoundedArray<T, N>) -> Int64 {
     return 100 / N
 }
 
 fn main() -> Int64 {
     let p: Pool<String, 4> = Pool { slots: [], free: 4 }
-    let xs: SmallArray<Int64, 5> = []
+    let xs: BoundedArray<Int64, 5> = []
     let n = steps<3>() + room(xs) + room(p.slots) + p.free
     drop p
-    drop xs
     return n
 }

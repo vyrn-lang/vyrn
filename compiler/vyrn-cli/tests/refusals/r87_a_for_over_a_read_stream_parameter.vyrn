@@ -1,5 +1,7 @@
 // A `for` takes the stream it pulls, as `close` does, so it may not walk a
 // `read` parameter's stream.
+import { fromArray } from "std/stream"
+
 fn total(s: Stream<Int64>) -> Int64 {
     let mut t = 0
     for v in s {

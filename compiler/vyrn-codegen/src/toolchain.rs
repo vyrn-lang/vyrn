@@ -267,20 +267,6 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 /// beside the host: the operations of `vyrn-cli/src/tls.rs`.
 pub const WASI_TLS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_tls.c"));
 
-/// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
-/// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of `gpu.h`.
-pub const GPU_C: &str = concat!(
-    include_str!("gpu.h"),
-    include_str!("gpu_vk.h"),
-    include_str!("gpu.c")
-);
-
-/// Whether the module whose wasm2c header is `w2c_header` runs kernels: it imports
-/// `vyrn_gpu`, so its host defines `VYRN_GPU` and links [`GPU_C`].
-pub fn runs_kernels(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__gpu_host")
-}
-
 /// Whether the module whose wasm2c header is `w2c_header` throws: it holds a region with an
 /// `else`, and its program links wabt's `wasm-rt-exceptions-impl.c`.
 pub fn throws(w2c_header: &str) -> bool {
@@ -427,17 +413,13 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             block.push_str("#define VYRN_TURNS 1\n");
         }
     }
-    if runs_kernels(w2c_header) {
-        block.push_str("#define VYRN_GPU 1\n");
-        block.push_str(include_str!("gpu.h"));
-    }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
     if !calls.is_empty() {
         block.push_str(
-            "struct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+            "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
         );
     }
     WASI_HOST_C
@@ -446,8 +428,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         .replacen(HEADER_MARKER, w2c_header, 1)
 }
 
-/// The import `sym` of the C function at `k` of the module's rows. Only the main
-/// instance calls one: `std/par` takes no function that does.
+/// The import `sym` of the C function at `k` of the module's rows, on the memory of the
+/// instance that calls it. One thread at a time is in a library.
 fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     use std::fmt::Write;
     let f = crate::cglue::symbol(k);
@@ -465,7 +447,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(g_inst.w2c_memory.data, s);\n    if (e) {{\n        \
+        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
          fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
     );
     let _ = match ret {
@@ -502,6 +484,50 @@ pub fn sysv_multi_returns(w2c_c: &str) -> String {
         }
     }
     out
+}
+
+/// Returns `w2c_c`, the C wasm2c wrote, with every load free but the stack probes'.
+///
+/// wasm2c passes the result of each load to an empty `asm`, so that a load past the memory
+/// traps even where its result is unused. Clang then joins no two loads and moves none out
+/// of a loop: a read of `xs[i]` loaded the array's address again for each element. The
+/// module checks its indexes itself, and only the probe of a frame
+/// (`wasm::Frame::probe`, the one `i64.load8_u`) has to trap by its address.
+///
+/// # Errors
+///
+/// If `w2c_c` defines the forced reads but not the probe's load exactly once: freeing the
+/// others would free the probe too, and a stack overflow would pass unseen.
+pub fn free_reads(w2c_c: &str) -> Result<String, String> {
+    const FORCED: &str = "#define FORCE_READ_";
+    const PROBE: &str = "DEFINE_LOAD(i64_load8_u, u8, u64, u64, FORCE_READ_INT)";
+    if !w2c_c.lines().any(|l| l.starts_with(FORCED)) {
+        return Ok(w2c_c.to_string());
+    }
+    let probes = w2c_c.lines().filter(|l| l.trim_end() == PROBE).count();
+    if probes != 1 {
+        return Err(format!(
+            "wasm2c's C has the line `{PROBE}` {probes} times instead of once, so the check for \
+             a stack overflow cannot be kept"
+        ));
+    }
+    let mut out = String::with_capacity(w2c_c.len() + 64);
+    for line in w2c_c.split_inclusive('\n') {
+        if line.trim_end() == PROBE {
+            out.push_str("#define PROBE_READ(var) __asm__(\"\" ::\"r\"(var));\n");
+            out.push_str(&PROBE.replace("FORCE_READ_INT", "PROBE_READ"));
+            out.push('\n');
+        } else if let Some((head, _)) = line
+            .split_once(" __asm__(")
+            .filter(|(head, _)| head.starts_with(FORCED))
+        {
+            out.push_str(head);
+            out.push('\n');
+        } else {
+            out.push_str(line);
+        }
+    }
+    Ok(out)
 }
 
 /// Turns a wasm2c C symbol back into the imported name. wasm2c writes any byte
@@ -657,6 +683,29 @@ mod tests {
         assert!(some.contains("    exit(1);\n}"), "void does not");
         // A forward declaration is not a prototype and must not become a stub.
         assert!(!some.contains("struct w2c_vyrn; {"));
+    }
+
+    #[test]
+    fn only_the_probe_forces_its_load() {
+        let c = "#define FORCE_READ_INT(var) __asm__(\"\" ::\"r\"(var));\n\
+                 #define FORCE_READ_FLOAT(var) __asm__(\"\" ::\"r\"(var));\n\
+                 DEFINE_LOAD(i64_load, u64, u64, u64, FORCE_READ_INT)\n\
+                 DEFINE_LOAD(i64_load8_u, u8, u64, u64, FORCE_READ_INT)\n";
+        assert_eq!(
+            free_reads(c).unwrap(),
+            "#define FORCE_READ_INT(var)\n\
+             #define FORCE_READ_FLOAT(var)\n\
+             DEFINE_LOAD(i64_load, u64, u64, u64, FORCE_READ_INT)\n\
+             #define PROBE_READ(var) __asm__(\"\" ::\"r\"(var));\n\
+             DEFINE_LOAD(i64_load8_u, u8, u64, u64, PROBE_READ)\n"
+        );
+        let reworded = c.replace("i64_load8_u, u8,", "i64_load8_u, uint8_t,");
+        let refused = free_reads(&reworded).unwrap_err();
+        assert!(refused.contains("i64_load8_u"), "{refused}");
+        assert!(refused.contains("0 times"), "{refused}");
+        assert!(free_reads(&(c.to_string() + c)).is_err());
+        let declared = "u64 w2c_prog_f1(w2c_prog*);\n";
+        assert_eq!(free_reads(declared).unwrap(), declared);
     }
 
     /// The declaration and the definition change; the struct's own definition,

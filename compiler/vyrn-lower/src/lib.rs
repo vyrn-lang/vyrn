@@ -20,9 +20,12 @@ mod fact_flow;
 mod factcert;
 pub use factcert::{Modeled, MODELED};
 pub mod attempts;
+mod decide;
 pub mod facts;
 mod fixpoint;
+mod idle;
 pub mod insight;
+mod join;
 pub mod kernel;
 pub mod lanes;
 mod laws;
@@ -398,7 +401,7 @@ pub fn render(program: &Program, world: &World, source: &str) -> String {
     let mut out = format!("; vyrn lowered {VERSION} -- {source}\n");
     for inst in lowered.root() {
         out.push('\n');
-        if let Some(body) = world.body_of(&inst.spelling()) {
+        if let Some(body) = world.emitted_of(&inst.spelling()) {
             out.push_str(&body.render());
             continue;
         }
@@ -828,19 +831,20 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             _ => apply_arg(&Bound::Type(Type::Param(f.into())), &self.chain),
         };
-        let Some(callee) = self.impls.static_member(&fixed, name) else {
+        let Some((callee, on)) = self.impls.static_member(&fixed, name, self.decls) else {
             return;
         };
         let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
             return;
         };
         let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
-        let solved = member_args(
+        let mut solved = member_args(
             target,
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &[],
         );
+        solved.extend(on);
         self.calls.push((callee, solved));
     }
 
@@ -850,7 +854,9 @@ impl<'a, 'r> Walk<'a, 'r> {
         let ty = |e: &Expr| self.recorded(e);
         if let Some(p) = self.expansions.modified(self.impls, arg, ty) {
             self.projection(p);
-            self.modify_place(&p.place);
+            for place in vyrn_frontend::project::arms(&p.place) {
+                self.modify_place(place);
+            }
         }
     }
 
@@ -1017,6 +1023,19 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.close(e);
                 return false;
             }
+            // The literal of a type with a `FromItems` impl is a call.
+            Expr::ArrayLit { .. }
+                if self
+                    .impls
+                    .any_of(vyrn_frontend::prelude::Role::FromItems.name()) =>
+            {
+                let ty = self.recorded(e);
+                if let Some(call) = ty.and_then(|t| self.expansions.from_items_at(e, &t)) {
+                    facts_expr(call, locals, self);
+                    self.close(e);
+                    return false;
+                }
+            }
             _ => {}
         }
         true
@@ -1067,13 +1086,14 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.argument_member(role, a);
             }
             // A named projection is the same site as `x[i]` under
-            // its own method name.
+            // its own method name, where no function has the name.
             if name == vyrn_frontend::project::AT {
                 self.site(e, "at", args);
             } else if self
                 .impls
                 .iter()
                 .any(|i| i.places.iter().any(|p| p.name == *name))
+                && !self.functions.iter().any(|f| f.name == *name)
             {
                 self.site(e, name, args);
             }
@@ -1732,7 +1752,11 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 /// `Show` for the builtins that render their argument.
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
     use vyrn_frontend::prelude::{row_role, Role};
-    row_role(internal).or_else(|| matches!(internal, "print" | "value").then_some(Role::Show))
+    row_role(internal).or_else(|| {
+        let renders = vyrn_frontend::prelude::intrinsic_op(internal)
+            .is_some_and(|op| matches!(op.spec, vyrn_frontend::prelude::Spec::Renders(_)));
+        (renders || internal == vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+    })
 }
 
 /// The type arguments of `target`, an impl member, at a call whose

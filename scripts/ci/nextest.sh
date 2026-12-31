@@ -1,9 +1,15 @@
 #!/bin/sh
 # Runs the pinned cargo-nextest with the arguments given, from compiler/,
 # with the native route's two tools exported for tests that build outside
-# this checkout. Needs target/debug/vyrn built. Run from compiler/.
+# this checkout. Needs target/<profile>/vyrn built. With VYRN_TESTS set to the
+# directory build.sh wrote, `run` takes its test binaries from there and
+# compiles nothing. Run from compiler/.
+#
+#   scripts/ci/nextest.sh debug|release run|archive ARG...
 set -eu
-vyrn=target/debug/vyrn
+profile=$1 command=$2
+shift 2
+vyrn=target/$profile/vyrn
 # The runner's directory is the resolver's own last line, "<spec> -> <dir>":
 # a find over ~/.vyrn/tools would also answer with a stale version.
 line=$($vyrn update --locked cargo-nextest | tail -1)
@@ -24,4 +30,14 @@ VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')
 }
 export VYRN_WASM2C VYRN_SIMDE
 # Called by path, because a Windows path in PATH splits at its drive colon.
-exec "$dir/cargo-nextest" nextest "$@"
+if [ "$command" = run ]; then
+  if [ -n "${VYRN_TESTS:-}" ]; then
+    set -- --archive-file "$VYRN_TESTS/tests.tar.zst" --extract-to . --extract-overwrite \
+      --workspace-remap . "$@"
+  elif [ "$profile" = release ]; then
+    set -- --release -p vyrn-cli -p vyrn-codegen "$@"
+  else
+    set -- --workspace "$@"
+  fi
+fi
+exec "$dir/cargo-nextest" nextest "$command" "$@"

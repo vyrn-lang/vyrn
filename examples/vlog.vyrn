@@ -3,11 +3,11 @@
 import { fromMillis, hour, minute, second, format, Instant } from "std/time"
 import { fnv1a } from "std/hash"
 import { cli, Opt, wantsHelp } from "std/cli"
-import { print, printError } from "std/io"
+import { args } from "std/env"
+import { print, printError, readLine } from "std/io"
+import { logger, setLogging, Warn as LogWarn, Stderr } from "std/log"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
-
-logging { level: warn, sink: stderr }
 
 /// Reads a log, one JSON object per line, from standard input.
 @cli
@@ -343,6 +343,7 @@ fn run(a: Vlog) -> Int64 {
 }
 
 fn main() -> Int64 {
+    setLogging(LogWarn, Stderr)
     let argv = args()
     if wantsHelp(argv) {
         print(helpVlog())

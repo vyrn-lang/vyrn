@@ -1,38 +1,38 @@
 compiler/vyrn-cli/tests/cost/reasons.vyrn
 fn make() -> Array<Int64>
-    5           allocates `Array<Int64>`
+    6           allocates `Array<Int64>`
 fn drain(a: Array<Int64>) -> Unit
-    9           allocates `Array<Int64>`
+   10           allocates `Array<Int64>`
 fn fromInput(a: Array<Int64>) -> Int64
-   14           allocates `Option<String>`
-   15           index check: the value of line 14 is read from input
+   15           allocates `Option<String>`
+   16           index check: the value of line 15 is read from input
 fn fromCall() -> Int64
-   23           index check: it needs `xs.length >= 2`, and `xs` is the result of `make(..)` at line 22, whose signature does not state it
+   24           index check: it needs `xs.length >= 2`, and `xs` is the result of `make(..)` at line 23, whose signature does not state it
 fn fromCaller(a: Array<Int64>) -> Int64
-   28           index check: it needs `a` non-empty, and `a` is a parameter, so the function cannot know what its callers pass; add `where value.length >= 1` to `a`, and each call checks it where the caller cannot show it
+   29           index check: it needs `a` non-empty, and `a` is a parameter, so the function cannot know what its callers pass; add `where value.length >= 1` to `a`, and each call checks it where the caller cannot show it
 fn resized(n: Int64) -> Int64
-   33           allocates `Array<Int64>`
-   37  loop 1   index check: a call in the loop may resize `ys`
+   34           allocates `Array<Int64>`
+   38  loop 1   index check: a call in the loop may resize `ys`
 fn fromField(a: Array<Int64>, c: Cursor) -> Int64
-   46           index check: the value of line 46 is read from a field, an element or module state, and the compiler keeps no facts about such reads
+   47           index check: the value of line 47 is read from a field, an element or module state, and the compiler keeps no facts about such reads
 fn counted(a: Array<Int64>, n: Int64) -> Int64
-   54  loop 1   index check: it needs `i < a.length`, and the loop moves `i` without a test of that; a loop condition that implies it drops the check
+   55  loop 1   index check: it needs `i < a.length`, and the loop moves `i` without a test of that; a loop condition that implies it drops the check
 fn unproved(n: Int64) -> Int64
-   64           `push(..)` may allocate when it outgrows its capacity
-   66           index check: it needs `xs` non-empty, and the compiler cannot show that here
+   65           `push(..)` may allocate when it outgrows its capacity
+   67           index check: it needs `xs` non-empty, and the compiler cannot show that here
 fn fromOutside(a: Array<Int64>) -> Int64
-   71           index check: it needs `a` non-empty, and `a` is a parameter, so the function cannot know what its callers pass; add `where value.length >= 1` to `a`, and each call checks it where the caller cannot show it
+   72           index check: it needs `a` non-empty, and `a` is a parameter, so the function cannot know what its callers pass; add `where value.length >= 1` to `a`, and each call checks it where the caller cannot show it
 summary: allocating rows 4 (0 in loops), growing rows 1 (0 in loops), copies 0 (0 in loops), checks kept 8 (2 in loops), checks proved 0 (0 in loops)
   make: trap-free: yes; kernel: no, its effect set is alloc
     ensures all(k in 0..result.length, result[k] >= 0) (inferred); each return shows it
   drain: trap-free: yes; kernel: no, its effect set is alloc
     ensures a keeps each element between two it held (inferred); each return shows it
     ensures a never gets longer (inferred); each return shows it
-  fromInput: trap-free: no, it keeps an index check at line 15; kernel: no, its effect set is alloc, read-input
-  fromCall: trap-free: no, it keeps an index check at line 23; kernel: no, its effect set is alloc
-  fromCaller: trap-free: no, it keeps an index check at line 28; kernel: yes, emulated Int64
-  resized: trap-free: no, it keeps an index check at line 37; kernel: no, its effect set is alloc
-  fromField: trap-free: no, it keeps an index check at line 46; kernel: yes, emulated Int64
-  counted: trap-free: no, it keeps an index check at line 54; kernel: yes, emulated Int64
-  unproved: trap-free: no, it keeps an index check at line 66; kernel: no, its effect set is alloc
-  fromOutside: trap-free: no, it keeps an index check at line 71; kernel: yes, emulated Int64
+  fromInput: trap-free: no, it keeps an index check at line 16; kernel: no, its effect set is alloc, read-input
+  fromCall: trap-free: no, it keeps an index check at line 24; kernel: no, its effect set is alloc
+  fromCaller: trap-free: no, it keeps an index check at line 29; kernel: yes, emulated Int64
+  resized: trap-free: no, it keeps an index check at line 38; kernel: no, its effect set is alloc
+  fromField: trap-free: no, it keeps an index check at line 47; kernel: yes, emulated Int64
+  counted: trap-free: no, it keeps an index check at line 55; kernel: yes, emulated Int64
+  unproved: trap-free: no, it keeps an index check at line 67; kernel: no, its effect set is alloc
+  fromOutside: trap-free: no, it keeps an index check at line 72; kernel: yes, emulated Int64

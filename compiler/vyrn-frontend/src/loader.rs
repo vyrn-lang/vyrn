@@ -3,9 +3,8 @@
 //! after it never see modules. All I/O goes through [`ModuleResolver`]. The
 //! loader refuses import cycles, an imported name that is missing or not
 //! exported, a top-level name defined twice, a foreign name used without an
-//! import (importing a protocol brings its methods), a
-//! `logging` block outside the root, two impls of one `(protocol, type)`, and an
-//! impl of `MustUse`, `Owned` or `Copy` outside its type's module.
+//! import (importing a protocol brings its methods), two impls of one
+//! `(protocol, type)`, and an impl of `MustUse`, `Owned` or `Copy` outside its type's module.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -29,7 +28,7 @@ pub trait ModuleResolver {
     }
     /// Lists the entry names directly under the directory `resolved`, without
     /// `.` and `..`; a directory's name ends in `/`. Only generation-time
-    /// `listDir` and `listDirKinds` call it, and the generator cache validates
+    /// `listDir` calls it, and the generator cache validates
     /// a listing with it. The default is unsupported.
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         Err(crate::trap::io_at("listerr", resolved))
@@ -395,9 +394,13 @@ fn stamp_sites(program: &mut Program, file: &str, key: &str) {
     crate::project::walk_program(program, &mut site_stamp(file, key, &panics));
 }
 
-/// The local names of the module's imports of `panic`.
+/// The local names of the module's imports of `std/assert`'s `panic`.
 fn panic_locals(program: &Program) -> HashSet<String> {
-    (program.imports.iter().flat_map(|i| &i.names))
+    let home = |i: &&ImportDecl| match &i.source {
+        ImportSource::Path(p) => p.strip_suffix(".vyrn").unwrap_or(p) == "std/assert",
+        ImportSource::Generator { .. } => false,
+    };
+    (program.imports.iter().filter(home).flat_map(|i| &i.names))
         .filter(|n| n.original == "panic")
         .map(|n| n.local().to_string())
         .collect()
@@ -467,15 +470,41 @@ pub(crate) const GEN_SEP: &str = "\u{1f}";
 /// control character (#589), and each file under `std_root` spelled `std/<name>.vyrn` as a
 /// panic site spells it, so a refusal in std reads the same on every machine.
 pub fn shown_key(key: &str, std_root: Option<&str>) -> String {
-    let root = std_root.map(|r| format!("{}/", normalize(r)));
-    let shown = |part: &str| match root.as_deref().and_then(|r| part.strip_prefix(r)) {
-        Some(rest) => format!("std/{rest}"),
-        None => part.to_string(),
-    };
-    key.split(GEN_SEP)
-        .map(shown)
-        .collect::<Vec<_>>()
-        .join(" at ")
+    let mut out = String::with_capacity(key.len() + 4);
+    push_shown_key(&mut out, key, std_root);
+    out
+}
+
+/// Appends [`shown_key`] of `key` to `out`.
+fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
+    let root = std_root.map(normal);
+    for (i, part) in key.split(GEN_SEP).enumerate() {
+        if i > 0 {
+            out.push_str(" at ");
+        }
+        match root.as_deref().and_then(|r| under(part, r)) {
+            Some(rest) => {
+                out.push_str("std/");
+                out.push_str(rest);
+            }
+            None => out.push_str(part),
+        }
+    }
+}
+
+/// `path` below the folder `dir`, which ends in no slash.
+fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    path.strip_prefix(dir)?.strip_prefix('/')
+}
+
+/// [`normalize`], borrowing a path that is in that form already.
+fn normal(path: &str) -> Cow<'_, str> {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    let kept = |seg: &str| !matches!(seg, "" | "." | "..") && !seg.contains('\\');
+    match rest.split('/').all(kept) {
+        true => Cow::Borrowed(path),
+        false => Cow::Owned(normalize(path)),
+    }
 }
 
 /// Returns the importer file a generated module's banner key names
@@ -972,15 +1001,20 @@ fn exported_only_to(
     importer: &str,
     opts: &LoadOptions,
 ) -> Rule {
-    let shown = |key: &str| spoken(importer, key, opts);
-    let importers = (to.iter())
+    let importers = importers(to, exporter, importer, opts);
+    let target = spoken(importer, exporter, opts);
+    rule!(ExportedOnlyTo, name, target, importers)
+}
+
+/// The paths `to` that `exporter` admits, as a sentence in `importer` lists them.
+fn importers(to: &[String], exporter: &str, importer: &str, opts: &LoadOptions) -> String {
+    (to.iter())
         .map(|spec| match resolve_spec(spec, exporter, opts) {
-            Ok(k) => format!("`{}`", shown(&k)),
+            Ok(k) => format!("`{}`", spoken(importer, &k, opts)),
             Err(_) => format!("`{spec}`"),
         })
         .collect::<Vec<_>>()
-        .join(", ");
-    rule!(ExportedOnlyTo, name, target = shown(exporter), importers)
+        .join(", ")
 }
 
 /// The module `key` as a sentence in `importer` names it: the specifier
@@ -988,138 +1022,6 @@ fn exported_only_to(
 pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
     let dir = dir_of(generated_importer(importer).unwrap_or(importer));
     import_specifier(dir, key, opts.std_root.as_deref())
-}
-
-/// The modules the compiler keeps from a program, each with the modules that may
-/// import it and what a program uses instead: the raw-memory primitives, the
-/// runtime, whose exports `std/task`, `std/par` and `std/places` build on, and what the
-/// compiler writes around a C declaration.
-pub const FENCES: [(&str, &[&str], &str); 3] = [
-    (
-        MEM_SPEC,
-        &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
-        SURFACE,
-    ),
-    (
-        RUNTIME_SPEC,
-        &[TASK_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
-        SURFACE,
-    ),
-    (
-        crate::foreign::SPEC,
-        &[],
-        "a C function whose signature says String, Array<UInt8> or a C type goes through it",
-    ),
-];
-
-const SURFACE: &str = "the safe surface over `std/mem` is what `std/runtime` exports, and the \
-                       compiler links that into every program";
-
-/// The modules of a [`FENCES`] row, as a message names them.
-pub fn fence_audience(readers: &[&str]) -> String {
-    if readers.is_empty() {
-        return "no module".to_string();
-    }
-    let named: Vec<String> = readers.iter().map(|r| format!("`{r}`")).collect();
-    named.join(" and ")
-}
-
-/// Refuses an import of a module [`FENCES`] names from anywhere but its readers.
-///
-/// The compiler states this audience, not `vyrn.json`, so no manifest widens it
-/// and it runs whether or not the project opts into audiences. The diagnostic
-/// keeps the audience wording. Identity is by resolved path, so a
-/// project file named `std/runtime.vyrn` gets no primitives. `fences` holds the file of each
-/// row, which one load resolves once.
-fn runtime_fence(
-    importer: &str,
-    imported: &str,
-    line: usize,
-    opts: &LoadOptions,
-    fences: &[Option<String>],
-    real_paths: &mut HashMap<String, Option<String>>,
-) -> Option<Diagnostic> {
-    let mut is =
-        |key: &str, file: Option<&str>| file.is_some_and(|k| same_file(key, k, opts, real_paths));
-    let at = fences.iter().position(|k| is(imported, k.as_deref()))?;
-    let (fenced, readers, instead) = FENCES[at];
-    // `foreign::expand` writes the import of `std/c`, at no line.
-    if line == 0 && fenced == crate::foreign::SPEC {
-        return None;
-    }
-    let mut reads = |r: &&str| is(importer, resolve_spec(r, importer, opts).ok().as_deref());
-    if readers.iter().any(&mut reads) {
-        return None;
-    }
-    let shown = match &opts.audience {
-        Some(map) => crate::audience::display_path(importer, map),
-        None => importer.to_string(),
-    };
-    let d = refuse!("audience", line, 0, AudienceRuntime, shown, fenced);
-    Some(d.with_note(format!(
-        "audience `{RUNTIME_SPEC}` is declared by the compiler, not by vyrn.json; {instead}"
-    )))
-}
-
-/// Refuses each call of a builtin with a [`crate::prelude::Builtin::home`] in
-/// a module other than that home. Identity is by resolved path, as at the
-/// [`runtime_fence`]. Runs after [`parse_reached`], so it sees every body the
-/// link keeps.
-fn away_from_home(
-    modules: &[Module],
-    root_key: &str,
-    opts: &LoadOptions,
-    real_paths: &mut HashMap<String, Option<String>>,
-) -> Vec<Diagnostic> {
-    let homed: Vec<_> = (crate::prelude::builtins().iter())
-        .filter_map(|b| Some((b.name, b.home?)))
-        .collect();
-    let mut out = Vec::new();
-    for m in modules {
-        let mut calls = Vec::new();
-        let mut visit = |e: &Expr| {
-            if let Expr::Call { name, line, .. } = e {
-                if let Some(&h) = homed.iter().find(|(n, _)| *n == name.as_str()) {
-                    calls.push((h, *line, e.col()));
-                }
-            }
-            true
-        };
-        let p = &m.program;
-        let methods = p
-            .impls
-            .iter()
-            .flat_map(|im| im.methods.iter().chain(&im.places));
-        for f in p.functions.iter().chain(methods) {
-            if let Some(b) = f.body.written() {
-                crate::ast::each_expr(b, &mut visit);
-            }
-        }
-        for t in p.tests.iter().chain(&p.benches) {
-            crate::ast::each_expr(&t.body, &mut visit);
-        }
-        let predicates = p.type_decls.iter().filter_map(|t| t.predicate.as_ref());
-        let defaults = p
-            .contracts
-            .iter()
-            .flat_map(|c| &c.members)
-            .filter_map(|m| m.default());
-        for e in (p.globals.iter().map(|g| &g.init))
-            .chain(predicates)
-            .chain(defaults)
-        {
-            crate::ast::each_expr_in(e, &mut visit);
-        }
-        for ((name, home), line, col) in calls {
-            let at_home = resolve_spec(home, &m.key, opts)
-                .is_ok_and(|k| same_file(&m.key, &k, opts, real_paths));
-            if !at_home {
-                let d = load_error(&m.key, root_key, line, rule!(AwayFromHome, name, home));
-                out.push(Diagnostic { col, ..d });
-            }
-        }
-    }
-    out
 }
 
 /// Refuses an impl of `MustUse`, `Owned` or `Copy` outside the module that
@@ -1248,8 +1150,6 @@ struct Work {
     /// `key -> manifest::real_path(key)`. A file's identity does not change
     /// during a load, and [`runtime_fence`] asks for the same keys on every edge.
     real_paths: HashMap<String, Option<String>>,
-    /// The file of each [`FENCES`] row.
-    fences: Vec<Option<String>>,
     /// Each generation input's hash as this load read it ([`current_input_hash`]),
     /// which the linked program carries on ([`Seen`]).
     inputs: HashMap<String, Option<String>>,
@@ -1327,11 +1227,10 @@ pub enum Entries {
     Named(&'static [&'static str]),
 }
 
-/// The module the compiler carries as its runtime. [`FENCES`] names its readers.
+/// The module the compiler carries as its runtime.
 pub const RUNTIME_SPEC: &str = "std/runtime";
 
-/// The raw-memory primitives. [`FENCES`] names their readers, and
-/// [`runtime_fence`] is the check.
+/// The raw-memory primitives.
 pub const MEM_SPEC: &str = "std/mem";
 
 /// The logic's own types and definitions: a type it declares exists only in
@@ -1431,7 +1330,7 @@ pub struct GenHost {
 
 /// The one [`GenHost`].
 pub const GEN_HOST: GenHost = GenHost {
-    args: "args",
+    args: "runtime$argsV",
     at: "@at",
     print: ("std/io", "print"),
     push: "@push",
@@ -1519,24 +1418,24 @@ runtime_calls! {
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
     regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
-    // The maps: one body over the key layouts. `kind` and `klen` lead (see
-    // [`MapKey::kind`]). `mapFind`'s key is an `i64`: the value for an `Int64` key, a
-    // zero-extended address otherwise.
-    map_find = "mapFind" (I32, I32, I32, I32, I64, I32, I32) -> (I32);
-    map_put = "mapPut" (I32; 6) -> ();
-    map_reserve = "mapReserve" (I32; 4) -> ();
-    map_remove_at = "mapRemoveAt" (I32; 5) -> ();
-    map_keys_copy = "mapKeysCopy" (I32; 3) -> (I32);
-    // Kind 4's probe: keys, entry bytes, index, buckets, the key's hash and the bucket to
-    // start from.
-    map_probe = "mapProbe" (I32, I32, I32, I32, I64, I32) -> (I32);
-    map_put_hashed = "mapPutHashed" (I32; 5) -> ();
-    // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrPush`
-    // takes the one header it grows and returns the buffer a growth left behind; the emitter
-    // frees it after storing the element. `a[i]` stays inline, by measurement.
-    arr_push = "arrPush" (I32; 2) -> (I32);
-    // `SmallArray` `push`: the header, the stride, `N` and the inline slots' offset.
-    sa_push = "saPush" (I32, I32, I64, I32) -> (I32);
+    // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
+    // the value for an `Int64` key, a zero-extended address otherwise. The others take the
+    // header and the entry bytes of both columns.
+    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32);
+    map_append = "mapAppend" (I32; 4) -> (I32);
+    map_remove_at = "mapRemoveAt" (I32; 4) -> ();
+    map_settle = "mapSettle" (I32; 3) -> ();
+    map_nth = "mapNth" (I32, I32) -> (I32);
+    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32);
+    // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
+    // to start from.
+    map_probe = "mapProbe" (I32; 4) -> (I32);
+    // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
+    // takes a full block and returns the greater one; the emitter frees the old block after it
+    // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
+    arr_grow = "arrGrow" (I32; 2) -> (I32);
+    // `BoundedArray` `push`: the address and `N`, for the index of the new element.
+    bounded_push = "boundedPush" (I32, I64) -> (I64);
     arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
     arr_append = "arrAppend" (I32; 3) -> (I32);
     arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);
@@ -1884,19 +1783,6 @@ pub const RT_MODULES: &[RtModule] = &[
     },
 ];
 
-impl RtModule {
-    /// Builtins that are one of the module's exported functions:
-    /// `(builtin, reserved spelling of the function)`, the rows whose
-    /// [`crate::prelude::Builtin::route`] carries the module's prefix. The
-    /// call is the whole implementation.
-    pub fn routes(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        crate::prelude::builtins()
-            .iter()
-            .filter_map(|b| Some((b.name, b.route?)))
-            .filter(|(_, f)| f.starts_with(self.prefix))
-    }
-}
-
 /// The reserved spellings of the functions of `std/test` that a marked `test`
 /// block and `vyrn test` call.
 pub const PLANNING: &str = "test$planning";
@@ -1922,18 +1808,41 @@ pub const F32_STR: &str = "num$f32Str";
 pub const STRING_FAULT: &str = "text$stringFault";
 
 /// The functions a call of the builtin `name` may run, in their reserved
-/// spellings: its route and its generation twin ([`routed_builtin`]). An
+/// spellings: the one a generator host calls ([`routed_builtin`]). An
 /// intrinsic answers to its linked name and to the spelling its module
 /// declares, which is what a call reads before the link renames it.
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
-    let row = crate::prelude::builtin(name).into_iter();
-    let op = (crate::prelude::intrinsic_ops().iter()).filter(move |o| {
-        o.name == name
-            || unprefixed(o.name) == name
-            || crate::types::impl_method_member(o.name) == Some(name)
+    // Every name a program spells asks, so the intrinsics are listed by each
+    // of their spellings once: the routes sorted by spelling, and where those
+    // of one spelling stand.
+    type Ops = (
+        Vec<(&'static str, &'static str)>,
+        crate::hash::QuickMap<&'static str, std::ops::Range<usize>>,
+    );
+    static OPS: std::sync::OnceLock<Ops> = std::sync::OnceLock::new();
+    let (routes, at) = OPS.get_or_init(|| {
+        let all = crate::prelude::intrinsic_ops();
+        let mut routes = Vec::with_capacity(all.len() * 6);
+        for o in all {
+            let (plain, member) = (unprefixed(o.name), crate::types::impl_method_member(o.name));
+            let plain = Some(plain).filter(|n| *n != o.name);
+            let member = member.filter(|n| *n != o.name && Some(*n) != plain);
+            for n in [Some(o.name), plain, member].into_iter().flatten() {
+                let of = o.route(false).into_iter().chain(o.gen_route);
+                routes.extend(of.map(|r| (n, r)));
+            }
+        }
+        routes.sort_by_key(|(n, _)| *n);
+        let mut at: crate::hash::QuickMap<&str, std::ops::Range<usize>> = Default::default();
+        at.reserve(routes.len());
+        for (i, (n, _)) in routes.iter().enumerate() {
+            at.entry(n).or_insert(i..i).end = i + 1;
+        }
+        (routes, at)
     });
-    (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
-        .chain(op.flat_map(|o| o.route(false).into_iter().chain(o.gen_route)))
+    let row = crate::prelude::builtin(name).into_iter();
+    (row.filter_map(|b| b.gen_route))
+        .chain((at.get(name).into_iter()).flat_map(|r| routes[r.clone()].iter().map(|(_, r)| *r)))
 }
 
 /// A reserved spelling as its module declares it: `runtime$argsV` is `argsV`.
@@ -1949,8 +1858,9 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
     if let Some(o) = crate::prelude::intrinsic_op(name) {
         return o.route(gen_host);
     }
-    let b = crate::prelude::builtin(name)?;
-    b.gen_route.filter(|_| gen_host).or(b.route)
+    crate::prelude::builtin(name)?
+        .gen_route
+        .filter(|_| gen_host)
 }
 
 /// Returns the function a builtin call calls where its argument's type or name
@@ -2305,9 +2215,6 @@ fn load_modules(
         warnings: Vec::new(),
         stack: Vec::new(),
         real_paths: HashMap::new(),
-        fences: (FENCES.iter())
-            .map(|(spec, ..)| resolve_spec(spec, "", opts).ok())
-            .collect(),
         inputs: HashMap::new(),
         checked: Vec::new(),
         unlinked: BTreeMap::new(),
@@ -2436,13 +2343,12 @@ fn load_modules(
                     lemmas: Vec::new(),
                     theorem_imports: Default::default(),
                     logic: None,
+                    module_to: Default::default(),
+                    module_to_line: 0,
                     instance_state: std::sync::Arc::default(),
-                    log_level: DEFAULT_LOG_LEVEL,
-                    surface_shadows: std::collections::HashSet::new(),
                     keyed: false,
                     anys: Default::default(),
                     words: Vec::new(),
-                    log_sink: LogSink::Stderr,
                     units: 0,
                     host: Host::default(),
                     module_hashes: BTreeMap::new(),
@@ -2487,14 +2393,6 @@ fn load_modules(
         };
         if opts.nest.depth == 0 {
             breaks_laws(key, root_key, &program, opts, resolver)?;
-        }
-
-        // Only the root configures logging. A default is indistinguishable from
-        // unset, and both behave the same.
-        if !is_root
-            && (program.log_level != DEFAULT_LOG_LEVEL || program.log_sink != LogSink::Stderr)
-        {
-            return Err(vec![refuse!("load", 0, 0, LoggingRootOnly, key)]);
         }
 
         // Module state is legal in any module: module-private, one
@@ -2577,9 +2475,6 @@ fn load_modules(
                 // An import may not widen audience. Checked before the
                 // target is visited, so the first illegal edge is the one reported.
                 if let Some(d) = audience_objection(key, &target, imp.line, opts, &mut w.real_paths)
-                    .or_else(|| {
-                        runtime_fence(key, &target, imp.line, opts, &w.fences, &mut w.real_paths)
-                    })
                 {
                     return Err(vec![in_module(d, key, root_key)]);
                 }
@@ -2757,11 +2652,7 @@ fn load_modules(
     let mentions = |m: &Module, b: &str| m.refs.contains(b) && (gens || !m.gen_refs.contains(b));
     for rt in RT_MODULES {
         let wanted = rt.always
-            || rt
-                .desugared
-                .iter()
-                .copied()
-                .chain(rt.routes().map(|(b, _)| b))
+            || (rt.desugared.iter())
                 .any(|b| w.modules[..mentioning].iter().any(|m| mentions(m, b)));
         // A missing std root is not an error here: whoever needs the runtime
         // refuses at the call.
@@ -2861,10 +2752,6 @@ fn load_modules(
     if let Err(diags) = read.and_then(|()| cite(&mut w.modules)) {
         return Err(failed(diags, w.origins));
     }
-    let away = away_from_home(&w.modules, &root_key, opts, &mut w.real_paths);
-    if !away.is_empty() {
-        return Err(failed(away, w.origins));
-    }
 
     // The floor. Last, so it walks everything the artifact links,
     // injected runtime modules included. It is a whole-artifact rule, because
@@ -2876,10 +2763,10 @@ fn load_modules(
         // named core, which needs the checker's types. The load returns that
         // decision for its host to make after the check; every other row is
         // refused here.
-        match crate::floor::objected(&graph, &root_key, map) {
+        match crate::floor::objects(&graph, &root_key, map) {
             // A nested generator load is not the artifact; only the outermost
             // load may return a decision for the check that follows it.
-            Some(c) if crate::floor::is_judged(&c) && opts.nest.depth == 0 => {
+            true if crate::floor::defers() && opts.nest.depth == 0 => {
                 pending = Some(crate::floor::Pending {
                     graph,
                     root: root_key.clone(),
@@ -3022,6 +2909,9 @@ struct Row {
     /// The byte offset of that token in [`Bodies::source`]; the declaration
     /// runs from there to its body's `{`.
     from: usize,
+    /// The byte offset past its last `}`: of its proof block where it has one,
+    /// otherwise of its body.
+    to: usize,
     /// The head `impl T {` of the block that declares it, as a byte range of
     /// [`Bodies::source`] from `impl` through `{`; empty for a top-level
     /// function. Its declaration parses only after the head.
@@ -3115,18 +3005,18 @@ impl Bodies {
         let bytes = text.as_bytes();
         let mut found = Vec::new();
         for f in &program.functions {
-            // A law keeps its body and its proof in the interface: it is read
-            // by its shape and checked by its proof, though no call reaches
-            // it. A longer proved body is cut as any other.
-            if !f.proof.is_empty() && f.body.written().is_some_and(|b| b.stmts.len() <= 1) {
-                continue;
-            }
-            let (Some((open, close)), Some(start)) = (s.braces(f), s.start(f)) else {
+            // The skim reads a law's body, which its proof checks though no
+            // call reaches it. A longer proved body is cut as any other, with
+            // its proof.
+            let (Some((open, close)), Some(start), Some(end)) = (s.braces(f), s.start(f), s.end(f))
+            else {
                 continue;
             };
-            let (from, span) = match (at(start), at(open), at(close)) {
-                (Some(from), Some(a), Some(z)) if bytes[a] == b'{' && bytes[z] == b'}' => {
-                    (from, a..z + 1)
+            let (from, span, to) = match (at(start), at(open), at(close), at(end)) {
+                (Some(from), Some(a), Some(z), Some(to))
+                    if bytes[a] == b'{' && bytes[z] == b'}' && bytes[to] == b'}' =>
+                {
+                    (from, a..z + 1, to + 1)
                 }
                 _ => {
                     let why = format!(
@@ -3144,16 +3034,16 @@ impl Bodies {
                     return Err(Diagnostic::error(f.line, 0, "load", why));
                 }
             };
-            found.push((f, open, span, start, from, head));
+            found.push((f, open, span, start, from, to, head));
         }
         found.sort_unstable_by_key(|(f, ..)| (f.line, f.col));
         found.dedup_by_key(|(f, ..)| (f.line, f.col));
         let mut table = String::new();
-        for (f, (open_line, open_col), span, (line, col), from, head) in &found {
+        for (f, (open_line, open_col), span, (line, col), from, to, head) in &found {
             let (start, end) = (span.start, span.end);
             let (h, b) = (head.start, head.end);
             table.push_str(&format!(
-                "{} {} {open_line} {open_col} {start} {end} {line} {col} {from} {h} {b} {} {} {}",
+                "{} {} {open_line} {open_col} {start} {end} {line} {col} {from} {to} {h} {b} {} {} {}",
                 f.line,
                 f.col,
                 u8::from(f.is_gen),
@@ -3359,6 +3249,15 @@ impl Bodies {
             end = (line, col + 1);
             tokens.push(brace(lexer::Tok::LBrace, r.cut.open));
             tokens.push(brace(lexer::Tok::RBrace, end));
+            let proof = &self.source[r.cut.span.end..r.to];
+            if !proof.is_empty() {
+                let before = &self.source[r.cut.span.clone()];
+                let line = r.cut.open.0 + before.matches('\n').count();
+                let last = before.rsplit('\n').next().unwrap_or(before);
+                lexer::lex_at(proof, (line, last.chars().count() + 1), true, &mut tokens)
+                    .map_err(|d| in_key(vec![d]))?;
+                end = tokens.pop().map_or(end, |t| (t.line, t.col));
+            }
             if head {
                 end = (end.0, end.1 + 1);
                 tokens.push(brace(lexer::Tok::RBrace, end));
@@ -3519,14 +3418,14 @@ impl Row {
 
     /// The row that `line`, at byte `at` of a [`Bodies::table`], states.
     fn read(line: &str, at: usize, source: &str) -> Option<Row> {
-        let mut words = line.splitn(14, ' ');
+        let mut words = line.splitn(15, ' ');
         let mut num = || words.next()?.parse::<usize>().ok();
         let cut = Cut {
             at: (num()?, num()?),
             open: (num()?, num()?),
             span: num()?..num()?,
         };
-        let (start, from) = ((num()?, num()?), num()?);
+        let (start, from, to) = ((num()?, num()?), num()?, num()?);
         let head = num()?..num()?;
         let flag = |n: usize| (n < 2).then_some(n == 1);
         let (gen, exported) = (flag(num()?)?, flag(num()?)?);
@@ -3534,9 +3433,11 @@ impl Row {
         let body = source.get(cut.span.clone())?;
         let decl = source.get(from..cut.span.start)?;
         let block = source.get(head.clone())?;
+        let proof = source.get(cut.span.end..to)?;
         let ok = body.starts_with('{')
             && body.ends_with('}')
             && !decl.is_empty()
+            && (proof.is_empty() || proof.ends_with('}'))
             && (block.is_empty() || block.starts_with("impl") && block.ends_with('{'));
         let row = Row {
             names: at + line.len() - names.len()..at + line.len(),
@@ -3544,6 +3445,7 @@ impl Row {
             exported,
             start,
             from,
+            to,
             head,
             cut,
             given: None,
@@ -3863,8 +3765,9 @@ fn cached_parse(key: &str) -> Option<(Program, Rc<Parsed>)> {
 }
 
 /// Hands a fresh parse to its load. A load in a session also keeps a copy under
-/// `key`, because an editor reloads unchanged modules on each keystroke; a
-/// one-shot load parses each text once.
+/// `key`, because an editor reloads unchanged modules on each keystroke. So does
+/// a generator's own load, because most generators of one build share their
+/// modules.
 fn remember(
     key: String,
     program: Program,
@@ -3872,7 +3775,7 @@ fn remember(
     opts: &LoadOptions,
 ) -> (Program, Rc<Parsed>) {
     let parsed = Rc::new(parsed);
-    if opts.session.is_some() {
+    if opts.session.is_some() || opts.nest.depth > 0 {
         let _p = crate::prof::phase("parse (clone)");
         PARSE_CACHE.with(|c| {
             let mut c = c.borrow_mut();
@@ -3898,7 +3801,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface18";
+const INTERFACE_TAG: &str = "interface19";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3983,7 +3886,13 @@ fn interface_parse(
         return Ok(p);
     }
     let entry = (!gen_cache_off()).then(|| {
-        let seed = format!("{INTERFACE_TAG}\0{key}\0{hash}");
+        let room = INTERFACE_TAG.len() + key.len() + hash.len() + 8;
+        let mut seed = String::with_capacity(room);
+        seed.push_str(INTERFACE_TAG);
+        seed.push('\0');
+        push_shown_key(&mut seed, key, opts.std_root.as_deref());
+        seed.push('\0');
+        seed.push_str(&hash);
         format!("interface-{}", crate::hash::sha256_hex(seed.as_bytes()))
     });
     let stored = (entry.as_deref())
@@ -4150,11 +4059,7 @@ fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::R
             .collect();
         let Some(rows) = rows else { continue };
         let head = rows[0].head.clone();
-        let last = rows
-            .iter()
-            .map(|r| r.cut.span.end)
-            .max()
-            .unwrap_or(head.end);
+        let last = rows.iter().map(|r| r.to).max().unwrap_or(head.end);
         if head.is_empty() || rows.iter().any(|r| r.head != head) {
             continue;
         }
@@ -4301,7 +4206,7 @@ impl Interface {
             .collect();
         let mut cuts: Vec<std::ops::Range<usize>> = (b.rows.iter())
             .filter(|r| !b.name(r).contains('$'))
-            .map(|r| r.from..r.cut.span.end)
+            .map(|r| r.from..r.to)
             .chain(deferred.iter().cloned())
             .chain(laws.iter().map(|l| l.span.clone()))
             .collect();
@@ -4593,7 +4498,7 @@ struct GenFn {
     takes: Arity,
     /// The return type as a sentence spells it, when it is not `Code`.
     ret: Option<String>,
-    export_to: Vec<String>,
+    export_to: std::sync::Arc<[String]>,
 }
 
 impl GenFn {
@@ -4725,10 +4630,8 @@ fn recorded_gens(
         .collect();
     let consts = consts?;
     let call = gen_call(key, &consts, root_key, opts);
-    let entry_key = generator_cache_key(target, name, &call, opts);
-    cached(&entry_key, target, opts, resolver, read)?
-        .gens
-        .clone()
+    let keys = generator_cache_keys(target, name, &call, opts);
+    cached(&keys, target, opts, resolver, read)?.gens.clone()
 }
 
 /// A generator cache entry: its recorded `(input, hash)` pairs, the stamps
@@ -5530,7 +5433,7 @@ pub(crate) enum GenFault {
 /// ([`generator_opts`]): the cache, the load and check of the generator's
 /// program, and the run. An import line's generator, an annotation's and a
 /// `toJson` generator share this path and its cache. The key names the module,
-/// the gen fn, the arguments and the input roots ([`generator_cache_key`]); the
+/// the gen fn, the arguments and the input roots ([`generator_cache_keys`]); the
 /// entry records every input the run read and the generator's sources, and a
 /// hit checks each one by its stamp or its hash. `(cache, memo)`: with `cache`
 /// false the output is neither looked up nor stored; with `memo` a checked
@@ -5547,9 +5450,9 @@ pub(crate) fn generation(
     engine: Option<&crate::gen::GenEngine>,
     (read, checked): (&mut HashMap<String, Option<String>>, &mut CheckedGens),
 ) -> Result<Generated, GenFault> {
-    let sources_hash =
-        (cache && !gen_cache_off()).then(|| generator_cache_key(gen_mod_key, name, &call, inner));
-    let hit = (sources_hash.as_deref()).and_then(|k| cached(k, gen_mod_key, inner, resolver, read));
+    let keys =
+        (cache && !gen_cache_off()).then(|| generator_cache_keys(gen_mod_key, name, &call, inner));
+    let hit = (keys.as_ref()).and_then(|k| cached(k, gen_mod_key, inner, resolver, read));
     if let Some(entry) = hit {
         return Ok(Generated {
             written: entry.written.clone(),
@@ -5561,12 +5464,11 @@ pub(crate) fn generation(
     // this on a hit is sound: an entry is written only after a run that passed
     // this check, and an edit to the generator's sources misses.
     // Run the generator in the mediated sandbox. The engine judges its
-    // program with the lowering's judgments first. An editor call (`memo`)
-    // runs a generator unchecked while the engine holds its compiled module
-    // ([`checked_generator`] says why that is sound); the engine answers
-    // `Unchecked` when it holds none, and the second turn checks. The first
-    // turn with `check` set is the last.
-    let mut check = !memo;
+    // program with the lowering's judgments first. A generator runs unchecked
+    // while the engine holds its compiled module ([`checked_generator`] says why
+    // that is sound); the engine answers `Unchecked` when it holds none, and the
+    // second turn checks. The first turn with `check` set is the last.
+    let mut check = false;
     let (checked, out) = loop {
         let checked = checked_generator(
             gen_mod_key,
@@ -5637,19 +5539,12 @@ pub(crate) fn generation(
     }
     // Cache the output under its recorded inputs, for the next load and the
     // LSP's per-keystroke re-analysis.
-    if let Some(sources_hash) = sources_hash.filter(|_| checked.describable) {
+    if let Some(keys) = keys.filter(|_| checked.describable) {
         let stamps = vouched_stamps(&inputs, resolver);
         let gens = in_std(gen_mod_key, inner)
             .then(|| declared_gens(gen_mod_key, &inputs, inner, resolver))
             .flatten();
-        let entry = render_cache_entry(
-            &sources_hash,
-            &inputs,
-            &stamps,
-            gens.as_deref(),
-            &out.written,
-        );
-        resolver.gen_cache_put(&sources_hash, &entry);
+        keys.put(resolver, &inputs, &stamps, gens.as_deref(), &out.written);
     }
     Ok(Generated {
         written: out.written,
@@ -5668,7 +5563,7 @@ pub fn gen_cache_off() -> bool {
 /// records still has its stamp or hashes the same. An input recorded as absent
 /// must still be absent. A hit is the thread's entry for the key from then on.
 fn cached(
-    key: &str,
+    keys: &EntryKeys<'_>,
     gen_mod_key: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
@@ -5684,11 +5579,13 @@ fn cached(
     // The entry this thread last read for the key, then the resolver's. A
     // remembered entry is validated like a read one, and skips the read and
     // the tag check, the cost of a warm keystroke's generator import.
-    let remembered = GEN_ENTRIES.with(|m| m.borrow().get(key).cloned());
+    let remembered = GEN_ENTRIES.with(|m| m.borrow().get(&keys.own).cloned());
     let hit = remembered.filter(|e| valid(e, read)).or_else(|| {
-        let text = resolver.gen_cache_get(key)?;
-        let entry = read_cache_entry(key, &text, opts.session.as_deref())?;
-        valid(&entry, read).then(|| Rc::new(entry))
+        keys.each().find_map(|(key, roots)| {
+            let text = resolver.gen_cache_get(key)?;
+            let entry = read_cache_entry(key, &text, roots, opts.session.as_deref())?;
+            valid(&entry, read).then(|| Rc::new(entry))
+        })
     })?;
     GEN_ENTRIES.with(|m| {
         let mut m = m.borrow_mut();
@@ -5697,7 +5594,7 @@ fn cached(
         if m.len() > 512 {
             m.clear();
         }
-        m.insert(key.to_string(), hit.clone());
+        m.insert(keys.own.clone(), hit.clone());
     });
     Some(hit)
 }
@@ -5764,8 +5661,12 @@ pub(crate) type CheckedGens = Vec<(String, String, Rc<CheckedGen>)>;
 
 /// A generator module loaded and checked as a runnable program, with its
 /// transitive sources and the fingerprint the engine keys its artifact on.
+#[derive(Clone)]
 pub(crate) struct CheckedGen {
     program: Program,
+    /// The contracts as their modules declare them, which the check reads; empty
+    /// once it has ([`restamp_contracts`]).
+    contracts: Vec<ContractDecl>,
     /// Each source of the generator's closure with its content hash.
     sources: Vec<(String, String)>,
     /// Whether every source has a readable file, or is a generated module whose
@@ -5863,12 +5764,28 @@ fn checked_generator(
             return Ok(c);
         }
     }
+    // The turn before loaded this program and the engine held no module for it.
+    let loaded = |(m, n, _): &(String, String, Rc<CheckedGen>)| m == gen_mod_key && n == serves;
+    if let Some(at) = held.iter().position(loaded) {
+        let (_, _, c) = held.swap_remove(at);
+        let c = Rc::try_unwrap(c).unwrap_or_else(|c| (*c).clone());
+        return check_loaded(
+            c,
+            gen_mod_key,
+            serves,
+            memo_key,
+            inner,
+            resolver,
+            engine,
+            held,
+        );
+    }
     let gen_source = resolver.read(gen_mod_key).map_err(Err)?;
     let mut own = inner.clone();
     own.nest.gen = Some(name.to_string());
     let (loaded, _, _, gen_graph, _) =
         load_with_origins(&gen_source, gen_mod_key, &own, resolver, engine);
-    let mut gen_program = loaded.map_err(Ok)?;
+    let program = loaded.map_err(Ok)?;
 
     // The generator's transitive sources, hashed: the cache entry records them
     // as inputs, and the wasm engine keys its compiled artifact on them.
@@ -5914,28 +5831,70 @@ fn checked_generator(
         }
         fp
     });
-    // A generator is a runnable program compiled to wasm, so it gets the check
-    // and synthesis a root gets. A caller may skip it only for a program with a
-    // fingerprint: the engine then runs it from a module compiled for that
-    // fingerprint or answers `Unchecked`, so no unchecked program compiles.
-    let checked = check || fingerprint.is_none();
-    if checked {
-        let linker = (gen_mod_key, inner, resolver);
-        let (gdiags, _, _, _) = crate::check_and_synthesize(&mut gen_program, engine, Some(linker));
-        if !gdiags.is_empty() {
-            return Err(Ok(gdiags));
-        }
-    }
-    restamp_contracts(&mut gen_program, gen_mod_key, std_root);
-
-    let checked = Rc::new(CheckedGen {
-        program: gen_program,
+    // A caller may skip the check only for a program with a fingerprint: the
+    // engine then runs it from a module compiled for that fingerprint or answers
+    // `Unchecked`, so no unchecked program compiles.
+    let mut loaded = CheckedGen {
+        contracts: program.contracts.clone(),
+        program,
         sources: gen_sources,
         describable,
         fingerprint,
-        checked,
-    });
-    held.push((gen_mod_key.to_string(), serves.to_string(), checked.clone()));
+        checked: false,
+    };
+    if check || loaded.fingerprint.is_none() {
+        return check_loaded(
+            loaded,
+            gen_mod_key,
+            serves,
+            memo_key,
+            inner,
+            resolver,
+            engine,
+            held,
+        );
+    }
+    restamp_contracts(&mut loaded.program, gen_mod_key, std_root);
+    Ok(hold(loaded, gen_mod_key, serves, memo_key, held))
+}
+
+/// Checks a generator program [`checked_generator`] loaded. A generator is a
+/// runnable program compiled to wasm, so it gets the check and synthesis a root
+/// gets.
+#[allow(clippy::too_many_arguments)]
+fn check_loaded(
+    mut gen: CheckedGen,
+    gen_mod_key: &str,
+    serves: &str,
+    memo_key: Option<String>,
+    inner: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+    engine: Option<&crate::gen::GenEngine>,
+    held: &mut CheckedGens,
+) -> Result<Rc<CheckedGen>, Result<Vec<Diagnostic>, String>> {
+    // The check reads each contract as its module declared it.
+    gen.program.contracts = std::mem::take(&mut gen.contracts);
+    let linker = (gen_mod_key, inner, resolver);
+    let (diags, _, _, _) = crate::check_and_synthesize(&mut gen.program, engine, Some(linker));
+    if !diags.is_empty() {
+        return Err(Ok(diags));
+    }
+    restamp_contracts(&mut gen.program, gen_mod_key, inner.std_root.as_deref());
+    gen.checked = true;
+    Ok(hold(gen, gen_mod_key, serves, memo_key, held))
+}
+
+/// Keeps a generator program for the load's next call, and for the thread's
+/// under `memo_key`.
+fn hold(
+    gen: CheckedGen,
+    gen_mod_key: &str,
+    serves: &str,
+    memo_key: Option<String>,
+    held: &mut CheckedGens,
+) -> Rc<CheckedGen> {
+    let gen = Rc::new(gen);
+    held.push((gen_mod_key.to_string(), serves.to_string(), gen.clone()));
     if let Some(k) = memo_key {
         CHECKED_GENS.with(|m| {
             let mut m = m.borrow_mut();
@@ -5944,10 +5903,10 @@ fn checked_generator(
             if m.len() > 64 {
                 m.clear();
             }
-            m.insert(k, checked.clone());
+            m.insert(k, gen.clone());
         });
     }
-    Ok(checked)
+    gen
 }
 
 /// Contract provenance. A generator is re-loaded as its own root, so a
@@ -5973,43 +5932,168 @@ fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<
 /// generator graph on every hit. The entry records them among its inputs, so a
 /// hit checks them and misses if any changed. Two versions of a generator
 /// share one key and take turns owning the entry.
-fn generator_cache_key(
+fn generator_cache_keys<'a>(
     gen_mod_key: &str,
     name: &str,
-    call: &GenCall<'_>,
-    opts: &LoadOptions,
-) -> String {
+    call: &'a GenCall<'_>,
+    opts: &'a LoadOptions,
+) -> EntryKeys<'a> {
     // One entry for the call and what it runs ([`Arity::run`]): `call` holds the
     // arguments the call writes.
     let name = crate::ast::full_name(name).unwrap_or(name);
-    let mut blob: Vec<u8> = Vec::new();
     let mut aliases: Vec<_> = opts.aliases.iter().collect();
     aliases.sort();
     let mut inputs: Vec<&String> = call.allowed.iter().collect();
     inputs.sort();
     inputs.dedup();
     let count = inputs.len().to_string();
-    let std_root = opts.std_root.as_deref().unwrap_or("");
+    let std_root = normal(opts.std_root.as_deref().unwrap_or(""));
+    let project = normal(&call.project);
+    // A folder ends in its slash, so that `hide` finds it as it finds a path.
+    let slash = |d: &str| if d.is_empty() { "" } else { "/" };
     let parts = [
-        gen_mod_key,
-        name,
-        &call.arg_repr,
-        &call.project,
-        std_root,
-        &count,
+        [gen_mod_key, ""],
+        [name, ""],
+        [&call.arg_repr, ""],
+        [&project, slash(&project)],
+        [&std_root, slash(&std_root)],
+        [&count, ""],
     ]
     .into_iter()
-    .chain(inputs.into_iter().map(String::as_str))
+    .chain(inputs.iter().map(|i| [i.as_str(), ""]))
     .chain(
         aliases
-            .into_iter()
-            .flat_map(|(a, t)| [a.as_str(), t.as_str()]),
+            .iter()
+            .flat_map(|(a, t)| [[a.as_str(), ""], [t.as_str(), ""]]),
     );
-    for part in parts {
-        blob.extend_from_slice(part.as_bytes());
-        blob.push(0);
+    let mut blob = String::with_capacity(1024);
+    for [part, end] in parts {
+        blob.push_str(part);
+        blob.push_str(end);
+        blob.push('\0');
     }
-    crate::hash::sha256_hex(&blob)
+    let roots = Roots::of(opts, &call.project);
+    let key = |blob: &str| crate::hash::sha256_hex(blob.as_bytes());
+    EntryKeys {
+        own: key(&blob),
+        shared: roots.hide(&blob).map(|b| key(&b)),
+        roots,
+    }
+}
+
+/// The absolute folders a load's paths start with, each without its last slash:
+/// the std tree, then the project. A shared cache entry names them by number, so
+/// two worktrees read one entry.
+#[derive(Default)]
+struct Roots<'a>([Option<Cow<'a, str>>; 2]);
+
+/// Opens a root's number in a shared entry. No path and no key holds it.
+const ROOT_MARK: char = '\u{1}';
+
+impl<'a> Roots<'a> {
+    fn of(opts: &'a LoadOptions, project: &'a str) -> Roots<'a> {
+        Roots([opts.std_root.as_deref(), Some(project)].map(|d| {
+            d.filter(|d| std::path::Path::new(d).is_absolute())
+                .map(normal)
+        }))
+    }
+
+    /// The folders with their numbers.
+    fn each(&self) -> impl Iterator<Item = (char, &str)> {
+        ('0'..)
+            .zip(&self.0)
+            .filter_map(|(i, d)| Some((i, d.as_deref()?)))
+    }
+
+    /// `text` with each root that starts a path replaced by its number. `None`
+    /// where no path starts with one, or the text holds the mark itself. A path
+    /// starts a line, a field or a quoted text; elsewhere the match is the tail
+    /// of another path.
+    fn hide(&self, text: &str) -> Option<String> {
+        if text.contains(ROOT_MARK) {
+            return None;
+        }
+        let mut out = String::new();
+        let mut from = 0;
+        let starts = text.match_indices(['\0', '\n', '\t', ':', '"', '\u{1f}']);
+        for at in std::iter::once(0).chain(starts.map(|(at, _)| at + 1)) {
+            // A folder whose own name holds such a mark covers starts of its own.
+            if at < from {
+                continue;
+            }
+            let path = &text[at..];
+            let Some((i, rest)) = self.each().find_map(|(i, d)| Some((i, under(path, d)?))) else {
+                continue;
+            };
+            if out.is_empty() {
+                out.reserve(text.len());
+            }
+            out.push_str(&text[from..at]);
+            out.extend([ROOT_MARK, i, '/']);
+            from = text.len() - rest.len();
+        }
+        (from > 0).then(|| out + &text[from..])
+    }
+
+    /// Inverse of [`Roots::hide`] under this load's roots.
+    fn show<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let mut parts = text.split(ROOT_MARK);
+        let first = parts.next().unwrap_or_default();
+        if first.len() == text.len() {
+            return Cow::Borrowed(text);
+        }
+        let mut out = String::with_capacity(2 * text.len());
+        out.push_str(first);
+        for part in parts {
+            let root = self.each().find(|(i, _)| part.starts_with(*i));
+            out.push_str(root.map_or("", |(_, d)| d));
+            out.push_str(root.map_or(part, |_| &part[1..]));
+        }
+        Cow::Owned(out)
+    }
+}
+
+/// Where a generation's entry lies. `own` names the load's folders. `shared`
+/// has them hidden ([`Roots`]) and is `None` where the call names none.
+struct EntryKeys<'a> {
+    own: String,
+    shared: Option<String>,
+    roots: Roots<'a>,
+}
+
+impl EntryKeys<'_> {
+    /// The keys a lookup tries, each with the roots its entry hides. The own one
+    /// goes first: a worktree whose std or input differs from another's keeps
+    /// its entry, however often the other writes the shared one.
+    fn each(&self) -> impl Iterator<Item = (&str, &Roots<'_>)> {
+        const NONE: &Roots = &Roots([None, None]);
+        let shared = self.shared.as_deref().map(|k| (k, &self.roots));
+        std::iter::once((self.own.as_str(), NONE)).chain(shared)
+    }
+
+    /// Stores a generation: under the shared key, and under the own one where a
+    /// shared entry existed that this load could not use. An output that spells
+    /// one of the folders is this worktree's alone, because the generator read
+    /// the folder's name, so it goes under the own key only.
+    fn put(
+        &self,
+        resolver: &dyn ModuleResolver,
+        inputs: &[(String, String)],
+        stamps: &Stamps,
+        gens: Option<&[GenFn]>,
+        output: &Written,
+    ) {
+        let entry = |key: &str, roots: &Roots| {
+            let text = render_cache_entry(key, inputs, stamps, gens, output, roots)?;
+            Some(resolver.gen_cache_put(key, &text))
+        };
+        let taken = |k: &str| resolver.gen_cache_get(k).is_some();
+        let own = self.shared.as_deref().is_none_or(taken);
+        let shared = (self.shared.as_deref()).and_then(|k| entry(k, &self.roots));
+        if own || shared.is_none() {
+            entry(&self.own, &Roots::default());
+        }
+    }
 }
 
 /// The current hash of a recorded generation input: a file (`resolver.read_bytes`) or
@@ -6075,26 +6159,28 @@ const ABSENT: &str = "absent";
 /// The cache entry format tag, bumped when an entry's meaning changes.
 /// [`read_cache_entry`] rejects any other tag as a miss, so the generator re-runs
 /// and overwrites the entry.
-const CACHE_ENTRY_TAG: &str = "v9";
+const CACHE_ENTRY_TAG: &str = "v10";
 
 /// Formats this compiler wrote before [`CACHE_ENTRY_TAG`]. Such an entry is
 /// stale, not foreign, so it is ignored without a warning.
-const SUPERSEDED_ENTRY_TAGS: &[&str] = &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
+const SUPERSEDED_ENTRY_TAGS: &[&str] = &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"];
 
-/// Serializes a cache entry: `v9 <tag> <N>`, then `path<TAB>hash` lines, each
+/// Serializes a cache entry: `v10 <tag> <N>`, then `path<TAB>hash` lines, each
 /// with `<TAB>stamp` where `stamps` holds one; then `-`, or the count of `gens`
 /// and one `name<TAB>params<TAB>ret` line per gen fn, `ret` `-` for `Code`, each
 /// `export to` path after another tab; then the span table and the reports
 /// ([`written_table`]), then the generated source verbatim. The tag
 /// authenticates everything after it, and [`entry_tag`] binds the lookup key
-/// into it.
+/// into it. The lines before the source name `roots` by number; `None` where
+/// the source spells one of them or a line cannot be written so.
 fn render_cache_entry(
     key: &str,
     inputs: &[(String, String)],
     stamps: &Stamps,
     gens: Option<&[GenFn]>,
     output: &Written,
-) -> String {
+    roots: &Roots<'_>,
+) -> Option<String> {
     let mut body = format!("{}\n", inputs.len());
     for (p, h) in inputs {
         input_line(&mut body, p, h, stamps);
@@ -6115,8 +6201,18 @@ fn render_cache_entry(
         body.push('\n');
     }
     body.push_str(&written_table(output));
+    if roots.each().next().is_some() {
+        body = roots.hide(&body)?;
+        let spells = |(_, dir): (char, &str)| output.source.contains(dir) || body.contains(dir);
+        if roots.each().any(spells) || output.source.contains(ROOT_MARK) {
+            return None;
+        }
+    }
     body.push_str(&output.source);
-    format!("{CACHE_ENTRY_TAG} {} {body}", entry_tag(key, &body))
+    Some(format!(
+        "{CACHE_ENTRY_TAG} {} {body}",
+        entry_tag(key, &body)
+    ))
 }
 
 /// A span table, the reports, the grammars and the islands as cache lines: the row
@@ -6261,6 +6357,7 @@ fn read_written_table<'a>(
 fn read_cache_entry(
     key: &str,
     text: &str,
+    roots: &Roots<'_>,
     session: Option<&crate::session::Session>,
 ) -> Option<CacheEntry> {
     let warn = || warn_foreign_entry(key, session);
@@ -6305,7 +6402,8 @@ fn read_cache_entry(
         warn();
         return None;
     }
-    let mut idx = first_nl + 1;
+    let text = roots.show(&text[first_nl + 1..]);
+    let mut idx = 0;
     let mut line = || {
         let nl = text[idx..].find('\n')? + idx;
         let l = &text[idx..nl];
@@ -6815,6 +6913,16 @@ fn resolve_aliases(
         (module_decls.entry(&m.key).or_default()).extend(decls(&m.program).map(|d| d.name));
     }
 
+    // Each intrinsic and the module that declares it under its own spelling.
+    let mut intrinsics: HashSet<(&str, &str)> = HashSet::new();
+    let mut intrinsic_names: HashSet<&str> = HashSet::new();
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for f in m.program.functions.iter().filter(|f| f.is_intrinsic) {
+            intrinsics.insert((&f.name, &m.key));
+            intrinsic_names.insert(&f.name);
+        }
+    }
+
     // Exported decl names per module: what a namespace import reaches.
     // `name_module_count` counts the modules declaring each name, so a
     // namespaced export is renamed only when its name would collide.
@@ -6883,7 +6991,9 @@ fn resolve_aliases(
     // program, once, whichever rule asks: co-naming, a namespaced
     // export or name privacy.
     let mut rename_apart = |renames: &mut Renames, target: &str, name: &str| {
-        if renames.get(target).is_some_and(|r| r.contains_key(name)) {
+        // The emitter and the fact passes know an intrinsic by its declared name.
+        let intrinsic = || intrinsics.contains(&(name, target));
+        if renames.get(target).is_some_and(|r| r.contains_key(name)) || intrinsic() {
             return;
         }
         let minted = minted.get_or_insert_with(|| {
@@ -6906,6 +7016,17 @@ fn resolve_aliases(
         };
         (renames.entry(target.to_string()).or_default()).insert(name.to_string(), fresh);
     };
+
+    // The passes after the link know a builtin and an intrinsic by its name alone, so
+    // every other declaration of such a name is renamed apart from it. An extern keeps
+    // its spelling, the host's, and the checker refuses it (`checker::reserved`).
+    for m in modules.iter().filter(|m| m.injected.is_none()) {
+        for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
+            if crate::prelude::builtin(d.name).is_some() || intrinsic_names.contains(d.name) {
+                rename_apart(&mut foreign_renames, &m.key, d.name);
+            }
+        }
+    }
 
     // Every declaration of an injected module takes its reserved spelling,
     // unconditionally. So `link`'s uniqueness check never names a module the
@@ -6999,7 +7120,8 @@ fn resolve_aliases(
             }
         }
         // An aliased import hides the original name unless the module also
-        // defines or bare-imports it. Caught before the reference rewrite fuses
+        // defines or bare-imports it, or a builtin has it: the name means the
+        // builtin beside another module's declaration of it. Caught before the reference rewrite fuses
         // alias and original.
         let bare_imported: HashSet<&str> = m
             .program
@@ -7011,14 +7133,20 @@ fn resolve_aliases(
             .collect();
         // Walked only for a module with an aliased import.
         let mut kinds = None;
-        for imp in &m.program.imports {
+        for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
                 if let Some(_alias) = &n.alias {
                     let (refs, ambiguous_only) =
                         kinds.get_or_insert_with(|| program_ref_kinds(&m.program, true));
                     let orig = &n.original;
+                    let builtin = || {
+                        crate::prelude::builtin(orig).is_some()
+                            && (module_decls.get(target.as_str()))
+                                .is_some_and(|d| d.contains(orig.as_str()))
+                    };
                     if !mine.contains(orig.as_str())
                         && !bare_imported.contains(orig.as_str())
+                        && !builtin()
                         && (refs.contains(orig) || proofs_name(&m.program, orig))
                         // An argument-bearing call to a protocol method name may
                         // be `widget.render()`, which dispatches to impls before
@@ -7192,30 +7320,6 @@ fn resolve_aliases(
         }
     }
 
-    // A module that neither declares nor imports a surface builtin's name means
-    // the builtin by it, and the passes after the link know a callee by its
-    // linked name alone, so a declaration of that name elsewhere is renamed
-    // apart from the builtin. Only a generator may call one, so a module with
-    // no `gen fn` calls none.
-    for name in crate::ast::SURFACE_BUILTINS {
-        if !name_module_count.contains_key(name) {
-            continue;
-        }
-        let means_builtin = |m: &Module| {
-            m.program.functions.iter().any(|f| f.is_gen)
-                && m.spells(name)
-                && !decls(&m.program).any(|d| d.name == name)
-                && !import_locals(&m.program).contains(name)
-        };
-        if modules.iter().any(means_builtin) {
-            for of in modules.iter().filter(|m| m.injected.is_none()) {
-                if decls(&of.program).any(|d| d.name == name && !d.is_extern) {
-                    rename_apart(&mut foreign_renames, &of.key, name);
-                }
-            }
-        }
-    }
-
     // Every module names a prelude type without an import, and only the root's
     // parse holds the declarations. A module that declares the name means its
     // own by it, as for two modules' types. A generation type has no
@@ -7238,7 +7342,7 @@ fn resolve_aliases(
                 && crate::prelude::PROTOCOLS.iter().any(|p| p.name == d.name)
                 && asked();
             let generation =
-                || crate::ast::is_gen_handle(d.name) || crate::ast::is_gen_record(d.name);
+                || crate::ast::is_gen_handle(d.name) || crate::prelude::is_gen_record(d.name);
             if bound
                 || (crate::prelude::type_decls().iter()).any(|t| t.name == d.name)
                 || (generation() && asked())
@@ -7906,7 +8010,7 @@ impl NsResolver<'_> {
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
-            if let Some(pred) = &mut t.predicate {
+            for pred in t.predicate.iter_mut().chain(&mut t.limit) {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
@@ -8248,6 +8352,8 @@ fn link(
     let mut clashes: Vec<(String, String, String)> = Vec::new();
     // `(module, name)` -> the `export to` paths of every qualified export.
     let mut qualified: HashMap<(&str, &str), &[String]> = HashMap::new();
+    // The paths of each module's `module to`, which its exports without their own share.
+    let mut narrowed: Vec<(&str, &std::sync::Arc<[String]>)> = Vec::new();
 
     // Names whose every declaration is a non-exported `extern fn` of one
     // signature, in two or more modules: one host-ABI contract restated per
@@ -8456,14 +8562,6 @@ fn link(
         (name, module, exported): (&'a str, &'a str, bool),
         clashes: &mut Vec<(String, String, String)>,
     ) {
-        // A reserved name never enters the flat namespace. `owner` decides
-        // whether a use is a foreign reference, so registering one made every
-        // use of the builtin in a linked `std/` module look unimported. The
-        // checker's `RESERVED` guard reports the declaration, once. An
-        // intrinsic's declaration enters, for its importers.
-        if crate::checker::RESERVED.contains(&name) && !intrinsic_names.contains(name) {
-            return;
-        }
         // Two declarations of one intrinsic name one machine operation:
         // a std file checked as its own root is also its imported module.
         if let Some((prev, _)) = owner.get(name) {
@@ -8484,11 +8582,27 @@ fn link(
         .flat_map(|m| &m.program.impls)
         .flat_map(|im| im.methods.iter().filter_map(|me| im.member(&me.name)))
         .collect();
+    let unresolved = |to: &[String], line: usize, m: &Module, errors: &mut Vec<Diagnostic>| {
+        for spec in to {
+            if let Err(e) = resolve_spec(spec, &m.key, opts) {
+                let d = Diagnostic::error(line, 0, "load", e);
+                errors.push(in_module(d, &m.key, root_key));
+            }
+        }
+    };
     for m in &modules {
+        let shared = &m.program.module_to;
+        if !shared.is_empty() {
+            narrowed.push((&m.key, shared));
+            unresolved(shared, m.program.module_to_line, m, &mut errors);
+        }
         for d in decls(&m.program) {
             if d.injected
                 || impl_methods.contains(d.name)
                 || (d.kind == DeclKind::Fn && shared_externs.contains(d.name))
+                // A type word stands for the type in each module, so a function of
+                // that name, which the checker refuses, answers no use of it.
+                || (d.kind == DeclKind::Fn && crate::checker::type_word(d.name))
             {
                 continue;
             }
@@ -8498,16 +8612,11 @@ fn link(
                 (d.name, home(m), d.exported),
                 &mut clashes,
             );
-            if d.export_to.is_empty() {
+            if d.export_to.is_empty() || std::ptr::eq(d.export_to, &**shared) {
                 continue;
             }
             qualified.insert((&m.key, d.name), d.export_to);
-            for spec in d.export_to {
-                if let Err(e) = resolve_spec(spec, &m.key, opts) {
-                    let d = Diagnostic::error(d.line, 0, "load", e);
-                    errors.push(in_module(d, &m.key, root_key));
-                }
-            }
+            unresolved(d.export_to, d.line, m, &mut errors);
         }
         for p in &m.program.protocols {
             for sig in &p.methods {
@@ -8529,23 +8638,26 @@ fn link(
     drop(index_span);
     let visible_span = crate::prof::phase("link: visibility");
 
-    // Per-module import and visibility checks. `surface_shadows` gathers the
-    // shadowing fact for the checker (see `ast::Program::surface_shadows`).
-    let mut surface_shadows: HashSet<(Option<Name>, String)> = HashSet::new();
+    // Per-module import and visibility checks.
     let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
-    let mut real_paths = HashMap::new();
-    let mut shut_out = |name: &str, def_module: &str, m: &Module, (line, col)| {
+    let real_paths = std::cell::RefCell::new(HashMap::new());
+    let admitted = |to: &[String], def_module: &str, m: &Module, (line, col)| {
+        // `foreign::expand` writes the import of `std/c`, at no line.
+        let author = author_of(m, line, col);
+        line == 0 || admits(to, def_module, author, opts, &mut real_paths.borrow_mut())
+    };
+    let shut_out = |name: &str, def_module: &str, m: &Module, at| {
         let to: &[String] = qualified.get(&(def_module, name))?;
-        let admitted = admits(
-            to,
-            def_module,
-            author_of(m, line, col),
-            opts,
-            &mut real_paths,
-        );
-        (!admitted).then_some(to)
+        (!admitted(to, def_module, m, at)).then_some(to)
+    };
+    // As `shut_out`, where no import of `def_module` was judged.
+    let unimported = |name: &str, def_module: &str, m: &Module, at| {
+        let own = qualified.get(&(def_module, name)).copied();
+        let shared = || Some(&**narrowed.iter().find(|(key, _)| *key == def_module)?.1);
+        let to = own.or_else(shared)?;
+        (!admitted(to, def_module, m, at)).then_some(to)
     };
     // A refusal of an import a generator wrote shows at the line its author
     // wrote the `import` keyword on, as an error in copied input shows in the
@@ -8568,6 +8680,9 @@ fn link(
         .filter(|p| !p.requires.is_empty())
         .map(|p| (p.name.as_str(), &p.requires))
         .collect();
+    let declares_intrinsic = |m: &Module, name: &str| {
+        (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
+    };
     // The names `x.f()` spells that a type's own function answers.
     let owned_short: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
@@ -8577,6 +8692,31 @@ fn link(
         // Foreign names imported here, and what its `T.f(..)` calls name.
         let mut visible: HashSet<String> = m.type_calls.clone();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
+            let at = (imp.line, imp.col);
+            let to = narrowed.iter().find(|(key, _)| *key == target);
+            // An export's own list wins over its module's.
+            let own = |name: &str| qualified.contains_key(&(target.as_str(), name));
+            let reaches = || match imp.namespace {
+                Some(_) => (qualified.iter())
+                    .any(|((key, _), to)| *key == target && admitted(to, target, m, at)),
+                None => imp.names.iter().all(|n| own(&n.original)),
+            };
+            if let Some((_, to)) = to.filter(|(_, to)| !admitted(to, target, m, at) && !reaches()) {
+                let importers = importers(to, target, &m.key, opts);
+                let rule = rule!(
+                    ModuleOnlyTo,
+                    target = spoken(&m.key, target, opts),
+                    importers
+                );
+                errors.push(refused_import(m, imp, imp.line, rule));
+                // One refusal is enough, so what the import names is not judged again.
+                visible.extend(imp.names.iter().map(|n| n.original.clone()));
+                if imp.namespace.is_some() {
+                    let all = owner.iter().filter(|(_, (key, _))| key == target);
+                    visible.extend(all.map(|(n, _)| n.to_string()));
+                }
+                continue;
+            }
             // A namespace import reaches every exported decl of the
             // target that admits this module, and its `ns.member` uses already
             // name those symbols, so they are visible.
@@ -8588,7 +8728,7 @@ fn link(
                     if def_module == target
                         && *exported
                         && !visible.contains(*name)
-                        && shut_out(name, target, m, at).is_none()
+                        && unimported(name, target, m, at).is_none()
                     {
                         visible.insert(name.to_string());
                     }
@@ -8598,7 +8738,7 @@ fn link(
             // checked here, with its owner's `export to` paths.
             if let ImportSource::Generator { name, line, .. } = &imp.source {
                 if let Some((def_module, _)) = owner.get(name.as_str()) {
-                    if let Some(to) = shut_out(name, def_module, m, (imp.line, imp.col)) {
+                    if let Some(to) = unimported(name, def_module, m, (imp.line, imp.col)) {
                         let rule = exported_only_to(name, to, def_module, &m.key, opts);
                         errors.push(refused_import(m, imp, *line, rule));
                     }
@@ -8618,8 +8758,14 @@ fn link(
                 match owner.get(name.as_str()) {
                     Some((def_module, exported)) if def_module == target => {
                         if !exported {
+                            let from = modules.iter().find(|m| m.key == *target);
+                            let mut lets = from.iter().flat_map(|m| &m.program.globals);
+                            let setting = lets.any(|g| g.setting && g.name == *name);
                             let target = spoken(&m.key, target, opts);
-                            errors.push(at_name(rule!(NotExported, name = written, target)));
+                            errors.push(at_name(match setting {
+                                true => rule!(SettingImported, name = written, target),
+                                false => rule!(NotExported, name = written, target),
+                            }));
                         } else if let Some(to) = shut_out(name, target, m, (imp.line, imp.col)) {
                             let rule = exported_only_to(name, to, target, &m.key, opts);
                             errors.push(refused_import(m, imp, imp.line, rule));
@@ -8627,7 +8773,13 @@ fn link(
                         // Importing a protocol brings its methods; the check below resolves them through this name.
                         visible.insert(name.clone());
                     }
-                    Some((def_module, _)) if !clashed.contains(name.as_str()) => {
+                    // An intrinsic keeps its name in each module that declares it, and
+                    // a std file checked as its own root is also its imported module.
+                    Some((def_module, _))
+                        if !clashed.contains(name.as_str())
+                            && !(modules.iter())
+                                .any(|t| t.key == *target && declares_intrinsic(t, name)) =>
+                    {
                         errors.push(at_name(rule!(
                             NotDefinedIn,
                             name = written,
@@ -8684,19 +8836,6 @@ fn link(
             .filter(|f| f.is_host_import() && !f.exported)
             .map(|f| f.name.as_str())
             .collect();
-        // A module shadows a surface builtin when it sees a
-        // declaration of that name, its own or imported. Only this loop knows
-        // both: `imports` never reach the checker.
-        for b in crate::ast::SURFACE_BUILTINS {
-            if own.contains(b) || visible.contains(b) {
-                let home = if m.key == root_key {
-                    None
-                } else {
-                    Some(Name::from(&m.key))
-                };
-                surface_shadows.insert((home, b.to_string()));
-            }
-        }
         // A protocol this module sees brings the members of each one it requires.
         let mut granted: HashSet<&str> = HashSet::new();
         let mut sees: Vec<&str> = (requires.keys())
@@ -8710,7 +8849,7 @@ fn link(
                 }
             }
         }
-        let mut check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
+        let check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
             let dot = what == "method";
             let what = if dot { "function" } else { what };
             // Resolve methods to their owning declarations. Same-named methods
@@ -8724,7 +8863,11 @@ fn link(
             if let Some(ps) = method_protocol.get(name) {
                 candidates.extend(ps);
             }
-            let in_scope = |decl: &str| own.contains(decl) || visible.contains(decl);
+            let in_scope = |decl: &str| {
+                own.contains(decl)
+                    || visible.contains(decl)
+                    || intrinsic_names.contains(decl) && declares_intrinsic(m, decl)
+            };
             // A declaration this module owns or imports resolves the use,
             // whatever a method elsewhere is called.
             if in_scope(name) {
@@ -8739,9 +8882,9 @@ fn link(
             {
                 return;
             }
-            // A surface builtin this module has not declared or
-            // imported means the builtin, whatever another module declared.
-            if crate::ast::is_surface_builtin(name) {
+            // No declaration is linked under a builtin's name, so the use means the
+            // builtin.
+            if crate::prelude::builtin(name).is_some() {
                 return;
             }
             // Every module names an ambient type or sum without an import.
@@ -8775,7 +8918,9 @@ fn link(
                         // The use's column is unknown; the start of its line
                         // only picks the sentence, since the use is refused
                         // either way.
-                        let rule = match shut_out(name, def_module, m, (line, 1)) {
+                        let to = unimported(name, def_module, m, (line, 1));
+                        let name = spellings.written(name);
+                        let rule = match to {
                             Some(to) => exported_only_to(name, to, def_module, &m.key, opts),
                             None => {
                                 let def_module = spoken(&m.key, def_module, opts);
@@ -8984,9 +9129,6 @@ fn link(
     program.reflectors = reflectors;
     islands.extend(opts.std_root.as_deref().map(crate::gen::regex_island));
     program.islands = islands.into();
-    // Which modules can see a declaration of a surface builtin. The
-    // checker cannot compute it, because `imports` are consumed here.
-    program.surface_shadows = surface_shadows;
     program.keyed = keyed;
     // One declaration per shared-extern name: the copies are identical, and a
     // second wasm import is waste. One per impl method name too, as in one
@@ -9075,39 +9217,11 @@ fn link(
 /// `T.f(..)` call or whose `impl T { .. }` answers a name a dot call spells
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
-/// only that home, because a home implements only its own types. A home's
-/// protocol member ([`crate::prelude::TYPE_HOME_BUILT_FNS`]) links it only
-/// where some module also calls a builtin that builds its type.
+/// only that home, because a home implements only its own types.
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
     let keys = Keys::declared(modules);
     let homed = |k: &str| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k);
-    // The homes some builtin call builds a value of, and those whose
-    // protocol member a dot call spells.
-    let (mut built, mut dotted_impl) = (Vec::new(), Vec::new());
-    let mut note = |name: &str, dot: bool| {
-        let add = |set: &mut Vec<&'static str>, t| {
-            if !set.contains(&t) {
-                set.push(t);
-            }
-        };
-        if dot {
-            for (t, _) in (crate::prelude::TYPE_HOME_BUILT_FNS.iter()).filter(|(_, f)| *f == name) {
-                add(&mut dotted_impl, *t);
-            }
-            return;
-        }
-        // Only a container a builtin builds has a home of this kind.
-        let Some(Type::App(Head::Intrinsic(k), _)) =
-            crate::prelude::signature(name).map(|f| &f.ret)
-        else {
-            return;
-        };
-        let k = k.name();
-        if let Some((t, _)) = crate::prelude::TYPE_HOMES.iter().find(|(t, _)| *t == k) {
-            add(&mut built, *t);
-        }
-    };
     for m in modules {
         let p = &m.program;
         let fns = (p.functions.iter())
@@ -9119,14 +9233,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
             .filter_map(|f| Some((Some(f), f.body.written()?)));
         let tests = (p.tests.iter().chain(&p.benches)).map(|t| (None, &t.body));
         let mut visit = |f: Option<(&Function, &Block)>, e: &Expr| {
-            if let Expr::Call {
-                form: CallForm::Plain,
-                name,
-                ..
-            } = e
-            {
-                note(name, false);
-            }
             let Expr::Call {
                 form: CallForm::Method | CallForm::Protocol(_),
                 name,
@@ -9137,7 +9243,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                 return true;
             };
             let name = crate::prelude::method_surface(name);
-            note(name, true);
             let head = match args.first() {
                 Some(Expr::Var { name, .. }) => Some(name.as_str()),
                 _ => None,
@@ -9184,12 +9289,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         }
         // A cut body is not parsed yet: a home's function it spells after a
         // `.` may be a dot call of it.
-        for n in m.cut.iter().flat_map(|c| c.mentions.iter()) {
-            match n.split_once('.') {
-                Some((_, f)) => note(f, true),
-                None => note(n, false),
-            }
-        }
         let dotted =
             (m.cut.iter()).flat_map(|c| c.mentions.iter().filter_map(|n| n.split_once('.')));
         for (of, f) in dotted {
@@ -9199,11 +9298,6 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                     heads.push(*t);
                 }
             }
-        }
-    }
-    for t in dotted_impl.into_iter().filter(|t| built.contains(t)) {
-        if !heads.contains(&t) {
-            heads.push(t);
         }
     }
     heads.retain(|t| crate::prelude::home_links_on_mention(t));
@@ -9242,13 +9336,7 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
     static NAMES: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
     let names = NAMES.get_or_init(|| {
         let linking = RT_MODULES.iter().filter(|rt| !rt.always);
-        (linking.flat_map(|rt| {
-            rt.desugared
-                .iter()
-                .copied()
-                .chain(rt.routes().map(|(b, _)| b))
-        }))
-        .collect()
+        linking.flat_map(|rt| rt.desugared).copied().collect()
     });
     let quote = |at: usize| match (at.checked_sub(1)).map(|i| &tokens[i]) {
         Some(t) => t.tok == lexer::Tok::Ident("vyrn".into()) && t.line == tokens[at].line,
@@ -9931,8 +10019,10 @@ fn parse_reached(
         let key = Name::from(&m.key);
         for (f, (_, body)) in fns.iter_mut().zip(rows) {
             f.module = Some(key.clone());
-            if let Some(body) = body {
-                f.body = body;
+            match body {
+                Some(body) => f.body = body,
+                // Only a clause names it, so no proof of it is read either.
+                None => f.proof.clear(),
             }
         }
         if !short.is_empty() {
@@ -10100,13 +10190,15 @@ fn drop_unreached(
     // roots, and a user module's functions are all roots.
     let named = named.iter().filter(|n| !generators.contains(*n));
     let mut roots: Vec<&str> = named.chain(&calls).map(String::as_str).collect();
-    // A proved function is a law the fact walk reads by its shape
-    // (`vyrn_lower::laws`), which no call reaches.
+    // A law is read by its shape (`vyrn_lower::laws`), and no call reaches it.
+    // An importer runs no proof of a longer body, so it reads neither where
+    // nothing calls it.
     for f in &program.functions {
-        if !is_lazy(&f.module) || f.is_extern || f.is_export_extern || !f.proof.is_empty() {
+        let own = !is_lazy(&f.module);
+        if own || f.is_extern || f.is_export_extern || f.is_law() {
             roots.push(&f.name);
         }
-        if !f.proof.is_empty() {
+        if f.is_law() || own && !f.proof.is_empty() {
             let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
             for c in clauses.chain(&f.ret_clause) {
                 crate::ast::expr_spelled(c, &mut roots);
@@ -10936,7 +11028,7 @@ impl BodyVisitMut for ClauseCalls<'_> {
         };
         e.types_mut().for_each(|t| type_heads_mut(t, &mut swap));
         if let Expr::Call { name, form, .. } = e {
-            if let Some(m) = map.get(name.as_str()).filter(|_| !form.has_receiver()) {
+            if let Some(m) = map.get(name.as_str()).filter(|_| *form == CallForm::Plain) {
                 name.clone_from(m);
             }
         }
@@ -10988,10 +11080,11 @@ impl BodyVisitMut for Renamer<'_> {
                 if let CallForm::Protocol(p) = form {
                     self.protocol(p);
                 }
-                // `x.f(..)` never calls the function `f`, so no rename of it applies.
+                // `x.f(..)` and `T.f(..)` never call the function `f`, so no rename of it
+                // applies.
                 let ns_receiver =
                     matches!(args.first(), Some(Expr::Var { name: h, .. }) if self.ns.contains(h));
-                if !ns_receiver && !form.has_receiver() && !locals.contains(name) {
+                if !ns_receiver && *form == CallForm::Plain && !locals.contains(name) {
                     if let Some(r) = renamed(self.map, name) {
                         r.as_ref().clone_into(name);
                     }
@@ -11185,7 +11278,12 @@ fn tactics_mut<V: TheoremRefs>(
                 arms_mut(arms, &locals, v);
             }
             Tactic::Induction(_, arms) => arms_mut(arms, &locals, v),
-            Tactic::Ring | Tactic::Rfl | Tactic::Omega | Tactic::Bounds | Tactic::Decide => {}
+            Tactic::Ring
+            | Tactic::Rfl
+            | Tactic::Omega
+            | Tactic::Bounds
+            | Tactic::Decide
+            | Tactic::Turns => {}
         }
     }
 }
@@ -11243,7 +11341,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-        for e in t.predicate.iter_mut().chain(anns) {
+        for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
             body_expr_mut(e, &HashSet::new(), rn);
         }
     }
@@ -11565,8 +11663,16 @@ mod tests {
         let key = "k";
         let inputs = [("data/a.txt".to_string(), "deadbeef".to_string())];
         let output = text("export fn n() -> Int64 { return 1 }");
-        let current = render_cache_entry(key, &inputs, &Stamps::new(), None, &output);
-        assert!(read_cache_entry(key, &current, None).is_some());
+        let current = render_cache_entry(
+            key,
+            &inputs,
+            &Stamps::new(),
+            None,
+            &output,
+            &Roots::default(),
+        )
+        .unwrap();
+        assert!(read_cache_entry(key, &current, &Roots::default(), None).is_some());
         let body = "1\ndata/a.txt\tdeadbeef\n0\n0\nx";
         let v5 = format!("v5 {} {body}", entry_tag(key, body));
         for older in [
@@ -11577,7 +11683,7 @@ mod tests {
             "v1\ndata/a.txt\tdeadbeef\nx",
         ] {
             assert!(
-                read_cache_entry(key, older, None).is_none(),
+                read_cache_entry(key, older, &Roots::default(), None).is_none(),
                 "an entry in an older format must not parse: {older:?}"
             );
         }
@@ -11632,32 +11738,117 @@ mod tests {
                 name: "mk".into(),
                 takes: Arity { least: 0, most: 1 },
                 ret: None,
-                export_to: vec!["./a:b.vyrn".into(), "./c.vyrn".into()],
+                export_to: ["./a:b.vyrn".into(), "./c.vyrn".into()].into(),
             },
             GenFn {
                 name: "bad".into(),
                 takes: Arity { least: 0, most: 0 },
                 ret: Some("Array<String>".into()),
-                export_to: Vec::new(),
+                export_to: Default::default(),
             },
         ];
-        let entry = render_cache_entry("k", &inputs, &stamps, Some(&gens), &written);
-        let read = read_cache_entry("k", &entry, None).unwrap();
+        let entry = render_cache_entry(
+            "k",
+            &inputs,
+            &stamps,
+            Some(&gens),
+            &written,
+            &Roots::default(),
+        )
+        .unwrap();
+        let read = read_cache_entry("k", &entry, &Roots::default(), None).unwrap();
         assert_eq!(*read.inputs, inputs);
         assert_eq!(read.stamps, stamps);
         assert_eq!(read.gens, Some(gens));
         assert_eq!(read.written, written);
     }
 
+    /// Two worktrees share a generation: its key and its entry name the std tree
+    /// and the project by number, and each load reads its own folders back.
+    #[test]
+    fn a_shared_entry_reads_back_under_another_folder() {
+        let consts = [crate::consteval::ConstVal::Str("./in".into())];
+        let opts = DIRS.map(|dir| LoadOptions {
+            std_root: Some(format!("{dir}/std")),
+            alias_base: Some(format!("{dir}/app")),
+            ..Default::default()
+        });
+        let calls = [0, 1].map(|i| {
+            let importer = format!("{}/app/m.vyrn", DIRS[i]);
+            gen_call(&importer, &consts, &importer, &opts[i])
+        });
+        let [one, two] = [0, 1].map(|i| {
+            let module = format!("{}/std/g.vyrn", DIRS[i]);
+            generator_cache_keys(&module, "mk", &calls[i], &opts[i])
+        });
+        assert_ne!(one.own, two.own);
+        assert_eq!(one.shared, two.shared);
+        let key = one.shared.as_deref().unwrap();
+
+        let written = |dir: &str| Written {
+            spans: vec![SpanRow {
+                offset: 0,
+                author: Author::File {
+                    key: format!("{dir}/std/g.vyrn").into(),
+                    at: Pos { line: 1, col: 1 },
+                },
+                shown: None,
+            }],
+            grammars: vec![format!("{dir}/app/a.syntax")],
+            ..text("export fn n() -> Int64 { return 1 }")
+        };
+        let inputs = |dir: &str| [(format!("{dir}/std/g.vyrn"), "deadbeef".to_string())];
+        let render = |w: &Written| {
+            render_cache_entry(key, &inputs(DIRS[0]), &Stamps::new(), None, w, &one.roots)
+        };
+        let entry = render(&written(DIRS[0])).unwrap();
+        assert!(!entry.contains(DIRS[0]));
+        let read = read_cache_entry(key, &entry, &two.roots, None).unwrap();
+        assert_eq!(*read.inputs, inputs(DIRS[1]));
+        assert_eq!(read.written, written(DIRS[1]));
+
+        // An output or a report that spells the folder is not shared.
+        let mut spelled = written(DIRS[0]);
+        spelled.source = format!("// {}/app\n", DIRS[0]);
+        assert!(render(&spelled).is_none());
+        let mut reported = written(DIRS[0]);
+        let line = format!("warning {}/app/a.txt:1:1 x", DIRS[0]);
+        reported.reports = vec![Report { offset: 0, line }];
+        assert!(render(&reported).is_none());
+    }
+
+    /// A folder's own name may hold a mark a path starts after.
+    #[test]
+    fn a_folder_inside_another_folders_name_is_hidden_once() {
+        let roots = Roots([Some("/w2".into()), Some("/w:/w2".into())]);
+        let hidden = roots.hide("/w:/w2/f:/w2/g").unwrap();
+        assert_eq!(hidden, "\u{1}1/f:\u{1}0/g");
+        assert_eq!(roots.show(&hidden), "/w:/w2/f:/w2/g");
+    }
+
+    /// Two absolute folders of this host.
+    const DIRS: [&str; 2] = match cfg!(windows) {
+        true => ["C:/w/one", "D:/two"],
+        false => ["/w/one", "/two"],
+    };
+
     /// A torn write or a flipped byte reads as a miss, with no panic.
     #[test]
     fn a_damaged_cache_entry_reads_as_a_miss() {
         let inputs = [("data/a.txt".to_string(), "deadbeef".to_string())];
         let output = text("export fn n() -> Int64 { return 1 }");
-        let entry = render_cache_entry("k", &inputs, &Stamps::new(), None, &output);
+        let entry = render_cache_entry(
+            "k",
+            &inputs,
+            &Stamps::new(),
+            None,
+            &output,
+            &Roots::default(),
+        )
+        .unwrap();
         for cut in 0..entry.len() {
             assert!(
-                read_cache_entry("k", &entry[..cut], None).is_none(),
+                read_cache_entry("k", &entry[..cut], &Roots::default(), None).is_none(),
                 "cut at {cut}"
             );
         }
@@ -11665,7 +11856,10 @@ mod tests {
             let mut bytes = entry.clone().into_bytes();
             bytes[at] ^= 1;
             let flipped = String::from_utf8(bytes).expect("an ASCII entry");
-            assert!(read_cache_entry("k", &flipped, None).is_none(), "byte {at}");
+            assert!(
+                read_cache_entry("k", &flipped, &Roots::default(), None).is_none(),
+                "byte {at}"
+            );
         }
     }
 
@@ -11676,9 +11870,17 @@ mod tests {
         let key = "k";
         let inputs = [("data/a.txt".to_string(), "deadbeef".to_string())];
         let output = text("export fn n() -> Int64 { return 1 }");
-        let honest = render_cache_entry(key, &inputs, &Stamps::new(), None, &output);
+        let honest = render_cache_entry(
+            key,
+            &inputs,
+            &Stamps::new(),
+            None,
+            &output,
+            &Roots::default(),
+        )
+        .unwrap();
         assert!(
-            read_cache_entry(key, &honest, None).is_some(),
+            read_cache_entry(key, &honest, &Roots::default(), None).is_some(),
             "the control"
         );
 
@@ -11691,34 +11893,34 @@ mod tests {
             }
         );
         assert!(
-            read_cache_entry(key, &vacuous, None).is_none(),
+            read_cache_entry(key, &vacuous, &Roots::default(), None).is_none(),
             "an entry recording no inputs describes no generation"
         );
 
         // The output swapped under an otherwise honest record.
         let swapped = honest.replace("return 1", "return 999");
         assert!(
-            read_cache_entry(key, &swapped, None).is_none(),
+            read_cache_entry(key, &swapped, &Roots::default(), None).is_none(),
             "the tag covers the generated source"
         );
 
         // The recorded inputs rewritten to files that happen to match.
         let relabelled = honest.replace("data/a.txt", "data/z.txt");
         assert!(
-            read_cache_entry(key, &relabelled, None).is_none(),
+            read_cache_entry(key, &relabelled, &Roots::default(), None).is_none(),
             "the tag covers the recorded inputs"
         );
 
         // A valid entry moved to another lookup key.
         assert!(
-            read_cache_entry("other-key", &honest, None).is_none(),
+            read_cache_entry("other-key", &honest, &Roots::default(), None).is_none(),
             "the tag covers the lookup key"
         );
 
         // A file in no format at all.
         for junk in ["", "\n", "v3\n", "v3 x y\n", "not an entry at all\n"] {
             assert!(
-                read_cache_entry(key, junk, None).is_none(),
+                read_cache_entry(key, junk, &Roots::default(), None).is_none(),
                 "junk: {junk:?}"
             );
         }
@@ -11731,7 +11933,7 @@ mod tests {
         let key = "k";
         let body = format!("{}\ndata/a.txt\tdeadbeef\nout", u64::MAX);
         let entry = format!("{CACHE_ENTRY_TAG} {} {body}", entry_tag(key, &body));
-        assert!(read_cache_entry(key, &entry, None).is_none());
+        assert!(read_cache_entry(key, &entry, &Roots::default(), None).is_none());
     }
 
     /// A re-pinned dependency alias misses: the generator's recorded sources
@@ -11743,7 +11945,7 @@ mod tests {
             ..Default::default()
         };
         let call = gen_call("m.vyrn", &[], "m.vyrn", &LoadOptions::default());
-        let key = |o: &LoadOptions| generator_cache_key("g.vyrn", "mk", &call, o);
+        let key = |o: &LoadOptions| generator_cache_keys("g.vyrn", "mk", &call, o).own;
         assert_ne!(key(&pinned("./a.vyrn")), key(&pinned("./b.vyrn")));
     }
 }

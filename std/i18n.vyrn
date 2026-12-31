@@ -1,7 +1,9 @@
 /// Typed translations as a generator library.
 ///
-///   import { i18n } from "std/i18n"
-///   import { t, setLocale, locale, Locale, TransKey, tCartItems } from i18n("./locales")
+/// ```vyrn
+/// import { i18n } from "std/i18n"
+/// import { t, setLocale, locale, Locale, TransKey, tCartItems } from i18n("./locales")
+/// ```
 ///
 /// `i18n(dir)` reads every `<locale>.json` under `dir` at compile time, checks
 /// that the locales agree, compiles each message to a Vyrn function body

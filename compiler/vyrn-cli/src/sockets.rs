@@ -346,6 +346,11 @@ impl Sockets {
         }
     }
 
+    /// Whether the module listens or has a connection open.
+    pub fn holds(&self) -> bool {
+        self.listened || !self.open.is_empty()
+    }
+
     /// Whether the module listens: a trap then ends one task, not the program.
     pub fn listening(&self) -> bool {
         self.listened

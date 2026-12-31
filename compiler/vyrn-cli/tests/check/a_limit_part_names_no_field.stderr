@@ -1,0 +1,2 @@
+a_limit_part_names_no_field.vyrn:1:0: `v < 5 || N < 3` names a parameter of the type and something else: a part of the `where` limits the parameters or states a rule of the fields, never both
+a_limit_part_names_no_field.vyrn:3:0: `v < sizeOf<T>()` names a parameter of the type and something else: a part of the `where` limits the parameters or states a rule of the fields, never both

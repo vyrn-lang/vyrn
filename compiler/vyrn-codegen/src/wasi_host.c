@@ -113,8 +113,8 @@ static struct w2c_vyrn__gpu g_vyrn__gpu;
    signatures cannot disagree with the module's imports. It defines
    `VYRN_INSTANTIATE`, whose arguments are the namespaces the module imports,
    `VYRN_WAKE` when the module waits, `VYRN_OPS` when it starts operations of
-   the host, each an `OP(name)`, `VYRN_SOCKET` when it opens sockets, `VYRN_PAR` when it
-   starts jobs on workers, and `VYRN_GPU` when it runs kernels. */
+   the host, each an `OP(name)`, `VYRN_SOCKET` when it opens sockets, and `VYRN_PAR` when it
+   starts jobs on workers. */
 /*@VYRN_EXTERN_STUBS@*/
 
 /* One open descriptor above the preopen: a file, or a directory listing read
@@ -133,7 +133,12 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
-/* The module's C libraries, `vyrn_c`: a call per function it imports. */
+/* The module's C libraries, `vyrn_c`: a call per function it imports, between these two. The
+   first waits until no other thread is in a library and gives the calling instance's memory. */
+#ifdef VYRN_C
+static unsigned char* enter_c(void);
+static void leave_c(void);
+#endif
 /*@VYRN_FOREIGN_CALLS@*/
 static char** g_argv;
 static uint64_t g_started;
@@ -950,6 +955,11 @@ static int deliver_reply(void) {
 }
 #endif
 
+#if defined VYRN_C && !defined VYRN_PAR
+static unsigned char* enter_c(void) { return g_inst.w2c_memory.data; }
+static void leave_c(void) {}
+#endif
+
 #ifdef VYRN_PAR
 /* The worker instances of `std/par`, as `vyrn-cli/src/workers.rs` runs them:
    threads that each hold an instance of the module. A job and its result cross
@@ -1096,6 +1106,31 @@ static void forget(struct job** at) {
    again for the next job. */
 static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
 static WASM_RT_THREAD_LOCAL int t_made;
+
+#ifdef VYRN_C
+#ifdef _WIN32
+static SRWLOCK g_library = SRWLOCK_INIT;
+#else
+static pthread_mutex_t g_library = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static unsigned char* enter_c(void) {
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&g_library);
+#else
+    pthread_mutex_lock(&g_library);
+#endif
+    return t_worker ? t_inst.w2c_memory.data : g_inst.w2c_memory.data;
+}
+
+static void leave_c(void) {
+#ifdef _WIN32
+    ReleaseSRWLockExclusive(&g_library);
+#else
+    pthread_mutex_unlock(&g_library);
+#endif
+}
+#endif
 
 /* Runs `j` on this thread's instance and puts its result in the job's place.
    Returns 0 for a trap. */
@@ -1331,54 +1366,6 @@ uint32_t w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, uint32_t t
     }
     UNLOCK();
     return from;
-}
-#endif
-
-#ifdef VYRN_GPU
-/* The key `gpu.c` holds an array at `at` under: a native program has one memory it may hold
-   arrays of, and a worker's holds none. */
-#define GPU_KEY(at) ((uint64_t)1 << 32 | (at))
-
-/* Runs a kernel through `gpu.c`, which one thread at a time may call: a worker's kernel
-   runs on the CPU. */
-uint32_t w2c_vyrn__gpu_hostLanes(struct w2c_vyrn__gpu* w, uint32_t code, uint32_t size, uint32_t spans, uint32_t count, uint32_t lanes, uint32_t how) {
-    (void)w;
-    struct vyrn_gpu_span bound[VYRN_MOST_SPANS];
-    if (t_worker || count > VYRN_MOST_SPANS) return 0;
-    const uint32_t* pairs = mem_at(spans, count * 8);
-    const uint8_t* module = mem_at(code, size);
-    if (!pairs || !module) return 0;
-    for (uint32_t i = 0; i < count; i++) {
-        bound[i].at = mem_at(pairs[2 * i], pairs[2 * i + 1]);
-        bound[i].len = pairs[2 * i + 1];
-        bound[i].key = GPU_KEY(pairs[2 * i]);
-        if (!bound[i].at) return 0;
-    }
-    return (uint32_t)vyrn_gpu_run(module, size, bound, count, lanes, how);
-}
-
-/* The span of `len` bytes at `at`; one at NULL outside the memory. */
-static struct vyrn_gpu_span gpu_span(uint32_t at, uint32_t len) {
-    struct vyrn_gpu_span s = {mem_at(at, len), len, GPU_KEY(at)};
-    return s;
-}
-
-uint32_t w2c_vyrn__gpu_hostSend(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t len) {
-    (void)w;
-    struct vyrn_gpu_span s = gpu_span(at, len);
-    return !t_worker && s.at && vyrn_gpu_send(&s);
-}
-
-uint32_t w2c_vyrn__gpu_hostHome(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t len) {
-    (void)w;
-    struct vyrn_gpu_span s = gpu_span(at, len);
-    return !t_worker && s.at && vyrn_gpu_home(&s);
-}
-
-uint32_t w2c_vyrn__gpu_hostDrop(struct w2c_vyrn__gpu* w, uint32_t at, uint32_t end) {
-    (void)w;
-    if (!t_worker) vyrn_gpu_drop(GPU_KEY(at), GPU_KEY(end));
-    return 0;
 }
 #endif
 

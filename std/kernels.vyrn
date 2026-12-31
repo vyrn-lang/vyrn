@@ -21,6 +21,10 @@ export protocol Kernels {
     /// `fill` whose elements stay on the device, for its next kernels to read.
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>
 
+    /// `fill` that returns while the device runs: the program goes on, and `finish` gives the
+    /// elements. The CPU's threads, and a group of devices, are done when it returns.
+    fn start<T>(self, n: Int64, f: fn(Int64) -> T effects trap) -> Started<T>
+
     /// `xs` on the device, so each kernel that reads it finds it there.
     fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T>
 
@@ -54,9 +58,6 @@ export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count
     }
     return Turns { count: n, jobs: jobs }
 }
-
-/// `xs`, which the device also holds from here on.
-intrinsic fn arraySend<T>(xs: consume Array<T>) -> Array<T>
 
 /// Copies the elements of `xs` back if the device alone has them. Whether they are here.
 intrinsic fn arrayHome<T>(xs: Array<T>) -> Bool
@@ -121,14 +122,30 @@ impl<T> DeviceArray<T> {
     }
 }
 
+/// The elements a kernel computes since its `start`.
+export type Started<T> = { xs: DeviceArray<T> }
+
+impl<T> Started<T> {
+    /// The elements, once the kernel is done. If a lane failed a check, the program stops
+    /// here.
+    fn finish(consume self) -> Array<T> {
+        if !arrayHome(self.xs.xs) {
+            panic("a kernel that `start` ran failed a check, or its device was lost; `fill` prints which check")
+        }
+        let mut rest = self
+        let xs = consume rest.xs
+        return xs.toArray()
+    }
+}
+
+/// The kernel whose elements are in `xs`, or will be.
+export to "std/gpu" fn started<T>(xs: consume DeviceArray<T>) -> Started<T> {
+    return Started { xs: xs }
+}
+
 /// The array whose elements a run left in `xs` or on the device.
 export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
     return DeviceArray { xs: xs }
-}
-
-/// `xs` on the device.
-export to "std/gpu" fn sentArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
-    return DeviceArray { xs: arraySend(xs) }
 }
 
 /// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other
@@ -277,6 +294,10 @@ impl Kernels for Cpu {
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> DeviceArray<T> {
         return deviceArray(self.fill(n, f))
+    }
+
+    fn start<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded) -> Started<T> {
+        return started(self.keep(n, f))
     }
 
     fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {

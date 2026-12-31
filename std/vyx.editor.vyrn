@@ -9,7 +9,7 @@ import { htmlNames } from "std/htmlspec"
 import { htmlEventNames } from htmlNames()
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
-import { Json, JsonField, emit, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { assertEq } from "std/assert"
 import { readFile, listDir } from "std/fs"
 
@@ -186,7 +186,7 @@ gen fn vyxItem(label: String, kind: String, detail: String, from: Int64) -> Json
         JsonField { key: "label", value: JStr(label.copy()) },
         JsonField { key: "kind", value: JStr(kind.copy()) },
         JsonField { key: "detail", value: JStr(detail.copy()) },
-        JsonField { key: "from", value: JNum("\{from}") },
+        JsonField { key: "from", value: JNum(JsonNumber.of(from)) },
     ])
 }
 

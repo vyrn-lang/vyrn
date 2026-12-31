@@ -59,10 +59,13 @@ pub enum Effect {
     /// and states no measure, or a function that calls itself. No atom: the
     /// judgment finds it.
     Unbounded,
+    /// Work is handed to a device, or done here where the host has none. So a target with no C
+    /// library runs it too, although the device's host may call one.
+    Device,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 21] = [
+    pub const ALL: [Effect; 22] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -84,6 +87,7 @@ impl Effect {
         Effect::Net,
         Effect::Process,
         Effect::Unbounded,
+        Effect::Device,
     ];
 
     /// The name the table and every printout use.
@@ -110,6 +114,7 @@ impl Effect {
             Effect::Net => "net",
             Effect::Process => "process",
             Effect::Unbounded => "unbounded",
+            Effect::Device => "device",
         }
     }
 
@@ -137,6 +142,7 @@ impl Effect {
             Effect::Net => "makes an outbound request",
             Effect::Process => "runs programs or takes signals",
             Effect::Unbounded => "loops with no bound",
+            Effect::Device => "may run on a device",
         }
     }
 
@@ -322,26 +328,15 @@ impl Effect {
             | Effect::ModuleState
             | Effect::Waits
             | Effect::Net
-            | Effect::Process => false,
+            | Effect::Process
+            | Effect::Device => false,
         }
     }
 }
 
-/// Returns whether the atom `name` may run at generation time: its row's
-/// cell. A name that is no atom is allowed.
-pub fn gen_allows(name: &str) -> bool {
-    atom(name).is_none_or(Effect::gen)
-}
-
-/// Returns why the fence refuses `name`, for the diagnostic's "it ..." clause;
-/// the reason follows the row, not the spelling.
-pub fn gen_refusal(name: &str) -> Option<String> {
-    (!gen_allows(name)).then(|| refusal(atom(name), name))
-}
-
-/// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
-/// `f`: refused where one of its [`declared`] effects cannot run at generation
-/// time, naming it as `written`. `None` for a function with a body.
+/// Returns why the fence refuses a call to the declared `extern fn` or `intrinsic fn`
+/// `f`, for the diagnostic's "it ..." clause: one of its [`declared`] effects cannot
+/// run at generation time. It names `f` as `written`. `None` for a function with a body.
 pub fn decl_gen_refusal(f: &crate::ast::Function, written: &str) -> Option<String> {
     let e = declared(f)?.iter().find(|e| !e.gen())?;
     Some(refusal(Some(e), written))
@@ -360,9 +355,10 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
             format!("calls the C function `{}`", crate::foreign::spoken(name))
         }
         Some(Effect::Process) => "runs programs or takes signals".to_string(),
+        Some(Effect::Device) => "may run on a device".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
-        // Name the word the source wrote: `@info` is the sugar's internal spelling of
-        // `log.info(..)`, and no source can lex it.
+        // Name the word the source wrote: `@push` is the sugar's internal spelling of
+        // `xs.push(..)`, and no source can lex it.
         _ => format!("calls `{}`", crate::prelude::method_surface(name)),
     }
 }
@@ -400,7 +396,7 @@ pub enum Rows {
 
 impl Rows {
     /// The most the rows may do. A region with an `else` may also read what reading leaves as
-    /// it is.
+    /// it is, and use a device, whose results are arrays of the region.
     pub fn most(self) -> Effects {
         let turn = [Effect::Alloc, Effect::Trap, Effect::Unbounded];
         let reads = [
@@ -411,6 +407,7 @@ impl Rows {
             Effect::Env,
             Effect::Clock,
             Effect::Random,
+            Effect::Device,
         ];
         let reads = reads.into_iter().filter(|_| self == Rows::Else);
         turn.into_iter()
@@ -540,28 +537,10 @@ mod tests {
         );
     }
 
-    /// The fence reads the `gen` column, by row and by override.
+    /// The fence reads declarations alone, so no builtin may have an effect it refuses.
     #[test]
-    fn the_gen_column_answers_by_row_and_by_override() {
-        // One effect, one cell: `writeStdout` is refused with the rest.
-        for n in ["writeStdout"] {
-            assert_eq!(gen_refusal(n).as_deref(), Some(&*format!("calls `{n}`")));
-        }
-        // A log level is keyed by its call-site spelling, and the reason names the
-        // word the program wrote.
-        for n in ["trace", "error"] {
-            assert_eq!(
-                gen_refusal(&format!("@{n}")).as_deref(),
-                Some(&*format!("calls `{n}`"))
-            );
-        }
-        // A host-boundary spelling is no atom: its declaration decides.
-        assert!(gen_allows("hostRandomSeed"));
-        // An allocation and a generation-only call are allowed.
-        for n in ["runtime$malloc", "moduleInterface"] {
-            assert!(gen_allows(n), "`{n}`");
-        }
-        // Not an atom: allowed.
-        assert!(gen_allows("main"));
+    fn a_generator_may_call_every_atom() {
+        let refused: Vec<_> = atoms().filter(|(_, e)| !e.gen()).collect();
+        assert!(refused.is_empty(), "{refused:?}");
     }
 }

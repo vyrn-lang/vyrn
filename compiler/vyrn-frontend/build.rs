@@ -11,10 +11,9 @@
 //! where it names a protocol, each function's line starts `    fn ` or
 //! `    intrinsic fn `, and its `}` stands alone on a line. A home's protocol
 //! member is a row of `prelude::TYPE_HOME_FNS`: `xs.map(f)` links every home
-//! that implements `map`. In a home with module state (a top-level `let`)
-//! it is a row of `prelude::TYPE_HOME_BUILT_FNS` instead: it links its home
-//! only in a program that also calls a builtin building the type
-//! (`fromArray`), so no other `.map` program carries that state.
+//! that implements `map`. A home with module state (a top-level `let`) gets
+//! no row for it, so no other `.map` program carries that state: a program
+//! that has a value of its type has imported it.
 //! An intrinsic is no home function: no program links it.
 //! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`).
 //! Read at build time, because a load that read the index from its std root
@@ -31,7 +30,6 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let mut rows = Vec::new();
     let mut fns = Vec::new();
-    let mut built = Vec::new();
     // The homes' types that `export type` declares (`prelude::TYPE_HOME_NAMED`).
     let mut named = Vec::new();
     let mut sources = Vec::new();
@@ -123,15 +121,13 @@ fn main() {
         if !homes.is_empty() {
             println!("cargo:rerun-if-changed={}", path.display());
             // A dot call that spells a home's protocol member links the
-            // home, but a home with module state only where a builtin builds
-            // its type, so no other `.map` program carries that state.
+            // home, but not one with module state, which only an import links.
             for (ty, protocol, name) in own {
                 let row = format!("    (\"{ty}\", \"{name}\"),\n");
                 match (protocol, homes.contains(&ty)) {
                     (false, _) => fns.push(row),
                     (true, true) if !stateful => fns.push(row),
-                    (true, true) => built.push(row),
-                    (true, false) => {}
+                    (true, _) => {}
                 }
             }
             if intrinsic {
@@ -150,8 +146,6 @@ fn main() {
     write("page_modules.rs", &pages);
     write("type_homes.rs", &rows);
     write("type_home_fns.rs", &fns);
-    built.sort();
-    write("type_home_built_fns.rs", &built);
     named.sort();
     write("type_home_named.rs", &named);
     sources.sort();

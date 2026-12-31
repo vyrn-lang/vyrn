@@ -8,6 +8,7 @@
 //! `test` block (both omitted), and a protocol with one documented method (gets
 //! a `###` section) beside one undocumented (does not).
 
+use std::path::Path;
 use std::process::Command;
 
 use crate::common;
@@ -263,4 +264,103 @@ fn verify_flags_a_stale_extra_page() {
         .output()
         .unwrap();
     assert_eq!(verified.status.code(), Some(1));
+}
+
+/// The faults of the code blocks in the doc comments of `source`, each with its line: a
+/// block without a language, one that is only indented, and Vyrn or JSON that does not
+/// parse. A block of Vyrn is a module or the statements of a body.
+fn block_faults(source: &str) -> Vec<(usize, String)> {
+    let mut faults = Vec::new();
+    let mut open: Option<(usize, String, String)> = None;
+    let (mut last, mut item) = (String::new(), false);
+    for (i, line) in source.lines().chain([""]).enumerate() {
+        let Some(text) = line.trim_start().strip_prefix("///") else {
+            if let Some((at, ..)) = open.take() {
+                faults.push((at, "the block does not end".to_string()));
+            }
+            (last, item) = (String::new(), false);
+            continue;
+        };
+        let text = text.strip_prefix(' ').unwrap_or(text);
+        let flat = text.trim();
+        if let Some((at, lang, mut body)) = open.take() {
+            if flat != "```" {
+                body.push_str(text);
+                body.push('\n');
+                open = Some((at, lang, body));
+            } else if let Err(why) = reads_as(&lang, &body) {
+                faults.push((at, why));
+            }
+        } else if let Some(lang) = flat.strip_prefix("```") {
+            if lang.is_empty() {
+                faults.push((i + 1, "the block names no language".to_string()));
+            }
+            open = Some((i + 1, lang.to_string(), String::new()));
+        } else {
+            let digits = flat.trim_start_matches(|c: char| c.is_ascii_digit());
+            let starts =
+                flat.starts_with("- ") || digits.len() < flat.len() && digits.starts_with(". ");
+            item = starts || item && !flat.is_empty();
+            let begins = last.is_empty() || last.ends_with(':');
+            if text.starts_with("  ") && !flat.is_empty() && !item && begins {
+                faults.push((i + 1, "the block is only indented".to_string()));
+            }
+        }
+        last = flat.to_string();
+    }
+    faults
+}
+
+fn reads_as(lang: &str, body: &str) -> Result<(), String> {
+    let parses = |src: &str| {
+        let tokens = vyrn_frontend::lexer::lex(src).map_err(|d| d.message)?;
+        vyrn_frontend::parser::parse(tokens)
+            .map(drop)
+            .map_err(|d| d.message)
+    };
+    match lang {
+        "vyrn" => parses(body).or_else(|why| {
+            parses(&format!("fn body() {{\n{body}\n}}\n"))
+                .map_err(|_| format!("the Vyrn does not parse: {why}"))
+        }),
+        "json" => vyrn_frontend::schema::parse_json(body).map(drop),
+        _ => Ok(()),
+    }
+}
+
+#[test]
+fn a_code_block_in_std_names_its_language_and_parses() {
+    let mut faults = Vec::new();
+    let mut paths = Vec::new();
+    common::roots_in(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &mut paths,
+    );
+    assert!(!paths.is_empty());
+    for path in paths {
+        let source = std::fs::read_to_string(&path).expect("a std module reads");
+        for (line, why) in block_faults(&source) {
+            faults.push(format!("{}:{line}: {why}", path.display()));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn a_code_block_without_a_language_or_with_broken_vyrn_is_a_fault() {
+    let lines = |src: &str| {
+        let faults = block_faults(src);
+        faults.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines("/// So:\n///   let a = 1\nfn f() {}\n"), [2]);
+    assert_eq!(lines("/// So.\n///\n///     a  the first\n"), [3]);
+    assert_eq!(lines("/// ```\n/// a\n/// ```\n"), [1]);
+    assert_eq!(
+        lines("/// ```vyrn\n/// fn <Name>() -> Html\n/// ```\n"),
+        [1]
+    );
+    assert_eq!(lines("/// ```json\n/// { a }\n/// ```\n"), [1]);
+    assert_eq!(lines("/// ```vyrn\n/// let a = 1\n"), [1]);
+    assert!(lines("/// ```vyrn\n/// f(1)\n/// ```\n").is_empty());
+    assert!(lines("/// - a\n///   b\n///\n/// 1. c:\n///    d\n").is_empty());
 }

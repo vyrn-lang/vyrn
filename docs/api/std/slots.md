@@ -11,13 +11,14 @@ import { Slots } from "std/slots"
 
 type Person = { name: String }
 
-fn main() -> Int64 {
+fn rename() -> Option<Person> {
     let mut people: Slots<Person> = Slots.new()
     let h = people.insert(Person { name: "ada" })
-    // Traps on a dead handle, as `a[i]` does past the end.
-    people[h].name = "lovelace"
-    let gone = people.remove(h)
-    return if people.alive(h) { 1 } else { 0 }
+    people[h].name = "lovelace"  // stops the program if `h` is dead, as `a[i]` does out of bounds
+    if let Some(p) = people.get(h) {
+        print(p.name)
+    }
+    return people.remove(h)  // every copy of `h` is dead from here
 }
 ```
 

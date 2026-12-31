@@ -5,12 +5,13 @@ import { staticHref } from "std/static"
 import { blob } from "./repo"
 import { areas } from "./site"
 import { blurbFrom } from "./meta"
+import { codeMarkup } from "./code"
 import { pageHtml } from "./markdown"
 import { siteLink } from "./say"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type ApiEntry = { export name: String, export kind: String, export sig: Markup, export doc: String, export line: Int64 }
+export type ApiEntry = { export name: String, export kind: String, export sig: String, export doc: String, export line: Int64 }
 
 export type ApiModule = { export name: String, export summary: String, export count: Int64, export internal: Bool }
 
@@ -67,6 +68,11 @@ export fn sharedMembers() -> Array<String> {
     return twice
 }
 
+/// The signature of an entry in the colours of the code in its doc comment.
+export fn sigHtml(e: ApiEntry) -> Markup {
+    return codeMarkup("vyrn", e.sig)
+}
+
 /// A doc comment's Markdown as HTML. It stands under an `h2`, the name of what it is about.
 export fn docHtml(md: String) -> Markup {
     return TrustedMarkup(pageHtml(md, siteLink, 2))
@@ -113,7 +119,7 @@ test "every signature the reference renders is a whole declaration" {
     let mut total = 0
     for m in apiModules() {
         for e in apiEntries(m.name) {
-            let sig = markupString(e.sig)
+            let sig = markupString(sigHtml(e))
             assert(sig.byteLength > 0)
             assertEq(sig.split("{").length, sig.split("}").length)
             assertEq(sig.split("(").length, sig.split(")").length)
@@ -122,6 +128,12 @@ test "every signature the reference renders is a whole declaration" {
         }
     }
     assert(total > 300)
+}
+
+test "a type a module keeps to itself shows no member" {
+    let names = apiEntries("font").map(e -> e.name.copy())
+    assert(names.includes("Font.draw"))
+    assert(!names.includes("Tables.glyph"))
 }
 
 test "every module has a name, a summary and an export, or is internal" {
@@ -140,7 +152,6 @@ test "a module's exports arrive in declaration order" {
     assertEq(math[0].name, "min")
     assertEq(math[0].kind, "fn")
     assert(math[0].line > 0)
-    assert(markupString(math[0].sig).byteLength > 0)
     for e in math {
         assert(e.name.byteLength > 0)
         assert(e.kind == "fn" || e.kind == "type" || e.kind == "protocol")

@@ -1082,6 +1082,11 @@ fn inTurn(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat) -> Prop {
     return forall x: Int, forall y: Int, related(rel, t, x, y) == (related(rel, a, x, y) || !related(rel, a, y, x) && related(rel, b, x, y))
 }
 
+/// Relation `t` is `a` with its operands turned round, as the `before` of `Desc<A>` is.
+fn reverseOf(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat) -> Prop {
+    return forall x: Int, forall y: Int, related(rel, t, x, y) == related(rel, a, y, x)
+}
+
 /// Relation `k` puts `z` before `x` only where it puts `z` before `y` or `y` before `x`, as an order's `before` does: what is not after chains.
 fn level(rel: fn(Nat, Int, Int) -> Bool, k: Nat) -> Prop {
     return forall x: Int, forall y: Int, forall z: Int, related(rel, k, y, x) == false ==> related(rel, k, z, y) == false ==> related(rel, k, z, x) == false
@@ -2428,5 +2433,24 @@ theorem inTurnHolds(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, b: Nat, x: I
     apply inTurnStep
     exact h
     apply inTurnAt
+    exact h
+}
+
+theorem reverseAt(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, x: Int, y: Int) where reverseOf(rel, t, a) ==> related(rel, t, x, y) == related(rel, a, y, x) {
+    intro(h)
+    apply h
+}
+
+theorem sameFlag(p: Bool, q: Bool) where p == q ==> flag(p) <= flag(q) && flag(q) <= flag(p) {
+    intro(h)
+    apply sameOrders
+    rw(h)
+}
+
+/// An order puts before what its reverse puts after.
+theorem reverseHolds(rel: fn(Nat, Int, Int) -> Bool, t: Nat, a: Nat, x: Int, y: Int) where reverseOf(rel, t, a) ==> flag(related(rel, t, x, y)) <= flag(related(rel, a, y, x)) && flag(related(rel, a, y, x)) <= flag(related(rel, t, x, y)) {
+    intro(h)
+    apply sameFlag
+    apply reverseAt
     exact h
 }

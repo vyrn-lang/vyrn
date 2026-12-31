@@ -328,7 +328,8 @@ fn tactic_exprs<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) 
             | Tactic::Bounds
             | Tactic::Rfl
             | Tactic::Omega
-            | Tactic::Decide => {}
+            | Tactic::Decide
+            | Tactic::Turns => {}
         }
     }
 }
@@ -559,7 +560,6 @@ fn declaration_fingerprint(program: &Program) -> u64 {
             || f.is_extern
             || spelled.contains(f.name.as_str())
             || crate::prelude::builtin(&f.name).is_some()
-            || is_surface_builtin(&f.name)
     };
     let sig = |f: &Function| {
         let mut s = String::from("f");
@@ -611,12 +611,6 @@ fn declaration_fingerprint(program: &Program) -> u64 {
         parts.extend(i.methods.iter().map(&sig));
         parts.extend(i.places.iter().map(|p| format!("j{p:?}")));
     }
-    parts.extend(
-        program
-            .surface_shadows
-            .iter()
-            .map(|(m, n)| format!("s{m:?}/{n}")),
-    );
     parts.sort_unstable();
     let mut h: u64 = 0xcbf29ce484222325;
     for p in &parts {
