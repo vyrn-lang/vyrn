@@ -3900,8 +3900,9 @@ fn cached_parse(key: &str) -> Option<(Program, Rc<Parsed>)> {
 }
 
 /// Hands a fresh parse to its load. A load in a session also keeps a copy under
-/// `key`, because an editor reloads unchanged modules on each keystroke; a
-/// one-shot load parses each text once.
+/// `key`, because an editor reloads unchanged modules on each keystroke. So does
+/// a generator's own load, because most generators of one build share their
+/// modules.
 fn remember(
     key: String,
     program: Program,
@@ -3909,7 +3910,7 @@ fn remember(
     opts: &LoadOptions,
 ) -> (Program, Rc<Parsed>) {
     let parsed = Rc::new(parsed);
-    if opts.session.is_some() {
+    if opts.session.is_some() || opts.nest.depth > 0 {
         let _p = crate::prof::phase("parse (clone)");
         PARSE_CACHE.with(|c| {
             let mut c = c.borrow_mut();
