@@ -51,14 +51,27 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 
 ## Use several GPUs {#several}
 
-`Gpu.all()` returns every GPU of the machine, the fastest kind first. `Gpu.of` combines them into one device:
+`Gpu.all()` returns every GPU of the machine, the fastest kind first. `DeviceGroup.of` combines them into one device:
 
 [gpuall](../../guide/gpuall.vyrn#gpufill)
 
-1. `Gpu.all()` Each GPU can also be used by itself, with a `start` of its own.
-2. `Gpu.of(gpus)` Splits each call between the GPUs. A faster GPU computes more of the elements.
+1. `<D: Kernels>` Accepts one GPU, a group and the CPU.
+2. `Gpu.all()` Each GPU can also be used by itself, with a `start` of its own.
+3. `DeviceGroup.of(gpus)` Splits each call between the GPUs. A faster GPU computes more of the elements.
 
 Each GPU receives its own copy of the arrays that the function reads. Several GPUs therefore help when each element takes a lot of work.
+
+## Read what a GPU is {#info}
+
+`gpu.info()` returns what the driver reports about one GPU:
+
+[gpuinfo](../../guide/gpuinfo.vyrn)
+
+1. `info.kind` Is `"discrete"`, `"integrated"`, `"virtual"`, `"software"` or `"other"`.
+2. `info.largestArray` The largest array, in bytes, that a function can read or return on this GPU.
+3. `info.memory` Is `None` if the driver does not report it.
+
+A call with a larger array stops the program, and the error names the size and the limit.
 
 ## What the function can contain {#kernel}
 

@@ -2385,6 +2385,8 @@ enum Asked {
     Send,
     Home,
     Drop,
+    /// For a text that says why it did not run (`std/turns`, `textOf`).
+    Why,
 }
 
 /// The words of the table before its spans: where its own first word is, what is asked, the

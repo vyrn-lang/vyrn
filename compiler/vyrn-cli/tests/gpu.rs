@@ -285,11 +285,21 @@ fn pair() -> &'static str {
 /// The program `name` in `dir`, with a group of every device where it opens one.
 fn on_a_group(dir: &Path, name: &str) -> PathBuf {
     let mut src = std::fs::read_to_string(program(name)).unwrap();
-    for of in ["FloatGpu", "Gpu"] {
-        let group =
-            format!(" (if {of}.all().length > 0 {{ Some({of}.of({of}.all())) }} else {{ None }})");
-        src = src.replace(&format!(" {of}.open()"), &group);
+    for (of, device) in [("FloatGpu", "FloatDevice"), ("Gpu", "Device")] {
+        let group = format!("DeviceGroup.of({of}.all())");
+        src = (src.replace(&format!("{of}.open() ?? Cpu.threads()"), &group))
+            .replace(&format!(" {of}.open()"), &format!(" Some({group})"));
+        for (ty, end) in [(of, ","), (device, ","), (device, ")")] {
+            src = src.replace(
+                &format!(": {ty}{end}"),
+                &format!(": DeviceGroup<{of}>{end}"),
+            );
+        }
     }
+    src = src.replace(
+        " } from \"std/kernels\"",
+        ", DeviceGroup } from \"std/kernels\"",
+    );
     let file = dir.join(name);
     std::fs::write(&file, src).unwrap();
     file
@@ -335,10 +345,9 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
             .output()
             .expect("vyrn build");
         assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
-        let on = |gpu| run(&mut Command::new(&exe), gpu);
-        let (cpu, none) = on("off");
+        let (cpu, none) = run(vyrn().arg("run").arg(&path), "off");
         assert_eq!(none.len(), 0, "{name}");
-        let (group, ran) = on(pair);
+        let (group, ran) = run(&mut Command::new(&exe), pair);
         assert_eq!(group, cpu, "{name}");
         let first = ran.first().unwrap_or_else(|| panic!("{name} ran nowhere"));
         shared += ran.iter().filter(|d| *d != first).count();
@@ -348,8 +357,7 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
 
 /// The first device of a group takes all lanes, and gives every total, where the second has no
 /// room for the kernel. The program stops where the second runs out of room halfway, as where a
-/// GPU by itself does not run a kernel. `Gpu.all()` runs one kernel on each device, and
-/// `on_a_group` calls it twice.
+/// GPU by itself does not run a kernel. `Gpu.all()` runs one kernel on each device.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs two Vulkan devices and clang (scripts/ci/gpu.sh)"]
@@ -381,15 +389,77 @@ fn a_group_with_a_full_gpu_loses_nothing_in_silence() {
             .expect("vyrn run");
         (norm(&out.stdout), norm(&out.stderr))
     };
-    let (cpu, _) = run("off", "0");
-    let (alone, log) = run(pair, "2");
+    let cpu = (vyrn().arg("run").arg(program("joined.vyrn")))
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    let cpu = norm(&cpu.stdout);
+    let (alone, log) = run(pair, "1");
     assert_eq!(alone, cpu, "{log}");
     assert_eq!(log.matches(" ran 100000 lanes").count(), 4, "{log}");
     assert!(!log.contains(" did not "), "{log}");
-    let (halfway, log) = run(pair, "3");
+    let (halfway, log) = run(pair, "2");
     assert_eq!(halfway, "", "{log}");
-    let stops = "error: the GPU did not run a kernel";
-    assert!(log.lines().any(|l| l.starts_with(stops)), "{log}");
+    let stops = format!("error: the GPU did not run a kernel: {pair} (2) has no memory left");
+    assert!(log.lines().any(|l| l.starts_with(&stops)), "{log}");
+}
+
+/// A GPU says what it is, and why it does not run a kernel: here an array of one element more
+/// than it allows, that a `fill` makes and a loop changes, on it alone and in a group.
+#[test]
+#[ignore = "needs a Vulkan driver (scripts/ci/gpu.sh)"]
+fn a_gpu_tells_its_limits_and_names_the_one_a_kernel_passes() {
+    let dir = scratch("gpu-limits");
+    let file = dir.join("limits.vyrn");
+    let run = |work: &str| {
+        let src = format!(
+            "import {{ print }} from \"std/io\"\nimport {{ Gpu }} from \"std/gpu\"\n\
+             import {{ Cpu, DeviceGroup, Kernels }} from \"std/kernels\"\n\n\
+             fn main() -> Int64 {{\n    let Some(gpu) = Gpu.open() else {{ return 9 }}\n    \
+             let info = gpu.info()\n    let n = info.largestArray / 8 + 1\n    {work}\n    \
+             return 0\n}}\n"
+        );
+        std::fs::write(&file, src).unwrap();
+        let out = (vyrn().arg("run").arg(&file))
+            .env("VYRN_GPU", &gpu::devices()[0].0)
+            .env_remove("VYRN_GPU_LOG")
+            .output()
+            .expect("vyrn run");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    let told = "print(\"\\{info.name}\\n\\{info.kind}\\n\\{info.largestArray}\\n\\{info.memory ?? 0}\")\n    \
+                print(\"\\{info.driver ?? \"\"}\\n\\{(info.id ?? \"\").byteLength}\")";
+    let (said, errors) = run(told);
+    assert_eq!(errors, "");
+    let said: Vec<&str> = said.lines().collect();
+    let [name, kind, largest, memory, driver, id] = said[..] else {
+        panic!("{said:?}")
+    };
+    assert_eq!(name, gpu::devices()[0].0);
+    assert!(["discrete", "integrated", "virtual", "software", "other"].contains(&kind));
+    let largest: u64 = largest.parse().unwrap();
+    // What Vulkan asks of every device.
+    assert!(largest >= 1 << 27, "{largest}");
+    assert!(memory.parse::<u64>().unwrap() > 0);
+    assert!(!driver.is_empty());
+    assert_eq!(id, "32");
+    if largest > 1 << 30 {
+        return;
+    }
+    let takes = largest / 8 * 8 + 8;
+    for work in [
+        "print(\"\\{gpu.fill(n, i -> i).length}\")",
+        "let mut xs = Cpu.threads().fill(n, i -> i)\n    parallel i in gpu.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+        "let mut xs = Cpu.threads().fill(n, i -> i)\n    let all = DeviceGroup.of([gpu])\n    \
+         parallel i in all.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+    ] {
+        let (printed, errors) = run(work);
+        assert_eq!(printed, "", "{work}");
+        let says = format!(
+            "error: the GPU did not run a kernel: an array takes {takes} bytes, and {name} allows {largest} in one array"
+        );
+        assert!(errors.starts_with(&says), "{work}: {errors}");
+    }
 }
 
 /// A kernel that fails a check after `start` returned stops the program where it asks for the

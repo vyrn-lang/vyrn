@@ -32,15 +32,20 @@ let weights = dev.fill(1000000, i -> weigh(xs, k, i))
 
 ```vyrn
 let gpus = Gpu.all()                       // the best first
-print(gpus[0].name())
+print(gpus[0].info().name)
 let a = gpus[0].start(n, i -> weigh(xs, i))   // returns at once
 let b = gpus[1].start(n, i -> price(ys, i))
 let (weights, prices) = (a.finish(), b.finish())
 
-let both = Gpu.of(gpus)                    // one device, for one long kernel
+let both = DeviceGroup.of(gpus)            // a device of its own, for one long kernel
 let all = both.fill(n, i -> weigh(xs, i))
 ```
 
+- `info()` is what the driver says of one GPU: its name, kind, maker, driver, memory and
+  largest array. A field an API may lack is an `Option`. It is for choosing and for sizes; what
+  a kernel may use is in the device's type.
+- A group is a `DeviceGroup<Gpu>`. It takes any device type that implements `Shares`, three
+  members that run one kernel on several devices, and has no `info()` of its own.
 - A group gives the results of one GPU. It hands out parts of the lanes, and a faster GPU
   takes more of them.
 - Each GPU of a group gets a copy of every array the kernel reads. A `parallel` loop also

@@ -15,6 +15,7 @@
 #include <dlfcn.h>
 #include <time.h>
 #endif
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +24,7 @@
 #define INSTANCE_FUNCTIONS \
     X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties2) \
     X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceQueueFamilyProperties) \
-    X(vkGetPhysicalDeviceMemoryProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
+    X(vkGetPhysicalDeviceMemoryProperties2) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
     X(vkEnumerateDeviceExtensionProperties)
 #define DEVICE_FUNCTIONS \
     X(vkGetDeviceQueue) X(vkCreateBuffer) X(vkDestroyBuffer) \
@@ -57,6 +58,9 @@ struct kernel {
 struct gpu {
     VkPhysicalDevice physical;
     VkPhysicalDeviceProperties of;
+    /* The bytes of the largest buffer a kernel can bind. */
+    VkDeviceSize largest;
+    char driver[VYRN_TEXT_BYTES], id[2 * VK_UUID_SIZE + 1];
     VkPhysicalDeviceMemoryProperties memory;
     struct vyrn_gpu_floats floats;
     uint32_t family;
@@ -67,7 +71,7 @@ struct gpu {
     /* The jobs no one waits for, and how many run. */
     struct job* spare;
     uint32_t running;
-    char name[VYRN_NAME_BYTES];
+    char name[VYRN_TEXT_BYTES];
     struct kernel kernels[MOST_KERNELS];
     uint32_t made;
 #define X(f) PFN_##f f;
@@ -77,6 +81,30 @@ struct gpu {
 
 static struct gpu g_gpus[VYRN_MOST_DEVICES];
 static uint32_t g_gpu_count;
+
+/* Why the last kernel did not run. */
+static char g_why[VYRN_TEXT_BYTES];
+
+/* Keeps the reason of a failure; 0. */
+#ifdef __GNUC__
+__attribute__((format(printf, 1, 2)))
+#endif
+static int because(const char* says, ...) {
+    va_list with;
+    va_start(with, says);
+    vsnprintf(g_why, sizeof g_why, says, with);
+    va_end(with);
+    return 0;
+}
+
+/* A driver that refuses a kernel's small objects is out of memory. */
+static int is_full(const struct gpu* g) { return because("%s has no memory left for a kernel", g->name); }
+
+static int is_lost(struct gpu* g) {
+    /* It runs nothing again, and may still hold the buffers. */
+    g->state = -1;
+    return because("%s was lost", g->name);
+}
 
 static PFN_vkGetInstanceProcAddr loader(void) {
 #ifdef _WIN32
@@ -102,8 +130,18 @@ static int suits(struct gpu* g, VkPhysicalDevice physical) {
     vkGetPhysicalDeviceProperties2(physical, &props);
     g->of = props.properties;
     if (g->of.apiVersion < VULKAN_1_2) return 0;
+    VkPhysicalDeviceMaintenance3Properties p3 = {0};
+    p3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
+    VkPhysicalDeviceIDProperties ids = {0};
+    ids.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
     props.pNext = &p12;
+    p12.pNext = &p3;
+    p3.pNext = &ids;
     vkGetPhysicalDeviceProperties2(physical, &props);
+    g->largest = g->of.limits.maxStorageBufferRange;
+    if (p3.maxMemoryAllocationSize < g->largest) g->largest = p3.maxMemoryAllocationSize;
+    snprintf(g->driver, sizeof g->driver, p12.driverInfo[0] ? "%.120s %.120s" : "%.120s", p12.driverName, p12.driverInfo);
+    for (size_t i = 0; i < VK_UUID_SIZE; i++) snprintf(g->id + 2 * i, 3, "%02x", ids.deviceUUID[i]);
     g->floats.subnormals = p12.shaderDenormPreserveFloat32;
     g->floats.round_to_even = p12.shaderRoundingModeRTEFloat32;
     g->floats.signed_zero_inf_nan = p12.shaderSignedZeroInfNanPreserveFloat32;
@@ -126,7 +164,10 @@ static int suits(struct gpu* g, VkPhysicalDevice physical) {
     for (g->family = 0; g->family < n; g->family++)
         if (families[g->family].queueFlags & VK_QUEUE_COMPUTE_BIT) break;
     if (g->family == n) return 0;
-    vkGetPhysicalDeviceMemoryProperties(physical, &g->memory);
+    VkPhysicalDeviceMemoryProperties2 memory = {0};
+    memory.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+    vkGetPhysicalDeviceMemoryProperties2(physical, &memory);
+    g->memory = memory.memoryProperties;
     return 1;
 }
 
@@ -167,8 +208,8 @@ static void find(void) {
         if (suits(&g_gpus[g_gpu_count], all[i])) name_device(g_gpu_count++);
 }
 
-/* A device that must be told of a portability layer names its extension. */
-static int portable(VkPhysicalDevice physical, const char* name) {
+/* Whether a device has the extension `name`. */
+static int offers(VkPhysicalDevice physical, const char* name) {
     VkExtensionProperties some[512];
     uint32_t n = 512;
     VkResult got = vkEnumerateDeviceExtensionProperties(physical, NULL, &n, some);
@@ -181,6 +222,7 @@ static int portable(VkPhysicalDevice physical, const char* name) {
 static int open_device(struct gpu* g) {
     if (g->state) return g->state > 0;
     g->state = -1;
+    because("%s could not be opened", g->name);
     float priority = 1;
     VkDeviceQueueCreateInfo queue = {0};
     queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -198,6 +240,7 @@ static int open_device(struct gpu* g) {
     base.shaderInt64 = VK_TRUE;
     /* A module that reads past an array then reads a value of this program or 0. */
     base.robustBufferAccess = VK_TRUE;
+    /* A device on another API than Vulkan must be asked for this. */
     const char* subset = "VK_KHR_portability_subset";
     VkDeviceCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -205,7 +248,7 @@ static int open_device(struct gpu* g) {
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
     info.pEnabledFeatures = &base;
-    info.enabledExtensionCount = (uint32_t)portable(g->physical, subset);
+    info.enabledExtensionCount = (uint32_t)offers(g->physical, subset);
     info.ppEnabledExtensionNames = &subset;
     if (vkCreateDevice(g->physical, &info, NULL, &g->device) != VK_SUCCESS) return 0;
 #define X(f) if (!(g->f = (PFN_##f)vkGetDeviceProcAddr(g->device, #f))) return 0;
@@ -259,15 +302,19 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
     for (uint32_t i = 0; i < g->made; i++) {
         struct kernel* k = &g->kernels[i];
         if (k->len == len && k->buffers == buffers && !memcmp(k->code, code, len))
-            return k->pipeline ? k : NULL;
+            return k->pipeline || because("%s refused it", g->name) ? k : NULL;
     }
-    if (g->made == MOST_KERNELS) return NULL;
+    if (g->made == MOST_KERNELS) {
+        because("%s has its most kernels, %d", g->name, MOST_KERNELS);
+        return NULL;
+    }
     struct kernel* k = &g->kernels[g->made];
     uint32_t* words = malloc(len);
     k->code = malloc(len);
     if (!words || !k->code) {
         free(words);
         free(k->code);
+        because("the program has no memory left");
         return NULL;
     }
     memcpy(words, code, len);
@@ -278,6 +325,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
     g->made++;
     size_t count = len / 4;
     if (!vyrn_gpu_adapt(words, &count, &g->floats)) {
+        because("%s does not promise exact floats", g->name);
         free(words);
         return NULL;
     }
@@ -317,7 +365,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
         g->vkDestroyShaderModule(g->device, module, NULL);
     }
     free(words);
-    return k->pipeline ? k : NULL;
+    return k->pipeline || because("%s refused it", g->name) ? k : NULL;
 }
 
 /* What a buffer is for: the host writes it, the host reads it, or only the device uses it. */
@@ -433,13 +481,16 @@ static int make_room(struct gpu* g, struct room* r, uint32_t len, enum use use) 
     /* Vulkan has no empty buffer; the slots carry each array's length. A storage buffer's
        size is whole words. */
     const VkDeviceSize size = ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3;
-    if (size > g->of.limits.maxStorageBufferRange) return 0;
+    if (size > g->largest)
+        return because("an array takes %llu bytes, and %s allows %llu in one array", (unsigned long long)size, g->name, (unsigned long long)g->largest);
     if (take_over(g, r, size, use) || new_room(g, r, size, use)) return 1;
     /* The device may be full of released buffers. */
-    if (!g_idle_count) return 0;
-    while (g_idle_count) destroy_oldest();
-    destroy_room(g, r);
-    return new_room(g, r, size, use);
+    if (g_idle_count) {
+        while (g_idle_count) destroy_oldest();
+        destroy_room(g, r);
+        if (new_room(g, r, size, use)) return 1;
+    }
+    return because("%s has no memory left for %llu bytes", g->name, (unsigned long long)size);
 }
 
 /* Work a device has been given, and what it needs until it is done. */
@@ -489,7 +540,10 @@ static struct job* begin(struct gpu* g) {
         g->spare = j->next;
     } else {
         j = calloc(1, sizeof *j);
-        if (!j) return NULL;
+        if (!j) {
+            because("the program has no memory left");
+            return NULL;
+        }
         j->on = g;
         VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VYRN_MOST_SPANS};
         VkDescriptorPoolCreateInfo sets = {0};
@@ -511,6 +565,7 @@ static struct job* begin(struct gpu* g) {
             g->vkCreateCommandPool(g->device, &commands, NULL, &j->commands) != VK_SUCCESS ||
             (one.commandPool = j->commands, g->vkAllocateCommandBuffers(g->device, &one, &j->run) != VK_SUCCESS)) {
             free(j);
+            is_full(g);
             return NULL;
         }
     }
@@ -522,6 +577,7 @@ static struct job* begin(struct gpu* g) {
         return j;
     j->next = g->spare;
     g->spare = j;
+    is_full(g);
     return NULL;
 }
 
@@ -555,17 +611,13 @@ static void copy(struct job* j, VkBuffer from, VkBuffer to, uint32_t len) {
 static int submit(struct job* j) {
     struct gpu* g = j->on;
     order(j);
-    if (g->vkEndCommandBuffer(j->run) != VK_SUCCESS || g->vkResetFences(g->device, 1, &j->done) != VK_SUCCESS) return 0;
+    if (g->vkEndCommandBuffer(j->run) != VK_SUCCESS || g->vkResetFences(g->device, 1, &j->done) != VK_SUCCESS) return is_full(g);
     VkSubmitInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     info.commandBufferCount = 1;
     info.pCommandBuffers = &j->run;
     j->began = now();
-    if (g->vkQueueSubmit(g->queue, 1, &info, j->done) != VK_SUCCESS) {
-        /* A lost device runs nothing again, and may still hold the buffers. */
-        g->state = -1;
-        return 0;
-    }
+    if (g->vkQueueSubmit(g->queue, 1, &info, j->done) != VK_SUCCESS) return is_lost(g);
     g->running++;
     return 1;
 }
@@ -578,7 +630,7 @@ static int is_done(struct job* j, int wait) {
     if (is == VK_NOT_READY) return 0;
     g->running--;
     if (is == VK_SUCCESS) return 1;
-    g->state = -1;
+    is_lost(g);
     return -1;
 }
 
@@ -738,7 +790,7 @@ static int bind(struct part* p, const struct run* r) {
             struct held* there = h ? h : held(span->key, NULL);
             if (there) {
                 /* An array's length is part of its value, so one of another length is no array held. */
-                if (!settle(there) || there->len != span->len) return 0;
+                if (!settle(there) || there->len != span->len) return because("no GPU has an array it reads");
                 if (!h && (!cross(g, span, there) || !(h = held(span->key, g)))) return 0;
                 p->bound[b] = h->room.buffer;
                 continue;
@@ -795,8 +847,8 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
         info.descriptorPool = j->sets;
         info.descriptorSetCount = 1;
         info.pSetLayouts = &p->kernel->set;
-        ready = g->vkResetDescriptorPool(g->device, j->sets, 0) == VK_SUCCESS &&
-                g->vkAllocateDescriptorSets(g->device, &info, &set) == VK_SUCCESS;
+        ready = (g->vkResetDescriptorPool(g->device, j->sets, 0) == VK_SUCCESS &&
+                 g->vkAllocateDescriptorSets(g->device, &info, &set) == VK_SUCCESS) || is_full(g);
     }
     if (!ready) {
         end(j);
@@ -1002,9 +1054,14 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     memset(parts, 0, sizeof parts);
     find();
     if (!r->lanes) return 1;
+    because("there is no GPU");
     for (uint32_t i = 0; i < g_gpu_count; i++) {
         struct gpu* g = &g_gpus[i];
-        if (!(mask >> i & 1) || r->count > g->of.limits.maxPerStageDescriptorStorageBuffers || !open_device(g)) continue;
+        if (!(mask >> i & 1) || !open_device(g)) continue;
+        if (r->count > g->of.limits.maxPerStageDescriptorStorageBuffers) {
+            because("it uses %u buffers, and %s allows %u", r->count, g->name, g->of.limits.maxPerStageDescriptorStorageBuffers);
+            continue;
+        }
         struct kernel* k = kernel(g, r->code, r->len, r->count);
         if (!k) continue;
         parts[of].on = g;
@@ -1066,24 +1123,52 @@ static void drop(uint64_t from, uint64_t end) {
         if (g_held[i].key >= from && g_held[i].key < end) forget(&g_held[i]);
 }
 
-/* Writes `name` into the answer of a table that asks for one. */
-static int tell(int32_t* work, int32_t words, const char* name, int32_t kind) {
-    if (words < VYRN_TELL_WORDS) return 0;
-    work[VYRN_TELL_KNOWN] = name != NULL;
-    if (!name) return 1;
-    const size_t len = strlen(name);
-    work[VYRN_TELL_KIND] = kind;
-    work[VYRN_TELL_LENGTH] = len < VYRN_NAME_BYTES ? (int32_t)len : VYRN_NAME_BYTES;
-    memcpy(&work[VYRN_TELL_NAME], name, (size_t)work[VYRN_TELL_LENGTH]);
+/* Answers a table that asks for `text`; NULL if there is none. */
+static int answer(int32_t* work, int32_t words, const char* text) {
+    if (words < VYRN_TEXT_END) return 0;
+    work[VYRN_TEXT_KNOWN] = text != NULL;
+    const size_t len = text ? strlen(text) : 0;
+    work[VYRN_TEXT_LENGTH] = len < VYRN_TEXT_BYTES ? (int32_t)len : VYRN_TEXT_BYTES;
+    if (len) memcpy(&work[VYRN_TEXT_AT], text, (size_t)work[VYRN_TEXT_LENGTH]);
     return 1;
+}
+
+/* The number of the largest heap `g` calls its own; the count of heaps if it has none. */
+static uint32_t own_heap(const struct gpu* g) {
+    uint32_t best = g->memory.memoryHeapCount;
+    for (uint32_t i = 0; i < g->memory.memoryHeapCount; i++)
+        if (g->memory.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && (best == g->memory.memoryHeapCount || g->memory.memoryHeaps[i].size > g->memory.memoryHeaps[best].size)) best = i;
+    return best;
+}
+
+/* What the program may still take of heap `heap`; -1 if the driver does not say. */
+static int64_t free_bytes(const struct gpu* g, uint32_t heap) {
+    if (heap == g->memory.memoryHeapCount || !offers(g->physical, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) return -1;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {0};
+    budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+    VkPhysicalDeviceMemoryProperties2 memory = {0};
+    memory.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+    memory.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(g->physical, &memory);
+    const VkDeviceSize all = budget.heapBudget[heap], used = budget.heapUsage[heap];
+    return all > used ? (int64_t)(all - used) : 0;
 }
 
 static int tell_device(int32_t* work, int32_t words) {
     const uint32_t i = (uint32_t)work[VYRN_WORK_DEVICE];
     find();
-    if (i >= g_gpu_count) return tell(work, words, NULL, 0);
-    const VkPhysicalDeviceType is = g_gpus[i].of.deviceType;
-    return tell(work, words, g_gpus[i].name, is == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : is == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1);
+    if (words < VYRN_TELL_WORDS) return 0;
+    if (i >= g_gpu_count) return answer(work, words, NULL);
+    const struct gpu* g = &g_gpus[i];
+    const int32_t which = work[VYRN_TEXT_WHICH];
+    const uint32_t heap = own_heap(g);
+    const int64_t largest = (int64_t)g->largest, memory = heap < g->memory.memoryHeapCount ? (int64_t)g->memory.memoryHeaps[heap].size : 0, left = free_bytes(g, heap);
+    work[VYRN_TELL_KIND] = g->of.deviceType;
+    work[VYRN_TELL_MAKER] = (int32_t)g->of.vendorID;
+    memcpy(&work[VYRN_TELL_LARGEST], &largest, sizeof largest);
+    memcpy(&work[VYRN_TELL_MEMORY], &memory, sizeof memory);
+    memcpy(&work[VYRN_TELL_FREE], &left, sizeof left);
+    return answer(work, words, which == VYRN_TEXT_DRIVER ? g->driver : which == VYRN_TEXT_ID ? g->id : g->name);
 }
 
 int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
@@ -1091,7 +1176,8 @@ int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
     int32_t* work = (int32_t*)(uintptr_t)table;
     if (words <= VYRN_WORK_DEVICE) return 0;
     if (work[VYRN_WORK_ASKED] == VYRN_ASKED_TELL) return tell_device(work, words);
-    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_NAMED) return tell(work, words, getenv("VYRN_GPU"), 0);
+    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_NAMED) return answer(work, words, getenv("VYRN_GPU"));
+    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_WHY) return answer(work, words, g_why);
     if (words < VYRN_WORK_SPANS + 3) return 0;
     uint8_t* memory = (uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
     /* An array is held by its address, so each memory needs a number of its own. */

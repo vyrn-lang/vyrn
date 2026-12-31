@@ -1038,10 +1038,11 @@ knows before its first fill.
 
 `device` is a set of bits, one for each device of the host's list. A library may also hand
 its host a table of its own by the intrinsic `askDevice(work, host)`, which returns the
-table with what the host wrote into it. `std/gpu` reads each device's name and kind that
-way, and picks and orders devices in Vyrn (`listed`).
+table with what the host wrote into it. `std/gpu` reads what each device says of itself that
+way (`DeviceInfo`), and picks and orders devices in Vyrn (`listed`).
 
-If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
+A `Gpu` has one bit. `DeviceGroup` calls the `Shares` members of its devices' type, which
+`std/gpu` answers with the bits of all. If more than one bit is set, `gpu.c` shares the lanes (`run`). A device first takes a few
 lanes, and then half of its share of the rest by its measured speed. A kernel stores its
 results from element 0 and gets its first lane as an argument, so a part is the same
 module over a smaller array. An array the lanes change is copied to each device whole.
@@ -1053,7 +1054,8 @@ if a lane failed.
 A lane that fails a check leaves every function it is in, writes no result and
 sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
 the lanes in order on the CPU, so the first that fails prints its message there.
-Where none fails, the device was lost, and `fill` panics with that.
+Where none fails, no device ran the kernel. `fill` then asks the host why (`Asked::Why`) and
+panics with the text it writes into the table. The emitter asks the same for a `parallel` loop.
 
 `std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
 compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
@@ -1089,8 +1091,8 @@ with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back if no
 lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
-barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach the
-intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach, through the instances of
+generic functions too (`World::runners`), the intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
 among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
