@@ -825,7 +825,7 @@ fn gen_request(module: &[u8], argv: &[String], atoms: &[vyrn_genwasm::Atom]) -> 
             }
             vyrn_genwasm::Atom::Str(s) => {
                 out.push(1);
-                bytes(&mut out, s);
+                bytes(&mut out, s.as_bytes());
             }
         }
     }
