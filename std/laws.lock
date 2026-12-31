@@ -180,6 +180,7 @@ fs	listDirKinds
 gpu	runLanes
 gpu	laneTurns
 gpu	arraySend
+gpu	askDevice
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -403,6 +404,7 @@ kernels	turnsOf	-> value.count == n
 kernels	arrayHome
 kernels	arrayCount
 kernels	arrayForget
+kernels	started
 kernels	deviceArray
 kernels	claim
 kernels	reduceSize

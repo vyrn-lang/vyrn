@@ -1658,3 +1658,41 @@ fn main() -> Int64 {
         )
     );
 }
+
+/// A loop over a map nobody else owns copies its keys and is then done with the map, on
+/// every way out of the loop.
+#[test]
+fn a_map_only_the_loop_owns_is_released_once() {
+    let dir = scratch("looped");
+    let file = dir.join("m.vyrn");
+    std::fs::write(
+        &file,
+        "import { print } from \"std/io\"\n\
+         fn made(n: Int64) -> Map<String, Int64> {\n    \
+             let mut m: Map<String, Int64> = [:]\n    \
+             for i in 0..n { m[\"k\\{i}\"] = i }\n    return m\n}\n\
+         fn first(n: Int64) -> Int64 {\n    \
+             for k in made(n) { if k == \"k2\" { return k.byteLength } }\n    return 0\n}\n\
+         fn main() -> Int64 {\n    let mut out: Array<String> = []\n    \
+             for k in made(3) { out.push(k) }\n    let m = made(2)\n    \
+             for k in consume m { out.push(k) }\n    \
+             for k in made(4) { if k == \"k1\" { break } out.push(k) }\n    \
+             print(\"\\{out.length} \\{first(4)}\")\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(&file)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+        ),
+        (Some(0), "6 2\n".to_string()),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

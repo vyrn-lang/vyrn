@@ -1530,8 +1530,8 @@ fn misfit(
 }
 
 /// The refusal of a call to `name` whose `fn` argument does not fit its
-/// parameter. `impl_member` is the function the checker chose for a call
-/// through an impl, `xs.map(f)`. `solved` is the instance as far as the checker solved it; for
+/// parameter. `target` is the function it calls: for one through an impl, `xs.map(f)`, the
+/// member the checker chose. `solved` is the instance as far as the checker solved it; for
 /// a body as written it names its own type parameters. `bound` answers
 /// whether a name is a binding, which a function of that name does not
 /// shadow.
@@ -1539,7 +1539,7 @@ fn misfit(
 fn fn_slot(
     program: &Program,
     fns: &Fns,
-    (name, impl_member): (&str, Option<&str>),
+    (name, target): (&str, &str),
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
@@ -1550,7 +1550,7 @@ fn fn_slot(
 ) -> Option<Said> {
     use vyrn_frontend::types::{resolve, substitute};
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
-    let (_, f) = (fns.declared(program, name)).or_else(|| fns.declared(program, impl_member?))?;
+    let (_, f) = fns.declared(program, target)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
     let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
@@ -5478,6 +5478,11 @@ impl<'a> Builder<'a> {
                     Some((k, v)) => {
                         ity = Type::array(k.clone());
                         let snapshot = self.keys_of(Val::Name(it), (k, v), *line, out);
+                        // A map the loop took is done with once its keys are copied.
+                        if self.body.names[it.index()].releases {
+                            self.body.names[it.index()].binding = None;
+                            out.push(St::Drop(it, Site::None, 0, None));
+                        }
                         self.keyed(snapshot, sid);
                         snapshot
                     }
@@ -10343,10 +10348,12 @@ impl<'a> Builder<'a> {
                 };
                 let decls = self.proto.types();
                 let member = self.own.record.node_substs.get(&id);
+                let member = member.map(|(f, _)| f).filter(|f| *f != name);
+                let member = member.filter(|f| self.declared(f).is_some());
                 let at = fn_slot(
                     self.program,
                     self.fns,
-                    (name, member.map(|(f, _)| f.as_str())),
+                    (name, member.unwrap_or(name)),
                     args,
                     *line,
                     solved,
@@ -10355,6 +10362,9 @@ impl<'a> Builder<'a> {
                     &bound,
                     &self.body.speech(),
                 );
+                // A member through a bound has its own name here, which may also be a function's
+                // of some module.
+                let at = at.filter(|_| member.is_some() || !self.by_receiver(name, args, e));
                 self.body.mistyped.extend(at);
                 let mut r = self.call(name, args, *line, self.produced(e), Some(e), out)?;
                 // A builtin that takes a function reads its instance, as a
@@ -11121,6 +11131,35 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether the call `e` of `name` is one of a method: `recv.name(..)` is the method and
+    /// `name(..)` the function, where the module reaches both and the receiver's type answers
+    /// the method (`Checker::calls_method`).
+    fn by_receiver(&self, name: &str, args: &[Expr], e: &Expr) -> bool {
+        let Expr::Call {
+            form: CallForm::Method | CallForm::Protocol(_),
+            ..
+        } = e
+        else {
+            return false;
+        };
+        let decls = self.proto.types();
+        (args.first()).is_none_or(|r| {
+            // The checker picked by the type the body writes: a parameter's
+            // bound answers in every instance.
+            let impls = &self.program.impls;
+            match node_ty(self.own, r.id()) {
+                Some(t @ (Type::Param(_) | Type::App(Head::Param(_), _))) => {
+                    impls.answers_dot(t, name, decls)
+                }
+                _ => (self.ty_of(r).ok()).is_none_or(|t| impls.answers_dot(&t, name, decls)),
+            }
+        }) && (self.program.spellings).reaches_method(
+            &self.program.protocols,
+            self.body.file.as_deref(),
+            name,
+        )
+    }
+
     /// The call `name(args)` producing `ret`. `dest` is the call expression
     /// where the caller has one: a constructor's payload slots take their types
     /// from its checked type (`Some(lit)` into `Option<Key>`).
@@ -11248,32 +11287,6 @@ impl<'a> Builder<'a> {
         // buffer back through the result, so the receiver is taken by the
         // call.
         let rebuilds = prelude::rebuilds(name);
-        // `recv.name(..)` is the method and `name(..)` the function, where
-        // the module reaches both and the receiver's type answers the method
-        // (`Checker::calls_method`).
-        let by_receiver = || {
-            matches!(
-                dest,
-                Some(Expr::Call {
-                    form: CallForm::Method | CallForm::Protocol(_),
-                    ..
-                })
-            ) && (args.first()).is_none_or(|r| {
-                // The checker picked by the type the body writes: a parameter's
-                // bound answers in every instance.
-                let impls = &self.program.impls;
-                match node_ty(self.own, r.id()) {
-                    Some(t @ (Type::Param(_) | Type::App(Head::Param(_), _))) => {
-                        impls.answers_dot(t, name, decls)
-                    }
-                    _ => (self.ty_of(r).ok()).is_none_or(|t| impls.answers_dot(&t, name, decls)),
-                }
-            }) && (self.program.spellings).reaches_method(
-                &self.program.protocols,
-                self.body.file.as_deref(),
-                name,
-            )
-        };
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
         let mut member = None;
@@ -11291,7 +11304,10 @@ impl<'a> Builder<'a> {
             // target that takes one otherwise (`Checker::reads_every_param`).
             kind = Callee::Value(n);
             vec![Capability::Read; args.len()]
-        } else if let Some((id, f)) = self.declared(name).filter(|_| !by_receiver()) {
+        } else if let Some((id, f)) = self
+            .declared(name)
+            .filter(|_| !dest.is_some_and(|d| self.by_receiver(name, args, d)))
+        {
             kind = Callee::Fn(id);
             f.params.iter().map(|p| p.capability).collect()
         } else if prelude::signature(name).is_some() {

@@ -8,12 +8,12 @@ revcomp	1099086
 knucleotide	13529618
 pidigits	372876
 mandelbrot	49366961
-regexredux	28427445
+regexredux	28403320
 jsondecode	77094009
 brainfuck	86075062
 matmul	49656786
 sorting	1114145644
-wordcount	152746766
+wordcount	150281411
 lrucache	87352071
 calculator	288455720
 huffman	421846552

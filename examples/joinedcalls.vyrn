@@ -208,11 +208,25 @@ fn ruledCall(n: Int64) -> Int64 {
     return sumOfSome(squares(n))
 }
 
+// 1 left: the loop that reads writes a vector into the array the first loop reads.
+fn storesVectors(from: modify Array<Int64>) -> Int64 {
+    let mut xs: Array<Int64> = []
+    for i in 0..from.length { xs.push(from[i]) }
+    let mut sum = 0
+    for x in xs {
+        Simd<Int64, 2>.store(from, from.length - 2, Simd<Int64, 2>.splat(7))
+        sum = sum * 10 + x
+    }
+    return sum
+}
+
 fn main() -> Int64 {
     print(bothTwice(5)) print(early(1)) print(early(4)) print(texts(0)) print(texts(5)) print(appended(5))
     print(records(77)) print(inALoop(["a,b", "", "ccc"])) print(writesIt(1)) print(prints(2)) print(fails(3))
     print(failsQuietly(4)) print(chained(5)) print(named(4)) print(lined("ab\r\nabcd\n\nabc"))
     print(filed(5).length) print(filed(4)[0].name) print(oddBits(77)) print(someFiled(6)) print(callsWhatFails(3, 9))
     print(ruled(4)) print(ruledCall(5))
+    let mut from = squares(4)
+    print(storesVectors(from))
     return 0
 }
