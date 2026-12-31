@@ -2,8 +2,10 @@
 
 The JSON value tree and its canonical writer.
 
-  import { Json, JsonField, emit, emitPretty, jsonEq } from "std/json"
-  import { parseJson } from "std/jsonread"
+```vyrn
+import { Json, JsonField, emit, emitPretty, jsonEq } from "std/json"
+import { parseJson } from "std/jsonread"
+```
 
 The reader, `std/jsonread`, imports this module, never the reverse. So a
 caller that only serializes, such as `toJson`, links no parser. A `JNum`
@@ -76,10 +78,12 @@ A JSON number, exactly as written: `1.50` stays `1.50`, and an integer of
 any length keeps every digit. Its fields are private, so each one is a number
 that JSON can hold.
 
-  JNum(JsonNumber.of(42))
-  JsonNumber.parse("1.50")      // Some
-  JsonNumber.parse("01")        // None: JSON has no leading zero
-  if let JNum(n) = j { n.toFloat64() }
+```vyrn
+JNum(JsonNumber.of(42))
+JsonNumber.parse("1.50")      // Some
+JsonNumber.parse("01")        // None: JSON has no leading zero
+if let JNum(n) = j { n.toFloat64() }
+```
 
 ## JsonNumber.of
 

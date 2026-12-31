@@ -156,8 +156,6 @@ pub struct Extra {
     /// line 0 the table's address.
     checks: Arc<Vec<String>>,
     waits: Waits,
-    /// The arrays a GPU holds of this memory.
-    gpu: crate::gpu::Held,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
     /// What moves the epoch of a guest under [`Gauge::Limit`].
@@ -776,7 +774,6 @@ fn open(
     let extra = Extra {
         checks: module.checks.clone(),
         waits: Waits::new(run),
-        gpu: Default::default(),
         sampler: None,
         limiter: None,
         record: run.record.clone().map(|keep| Record {
@@ -904,7 +901,6 @@ fn link_host(
         },
     )?;
     link_workers(linker)?;
-    link_gpu(linker)?;
     link_foreign(linker, module, foreign)?;
     // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
     // Only a browser page supplies that namespace. A terminal answers each
@@ -1042,62 +1038,6 @@ fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
             let mem = (c.data().wasi.mem).ok_or_else(no_job)?;
             mem.write(&mut c, at as u32 as usize, &image.bytes)?;
             Ok(image.at)
-        },
-    )?;
-    Ok(())
-}
-
-/// The host functions of `std/gpu` over [`crate::gpu`].
-fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
-    let module = vyrn_codegen::direct::GPU_IMPORTS;
-    let [lanes, send, home, drop] = vyrn_codegen::direct::GPU_HOST;
-    linker.func_wrap(
-        module,
-        lanes,
-        |mut c: Caller<'_, Host>,
-         code: i32,
-         size: i32,
-         spans: i32,
-         count: i32,
-         n: i32,
-         how: i32|
-         -> i32 {
-            let Some(mem) = c.data().wasi.mem else {
-                return 0;
-            };
-            let at = |v: i32| v as u32 as usize;
-            let (code, spans) = ((at(code), at(size)), (at(spans), at(count)));
-            let (bytes, host) = mem.data_and_store_mut(&mut c);
-            let gpu = &host.x.gpu;
-            i32::from(crate::gpu::run(
-                gpu, bytes, code, spans, n as u32, how as u32,
-            ))
-        },
-    )?;
-    type Copies = fn(&crate::gpu::Held, &mut [u8], u32, u32) -> bool;
-    let copies: [(&str, Copies); 2] = [
-        (send, crate::gpu::Held::send),
-        (home, crate::gpu::Held::home),
-    ];
-    for (name, copy) in copies {
-        linker.func_wrap(
-            module,
-            name,
-            move |mut c: Caller<'_, Host>, at: i32, len: i32| -> i32 {
-                let Some(mem) = c.data().wasi.mem else {
-                    return 0;
-                };
-                let (bytes, host) = mem.data_and_store_mut(&mut c);
-                i32::from(copy(&host.x.gpu, bytes, at as u32, len as u32))
-            },
-        )?;
-    }
-    linker.func_wrap(
-        module,
-        drop,
-        |c: Caller<'_, Host>, at: i32, end: i32| -> i32 {
-            c.data().x.gpu.drop_from(at as u32, end as u32);
-            0
         },
     )?;
     Ok(())

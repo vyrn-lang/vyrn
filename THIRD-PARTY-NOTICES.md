@@ -35,7 +35,7 @@ notice travels with those artifacts too.
 
 ## The Khronos Vulkan header
 
-`compiler/vyrn-codegen/src/gpu_vk.h` holds the types and constants of
+`std/c/gpu_vk.h` holds the types and constants of
 `vulkan_core.h` 1.3.275 that `gpu.c` uses, cut from the file and otherwise
 unchanged. `vyrn` and a native binary that runs a kernel are compiled against it.
 

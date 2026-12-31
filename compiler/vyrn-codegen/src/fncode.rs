@@ -1426,7 +1426,9 @@ impl Step {
 }
 
 impl Func {
-    fn lit(&self) -> Expr {
+    /// The record a translator reads. Its `file` is the same on every machine for one of std.
+    fn lit(&self, std: Option<&str>) -> Expr {
+        let shown = |file: &String| vyrn_frontend::loader::shown_key(file, std);
         let param = |p: &Param| match p {
             Param::Value(v) => record("ByValue", vec![("value", at(*v))]),
             Param::Place(v) => record("ByPlace", vec![("value", at(*v))]),
@@ -1447,8 +1449,11 @@ impl Func {
         record(
             "Func",
             vec![
-                ("name", Expr::str(self.name.clone())),
-                ("file", Expr::str(self.file.clone().unwrap_or_default())),
+                ("name", Expr::str(self.name.trim_matches('`').to_string())),
+                (
+                    "file",
+                    Expr::str(self.file.as_ref().map(shown).unwrap_or_default()),
+                ),
                 ("result", maybe(self.result.map(Kind::lit))),
                 ("params", list(self.params.iter().map(param))),
                 ("values", list(self.values.iter().map(value))),
@@ -1461,7 +1466,8 @@ impl Func {
 impl Code {
     /// The functions as the literal of an `Array<Func>`.
     pub fn lit(&self) -> Expr {
-        list(self.fns.iter().map(Func::lit))
+        let std = vyrn_frontend::manifest::std_root();
+        list(self.fns.iter().map(|f| f.lit(std.as_deref())))
     }
 
     /// The sentence of a translator that does not answer.

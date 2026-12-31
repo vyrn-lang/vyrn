@@ -4,8 +4,8 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
-/* What a host passes the GPU host `gpu.c`, and the numbers `std/spirv` writes its modules
-   by. A test holds the two to one another. */
+/* What `std/gpu` passes `gpu.c`, and the numbers `std/spirv` writes its modules by. A test
+   holds the two to one another. */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -46,24 +46,27 @@ struct vyrn_gpu_span {
     uint64_t key;
 };
 
-/* Runs `lanes` lanes of the module `code` with `spans` bound in order, and writes the
-   results back, or with VYRN_KEEP in `how` holds them on the device under their key; 0 where
-   no device could, and then nothing is written. An array changed in place is written back
-   unless a lane failed. A span the device holds is not copied. One thread at a time, here and
-   below. */
-int vyrn_gpu_run(const uint8_t* code, size_t len, const struct vyrn_gpu_span* spans, uint32_t count, uint32_t lanes, uint32_t how);
+/* The words of the table that says what a device is asked (`std/kernels`): where the table
+   is in the program's memory, what is asked, the lanes, how they run, where the module is
+   and its size, and where the memory's number is, 0 until this file gives it one. Then two
+   words for each span: where its bytes are and how many. */
+enum {
+    VYRN_WORK_AT,
+    VYRN_WORK_ASKED,
+    VYRN_WORK_LANES,
+    VYRN_WORK_HOW,
+    VYRN_WORK_CODE,
+    VYRN_WORK_SIZE,
+    VYRN_WORK_NUMBER,
+    VYRN_WORK_SPANS
+};
+/* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
+   it; to forget each array whose bytes begin at the span or above, and below its second word. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP };
 
-/* Holds a copy of `span` on the device, under its key; 0 where no device could. */
-int vyrn_gpu_send(const struct vyrn_gpu_span* span);
-
-/* Copies what the device holds under `span`'s key into it; 0 where it could not. */
-int vyrn_gpu_home(const struct vyrn_gpu_span* span);
-
-/* Forgets what the device holds under `key`, if anything. */
-void vyrn_gpu_drop(uint64_t from, uint64_t end);
-
-/* Forgets what the device holds of the memory `memory`, the high half of its keys. */
-void vyrn_gpu_leave(uint32_t memory);
+/* Does what the table of `words` words at `work` asks; 0 where no device could. One thread at
+   a time, here and below. */
+int32_t vyrn_gpu_work(const int32_t* work, int32_t words);
 
 /* The name of a device and what it offers; NULL past the last. */
 const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats);

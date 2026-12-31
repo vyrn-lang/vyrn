@@ -6,13 +6,21 @@ A `Handle<T>` is a plain value: a slot, the generation live when it was
 issued, and the identity of the container that issued it. It owns no heap, so
 it copies freely and is never released.
 
-    import { Slots, Handle, newSlots, insert, remove, get } from "std/slots"
+```vyrn
+import { Slots, newSlots, insert, remove, get } from "std/slots"
 
+type Person = { name: String }
+
+fn rename() -> Option<Person> {
     let mut people: Slots<Person> = newSlots()
     let h = insert(people, Person { name: "ada" })
-    people[h].name = "lovelace"       // traps on a dead handle, like a[i] on OOB
-    match get(people, h) { Some(p) => .., None => .. }     // liveness as a value
-    let gone = remove(people, h)      // the payload; the generation bumps
+    people[h].name = "lovelace"  // stops the program if `h` is dead, as `a[i]` does out of bounds
+    if let Some(p) = get(people, h) {
+        print(p.name)
+    }
+    return remove(people, h)  // every copy of `h` is dead from here
+}
+```
 
 A handle from another container of the same element type is dead, not
 plausible: every container takes an identity and every handle carries it.

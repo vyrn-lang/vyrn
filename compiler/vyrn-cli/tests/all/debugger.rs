@@ -266,8 +266,8 @@ fn main() -> Int64 {
     let p = Point { x: 3, name: "ann", on: true }
     let xs = [1, 2, 3]
     let mut m: Map<String, Int64> = [:]
-    m["a"] = 1
-    m["b"] = 2
+    m["gone"] = 0 m["a"] = 1
+    m["b"] = 2 m.remove("gone")
     let mut by: Map<Tag, Int64> = [:]
     by[Tag { of: "t" }] = 7
     let some: Option<Int64> = Some(7)

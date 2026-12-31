@@ -177,12 +177,9 @@ fs	fileInfo
 fs	exists
 fs	listDir
 fs	listDirKinds
-gpu	hostLanes
-gpu	hostSend
-gpu	hostHome
-gpu	hostDrop
 gpu	runLanes
 gpu	laneTurns
+gpu	arraySend
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -403,12 +400,10 @@ jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
 kernels	turnsOf	-> value.count == n
-kernels	arraySend
 kernels	arrayHome
 kernels	arrayCount
 kernels	arrayForget
 kernels	deviceArray
-kernels	sentArray
 kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
@@ -667,11 +662,10 @@ runtime	hashInt64V
 runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
-runtime	mapPut
-runtime	mapPutHashed
-runtime	mapReindex
-runtime	mapReserve
+runtime	mapAppend
 runtime	mapRemoveAt
+runtime	mapNth
+runtime	mapSettle
 runtime	mapKeysCopy
 runtime	arrGrow
 runtime	boundedPush

@@ -2025,22 +2025,12 @@ struct Prepared {
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
-/// Links the hosts of `std/par` and `std/gpu` for a generator, which has one worker and no
-/// GPU: the module then runs every job and every kernel itself.
+/// Links the host of `std/par` for a generator, which has one worker: the module then runs every
+/// job itself.
 #[cfg(feature = "host")]
 fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {
     let [workers, ..] = vyrn_codegen::direct::PAR_HOST;
     linker.func_wrap(vyrn_codegen::direct::PAR_IMPORTS, workers, || 1i32)?;
-    let from = vyrn_codegen::direct::GPU_IMPORTS;
-    let [lanes, send, home, drop] = vyrn_codegen::direct::GPU_HOST;
-    linker.func_wrap(
-        from,
-        lanes,
-        |_: i32, _: i32, _: i32, _: i32, _: i32, _: i32| 0i32,
-    )?;
-    linker.func_wrap(from, send, |_: i32, _: i32| 0i32)?;
-    linker.func_wrap(from, home, |_: i32, _: i32| 0i32)?;
-    linker.func_wrap(from, drop, |_: i32| 0i32)?;
     Ok(())
 }
 

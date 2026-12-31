@@ -525,14 +525,21 @@ const ROWS: &[Row] = &[
         export: "mapRemoveEntry",
         today: Shape::Steady,
         why: "`remove` gives up the WHOLE entry, so the key and the value both go back. \
-              Neither did: the runtime's `map_remove_at` shifts the survivors down over two \
-              strides and is handed no types, so it cannot release either — at that ABI the \
-              value is `esz` anonymous bytes. The obligation belongs to the call site, where \
+              Neither did: the runtime's `map_remove_at` is handed two strides and no types, so \
+              it cannot release either — at that ABI the value is `esz` anonymous bytes. The obligation belongs to the call site, where \
               the two types are known, and the entry is read out of its slots BEFORE the \
-              shift moves the survivors over them. An insert-then-remove loop leaked one key \
+              removal, which may move the survivors over them. An insert-then-remove loop leaked one key \
               String plus the value's heap a turn, unbounded, which is every cache eviction. \
               Measured native, 200 thousand insert-and-remove turns with ~200-byte values: \
               19.48 MB peak before, 3.26 MB after",
+    },
+    Row {
+        export: "mapChurn",
+        today: Shape::Steady,
+        why: "A removal leaves a hole in the map's columns. The one that makes the holes \
+              outnumber the entries closes them, and so does an insert that finds no free \
+              position. If neither did, a map of 20 entries would double for as long as keys \
+              come and go",
     },
     Row {
         export: "argsBlock",
@@ -1018,6 +1025,20 @@ export extern fn mapRemoveEntry() {{
     }}
     seen = seen + m.length
     drop m
+}}
+
+/// A map that outlives the call and takes a new key for each one it gives up, so
+/// it holds 20 entries after 100 removals a call.
+let mut churned: Map<String, String> = [:]
+let mut turns = 0
+
+export extern fn mapChurn() {{
+    for i in 0..100 {{
+        churned["key \{{turns}}"] = "value \{{turns}}"
+        churned.remove("key \{{turns - 20}}")
+        turns = turns + 1
+    }}
+    seen = seen + churned.length
 }}
 
 /// `args()` gives back a block a `drop` can reach. The array is empty here — a
