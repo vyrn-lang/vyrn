@@ -1375,17 +1375,8 @@ pub enum Untranslated {
     Failed { with: String, why: String },
 }
 
-/// What a translator of `std/fncode` answers.
-#[derive(Debug, Clone, Default)]
-pub struct Translated {
-    pub bytes: Vec<u8>,
-    /// The settings the translator says it reads.
-    pub reads: Vec<String>,
-}
-
 /// The bytes the translator `program` links as `with` makes of the functions `fns`, an array
-/// literal of `Func`, under the build's `settings`. It runs as the generator of a `toJson` site
-/// does ([`derive`]).
+/// literal of `Func`. It runs as the generator of a `toJson` site does ([`derive`]).
 ///
 /// # Errors
 ///
@@ -1394,24 +1385,17 @@ pub fn translate(
     program: &Program,
     with: &str,
     fns: &Expr,
-    settings: &[String],
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
-) -> Result<Translated, Untranslated> {
-    let list = |elems| Expr::ArrayLit {
-        id: crate::ast::Id::NEW,
-        elems,
-        line: 0,
-    };
+) -> Result<Vec<u8>, Untranslated> {
     let failed = |why| Untranslated::Failed {
         with: declared(program, with).1.to_string(),
         why,
     };
-    let set = list(settings.iter().map(|s| Expr::str(s.clone())).collect());
     let code = Expr::StructLit {
         id: crate::ast::Id::NEW,
         name: "CheckedCode".into(),
-        fields: vec![("fns".into(), fns.clone()), ("settings".into(), set)],
+        fields: vec![("fns".into(), fns.clone())],
         line: 0,
     };
     let text = answer(program, with, &code, true, engine, linker).map_err(|f| match f {
@@ -1426,14 +1410,10 @@ pub fn translate(
         let has = parts.next().ok_or_else(bad)?.to_string();
         return Err(Untranslated::Has { at, line, has });
     }
-    let mut words = text.strip_prefix('+').ok_or_else(bad)?.split(' ');
-    let hex = words.next().unwrap_or_default().as_bytes();
+    let hex = text.strip_prefix('+').ok_or_else(bad)?.as_bytes();
     let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(bad);
     let byte = |c: &[u8]| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8);
-    Ok(Translated {
-        bytes: hex.chunks(2).map(byte).collect::<Result<_, _>>()?,
-        reads: words.map(str::to_string).collect(),
-    })
+    hex.chunks(2).map(byte).collect()
 }
 
 /// The module key and the declared name of the generator `program` links as

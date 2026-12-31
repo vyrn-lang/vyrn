@@ -1581,6 +1581,11 @@ impl<'a> Build<'a> {
                 g.doc = doc;
                 program.globals.push(g);
             }
+            _ if self.at_word("setting") => {
+                let mut g = self.global_decl();
+                (g.doc, g.setting) = (doc, true);
+                program.globals.push(g);
+            }
             _ if self.at_word("contract") => {
                 let mut c = self.contract_decl();
                 c.doc = doc;
@@ -3654,6 +3659,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            setting: false,
             held: None,
         }
     }

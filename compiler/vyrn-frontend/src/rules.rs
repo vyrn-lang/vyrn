@@ -606,6 +606,12 @@ rules! {
     ScopedState { ty }
         "`{ty}` may not be module state: it holds a `Scoped` value, which stays in the \
         scope that made it, and module state outlives every scope";
+    SettingType { name, ty }
+        "the setting `{name}` has type {ty}, and a build can write only a `Bool`, an \
+        integer or a member with no fields of a union";
+    SettingDefault { name }
+        "the default of the setting `{name}` is not a constant: write `true`, `false`, an \
+        integer or the name of a member with no fields";
     InitMismatch { name, declared, vty }
         "`{name}` declared {declared} but initializer is {vty}";
     RegionEscape { name }
@@ -1558,12 +1564,15 @@ rules! {
     SingleQuotedString {}
         "single-quoted strings are not allowed: '..' is a single byte \
         (e.g. 'a', '\\n', '\\x41'); use \"..\" for text";
+    SettingNotExported {}
+        "a build sets a `setting` from outside its module, so it is exported: \
+        `export setting name: Bool = false`";
     ModuleStateExport {}
         "module state is not exportable: export accessor functions \
         (a top-level `let` is module-private in every module)";
     ExportNeedsDecl {}
         "`export` must be followed by `fn`, `type`, `protocol`, `contract`, \
-        `extern fn`, `gen fn`, `mut fn`, or `theorem`";
+        `setting`, `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     ForeignExport {}
@@ -1653,6 +1662,9 @@ rules! {
     NotExported { name, target }
         "`{name}` exists in `{target}` but is not exported: \
         add `export` to its declaration";
+    SettingImported { name, target }
+        "`{name}` of `{target}` is a setting, which only its own module reads: export a \
+        function that returns it";
     ExportedOnlyTo { name, target, importers }
         "`{name}` is exported from `{target}` only to {importers}";
     NotDefinedIn { name, target, def_module }

@@ -57,7 +57,7 @@ const PROFILE: &[(&str, Instrument)] = &[
 /// The flags every command shares, each also set by an environment variable.
 /// `real_main` takes them off the command line once; nothing else reads them
 /// from the command line or the environment.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct GlobalFlags {
     /// `--offline` or `VYRN_OFFLINE`: never touch the network; a lock or cache
     /// miss is an error.
@@ -72,6 +72,10 @@ struct GlobalFlags {
     profile: Option<Instrument>,
     /// `--wasm-opt`: [`wasm_opt`] rewrites each module a build emits.
     wasm_opt: bool,
+    /// Each `--set module.name=value`: a setting and its value.
+    set: Vec<(String, String)>,
+    /// Whether the command is `vyrn build`, which also reads the manifest's `build`.
+    builds: bool,
 }
 
 impl GlobalFlags {
@@ -139,6 +143,25 @@ impl GlobalFlags {
         if let Some((i, how)) = at {
             args.remove(i + 2);
             flags.profile = Some(how);
+        }
+        flags.builds = args.get(1).is_some_and(|a| a == "build");
+        // A flag of `run` after the file is the program's own here too.
+        let own = |args: &[String]| match passes {
+            true => (args.iter().skip(2))
+                .take_while(|a| a.starts_with('-') || a.contains('='))
+                .count(),
+            false => args.len().saturating_sub(2),
+        };
+        while let Some(i) = (args.iter().skip(2).take(own(args))).position(|a| a == "--set") {
+            let given = args.get(i + 3).and_then(|v| v.split_once('='));
+            let Some((at, value)) = given.map(|(a, v)| (a.to_string(), v.to_string())) else {
+                eprintln!(
+                    "error: --set takes a setting and its value, such as `std/log.lowest=Warn`"
+                );
+                return Err(ExitCode::from(2));
+            };
+            args.drain(i + 2..=i + 3);
+            flags.set.push((at, value));
         }
         Ok(flags)
     }
@@ -416,6 +439,7 @@ const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--native-target", Some("target"), "the native build's microarchitecture, over vyrn.json's `nativeTarget` (also VYRN_NATIVE_TARGET)"),
     Flag("--profile", None, "what `run`, `test`, `serve` or `dev` executed and allocated, per function, line and call path, for `vyrn profile`; elsewhere, the time of each compile phase. Under `run` it counts only before the file, so a program can take its own"),
     Flag("--profile=time", None, "the same report of wall time, sampled on the module a plain run executes"),
+    Flag("--set", Some("module.name=value"), "gives a build setting its value, such as std/log.lowest=Warn; of `run`, before the file"),
     Flag("--wasm-opt", None, "runs Binaryen's `wasm-opt -O3` over the module `build`, `bench` and `dev` emit (the `binaryen` pin, tools/, or $VYRN_WASM_OPT)"),
 ];
 
@@ -466,7 +490,6 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
-        Flag("--set", Some("name,.."), "settings the program's translators read, such as native-float for std/spirv"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
@@ -727,7 +750,7 @@ impl Call {
     /// Neither exists: printed with the usage line, exit 2. The project's own
     /// errors as [`Project::of`].
     fn root(&self) -> Result<(Project, String), ExitCode> {
-        let p = Project::of(self.file.as_deref(), self.flags)?;
+        let p = Project::of(self.file.as_deref(), self.flags.clone())?;
         match self.file.clone().or_else(|| p.main()) {
             Some(path) => Ok((p, path)),
             None => Err(self.refuse("no input file, and no vyrn.json with a `main` found")),
@@ -912,10 +935,6 @@ struct Project {
     /// The diagnostics of each load as JSON objects, for `check --json`; `None`
     /// prints them to stderr instead.
     json: Option<std::cell::RefCell<Vec<String>>>,
-    /// The names `--set` gives this build, which a translator reads.
-    settings: Vec<String>,
-    /// The settings the translators this project ran say they read.
-    read: std::cell::RefCell<std::collections::BTreeSet<String>>,
 }
 
 impl Project {
@@ -930,16 +949,7 @@ impl Project {
         let (engine, root) = (engine(), dos_to_slash(root));
         compile(&|with, fns| {
             let linker = (root.as_str(), &self.opts, &self.resolver as _);
-            let made = vyrn_frontend::gen::translate(
-                program,
-                with,
-                fns,
-                &self.settings,
-                Some(&*engine),
-                Some(linker),
-            )?;
-            (self.read.borrow_mut()).extend(made.reads.iter().cloned());
-            Ok(made)
+            vyrn_frontend::gen::translate(program, with, fns, Some(&*engine), Some(linker))
         })
     }
 
@@ -950,21 +960,9 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
-        let made = self.translating(root, program, |t| {
+        self.translating(root, program, |t| {
             vyrn_codegen::direct::compile(program, world, t)
-        })?;
-        let read = self.read.borrow();
-        let Some(unread) = self.settings.iter().find(|s| !read.contains(*s)) else {
-            return Ok(made);
-        };
-        let known: Vec<String> = read.iter().map(|s| format!("`{s}`")).collect();
-        let known = match known.is_empty() {
-            true => String::new(),
-            false => format!(", only {}", known.join(", ")),
-        };
-        Err(format!(
-            "the program's translators read no setting `{unread}`{known}"
-        ))
+        })
     }
 
     /// The project that governs `file`'s directory, or the working directory's
@@ -1007,20 +1005,32 @@ impl Project {
             }
             None => dir.join("vyrn.lock"),
         };
-        let resolver = remote::RemoteResolver {
+        let mut resolver = remote::RemoteResolver {
             lock: std::cell::RefCell::new(remote::Lock::load(lock)?),
             project_dir: manifest.as_ref().map(|m| m.dir.clone()),
             offline: flags.offline,
             seen: None,
+            settings: Default::default(),
         };
+        let mut given = Vec::new();
+        if let Some(m) = &manifest {
+            given.extend_from_slice(&m.settings);
+            if flags.builds {
+                given.extend_from_slice(&m.build_settings);
+            }
+        }
+        given.extend_from_slice(&flags.set);
+        if !given.is_empty() {
+            let root = manifest.as_ref().map_or("", |m| m.dir.as_str());
+            let settings = vyrn_frontend::settings::Settings::new(&given, root, &opts, &resolver)?;
+            resolver.settings = settings;
+        }
         Ok(Project {
             manifest,
             opts,
             resolver,
             flags,
             json: None,
-            settings: Vec::new(),
-            read: Default::default(),
         })
     }
 
@@ -1162,9 +1172,10 @@ impl Project {
             ..self.opts.clone()
         };
         let key = dos_to_slash(root);
+        let source = self.resolver.settings.apply(&key, source.to_string());
         let engine = Some(&*engine());
         let loaded =
-            vyrn_lower::load_admitting(source, &key, &opts, &self.resolver, engine, admitted);
+            vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted);
         self.reported(root, loaded)
     }
 
@@ -1268,7 +1279,7 @@ fn scaffold(call: &Call) -> Outcome {
 /// module and the status of each of its members; it exits 1 when the file is
 /// in no role.
 fn why_cmd(call: &Call) -> Outcome {
-    let (flags, file) = (call.flags, call.arg().unwrap_or_default());
+    let (flags, file) = (call.flags.clone(), call.arg().unwrap_or_default());
     if let Some(cap) = call.value("--capability") {
         return why_capability(flags, cap, file);
     }
@@ -1641,6 +1652,7 @@ fn routes_cmd(call: &Call) -> Outcome {
         host_calls: &["mountedRows"],
         ..p.opts.clone()
     };
+    let source = p.resolver.settings.apply(&root_key, source);
     match vyrn_lower::load(&source, &root_key, &opts, &p.resolver, Some(&*engine()))
         .map_err(|d| d.first().map(|d| d.message.clone()).unwrap_or_default())
         .and_then(|program| mounted_routes_wasm(&p, &root_key, &program))
@@ -2778,7 +2790,7 @@ fn print_toolchain(start: &Path, pins: &[(String, String)]) {
 /// that declares no artifacts is not an error: it prints the toolchain alone.
 fn deps(call: &Call) -> Outcome {
     let name = call.arg();
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found upward from here");
         return Err(ExitCode::FAILURE);
@@ -2862,7 +2874,7 @@ fn deps(call: &Call) -> Outcome {
 /// The input need only lex. A file that does not is reported and left
 /// untouched; the others still format, and the exit is non-zero.
 fn fmt_cmd(call: &Call) -> Outcome {
-    let flags = call.flags;
+    let flags = call.flags.clone();
     // A converter, not a formatter run: it prints and writes nothing.
     if let Some(path) = call.value("--from-json") {
         return from_json_cmd(
@@ -3091,7 +3103,7 @@ fn discover_doc_modules(
     if let Some(dir) = target.filter(|t| Path::new(t).is_dir()) {
         return scan_doc_dir(dir, "");
     }
-    let p = Project::of(target, call.flags)?;
+    let p = Project::of(target, call.flags.clone())?;
     if let Some(root) = target.map(str::to_string).or_else(|| p.main()) {
         return closure_doc_modules(&p, &root, with_std);
     }
@@ -3567,7 +3579,7 @@ fn add(call: &Call) -> Outcome {
             .unwrap_or_else(|| "dep".to_string()),
     };
 
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found \u{2014} run `vyrn new` or create one first");
         return Err(ExitCode::FAILURE);
@@ -3724,8 +3736,8 @@ fn verify_tool(
 /// what the caches miss, verifies every byte against the lock, and refuses a
 /// mismatch.
 fn update(call: &Call) -> Outcome {
-    let (flags, alias, locked) = (call.flags, call.arg(), call.has("--locked"));
-    let p = Project::of(None, flags)?;
+    let (flags, alias, locked) = (call.flags.clone(), call.arg(), call.has("--locked"));
+    let p = Project::of(None, flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found");
         return Err(ExitCode::FAILURE);
@@ -3839,7 +3851,7 @@ fn laws_cmd(call: &Call) -> Outcome {
 /// or with `--check` verifies each is there.
 fn vendor(call: &Call) -> Outcome {
     let check = call.has("--check");
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: no vyrn.json found");
         return Err(ExitCode::FAILURE);
@@ -4779,7 +4791,7 @@ fn refuse_workers_if_stateful(
 /// [`dev_static_path`]), and builds again whenever a file the last build read
 /// changes ([`dev_watch`]). `public` defaults to `public`.
 fn dev_cmd(call: &Call) -> Outcome {
-    let p = Project::of(None, call.flags)?;
+    let p = Project::of(None, call.flags.clone())?;
     let Some(manifest) = &p.manifest else {
         eprintln!("error: `vyrn dev` needs a vyrn.json with `server` and `client` keys");
         return Err(ExitCode::FAILURE);
@@ -4840,7 +4852,7 @@ fn dev_cmd(call: &Call) -> Outcome {
     });
     let watch = Watch {
         dir: project.to_path_buf(),
-        flags: call.flags,
+        flags: call.flags.clone(),
         workers: false,
         server: server_path,
         client: client_path,
@@ -4912,7 +4924,7 @@ impl Watch {
             let stamp = remote::stamp(&f);
             (f, stamp)
         });
-        let mut p = match Project::read_at(&self.dir, self.flags) {
+        let mut p = match Project::read_at(&self.dir, self.flags.clone()) {
             Ok(p) => p,
             Err(e) => return (Err(said(e)), roots.into()),
         };
@@ -5254,7 +5266,7 @@ fn run_cmd(call: &Call) -> Outcome {
 
 /// `vyrn debug`: a session of [`debugger`], whose editor says what to run.
 fn debug_cmd(call: &Call) -> Outcome {
-    let flags = call.flags;
+    let flags = call.flags.clone();
     let code = debugger::serve(|launch| debugged(launch, flags));
     Ok(ExitCode::from(code as u8))
 }
@@ -5525,8 +5537,6 @@ fn build(call: &Call) -> Outcome {
     let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
     p.opts.page =
         wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
-    let settings = call.value("--set").into_iter().flat_map(|s| s.split(','));
-    p.settings = settings.map(str::to_string).collect();
     build_to(&p, &path, call.value("-o"), wasm)
 }
 

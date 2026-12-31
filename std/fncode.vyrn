@@ -120,19 +120,11 @@ export type Row = { export line: Int64, export does: Action }
 export type Func = { export name: String, export file: String, export result: Option<Kind>, export params: Array<Param>, export values: Array<Value>, export rows: Array<Row> }
 
 /// The functions a function calls and itself, the entry, at 0. The entry's parameters are what
-/// it captures and then its own. `settings` are the names `vyrn build --set` gives the build.
-export type CheckedCode = { export fns: Array<Func>, export settings: Array<String> }
+/// it captures and then its own.
+export type CheckedCode = { export fns: Array<Func> }
 
 /// What a translator answers.
 export type Translation = { export text: String }
-
-impl Translation {
-    /// The answer, and that the translator reads `setting`. `vyrn build --set` refuses a name no
-    /// translator of the program states.
-    fn reading(self, setting: String) -> Translation {
-        return Translation { text: "\{self.text} \{setting}" }
-    }
-}
 
 /// The bytes the translator `with` makes of `f`'s checked code while the program compiles.
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no

@@ -6,10 +6,10 @@ functions	9	75	33	2	0	11	18	148
 protocols	1	25	41	0	0	8	0	75
 contracts	1	10	4	0	0	1	1	17
 impls	2	39	63	3	0	7	0	114
-globals	1	22	14	1	0	2	0	40
+globals	2	23	14	1	0	2	0	42
 words	3	0	0	0	0	2	0	5
 tests	1	12	2	1	0	1	2	19
 benches	1	12	2	1	0	1	5	22
 theorems	2	16	3	0	0	3	3	27
 lemmas	4	16	0	0	0	0	0	20
-all	31	310	169	9	0	61	31	611
+all	32	311	169	9	0	61	31	613

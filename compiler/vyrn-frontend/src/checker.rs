@@ -4693,6 +4693,18 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     self.prove_coercion(&g.init, declared, g.line)?;
+                    if g.setting {
+                        let types = self.types;
+                        if !crate::settings::settable(declared, &|n| {
+                            Some(types.get(n)?.1.base.clone())
+                        }) {
+                            let ty = declared;
+                            return Err(cerr!(g.line, SettingType, name = DeclName(&g.name), ty));
+                        }
+                        if !crate::settings::constant(&g.init) {
+                            return Err(cerr!(g.line, SettingDefault, name = DeclName(&g.name)));
+                        }
+                    }
                 }
                 Ok(g.ty.clone().unwrap_or_else(|| self.slot(vty, g.mutable)))
             });
@@ -11808,7 +11820,10 @@ impl<'p, 'm> FenceCx<'p, 'm> {
                     ))
                 })
                 .collect(),
-            globals: program.globals.iter().map(|g| g.name.clone()).collect(),
+            // A setting is one constant for the whole build, so a generator may read it.
+            globals: (program.globals.iter().filter(|g| !g.setting))
+                .map(|g| g.name.clone())
+                .collect(),
             through,
             impls_called,
             owned,

@@ -8467,8 +8467,14 @@ fn link(
                 match owner.get(name.as_str()) {
                     Some((def_module, exported)) if def_module == target => {
                         if !exported {
+                            let from = modules.iter().find(|m| m.key == *target);
+                            let mut lets = from.iter().flat_map(|m| &m.program.globals);
+                            let setting = lets.any(|g| g.setting && g.name == *name);
                             let target = spoken(&m.key, target, opts);
-                            errors.push(at_name(rule!(NotExported, name = written, target)));
+                            errors.push(at_name(match setting {
+                                true => rule!(SettingImported, name = written, target),
+                                false => rule!(NotExported, name = written, target),
+                            }));
                         } else if let Some(to) = shut_out(name, target, m, (imp.line, imp.col)) {
                             let rule = exported_only_to(name, to, target, &m.key, opts);
                             errors.push(refused_import(m, imp, imp.line, rule));

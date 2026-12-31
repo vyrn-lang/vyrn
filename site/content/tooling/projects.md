@@ -47,6 +47,33 @@ Commit `vyrn.lock`. If a downloaded file does not match its hash, the build stop
 
 `--offline` turns a build that needs the network into an error.
 
+## Choose build settings {#settings}
+
+A module can declare a setting, a constant that a build may change:
+
+```vyrn
+export setting pageSize: Int64 = 20
+```
+
+The type is `Bool`, an integer, or a union of types with no fields. The value after `=` is the default.
+
+`--set` changes it for one command. The name starts with the module, as an import of it does:
+
+```sh
+vyrn build src/main.vyrn --set src/shop.pageSize=50
+```
+
+`vyrn.json` changes it for every command. The values under `build` count for `vyrn build` only:
+
+```json
+"settings": { "std/log.lowest": "Debug" },
+"build": { "settings": { "std/log.lowest": "Warn" } }
+```
+
+Only the `vyrn.json` of the project you build counts, not the one of a dependency. A name or a value that does not exist is an error.
+
+Code behind an `if` that a setting makes false is not in the program.
+
 ## Pin the tools {#toolchain}
 
 `toolchain` sets the versions of the tools for native builds:

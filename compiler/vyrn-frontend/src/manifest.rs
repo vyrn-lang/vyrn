@@ -108,6 +108,10 @@ pub struct Manifest {
     pub doc: Json,
     pub main: Option<String>,
     pub dependencies: Vec<(String, String)>,
+    /// The `settings` object: a build setting's name and value ([`crate::settings`]).
+    pub settings: Vec<(String, String)>,
+    /// The `settings` of the `build` object, which `vyrn build` reads after `settings`.
+    pub build_settings: Vec<(String, String)>,
     /// The `toolchain` object: tool name to version string, empty when
     /// absent. A tool is a dependency, resolved through the same lock, cache and
     /// `--offline`.
@@ -623,6 +627,27 @@ fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>,
     Ok(out)
 }
 
+/// The build settings of the key `at`: each name and its value as source writes it.
+fn settings(v: Option<&Json>, at: &str) -> Result<Vec<(String, String)>, String> {
+    let Some(v) = v else { return Ok(Vec::new()) };
+    (object(v, at, " of build settings")?.iter())
+        .map(|(name, v)| {
+            let value = match v {
+                Json::Str(s) => s.clone(),
+                Json::Bool(b) => b.to_string(),
+                Json::Num(n) => n.to_string(),
+                other => {
+                    return Err(format!(
+                        "`{at}.{name}` must be a name, a number or a boolean, found {}",
+                        json_kind(other)
+                    ))
+                }
+            };
+            Ok((name.clone(), value))
+        })
+        .collect()
+}
+
 /// The entries of `v`, the value of the key `at`.
 fn object<'a>(v: &'a Json, at: &str, of: &str) -> Result<&'a [(String, Json)], String> {
     match v {
@@ -692,6 +717,18 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
         }
     };
     let dependencies = str_map("dependencies", "names to version strings")?;
+    let settings = settings(doc.get("settings"), "settings")?;
+    let build_settings = match doc.get("build") {
+        None => Vec::new(),
+        Some(b) => {
+            for (k, _) in object(b, "build", "")? {
+                if k != "settings" {
+                    return Err(format!("`build.{k}` is no key of `build` (settings)"));
+                }
+            }
+            self::settings(b.get("settings"), "build.settings")?
+        }
+    };
     let stylesheets = str_list("stylesheets")?;
     let inputs = str_list("inputs")?;
     let proved = str_list("proved")?;
@@ -737,6 +774,8 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
         languages,
         libraries,
         dependencies,
+        settings,
+        build_settings,
         toolchain,
         audience,
         artifacts,

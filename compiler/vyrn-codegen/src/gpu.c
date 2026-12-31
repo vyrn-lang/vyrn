@@ -221,7 +221,7 @@ enum { OP_CAPABILITY = 17, OP_EXECUTION_MODE = 16, OP_MODULE_PROCESSED = 330 };
 
 /* Where the device `floats` tells of lacks a float control the module `code` of `*words`
    words asks for, removes the request; 0 where the module was not built with
-   `--set native-float`, which no such device may run. */
+   `--set std/spirv.nativeFloat=true`, which no such device may run. */
 int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* floats) {
     const struct {
         uint32_t capability, mode, has;

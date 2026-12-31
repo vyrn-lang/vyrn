@@ -69,7 +69,7 @@ impl Gpu {
 
 impl FloatGpu {
     /// The machine's GPU if its driver promises exact `Float32`, or if the
-    /// program was built with `--set native-float`.
+    /// program was built with `--set std/spirv.nativeFloat=true`.
     fn open() -> Option<FloatGpu> {
         return if runLanes(1, false, asFloat, translated(asFloat, floatSpirv)).length == 1 { Some(FloatGpu { id: 0 }) } else { None }
     }

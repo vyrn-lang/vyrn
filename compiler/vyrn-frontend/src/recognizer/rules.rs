@@ -199,6 +199,7 @@ impl Recognizer<'_> {
                 || { me.back(p0); false }
             })
             || me._contract_head()?
+            || me._setting_head()?
             || me.eat(&Tok::At);
         Ok(hit)
     }
@@ -210,6 +211,18 @@ impl Recognizer<'_> {
             (me.word("contract")
                 && (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?))
                 && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _setting_head(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("setting")
+                && (me.eat_if(matches!(me.peek(), Tok::Ident(_))) || (me.committed(p0) && me.expected("\"_\"")?))
+                && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?)))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -419,6 +432,12 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
+                (me.look(|me| Ok(me._setting_head()?))
+                    && (me._setting()? || (me.committed(p0) && me.expected("\"setting\"")?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
                 (matches!(me.peek(), Tok::Let)
                     && (me.refuse((me.here().0, me.here().1), |me| rule!(ModuleStateExport))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ModuleStateExport))?)))
                 || { me.back(p0); false }
@@ -450,6 +469,12 @@ impl Recognizer<'_> {
             || me._contract()?
             || me._impl()?
             || me._global()?
+            || ({
+                let p0 = me.save();
+                (me.look(|me| Ok(me._setting_head()?))
+                    && (me.refuse((me.here().0, me.here().1), |me| rule!(SettingNotExported))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SettingNotExported))?)))
+                || { me.back(p0); false }
+            })
             || me._extern()?
             || me._foreign()?
             || me._intrinsic()?
@@ -640,6 +665,22 @@ impl Recognizer<'_> {
                 && ({ let _ = me._params()?; true })
                 && (me.eat(&Tok::Where) || (me.committed(p0) && me.expected("Where")?))
                 && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _setting(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("setting")
+                && (me._decl_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
+                && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && (me.eat(&Tok::Eq) || (me.committed(p0) && me.expected("Eq")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
+                && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
         Ok(hit)

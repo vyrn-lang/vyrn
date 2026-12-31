@@ -937,7 +937,7 @@ fn compiled(
     let opts = options(Default::default());
     vyrn_codegen::direct::compile(program, world, &|with, fns| {
         let linker = (project.root(), &opts, &*files as _);
-        vyrn_frontend::gen::translate(program, with, fns, &[], Some(&*engine), Some(linker))
+        vyrn_frontend::gen::translate(program, with, fns, Some(&*engine), Some(linker))
     })
 }
 

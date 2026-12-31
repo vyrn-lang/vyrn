@@ -354,19 +354,17 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--set name,..]`
+### `vyrn build [file] [-o out] [--target wasm]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-`--set name,..` gives the build names that a translator of `std/fncode` reads. A name
-no translator of the program states with `reading` is refused.
-`std/spirv` reads `native-float`. A kernel of `Float32` gives the CPU's bits, NaN
-payloads aside, and runs only where the driver promises to keep subnormals, to
-round to nearest even and to keep signed zeros, infinities and NaN. NVIDIA's 610.88
-does not promise the first. `--set native-float` runs the kernel there too, and
-then a result may differ from the CPU's where a subnormal takes part. It is a build
-option, because whether results must match is the program's property.
+A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only where the
+driver promises to keep subnormals, to round to nearest even and to keep signed zeros,
+infinities and NaN. NVIDIA's 610.88 does not promise the first.
+`--set std/spirv.nativeFloat=true` runs the kernel there too, and then a result may
+differ from the CPU's where a subnormal takes part. It is a build setting, because
+whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
@@ -793,6 +791,8 @@ policy.
 | `server`, `client`, `public` | `vyrn dev`'s server module, client module and static directory |
 | `dependencies` | alias to import specifier; `import { x } from "alias"` |
 | `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen`, `lean` |
+| `settings` | build settings and their values, for every command: `{ "std/log.lowest": "Debug" }` |
+| `build` | `{ "settings": { .. } }`, which `vyrn build` reads over `settings` |
 | `nativeTarget` | the default for `--native-target` |
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |

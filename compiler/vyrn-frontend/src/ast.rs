@@ -882,6 +882,9 @@ pub struct GlobalDecl {
     /// diagnostics uniform.
     pub module: Option<Name>,
     pub line: usize,
+    /// `export setting name: Type = init`: a constant whose value a build may give
+    /// ([`crate::settings`]).
+    pub setting: bool,
     /// Set for a program that continues another ([`crate::loader::LoadOptions::held`]).
     /// The initializer of the root's is then a placeholder ([`crate::held::State::ty`]).
     pub held: Option<Held>,

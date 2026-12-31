@@ -53,9 +53,20 @@ A file holds these top-level forms, in any order:
 | `protocol`, `impl` | Named method sets and their implementations. |
 | `contract` | The exports a module may have, read by generators. |
 | `let`, `let mut` | Module state. |
+| `export setting` | A constant that a build may give another value. |
 | `test "name" { .. }`, `bench "name" { .. }` | Tests and benchmarks. |
 
 `export` before a `fn`, `type`, `protocol`, `contract` or `theorem` makes it visible to importers. Declaration order does not matter, except that a module-state initializer may read only earlier state.
+
+### Build settings
+
+`export setting lowest: Level = Trace` declares a constant of its module whose value a build may change, by `--set std/log.lowest=Warn` or in `vyrn.json` (tooling.md).
+
+- The type is `Bool`, an integer type, or a union of types with no fields. The default is a literal or the name of a member.
+- Only its own module reads it, as module state. An import of it is refused: export a function that returns it. `setting` is a name everywhere else.
+- A value the type does not hold, and a setting or a module that does not exist, are errors before the program is checked.
+- An `if` whose condition is a constant keeps only the branch it takes. A condition is a constant where it is built from literals, module `let`s with constant initializers, settings, comparisons, `&&`, `||`, `!`, `match` and calls of functions with no type parameter whose body is one `return` of the same. Both branches are checked all the same.
+- A call of a function whose body is empty after that is left out, with the values made only for its arguments. A value whose making calls anything that writes, reads state, waits or can stop the program is still made.
 
 ### Annotations
 

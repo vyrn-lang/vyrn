@@ -375,6 +375,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "test",
     "bench",
     "contract",
+    "setting",
     "to",
     "as",
     "from",

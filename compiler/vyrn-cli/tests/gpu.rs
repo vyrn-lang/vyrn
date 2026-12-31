@@ -1,7 +1,7 @@
 //! Kernels on the Vulkan devices of this machine: the programs of `tests/gpu/` print what they
 //! print on the CPU, `kernels` with the shared kernels of `std/kerneltests` among them, and
 //! each module `std/spirv` writes is valid. A device that promises less of `Float32` runs only what
-//! a program asks for by `--set native-float`.
+//! a program asks for by `--set std/spirv.nativeFloat=true`.
 //!
 //! What needs `spirv-val` or a driver is ignored: run it with
 //! `cargo test --release -p vyrn-cli --test gpu -- --ignored --nocapture`. Mesa's `lavapipe`
@@ -95,7 +95,11 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "totals.vyrn",
         "records.vyrn",
     ] {
-        for words in modules(&dir, &program(src), &["--set", "native-float"]) {
+        for words in modules(
+            &dir,
+            &program(src),
+            &["--set", "std/spirv.nativeFloat=true"],
+        ) {
             validate(&dir, &words);
             validate(&dir, &gpu::adapt(&words, Floats::default()).unwrap());
             assert_eq!(local_size(&words), Some([group, 1, 1]), "{src}");
@@ -122,7 +126,7 @@ fn local_size(words: &[u32]) -> Option<[u32; 3]> {
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
 /// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
 /// ran on the CPU in silence fails here. `FloatGpu.open()` is `None` where the device does not
-/// promise the CPU's results, and `--set native-float` opens it there.
+/// promise the CPU's results, and `--set std/spirv.nativeFloat=true` opens it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
 fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
@@ -176,7 +180,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             assert!(out.status.success(), "{}", norm(&out.stderr));
             exe
         };
-        let (exe, any) = (built(&[]), built(&["--set", "native-float"]));
+        let (exe, any) = (built(&[]), built(&["--set", "std/spirv.nativeFloat=true"]));
         let (cpu, ran, tried) = run(vyrn().arg("run").arg(&src), "off");
         let opened = |n: usize| usize::from(n > 0);
         assert_eq!((ran, tried), (0, opened(ints) + opened(floats)), "{name}");
@@ -199,27 +203,6 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
                 assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
             }
         }
-    }
-}
-
-#[test]
-fn a_setting_no_translator_reads_is_refused() {
-    let dir = scratch("gpu-settings");
-    let out = dir.join("fills.wasm");
-    for (set, says) in [
-        ("native-float", ""),
-        (
-            "native-float,native-flot",
-            "error: the program's translators read no setting `native-flot`, only `native-float`\n",
-        ),
-    ] {
-        let _ = std::fs::remove_file(&out);
-        let built = (vyrn().args(["build", "--target", "wasm", "--set", set, "-o"]))
-            .args([&out, &program("fills.vyrn")])
-            .output()
-            .expect("vyrn build");
-        assert_eq!(norm(&built.stderr), says, "{set}");
-        assert_eq!(out.exists(), says.is_empty(), "{set}");
     }
 }
 
@@ -252,7 +235,12 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
     };
     for (open, of, flags, runs) in [
         ("FloatGpu", "Float32", &[][..], false),
-        ("FloatGpu", "Float32", &["--set", "native-float"], true),
+        (
+            "FloatGpu",
+            "Float32",
+            &["--set", "std/spirv.nativeFloat=true"],
+            true,
+        ),
         // A module with no `Float32` asks for no control.
         ("Gpu", "Int32", &[], true),
     ] {

@@ -929,9 +929,8 @@ a generator (`gen::translate`), with the same cache, so a kernel seen before cos
 no run. The bodies are emitted on many threads, and a translation waits for the
 merge: the emitter leaves a hole for the bytes and their size
 (`Const::Translated`), and `Made::translation` fills it once per translator and
-code. `--set name,..` gives a build names a translator reads in
-`CheckedCode.settings`. Its answer states each it reads (`Translation.reading`), and the
-build refuses any other name.
+code. A translator reads what a build chooses from a `setting` of its own module, as any module
+does (Build settings).
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
 integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
@@ -965,7 +964,7 @@ that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
 three: NVIDIA's 610.88 lacks the first. So the host passes the module through
 `vyrn_gpu_adapt` (`gpu.c`), which refuses such a device, or removes what it
-lacks where `--set native-float` marked the module.
+lacks where `--set std/spirv.nativeFloat=true` marked the module.
 
 ### A kernel called from a program
 
