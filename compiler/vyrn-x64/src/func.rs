@@ -15,6 +15,7 @@ use crate::asm::{
 };
 use crate::divide;
 use crate::homes::{self, is_float, Home};
+use crate::inline;
 use crate::module::Module;
 use wasmparser::{BlockType, MemArg, Operator, ValType};
 
@@ -224,23 +225,14 @@ fn on_stack(params: &[ValType]) -> Result<usize, String> {
 /// Writes the module's own function `k`.
 pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
-    let mut locals: Vec<ValType> = ty.params().to_vec();
-    let body = &m.bodies[k];
-    let bad = |e: wasmparser::BinaryReaderError| e.to_string();
-    for l in body.get_locals_reader().map_err(bad)? {
-        let (n, t) = l.map_err(bad)?;
-        locals.extend(std::iter::repeat_n(t, n as usize));
-    }
-    let mut ops = Vec::new();
+    let (locals, ops) = inline::body(m, k)?;
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
     let mut out = 0;
     let mut vector = locals.contains(&ValType::V128);
-    for op in body.get_operators_reader().map_err(bad)? {
-        let op = op.map_err(bad)?;
-        let at = ops.len();
+    for (at, op) in ops.iter().enumerate() {
         ends.push(0);
-        match &op {
+        match op {
             Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => open.push(at),
             Operator::Else => {
                 let start = open.pop().ok_or("an `else` with no `if`")?;
@@ -268,7 +260,6 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
             | Operator::F64x2Splat => vector = true,
             _ => {}
         }
-        ops.push(op);
     }
     let found = homes::find(&ops, &ends, &locals, ty.params().len());
     let unit = if vector { 16 } else { 8 };

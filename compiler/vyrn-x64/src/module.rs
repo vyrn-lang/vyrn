@@ -1,5 +1,6 @@
 //! The finished module as the generator reads it.
 
+use crate::inline::Small;
 use wasmparser::{
     CompositeInnerType, ConstExpr, DataKind, ExternalKind, FuncType, FunctionBody, Operator,
     Parser, Payload, TypeRef, ValType,
@@ -24,6 +25,8 @@ pub struct Module<'a> {
     /// The types of the module's own functions, whose indices follow the imports'.
     pub funcs: Vec<u32>,
     pub bodies: Vec<FunctionBody<'a>>,
+    /// Each of them that may stand in its callers.
+    pub small: Vec<Option<Small<'a>>>,
     pub globals: Vec<Global>,
     /// Whether an address has 64 bits.
     pub wide: bool,
@@ -41,6 +44,7 @@ impl<'a> Module<'a> {
             imports: Vec::new(),
             funcs: Vec::new(),
             bodies: Vec::new(),
+            small: Vec::new(),
             globals: Vec::new(),
             wide: false,
             pages: (0, None),
@@ -115,6 +119,9 @@ impl<'a> Module<'a> {
                 _ => {}
             }
         }
+        m.small = (0..m.bodies.len())
+            .map(|k| Small::of(&m, k))
+            .collect::<Result<_, _>>()?;
         Ok(m)
     }
 

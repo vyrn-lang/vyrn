@@ -10,6 +10,7 @@ mod divide;
 mod elf;
 mod func;
 mod homes;
+mod inline;
 mod module;
 pub mod object;
 pub mod packed;
