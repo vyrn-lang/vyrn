@@ -968,6 +968,7 @@ examples/joinedcalls.vyrn	callsWhatFails	no, it calls `share`, which is not trap
 examples/joinedcalls.vyrn	sumOfSome	yes	yes, emulated Int64
 examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
+examples/joinedcalls.vyrn	storesVectors	no, it keeps an index check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
 examples/joinedloops.vyrn	note	yes	no, its effect set is module-state
 examples/joinedloops.vyrn	double	yes	yes, emulated Int64
@@ -2169,7 +2170,7 @@ examples/simdint.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdint.vyrn	opaque	yes	yes, native
 examples/simdint.vyrn	minLanes	yes	no, the value of line 20 is Simd<Int32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/simdint.vyrn	maxLanes	yes	no, the value of line 29 is Simd<Int32, 4>, not an integer, Float32, Bool or a read array or record of them
-examples/simdint.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/simdint.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/simdlanes.vyrn	checkInt8	no, it keeps an index check	no, its effect set is alloc
 examples/simdlanes.vyrn	checkInt16	no, it keeps an index check	no, its effect set is alloc
 examples/simdlanes.vyrn	checkInt32	no, it keeps an index check	no, its effect set is alloc
@@ -2186,7 +2187,7 @@ examples/simdmem.vyrn	mlanes	yes	no, its effect set is write-output
 examples/simdmem.vyrn	reduce	yes	no, its effect set is write-output
 examples/simdmem.vyrn	select	yes	no, `m` is Mask32x4, not an integer, Float32, Bool or a read array or record of them
 examples/simdmem.vyrn	abs	yes	no, the value of line 39 is Float64, and WGSL has no 64-bit float
-examples/simdmem.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/simdmem.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/simdmem2.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdmem2.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/simdoob.vyrn	idx	yes	yes, emulated Int64
@@ -2203,11 +2204,13 @@ examples/simdsizes.vyrn	main	no, it calls a function value	no, its effect set is
 examples/simdsizes.vyrn	both	no, it keeps an index check	no, its effect set is alloc
 examples/simdsizes.vyrn	memory	no, it keeps an index check	no, its effect set is alloc
 examples/simdsizes.vyrn	ops	yes	no, `add` is Simd<Float32, 16>, not an integer, Float32, Bool or a read array or record of them
+examples/simdstoredindex.vyrn	picked	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/simdstoredindex.vyrn	main	no, it calls `picked`, which is not trap-free	no, its effect set is alloc, write-output
 examples/simdwide.vyrn	lanes	yes	no, its effect set is write-output
 examples/simdwide.vyrn	both	yes	no, its effect set is write-output
 examples/simdwide.vyrn	min1	yes	no, `a` is Float64, and WGSL has no 64-bit float
 examples/simdwide.vyrn	max1	yes	no, `a` is Float64, and WGSL has no 64-bit float
-examples/simdwide.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/simdwide.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/sizedints.vyrn	wrap32	yes	yes, native
 examples/sizedints.vyrn	main	yes	no, its effect set is write-output
 examples/sizedplaces.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
