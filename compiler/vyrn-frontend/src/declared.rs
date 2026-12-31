@@ -653,13 +653,14 @@ pub fn owns_heap(ty: &Type, types: &dyn Decls) -> bool {
 /// [`owns_heap`], with each type parameter owning heap where `params_own`,
 /// as the `String` [`Owned::standing`] puts in its place would.
 fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
-    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<String>, params_own: bool) -> bool {
-        // A name that reaches itself owns heap: the recursive field must be
-        // boxed. A depth limit here answered `false` for `type Tree` and leaked
+    fn go(ty: &Type, types: &dyn Decls, seen: &mut Vec<Type>, params_own: bool) -> bool {
+        // A type that reaches itself owns heap: the recursive field must be
+        // boxed. It is met at its arguments, since `Two<Two<Int64>>` nests and
+        // does not recur. A depth limit here answered `false` for `type Tree` and leaked
         // every tree's boxes; do not bring one back.
         // `String` names no declaration a program holds and owns its block.
         if let (Type::Named(n) | Type::App(Head::Decl(n), _), false) = (ty, ty.is_string()) {
-            if seen.iter().any(|x| x == n) {
+            if seen.contains(ty) {
                 return true;
             }
             // An undeclared name owns nothing. `Code` is such a name: a handle
@@ -680,7 +681,7 @@ fn owns_heap_as(ty: &Type, types: &dyn Decls, params_own: bool) -> bool {
             {
                 return true;
             }
-            seen.push(n.to_string());
+            seen.push(ty.clone());
             // `type A = B` names `B`'s values, which `B`'s own `release` ends.
             let r = match (ty, &d.base) {
                 (Type::Named(_), b @ (Type::Named(_) | Type::App(Head::Decl(_), _))) => {

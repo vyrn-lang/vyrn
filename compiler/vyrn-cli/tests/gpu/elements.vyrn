@@ -1,0 +1,100 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+/// Records as what a kernel answers, reads, stores and passes on. Their fields are of each width, so
+/// a record's order in memory is not the one it declares, and some bytes are no field's.
+type Point = { y: Int32, x: Int64 }
+type Turned = { x: Int64, y: Int32 }
+type Mark = { on: Bool, size: UInt8, tone: Int16 }
+type Vertex = { id: Int32, mark: Mark, at: Point }
+type One = { n: UInt8 }
+type Pair<T> = { a: T, b: T }
+type Small = Int32 where value >= 0 && value < 200
+type Range = { lo: Int64, hi: Int64, by: Small } where lo <= hi
+
+fn vertex(i: Int64) -> Vertex {
+    let mut p = Point { x: i * 1000003, y: Int32(i) * 7 }
+    let old = p
+    p.x = p.x + old.x
+    p.y += Int32(old.x)
+    let m = Mark { on: i % 3 == 0, size: UInt8(i), tone: Int16(0 - i * 300) }
+    return Vertex { at: p, mark: if i % 2 == 0 { m } else { Mark { on: true, size: 1, tone: 2 } }, id: Int32(i) }
+}
+
+fn moved(v: Vertex, by: Int64) -> Vertex {
+    let mut out = v
+    out.at = Point { x: v.at.x + by, y: v.at.y - 1 }
+    return out
+}
+
+fn swapped(i: Int64) -> Turned {
+    let p = Point { x: i, y: 3 }
+    let mut t: Turned = p
+    t.x += 1
+    return Turned { x: t.x * 1000 + p.x, y: t.y * 10 + p.y }
+}
+
+fn flip<T>(p: Pair<T>) -> Pair<T> {
+    return Pair { a: p.b.copy(), b: p.a.copy() }
+}
+
+/// The element of `xs` that is largest by `n`, taken whole in a loop.
+fn best(xs: read Array<Pair<Int64>>, n: Int64) -> Pair<Int64> {
+    let mut out = xs[0]
+    for x in xs {
+        if (x.a * n) % 17 > (out.a * n) % 17 {
+            out = x
+        }
+    }
+    return out
+}
+
+fn range(i: Int64) -> Range {
+    return Range { lo: i, hi: i * i - 6, by: Small(Int32(i * 30)) }
+}
+
+/// Changes an element through a `modify` parameter.
+fn step(p: modify Point, by: Int64) {
+    p.x += by
+    if p.x > 40 {
+        p = Point { x: 0 - p.x, y: p.y + 1 }
+    }
+}
+
+fn show(v: Vertex) -> String {
+    return "\{v.at.x} \{v.at.y} \{v.mark.on} \{v.mark.size} \{v.mark.tone} \{v.id}"
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let vs = dev.fill(70, vertex)
+    for v in vs { print(show(v)) }
+    for v in dev.map(vs, v -> moved(v, 5)) { print(show(v)) }
+    for v in dev.fill(70, i -> vs[69 - i]) { print(show(v)) }
+    for tone in dev.fill(9, i -> vs[i].mark.tone) { print("\{tone}") }
+    for one in dev.fill(3, i -> One { n: UInt8(i + 254) }) { print("\{one.n}") }
+    for t in dev.fill(3, swapped) { print("\{t.x} \{t.y}") }
+
+    let kept = dev.keep(70, vertex)
+    let more = dev.keep(70, i -> moved(kept[i], kept[69 - i].at.x))
+    print(show(more[2]))
+    let none = Vertex { at: Point { x: 0, y: 0 }, mark: Mark { on: false, size: 0, tone: 0 }, id: 0 }
+    print(show(dev.reduceKept(more, none, (a, b) -> moved(a, b.at.x))))
+
+    let pairs = dev.fill(40, i -> Pair { a: i * 7919 % 101, b: i })
+    for p in dev.fill(6, n -> flip(best(pairs, n + 1))) { print("\{p.a} \{p.b}") }
+
+    let mut points = dev.fill(200, i -> Point { x: i % 50, y: Int32(i) })
+    parallel i in dev.lanes(points.length) {
+        step(points[i], 3)
+        if i % 2 == 0 { points[i].y = points[i].y * 2 }
+        if i % 7 == 0 { points[i] = Point { x: Int64(points[i].y), y: 9 } }
+    }
+    for p in points { print("\{p.x} \{p.y}") }
+
+    for r in dev.fill(4, i -> range(i + 3)) { print("\{r.lo} \{r.hi} \{r.by}") }
+    // The last lane makes a `Range` that its rule refuses.
+    for r in dev.fill(4, i -> range(5 - i)) { print("\{r.lo} \{r.hi} \{r.by}") }
+    return 0
+}

@@ -147,6 +147,46 @@ fn chain<D: Kernels>(dev: D, n: Int64) {
     print("chain \{n}: fill \{row(copied)}, keep \{row(kept)}, same results: \{same}")
 }
 
+type Colour = { red: Float32, green: Float32, blue: Float32, alpha: Float32 }
+
+/// The colour of pixel `i`, after enough turns that the work on it counts.
+fn colour(i: Int64) -> Colour {
+    let mut c = Colour { red: Float32(i % 2048) * 0.0004, green: Float32(i / 2048) * 0.0004, blue: 0.5, alpha: 1.0 }
+    for turn in 0..50 {
+        c = Colour { red: c.red * c.red + c.green * 0.25, green: c.green * c.blue + 0.125, blue: c.red * 0.5 + 0.25, alpha: c.alpha }
+    }
+    return c
+}
+
+/// Pixels of four numbers by one kernel that gives a record, by one kernel for each number, and
+/// by a loop that stores the records.
+fn colours<D: Kernels>(dev: D, n: Int64) {
+    let mut whole: Array<Int64> = []
+    let mut parts: Array<Int64> = []
+    let mut stored: Array<Int64> = []
+    let mut held = oneFill(n, i -> Colour { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 })
+    let mut same = true
+    for turn in 0..11 {
+        let a = monotonic()
+        let all = dev.fill(n, colour)
+        let b = monotonic()
+        let red = dev.fill(n, i -> colour(i).red)
+        let green = dev.fill(n, i -> colour(i).green)
+        let blue = dev.fill(n, i -> colour(i).blue)
+        let alpha = dev.fill(n, i -> colour(i).alpha)
+        let c = monotonic()
+        whole.push(b - a)
+        parts.push(c - b)
+        parallel i in dev.lanes(n) { held[i] = colour(i) }
+        stored.push(monotonic() - c)
+        for i in 0..n {
+            let one = Colour { red: red[i], green: green[i], blue: blue[i], alpha: alpha[i] }
+            if all[i] != one || held[i] != one { same = false }
+        }
+    }
+    print("colours \{n}: one kernel \{row(whole)}, a kernel for each number \{row(parts)}, a loop that stores \{row(stored)}, same results: \{same}")
+}
+
 /// How many steps `at` takes to 1: `most` at the most.
 fn steps(at: Int64, most: Int64) -> Int64 {
     let mut k = at
@@ -291,6 +331,7 @@ fn main() -> Int64 {
     if let Some(dev) = FloatGpu.open() {
         for n in sizes {
             compare(dev, "mandelbrot", n, mandel)
+            colours(dev, n)
         }
     } else {
         print("no GPU that computes Float32 exactly")

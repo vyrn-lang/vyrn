@@ -422,6 +422,38 @@ prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
 and `examples/joinedmaps.vyrn` say of each function what stays.
 
+### Copies read in place
+
+`vyrn_lower::join::copies` runs before the loops are joined, and again after. Where a
+body only reads a copy, the copy is not made: its name becomes a borrow of the original,
+and its releases go. Two clauses in std say that a builtin's answer is such a copy:
+
+- `value == self`, as `Copy.copy` states it: the answer is the argument.
+- `value.length == self.length && all(i in 0..value.length, value[i] == self.nth(i))`,
+  as `Map.keys` states it: the answer holds the items that a walk of the argument meets.
+  A read of item `i` of the copy is then a read of item `i` of the original.
+
+The pass reads the clause and names no type. It leaves a copy as written if
+
+- a row hands the copy on, stores it, returns it, changes it or captures it,
+- a row before the last read of the copy may change or release the original, or waits,
+- the original is module state,
+- the copy or its release runs a function that the program declares,
+- the clause has a bound, as `where K: LawfulHash`, that the types do not meet. Among the
+  keys std has, the integers of each size and `String` meet it, and `Bool` does not.
+
+No row moves, so a loop that ends early, prints or fails does the same as before. `for k
+in m` over a map takes its keys as `m.keys()` does, so a loop that stores into `m` keeps
+its copy and any other walks the map. `examples/readinplace.vyrn` says of each function
+what stays.
+
+A map from which a key was removed has a hole at that key's place, and a read of its item
+`i` finds the item past the holes. The emitter asks before the loop whether the map has
+any (`Fn_::core_loops`). If the loop only moves and computes values of one wasm local, it
+is written twice, and the one for a map without holes asks nothing in its turns, so clang
+can vectorize it. A loop that calls a function, holds a loop, runs a check or releases a
+value is written once and asks at each turn. `examples/holedwalks.vyrn` runs both forms.
+
 ## The kernel: three judgments over the core
 
 The kernel knows no surface syntax. It judges core bodies.
@@ -966,8 +998,9 @@ compiler holds no GPU knowledge. `std/spirv` is one such library, and
 reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
 calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
-once per target. A record is each scalar and array it holds, in field order
-(`verdict::leaves`). Each check no pass proved is an `If` around a `Fail`. The
+once per target. A record is each scalar and array it holds, in memory order
+(`verdict::leaves`), so a function answers one value per number of its result, and an array of
+records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 
 `with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
@@ -979,7 +1012,7 @@ code. A translator reads what a build chooses from a `setting` of its own module
 does (Build settings).
 
 Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that is no
-integer, `Bool`, `Float32` or `read` array or record of them, a call it cannot
+integer, `Bool` or `Float32`, record of them or `read` array of either, a call it cannot
 resolve, and allocation. A function's `name` and `file` are the same on every machine for one of std, so a
 translator may write its machine's own instruction where a program calls that function
 (`examples/translator.vyrn`); std/spirv replaces none, because the results may differ from the
@@ -1029,7 +1062,8 @@ one way from a kernel to a device: the emitter knows no GPU and no import of its
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
 size, where the memory's number is, and then for each binding its address, its length and
-its role: read, results, or changed in place (`std/c/gpu.h`). `how` is 0 where the results
+its role: read, results, or changed in place (`std/c/gpu.h`), with a bit for elements a
+kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies. `how` is 0 where the results
 come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and

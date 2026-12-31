@@ -16,8 +16,8 @@ summary: allocating rows 4 (1 in loops), growing rows 5 (0 in loops), copies 0 (
   solarMass: trap-free: yes; kernel: no, the value of line 36 is Float64, and WGSL has no 64-bit float
   daysPerYear: trap-free: yes; kernel: no, the result is Float64, and WGSL has no 64-bit float
   system: trap-free: yes; kernel: no, its effect set is alloc
-  offsetMomentum: trap-free: no, it keeps an index check at line 97; kernel: no, `bodies` is Array<Body>, not an integer, Float32, Bool or a read array or record of them
-  energy: trap-free: yes, the logic kernel proves its 15 removed checks; kernel: no, `b` is Array<Body>, not an integer, Float32, Bool or a read array or record of them
-  advance: trap-free: yes, the logic kernel proves its 29 removed checks; kernel: no, `bodies` is Array<Body>, not an integer, Float32, Bool or a read array or record of them
+  offsetMomentum: trap-free: no, it keeps an index check at line 97; kernel: no, `bodies` is Array<Body>, and WGSL has no 64-bit float
+  energy: trap-free: yes, the logic kernel proves its 15 removed checks; kernel: no, `b` is Array<Body>, and WGSL has no 64-bit float
+  advance: trap-free: yes, the logic kernel proves its 29 removed checks; kernel: no, `bodies` is Array<Body>, and WGSL has no 64-bit float
   integrate: trap-free: no, it calls `offsetMomentum` at line 155, which is not trap-free; kernel: no, its effect set is alloc
   main: trap-free: no, it calls `offsetMomentum` at line 169, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state
