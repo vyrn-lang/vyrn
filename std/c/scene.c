@@ -37,7 +37,7 @@
     X(vkResetFences) X(vkWaitForFences) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkQueueSubmit) X(vkDeviceWaitIdle) \
     X(vkCmdBeginRenderingKHR) X(vkCmdEndRenderingKHR) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdDraw) X(vkCmdPipelineBarrier) X(vkCmdBlitImage) X(vkCmdCopyImageToBuffer) \
-    X(vkCmdCopyBufferToImage) X(vkQueueWaitIdle)
+    X(vkCmdCopyBufferToImage) X(vkQueueWaitIdle) X(vkCmdPushConstants)
 #define WINDOW_FUNCTIONS \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
 
@@ -55,6 +55,12 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 /* The bindings a shader has (`std/spirv`): in set 0 the slots and arrays, and in set 1 the list of
    pictures and the ways to read one. A `Picture` is 4 times its place in the list and its way. */
 #define MOST_ARRAYS 15
+/* The binding of set 0 where a shader leaves the number of a text for a check that failed. Each
+   pipeline has its own word, as far from the next as any device asks. */
+#define REPORTS 15
+#define APART 256
+/* The most patches of one command that every device takes. */
+#define MOST_PATCHES 65535
 #define MOST_PICTURES 64
 #define MOST_PIPELINES 1024
 #define SETS 256
@@ -96,7 +102,7 @@ struct frame {
     VkCommandBuffer commands;
     VkFence done;
     VkSemaphore taken;
-    struct room* rooms;
+    struct room *rooms, *reports;
     struct sets *sets, *lists;
 };
 
@@ -111,6 +117,8 @@ struct scene {
     VkSampler samplers[4];
     VkPipeline pipelines[MOST_PIPELINES];
     int32_t styles[MOST_PIPELINES];
+    /* The modules, for the texts of their checks, with their words first. */
+    uint32_t* modules[MOST_PIPELINES];
     int32_t pipeline_count;
     /* The pictures a program draws into, and the one that is shown. */
     struct picture pictures[MOST_PICTURES], screen;
@@ -127,7 +135,7 @@ struct scene {
     VkImage shown[MOST_SHOWN];
     VkSemaphore finished[MOST_SHOWN];
     uint32_t shown_count, at, wide, high;
-    bool stale, open, broken;
+    bool stale, open, broken, failed;
     /* Where the last frame of a renderer with no window is copied to. */
     struct room* back;
     /* When it opened, the frame before began, and the one now. */
@@ -504,13 +512,17 @@ static void close_scene(struct scene* s) {
             drop_room(f->rooms);
             f->rooms = next;
         }
+        if (f->reports) drop_room(f->reports);
         drop_sets(f->sets);
         drop_sets(f->lists);
         if (f->taken) vkDestroySemaphore(g_device, f->taken, NULL);
         if (f->done) vkDestroyFence(g_device, f->done, NULL);
         if (f->pool) vkDestroyCommandPool(g_device, f->pool, NULL);
     }
-    for (int32_t i = 0; i < s->pipeline_count; i++) vkDestroyPipeline(g_device, s->pipelines[i], NULL);
+    for (int32_t i = 0; i < s->pipeline_count; i++) {
+        vkDestroyPipeline(g_device, s->pipelines[i], NULL);
+        free(s->modules[i]);
+    }
     for (int32_t i = 0; i < s->picture_count; i++) drop_picture(&s->pictures[i]);
     drop_picture(&s->screen);
     drop_picture(&s->blank);
@@ -527,23 +539,26 @@ static void close_scene(struct scene* s) {
     free(s);
 }
 
-static bool new_frame(struct frame* f) {
+static bool new_frame(const struct scene* s, struct frame* f) {
     const VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, g_gpu.family};
     const VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
     const VkSemaphoreCreateInfo semaphore = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     if (!good(vkCreateCommandPool(g_device, &pool, NULL, &f->pool), "vkCreateCommandPool")) return false;
     const VkCommandBufferAllocateInfo commands = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, f->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    f->reports = new_room(s, MOST_PIPELINES * APART, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    if (!f->reports) return false;
+    memset(f->reports->at, 0, MOST_PIPELINES * APART);
     return good(vkAllocateCommandBuffers(g_device, &commands, &f->commands), "vkAllocateCommandBuffers") &&
            good(vkCreateFence(g_device, &fence, NULL, &f->done), "vkCreateFence") &&
            good(vkCreateSemaphore(g_device, &semaphore, NULL, &f->taken), "vkCreateSemaphore");
 }
 
 static bool new_layout(struct scene* s) {
-    VkDescriptorSetLayoutBinding some[MOST_ARRAYS] = {0};
-    for (uint32_t i = 0; i < MOST_ARRAYS; i++)
+    VkDescriptorSetLayoutBinding some[MOST_ARRAYS + 1] = {0};
+    for (uint32_t i = 0; i <= MOST_ARRAYS; i++)
         some[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL};
     VkDescriptorSetLayoutCreateInfo set = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    set.bindingCount = MOST_ARRAYS;
+    set.bindingCount = MOST_ARRAYS + 1;
     set.pBindings = some;
     if (!good(vkCreateDescriptorSetLayout(g_device, &set, NULL, &s->layout_of_set), "vkCreateDescriptorSetLayout")) return false;
     /* Bit 0 of a way: the nearest pixel and no mean of four. Bit 1: the picture repeats. */
@@ -566,6 +581,9 @@ static bool new_layout(struct scene* s) {
     VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.setLayoutCount = 2;
     layout.pSetLayouts = both;
+    const VkPushConstantRange first = {g_gpu.meshes ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
+    layout.pushConstantRangeCount = 1;
+    layout.pPushConstantRanges = &first;
     return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout");
 }
 
@@ -589,7 +607,7 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     s->into = -2;
     static const uint32_t black = 0xff000000;
     bool made = new_layout(s) && filled_picture(s, &s->blank, &black, 1, 1, true);
-    for (int i = 0; made && i < AHEAD; i++) made = new_frame(&s->frames[i]);
+    for (int i = 0; made && i < AHEAD; i++) made = new_frame(s, &s->frames[i]);
     if (made && system && !g_gpu.shows) {
         made = because("the GPU's driver shows nothing in a window");
     } else if (made && system) {
@@ -634,6 +652,7 @@ double vyrn_scene_tell(int64_t id, int32_t what) {
     case VYRN_SCENE_STEP: return s->now - s->before;
     case VYRN_SCENE_SYNC: return s->got_sync;
     case VYRN_SCENE_SAMPLES: return s->samples;
+    case VYRN_SCENE_FAILED: return s->failed;
     case VYRN_SCENE_MESH: return g_gpu.meshes && vkCmdDrawMeshTasksEXT != NULL;
     }
     return 0;
@@ -647,15 +666,18 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     size_t len = (size_t)n;
     if (!g_gpu.pick(g_gpu.gpu, &code, &len)) return because("the GPU has no form of the shaders to run") - 1;
     /* A module is words, and the program's bytes may lie anywhere. */
-    uint32_t* words = malloc(len);
+    uint32_t* words = malloc(len + 4);
     if (!words) return -1;
-    memcpy(words, code, len);
+    words[0] = (uint32_t)(len / 4);
+    memcpy(words + 1, code, len);
     info.codeSize = len;
-    info.pCode = words;
+    info.pCode = words + 1;
     VkShaderModule module;
     const bool loaded = good(vkCreateShaderModule(g_device, &info, NULL, &module), "vkCreateShaderModule");
-    free(words);
-    if (!loaded) return -1;
+    if (!loaded) {
+        free(words);
+        return -1;
+    }
     const bool mesh = style & VYRN_STYLE_MESH, blend = style & (VYRN_STYLE_MIXED | VYRN_STYLE_ADDED);
     const VkPipelineShaderStageCreateInfo stages[2] = {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, mesh ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, module, VYRN_ENTRY_CORNER, NULL},
@@ -708,7 +730,11 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     all.layout = s->layout;
     const bool made = good(vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1, &all, NULL, &s->pipelines[s->pipeline_count]), "vkCreateGraphicsPipelines");
     vkDestroyShaderModule(g_device, module, NULL);
-    if (!made) return -1;
+    if (!made) {
+        free(words);
+        return -1;
+    }
+    s->modules[s->pipeline_count] = words;
     s->styles[s->pipeline_count] = style;
     return s->pipeline_count++;
 }
@@ -747,6 +773,30 @@ static void empty(struct sets* d) {
     }
 }
 
+/* The text `id` of a module (`OpString`), which has its words first. */
+static const char* text_of(const uint32_t* module, uint32_t id) {
+    for (uint32_t at = 6; at < module[0];) {
+        const uint32_t len = module[at] >> 16;
+        if ((module[at] & 0xffff) == 7 && module[at + 1] == id) return (const char*)&module[at + 2];
+        if (!len) break;
+        at += len;
+    }
+    return "a check of a shader failed";
+}
+
+/* Whether every check of the shaders passed in the frame `f`, which is done. */
+static bool passed(struct scene* s, struct frame* f) {
+    for (int32_t i = 0; i < s->pipeline_count; i++) {
+        uint32_t* word = (uint32_t*)(f->reports->at + i * APART);
+        if (!*word) continue;
+        because("%s", text_of(s->modules[i], *word));
+        *word = 0;
+        s->failed = true;
+        return false;
+    }
+    return true;
+}
+
 bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
     struct scene* s = find(id);
     if (!s) return false;
@@ -755,7 +805,7 @@ bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
     /* From here on a failure leaves the frame half done, so there is no other. */
     s->broken = true;
     struct frame* f = &s->frames[s->turn % AHEAD];
-    if (!good(vkWaitForFences(g_device, 1, &f->done, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return false;
+    if (!good(vkWaitForFences(g_device, 1, &f->done, VK_TRUE, UINT64_MAX), "vkWaitForFences") || !passed(s, f)) return false;
     if (s->surface) {
         if (s->stale || (uint32_t)wide != s->wide || (uint32_t)high != s->high) {
             if (!new_chain(s, (uint32_t)wide, (uint32_t)high)) return false;
@@ -921,7 +971,7 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     if (!s || s->into == -2) return 0;
     struct frame* f = &s->frames[s->turn % AHEAD];
     const uint8_t* memory = (const uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
-    const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS), list_of(s, f)};
+    const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS + 1), list_of(s, f)};
     if (!sets[0] || !sets[1]) return 0;
     VkDescriptorBufferInfo arrays[MOST_ARRAYS];
     uint32_t n = 0;
@@ -937,15 +987,24 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
         r->used += (len + 4 + 255) & ~(VkDeviceSize)255;
         if (r->used > r->size) r->used = r->size;
     }
-    VkWriteDescriptorSet writes[MOST_ARRAYS];
+    VkWriteDescriptorSet writes[MOST_ARRAYS + 1];
     for (uint32_t i = 0; i < MOST_ARRAYS; i++) {
         if (i >= n) arrays[i] = arrays[0];
         writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, sets[0], i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &arrays[i], NULL};
     }
-    vkUpdateDescriptorSets(g_device, MOST_ARRAYS, writes, 0, NULL);
+    const VkDescriptorBufferInfo report = {f->reports->buffer, (VkDeviceSize)s->pipeline * APART, 4};
+    writes[MOST_ARRAYS] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, sets[0], REPORTS, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &report, NULL};
+    vkUpdateDescriptorSets(g_device, MOST_ARRAYS + 1, writes, 0, NULL);
     vkCmdBindPipeline(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipelines[s->pipeline]);
     vkCmdBindDescriptorSets(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->layout, 0, 2, sets, 0, NULL);
-    if (s->styles[s->pipeline] & VYRN_STYLE_MESH) vkCmdDrawMeshTasksEXT(f->commands, (uint32_t)s->count, 1, 1);
+    if (s->styles[s->pipeline] & VYRN_STYLE_MESH)
+        for (uint32_t from = 0, left = (uint32_t)s->count; left;) {
+            const uint32_t n = left < MOST_PATCHES ? left : MOST_PATCHES;
+            vkCmdPushConstants(f->commands, s->layout, VK_SHADER_STAGE_MESH_BIT_EXT, 0, 4, &from);
+            vkCmdDrawMeshTasksEXT(f->commands, n, 1, 1);
+            from += n;
+            left -= n;
+        }
     else vkCmdDraw(f->commands, (uint32_t)s->count, 1, 0, 0);
     return 1;
 }
@@ -983,6 +1042,8 @@ bool vyrn_scene_end(int64_t id) {
         const VkMemoryBarrier host = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
         vkCmdPipelineBarrier(f->commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &host, 0, NULL, 0, NULL);
     }
+    const VkMemoryBarrier reports = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT};
+    vkCmdPipelineBarrier(f->commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &reports, 0, NULL, 0, NULL);
     if (!good(vkEndCommandBuffer(f->commands), "vkEndCommandBuffer")) return false;
     const VkPipelineStageFlags all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -1020,6 +1081,7 @@ bool vyrn_scene_read(int64_t id, uint32_t* pixels, int64_t n) {
     struct scene* s = find(id);
     if (!s || !s->back || !s->turn || s->open || n < (int64_t)s->screen.wide * s->screen.high) return because("there is no picture to read");
     if (!good(vkWaitForFences(g_device, 1, &s->frames[(s->turn - 1) % AHEAD].done, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return false;
+    if (!passed(s, &s->frames[(s->turn - 1) % AHEAD])) return false;
     const uint16_t* from = (const uint16_t*)s->back->at;
     for (int64_t i = 0; i < (int64_t)s->screen.wide * s->screen.high; i++, from += 4) pixels[i] = shown(from[0]) << 16 | shown(from[1]) << 8 | shown(from[2]);
     return true;

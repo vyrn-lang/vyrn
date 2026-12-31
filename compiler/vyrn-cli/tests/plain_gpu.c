@@ -1,5 +1,5 @@
 /* The Vulkan loader at REAL_VULKAN, but no device has integers of 64 bits, or arrays of 16 or 8,
-   as on many phones. With REFUSES_DRAWING set, no device opens that would draw. */
+   or mesh shaders, as on many phones. With REFUSES_DRAWING set, no device opens that would draw. */
 #define _GNU_SOURCE
 #include "../../../std/c/gpu.h"
 #include "../../../std/c/gpu_vk.h"
@@ -14,6 +14,7 @@ static PFN_vkGetInstanceProcAddr real;
 static PFN_vkGetDeviceProcAddr device_function;
 static PFN_vkGetPhysicalDeviceFeatures2 features;
 static PFN_vkCreateDevice create_device;
+static PFN_vkEnumerateDeviceExtensionProperties extensions;
 static PFN_vkCreateShaderModule create_module;
 
 /* The structure of type `type` in the chain `at`, or NULL. */
@@ -34,6 +35,13 @@ static void VKAPI_PTR fewer_features(VkPhysicalDevice device, VkPhysicalDeviceFe
     VkPhysicalDeviceVulkan12Features* v12 = linked(has, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
     if (v11) v11->storageBuffer16BitAccess = 0;
     if (v12) v12->storageBuffer8BitAccess = 0;
+}
+
+static VkResult VKAPI_PTR without_meshes(VkPhysicalDevice of, const char* layer, uint32_t* n, VkExtensionProperties* out) {
+    const VkResult got = extensions(of, layer, n, out);
+    for (uint32_t i = 0; out && i < *n; i++)
+        if (!strcmp(out[i].extensionName, "VK_EXT_mesh_shader")) out[i].extensionName[0] = 0;
+    return got;
 }
 
 static VkResult VKAPI_PTR create_with_fewer(VkPhysicalDevice of, const VkDeviceCreateInfo* info, const VkAllocationCallbacks* with, VkDevice* device) {
@@ -66,6 +74,10 @@ PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char* name) 
     if (!strcmp(name, "vkGetPhysicalDeviceFeatures2")) {
         features = (PFN_vkGetPhysicalDeviceFeatures2)f;
         return (PFN_vkVoidFunction)fewer_features;
+    }
+    if (!strcmp(name, "vkEnumerateDeviceExtensionProperties")) {
+        extensions = (PFN_vkEnumerateDeviceExtensionProperties)f;
+        return (PFN_vkVoidFunction)without_meshes;
     }
     if (!strcmp(name, "vkCreateDevice")) {
         create_device = (PFN_vkCreateDevice)f;

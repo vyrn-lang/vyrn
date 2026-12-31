@@ -299,8 +299,8 @@ static VkResult make_device(struct gpu* g, int draws) {
     if (shared->draws) {
         if (mesh) has12.pNext = &meshes;
         vkGetPhysicalDeviceFeatures2(g->physical, &has);
-        /* The pixels of one draw read any picture. */
-        shared->draws = has12.shaderSampledImageArrayNonUniformIndexing;
+        /* The pixels of one draw read any picture, and each shader says what check failed. */
+        shared->draws = has12.shaderSampledImageArrayNonUniformIndexing && has.features.fragmentStoresAndAtomics && has.features.vertexPipelineStoresAndAtomics;
     }
     if (shared->draws) {
         with[extensions++] = "VK_KHR_dynamic_rendering";
@@ -316,8 +316,8 @@ static VkResult make_device(struct gpu* g, int draws) {
         v12.pNext = &rendering;
         v12.descriptorIndexing = has12.descriptorIndexing;
         v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
-        base.fragmentStoresAndAtomics = has.features.fragmentStoresAndAtomics;
-        base.vertexPipelineStoresAndAtomics = has.features.vertexPipelineStoresAndAtomics;
+        base.fragmentStoresAndAtomics = VK_TRUE;
+        base.vertexPipelineStoresAndAtomics = VK_TRUE;
     }
     VkDeviceCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;

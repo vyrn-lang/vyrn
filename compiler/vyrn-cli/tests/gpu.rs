@@ -433,8 +433,9 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
     println!("{ran} kernels");
 }
 
-/// Each program of `tests/scene` draws and reads its pixels, on a device with integers of 64 bits and
-/// on one without. If the driver opens no device that draws, a kernel still runs.
+/// Each program of `tests/scene` draws and reads its pixels, on a device with mesh shaders and
+/// integers of 64 bits and
+/// on one with neither. If the driver opens no device that draws, a kernel still runs.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
 fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
@@ -450,6 +451,12 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
             "pictures",
             "a picture whose last row is short\n3 frames as they should be\n",
         ),
+        (
+            "patches",
+            "1: 0 of 4096 pixels are wrong\n2: 0 of 4096 pixels are wrong\n\
+             8: 0 of 4096 pixels are wrong\n64: 0 of 4096 pixels are wrong\n\
+             400: 0 pixels are bare\n",
+        ),
     ] {
         let src = program(&format!("../scene/{name}.vyrn"));
         let exe = dir.join(format!("{name}-exe"));
@@ -460,6 +467,8 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
                 .envs(env.iter().copied())
                 .output()
                 .expect("the program runs");
+            let failed = norm(&out.stderr).contains("a check of `corner` failed in a shader");
+            assert_eq!(failed, name == "patches", "{}", norm(&out.stderr));
             norm(&out.stdout)
         };
         assert_eq!(run(&[]), says);

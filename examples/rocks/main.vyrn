@@ -2,7 +2,7 @@
 /// GPU and SDL 3.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Ink, Picture, Pixel, Placed, Renderer, View, ink, solid } from "std/scene"
+import { Ink, Picture, Pixel, Placed, Renderer, Size, Triangle, View, ink, solid } from "std/scene"
 import { Vec3, Vec4, vec3 } from "std/vector"
 import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/window"
 import { Game, Rock, newGame, step } from "./game"
@@ -21,21 +21,21 @@ fn seen(sky: Sky, world: Vec3, tint: Vec3) -> Corner {
     return Corner { at: sky.view.place(world), world: world, tint: tint }
 }
 
-/// A side of a rock is a square of 6 by 6 cells, two triangles each.
-fn cells() -> Int64 { return 6 }
+/// A rock is six patches, the sides of a cube, and each is a square of 5 by 5 cells.
+fn rockSize(sky: Sky, patch: Int64) -> Size { return Size { corners: 36, triangles: 50 } }
 
-fn perRock() -> Int64 { return 6 * cells() * cells() * 6 }
+/// A cell is two triangles, whose corners lie in rows of 6.
+fn rockJoins(sky: Sky, patch: Int64, t: Int64) -> Triangle {
+    let a = t / 10 * 6 + t / 2 % 5
+    return if t % 2 == 0 { Triangle { a: a, b: a + 1, c: a + 7 } } else { Triangle { a: a, b: a + 7, c: a + 6 } }
+}
 
-/// Corner `i` of all rocks: the sides of a cube, blown up to a ball with dents.
-fn rockCorner(sky: Sky, i: Int64) -> Corner {
-    let rock = sky.rocks[i / perRock()]
-    let k = i % 6
-    let cell = i / 6 % (cells() * cells())
-    let side = i % perRock() / (cells() * cells() * 6)
-    let right = if k == 1 || k == 2 || k == 4 { 1 } else { 0 }
-    let up = if k == 2 || k == 4 || k == 5 { 1 } else { 0 }
-    let u = Float32(cell % cells() + right) * 2.0 / Float32(cells()) - 1.0
-    let v = Float32(cell / cells() + up) * 2.0 / Float32(cells()) - 1.0
+/// Corner `i` of a patch, blown up to a ball with dents.
+fn rockCorner(sky: Sky, patch: Int64, i: Int64) -> Corner {
+    let rock = sky.rocks[patch / 6]
+    let side = patch % 6
+    let u = Float32(i % 6) * 0.4 - 1.0
+    let v = Float32(i / 6) * 0.4 - 1.0
     let flip: Float32 = if side < 3 { 1.0 } else { -1.0 }
     let axis = side % 3
     let on = if axis == 0 { vec3(flip, u * flip, v) } else if axis == 1 { vec3(v, flip, u * flip) } else { vec3(u * flip, v, flip) }
@@ -150,9 +150,9 @@ fn main() -> Int64 {
     if let Err(why) = made { print(why.why) }
     let Ok(renderer) = made else { return 1 }
     let Ok(shadows) = renderer.target(2048, 2048) else { return 1 }
-    let Ok(rockShadows) = renderer.pipeline(rockCorner, nearness) else { return 1 }
+    let Ok(rockShadows) = renderer.patches(rockSize, rockJoins, rockCorner, nearness) else { return 1 }
     let Ok(shipShadow) = renderer.pipeline(shipCorner, nearness, solid().bothSides()) else { return 1 }
-    let Ok(rocks) = renderer.pipeline(rockCorner, stone) else { return 1 }
+    let Ok(rocks) = renderer.patches(rockSize, rockJoins, rockCorner, stone) else { return 1 }
     let Ok(ship) = renderer.pipeline(shipCorner, stone) else { return 1 }
     let Ok(ground) = renderer.pipeline(groundCorner, grid) else { return 1 }
     let Ok(fire) = renderer.pipeline(flameCorner, flame, solid().glowing().bothSides()) else { return 1 }
@@ -172,12 +172,12 @@ fn main() -> Int64 {
         let view = View.from(vec3(0.0, -7.0, 4.5), vec3(0.0, 3.0, 0.0), vec3(0.0, 0.0, 1.0), 50.0, frame.ratio())
         let mut sky = Sky { view: sun, sun: sun, shadows: shadows, rocks: game.rocks.copy(), hull: hull(), ship: game.ship, over: game.over, flown: flown }
         frame.into(shadows, vec3(0.0, 0.0, 0.0))
-        frame.draw(rockShadows, game.rocks.length * perRock(), sky)
+        frame.draw(rockShadows, game.rocks.length * 6, sky)
         frame.draw(shipShadow, 9, sky)
         sky.view = view
         frame.background(vec3(0.002, 0.003, 0.010))
         frame.draw(ground, 6, sky)
-        frame.draw(rocks, game.rocks.length * perRock(), sky)
+        frame.draw(rocks, game.rocks.length * 6, sky)
         frame.draw(ship, 9, sky)
         if !game.over { frame.draw(fire, 3, sky) }
     }

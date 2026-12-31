@@ -108,6 +108,44 @@ fn drawn<S, C: Placed>(s: S, i: Int64, corner: fn(S, Int64) -> C, color: fn(S, C
     return color(s, mixed, pixel())
 }
 
+/// How many corners and triangles a patch has, 64 of each at most. What is over is left out.
+export type Size = { export corners: Int64, export triangles: Int64 }
+
+/// The numbers of the three corners of a triangle in its patch, against the clock.
+export type Triangle = { export a: Int64, export b: Int64, export c: Int64 }
+
+fn nthTriangle(corners: Int64, triangles: Int64) -> Int64 { return 0 }
+
+fn nthCorner(a: Int64, b: Int64, c: Int64) -> Int64 { return a }
+
+/// `drawn` for a mesh shader, which `std/spirv` also cuts at `nthTriangle` and `nthCorner`.
+fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+    let has = size(s, patch)
+    let three = joins(s, patch, nthTriangle(has.corners, has.triangles))
+    let c = corner(s, patch, nthCorner(three.a, three.b, three.c))
+    let place = c.place()
+    let mixed = across(c, place)
+    return color(s, mixed, pixel())
+}
+
+/// `drawn` for the patches of a GPU without mesh shaders.
+fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+    let c = unpatched(s, i, size, joins, corner)
+    let place = c.place()
+    let mixed = across(c, place)
+    return color(s, mixed, pixel())
+}
+
+/// The corner `i` of all patches, each of which has room for 64 triangles.
+fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C) -> C {
+    let patch = i / 192
+    let t = i % 192 / 3
+    // A triangle past the last one has no area.
+    if t >= size(s, patch).triangles { return corner(s, patch, 0) }
+    let three = joins(s, patch, t)
+    return corner(s, patch, if i % 3 == 0 { three.a } else if i % 3 == 1 { three.b } else { three.c })
+}
+
 type Drawn<S> = { s: S, i: Int64 }
 
 fn compiled<S>(f: fn(Drawn<S>) -> Ink) -> Array<UInt8> { return translated(f, shaders) }
@@ -134,7 +172,7 @@ impl Style {
 
 /// Two shaders and how they draw, ready to use. `S` is the record each draw hands them, and `C`
 /// what a corner hands to the pixels.
-export type Pipeline<S, C> = { scene: Int64, at: Int32 }
+export type Pipeline<S, C> = { scene: Int64, at: Int32, each: Int64 }
 
 /// Why there is no renderer or no pipeline.
 export type SceneRefused = { export why: String }
@@ -197,12 +235,28 @@ impl Renderer {
     /// Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
     fn pipeline<S, C: Placed>(self, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
         let code = compiled((a: Drawn<S>) -> drawn(a.s, a.i, corner, color))
-        let at = vyrn_scene_pipeline(self.at, code, style.bits)
-        if at < 0 {
-            return Err(reason())
-        }
-        return Ok(Pipeline { scene: self.at, at: at })
+        return self.made(vyrn_scene_pipeline(self.at, code, style.bits), 1)
     }
+
+    /// Makes a pipeline that draws patches, small meshes whose triangles share corners. `size` says how
+    /// many a patch has, `joins` which corners the triangle `t` has, and `corner` makes the corner `i`:
+    /// `corner(s, patch, i)`. On a GPU with mesh shaders each corner is made once, else once for each
+    /// triangle.
+    fn patches<S, C: Placed>(self, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+        if self.meshes() {
+            let code = compiled((a: Drawn<S>) -> meshed(a.s, a.i, size, joins, corner, color))
+            return self.made(vyrn_scene_pipeline(self.at, code, style.bits | 16), 1)
+        }
+        let code = compiled((a: Drawn<S>) -> unmeshed(a.s, a.i, size, joins, corner, color))
+        return self.made(vyrn_scene_pipeline(self.at, code, style.bits), 192)
+    }
+
+    fn made<S, C>(self, at: Int32, each: Int64) -> Result<Pipeline<S, C>, SceneRefused> {
+        return if at < 0 { Err(reason()) } else { Ok(Pipeline { scene: self.at, at: at, each: each }) }
+    }
+
+    /// Whether the GPU has mesh shaders.
+    fn meshes(self) -> Bool { return vyrn_scene_tell(self.at, 6) != 0.0 }
 
     /// A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
     /// it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
@@ -220,6 +274,7 @@ impl Renderer {
     fn next(self) -> Option<Frame> {
         let (wide, high) = if self.window == 0 { (0, 0) } else { pixelsOf(self.window) }
         if !vyrn_scene_next(self.at, Int32(wide), Int32(high)) {
+            self.stop()
             return None
         }
         return Some(Frame {
@@ -229,6 +284,13 @@ impl Renderer {
             seconds: vyrn_scene_tell(self.at, 2),
             step: Float32(vyrn_scene_tell(self.at, 3)),
         })
+    }
+
+    /// Stops the program if a check of a shader failed, as it stops where a check of the CPU does.
+    fn stop(self) {
+        if vyrn_scene_tell(self.at, 7) != 0.0 {
+            panic(reason().why)
+        }
     }
 
     /// Why the last call failed.
@@ -252,7 +314,9 @@ impl Renderer {
         for _ in 0..Int64(vyrn_scene_tell(self.at, 0)) * Int64(vyrn_scene_tell(self.at, 1)) {
             out.push(0)
         }
-        return if vyrn_scene_read(self.at, out) { Some(out) } else { None }
+        let read = vyrn_scene_read(self.at, out)
+        self.stop()
+        return if read { Some(out) } else { None }
     }
 }
 
@@ -285,12 +349,13 @@ impl Frame {
         let _ = vyrn_scene_into(self.scene, -1, Float64(color.x), Float64(color.y), Float64(color.z))
     }
 
-    /// Draws the triangles of corners 0 to `corners - 1`, three each, and hands `s` to both shaders.
-    fn draw<S, C>(self, pipeline: Pipeline<S, C>, corners: Int64 where value >= 0, s: S) {
+    /// Draws the triangles of the corners 0 to `count - 1`, three each, or the patches 0 to `count - 1`,
+    /// and hands `s` to the shaders.
+    fn draw<S, C>(self, pipeline: Pipeline<S, C>, count: Int64 where value >= 0, s: S) {
         if pipeline.scene != self.scene {
             panic("a pipeline of another renderer")
         }
-        if corners > 0 && vyrn_scene_draw(self.scene, pipeline.at, corners) {
+        if count > 0 && vyrn_scene_draw(self.scene, pipeline.at, count * pipeline.each) {
             hand(self.scene, i -> held(s, i))
         }
     }

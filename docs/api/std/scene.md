@@ -121,6 +121,22 @@ fn nothing() -> Ink
 
 No color: the pixel keeps what it had.
 
+## Size
+
+```vyrn
+type Size = { corners: Int64, triangles: Int64 }
+```
+
+How many corners and triangles a patch has, 64 of each at most. What is over is left out.
+
+## Triangle
+
+```vyrn
+type Triangle = { a: Int64, b: Int64, c: Int64 }
+```
+
+The numbers of the three corners of a triangle in its patch, against the clock.
+
 ## Style
 
 ```vyrn
@@ -172,7 +188,7 @@ Drawn over everything before it, near or far.
 ## Pipeline
 
 ```vyrn
-type Pipeline<S, C> = { scene: Int64, at: Int32 }
+type Pipeline<S, C> = { scene: Int64, at: Int32, each: Int64 }
 ```
 
 Two shaders and how they draw, ready to use. `S` is the record each draw hands them, and `C`
@@ -235,6 +251,31 @@ fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(
 
 Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
 
+## Renderer.patches
+
+```vyrn
+fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+```
+
+Makes a pipeline that draws patches, small meshes whose triangles share corners. `size` says how
+many a patch has, `joins` which corners the triangle `t` has, and `corner` makes the corner `i`:
+`corner(s, patch, i)`. On a GPU with mesh shaders each corner is made once, else once for each
+triangle.
+
+## Renderer.made
+
+```vyrn
+fn Renderer.made<S, C>(self: Renderer, at: Int32, each: Int64) -> Result<Pipeline<S, C>, SceneRefused>
+```
+
+## Renderer.meshes
+
+```vyrn
+fn Renderer.meshes(self: Renderer) -> Bool
+```
+
+Whether the GPU has mesh shaders.
+
 ## Renderer.picture
 
 ```vyrn
@@ -260,6 +301,14 @@ fn Renderer.next(self: Renderer) -> Option<Frame>
 
 The next frame, which is shown when the program lets go of it. This waits while the GPU is
 two frames behind. `None` if the GPU failed: `failure` says why.
+
+## Renderer.stop
+
+```vyrn
+fn Renderer.stop(self: Renderer) -> Unit
+```
+
+Stops the program if a check of a shader failed, as it stops where a check of the CPU does.
 
 ## Renderer.failure
 
@@ -323,10 +372,11 @@ go into the frame again.
 ## Frame.draw
 
 ```vyrn
-fn Frame.draw<S, C>(self: Frame, pipeline: Pipeline<S, C>, corners: Int64 where value >= 0, s: S) -> Unit
+fn Frame.draw<S, C>(self: Frame, pipeline: Pipeline<S, C>, count: Int64 where value >= 0, s: S) -> Unit
 ```
 
-Draws the triangles of corners 0 to `corners - 1`, three each, and hands `s` to both shaders.
+Draws the triangles of the corners 0 to `count - 1`, three each, or the patches 0 to `count - 1`,
+and hands `s` to the shaders.
 
 ## Frame.ratio
 
