@@ -641,7 +641,7 @@ fn a_group_with_no_room_traps_at_its_making() {
     assert_eq!(norm(&out.stdout), "");
     assert_eq!(
         norm(&out.stderr),
-        "error: validation failed for parameter `limit` of `group`\n"
+        "error: validation failed for parameter `limit` of `Group.atMost`\n"
     );
 }
 

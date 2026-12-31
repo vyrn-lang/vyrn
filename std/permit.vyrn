@@ -20,7 +20,7 @@
 /// ```
 
 import { assertEq } from "std/assert"
-import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
+import { Bell, cancel, join, sleep } from "std/task"
 
 /// A task that waits for a permit.
 type Turn = { number: Int64, bell: Bell }
@@ -51,7 +51,7 @@ fn giveBack(gate: Int64) {
         return
     }
     let left = gates[gate].turns.copy()
-    ringBell(left[0].bell)
+    left[0].bell.ring()
     gates[gate].turns = left.filter(t -> t.number != left[0].number)
 }
 
@@ -88,11 +88,11 @@ impl Permits {
             gates[gate].free = gates[gate].free - 1
             return Permit { gate: gate }
         }
-        let bell = newBell()
+        let bell = Bell.new()
         turnsGiven = turnsGiven + 1
         let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
         gates[gate].turns.push(Turn { number: turn.number, bell: bell })
-        await awaitBell(bell)
+        await bell.wait()
         turn.over = true
         return Permit { gate: gate }
     }

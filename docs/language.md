@@ -598,7 +598,7 @@ fn page(id: Int64) -> String {
 - If one task is cancelled, `both` cancels the other and is cancelled itself. `both`, `race`, `timeout`, `joinAll` and `room` wait as `joinOr` does: a cancellation of the caller while it waits there cancels their tasks, then the caller.
 - `timeout(limit, t)` is `race(t, fork sleep(limit))`: `Some` of the result, or `None`, and `t` is cancelled where it waits.
 - `joinAll(ts)` waits for an array of tasks and returns the results in index order; a `for` that forks one task per element and `joinAll` run a call per element at once.
-- A `Group<T>` holds tasks of one result type, at most `limit` running at once: `await room(g)` before each fork waits until fewer than the limit run, `add(g, fork f(x))` adds the task, and `joinGroup(g)` or `cancelGroup(g)` ends them. Releasing the group releases its handles, and the tasks run on.
+- A `Group<T>` holds tasks of one result type, at most `n` running at once after `let mut g: Group<T> = Group.atMost(n)`: `await g.room()` before each fork waits until fewer than `n` run, `g.add(fork f(x))` adds the task, and `await g.join()` or `g.cancel()` ends them. Releasing the group releases its handles, and the tasks run on.
 - A lambda waits as a function does, and a call that passes one to a `fn` parameter calls it directly.
 - An `await` inside a `region` builds: the region has an arena of its own, so tasks that wait inside regions at once never share one ([memory.md](memory.md)).
 - A call through a function value waits when its type waits (Function types), and is marked `await` as any waiting call is: `await handler(req)`.

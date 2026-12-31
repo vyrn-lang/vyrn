@@ -25,7 +25,7 @@
 import { Duration } from "std/duration"
 import { assert, assertEq, panic } from "std/assert"
 import { Listener, NetError } from "std/net"
-import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
+import { Bell, cancel, join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
     Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool, openWire,
@@ -358,7 +358,7 @@ fn answer(ask: Ask, r: consume Result<Array<RedisReply>, RedisError>) {
         return
     }
     ready.push(Ready { number: ask.number, came: r })
-    ringBell(ask.bell)
+    ask.bell.ring()
 }
 
 /// Sends `out`, the commands of `asks`, and hands each task its answers as they
@@ -417,7 +417,7 @@ fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<A
     }
     asked = asked + 1
     let mut wait = Wait { number: asked, over: false }
-    let bell = newBell()
+    let bell = Bell.new()
     let lane = db.lane
     lanes[lane].out.append(out)
     lanes[lane].asks.push(Ask { number: wait.number, count: n, bell: bell.copy() })
@@ -431,7 +431,7 @@ fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<A
             wait.over = true
             return r
         }
-        await awaitBell(bell)
+        await bell.wait()
     }
     return Err(strange())
 }

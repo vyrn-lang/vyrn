@@ -21,7 +21,7 @@
 import { Duration } from "std/duration"
 import { panic } from "std/assert"
 import { Handle, Slots } from "std/slots"
-import { Bell, awaitBell, newBell, ringBell, runningTask, sleep } from "std/task"
+import { Bell, runningTask, sleep } from "std/task"
 import { Request } from "std/message"
 import { CloseCode, closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame } from "std/http1"
 import { isNone, isSome } from "std/option"
@@ -128,7 +128,7 @@ impl WebSocket {
                 let full = lines[h].unread > enough()
                 lines[h].unread = lines[h].unread - sizeOf(m)
                 if full {
-                    ringBell(lines[h].inward)
+                    lines[h].inward.ring()
                 }
                 return Some(m)
             }
@@ -140,7 +140,7 @@ impl WebSocket {
                 return None
             }
             let news = lines[h].inward.copy()
-            await awaitBell(news)
+            await news.wait()
         }
         return None
     }
@@ -151,7 +151,7 @@ impl WebSocket {
         let h = self.line
         while lines.alive(h) && isNone(lines[h].code) && outboxes[h.slot].length > enough() {
             let news = lines[h].outward.copy()
-            await awaitBell(news)
+            await news.wait()
         }
         if !lines.alive(h) || isSome(lines[h].code) {
             return false
@@ -258,7 +258,7 @@ fn framesOf(m: SocketMessage, most: Int64) -> Array<UInt8> {
 /// Puts the frames `b` behind what waits to be written.
 fn say(h: Handle<Line>, b: consume Array<UInt8>) {
     outboxes[h.slot].append(b)
-    ringBell(lines[h].outward)
+    lines[h].outward.ring()
 }
 
 /// Closes `h` with `code` before what waits to be written: the client closed, or
@@ -277,8 +277,8 @@ fn shut(h: Handle<Line>, code: Int64) {
     for t in heard.replace(h.slot, []) {
         leaves(h, t)
     }
-    ringBell(lines[h].inward)
-    ringBell(lines[h].outward)
+    lines[h].inward.ring()
+    lines[h].outward.ring()
 }
 
 /// `h` hears `topic` no more, and a topic nobody hears is forgotten.
@@ -347,8 +347,8 @@ export fn socketBegin(most: Int64, masked: Bool) -> WebSocket {
         heard: true,
         masked: masked,
         most: most,
-        inward: newBell(),
-        outward: newBell(),
+        inward: Bell.new(),
+        outward: Bell.new(),
     })
     if h.slot == inboxes.length {
         inboxes.push([])
@@ -397,7 +397,7 @@ export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
     while lines.alive(h) && !lines[h].gone {
         if outboxes[h.slot].length > 0 {
             let out = outboxes.replace(h.slot, [])
-            ringBell(lines[h].outward)
+            lines[h].outward.ring()
             return Some(out)
         }
         if let Some(code) = lines[h].code {
@@ -405,7 +405,7 @@ export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
             return Some(closeFrame(code))
         }
         let news = lines[h].outward.copy()
-        await awaitBell(news)
+        await news.wait()
     }
     return None
 }
@@ -454,7 +454,7 @@ export fn socketHears(client: WebSocket, b: consume Array<UInt8>) -> Bool {
     }
     while lines.alive(h) && isNone(lines[h].code) && lines[h].unread > enough() {
         let news = lines[h].inward.copy()
-        await awaitBell(news)
+        await news.wait()
     }
     return lines.alive(h) && isNone(lines[h].code)
 }
@@ -521,7 +521,7 @@ fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) 
         inboxes[h.slot].push(BytesMessage { bytes: whole })
     }
     lines[h].unread = lines[h].unread + size
-    ringBell(lines[h].inward)
+    lines[h].inward.ring()
 }
 
 /// Asks every client that was silent since the last beat whether it is there.

@@ -1,5 +1,5 @@
 import { Duration } from "std/duration"
-import { sleep, joinAll, group, room, add, joinGroup, Group } from "std/task"
+import { sleep, joinAll, Group } from "std/task"
 import { print } from "std/io"
 
 fn size(page: Int64) -> Int64 {
@@ -16,13 +16,13 @@ fn main() -> Int64 {
         print("\{bytes} bytes")
     }
 
-    let mut g: Group<Int64> = group(2)
+    let mut g: Group<Int64> = Group.atMost(2)
     for page in [5, 3, 4, 1] {
-        await room(g)
-        add(g, fork size(page))
+        await g.room()
+        g.add(fork size(page))
     }
     let mut total = 0
-    for bytes in await joinGroup(g) {
+    for bytes in await g.join() {
         total += bytes
     }
     print("\{total} bytes in all")

@@ -57,8 +57,8 @@ An array holds tasks that all run at once, and a `Group` limits how many do:
 [groups](../../guide/groups.vyrn)
 
 1. `joinAll(all)` Waits for all of them. The results have the order of the array.
-2. `group(2)` At most two tasks at a time.
-3. `room(g)` Waits until fewer than two are running.
+2. `Group.atMost(2)` At most two tasks at a time.
+3. `g.room()` Waits until fewer than two are running.
 
 ```console
 $ vyrn run site/guide/groups.vyrn
@@ -73,5 +73,5 @@ $ vyrn run site/guide/groups.vyrn
 | Function | Use |
 | --- | --- |
 | `race` | wait for the first of two tasks, and cancel the other |
-| `cancelGroup` | stop all tasks of a group |
+| `g.cancel()` | stop all tasks of a group |
 | `joinOr` | clean up when the function that waits is cancelled itself |

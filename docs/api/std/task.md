@@ -133,32 +133,34 @@ so module state and a forked task may hold it; what the bell is about, the
 program keeps beside it:
 
     while inbox.length == 0 {
-        await awaitBell(news)
+        await news.wait()
     }
 
 No other task runs between the test and the wait, so no ring is lost there.
 
-## newBell
+## Bell.new
 
 ```vyrn
-fn newBell() -> Bell
+fn Bell.new() -> Bell
 ```
 
-## awaitBell
+A bell of its own.
+
+## Bell.wait
 
 ```vyrn
-fn awaitBell(b: Bell) -> Unit
+fn Bell.wait(self: Bell) -> Unit
 ```
 
-Waits until the next `ringBell` of `b`.
+Waits until the next `ring`.
 
-## ringBell
+## Bell.ring
 
 ```vyrn
-fn ringBell(b: Bell) -> Unit
+fn Bell.ring(self: Bell) -> Unit
 ```
 
-Wakes every task that waits at `b`, in the order they came. Does not wait:
+Wakes every task that waits at the bell, in the order they came. Does not wait:
 they run once the running task waits or ends.
 
 ## both
@@ -211,46 +213,46 @@ type Group<T> = { tasks: Array<Task<T>>, ids: Array<Int64>, limit: Int64 }
 Tasks of one result type, at most `limit` of them running at once, joined
 or cancelled together; `ids` holds their run queue ids in the same order.
 
-## group
+## Group.atMost
 
 ```vyrn
-fn group<T>(limit: Int64 where value >= 1) -> Group<T>
+fn Group.atMost<T>(limit: Int64 where value >= 1) -> Group<T>
 ```
 
 An empty group whose tasks run at most `limit` at once. A limit below 1
 traps at the call, because `room` would wait forever.
 
-## room
+## Group.room
 
 ```vyrn
-fn room<T>(g: modify Group<T>) -> Unit
+fn Group.room<T>(modify self: Group<T>) -> Unit
 ```
 
-Waits until fewer than the limit of `g`'s tasks run: call it before each
+Waits until fewer than the limit of its tasks run: call it before each
 `fork` the group will hold. If one was cancelled, or the caller is
 cancelled while it waits here, `room` cancels the group's tasks and is
 cancelled.
 
-## add
+## Group.add
 
 ```vyrn
-fn add<T>(g: modify Group<T>, t: consume Task<T>) -> Unit
+fn Group.add<T>(modify self: Group<T>, t: consume Task<T>) -> Unit
 ```
 
-Adds `t` to `g`.
+Adds `t`.
 
-## joinGroup
+## Group.join
 
 ```vyrn
-fn joinGroup<T>(g: consume Group<T>) -> Array<T>
+fn Group.join<T>(consume self: Group<T>) -> Array<T>
 ```
 
-Waits for every task of `g`: the results, in the order they were added.
+Waits for every task: the results, in the order they were added.
 
-## cancelGroup
+## Group.cancel
 
 ```vyrn
-fn cancelGroup<T>(g: consume Group<T>) -> Unit
+fn Group.cancel<T>(consume self: Group<T>) -> Unit
 ```
 
-Cancels every task of `g` where it waits.
+Cancels every task where it waits.

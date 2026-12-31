@@ -1,5 +1,5 @@
 import { Duration } from "std/duration"
-import { Group, group, room, add, joinGroup, sleep } from "std/task"
+import { Group, sleep } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
     await sleep(Duration.millis(ms))
@@ -7,10 +7,10 @@ fn pause(ms: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    let mut g: Group<Int64> = group(0)
-    await room(g)
-    add(g, fork pause(3))
-    let rs = await joinGroup(g)
+    let mut g: Group<Int64> = Group.atMost(0)
+    await g.room()
+    g.add(fork pause(3))
+    let rs = await g.join()
     print("done")
     return rs.length
 }
