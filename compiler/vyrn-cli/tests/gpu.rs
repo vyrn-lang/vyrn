@@ -731,6 +731,7 @@ fn a_gpu_keeps_the_operators_of_a_file_with_the_name_of_one_of_std() {
         .expect("vyrn build");
     assert!(out.status.success(), "{}", norm(&out.stderr));
     let out = (Command::new(dir.join("own")).env("VYRN_GPU_LOG", "1"))
+        .env("VYRN_GPU", &gpu::devices()[0].0)
         .output()
         .expect("the program runs");
     let log = norm(&out.stderr);

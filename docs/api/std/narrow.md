@@ -12,7 +12,7 @@ one, else NaN; its `Sat` form gives the largest finite value. A NaN narrows
 to the format's NaN code with the sign cleared. `BFloat16` is `Float32`
 rounded to its upper 16 bits, subnormals kept.
 
-A `FloatGpu<Float32>` runs these conversions too (`std/gpu`), so an array of `Float16` takes half the
+A `Gpu<Float32>` runs these conversions too (`std/gpu`), so an array of `Float16` takes half the
 memory of one of `Float32` there as well.
 
 ## Narrow
