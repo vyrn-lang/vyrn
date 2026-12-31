@@ -1,0 +1,44 @@
+kind: pr
+head: reserved-names-from-declarations
+base: main
+title: feat(frontend)!: let a module declare a function by any builtin's name
+
+A module may declare a function by the name of any builtin. The checker kept a list of 52 names that no function could take, and the list is gone.
+
+28 of the 52 were ordinary exports of std by now, so the list refused names for no reason. It also missed others: a module's own `orderBefore` was refused as `std/order`'s, and one declared beside `panic as p` stopped the backend. The link now renames such a declaration apart, as it already did for two modules that share a name.
+
+## What changed
+
+- The reserved list, the table of generation builtins and the shadow set are deleted.
+- A reflected function carries the name its source wrote.
+- An `extern fn` still may not take a builtin's name, because its name is its import.
+- A type word such as `Int64` still names no function, because it converts where it is called. The error names the declaration and nothing else.
+- Beside `import { toJson as lj } from "./lib"`, a plain `toJson(..)` means the builtin. It was refused as "imported as `lj`".
+
+BREAKING CHANGE: `value(x)` is no longer callable. Write `IntVal { value: x }`, or a tag.
+
+## Numbers
+
+| | before | after |
+|---|---|---|
+| builtin names no function may take | 52 | 0 |
+| allocations of `vyrn check examples/recordpatterns.vyrn`, the largest rise of 374 roots | 16,202 | 16,500 (+1.84%) |
+| allocations of a build of the site | 9,902,191 | 9,902,120 |
+
+The rise is the link's renaming, about 300 allocations in a program that declares such a name. The commit names a budget of 1.9%. The numbers are from the branch before it joined `SmallArray` (PR 628).
+
+Emitted wasm is unchanged for every example.
+
+One root of the corpus moves: `std/places.vyrn`. Checked as a program of its own it was refused, "`close` is a reserved name", for its private function `close`. Now it is accepted. Its text did not change.
+
+A second change, in its own commit: the playground's side bar test waits for the page to load after a reload. It could start in the page that was going away, and the merge queue dropped PR 628 on it.
+
+## Gates
+
+- [x] `cargo fmt --all --check`
+- [x] `cargo build --release -p vyrn-cli`, 0 warnings
+- [x] `cargo nextest run --release --workspace`: 2,425 pass
+- [x] recorded results, the wasm manifest among them: 154 pass and none moved
+- [x] `vyrn doc --std --verify`
+- [x] the site's tests in Chrome
+- [x] corpus diff: one root moves, `std/places.vyrn`, as the commit names
