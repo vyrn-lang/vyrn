@@ -121,15 +121,63 @@ impl Recognizer<'_> {
         let me = self;
         let open = me.mark();
         let start = me.cur;
-        let hit = me.many_recovering(
-                |me| matches!(me.peek(), Tok::Eof),
-                |me| Ok(me._item()?),
-                |me| me.expected("\"\""),
-                Some(|me: &mut Self| Ok(me._item_start()?)),
-            )?;
+        let hit = ({
+            let p0 = me.save();
+            (({ let _ = ({
+                let p0 = me.save();
+                (me.look(|me| Ok(({
+                    let p0 = me.save();
+                    (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
+                        && (me._module_head()? || (me.committed(p0) && me.expected("\"module\"")?)))
+                    || { me.back(p0); false }
+                })))
+                    && ({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
+                    && (me._module_to()? || (me.committed(p0) && me.expected("\"module\"")?)))
+                || { me.back(p0); false }
+            }); true })
+                && (me.many_recovering(
+                    |me| matches!(me.peek(), Tok::Eof),
+                    |me| Ok(me._item()?),
+                    |me| me.expected("\"\""),
+                    Some(|me: &mut Self| Ok(me._item_start()?)),
+                )? || (me.committed(p0) && me.expected("\"\"")?)))
+            || { me.back(p0); false }
+        });
         if hit {
             me.closed(Hook::Module, open, start)?;
         }
+        Ok(hit)
+    }
+
+    fn _module_head(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("module")
+                && (me.word("to") || (me.committed(p0) && me.expected("\"to\"")?))
+                && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?)))
+            || { me.back(p0); false }
+        });
+        Ok(hit)
+    }
+
+    fn _module_to(&mut self) -> R {
+        let me = self;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("module")
+                && (me.word("to") || (me.committed(p0) && me.expected("\"to\"")?))
+                && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?))
+                && ({ loop { let p = me.cur; if !({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Comma) && matches!(me.ahead(1), Tok::Str(_)))
+                    && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
+                    && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?)))
+                || { me.back(p0); false }
+            }) || me.cur == p { break; } } true })
+                && ({ let _ = me.eat(&Tok::Semi); true }))
+            || { me.back(p0); false }
+        });
         Ok(hit)
     }
 
@@ -200,6 +248,7 @@ impl Recognizer<'_> {
             })
             || me._contract_head()?
             || me._setting_head()?
+            || me._module_head()?
             || me.eat(&Tok::At);
         Ok(hit)
     }
@@ -473,6 +522,12 @@ impl Recognizer<'_> {
                 let p0 = me.save();
                 (me.look(|me| Ok(me._setting_head()?))
                     && (me.refuse((me.here().0, me.here().1), |me| rule!(SettingNotExported))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SettingNotExported))?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                (me.look(|me| Ok(me._module_head()?))
+                    && (me.refuse((me.here().0, me.here().1), |me| rule!(ModuleToFirst))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ModuleToFirst))?)))
                 || { me.back(p0); false }
             })
             || me._extern()?

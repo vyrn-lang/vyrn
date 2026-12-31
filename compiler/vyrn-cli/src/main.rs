@@ -2282,19 +2282,15 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
     let map = p.manifest.as_ref().and_then(|m| m.audience.as_ref());
 
     println!("{path}");
-    // The compiler declares the audience of these modules, by path identity
-    // as the loader's fence does; no manifest has a say.
-    let fenced = std_root().and_then(|root| {
-        use vyrn_frontend::loader::{fence_audience, FENCES};
-        let is = |spec: &str| {
-            real_path(&format!("{root}/{}.vyrn", &spec["std/".len()..])).as_deref() == Some(&*path)
-        };
-        let (_, readers, _) = FENCES.iter().find(|(spec, ..)| is(spec))?;
-        let who = fence_audience(readers);
-        Some(format!("{who}, declared by the compiler"))
+    // A module that names its importers has no other audience; no manifest has a say.
+    let named = std::fs::read_to_string(&path).ok().and_then(|text| {
+        let tokens = vyrn_frontend::lexer::lex(&text).ok()?;
+        let to = vyrn_frontend::parser::parse_accum(tokens).0.module_to;
+        let named: Vec<String> = to.iter().map(|m| format!("`{m}`")).collect();
+        (!named.is_empty()).then(|| named.join(", "))
     });
-    match (&fenced, &map) {
-        (Some(who), _) => println!("  audience: {who}"),
+    match (&named, &map) {
+        (Some(who), _) => println!("  audience: {who}, named by its `module to`"),
         (None, Some(map)) => {
             let v = vyrn_frontend::audience::audience_of(&path, map, &mut |p| map.real(p));
             println!(

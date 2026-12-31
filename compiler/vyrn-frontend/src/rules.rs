@@ -1516,8 +1516,6 @@ rules! {
     DeriveWroteDerive {} "a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call";
     AudienceCannotImport { importer, from, imported, to }
         "`{importer}` is {from} and cannot import `{imported}`, which is {to}";
-    AudienceRuntime { shown, fenced }
-        "`{shown}` cannot import `{fenced}`, whose audience is the runtime";
     ImplAwayFromType { protocol, ty, home, key }
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }
@@ -1569,6 +1567,9 @@ rules! {
     SettingNotExported {}
         "a build sets a `setting` from outside its module, so it is exported: \
         `export setting name: Bool = false`";
+    ModuleToFirst {}
+        "`module to` names who may import the file, so it stands once, before the first \
+        declaration";
     ModuleStateExport {}
         "module state is not exportable: export accessor functions \
         (a top-level `let` is module-private in every module)";
@@ -1667,6 +1668,8 @@ rules! {
     SettingImported { name, target }
         "`{name}` of `{target}` is a setting, which only its own module reads: export a \
         function that returns it";
+    ModuleOnlyTo { target, importers }
+        "`{target}` may be imported only by {importers}";
     ExportedOnlyTo { name, target, importers }
         "`{name}` is exported from `{target}` only to {importers}";
     NotDefinedIn { name, target, def_module }

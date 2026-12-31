@@ -322,7 +322,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
         ProtocolDecl {
             name: p.name.to_string(),
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             requires: p.requires.iter().map(|r| r.to_string()).collect(),

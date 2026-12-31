@@ -3356,7 +3356,7 @@ fn f_shell(line: usize) -> Function {
     Function {
         name: LAMBDA.into(),
         exported: false,
-        export_to: Vec::new(),
+        export_to: Default::default(),
         module: None,
         doc: None,
         type_params: Vec::new(),

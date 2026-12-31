@@ -42,6 +42,7 @@ Another file can call `freezing` and pass the result on. It cannot read the fiel
 | `export fn f()` | all modules |
 | `export celsius: Int64` | all modules, for a field |
 | `export to "./editor" fn f()` | one module |
+| `module to "./editor"`, at the top of a file | one module, for the whole file |
 
 ## State of a module {#state}
 

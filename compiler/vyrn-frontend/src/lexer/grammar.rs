@@ -368,6 +368,8 @@ pub const PUNCT_SPELLINGS: &[&str] = &[
 /// The words the lexer hands back as identifiers and a syntactic rule reads by
 /// position, in the order the grammar first names them.
 pub const CONTEXTUAL: &[&str] = &[
+    "module",
+    "to",
     "extern",
     "intrinsic",
     "theorem",
@@ -376,7 +378,6 @@ pub const CONTEXTUAL: &[&str] = &[
     "bench",
     "contract",
     "setting",
-    "to",
     "as",
     "from",
     "proof",

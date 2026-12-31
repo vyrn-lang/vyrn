@@ -975,15 +975,20 @@ fn exported_only_to(
     importer: &str,
     opts: &LoadOptions,
 ) -> Rule {
-    let shown = |key: &str| spoken(importer, key, opts);
-    let importers = (to.iter())
+    let importers = importers(to, exporter, importer, opts);
+    let target = spoken(importer, exporter, opts);
+    rule!(ExportedOnlyTo, name, target, importers)
+}
+
+/// The paths `to` that `exporter` admits, as a sentence in `importer` lists them.
+fn importers(to: &[String], exporter: &str, importer: &str, opts: &LoadOptions) -> String {
+    (to.iter())
         .map(|spec| match resolve_spec(spec, exporter, opts) {
-            Ok(k) => format!("`{}`", shown(&k)),
+            Ok(k) => format!("`{}`", spoken(importer, &k, opts)),
             Err(_) => format!("`{spec}`"),
         })
         .collect::<Vec<_>>()
-        .join(", ");
-    rule!(ExportedOnlyTo, name, target = shown(exporter), importers)
+        .join(", ")
 }
 
 /// The module `key` as a sentence in `importer` names it: the specifier
@@ -991,77 +996,6 @@ fn exported_only_to(
 pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
     let dir = dir_of(generated_importer(importer).unwrap_or(importer));
     import_specifier(dir, key, opts.std_root.as_deref())
-}
-
-/// The modules the compiler keeps from a program, each with the modules that may
-/// import it and what a program uses instead: the raw-memory primitives, the
-/// runtime, whose exports `std/task`, `std/par` and `std/places` build on, and what the
-/// compiler writes around a C declaration.
-pub const FENCES: [(&str, &[&str], &str); 3] = [
-    (
-        MEM_SPEC,
-        &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
-        SURFACE,
-    ),
-    (
-        RUNTIME_SPEC,
-        &[TASK_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
-        SURFACE,
-    ),
-    (
-        crate::foreign::SPEC,
-        &[],
-        "a C function whose signature says String, Array<UInt8> or a C type goes through it",
-    ),
-];
-
-const SURFACE: &str = "the safe surface over `std/mem` is what `std/runtime` exports, and the \
-                       compiler links that into every program";
-
-/// The modules of a [`FENCES`] row, as a message names them.
-pub fn fence_audience(readers: &[&str]) -> String {
-    if readers.is_empty() {
-        return "no module".to_string();
-    }
-    let named: Vec<String> = readers.iter().map(|r| format!("`{r}`")).collect();
-    named.join(" and ")
-}
-
-/// Refuses an import of a module [`FENCES`] names from anywhere but its readers.
-///
-/// The compiler states this audience, not `vyrn.json`, so no manifest widens it
-/// and it runs whether or not the project opts into audiences. The diagnostic
-/// keeps the audience wording. Identity is by resolved path, so a
-/// project file named `std/runtime.vyrn` gets no primitives. `fences` holds the file of each
-/// row, which one load resolves once.
-fn runtime_fence(
-    importer: &str,
-    imported: &str,
-    line: usize,
-    opts: &LoadOptions,
-    fences: &[Option<String>],
-    real_paths: &mut HashMap<String, Option<String>>,
-) -> Option<Diagnostic> {
-    let mut is =
-        |key: &str, file: Option<&str>| file.is_some_and(|k| same_file(key, k, opts, real_paths));
-    let at = fences.iter().position(|k| is(imported, k.as_deref()))?;
-    let (fenced, readers, instead) = FENCES[at];
-    // `foreign::expand` writes the import of `std/c`, at no line.
-    if line == 0 && fenced == crate::foreign::SPEC {
-        return None;
-    }
-    let mut reads = |r: &&str| is(importer, resolve_spec(r, importer, opts).ok().as_deref());
-    if readers.iter().any(&mut reads) {
-        return None;
-    }
-    let shown = match &opts.audience {
-        Some(map) => crate::audience::display_path(importer, map),
-        None => importer.to_string(),
-    };
-    let d = refuse!("audience", line, 0, AudienceRuntime, shown, fenced);
-    Some(d.with_note(format!(
-        "audience `{RUNTIME_SPEC}` is declared by the compiler, not by vyrn.json; {instead}"
-    )))
 }
 
 /// Refuses an impl of `MustUse`, `Owned` or `Copy` outside the module that
@@ -1190,8 +1124,6 @@ struct Work {
     /// `key -> manifest::real_path(key)`. A file's identity does not change
     /// during a load, and [`runtime_fence`] asks for the same keys on every edge.
     real_paths: HashMap<String, Option<String>>,
-    /// The file of each [`FENCES`] row.
-    fences: Vec<Option<String>>,
     /// Each generation input's hash as this load read it ([`current_input_hash`]),
     /// which the linked program carries on ([`Seen`]).
     inputs: HashMap<String, Option<String>>,
@@ -1269,11 +1201,10 @@ pub enum Entries {
     Named(&'static [&'static str]),
 }
 
-/// The module the compiler carries as its runtime. [`FENCES`] names its readers.
+/// The module the compiler carries as its runtime.
 pub const RUNTIME_SPEC: &str = "std/runtime";
 
-/// The raw-memory primitives. [`FENCES`] names their readers, and
-/// [`runtime_fence`] is the check.
+/// The raw-memory primitives.
 pub const MEM_SPEC: &str = "std/mem";
 
 /// The logic's own types and definitions: a type it declares exists only in
@@ -2235,9 +2166,6 @@ fn load_modules(
         warnings: Vec::new(),
         stack: Vec::new(),
         real_paths: HashMap::new(),
-        fences: (FENCES.iter())
-            .map(|(spec, ..)| resolve_spec(spec, "", opts).ok())
-            .collect(),
         inputs: HashMap::new(),
         checked: Vec::new(),
         unlinked: BTreeMap::new(),
@@ -2366,6 +2294,8 @@ fn load_modules(
                     lemmas: Vec::new(),
                     theorem_imports: Default::default(),
                     logic: None,
+                    module_to: Default::default(),
+                    module_to_line: 0,
                     instance_state: std::sync::Arc::default(),
                     keyed: false,
                     words: Vec::new(),
@@ -2495,9 +2425,6 @@ fn load_modules(
                 // An import may not widen audience. Checked before the
                 // target is visited, so the first illegal edge is the one reported.
                 if let Some(d) = audience_objection(key, &target, imp.line, opts, &mut w.real_paths)
-                    .or_else(|| {
-                        runtime_fence(key, &target, imp.line, opts, &w.fences, &mut w.real_paths)
-                    })
                 {
                     return Err(vec![in_module(d, key, root_key)]);
                 }
@@ -4475,7 +4402,7 @@ struct GenFn {
     params: usize,
     /// The return type as a sentence spells it, when it is not `Code`.
     ret: Option<String>,
-    export_to: Vec<String>,
+    export_to: std::sync::Arc<[String]>,
 }
 
 impl GenFn {
@@ -8127,6 +8054,8 @@ fn link(
     let mut clashes: Vec<(String, String, String)> = Vec::new();
     // `(module, name)` -> the `export to` paths of every qualified export.
     let mut qualified: HashMap<(&str, &str), &[String]> = HashMap::new();
+    // The paths of each module's `module to`, which its exports without their own share.
+    let mut narrowed: Vec<(&str, &std::sync::Arc<[String]>)> = Vec::new();
 
     // Names whose every declaration is a non-exported `extern fn` of one
     // signature, in two or more modules: one host-ABI contract restated per
@@ -8355,7 +8284,20 @@ fn link(
         .flat_map(|m| &m.program.impls)
         .flat_map(|im| im.methods.iter().filter_map(|me| im.member(&me.name)))
         .collect();
+    let unresolved = |to: &[String], line: usize, m: &Module, errors: &mut Vec<Diagnostic>| {
+        for spec in to {
+            if let Err(e) = resolve_spec(spec, &m.key, opts) {
+                let d = Diagnostic::error(line, 0, "load", e);
+                errors.push(in_module(d, &m.key, root_key));
+            }
+        }
+    };
     for m in &modules {
+        let shared = &m.program.module_to;
+        if !shared.is_empty() {
+            narrowed.push((&m.key, shared));
+            unresolved(shared, m.program.module_to_line, m, &mut errors);
+        }
         for d in decls(&m.program) {
             if d.injected
                 || impl_methods.contains(d.name)
@@ -8372,16 +8314,11 @@ fn link(
                 (d.name, home(m), d.exported),
                 &mut clashes,
             );
-            if d.export_to.is_empty() {
+            if d.export_to.is_empty() || std::ptr::eq(d.export_to, &**shared) {
                 continue;
             }
             qualified.insert((&m.key, d.name), d.export_to);
-            for spec in d.export_to {
-                if let Err(e) = resolve_spec(spec, &m.key, opts) {
-                    let d = Diagnostic::error(d.line, 0, "load", e);
-                    errors.push(in_module(d, &m.key, root_key));
-                }
-            }
+            unresolved(d.export_to, d.line, m, &mut errors);
         }
         for p in &m.program.protocols {
             for sig in &p.methods {
@@ -8407,17 +8344,22 @@ fn link(
     let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
-    let mut real_paths = HashMap::new();
-    let mut shut_out = |name: &str, def_module: &str, m: &Module, (line, col)| {
+    let real_paths = std::cell::RefCell::new(HashMap::new());
+    let admitted = |to: &[String], def_module: &str, m: &Module, (line, col)| {
+        // `foreign::expand` writes the import of `std/c`, at no line.
+        let author = author_of(m, line, col);
+        line == 0 || admits(to, def_module, author, opts, &mut real_paths.borrow_mut())
+    };
+    let shut_out = |name: &str, def_module: &str, m: &Module, at| {
         let to: &[String] = qualified.get(&(def_module, name))?;
-        let admitted = admits(
-            to,
-            def_module,
-            author_of(m, line, col),
-            opts,
-            &mut real_paths,
-        );
-        (!admitted).then_some(to)
+        (!admitted(to, def_module, m, at)).then_some(to)
+    };
+    // As `shut_out`, where no import of `def_module` was judged.
+    let unimported = |name: &str, def_module: &str, m: &Module, at| {
+        let own = qualified.get(&(def_module, name)).copied();
+        let shared = || Some(&**narrowed.iter().find(|(key, _)| *key == def_module)?.1);
+        let to = own.or_else(shared)?;
+        (!admitted(to, def_module, m, at)).then_some(to)
     };
     // A refusal of an import a generator wrote shows at the line its author
     // wrote the `import` keyword on, as an error in copied input shows in the
@@ -8447,6 +8389,20 @@ fn link(
         // Foreign names imported here, and what its `T.f(..)` calls name.
         let mut visible: HashSet<String> = m.type_calls.clone();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
+            let to = narrowed.iter().find(|(key, _)| *key == target);
+            if let Some((_, to)) =
+                to.filter(|(_, to)| !admitted(to, target, m, (imp.line, imp.col)))
+            {
+                let importers = importers(to, target, &m.key, opts);
+                let rule = rule!(
+                    ModuleOnlyTo,
+                    target = spoken(&m.key, target, opts),
+                    importers
+                );
+                errors.push(refused_import(m, imp, imp.line, rule));
+                visible.extend(imp.names.iter().map(|n| n.original.clone()));
+                continue;
+            }
             // A namespace import reaches every exported decl of the
             // target that admits this module, and its `ns.member` uses already
             // name those symbols, so they are visible.
@@ -8468,7 +8424,7 @@ fn link(
             // checked here, with its owner's `export to` paths.
             if let ImportSource::Generator { name, line, .. } = &imp.source {
                 if let Some((def_module, _)) = owner.get(name.as_str()) {
-                    if let Some(to) = shut_out(name, def_module, m, (imp.line, imp.col)) {
+                    if let Some(to) = unimported(name, def_module, m, (imp.line, imp.col)) {
                         let rule = exported_only_to(name, to, def_module, &m.key, opts);
                         errors.push(refused_import(m, imp, *line, rule));
                     }
@@ -8566,7 +8522,7 @@ fn link(
             .filter(|f| f.is_host_import() && !f.exported)
             .map(|f| f.name.as_str())
             .collect();
-        let mut check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
+        let check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
             let dot = what == "method";
             let what = if dot { "function" } else { what };
             // Resolve methods to their owning declarations. Same-named methods
@@ -8635,7 +8591,7 @@ fn link(
                         // The use's column is unknown; the start of its line
                         // only picks the sentence, since the use is refused
                         // either way.
-                        let rule = match shut_out(name, def_module, m, (line, 1)) {
+                        let rule = match unimported(name, def_module, m, (line, 1)) {
                             Some(to) => exported_only_to(name, to, def_module, &m.key, opts),
                             None => {
                                 let def_module = spoken(&m.key, def_module, opts);
@@ -11389,13 +11345,13 @@ mod tests {
                 name: "mk".into(),
                 params: 1,
                 ret: None,
-                export_to: vec!["./a:b.vyrn".into(), "./c.vyrn".into()],
+                export_to: ["./a:b.vyrn".into(), "./c.vyrn".into()].into(),
             },
             GenFn {
                 name: "bad".into(),
                 params: 0,
                 ret: Some("Array<String>".into()),
-                export_to: Vec::new(),
+                export_to: Default::default(),
             },
         ];
         let entry = render_cache_entry("k", &inputs, &stamps, Some(&gens), &written);

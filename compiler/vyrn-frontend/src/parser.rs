@@ -990,6 +990,8 @@ fn build(
         lemmas: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
+        module_to: Default::default(),
+        module_to_line: 0,
         instance_state: std::sync::Arc::default(),
         // The loader fills this once every module is linked.
         keyed: false,
@@ -1016,12 +1018,16 @@ fn build(
     let mut bodies = Vec::new();
     let events = std::mem::take(&mut run.events);
     let mut b = Build::take(tokens, &mut run.holes, &events, answers);
+    (program.module_to, program.module_to_line) = b.module_to();
     while b.at < events.len() {
         b.aliases.clear();
         b.item(&mut program, &mut bodies, imported, &run.skips);
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    if !program.module_to.is_empty() {
+        program.narrow_exports();
+    }
     program.keyed = b.keyed;
     program.words = b.words;
     (program, bodies)
@@ -1769,16 +1775,35 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// The paths of an `export to "a", "b"` clause; empty without one.
-    fn export_to(&mut self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.eat_word("to") {
-            out.push(self.plain_str());
-            while self.eat(&Tok::Comma) {
-                out.push(self.plain_str());
-            }
+    /// The paths of the file's `module to "a", "b"`; empty without one, and the cursor
+    /// stays at the first item then.
+    fn module_to(&mut self) -> (std::sync::Arc<[String]>, usize) {
+        let start = self.at;
+        // A step over a doc leaves its text to the item that owns it.
+        while matches!(self.peek(), Tok::Doc(_)) {
+            self.at += 1;
         }
-        out
+        if !self.at_word("module") {
+            self.at = start;
+            return Default::default();
+        }
+        let line = self.line();
+        self.at += 1;
+        let to = self.export_to();
+        self.eat_semi();
+        (to, line)
+    }
+
+    /// The paths of an `export to "a", "b"` clause; empty without one.
+    fn export_to(&mut self) -> std::sync::Arc<[String]> {
+        if !self.eat_word("to") {
+            return Default::default();
+        }
+        let mut out = vec![self.plain_str()];
+        while self.eat(&Tok::Comma) {
+            out.push(self.plain_str());
+        }
+        out.into()
     }
 
     /// `protocol Name { type A  fn m(self, p: T, ..) -> R; .. }`: method
@@ -1914,7 +1939,7 @@ impl<'a> Build<'a> {
         }
         ProtocolDecl {
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             name,
             doc: None,
@@ -2007,7 +2032,7 @@ impl<'a> Build<'a> {
         ContractDecl {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             members,
@@ -2368,7 +2393,7 @@ impl<'a> Build<'a> {
         (
             Function {
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 name,
                 doc: None,
@@ -2425,7 +2450,7 @@ impl<'a> Build<'a> {
             tactics,
             is_intrinsic: false,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             of: None,
             given_by: None,
             module: None,
@@ -2624,7 +2649,7 @@ impl<'a> Build<'a> {
                     sum: None,
                     released: false,
                     exported: false,
-                    export_to: Vec::new(),
+                    export_to: Default::default(),
                     module: None,
                     name: synthetic.clone(),
                     doc: None,
@@ -2650,7 +2675,7 @@ impl<'a> Build<'a> {
                 released: false,
                 name,
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 doc: None,
                 type_params: t.type_params,
@@ -3085,7 +3110,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3244,7 +3269,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3373,7 +3398,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -5698,11 +5723,26 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         let g = p.functions.iter().find(|f| f.name == "g").unwrap();
         assert!(g.is_gen && g.exported);
-        assert_eq!(g.export_to, ["./a", "std/b"]);
+        assert_eq!(*g.export_to, ["./a", "std/b"]);
         assert!(p
             .type_decls
             .iter()
             .any(|t| t.name == "to" && t.export_to.is_empty()));
+    }
+
+    /// `module to` narrows each export that names no importers, and is a name elsewhere.
+    #[test]
+    fn module_to_narrows_the_exports_of_the_file() {
+        let p = parse_src(
+            "/// What the module is.\n\nmodule to \"./a\", \"std/b\"\n\
+             export fn f(module: Int64) -> Int64 { return module }\n\
+             export to \"./c\" type T = Int64\n\
+             fn own() {}",
+        );
+        assert_eq!(*p.module_to, ["./a", "std/b"]);
+        assert_eq!(*p.functions[0].export_to, ["./a", "std/b"]);
+        assert_eq!(*p.type_decls[0].export_to, ["./c"]);
+        assert!(p.functions[1].export_to.is_empty());
     }
 
     #[test]

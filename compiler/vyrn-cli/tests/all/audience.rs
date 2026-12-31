@@ -572,8 +572,7 @@ fn why_says_so_when_the_project_declared_no_audience() {
     );
 }
 
-/// The fence the compiler declares (PLAN-0125-runtime): `std/mem` is in the audience of
-/// `std/runtime` alone, and `std/runtime` is in nobody's, whatever `vyrn.json` says.
+/// `std/mem` names who may import it (`module to`), whatever `vyrn.json` says.
 #[test]
 fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
     for (tag, manifest) in [
@@ -595,10 +594,9 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
         assert!(!out.status.success(), "{tag}: the primitives leaked");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("cannot import `std/mem`, whose audience is the runtime"),
+            err.contains("`std/mem` may be imported only by `std/runtime`, `std/par`,"),
             "{tag}:\n{err}"
         );
-        assert!(err.contains("declared by the compiler"), "{tag}:\n{err}");
     }
 }
 
@@ -619,13 +617,13 @@ fn a_user_import_of_std_runtime_is_refused_in_the_namespace_form_too() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("cannot import `std/runtime`, whose audience is the runtime"),
+        err.contains("`std/runtime` may be imported only by `std/task`, `std/par`,"),
         "{err}"
     );
 }
 
 #[test]
-fn why_names_the_compiler_as_the_declarer_of_std_mems_audience() {
+fn why_names_the_modules_std_mem_admits() {
     let out = vyrn()
         .arg("why")
         .arg(repo_dir("std").join("mem.vyrn"))
@@ -639,10 +637,59 @@ fn why_names_the_compiler_as_the_declarer_of_std_mems_audience() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains(
-            "audience: `std/runtime` and `std/par` and `std/places` and `std/turns`, declared by the compiler"
+            "audience: `std/runtime`, `std/par`, `std/places`, `std/turns`, named by its `module to`"
         ),
         "{text}"
     );
+}
+
+/// Any module may name its importers, and an import of nothing it exports is refused too.
+#[test]
+fn a_module_of_a_program_names_its_importers() {
+    let dir = scratch("moduleto");
+    write(
+        &dir,
+        "secret.vyrn",
+        "module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
+    );
+    write(
+        &dir,
+        "near.vyrn",
+        "import { key } from \"./secret\"\n\nexport fn half() -> Int64 { return key() / 2 }\n",
+    );
+    let check = |main: &str| {
+        write(&dir, "main.vyrn", main);
+        let out = vyrn()
+            .arg("check")
+            .arg(dir.join("main.vyrn"))
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, err) =
+        check("import { half } from \"./near\"\nfn main() -> Int64 { return half() }\n");
+    assert!(ok, "{err}");
+    for import in [
+        "import { key } from \"./secret\"",
+        "import * as s from \"./secret\"",
+    ] {
+        let (ok, err) = check(&format!("{import}\nfn main() -> Int64 {{ return 0 }}\n"));
+        assert!(!ok);
+        assert!(
+            err.contains("main.vyrn:1:0: `./secret` may be imported only by `./near`"),
+            "{err}"
+        );
+    }
+    write(
+        &dir,
+        "secret.vyrn",
+        "/// Kept.\n\nmodule to \"gone/x\"\n\nexport fn key() -> Int64 { return 7 }\n",
+    );
+    let (ok, err) = check("import { key } from \"./secret\"\nfn main() -> Int64 { return 0 }\n");
+    assert!(!ok && err.contains("secret.vyrn:3:"), "{err}");
 }
 
 /// `vyrn why` answers "imported by" about a project that does not compile.

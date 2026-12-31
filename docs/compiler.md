@@ -190,10 +190,10 @@ the playground serves an embedded `std/`. The loader:
   `runtime$` prefix, `std/task` with the `task$` prefix into a program that
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
-- enforces the fences: only `std/runtime` may import `std/mem`, and nothing
-  may import `std/runtime` (`runtime_fence`), or `std/c`, whose import
-  `foreign::expand` writes. The audience (`audience.rs`)
-  and the floor (`floor.rs`) fence the rest.
+- refuses an import that the module's own `module to` or `export to` leaves out
+  (`loader::admits`). `std/mem`, `std/runtime` and `std/c` each name their importers this
+  way; `foreign::expand` writes the import of `std/c`, at no line, and it is not judged.
+  The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
 the names it references, keyed by its text, and each generator cache entry the

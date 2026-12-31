@@ -168,12 +168,15 @@ byteBody = eof ^UnterminatedByte@q
 Ident = ident fail ^ExpectedIdent(found=found)!
 Close = split '>'
 
-Module = many Item until eof recover decl ItemStart
+Module = (&(doc* ModuleHead) doc* ModuleTo)? many Item until eof recover decl ItemStart
+// The only modules that may import this one: `export to` for each of its exports.
+ModuleHead = 'module' 'to' plainStr
+ModuleTo = 'module' 'to' plainStr (&(',' plainStr) ',' plainStr)* ';'?
 ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let'
           / 'mut' 'fn' / 'extern' 'fn' / 'extern' plainStr ('fn' / 'type') / 'intrinsic' ('fn' / 'type' / 'theorem')
           / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
           / 'theorem' ident
-          / ContractHead / SettingHead / '@'
+          / ContractHead / SettingHead / ModuleHead / '@'
 ContractHead = 'contract' ident '{'
 SettingHead = 'setting' ident ':'
 Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
@@ -192,7 +195,7 @@ ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' 
              / ^ExportNeedsDecl
 
 Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / &SettingHead ^SettingNotExported / Extern / Foreign / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / ~^TopLevelExpected(found=found)
+     / &SettingHead ^SettingNotExported / &ModuleHead ^ModuleToFirst / Extern / Foreign / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')

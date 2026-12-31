@@ -590,6 +590,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
+    /// The paths of `module to "a", "b"`: the only modules that may import this one.
+    pub module_to: std::sync::Arc<[String]>,
+    /// The line of `module to`.
+    pub module_to_line: usize,
     /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
     /// declaration's `module` spells them. Each instance keeps their module
     /// state for itself, so a `--workers` handler may use it.
@@ -715,7 +719,7 @@ pub struct Theorem {
     /// Whether another module may import it, as a function's.
     pub exported: bool,
     /// The modules `export to` names; empty for every module.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,
@@ -1015,7 +1019,7 @@ pub struct TypeDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1213,7 +1217,7 @@ pub struct ProtocolDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1443,7 +1447,7 @@ pub struct ContractDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1756,7 +1760,7 @@ pub struct Function {
     /// The module specifiers of `export to "a", "b"`, as written: only those
     /// modules may import the declaration. Empty when every module may, and
     /// always empty when not `exported`.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1973,7 +1977,7 @@ impl Function {
         Function {
             name: name.into(),
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -4438,6 +4442,24 @@ impl Binder {
 }
 
 impl Program {
+    /// Gives [`Program::module_to`] to each export that names no importers of its own.
+    pub fn narrow_exports(&mut self) {
+        let functions = (self.functions.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let types = (self.type_decls.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let protocols = (self.protocols.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let contracts = (self.contracts.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let theorems = (self.theorems.iter_mut().chain(&mut self.lemmas))
+            .map(|d| (d.exported, &mut d.export_to));
+        for (exported, own) in (functions.chain(types).chain(protocols))
+            .chain(contracts)
+            .chain(theorems)
+        {
+            if exported && own.is_empty() {
+                *own = self.module_to.clone();
+            }
+        }
+    }
+
     /// Each derivation a member of this program may be spelled from: its own
     /// protocols' (an importer's memberless impl may ask for one), and a
     /// prelude protocol's where a memberless impl here asks for it.
