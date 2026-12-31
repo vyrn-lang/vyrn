@@ -34,8 +34,8 @@ impl Abi {
     /// The registers C may change and a function of the module may not.
     fn lost(self) -> (&'static [Reg], std::ops::Range<u8>) {
         match self {
-            Abi::SysV => (&[Reg::Rdi, Reg::R10], 8..16),
-            Abi::Windows => (&[Reg::R10], 0..0),
+            Abi::SysV => (&[], 12..16),
+            Abi::Windows => (&[], 0..0),
         }
     }
 

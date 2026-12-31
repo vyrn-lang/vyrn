@@ -460,6 +460,7 @@ fn wholes() -> Vec<(String, Function)> {
     all.push(("many arguments".into(), f));
     all.extend(scaled());
     all.push(("a loop with two ways back".into(), turns()));
+    all.push(("locals over a call".into(), crossing()));
     all
 }
 
@@ -505,6 +506,66 @@ fn scaled() -> Vec<(String, Function)> {
         }
     }
     all
+}
+
+/// More whole and float locals than registers, used often in a loop, with a call between
+/// the values and the loop.
+fn crossing() -> Function {
+    const WHOLE: u32 = 9;
+    const FLOATS: u32 = 14;
+    let mut f = Function::new([(WHOLE + 1, I64), (FLOATS, F64)]);
+    let (count, whole, floats) = (2, 3, 3 + WHOLE);
+    for k in 0..WHOLE + FLOATS {
+        f.instruction(&I::LocalGet(k % 2))
+            .instruction(&I::I64Const(i64::from(k) * 77 + 1))
+            .instruction(&I::I64Add);
+        if k >= WHOLE {
+            f.instruction(&I::F64ConvertI64S);
+        }
+        f.instruction(&I::LocalSet(whole + k));
+    }
+    for k in 0..9 {
+        f.instruction(&I::LocalGet(k % 2));
+        if k == 4 {
+            f.instruction(&I::LocalGet(floats));
+        }
+    }
+    f.instruction(&I::Call(1))
+        .instruction(&I::I64Xor)
+        .instruction(&I::LocalSet(0));
+    f.instruction(&I::Loop(BlockType::Empty));
+    for k in 0..WHOLE {
+        f.instruction(&I::LocalGet(whole + k))
+            .instruction(&I::LocalGet(whole + (k + 1) % WHOLE))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(whole + k));
+    }
+    for k in 0..FLOATS {
+        f.instruction(&I::LocalGet(floats + k))
+            .instruction(&I::LocalGet(floats + (k + 1) % FLOATS))
+            .instruction(&I::F64Add)
+            .instruction(&I::LocalSet(floats + k));
+    }
+    f.instruction(&I::LocalGet(count))
+        .instruction(&I::I64Const(1))
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalTee(count));
+    f.instruction(&I::I64Const(3))
+        .instruction(&I::I64LtS)
+        .instruction(&I::BrIf(0))
+        .instruction(&I::End);
+    f.instruction(&I::LocalGet(0));
+    for k in 0..WHOLE + FLOATS {
+        f.instruction(&I::I64Const(31))
+            .instruction(&I::I64Mul)
+            .instruction(&I::LocalGet(whole + k));
+        if k >= WHOLE {
+            f.instruction(&I::I64ReinterpretF64);
+        }
+        f.instruction(&I::I64Add);
+    }
+    f.instruction(&I::End);
+    f
 }
 
 /// Counts to 20 with a test at the start of the loop. One way back skips an addition, and

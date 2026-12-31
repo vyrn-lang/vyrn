@@ -1,16 +1,19 @@
 //! Where each local of a function lives: in a register or in a slot of the frame.
 //!
-//! One scan finds the stretch of code in which a local holds a value and how often
-//! it is used, a use inside a loop counting eight times one outside. The most used
-//! local then takes the first register that is free for its whole stretch.
+//! One scan finds the stretch of code in which a local holds a value and how often it
+//! is used, a use inside a loop counting for more and one behind an `if` for less. The
+//! most used local then takes the first register that is free for its whole stretch.
 
 use crate::asm::{Reg, Xmm};
 use std::collections::BTreeMap;
 use wasmparser::{Operator, ValType};
 
-/// The registers of locals. A function that uses one saves it, so a local keeps its
-/// value over a call.
-pub const INTS: [Reg; 6] = [Reg::Rbx, Reg::Rbp, Reg::R12, Reg::R13, Reg::Rdi, Reg::R10];
+/// The registers of locals. A call may change the first [`LOST`], so only a local that no
+/// call crosses lives there, or one used so much that it is saved around each call. A
+/// function that uses one of the others saves it.
+pub const INTS: [Reg; 6] = [Reg::Rdi, Reg::R10, Reg::Rbx, Reg::Rbp, Reg::R12, Reg::R13];
+/// How many whole registers, and how many vector registers, a call may change.
+pub const LOST: (usize, usize) = (2, 4);
 pub const FLOATS: [Xmm; 8] = [
     Xmm(8),
     Xmm(9),
@@ -36,6 +39,8 @@ pub struct Homes {
     /// The locals whose 0 at the start may be read.
     pub zero: Vec<u32>,
     pub slots: u32,
+    /// By the place of a call, the locals to save around it and the slot of each.
+    pub around: Vec<(u32, u32, u32)>,
 }
 
 /// Whether a value lives in a vector register.
@@ -58,6 +63,21 @@ struct Life {
 #[derive(Default)]
 struct Row(BTreeMap<u32, u32>);
 
+/// Whether a call may change the register of a local.
+pub fn is_lost(h: Home) -> bool {
+    match h {
+        Home::Int(r) => INTS[..LOST.0].contains(&r),
+        Home::Float(x) => FLOATS[..LOST.1].contains(&x),
+        _ => false,
+    }
+}
+
+/// Finds the first row from `first` on that is free from `from` to `to`, and takes it.
+fn seat(rows: &mut [Row], first: usize, from: u32, to: u32) -> Option<usize> {
+    let k = rows[first..].iter_mut().position(|r| r.take(from, to))?;
+    Some(first + k)
+}
+
 impl Row {
     fn take(&mut self, from: u32, to: u32) -> bool {
         let clash = self
@@ -70,6 +90,12 @@ impl Row {
         }
         !clash
     }
+}
+
+/// How often code inside `loops` loops and `arms` arms of an `if` is taken to run: eight
+/// times as often in a loop, a quarter as often in an arm.
+fn weight(loops: usize, arms: usize) -> u64 {
+    1 << (3 * loops.min(10) + 2 * (8 - arms.min(8)))
 }
 
 /// Finds the home of each local. The first `params` hold a value at the start. `ends`
@@ -88,30 +114,55 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize) -
         })
         .collect();
     let mut loops: Vec<(u32, u32)> = Vec::new();
-    let mut blocks = vec![last];
+    let mut blocks = vec![(last, false)];
+    let mut arms = 0;
+    // The place of each call, and the weight of all calls before it.
+    let mut calls: Vec<(u32, u64)> = Vec::new();
+    let mut called = 0;
     for (at, op) in ops.iter().enumerate() {
         let at = at as u32;
         let end = ends[at as usize];
         let (l, writes) = match op {
             Operator::Loop { .. } => {
                 loops.push((at, end));
-                blocks.push(end);
+                blocks.push((end, false));
                 continue;
             }
-            Operator::Block { .. } | Operator::If { .. } => {
-                blocks.push(end);
+            Operator::Block { .. } => {
+                blocks.push((end, false));
+                continue;
+            }
+            Operator::If { .. } => {
+                arms += 1;
+                blocks.push((end, true));
                 continue;
             }
             Operator::Else => {
                 blocks.pop();
-                blocks.push(end);
+                blocks.push((end, true));
                 continue;
             }
             Operator::End => {
                 if loops.last().is_some_and(|l| l.1 == at) {
                     loops.pop();
                 }
-                blocks.pop();
+                if let Some((_, true)) = blocks.pop() {
+                    arms -= 1;
+                }
+                continue;
+            }
+            // Nothing is read after a call that does not come back.
+            Operator::Call { .. }
+                if matches!(ops.get(at as usize + 1), Some(Operator::Unreachable)) =>
+            {
+                continue
+            }
+            Operator::Call { .. }
+            | Operator::MemoryGrow { .. }
+            | Operator::MemoryCopy { .. }
+            | Operator::MemoryFill { .. } => {
+                calls.push((at, called));
+                called += weight(loops.len(), arms);
                 continue;
             }
             Operator::LocalGet { local_index } => (*local_index, false),
@@ -124,10 +175,10 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize) -
             from: at,
             to: at,
             weight: 0,
-            block: writes.then(|| *blocks.last().expect("a function's own block")),
+            block: writes.then(|| blocks.last().expect("a function's own block").0),
             looped: at,
         });
-        life.weight += 1 << (3 * loops.len().min(12));
+        life.weight += weight(loops.len(), arms);
         life.to = life.to.max(at);
         life.looped = life.looped.max(at);
         if let Some(outer) = loops.first() {
@@ -144,7 +195,9 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize) -
         of: vec![Home::None; locals.len()],
         zero: Vec::new(),
         slots: 0,
+        around: Vec::new(),
     };
+    calls.push((u32::MAX, called));
     let mut order: Vec<(u32, Life)> = Vec::new();
     for (k, life) in lives.into_iter().enumerate() {
         let Some(mut life) = life else { continue };
@@ -161,23 +214,39 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize) -
     let mut floats: [Row; FLOATS.len()] = Default::default();
     let mut slots: Vec<Row> = Vec::new();
     for (k, l) in order {
-        let taken = if is_float(locals[k as usize]) {
-            let r = floats.iter_mut().position(|r| r.take(l.from, l.to));
-            r.map(|r| Home::Float(FLOATS[r]))
-        } else {
-            let r = ints.iter_mut().position(|r| r.take(l.from, l.to));
-            r.map(|r| Home::Int(INTS[r]))
+        let first = calls.partition_point(|c| c.0 < l.from);
+        let past = calls.partition_point(|c| c.0 < l.to).max(first);
+        let crossed = &calls[first..past];
+        let after = |lost: usize| if crossed.is_empty() { 0 } else { lost };
+        let mut take = |ints_from, floats_from| {
+            if is_float(locals[k as usize]) {
+                seat(&mut floats, floats_from, l.from, l.to).map(|r| Home::Float(FLOATS[r]))
+            } else {
+                seat(&mut ints, ints_from, l.from, l.to).map(|r| Home::Int(INTS[r]))
+            }
         };
-        homes.of[k as usize] = taken.unwrap_or_else(|| {
-            let free = slots.iter_mut().position(|r| r.take(l.from, l.to));
-            Home::Slot(free.unwrap_or_else(|| {
-                let mut row = Row::default();
-                row.take(l.from, l.to);
-                slots.push(row);
-                slots.len() - 1
-            }) as u32)
-        });
+        let kept = take(after(LOST.0), after(LOST.1));
+        // Saving takes a store and a load at each call, a slot one of them at each use.
+        let worth = 2 * (calls[past].1 - calls[first].1) < l.weight;
+        let saved = kept.is_none() && worth;
+        let taken = if saved { take(0, 0) } else { kept };
+        if let (Some(home), false) = (taken, saved) {
+            homes.of[k as usize] = home;
+            continue;
+        }
+        let free = slots.iter_mut().position(|r| r.take(l.from, l.to));
+        let slot = free.unwrap_or_else(|| {
+            let mut row = Row::default();
+            row.take(l.from, l.to);
+            slots.push(row);
+            slots.len() - 1
+        }) as u32;
+        if taken.is_some() {
+            homes.around.extend(crossed.iter().map(|c| (c.0, k, slot)));
+        }
+        homes.of[k as usize] = taken.unwrap_or(Home::Slot(slot));
     }
     homes.slots = slots.len() as u32;
+    homes.around.sort_unstable();
     homes
 }

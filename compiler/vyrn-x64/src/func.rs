@@ -127,6 +127,10 @@ pub(crate) struct Gen<'m, 'a> {
     pub(crate) a: Asm,
     locals: Vec<ValType>,
     homes: Vec<Home>,
+    /// The locals to save around a call, by its place, as [`homes::Homes::around`].
+    around: Vec<(u32, u32, u32)>,
+    /// The place of the operation being written.
+    at: u32,
     pub(crate) stack: Vec<Value>,
     blocks: Vec<Block>,
     /// The temporaries that hold a value, by number.
@@ -276,6 +280,8 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
         a: Asm::new(),
         locals,
         homes: found.of,
+        around: found.around,
+        at: 0,
         stack: Vec::new(),
         blocks: Vec::new(),
         ints: 0,
@@ -340,6 +346,7 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
             _ => {}
         }
         g.hint_for(next);
+        g.at = at as u32;
         g.op(op)?;
         match op {
             Operator::Loop { .. } => {
@@ -363,6 +370,7 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let mut kept: Vec<Xmm> = Vec::new();
     for h in &g.homes {
         match h {
+            h if homes::is_lost(*h) => {}
             Home::Int(r) if !saved.contains(r) => saved.push(*r),
             Home::Float(x) if !kept.contains(x) => kept.push(*x),
             _ => {}
@@ -654,10 +662,15 @@ impl Gen<'_, '_> {
         }
     }
 
-    /// As [`Gen::spill_below`], but a local stays where it is: a call keeps it.
+    /// As [`Gen::spill_below`], but a local stays where it is if a call keeps it.
     fn spill_temps_below(&mut self, n: usize) {
         for k in 0..self.stack.len() - n {
-            if matches!(self.stack[k].at, At::Reg(_) | At::Xmm(_)) {
+            let lost = match self.stack[k].at {
+                At::Reg(_) | At::Xmm(_) => true,
+                At::Local(l) => homes::is_lost(self.homes[l as usize]),
+                _ => false,
+            };
+            if lost {
                 self.spill(k);
             }
         }
@@ -1030,8 +1043,30 @@ impl Gen<'_, '_> {
 
     fn call(&mut self, symbol: u32, params: usize, results: &[ValType]) -> Result<(), String> {
         self.spill_temps_below(params);
+        let first = self.around.partition_point(|a| a.0 < self.at);
+        let past = self.around.partition_point(|a| a.0 <= self.at);
+        for k in first..past {
+            let (_, l, slot) = self.around[k];
+            let to = self.local_slot(slot);
+            match self.homes[l as usize] {
+                Home::Int(r) => self.a.store(Size::B8, to, r),
+                Home::Float(x) => self.store_float(self.locals[l as usize], to, x),
+                _ => unreachable!("only a register is saved"),
+            }
+        }
         self.place(params, &ARGS)?;
         self.a.call(symbol);
+        for k in first..past {
+            let (_, l, slot) = self.around[k];
+            let from = self.local_slot(slot);
+            let t = self.locals[l as usize];
+            match self.homes[l as usize] {
+                Home::Int(r) => self.a.load(Size::B8, r, from),
+                Home::Float(x) if t == ValType::V128 => self.a.vload(x, from),
+                Home::Float(x) => self.a.fload(float(t), x, from),
+                _ => unreachable!("only a register is saved"),
+            }
+        }
         self.arrive(results)
     }
 
