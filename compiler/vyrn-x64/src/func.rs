@@ -11,7 +11,7 @@
 
 use crate::homes::{self, is_float, Home, Homes};
 use crate::inline;
-use crate::lives::split;
+use crate::lives::{join, split};
 use crate::module::Module;
 use crate::once::once;
 use crate::target::{
@@ -230,6 +230,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ops = once(ops, &mut locals, ty.params().len());
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
+    let ops = join(ops, &locals, ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
     let mut out = 0;

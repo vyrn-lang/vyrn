@@ -91,9 +91,106 @@ pub struct Lives {
     pub first: Set,
 }
 
+/// Two locals, one of which is a copy of the other somewhere.
+struct Pair {
+    of: [u32; 2],
+    weight: u64,
+    /// Whether one is written while the other holds something else that is still read.
+    clash: bool,
+}
+
+/// The copies of a function: the pairs, and for each local those it is in.
+#[derive(Default)]
+struct Copies {
+    pairs: Vec<Pair>,
+    of: Vec<Vec<u32>>,
+}
+
+impl Copies {
+    /// Finds the pairs that share a type.
+    fn of(ops: &[Operator], locals: &[ValType]) -> Copies {
+        let mut c = Copies {
+            pairs: Vec::new(),
+            of: vec![Vec::new(); locals.len()],
+        };
+        let mut loops = 0;
+        let mut open = Vec::new();
+        for (at, op) in ops.iter().enumerate() {
+            match op {
+                Operator::Block { .. } | Operator::If { .. } => open.push(0),
+                Operator::Loop { .. } => {
+                    open.push(1);
+                    loops += 1;
+                }
+                Operator::End => loops -= open.pop().unwrap_or(0),
+                _ => {}
+            }
+            let (Some(to), Some(from)) = (written(op), copied(ops, at)) else {
+                continue;
+            };
+            if to == from || locals[to as usize] != locals[from as usize] {
+                continue;
+            }
+            let k = c.find(to, from).unwrap_or_else(|| {
+                let k = c.pairs.len() as u32;
+                c.pairs.push(Pair {
+                    of: [to, from],
+                    weight: 0,
+                    clash: false,
+                });
+                c.of[to as usize].push(k);
+                c.of[from as usize].push(k);
+                k
+            });
+            c.pairs[k as usize].weight += 1 << (3 * loops.min(10));
+        }
+        c
+    }
+
+    fn find(&self, a: u32, b: u32) -> Option<u32> {
+        let has = |k: &&u32| self.pairs[**k as usize].of.contains(&b);
+        self.of[a as usize].iter().find(has).copied()
+    }
+
+    /// Notes the write of `l` at `at`, after which something reads what `live` holds.
+    fn write(&mut self, ops: &[Operator], at: usize, l: u32, live: &Set) {
+        let Some(of) = self.of.get(l as usize) else {
+            return;
+        };
+        for k in of {
+            let p = &mut self.pairs[*k as usize];
+            let other = p.of[usize::from(p.of[0] == l)];
+            p.clash |= live.has(other) && copied(ops, at) != Some(other);
+        }
+    }
+}
+
+/// The local that `op` writes.
+fn written(op: &Operator) -> Option<u32> {
+    match op {
+        Operator::LocalSet { local_index } | Operator::LocalTee { local_index } => {
+            Some(*local_index)
+        }
+        _ => None,
+    }
+}
+
+/// The local whose value the write at `at` takes, if it is a copy.
+fn copied(ops: &[Operator], at: usize) -> Option<u32> {
+    match ops.get(at.wrapping_sub(1)) {
+        Some(Operator::LocalGet { local_index }) => Some(*local_index),
+        _ => None,
+    }
+}
+
 impl Lives {
     /// Looks through `ops`, which use `count` locals.
     pub fn of(ops: &[Operator], count: usize) -> Lives {
+        Lives::with(ops, count, &mut Copies::default())
+    }
+
+    /// The same, and which pairs of `copies` clash.
+    fn with(ops: &[Operator], count: usize, copies: &mut Copies) -> Lives {
         let block = |kind, start| Block {
             kind,
             start,
@@ -140,7 +237,7 @@ impl Lives {
             l.blocks.push(block(kind, at as u32));
             open.push(b);
         }
-        l.scan(ops, count);
+        l.scan(ops, count, copies);
         l
     }
 
@@ -159,7 +256,7 @@ impl Lives {
         b as usize
     }
 
-    fn scan(&mut self, ops: &[Operator], count: usize) {
+    fn scan(&mut self, ops: &[Operator], count: usize, copies: &mut Copies) {
         let mut live = Set::new(count);
         // What the second arm of each open `if` reads.
         let mut others: Vec<Set> = Vec::new();
@@ -215,6 +312,7 @@ impl Lives {
                 Operator::Return | Operator::Unreachable => live.clear(),
                 Operator::LocalGet { local_index } => live.add(*local_index),
                 Operator::LocalSet { local_index } => {
+                    copies.write(ops, at, *local_index, &live);
                     self.unread[at] = !live.has(*local_index);
                     if self.unread[at] {
                         at = self.cut(ops, at);
@@ -223,6 +321,7 @@ impl Lives {
                     }
                 }
                 Operator::LocalTee { local_index } => {
+                    copies.write(ops, at, *local_index, &live);
                     self.unread[at] = !live.has(*local_index);
                     live.remove(*local_index);
                 }
@@ -413,6 +512,68 @@ pub fn split<'a>(
                 locals.push(old[*local_index as usize]);
             }
             *local_index = new[v];
+        }
+        out.push(op);
+    }
+    out
+}
+
+/// `ops` with one local for a value and its copies, if none of them is written while
+/// another still holds what was copied.
+pub fn join<'a>(
+    mut ops: Vec<Operator<'a>>,
+    locals: &[ValType],
+    params: usize,
+) -> Vec<Operator<'a>> {
+    let mut copies = Copies::of(&ops, locals);
+    if copies.pairs.is_empty() {
+        return ops;
+    }
+    let lives = Lives::with(&ops, locals.len(), &mut copies);
+    // A parameter and a local whose first 0 is read hold two values at the start.
+    let given = |l: u32| (l as usize) < params || lives.first.has(l);
+    for p in &mut copies.pairs {
+        p.clash |= p.of.into_iter().all(given);
+    }
+    let mut order: Vec<u32> = (0..copies.pairs.len() as u32).collect();
+    order.sort_by_key(|k| (std::cmp::Reverse(copies.pairs[*k as usize].weight), *k));
+    let mut group: Vec<u32> = (0..locals.len() as u32).collect();
+    let mut members: Vec<Vec<u32>> = group.iter().map(|l| vec![*l]).collect();
+    for k in order {
+        let [a, b] = copies.pairs[k as usize].of.map(|l| group[l as usize]);
+        // Of locals that are no copies of each other nothing is known.
+        let apart = |x: u32, y: u32| {
+            let k = copies.find(x, y);
+            k.is_some_and(|k| !copies.pairs[k as usize].clash)
+        };
+        let (of_a, of_b) = (&members[a as usize], &members[b as usize]);
+        if a == b || !of_a.iter().all(|x| of_b.iter().all(|y| apart(*x, *y))) {
+            continue;
+        }
+        // The first stands for all, so a parameter keeps its number.
+        let (to, from) = (a.min(b), a.max(b));
+        let moved = std::mem::take(&mut members[from as usize]);
+        for l in &moved {
+            group[*l as usize] = to;
+        }
+        members[to as usize].extend(moved);
+    }
+    let mut out: Vec<Operator<'a>> = Vec::with_capacity(ops.len());
+    for mut op in ops.drain(..) {
+        if let Operator::LocalGet { local_index }
+        | Operator::LocalSet { local_index }
+        | Operator::LocalTee { local_index } = &mut op
+        {
+            *local_index = group[*local_index as usize];
+        }
+        // What is left of a copy does nothing.
+        if let (Some(to), Some(Operator::LocalGet { local_index })) = (written(&op), out.last()) {
+            if to == *local_index {
+                if matches!(op, Operator::LocalSet { .. }) {
+                    out.pop();
+                }
+                continue;
+            }
         }
         out.push(op);
     }
