@@ -396,7 +396,7 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
         }
     }
     let mut out = Vec::new();
-    for (_, b) in bodies().filter(|(_, b)| vyrn_frontend::ast::claimed(&b.name).is_none()) {
+    for (id, b) in bodies().filter(|(_, b)| vyrn_frontend::ast::claimed(&b.name).is_none()) {
         let made: Vec<Name> = rows(&b.stmts)
             .filter_map(|(s, _)| match s {
                 St::Let(n, Rhs::Make(Ctor::Closure(_), _)) => Some(*n),
@@ -407,7 +407,7 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
             let Rhs::Call { callee, .. } = &r else {
                 continue;
             };
-            if asks(&askers, &r) && passes(&r, &|n| made.contains(&n)) {
+            if asks(&askers, &r) && (!askers.contains(&id) || passes(&r, &|n| made.contains(&n))) {
                 let callee = b.speech().name(callee);
                 let rule = vyrn_frontend::rule!(ClaimOutside, callee);
                 out.push(Diagnostic::refusal(line, 0, "check", rule).in_file(b.file.as_deref()));

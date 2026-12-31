@@ -10,5 +10,7 @@ fn square(a: Int64) -> Int64 {
 fn main() -> Int64 {
     print("\{Gpu.runs(square)}")
     let direct = translates(square, spirv)
+    let named = square
+    print("\{Gpu.runs(named)}")
     return 0
 }
