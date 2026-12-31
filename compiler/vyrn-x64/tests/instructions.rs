@@ -458,7 +458,89 @@ fn wholes() -> Vec<(String, Function)> {
         .instruction(&I::I64Sub)
         .instruction(&I::End);
     all.push(("many arguments".into(), f));
+    all.extend(scaled());
+    all.push(("a loop with two ways back".into(), turns()));
     all
+}
+
+/// `base + index * n`, which is one instruction, in each order and width.
+fn scaled() -> Vec<(String, Function)> {
+    let mut all = Vec::new();
+    for wide in [true, false] {
+        for (base, index) in [(0, 1), (1, 1)] {
+            for (n, shift) in [(1, 1), (2, 1), (3, 1), (2, 0), (4, 0), (8, 0), (6, 0)] {
+                for first in [true, false] {
+                    let mut f = Function::new([]);
+                    let get = |f: &mut Function, l: u32| {
+                        f.instruction(&I::LocalGet(l));
+                        if !wide {
+                            f.instruction(&I::I32WrapI64);
+                        }
+                    };
+                    if first {
+                        get(&mut f, base);
+                    }
+                    get(&mut f, index);
+                    let (by, op, add) = match (wide, shift == 1) {
+                        (true, true) => (I::I64Const(n), I::I64Shl, I::I64Add),
+                        (true, false) => (I::I64Const(n), I::I64Mul, I::I64Add),
+                        (false, true) => (I::I32Const(n as i32), I::I32Shl, I::I32Add),
+                        (false, false) => (I::I32Const(n as i32), I::I32Mul, I::I32Add),
+                    };
+                    f.instruction(&by).instruction(&op);
+                    if !first {
+                        get(&mut f, base);
+                    }
+                    f.instruction(&add);
+                    if !wide {
+                        f.instruction(&I::I64ExtendI32U);
+                    }
+                    f.instruction(&I::End);
+                    all.push((
+                        format!("scaled {wide} {base} {index} {n} {shift} {first}"),
+                        f,
+                    ));
+                }
+            }
+        }
+    }
+    all
+}
+
+/// Counts to 20 with a test at the start of the loop. One way back skips an addition, and
+/// a copy of the counter is read after the counter changed.
+fn turns() -> Function {
+    let mut f = Function::new([(3, I64)]);
+    let (count, copy, sum) = (2, 3, 4);
+    f.instruction(&I::Block(BlockType::Empty))
+        .instruction(&I::Loop(BlockType::Empty));
+    f.instruction(&I::LocalGet(count))
+        .instruction(&I::I64Const(20))
+        .instruction(&I::I64GeS)
+        .instruction(&I::BrIf(1));
+    f.instruction(&I::LocalGet(count))
+        .instruction(&I::LocalSet(copy));
+    f.instruction(&I::LocalGet(count))
+        .instruction(&I::I64Const(1))
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalSet(count));
+    f.instruction(&I::LocalGet(copy))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::I64And)
+        .instruction(&I::I64Eqz);
+    f.instruction(&I::If(BlockType::Empty))
+        .instruction(&I::Br(1))
+        .instruction(&I::End);
+    f.instruction(&I::LocalGet(sum))
+        .instruction(&I::LocalGet(copy))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Mul);
+    f.instruction(&I::I64Add).instruction(&I::LocalSet(sum));
+    f.instruction(&I::Br(0))
+        .instruction(&I::End)
+        .instruction(&I::End);
+    f.instruction(&I::LocalGet(sum)).instruction(&I::End);
+    f
 }
 
 fn module() -> Cases {

@@ -20,6 +20,8 @@ use crate::module::Module;
 use crate::tidy::tidy;
 use wasmparser::{BlockType, MemArg, Operator, ValType};
 
+/// The most operations of a loop's test that is written twice.
+const HEAD: usize = 12;
 /// The registers of values between two instructions. A call may change them.
 const TEMPS: [Reg; 6] = [Reg::Rax, Reg::Rcx, Reg::Rdx, Reg::Rsi, Reg::R8, Reg::R9];
 pub(crate) const FLOAT_TEMPS: u8 = 7;
@@ -110,6 +112,9 @@ enum Kind {
 
 struct Block {
     kind: Kind,
+    /// Of a loop that starts with a test: where that starts, the jump that ends it, and
+    /// the code after.
+    head: Option<(usize, usize, Label)>,
     height: usize,
     results: Vec<ValType>,
     label: Label,
@@ -289,13 +294,18 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let leave = g.a.label();
     g.blocks.push(Block {
         kind: Kind::Block,
+        head: None,
         height: 0,
         results: ty.results().to_vec(),
         label: leave,
         reached: false,
     });
     let mut skip = 0u32;
+    let mut done = 0;
     for (at, op) in ops.iter().enumerate() {
+        if at < done {
+            continue;
+        }
         if g.dead {
             match op {
                 Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => skip += 1,
@@ -311,16 +321,41 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
                 continue;
             }
         }
-        g.hint = match ops.get(at + 1) {
-            Some(Operator::LocalSet { local_index } | Operator::LocalTee { local_index }) => {
-                match g.homes[*local_index as usize] {
-                    h @ (Home::Int(_) | Home::Float(_)) => h,
-                    _ => Home::None,
+        let next = ops.get(at + 1);
+        match op {
+            // What ends here goes on there anyway.
+            Operator::Br { relative_depth: 0 }
+                if matches!(next, Some(Operator::End))
+                    && g.blocks.last().is_some_and(|b| b.kind != Kind::Loop) =>
+            {
+                continue;
+            }
+            Operator::Br { relative_depth } if g.turn(&ops, *relative_depth)? => continue,
+            Operator::I32Shl | Operator::I64Shl | Operator::I32Mul | Operator::I64Mul => {
+                done = g.scaled(&ops, at)?;
+                if done > at {
+                    continue;
                 }
             }
-            _ => Home::None,
-        };
+            _ => {}
+        }
+        g.hint_for(next);
         g.op(op)?;
+        match op {
+            Operator::Loop { .. } => {
+                let head = head(&ops, at);
+                let body = g.a.label();
+                let b = g.blocks.last_mut().expect("the loop");
+                b.head = head.map(|h| (at + 1, h, body));
+            }
+            Operator::BrIf { .. } => {
+                let b = g.blocks.last().expect("an open block");
+                if let Some((_, _, body)) = b.head.filter(|h| h.1 == at) {
+                    g.a.bind(body);
+                }
+            }
+            _ => {}
+        }
     }
 
     // The frame is known only now, so the code around the body comes last.
@@ -415,7 +450,138 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     })
 }
 
+/// Where the test at the start of the loop at `at` ends: at a jump out of the loop, a few
+/// operations on that only find its condition.
+fn head(ops: &[Operator], at: usize) -> Option<usize> {
+    for (k, op) in ops.iter().enumerate().skip(at + 1).take(HEAD) {
+        match op {
+            Operator::BrIf { relative_depth } => return (*relative_depth > 0).then_some(k),
+            Operator::LocalGet { .. }
+            | Operator::LocalSet { .. }
+            | Operator::LocalTee { .. }
+            | Operator::I32Const { .. }
+            | Operator::I64Const { .. }
+            | Operator::I32Load { .. }
+            | Operator::I64Load { .. }
+            | Operator::I32Load8U { .. }
+            | Operator::I32Add
+            | Operator::I64Add
+            | Operator::I32Sub
+            | Operator::I64Sub
+            | Operator::I32Eqz
+            | Operator::I64Eqz
+            | Operator::I32Eq
+            | Operator::I32Ne
+            | Operator::I32LtS
+            | Operator::I32LtU
+            | Operator::I32GtS
+            | Operator::I32GtU
+            | Operator::I32LeS
+            | Operator::I32LeU
+            | Operator::I32GeS
+            | Operator::I32GeU
+            | Operator::I64Eq
+            | Operator::I64Ne
+            | Operator::I64LtS
+            | Operator::I64LtU
+            | Operator::I64GtS
+            | Operator::I64GtU
+            | Operator::I64LeS
+            | Operator::I64LeU
+            | Operator::I64GeS
+            | Operator::I64GeU => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 impl Gen<'_, '_> {
+    /// Lets the next result go to the local that `next` puts it in.
+    fn hint_for(&mut self, next: Option<&Operator>) {
+        self.hint = match next {
+            Some(Operator::LocalSet { local_index } | Operator::LocalTee { local_index }) => {
+                match self.homes[*local_index as usize] {
+                    h @ (Home::Int(_) | Home::Float(_)) => h,
+                    _ => Home::None,
+                }
+            }
+            _ => Home::None,
+        };
+    }
+
+    /// Jumps back to the loop `depth` levels out by its test, written once more: a turn
+    /// then takes one jump, not two. Gives whether the loop has such a test.
+    fn turn(&mut self, ops: &[Operator], depth: u32) -> Result<bool, String> {
+        let k = self.blocks.len() - 1 - depth as usize;
+        let Some((from, to, body)) = self.blocks[k].head else {
+            return Ok(false);
+        };
+        let Operator::BrIf { relative_depth } = ops[to] else {
+            return Ok(false);
+        };
+        let (out, 0) = self.target(depth + relative_depth) else {
+            return Ok(false);
+        };
+        for at in from..to {
+            self.hint_for(ops.get(at + 1));
+            self.op(&ops[at])?;
+        }
+        let t = self.condition();
+        self.jump_if(t.inverse(), body);
+        let out = self.blocks[out].label;
+        self.a.jmp(out);
+        self.dead = true;
+        Ok(true)
+    }
+
+    /// Writes `base + (index << k)`, or a product in the shift's place, which is at `at`, as
+    /// one instruction. Gives the
+    /// place after it, or `at` if the code there is something else.
+    fn scaled(&mut self, ops: &[Operator], at: usize) -> Result<usize, String> {
+        let ty = match ops[at] {
+            Operator::I32Shl | Operator::I32Mul => ValType::I32,
+            _ => ValType::I64,
+        };
+        let adds = |k: usize| match ops.get(k) {
+            Some(Operator::I32Add) => ty == ValType::I32,
+            Some(Operator::I64Add) => ty == ValType::I64,
+            _ => false,
+        };
+        let times = matches!(ops[at], Operator::I32Mul | Operator::I64Mul);
+        let by = match self.stack.last().map(|v| v.at) {
+            Some(At::Const(c @ 1..=3)) if !times => c as u8,
+            Some(At::Const(c @ (2 | 4 | 8))) if times => c.trailing_zeros() as u8,
+            _ => return Ok(at),
+        };
+        let past = if adds(at + 1) {
+            let base = self.stack.len().checked_sub(3).map(|k| self.stack[k].at);
+            if !matches!(base, Some(b) if !matches!(b, At::Const(_))) {
+                return Ok(at);
+            }
+            self.pop();
+            at + 2
+        } else if matches!(ops.get(at + 1), Some(Operator::LocalGet { .. })) && adds(at + 2) {
+            self.pop();
+            self.op(&ops[at + 1])?;
+            let top = self.stack.len() - 1;
+            self.stack.swap(top, top - 1);
+            at + 3
+        } else {
+            return Ok(at);
+        };
+        self.hint_for(ops.get(past));
+        let (index, base) = (self.pop(), self.pop());
+        let b = self.int(index);
+        let a = self.int(base);
+        let to = self.result(Some(a));
+        self.a.lea(size(ty), to, Mem::at(a, 0).plus(b, by));
+        self.done(a, to);
+        self.done(b, to);
+        self.push(to, ty);
+        Ok(past)
+    }
+
     // The registers of values.
 
     fn slot(&self, k: u32) -> Mem {
@@ -923,6 +1089,7 @@ impl Gen<'_, '_> {
         }
         self.blocks.push(Block {
             kind,
+            head: None,
             height: self.stack.len(),
             results,
             label,
@@ -1077,6 +1244,18 @@ impl Gen<'_, '_> {
         }
     }
 
+    /// The place of a whole number that is in the frame.
+    fn in_memory(&self, v: Value) -> Option<Mem> {
+        match v.at {
+            At::Slot(k) => Some(self.slot(k)),
+            At::Local(l) => match self.homes[l as usize] {
+                Home::Slot(k) => Some(self.local_slot(k)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The constant as an operand of 32 bits, whose sign fills the rest.
     fn small(v: Value) -> Option<i32> {
         match v.at {
@@ -1093,7 +1272,7 @@ impl Gen<'_, '_> {
             std::mem::swap(&mut x, &mut y);
         }
         let s = size(ty);
-        let mut a = self.int(x);
+        let a = self.int(x);
         if let Some(c) = Self::small(y) {
             let to = self.result(Some(a));
             let sum = match op {
@@ -1110,6 +1289,16 @@ impl Gen<'_, '_> {
                     self.a.alu_imm(op, s, to, c);
                 }
             }
+            self.done(a, to);
+            return self.push(to, ty);
+        }
+        let mut a = a;
+        if let Some(b) = self.in_memory(y) {
+            let to = self.result(Some(a));
+            if to != a {
+                self.a.mov(s, to, a);
+            }
+            self.a.alu_mem(op, s, to, b);
             self.done(a, to);
             return self.push(to, ty);
         }
@@ -1421,11 +1610,14 @@ impl Gen<'_, '_> {
         match Self::small(y) {
             Some(0) => self.a.test(s, a, a),
             Some(c) => self.a.alu_imm(Alu::Cmp, s, a, c),
-            None => {
-                let b = self.int(y);
-                self.a.alu(Alu::Cmp, s, a, b);
-                self.free(b);
-            }
+            None => match self.in_memory(y) {
+                Some(b) => self.a.alu_mem(Alu::Cmp, s, a, b),
+                None => {
+                    let b = self.int(y);
+                    self.a.alu(Alu::Cmp, s, a, b);
+                    self.free(b);
+                }
+            },
         }
         self.free(a);
         self.push_flags(Test::Is(cond));
