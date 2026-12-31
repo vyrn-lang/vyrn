@@ -9,7 +9,8 @@ use wasmtime::{Memory, MemoryType};
 /// The store the entries of a session run in.
 pub struct Entries {
     store: Store<Host>,
-    memory: Memory,
+    /// Made with the first entry, whose module says how wide an address is.
+    memory: Option<Memory>,
     run: Run,
 }
 
@@ -66,13 +67,12 @@ impl Entries {
             entries: Vec::new(),
         };
         let gen = vyrn_genwasm::GenState::default();
-        let mut store = wasi::store(engine(Gauge::Stop), &policy, &run.argv, gen, extra)?;
-        let memory = Memory::new(
-            &mut store,
-            MemoryType::new(0, None).map_err(|e| format!("memory: {e}"))?,
-        );
-        let memory = memory.map_err(|e| format!("memory: {e}"))?;
-        Ok(Entries { store, memory, run })
+        let store = wasi::store(engine(Gauge::Stop), &policy, &run.argv, gen, extra)?;
+        Ok(Entries {
+            store,
+            memory: None,
+            run,
+        })
     }
 
     /// The number the next entry is linked under ([`vyrn_codegen::session::Link::entry`]).
@@ -81,7 +81,7 @@ impl Entries {
     }
 
     pub fn memory(&self) -> &[u8] {
-        self.memory.data(&self.store)
+        self.memory.map_or(&[], |m| m.data(&self.store))
     }
 
     /// Runs the entry `bytes`, and what it left waiting. `Err` is a failure of this host.
@@ -89,25 +89,38 @@ impl Entries {
         let module = compile(bytes, Gauge::Stop)?;
         let foreign = module.foreign(&self.run)?;
         let policy = policy(&self.run, Gauge::Stop)?;
-        let (store, memory) = (&mut self.store, self.memory);
+        let store = &mut self.store;
+        let asked = (module.module.imports()).find_map(|i| i.ty().memory().cloned());
+        let asked = asked.ok_or("the module imports no memory")?;
+        let failed = |e: wasmtime::Error| format!("memory: {e}");
+        let memory = match self.memory {
+            Some(memory) => memory,
+            None => {
+                let ty = match asked.is_64() {
+                    true => MemoryType::new64(0, None),
+                    false => MemoryType::new(0, None),
+                }
+                .map_err(failed)?;
+                Memory::new(&mut *store, ty).map_err(failed)?
+            }
+        };
+        self.memory = Some(memory);
         // The module's statics end past the memory it imports.
-        let asks = (module.module.imports())
-            .find_map(|i| Some(i.ty().memory()?.minimum()))
-            .unwrap_or(0);
+        let asks = asked.minimum();
         let short = asks.saturating_sub(memory.size(&*store));
-        memory
-            .grow(&mut *store, short)
-            .map_err(|e| format!("memory: {e}"))?;
+        memory.grow(&mut *store, short).map_err(failed)?;
         store.set_epoch_deadline(1);
         // A stop before that moved no deadline of this entry.
         if stopped() {
             return Ok(Ended::Stopped);
         }
         let pre = wasi::linked(&module.module, &policy, |linker| {
-            link_host(linker, &module, foreign.as_ref())?;
             linker.define(&*store, IMPORTS, "memory", memory)?;
-            linker.func_wrap(IMPORTS, "call", relay)?;
-            Ok(())
+            match asked.is_64() {
+                true => linker.func_wrap(IMPORTS, "call", relay::<i64>)?,
+                false => linker.func_wrap(IMPORTS, "call", relay::<i32>)?,
+            };
+            link_program(linker, &module, foreign.as_ref())
         })?;
         let inst = match wasi::join(&pre, store) {
             Ok(inst) => inst,
@@ -142,10 +155,16 @@ impl Entries {
 
 /// `vyrn_session.call`: calls the export `name` of the entry whose function value has the
 /// number `tag`, on the caller's stack.
-fn relay(mut c: Caller<'_, Host>, name: i32, len: i32, tag: i64, at: i32) -> wasmtime::Result<()> {
+fn relay<A: Address>(
+    mut c: Caller<'_, Host>,
+    name: A,
+    len: i32,
+    tag: i64,
+    at: A,
+) -> wasmtime::Result<()> {
     let bad = |what: &str| wasmtime::Error::msg(format!("a function value {what}"));
     let mem = (c.data().wasi.mem).ok_or_else(|| bad("with no memory"))?;
-    let (name, at) = (name as u32 as usize, at as u32 as usize);
+    let (name, at) = (name.at(), at.at());
     let name = (mem.data(&c).get(name..name + len as usize)).ok_or_else(|| bad("with no name"))?;
     let name = String::from_utf8_lossy(name).into_owned();
     let inst = usize::try_from(owner(tag) - 1)

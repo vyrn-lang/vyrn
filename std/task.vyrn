@@ -4,6 +4,7 @@
 /// marked `await` (language.md, Waiting).
 
 import { assertEq } from "std/assert"
+import { Addr, UAddr } from "std/mem"
 import { arenaFree, arenaSwap, exited, regionExit } from "std/runtime"
 
 /// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
@@ -38,7 +39,7 @@ intrinsic fn taskWait(op: Int64) effects waits
 /// One more step of the task `root` started, whose frame is at `frame`: 0
 /// when it ended, 1 when it was cancelled, else its frame. It runs the task's
 /// code, which may trap.
-intrinsic fn hostResume(root: Int32, frame: Int32) -> Int32 effects trap
+intrinsic fn hostResume(root: Int32, frame: Addr) -> Addr effects trap
 
 /// Waits while the host runs other tasks, until `ms` milliseconds after the
 /// deadline of the wake this task runs in, or after the start of the program
@@ -424,7 +425,7 @@ fn anyCancelled(ids: Array<Int64>) -> Bool {
 type Run = {
     id: Int64,
     root: Int32,
-    frame: Int32,
+    frame: Addr,
     host: Int64,
     result: Int64,
     owned: Bool,
@@ -620,7 +621,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
 /// A task `fork` starts with its root `root` over its block `block`, which
 /// runs from here to its first wait: the root calls this before the call's
 /// first step, and `taskForked` after it. Returns the task that ran before.
-fn taskFork(root: Int32, block: Int32) -> Int64 {
+fn taskFork(root: Int32, block: Addr) -> Int64 {
     let was = running
     started = started + 1
     enter(Run {
@@ -650,11 +651,11 @@ fn taskHold(id: Int64) {
 
 /// The first step of the running forked task answered `st`, and `was` runs
 /// again. Returns the forked task's id.
-fn taskForked(was: Int64, st: Int32) -> Int64 {
+fn taskForked(was: Int64, st: Addr) -> Int64 {
     let id = running
     running = was
-    if UInt32(st) < 2 {
-        taskEnd(id, st)
+    if UAddr(st) < 2 {
+        taskEnd(id, Int32(st))
     }
     return id
 }
@@ -703,7 +704,7 @@ fn stop(id: Int64) {
     let st = hostResume(runs[i].root, runs[i].frame)
     cancelEnd()
     running = was
-    taskEnd(id, st)
+    taskEnd(id, Int32(st))
 }
 
 /// The start of `taskWait(op)`: the running task waits on `op` unless a
@@ -744,10 +745,10 @@ fn taskResult(result: Int64) {
 
 /// Ends the first step of task `id`, whose root answered `st`: 0 or 1 when it
 /// ended, else the frame it waits in.
-fn taskSettle(id: Int64, st: Int32) {
+fn taskSettle(id: Int64, st: Addr) {
     running = 0
-    if UInt32(st) < 2 {
-        taskEnd(id, st)
+    if UAddr(st) < 2 {
+        taskEnd(id, Int32(st))
         return
     }
     let i = taskAt(id)
@@ -892,8 +893,8 @@ fn drain() {
         if k < runs.length {
             running = t
             let st = hostResume(runs[k].root, runs[k].frame)
-            if UInt32(st) < 2 {
-                taskEnd(t, st)
+            if UAddr(st) < 2 {
+                taskEnd(t, Int32(st))
             }
             running = 0
         }

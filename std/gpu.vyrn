@@ -9,11 +9,11 @@ import { floatSpirv, spirv } from "std/spirv"
 // integers, `Float32`, `Bool` and `read` arrays of them. `gpu.c` runs a lane of it per element.
 // A lane that fails a check stops the run, and `rerun` fails it on the CPU, where it prints why.
 
-extern "gpu" fn vyrn_gpu_work(work: Array<Int32>) -> Int32
+extern "gpu" fn vyrn_gpu_work(work: Array<Int64>) -> Int32
 
 /// The Vulkan devices of this machine, as the host of `std/kernels`' device operations: `work`
 /// is a table of words that says what to do (`gpu.h`). Whether the device did it.
-fn vulkan(work: Array<Int32>) -> Bool {
+fn vulkan(work: Array<Int64>) -> Bool {
     return vyrn_gpu_work(work) != 0
 }
 
@@ -27,19 +27,19 @@ let later: Int32 = 2
 /// run `code`, the module of `f`, or an empty array if none ran it or a lane failed a check. `n`
 /// is above 0, and `how` is one of the three above. A module that may call no C, such as a
 /// page's, has no device.
-intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects alloc + device
+intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
 
 /// What `turnsOf` takes for a loop whose turns are lanes of the devices of `host` in `device`, which run the
 /// module the translator `with` writes of the loop. If `with` refuses it, the program does not compile. The
 /// host copies back each array the loop writes. A loop with a lane that fails a check runs on
 /// the CPU, in order, and prints why there.
-intrinsic fn laneTurns(device: Int64, with: fn(CheckedCode) -> Translation, host: fn(Array<Int32>) -> Bool effects foreign) -> Int64
+intrinsic fn laneTurns(device: Int64, with: fn(CheckedCode) -> Translation, host: fn(Array<Int64>) -> Bool effects foreign) -> Int64
 
 /// `xs`, which the devices of `host` in `device` also hold from here on.
-intrinsic fn arraySend<T>(xs: consume Array<T>, device: Int64, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects device
+intrinsic fn arraySend<T>(xs: consume Array<T>, device: Int64, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects device
 
 /// `work`, a table of the library's own, with what `host` wrote into it.
-intrinsic fn askDevice(work: consume Array<Int32>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<Int32> effects device
+intrinsic fn askDevice(work: consume Array<Int64>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<Int64> effects device
 
 /// A GPU for kernels of integers and `Bool`, or a group of them that runs each kernel together.
 export type Gpu = { id: Int64 }
@@ -73,28 +73,28 @@ let knownAt = 3
 let kindAt = 4
 let lengthAt = 5
 let nameAt = 6
-let tellWords = 70
-let askTell: Int32 = 4
-let askNamed: Int32 = 5
+let tellWords = 38
+let askTell = 4
+let askNamed = 5
 let mostDevices = 16
 
-type Told = { kind: Int32, name: String }
+type Told = { kind: Int64, name: String }
 
 /// What the host says of device `i`, or of `VYRN_GPU`; `None` if there is no such.
-fn told(asked: Int32, i: Int64) -> Option<Told> {
-    let mut work: Array<Int32> = []
+fn told(asked: Int64, i: Int64) -> Option<Told> {
+    let mut work: Array<Int64> = []
     for k in 0..tellWords {
         work.push(0)
     }
     work[askedAt] = asked
-    work[deviceAt] = Int32(i)
+    work[deviceAt] = i
     let answer = askDevice(work, vulkan)
     if answer[knownAt] == 0 {
         return None
     }
     let mut name: Array<UInt8> = []
-    for k in 0..Int64(answer[lengthAt]) {
-        name.push(UInt8(answer[nameAt + k / 4] >> Int32(k % 4 * 8) & 255))
+    for k in 0..answer[lengthAt] {
+        name.push(UInt8(answer[nameAt + k / 8] >> (k % 8 * 8) & 255))
     }
     return Some(Told { kind: answer[kindAt], name: String.fromBytesOr(name, "?") })
 }

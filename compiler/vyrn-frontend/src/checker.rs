@@ -4590,13 +4590,19 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// Whether `ty`, or the type it is another name of, may cross an `extern` boundary.
+    fn crosses(&self, ty: &Type, allow_unit: bool) -> bool {
+        let named = crate::types::chained(ty, self);
+        extern_abi_type_ok(named.as_ref().unwrap_or(ty), allow_unit)
+    }
+
     /// Refuses an `extern` signature type outside the host ABI:
     /// integers, floats, `Bool`, `String`, `Array<UInt8>`, and `Unit` as a return. The first
     /// refusal is the `Err`; the rest stay in `errors`.
     fn check_extern_sig(&self, f: &Function) -> Result<(), Diagnostic> {
         self.errors.borrow_mut().clear();
         for p in &f.params {
-            if !extern_abi_type_ok(&p.ty, false) {
+            if !self.crosses(&p.ty, false) {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
                     f.name_span(self.spellings),
@@ -4618,7 +4624,7 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if !extern_abi_type_ok(&f.ret, true) {
+        if !self.crosses(&f.ret, true) {
             self.errors.borrow_mut().push(cerr_at!(
                 f.line,
                 f.name_span(self.spellings),

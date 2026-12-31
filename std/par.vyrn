@@ -34,7 +34,7 @@ intrinsic fn hostStart(at: Addr, end: Addr) -> Int32
 
 /// Waits for job `id`: the size of its result's image, or -1 when no worker
 /// gave one.
-intrinsic fn hostJoin(id: Int32) -> Int32
+intrinsic fn hostJoin(id: Int32) -> Addr
 
 /// Copies the result of job `id` to `at` and forgets the job; returns the
 /// address the image had in the worker.
@@ -61,7 +61,7 @@ intrinsic fn blockPut<T>(at: Addr, x: consume T)
 
 /// Runs the turns of a loop whose image has its first block at `at`, `by` bytes past where it
 /// was made, and returns what `parRun` does.
-intrinsic fn runTurns(at: Addr, by: Addr) -> Int64
+intrinsic fn runTurns(at: Addr, by: Addr) -> Addr
 
 /// The value of the block at `at`, which was filled in a memory where each
 /// block lay `by` bytes lower. Frees that block; the value owns the others.
@@ -115,36 +115,40 @@ fn span(n: Addr) -> Addr {
 
 /// A worker's first call for a job: an empty heap, and the address where the
 /// host puts the job's image of `n` bytes.
-export extern fn parRoom(n: Int32) -> Int32 {
+export extern fn parRoom(n: Addr) -> Addr {
     fill(heapBase(), 0, partAt(heapBase(), "Heap.out") - heapBase())
-    return Int32(span(Addr(n)))
+    return span(n)
 }
 
 /// A worker's second call: runs the job whose image lies at `image`, `by` bytes
-/// past where it was made. Its result's image starts at the low half of the
-/// answer and ends at the high half.
-export extern fn parRun(image: Int32, by: Int32) -> Int64 {
-    let at = Addr(image)
+/// past where it was made. Returns where the image of its result starts; `parEnd` says where
+/// it ends.
+export extern fn parRun(at: Addr, by: Addr) -> Addr {
     // `std/turns` marks its images by a size no block has.
     if load32(at) == 4294967295 {
-        return runTurns(at + 8, Addr(by))
+        return runTurns(at + 8, by)
     }
-    let job = blockMoved<fn() -> Int64>(at + 8, Addr(by))
+    let job = blockMoved<fn() -> Addr>(at + 8, by)
     return job()
 }
 
+/// A worker's last call: the end of the image `parRun` made.
+export extern fn parEnd() -> Addr {
+    return blockEnd()
+}
+
 /// Builds the image of a copy of `x`.
-fn answer<B>(x: B) -> Int64 {
+fn answer<B>(x: B) -> Addr {
     setAside()
     let like: Option<B> = None
     let root = blockFor(like)
     blockPut(root, x.copy())
-    return Int64(UInt32(root - 8)) | (Int64(blockEnd()) << 32)
+    return root - 8
 }
 
 /// Hands `job` to a worker, and returns its id. `root` is the block made for
 /// it first of its image, and every block the job owns was made since.
-fn send(root: Addr, job: consume fn() -> Int64 effects alloc + trap + unbounded) -> Int32 {
+fn send(root: Addr, job: consume fn() -> Addr effects alloc + trap + unbounded) -> Int32 {
     blockPut(root, job)
     return sendImage(root - 8)
 }
@@ -155,7 +159,7 @@ export to "std/turns" fn sendImage(at: Addr) -> Int32 {
 }
 
 /// Waits for job `id`: the size of its result's image, or -1 when no worker gave one.
-export to "std/turns" fn waitFor(id: Int32) -> Int32 {
+export to "std/turns" fn waitFor(id: Int32) -> Addr {
     return hostJoin(id)
 }
 
@@ -175,7 +179,7 @@ export to "std/turns" fn landing(id: Int32, n: Addr) -> Landed {
 /// caller holds `setAside` around the call, so what this frame releases as it
 /// ends goes with the image.
 fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effects alloc + trap + unbounded) -> Int32 {
-    let like: Option<fn() -> Int64> = None
+    let like: Option<fn() -> Addr> = None
     let root = blockFor(like)
     let piece = part(xs, lo, hi)
     return send(root, () -> answer(work(piece)))
@@ -183,7 +187,7 @@ fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effec
 
 /// Starts `job` on a worker, under the caller's `setAside` as in `start`.
 fn startJob<B>(job: fn() -> B effects alloc + trap + unbounded) -> Int32 {
-    let like: Option<fn() -> Int64> = None
+    let like: Option<fn() -> Addr> = None
     let root = blockFor(like)
     return send(root, () -> answer(job()))
 }
@@ -198,7 +202,7 @@ fn finish<B>(id: Int32) -> Option<B> {
         return None
     }
     let mut saved = setAside()
-    let to = landing(id, Addr(n))
+    let to = landing(id, n)
     let mut landed = Some(blockMoved<B>(to.at + 8, to.by))
     putBack(saved, false)
     let out = landed.copy()

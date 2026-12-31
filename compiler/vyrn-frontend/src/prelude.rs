@@ -375,6 +375,8 @@ pub use built_in::BUILT_IN;
 /// type's elements stored in place. An address is `std/mem`'s `Addr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPart {
+    Addr,
+    Addrs(usize),
     One(Leaf),
     Many(Leaf, usize),
     Inline,
@@ -2986,7 +2988,6 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
             let parts: Vec<String> = (fields.iter().enumerate())
                 .map(|(i, (f, ty))| {
                     let leaf = |ty: &str| match ty {
-                        "Addr" => Some("Leaf::Ptr"),
                         "UInt8" => Some("Leaf::I8"),
                         "Int32" => Some("Leaf::I32"),
                         "Int64" => Some("Leaf::I64"),
@@ -2994,18 +2995,24 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                     };
                     let run = (ty.strip_prefix("Array<"))
                         .and_then(|r| r.strip_suffix('>')?.split_once(", "))
-                        .and_then(|(of, n)| Some((leaf(of)?, n)));
+                        .map(|(of, n)| (of, leaf(of), n));
                     match (leaf(ty), run) {
+                        _ if ty == "Addr" => "LayoutPart::Addr".to_string(),
+                        (_, Some(("Addr", _, n))) => format!("LayoutPart::Addrs({n})"),
                         (Some(l), _) => format!("LayoutPart::One({l})"),
-                        (_, Some((l, n))) => format!("LayoutPart::Many({l}, {n})"),
+                        (_, Some((_, Some(l), n))) => format!("LayoutPart::Many({l}, {n})"),
                         _ if i == last => "LayoutPart::Inline".to_string(),
                         _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
                     }
                 })
                 .collect();
             out.push_str(&format!("\n/// `{name}`.\npub mod {snake} {{\n"));
-            out.push_str("    use super::{LayoutPart, Leaf};\n");
             let parts = parts.join(", ");
+            let uses = match parts.contains("Leaf::") {
+                true => "{LayoutPart, Leaf}",
+                false => "LayoutPart",
+            };
+            out.push_str(&format!("    use super::{uses};\n"));
             out.push_str(&format!(
                 "    pub const PARTS: &[LayoutPart] = &[{parts}];\n"
             ));

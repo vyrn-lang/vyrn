@@ -5,7 +5,7 @@ Runs pure functions on several CPU threads, with the results a sequential run gi
 ## parRoom
 
 ```vyrn
-export extern fn parRoom(n: Int32) -> Int32
+export extern fn parRoom(n: Addr) -> Addr
 ```
 
 A worker's first call for a job: an empty heap, and the address where the
@@ -14,12 +14,20 @@ host puts the job's image of `n` bytes.
 ## parRun
 
 ```vyrn
-export extern fn parRun(image: Int32, by: Int32) -> Int64
+export extern fn parRun(at: Addr, by: Addr) -> Addr
 ```
 
 A worker's second call: runs the job whose image lies at `image`, `by` bytes
-past where it was made. Its result's image starts at the low half of the
-answer and ends at the high half.
+past where it was made. Returns where the image of its result starts; `parEnd` says where
+it ends.
+
+## parEnd
+
+```vyrn
+export extern fn parEnd() -> Addr
+```
+
+A worker's last call: the end of the image `parRun` made.
 
 ## workers
 

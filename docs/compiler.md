@@ -852,27 +852,33 @@ The module's shape:
   the parts; arguments by value come first.
 - Layout (`vyrn_frontend::layout`, below the emitter so the checker reads
   it): `shape_of` maps a type to a `Shape` of `Leaf`s, and sizes, alignments,
-  offsets, loads, stores and the call ABI are all read off it. An address is
-  `PTR_BYTES` wide. Equal shapes are one representation. Every size is a
+  offsets, loads, stores and the call ABI are all read off it. An address has
+  the `Width` that `std/mem`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
   checked `u32`. A built-in header's parts and field indexes come from
   `prelude::layouts`, which a test writes from the `intrinsic type`
   declarations in std; `header_part` gives a field's offset. The runtime's own
   words are such types too (`Heap`, `Region`), so the emitter reads their
   offsets there. A leaf's wasm type, load and store are `wasm.rs`'s.
 - Addresses in std: `std/mem` names the type of an address, `Addr`, and its
-  unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. A
+  unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. The
+  two lines are the one place that says so. A
   module over `std/mem` converts a number it adds to one, `p + Addr(n)`, and
   measures with `addrBytes()`, `fieldBytes("Heap")` and part names, which the
   core builder writes as constants. `addresses::std_checks_with_addresses_of_64_bits`
-  checks those modules with both types at 64 bits. Three things stay at 32 bits
-  there: a block has at most 2 GiB (`malloc`'s classes), `std/task` keeps a
-  region's arena as two addresses in one `Int64` (`arenaSwap`), and `std/par`
-  answers an image as two in one (`parRun`).
+  checks those modules with both types at 64 bits, where a block still has at
+  most 2 GiB (`malloc`'s classes).
+- Addresses in the emitter: `Frame::addr*` push, add and compare one, and
+  `addr_of_i64` and its siblings convert, each at the module's width, so no
+  other code names the width. What is a number and no address (a tag, a map's
+  position, a file descriptor) stays an `i32`. With both types at 64 bits the
+  module has a 64-bit memory. The hosts of `vyrn run` and `vyrn debug`
+  (`vyrn_genwasm::wasi::Address`) and `wasi_host.c` (`guest`) read the width
+  from the module. `web/wasi-min.js` takes 32 bits only.
 - Control flow: `St::If`, `St::Loop`, `St::Block` and `St::Switch` map onto
   wasm's `if`, `block` and `loop`, and `break` and `continue` onto `br`. A body never emits `return`, which would skip the frame's
   epilogue; a `return` is a `br` to the body's outer block.
-- Waiting bodies: a function that waits takes one more `i32`, its frame, and
-  returns one more `i32`, its status: 0 done, 1 cancelled, else the frame's
+- Waiting bodies: a function that waits takes one more address, its frame, and
+  returns one more, its status: 0 done, 1 cancelled, else the frame's
   address while it waits. The frame is a heap block (`Frame::heap_prologue`).
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
@@ -1032,7 +1038,7 @@ and the answers on the CPU.
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
 `runLanes(n, device, how, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
-`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
+`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int64>) -> Bool effects foreign`, and the
 one way from a kernel to a device: the emitter knows no GPU and no import of its own.
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
@@ -1411,7 +1417,9 @@ block is the root, which holds the closure or the result. `blockFor`,
 block of any type. `blockMoved` runs the copy walk of the type in
 `Dup::Moved`: it adds the distance the image moved to each owned address and
 allocates nothing, so a type that copies also crosses. The import names are
-`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
+`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`: `parRoom` makes the place for
+a job's image, `parRun` runs it and says where the image of the result starts, and `parEnd`
+says where that ends. The hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
 
 A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the

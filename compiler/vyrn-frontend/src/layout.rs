@@ -4,9 +4,9 @@
 //! field off [`crate::prelude::layouts`], and [`coerce_plan`] picks the rung a
 //! value takes across a boundary.
 //!
-//! The target is wasm32: a pointer is [`PTR_BYTES`] bytes and an `i64` is
-//! 8-aligned, so `Array<T>`'s `{ ptr, i64, i64 }` is 24 bytes with a hole, not
-//! 20. A struct places each member at the next multiple of its alignment and
+//! An address is as wide as `std/mem` declares it ([`Width::of`]), and an `i64`
+//! is 8-aligned, so with 32-bit addresses `{ ptr, i64, i64 }` is 24 bytes with a
+//! hole, not 20. A struct places each member at the next multiple of its alignment and
 //! pads its size to its widest member's alignment, as clang does. Every size
 //! is a checked `u32`: a wrapped size would pass every later bound, so [`fits`]
 //! refuses it.
@@ -19,8 +19,47 @@ use crate::prelude::{layouts, LayoutPart};
 use crate::types::{record_fields, resolved, Decls};
 use crate::validate::required as validation_required;
 
-/// The bytes of an address.
-pub const PTR_BYTES: u32 = 4;
+/// How wide an address of the program is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Width {
+    #[default]
+    W32,
+    W64,
+}
+
+impl Width {
+    /// The width of the integer that `std/mem` declares its `Addr` as. A table
+    /// without it belongs to no program that has an address.
+    pub fn of(types: &dyn Decls) -> Width {
+        match types.decl(ADDR).map(|d| &d.base) {
+            Some(Type::Int | Type::IntN { bits: 64, .. }) => Width::W64,
+            _ => Width::W32,
+        }
+    }
+
+    /// The bytes of an address.
+    pub const fn bytes(self) -> u32 {
+        match self {
+            Width::W32 => 4,
+            Width::W64 => 8,
+        }
+    }
+
+    /// The integer an address is.
+    pub fn integer(self) -> Type {
+        match self {
+            Width::W32 => Type::IntN {
+                bits: 32,
+                signed: true,
+            },
+            Width::W64 => Type::Int,
+        }
+    }
+}
+
+/// `std/mem`'s `Addr` as a linked program names it: `loader::MEM_PREFIX` is
+/// reserved, so no other declaration has the name.
+const ADDR: &str = "mem$Addr";
 
 /// One machine scalar: what a load, a store or a call boundary moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,8 +70,8 @@ pub enum Leaf {
     I16,
     I32,
     I64,
-    /// An address, [`PTR_BYTES`] wide.
-    Ptr,
+    /// An address.
+    Ptr(Width),
     F32,
     F64,
     /// Every SIMD type. The instruction decides the lane interpretation, and a
@@ -47,7 +86,7 @@ impl Leaf {
             Leaf::I1 | Leaf::I8 => 1,
             Leaf::I16 => 2,
             Leaf::I32 | Leaf::F32 => 4,
-            Leaf::Ptr => PTR_BYTES,
+            Leaf::Ptr(w) => w.bytes(),
             Leaf::I64 | Leaf::F64 => 8,
             Leaf::V128 => 16,
         }
@@ -206,6 +245,7 @@ pub fn shape_of(ty: &Type, types: &dyn Decls) -> Shape {
 fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shape) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
+    let ptr = || Shape::Leaf(Leaf::Ptr(Width::of(types)));
     let st = Shape::Struct;
     match &*crate::types::represented(ty, types) {
         Type::Int => leaf(Leaf::I64),
@@ -226,11 +266,11 @@ fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shap
         }
         Type::Bool => leaf(Leaf::I1),
         // A logger handle is a pointer to its name string, a task one to its block.
-        Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => leaf(Leaf::Ptr),
+        Type::Logger | Type::App(Head::Intrinsic(Intrinsic::Task), _) => ptr(),
         // `Never` carries no value, so it lowers like `Unit`.
         Type::Unit | Type::Never => Shape::Void,
         // The address of its heap block ([`array_block`]); 0 is the empty array.
-        ref arr_ty if let Some(_) = arr_ty.array_of() => leaf(Leaf::Ptr),
+        ref arr_ty if let Some(_) = arr_ty.array_of() => ptr(),
         // `{ ptr data, i64 len, i64 tag, i64 pay, i64 cur, i64 gen }`. A
         // negative `tag` is a buffer: `data`/`len` are the array and `cur` the
         // read position. Otherwise it is a step: `tag`/`pay` are a `fn` value,
@@ -238,15 +278,16 @@ fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shap
         // the step answers `None`, and `data` is null. The pairs sit 8-aligned so
         // `&s + 16` and `&s + 32` are those values. Nothing reads a field whose
         // variant it has not tested.
-        Type::App(Head::Intrinsic(Intrinsic::Stream), _) => {
-            st([vec![leaf(Leaf::Ptr)], words(5)].concat())
+        Type::App(Head::Intrinsic(Intrinsic::Stream), _) => st([vec![ptr()], words(5)].concat()),
+        Type::App(Head::Intrinsic(Intrinsic::Map), _) => {
+            header(layouts::map::PARTS, Shape::Void, Width::of(types))
         }
-        Type::App(Head::Intrinsic(Intrinsic::Map), _) => header(layouts::map::PARTS, Shape::Void),
         t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
             Some((Intrinsic::ArrayN, elem, n)) => Shape::Array(n, Box::new(inner(elem))),
             Some((Intrinsic::BoundedArray, elem, n)) => header(
                 layouts::bounded_array::PARTS,
                 Shape::Array(n, Box::new(inner(elem))),
+                Width::of(types),
             ),
             _ => Shape::Void,
         },
@@ -285,21 +326,24 @@ fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shap
 }
 
 /// The shape of a built-in type's header: its declared `parts` in order, the
-/// type's inline elements (`inline`) where a part says so.
-fn header(parts: &[LayoutPart], mut inline: Shape) -> Shape {
+/// type's inline elements (`inline`) where a part says so, with addresses of
+/// width `w`.
+fn header(parts: &[LayoutPart], mut inline: Shape, w: Width) -> Shape {
     Shape::Struct(
         (parts.iter())
             .map(|&p| match p {
                 LayoutPart::Inline => std::mem::replace(&mut inline, Shape::Void),
-                p => part(p),
+                p => part(p, w),
             })
             .collect(),
     )
 }
 
 /// The shape of one header part; an `Inline` part holds no bytes of its own.
-fn part(p: LayoutPart) -> Shape {
+fn part(p: LayoutPart, w: Width) -> Shape {
     match p {
+        LayoutPart::Addr => Shape::Leaf(Leaf::Ptr(w)),
+        LayoutPart::Addrs(n) => Shape::Array(n, Box::new(Shape::Leaf(Leaf::Ptr(w)))),
         LayoutPart::One(l) => Shape::Leaf(l),
         LayoutPart::Many(l, n) => Shape::Array(n, Box::new(Shape::Leaf(l))),
         LayoutPart::Inline => Shape::Void,
@@ -394,13 +438,13 @@ fn bound(ty: &Type, types: &dyn Decls, env: &Env<'_>, depth: u32) -> Option<u64>
     })
 }
 
-/// The layout of each header of [`layouts::NAMED`], measured once: the core builder
-/// asks once per header access in std.
-fn headers() -> &'static [Layout] {
-    static HEADERS: OnceLock<Vec<Layout>> = OnceLock::new();
-    HEADERS.get_or_init(|| {
+/// The layout of each header of [`layouts::NAMED`] with addresses of width `w`,
+/// measured once: the core builder asks once per header access in std.
+fn headers(w: Width) -> &'static [Layout] {
+    static HEADERS: [OnceLock<Vec<Layout>>; 2] = [const { OnceLock::new() }; 2];
+    HEADERS[w as usize].get_or_init(|| {
         (layouts::NAMED.iter())
-            .map(|(_, _, parts)| header(parts, Shape::Void).layout())
+            .map(|(_, _, parts)| header(parts, Shape::Void, w).layout())
             .collect::<Result<_, _>>()
             .expect("a header of a few words fits in a u32")
     })
@@ -409,18 +453,18 @@ fn headers() -> &'static [Layout] {
 /// The offset in bytes and the part of the header field `path`, `"Type.field"` as
 /// [`layouts::NAMED`] names it, from the address a value of the type holds;
 /// `None` for a name the table does not hold.
-pub fn header_part(path: &str) -> Option<(u32, LayoutPart)> {
+pub fn header_part(path: &str, w: Width) -> Option<(u32, LayoutPart)> {
     let (ty, field) = path.split_once('.')?;
     let t = layouts::NAMED.iter().position(|(n, ..)| *n == ty)?;
     let (_, names, parts) = layouts::NAMED[t];
     let i = names.iter().position(|n| *n == field)?;
-    Some((headers()[t].fields[i], parts[i]))
+    Some((headers(w)[t].fields[i], parts[i]))
 }
 
 /// The bytes of the fields of the type `ty` of [`layouts::NAMED`].
-pub fn header_size(ty: &str) -> Option<u32> {
+pub fn header_size(ty: &str, w: Width) -> Option<u32> {
     let t = layouts::NAMED.iter().position(|(n, ..)| *n == ty)?;
-    Some(headers()[t].size)
+    Some(headers(w)[t].size)
 }
 
 /// The header of an `Array`'s heap block: `len` and `cap` at the offsets
@@ -428,7 +472,8 @@ pub fn header_size(ty: &str) -> Option<u32> {
 pub fn array_block() -> &'static Layout {
     static BLOCK: OnceLock<Layout> = OnceLock::new();
     BLOCK.get_or_init(|| {
-        header(layouts::array::PARTS, Shape::Void)
+        // It holds no address.
+        header(layouts::array::PARTS, Shape::Void, Width::W32)
             .layout()
             .expect("two words fit in a u32")
     })
@@ -650,19 +695,25 @@ mod tests {
             let literal = |s: &str| s.split_once('"').map(|(f, _)| f.to_string());
             for s in src.split("fieldBytes(\"").skip(1) {
                 let ty = literal(s).expect("a literal ends");
-                assert!(header_size(&ty).is_some(), "`{ty}` states no fields");
+                assert!(
+                    header_size(&ty, Width::W32).is_some(),
+                    "`{ty}` states no fields"
+                );
             }
             for f in (src.split("At(").skip(1))
                 .filter_map(|s| s.split_once(", \"").and_then(|(_, s)| literal(s)))
                 .filter(|f| f.contains('.') && !f.contains(' '))
             {
-                assert!(header_part(&f).is_some(), "`{f}` names no header field");
+                assert!(
+                    header_part(&f, Width::W32).is_some(),
+                    "`{f}` names no header field"
+                );
                 fields += 1;
             }
         }
         assert!(fields > 150, "{fields} literals");
         assert_eq!(
-            header_part("Array.cap"),
+            header_part("Array.cap", Width::W32),
             Some((8, LayoutPart::One(Leaf::I64)))
         );
     }
@@ -993,7 +1044,7 @@ mod tests {
             Leaf::I16 => 2,
             Leaf::I32 => 3,
             Leaf::I64 => 4,
-            Leaf::Ptr => 5,
+            Leaf::Ptr(_) => 5,
             Leaf::F32 => 6,
             Leaf::F64 => 7,
             Leaf::V128 => 8,

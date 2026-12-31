@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use vyrn_frontend::ast::Type;
 
 use crate::paths;
-use vyrn_frontend::layout::Leaf;
+use vyrn_frontend::layout::{Leaf, Width};
 pub use wasm_encoder::{BlockType, Catch, Instruction, MemArg, ValType};
 use wasm_encoder::{
     CodeSection, ConstExpr, CustomSection, DataSection, EntityType, ExportKind, ExportSection,
@@ -45,13 +45,105 @@ pub const STATICS_LIMIT: u32 = 16 * 1024 * 1024;
 /// words `std/runtime` keeps at `heapBase()` before its first block, or the first
 /// host call that uses its scratch would write past the end of memory. `malloc`
 /// grows memory from there.
-fn memory_pages() -> u32 {
-    let words = vyrn_frontend::layout::header_size("Heap").expect("std/runtime states its words");
+fn memory_pages(w: Width) -> u32 {
+    let words =
+        vyrn_frontend::layout::header_size("Heap", w).expect("std/runtime states its words");
     (STATICS_LIMIT + words).div_ceil(65_536)
 }
 
 /// clang's frame alignment on wasm32.
 const FRAME_ALIGN: u32 = 16;
+
+/// The instructions of an address of one [`Width`]: `i32` or `i64`, whichever the memory
+/// takes. An index, a length or a tag is never one of these.
+pub trait Address: Copy {
+    fn val(self) -> ValType;
+    /// The address `n` as memory holds it.
+    fn word(self, n: u32) -> Vec<u8>;
+    fn konst(self, n: u32) -> Instruction<'static>;
+    fn load(self, off: u32) -> Instruction<'static>;
+    fn store(self, off: u32) -> Instruction<'static>;
+    fn add(self) -> Instruction<'static>;
+    fn sub(self) -> Instruction<'static>;
+    fn mul(self) -> Instruction<'static>;
+    fn div(self) -> Instruction<'static>;
+    fn and(self) -> Instruction<'static>;
+    fn eq(self) -> Instruction<'static>;
+    fn ne(self) -> Instruction<'static>;
+    fn lt(self) -> Instruction<'static>;
+    fn le(self) -> Instruction<'static>;
+    fn ge(self) -> Instruction<'static>;
+    fn eqz(self) -> Instruction<'static>;
+}
+
+/// The instruction of the width: the first for 32 bits, the second for 64.
+macro_rules! by_width {
+    ($w:expr, $narrow:expr, $wide:expr) => {
+        match $w {
+            Width::W32 => $narrow,
+            Width::W64 => $wide,
+        }
+    };
+}
+
+impl Address for Width {
+    fn val(self) -> ValType {
+        by_width!(self, ValType::I32, ValType::I64)
+    }
+    fn word(self, n: u32) -> Vec<u8> {
+        by_width!(
+            self,
+            n.to_le_bytes().to_vec(),
+            u64::from(n).to_le_bytes().to_vec()
+        )
+    }
+    fn konst(self, n: u32) -> Instruction<'static> {
+        by_width!(
+            self,
+            Instruction::I32Const(n as i32),
+            Instruction::I64Const(i64::from(n))
+        )
+    }
+    fn load(self, off: u32) -> Instruction<'static> {
+        load(Leaf::Ptr(self), off, false)
+    }
+    fn store(self, off: u32) -> Instruction<'static> {
+        store(Leaf::Ptr(self), off)
+    }
+    fn add(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32Add, Instruction::I64Add)
+    }
+    fn sub(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32Sub, Instruction::I64Sub)
+    }
+    fn mul(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32Mul, Instruction::I64Mul)
+    }
+    fn div(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32DivU, Instruction::I64DivU)
+    }
+    fn and(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32And, Instruction::I64And)
+    }
+    fn eq(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32Eq, Instruction::I64Eq)
+    }
+    fn ne(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32Ne, Instruction::I64Ne)
+    }
+    fn lt(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32LtU, Instruction::I64LtU)
+    }
+    fn le(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32LeU, Instruction::I64LeU)
+    }
+    fn ge(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32GeU, Instruction::I64GeU)
+    }
+    fn eqz(self) -> Instruction<'static> {
+        by_width!(self, Instruction::I32Eqz, Instruction::I64Eqz)
+    }
+}
 
 /// An access at a static offset whose alignment hint is `2^align` bytes.
 pub fn mem_arg(off: u32, align: u32) -> MemArg {
@@ -66,8 +158,8 @@ pub fn mem_arg(off: u32, align: u32) -> MemArg {
 /// `i32`, so `I1`, `I8`, `I16` and `Ptr` widen to it.
 pub fn val_type(l: Leaf) -> ValType {
     match l {
-        Leaf::I1 | Leaf::I8 | Leaf::I16 | Leaf::I32 | Leaf::Ptr => ValType::I32,
-        Leaf::I64 => ValType::I64,
+        Leaf::I1 | Leaf::I8 | Leaf::I16 | Leaf::I32 | Leaf::Ptr(Width::W32) => ValType::I32,
+        Leaf::I64 | Leaf::Ptr(Width::W64) => ValType::I64,
         Leaf::F32 => ValType::F32,
         Leaf::F64 => ValType::F64,
         Leaf::V128 => ValType::V128,
@@ -82,10 +174,10 @@ pub fn val_type(l: Leaf) -> ValType {
 pub fn load(l: Leaf, off: u32, signed: bool) -> Instruction<'static> {
     let m = |align| mem_arg(off, align);
     match l {
-        Leaf::I64 => Instruction::I64Load(m(3)),
+        Leaf::I64 | Leaf::Ptr(Width::W64) => Instruction::I64Load(m(3)),
         Leaf::F64 => Instruction::F64Load(m(3)),
         Leaf::F32 => Instruction::F32Load(m(2)),
-        Leaf::I32 | Leaf::Ptr => Instruction::I32Load(m(2)),
+        Leaf::I32 | Leaf::Ptr(Width::W32) => Instruction::I32Load(m(2)),
         Leaf::I16 if signed => Instruction::I32Load16S(m(1)),
         Leaf::I16 => Instruction::I32Load16U(m(1)),
         Leaf::I8 if signed => Instruction::I32Load8S(m(0)),
@@ -100,10 +192,10 @@ pub fn load(l: Leaf, off: u32, signed: bool) -> Instruction<'static> {
 pub fn store(l: Leaf, off: u32) -> Instruction<'static> {
     let m = |align| mem_arg(off, align);
     match l {
-        Leaf::I64 => Instruction::I64Store(m(3)),
+        Leaf::I64 | Leaf::Ptr(Width::W64) => Instruction::I64Store(m(3)),
         Leaf::F64 => Instruction::F64Store(m(3)),
         Leaf::F32 => Instruction::F32Store(m(2)),
-        Leaf::I32 | Leaf::Ptr => Instruction::I32Store(m(2)),
+        Leaf::I32 | Leaf::Ptr(Width::W32) => Instruction::I32Store(m(2)),
         Leaf::I16 => Instruction::I32Store16(m(1)),
         Leaf::I8 | Leaf::I1 => Instruction::I32Store8(m(0)),
         Leaf::V128 => Instruction::V128Store(m(0)),
@@ -165,6 +257,8 @@ impl Imports {
 /// Everything stays plain data until [`Module::finish`], because
 /// [`Module::sweep`] renumbers calls, which encoded bytes cannot have.
 pub struct Module {
+    /// The width of an address, and so of [`SP`] and of the memory's index.
+    width: Width,
     imports: Vec<Imported>,
     /// In index order. [`Module::reserve_func`] hands out an index whose body
     /// arrives later.
@@ -204,8 +298,9 @@ pub struct Module {
 impl Module {
     /// Returns a module of `imports` with no function, which defines and
     /// exports its own memory.
-    pub fn new(imports: Imports) -> Self {
+    pub fn new(imports: Imports, width: Width) -> Self {
         Module {
+            width,
             imports: imports.0,
             bodies: Vec::new(),
             exports: Vec::new(),
@@ -227,13 +322,23 @@ impl Module {
 
     /// Returns a module of `imports` with no function, which runs in the memory it
     /// imports as `from`, with its statics from `base` up.
-    pub fn in_memory(from: (&'static str, &'static str), base: u32, imports: Imports) -> Self {
+    pub fn in_memory(
+        from: (&'static str, &'static str),
+        base: u32,
+        imports: Imports,
+        width: Width,
+    ) -> Self {
         Module {
             base,
             reserved: base,
             memory: Some(from),
-            ..Module::new(imports)
+            ..Module::new(imports, width)
         }
+    }
+
+    /// The width of its addresses.
+    pub fn width(&self) -> Width {
+        self.width
     }
 
     /// Adds the mutable global [`SITE`], zero at start, that a profile build sets before each
@@ -353,7 +458,7 @@ impl Module {
         frame: u32,
         build: impl FnOnce(&mut Frame),
     ) -> u32 {
-        let mut f = Frame::new(params, results, locals, frame);
+        let mut f = Frame::new(self.width, params, results, locals, frame);
         build(&mut f);
         self.add(f)
     }
@@ -531,7 +636,10 @@ impl Module {
         let f = (func.checked_sub(self.n_imports()))
             .and_then(|i| self.bodies[i as usize].body.as_ref())
             .filter(|f| !f.heap)?;
-        let (mut below, mut traps) = (0, false);
+        let (wide, mut below, mut traps) = (self.width == Width::W64, 0, false);
+        let held = |at: u32| {
+            apart.contains(&at) || (STATICS_LIMIT..STATICS_LIMIT + (1 << 16)).contains(&at)
+        };
         for ins in &f.body {
             match ins {
                 Instruction::Call(c) => {
@@ -539,10 +647,8 @@ impl Module {
                     below = bytes.max(below);
                     traps |= may;
                 }
-                Instruction::I32Const(at)
-                    if apart.contains(&(*at as u32))
-                        || (STATICS_LIMIT..STATICS_LIMIT + (1 << 16)).contains(&(*at as u32)) =>
-                {
+                Instruction::I32Const(at) if held(*at as u32) => return None,
+                Instruction::I64Const(at) if wide && u32::try_from(*at).is_ok_and(held) => {
                     return None
                 }
                 Instruction::MemoryGrow(_) => return None,
@@ -771,7 +877,7 @@ impl Module {
         if catches {
             tags.tag(TagType {
                 kind: TagKind::Exception,
-                func_type_idx: ty(&[ValType::I32], &[]),
+                func_type_idx: ty(&[self.width.val()], &[]),
             });
         }
         drop(ty);
@@ -812,11 +918,17 @@ impl Module {
         }
 
         let mem = MemoryType {
-            minimum: u64::from(memory_pages()),
+            minimum: u64::from(memory_pages(self.width)),
             maximum: None,
-            memory64: false,
+            memory64: self.width == Width::W64,
             shared: false,
             page_size_log2: None,
+        };
+        // The counters' memory is the instrument's own, small at every width.
+        let counters = |minimum| MemoryType {
+            minimum,
+            memory64: false,
+            ..mem
         };
         let mut memories = MemorySection::new();
         match self.memory {
@@ -828,25 +940,29 @@ impl Module {
             }
         }
         if self.paths {
-            memories.memory(MemoryType { minimum: 1, ..mem });
+            memories.memory(counters(1));
         }
         if let Some(n) = counted {
             let minimum = u64::from(n * 8).div_ceil(0x10000);
-            memories.memory(MemoryType { minimum, ..mem });
+            memories.memory(counters(minimum));
             exports.export(LINES_EXPORT, ExportKind::Memory, paths::MEMORY);
         }
         // A WASI host reads every iovec out of this export.
         exports.export("memory", ExportKind::Memory, 0);
         exports.export(SP_EXPORT, ExportKind::Global, SP);
 
+        let at = |n: u32| match self.width {
+            Width::W32 => ConstExpr::i32_const(n as i32),
+            Width::W64 => ConstExpr::i64_const(i64::from(n)),
+        };
         let mut globals = GlobalSection::new();
         globals.global(
             GlobalType {
-                val_type: ValType::I32,
+                val_type: self.width.val(),
                 mutable: true,
                 shared: false,
             },
-            &ConstExpr::i32_const((STACK_TOP - ZERO_PAGE) as i32),
+            &at(STACK_TOP - ZERO_PAGE),
         );
         let path = SITE + u32::from(self.site);
         let counters = [0].iter().filter(|_| self.site);
@@ -866,14 +982,14 @@ impl Module {
             exports.export(paths::MEMORY_EXPORT, ExportKind::Memory, paths::MEMORY);
             exports.export(paths::PATH_EXPORT, ExportKind::Global, path);
         }
-        if let Some(at) = self.nesting {
+        if let Some(word) = self.nesting {
             globals.global(
                 GlobalType {
-                    val_type: ValType::I32,
+                    val_type: self.width.val(),
                     mutable: false,
                     shared: false,
                 },
-                &ConstExpr::i32_const(at as i32),
+                &at(word),
             );
             exports.export(NESTING_EXPORT, ExportKind::Global, nesting);
         }
@@ -899,10 +1015,9 @@ impl Module {
                 }
                 j += 1;
             }
-            let at = self.base + start as u32;
             data.active(
                 0,
-                &ConstExpr::i32_const(at as i32),
+                &at(self.base + start as u32),
                 self.pool[start..end].iter().copied(),
             );
             i = end;
@@ -1024,11 +1139,12 @@ struct Open {
 /// through or a live branch targets it.
 fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
     use Instruction as I;
-    let (record, len, grown) = (
-        f.local(ValType::I32),
-        f.local(ValType::I32),
-        f.local(ValType::I32),
-    );
+    let w = f.width;
+    let (record, len, grown) = (f.local(ValType::I32), f.local(w.val()), f.local(w.val()));
+    let bytes = |l: u32| {
+        let widen = (w == Width::W32).then_some(I::I64ExtendI32U);
+        std::iter::once(I::LocalGet(l)).chain(widen)
+    };
     let bump = |amount: &[Instruction<'static>], out: &mut Vec<Instruction<'static>>| {
         paths::bump(record, paths::OPERATIONS, amount, out)
     };
@@ -1080,21 +1196,19 @@ fn count(f: &mut Frame, c: Counter) -> Vec<Instruction<'static>> {
             }
             if let I::MemoryGrow(_) = ins {
                 out.extend([I::LocalTee(len), ins, I::LocalTee(grown)]);
-                let pages = [
-                    I::LocalGet(len),
-                    I::I32Const(0),
-                    I::LocalGet(grown),
-                    I::I32Const(-1),
-                    I::I32Ne,
-                    I::Select,
-                    I::I64ExtendI32U,
-                ];
+                let failed = match w {
+                    Width::W32 => I::I32Const(-1),
+                    Width::W64 => I::I64Const(-1),
+                };
+                let mut pages = vec![I::LocalGet(len), w.konst(0), I::LocalGet(grown)];
+                pages.extend([failed, w.ne(), I::Select]);
+                pages.extend((w == Width::W32).then_some(I::I64ExtendI32U));
                 bump(&pages, &mut out);
                 continue;
             }
             if matches!(ins, I::MemoryCopy { .. } | I::MemoryFill(_)) {
                 out.push(I::LocalTee(len));
-                bump(&[I::LocalGet(len), I::I64ExtendI32U], &mut out);
+                bump(&bytes(len).collect::<Vec<_>>(), &mut out);
             }
         }
         let branch = |n: u32, live: bool, open: &mut Vec<Open>| {
@@ -1185,7 +1299,8 @@ fn encode(
         Some(c) => count(&mut f, c),
         None => std::mem::take(&mut f.body),
     };
-    let mut decl = vec![ValType::I32]; // the frame base
+    let w = f.width;
+    let mut decl = vec![w.val()]; // the frame base
     decl.extend(f.locals.iter().copied());
     let mut out = Function::new_with_locals_types(decl);
     let frame = f.bytes();
@@ -1198,8 +1313,8 @@ fn encode(
     // overflow both hosts word (`wasmrun::settle`, `web/wasi-min.js`).
     if frame != 0 && !f.heap {
         out.instruction(&Instruction::GlobalGet(SP))
-            .instruction(&Instruction::I32Const(frame as i32))
-            .instruction(&Instruction::I32Sub)
+            .instruction(&w.konst(frame))
+            .instruction(&w.sub())
             .instruction(&Instruction::LocalTee(f.base))
             .instruction(&Instruction::GlobalSet(SP));
         for i in f.probe() {
@@ -1242,8 +1357,8 @@ fn encode(
     // Base plus frame is the value the prologue found.
     if frame != 0 && !f.heap {
         out.instruction(&Instruction::LocalGet(f.base))
-            .instruction(&Instruction::I32Const(frame as i32))
-            .instruction(&Instruction::I32Add)
+            .instruction(&w.konst(frame))
+            .instruction(&w.add())
             .instruction(&Instruction::GlobalSet(SP));
     }
     out.instruction(&Instruction::End);
@@ -1300,6 +1415,8 @@ pub const MEMORY_COPY: Instruction<'static> = Instruction::MemoryCopy {
 /// instructions are buffered because the prologue depends on the final frame
 /// size.
 pub struct Frame {
+    /// The width of an address, the frame base's among them.
+    pub width: Width,
     body: Vec<Instruction<'static>>,
     locals: Vec<ValType>,
     next_local: u32,
@@ -1341,9 +1458,16 @@ pub struct Frame {
 impl Frame {
     /// Returns an empty body with `locals` declared after the frame base and
     /// `frame` bytes reserved before anything [`Frame::alloc`] adds.
-    pub fn new(params: &[ValType], results: &[ValType], locals: &[ValType], frame: u32) -> Self {
+    pub fn new(
+        width: Width,
+        params: &[ValType],
+        results: &[ValType],
+        locals: &[ValType],
+        frame: u32,
+    ) -> Self {
         let base = params.len() as u32;
         Frame {
+            width,
             body: Vec::new(),
             locals: locals.to_vec(),
             next_local: base + 1 + locals.len() as u32,
@@ -1564,8 +1688,155 @@ impl Frame {
         self.body.push(Instruction::LocalGet(self.base));
         if off != 0 {
             self.addressed = true;
-            self.body.push(Instruction::I32Const(off as i32));
-            self.body.push(Instruction::I32Add);
+            self.offset(off);
+        }
+        self
+    }
+
+    /// Pushes the address `n`.
+    pub fn addr(&mut self, n: u32) -> &mut Self {
+        let ins = self.width.konst(n);
+        self.ins(&ins)
+    }
+
+    /// Adds `off` to the address on top of the stack.
+    pub fn offset(&mut self, off: u32) -> &mut Self {
+        self.addr(off).addr_add()
+    }
+
+    /// Adds the address or distance on top of the stack to the address under it.
+    pub fn addr_add(&mut self) -> &mut Self {
+        let ins = self.width.add();
+        self.ins(&ins)
+    }
+
+    /// Subtracts the address or distance on top of the stack from the address under it.
+    pub fn addr_sub(&mut self) -> &mut Self {
+        let ins = self.width.sub();
+        self.ins(&ins)
+    }
+
+    /// Multiplies the two distances on top of the stack.
+    pub fn addr_mul(&mut self) -> &mut Self {
+        let ins = self.width.mul();
+        self.ins(&ins)
+    }
+
+    /// Divides the distance under the top of the stack by the one on top.
+    #[track_caller]
+    pub fn addr_div(&mut self) -> &mut Self {
+        let ins = self.width.div();
+        self.ins(&ins)
+    }
+
+    /// Rounds the distance on top of the stack down to a multiple of `n`, a power of 2.
+    #[track_caller]
+    pub fn addr_down_to(&mut self, n: u32) -> &mut Self {
+        match self.width {
+            Width::W32 => self.ins(&Instruction::I32Const(-(n as i32))),
+            Width::W64 => self.ins(&Instruction::I64Const(-i64::from(n))),
+        };
+        let ins = self.width.and();
+        self.ins(&ins)
+    }
+
+    /// Makes a condition of the two addresses on top of the stack: whether they are equal.
+    pub fn addr_eq(&mut self) -> &mut Self {
+        let ins = self.width.eq();
+        self.ins(&ins)
+    }
+
+    /// Makes a condition of the two addresses on top of the stack: whether they differ.
+    pub fn addr_ne(&mut self) -> &mut Self {
+        let ins = self.width.ne();
+        self.ins(&ins)
+    }
+
+    /// Makes a condition of the two addresses on top of the stack: whether the lower one is less.
+    pub fn addr_lt(&mut self) -> &mut Self {
+        let ins = self.width.lt();
+        self.ins(&ins)
+    }
+
+    /// Makes a condition of the two addresses on top of the stack: whether the lower one is less.
+    pub fn addr_le(&mut self) -> &mut Self {
+        let ins = self.width.le();
+        self.ins(&ins)
+    }
+
+    /// Makes a condition of the two addresses on top of the stack: whether the lower one is less.
+    pub fn addr_ge(&mut self) -> &mut Self {
+        let ins = self.width.ge();
+        self.ins(&ins)
+    }
+
+    /// Makes a condition of the address on top of the stack: whether it is 0.
+    pub fn addr_eqz(&mut self) -> &mut Self {
+        let ins = self.width.eqz();
+        self.ins(&ins)
+    }
+
+    /// Reads the address `off` bytes past the address on top of the stack.
+    pub fn load_addr(&mut self, off: u32) -> &mut Self {
+        let ins = self.width.load(off);
+        self.ins(&ins)
+    }
+
+    /// Writes the address on top of the stack `off` bytes past the address under it.
+    pub fn store_addr(&mut self, off: u32) -> &mut Self {
+        let ins = self.width.store(off);
+        self.ins(&ins)
+    }
+
+    /// Takes a local that holds an address.
+    pub fn addr_local(&mut self) -> u32 {
+        self.local(self.width.val())
+    }
+
+    /// Makes a distance of the `i64` on top of the stack, which fits 32 bits.
+    pub fn addr_of_i64(&mut self) -> &mut Self {
+        if self.width == Width::W32 {
+            self.body.push(Instruction::I32WrapI64);
+        }
+        self
+    }
+
+    /// Makes an `i64` of the address on top of the stack.
+    pub fn i64_of_addr(&mut self) -> &mut Self {
+        if self.width == Width::W32 {
+            self.body.push(Instruction::I64ExtendI32U);
+        }
+        self
+    }
+
+    /// Makes a distance of the unsigned `i32` on top of the stack.
+    pub fn addr_of_u32(&mut self) -> &mut Self {
+        if self.width == Width::W64 {
+            self.body.push(Instruction::I64ExtendI32U);
+        }
+        self
+    }
+
+    /// Makes an `i32` of the distance on top of the stack, which fits one.
+    #[track_caller]
+    pub fn u32_of_addr(&mut self) -> &mut Self {
+        if self.width == Width::W64 {
+            self.body.push(Instruction::I32WrapI64);
+        }
+        self
+    }
+
+    /// Pushes whether the status of a waiting call on the stack is a frame's address: it waits
+    /// again. 0 says it ended and 1 that it was cancelled.
+    pub fn addr_waits(&mut self) -> &mut Self {
+        self.addr(2).addr_ge()
+    }
+
+    /// Makes a condition of the address on top of the stack: whether it is not 0.
+    pub fn addr_is_set(&mut self) -> &mut Self {
+        if self.width == Width::W64 {
+            self.body
+                .extend([Instruction::I64Const(0), Instruction::I64Ne]);
         }
         self
     }
@@ -1577,14 +1848,13 @@ impl Frame {
     /// caller does not pass the alignment, and an overstated hint is a lie.
     pub fn copy(&mut self, n: u32) -> &mut Self {
         if n > WORD_COPY_LIMIT {
-            self.body.push(Instruction::I32Const(n as i32));
-            self.body.push(MEMORY_COPY);
+            self.addr(n).ins(&MEMORY_COPY);
             return self;
         }
         let (src, dst) = match self.copy_tmp {
             Some(t) => t,
             None => {
-                let t = (self.local(ValType::I32), self.local(ValType::I32));
+                let t = (self.addr_local(), self.addr_local());
                 self.copy_tmp = Some(t);
                 t
             }
@@ -1659,12 +1929,15 @@ impl Frame {
     pub fn heap_prologue(&mut self, malloc: u32) {
         let (kept, size) = self.kept();
         let resume = self.params.len() as u32 - 1;
-        let mut pro = vec![
-            Instruction::LocalGet(resume),
+        let mut pro = vec![Instruction::LocalGet(resume)];
+        if self.width == Width::W64 {
+            pro.extend([Instruction::I64Const(0), Instruction::I64Ne]);
+        }
+        pro.extend([
             Instruction::If(BlockType::Empty),
             Instruction::LocalGet(resume),
             Instruction::LocalSet(self.base),
-        ];
+        ]);
         for (i, t, at) in kept {
             pro.push(Instruction::LocalGet(self.base));
             pro.push(match t {
@@ -1762,7 +2035,7 @@ mod tests {
     /// The operations `count` flushes for `body`, an unframed function, with the length of
     /// the rewritten body.
     fn counted(body: &[Instruction<'static>]) -> (u64, usize) {
-        let mut f = Frame::new(&[], &[], &[], 0);
+        let mut f = Frame::new(Width::W32, &[], &[], &[], 0);
         for i in body {
             f.ins(i);
         }
@@ -1826,7 +2099,7 @@ mod tests {
     fn sections_come_out_in_the_order_the_format_fixes() {
         let mut imports = Imports::default();
         imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
-        let mut m = Module::new(imports);
+        let mut m = Module::new(imports, Width::W32);
         m.data(b"hi\0", 1);
         let f = m.func(&[], &[ValType::I32], &[], 16, |b| {
             b.ins(&Instruction::I32Const(0));
@@ -1842,7 +2115,7 @@ mod tests {
 
     #[test]
     fn the_data_pool_packs_and_shares() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         assert_eq!(m.data(b"hello\0", 1), DATA_BASE);
         assert_eq!(
             m.data(b"hello\0", 1),
@@ -1856,7 +2129,7 @@ mod tests {
 
     #[test]
     fn a_reservation_is_never_shared_with_another() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let a = m.reserve(8, 8);
         let b = m.reserve(8, 8);
         assert_ne!(a, b);
@@ -1871,7 +2144,7 @@ mod tests {
 
     #[test]
     fn the_sweep_cuts_a_dead_tail_from_the_statics() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let live = m.data(b"live", 1);
         let cell = m.reserve(4, 4);
         m.data(b"dead", 1);
@@ -1887,7 +2160,7 @@ mod tests {
     /// An empty frame emits no prologue but still takes its base local.
     #[test]
     fn an_empty_frame_emits_no_prologue() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let empty = m.func(&[ValType::I32], &[], &[], 0, |b| {
             assert_eq!(b.base(), 1);
         });
@@ -1897,7 +2170,7 @@ mod tests {
 
     #[test]
     fn slots_and_locals_are_taken_as_the_body_needs_them() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         m.func(&[ValType::I64], &[], &[ValType::I32], 0, |b| {
             // params 0, the frame base 1, the pre-declared local 2, then ours.
             assert_eq!(b.local(ValType::I64), 3);
@@ -1911,14 +2184,14 @@ mod tests {
 
     #[test]
     fn a_reserved_index_is_callable_before_its_body_exists() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let later = m.reserve_func(&[], &[ValType::I32]);
         let caller = m.func(&[], &[ValType::I32], &[], 0, |b| {
             b.ins(&Instruction::Call(later));
         });
         assert_eq!(later, 0, "the reservation took the first index");
         assert_eq!(caller, 1);
-        let mut f = Frame::new(&[], &[ValType::I32], &[], 0);
+        let mut f = Frame::new(Width::W32, &[], &[ValType::I32], &[], 0);
         f.ins(&Instruction::I32Const(7));
         m.fill(later, f).expect("the body matches its reservation");
         m.export("vyrn_entry", caller);
@@ -1928,9 +2201,15 @@ mod tests {
     /// (#444)
     #[test]
     fn a_body_for_another_signature_is_refused() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let later = m.reserve_func(&[ValType::I64, ValType::I64], &[ValType::I64]);
-        let f = Frame::new(&[ValType::I32, ValType::I64], &[ValType::I64], &[], 0);
+        let f = Frame::new(
+            Width::W32,
+            &[ValType::I32, ValType::I64],
+            &[ValType::I64],
+            &[],
+            0,
+        );
         let e = m.fill(later, f).expect_err("the signatures differ");
         assert!(
             e.contains("function 0 was reserved as [I64, I64] -> [I64]"),
@@ -1950,7 +2229,7 @@ mod tests {
             &[ValType::I32; 4],
             &[ValType::I32],
         );
-        let mut m = Module::new(imports);
+        let mut m = Module::new(imports, Width::W32);
         m.reserve_func(&[], &[ValType::F64]);
         let start = m.func(&[], &[], &[], 0, |b| {
             b.ins(&Instruction::I32Const(0))
@@ -1975,7 +2254,7 @@ mod tests {
     fn the_sweep_takes_the_data_nothing_reaches() {
         let mut imports = Imports::default();
         let exit = imports.import("wasi_snapshot_preview1", "proc_exit", &[ValType::I32], &[]);
-        let mut m = Module::new(imports);
+        let mut m = Module::new(imports, Width::W32);
         let named = m.data(b"kept-by-a-body\0", 4);
         let by_table = m.data(b"kept-by-a-table\0", 4);
         m.data(b"reached-by-nothing\0", 4);
@@ -2003,7 +2282,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "is reachable and was never filled")]
     fn a_reachable_body_that_was_never_filled_is_caught_by_the_sweep() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let later = m.reserve_func(&[], &[]);
         let start = m.func(&[], &[], &[], 0, |b| {
             b.ins(&Instruction::Call(later));
@@ -2016,14 +2295,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "reserved and never filled")]
     fn a_reservation_nobody_filled_is_not_a_module() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         m.reserve_func(&[], &[]);
         let _ = m.finish();
     }
 
     #[test]
     fn statics_past_the_heap_base_are_a_diagnostic() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         m.data(&vec![0u8; STATICS_LIMIT as usize], 1);
         let e = m
             .finish()
@@ -2041,7 +2320,7 @@ mod tests {
     /// The control for the test above.
     #[test]
     fn statics_that_just_fit_still_finish() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         m.data(&vec![0u8; (STATICS_LIMIT - DATA_BASE) as usize], 1);
         let f = m.func(&[], &[], &[], 0, |_| {});
         m.export("_start", f);
@@ -2050,7 +2329,7 @@ mod tests {
 
     #[test]
     fn a_user_export_named_memory_is_refused_not_emitted() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let f = m.func(&[], &[], &[], 0, |_| {});
         m.export("memory", f);
         let e = m
@@ -2061,7 +2340,7 @@ mod tests {
 
     #[test]
     fn two_exports_of_one_name_are_refused() {
-        let mut m = Module::new(Imports::default());
+        let mut m = Module::new(Imports::default(), Width::W32);
         let a = m.func(&[], &[], &[], 0, |_| {});
         let b = m.func(&[], &[], &[], 0, |_| {});
         m.export("_start", a);

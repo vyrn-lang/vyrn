@@ -18,7 +18,7 @@ pub mod array {
 /// `Audit`.
 pub mod audit {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr];
     pub const LIVE: usize = 0;
     pub const BYTES: usize = 1;
     pub const PRE: usize = 2;
@@ -38,8 +38,8 @@ pub mod bounded_array {
 
 /// `Chunk`.
 pub mod chunk {
-    use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr)];
+    use super::LayoutPart;
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr];
     pub const OLDER: usize = 0;
     pub const END: usize = 1;
 }
@@ -47,7 +47,7 @@ pub mod chunk {
 /// `Heap`.
 pub mod heap {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::Many(Leaf::Ptr, 113), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I8), LayoutPart::One(Leaf::I8), LayoutPart::Many(Leaf::I64, 4), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 28), LayoutPart::Many(Leaf::I64, 0)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addrs(113), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I8), LayoutPart::One(Leaf::I8), LayoutPart::Many(Leaf::I64, 4), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 28), LayoutPart::Many(Leaf::I64, 0)];
     pub const AUDIT: usize = 0;
     pub const ENV: usize = 1;
     pub const ENVS: usize = 2;
@@ -75,7 +75,7 @@ pub mod heap {
 /// `Map`.
 pub mod map {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::I32)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Addr, LayoutPart::One(Leaf::I32)];
     pub const KEYS: usize = 0;
     pub const VALS: usize = 1;
     pub const LEN: usize = 2;
@@ -87,7 +87,7 @@ pub mod map {
 /// `Region`.
 pub mod region {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::Many(Leaf::I64, 2), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::Ptr)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Many(Leaf::I64, 2), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Addr];
     pub const OUTER: usize = 0;
     pub const OF: usize = 1;
     pub const ASK: usize = 2;
@@ -103,16 +103,16 @@ pub mod region {
 
 /// `Sizes`.
 pub mod sizes {
-    use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr)];
+    use super::LayoutPart;
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr];
     pub const COUNT: usize = 0;
     pub const BYTES: usize = 1;
 }
 
 /// `Transfer`.
 pub mod transfer {
-    use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr)];
+    use super::LayoutPart;
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr];
     pub const AT: usize = 0;
     pub const LEN: usize = 1;
     pub const DONE: usize = 2;
@@ -121,15 +121,15 @@ pub mod transfer {
 /// `Unit`.
 pub mod unit {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::I32)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::One(Leaf::I32)];
     pub const OF: usize = 0;
     pub const COUNT: usize = 1;
 }
 
 /// `Wording`.
 pub mod wording {
-    use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::One(Leaf::Ptr), LayoutPart::One(Leaf::Ptr)];
+    use super::LayoutPart;
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr];
     pub const BEFORE: usize = 0;
     pub const AFTER: usize = 1;
 }

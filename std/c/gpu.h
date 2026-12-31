@@ -45,15 +45,18 @@ struct vyrn_gpu_floats {
 };
 
 /* The bytes of one binding. `key` names them where the device may hold an array of them: the
-   program's memory in its high half and their address there in its low one. */
+   number of the program's memory, from 1, and their address there. */
+struct vyrn_gpu_key {
+    uint64_t memory, at;
+};
 struct vyrn_gpu_span {
     uint8_t* at;
     uint32_t len;
     uint32_t role;
-    uint64_t key;
+    struct vyrn_gpu_key key;
 };
 
-/* The words of the table that says what a device is asked (`std/kernels`): where the table
+/* The words, of 64 bits, of the table that says what a device is asked (`std/kernels`): where the table
    is in the program's memory, what is asked, the devices, a bit for each, the lanes, how they
    run, where the module is and its size, and where the memory's number is, 0 until this file
    gives it one. Then three words for each span: where its bytes are, how many, and its role. */
@@ -70,10 +73,10 @@ enum {
 };
 /* The most devices, and the words of a table that asks about one: what is asked, the device,
    then the answer: whether there is one, 2 for a discrete GPU, 1 for another and 0 for a CPU,
-   and the bytes of the name and then the name, four to a word. */
+   and the bytes of the name and then the name, eight to a word. */
 #define VYRN_MOST_DEVICES 16
 #define VYRN_NAME_BYTES 256
-enum { VYRN_TELL_KNOWN = 3, VYRN_TELL_KIND, VYRN_TELL_LENGTH, VYRN_TELL_NAME, VYRN_TELL_WORDS = VYRN_TELL_NAME + VYRN_NAME_BYTES / 4 };
+enum { VYRN_TELL_KNOWN = 3, VYRN_TELL_KIND, VYRN_TELL_LENGTH, VYRN_TELL_NAME, VYRN_TELL_WORDS = VYRN_TELL_NAME + VYRN_NAME_BYTES / 8 };
 /* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
    it; to forget each array whose bytes begin at the span or above, and below its second word;
    to tell of a device; to tell what `VYRN_GPU` holds, as a device's name. */
@@ -81,7 +84,7 @@ enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_A
 
 /* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
    writes its answer into the table. One thread at a time, here and below. */
-int32_t vyrn_gpu_work(const int32_t* work, int32_t words);
+int32_t vyrn_gpu_work(const int64_t* work, int32_t words);
 
 /* The name of a device and what it offers; NULL past the last. */
 const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats);

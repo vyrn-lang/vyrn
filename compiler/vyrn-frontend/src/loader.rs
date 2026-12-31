@@ -1027,7 +1027,7 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 pub const FENCES: [(&str, &[&str], &str); 3] = [
     (
         MEM_SPEC,
-        &[RUNTIME_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
+        &[RUNTIME_SPEC, TASK_SPEC, PAR_SPEC, PLACES_SPEC, TURNS_SPEC],
         SURFACE,
     ),
     (
@@ -1503,11 +1503,13 @@ impl GenHost {
     }
 }
 
-/// One word of a runtime call's wasm signature ([`RUNTIME_CALLS`]).
+/// One word of the wasm signature of a call the emitter makes by name ([`RUNTIME_CALLS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RtWord {
     I32,
     I64,
+    /// An address, of the width `std/mem` declares.
+    Addr,
 }
 
 /// Declares the `std/runtime` functions the emitter calls by name: each by the name the module
@@ -1518,7 +1520,7 @@ macro_rules! runtime_calls {
     ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*);)*) => {
         /// Every row: the name, the parameters and the results.
         pub const RUNTIME_CALLS: &[(&str, &[RtWord], &[RtWord])] = {
-            use RtWord::{I32, I64};
+            use RtWord::{Addr, I32, I64};
             &[$(($name, &[$($p)*], &[$($r)*])),*]
         };
 
@@ -1544,87 +1546,87 @@ runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
     /// A segregated free list whose heads and bump offset live in the heap's first 480 bytes.
-    malloc = "malloc" (I64) -> (I32);
-    free = "free" (I32) -> ();
+    malloc = "malloc" (I64) -> (Addr);
+    free = "free" (Addr) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
     // answer and the interned message are its last two arguments.
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
-    str_new = "strNew" (I32, I32) -> (I32);
-    concat = "strConcat" (I32, I32) -> (I32);
+    str_new = "strNew" (Addr, Addr) -> (Addr);
+    concat = "strConcat" (Addr, Addr) -> (Addr);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
-    str_append = "strAppend" (I32, I32, I32) -> (I32);
+    str_append = "strAppend" (Addr; 3) -> (Addr);
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
-    str_from_bytes = "strFromBytes" (I32; 4) -> (I64, I64);
-    strlen = "strLen" (I32) -> (I32);
-    strcmp = "strCmp" (I32, I32) -> (I32);
+    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64);
+    strlen = "strLen" (Addr) -> (Addr);
+    strcmp = "strCmp" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
-    starts = "starts" (I32, I32) -> (I32);
-    int_str = "intStr" (I64, I32) -> (I32);
+    starts = "starts" (Addr, Addr) -> (I32);
+    int_str = "intStr" (I64, I32) -> (Addr);
     /// Called only from `std/runtime`; the row reserves its index.
-    str_i64 = "strI64" (I32) -> (I64);
+    str_i64 = "strI64" (Addr) -> (I64);
     /// Called only from `std/runtime`; the row reserves its index.
-    utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32);
+    utf8_valid = "utf8Valid" (Addr; 3) -> (I32);
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
-    regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
+    regex_run = "regexRun" (Addr; 4) -> (I32);
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
-    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32);
-    map_append = "mapAppend" (I32; 4) -> (I32);
-    map_remove_at = "mapRemoveAt" (I32; 4) -> ();
-    map_settle = "mapSettle" (I32; 3) -> ();
-    map_nth = "mapNth" (I32, I32) -> (I32);
-    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32);
+    map_find = "mapFind" (I32, Addr, Addr, I64, Addr, I32) -> (I32);
+    map_append = "mapAppend" (Addr, I32, Addr, Addr) -> (I32);
+    map_remove_at = "mapRemoveAt" (Addr, Addr, Addr, I32) -> ();
+    map_settle = "mapSettle" (Addr; 3) -> ();
+    map_nth = "mapNth" (Addr, I32) -> (I32);
+    map_keys_copy = "mapKeysCopy" (Addr, Addr) -> (Addr);
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
-    map_probe = "mapProbe" (I32; 4) -> (I32);
+    map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32);
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
-    arr_grow = "arrGrow" (I32; 2) -> (I32);
+    arr_grow = "arrGrow" (Addr, Addr) -> (Addr);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
-    bounded_push = "boundedPush" (I32, I64) -> (I64);
-    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
-    arr_append = "arrAppend" (I32; 3) -> (I32);
-    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);
-    arr_clear = "arrClear" (I32; 1) -> ();
+    bounded_push = "boundedPush" (Addr, I64) -> (I64);
+    arr_reserve = "arrReserve" (Addr, Addr, I64) -> (Addr);
+    arr_append = "arrAppend" (Addr; 3) -> (Addr);
+    arr_copy_from = "arrCopyFrom" (Addr; 3) -> (Addr);
+    arr_clear = "arrClear" (Addr) -> ();
     // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (I32, I64, I64) -> (I32);
+    bytes_of = "bytesOf" (Addr, I64, I64) -> (Addr);
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
-    str_of = "strOf" (I32, I64, I64) -> (I64, I64);
+    str_of = "strOf" (Addr, I64, I64) -> (I64, I64);
     // The I/O family this emitter calls; the builtins route to their own functions
     // (`loader::RT_MODULES`). The fixed-clock keys trail.
     /// The ONE place bytes leave a program, with the stdout buffer behind it.
-    write_all = "writeAll" (I32; 3) -> (I32);
-    print_str = "printStr" (I32) -> ();
-    now_millis = "nowMillis" (I32) -> (I64);
-    mono_nanos = "monoNanos" (I32) -> (I64);
-    random_seed = "randomSeedV" (I32) -> (I64);
-    open_at = "openAt" (I32, I32, I64, I32) -> (I32);
+    write_all = "writeAll" (I32, Addr, Addr) -> (I32);
+    print_str = "printStr" (Addr) -> ();
+    now_millis = "nowMillis" (Addr) -> (I64);
+    mono_nanos = "monoNanos" (Addr) -> (I64);
+    random_seed = "randomSeedV" (Addr) -> (I64);
+    open_at = "openAt" (Addr, I32, I64, I32) -> (I32);
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits
     /// calls it.
-    trap = "trapV" (I32) -> ();
+    trap = "trapV" (Addr) -> ();
     /// Every check the emitter inserts pushes its row number in [`Rt::trap_table`] and calls
     /// this; the module spells no wording.
-    trap_at = "trapAt" (I32, I64, I32) -> ();
+    trap_at = "trapAt" (I32, I64, Addr) -> ();
     print_i64 = "printI64" (I64, I32) -> ();
-    bool_str = "boolStr" (I32; 3) -> (I32);
+    bool_str = "boolStr" (I32, Addr, Addr) -> (Addr);
     // The region arena: `regionEnter` returns the bump top and `regionExit` restores it. The
     // nesting counter and its trap stay inline (see [`Fn_::region_enter`]).
     /// A `return` out of a region calls neither: the value it carries is arena memory the
     /// caller owns, so the bump stays.
-    region_enter = "regionEnter" () -> (I32);
-    region_exit = "regionExit" (I32) -> ();
+    region_enter = "regionEnter" () -> (Addr);
+    region_exit = "regionExit" (Addr) -> ();
     // The leak instrument's two ends, which only an audited build calls.
-    audit_init = "auditInit" (I32; 5) -> ();
+    audit_init = "auditInit" (Addr; 5) -> ();
     audit_exit = "auditExit" () -> ();
     // The instrument's count of a block another instance made.
-    audit_arrive = "auditArrive" (I32) -> ();
+    audit_arrive = "auditArrive" (Addr) -> ();
 }
 
 /// The module of the host's waits and the run queue.

@@ -3,7 +3,7 @@
 import { panic } from "std/assert"
 import { malloc } from "std/runtime"
 import { Addr, store32, storeAddr } from "std/mem"
-import { blockEnd, landing, sendImage, setAside, putBack, waitFor, hands } from "std/par"
+import { landing, sendImage, setAside, putBack, waitFor, hands } from "std/par"
 
 // The compiler calls these for a loop over a value that implements `Lanes`. It writes each
 // run of turns as a job of its own: an image of what the turns read, and of each array they
@@ -50,15 +50,15 @@ export to "std/kernels" fn runLand(id: Int32) -> Addr {
         return 0
     }
     let saved = setAside()
-    let landed = landing(id, Addr(n))
+    let landed = landing(id, n)
     putBack(saved, false)
     storeAddr(landed.at, landed.by)
     return landed.at + 8
 }
 
-/// Ends the image of an answer, with what `parRun` returns for it.
-export to "std/kernels" fn runAnswer(root: Addr) -> Int64 {
-    return Int64(UInt32(root - 8)) | (Int64(blockEnd()) << 32)
+/// What `parRun` returns for the answer whose first block is `root`.
+export to "std/kernels" fn runAnswer(root: Addr) -> Addr {
+    return root - 8
 }
 
 /// Puts back what `runOpen` set aside.

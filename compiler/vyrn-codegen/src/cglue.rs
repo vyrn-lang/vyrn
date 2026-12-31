@@ -160,7 +160,7 @@ impl Writer {
             "int64_t" | "uint64_t" => "void",
             e => e,
         };
-        let at = format!("(m + (uint32_t)s[{s}])");
+        let at = format!("(m + (size_t)s[{s}])");
         let mut line = |text: String| {
             self.before.push_str(&text);
             self.before.push('\n');

@@ -598,7 +598,7 @@ static int carry(struct gpu* g, struct room* r, uint8_t* host, uint32_t len, int
 /* The arrays the devices hold, each under the key of the bytes it stands for. Two devices may
    hold one array, and hold the same elements, because it never changes. */
 static struct held {
-    uint64_t key;
+    struct vyrn_gpu_key key;
     uint32_t len;
     struct gpu* on;
     struct room room;
@@ -608,9 +608,9 @@ static struct held {
 static uint32_t g_held_count, g_held_room;
 
 /* What `on` holds under `key`, or with NULL what any device does; NULL if nothing. */
-static struct held* held(uint64_t key, const struct gpu* on) {
-    for (uint32_t i = g_held_count; key && i-- > 0;)
-        if (g_held[i].key == key && (!on || g_held[i].on == on)) return &g_held[i];
+static struct held* held(struct vyrn_gpu_key key, const struct gpu* on) {
+    for (uint32_t i = g_held_count; key.memory && i-- > 0;)
+        if (g_held[i].key.memory == key.memory && g_held[i].key.at == key.at && (!on || g_held[i].on == on)) return &g_held[i];
     return NULL;
 }
 
@@ -1053,64 +1053,72 @@ static int bring_home(const struct vyrn_gpu_span* span) {
     return back;
 }
 
-static void drop(uint64_t from, uint64_t end) {
-    for (uint32_t i = g_held_count; i-- > 0;)
-        if (g_held[i].key >= from && g_held[i].key < end) forget(&g_held[i]);
+static void drop(struct vyrn_gpu_key from, uint64_t end) {
+    for (uint32_t i = g_held_count; i-- > 0;) {
+        const struct vyrn_gpu_key key = g_held[i].key;
+        if (key.memory == from.memory && key.at >= from.at && key.at < end) forget(&g_held[i]);
+    }
 }
 
 /* Writes `name` into the answer of a table that asks for one. */
-static int tell(int32_t* work, int32_t words, const char* name, int32_t kind) {
+static int tell(int64_t* work, int32_t words, const char* name, int32_t kind) {
     if (words < VYRN_TELL_WORDS) return 0;
     work[VYRN_TELL_KNOWN] = name != NULL;
     if (!name) return 1;
     const size_t len = strlen(name);
     work[VYRN_TELL_KIND] = kind;
-    work[VYRN_TELL_LENGTH] = len < VYRN_NAME_BYTES ? (int32_t)len : VYRN_NAME_BYTES;
+    work[VYRN_TELL_LENGTH] = len < VYRN_NAME_BYTES ? (int64_t)len : VYRN_NAME_BYTES;
     memcpy(&work[VYRN_TELL_NAME], name, (size_t)work[VYRN_TELL_LENGTH]);
     return 1;
 }
 
-static int tell_device(int32_t* work, int32_t words) {
-    const uint32_t i = (uint32_t)work[VYRN_WORK_DEVICE];
+static int tell_device(int64_t* work, int32_t words) {
+    const uint64_t i = (uint64_t)work[VYRN_WORK_DEVICE];
     find();
     if (i >= g_gpu_count) return tell(work, words, NULL, 0);
     const VkPhysicalDeviceType is = g_gpus[i].of.deviceType;
     return tell(work, words, g_gpus[i].name, is == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : is == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1);
 }
 
-int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
+int32_t vyrn_gpu_work(const int64_t* table, int32_t words) {
     /* A table that asks for an answer is the program's to change. */
-    int32_t* work = (int32_t*)(uintptr_t)table;
+    int64_t* work = (int64_t*)(uintptr_t)table;
     if (words <= VYRN_WORK_DEVICE) return 0;
     if (work[VYRN_WORK_ASKED] == VYRN_ASKED_TELL) return tell_device(work, words);
     if (work[VYRN_WORK_ASKED] == VYRN_ASKED_NAMED) return tell(work, words, getenv("VYRN_GPU"), 0);
     if (words < VYRN_WORK_SPANS + 3) return 0;
-    uint8_t* memory = (uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
+    uint8_t* memory = (uint8_t*)work - (size_t)work[VYRN_WORK_AT];
     /* An array is held by its address, so each memory needs a number of its own. */
     static uint32_t numbers;
     uint32_t number;
-    memcpy(&number, memory + (uint32_t)work[VYRN_WORK_NUMBER], sizeof number);
+    memcpy(&number, memory + (size_t)work[VYRN_WORK_NUMBER], sizeof number);
     if (!number) {
         number = ++numbers;
-        memcpy(memory + (uint32_t)work[VYRN_WORK_NUMBER], &number, sizeof number);
+        memcpy(memory + (size_t)work[VYRN_WORK_NUMBER], &number, sizeof number);
     }
     const uint32_t count = ((uint32_t)words - VYRN_WORK_SPANS) / 3;
     if (count > VYRN_MOST_SPANS) return 0;
     struct vyrn_gpu_span spans[VYRN_MOST_SPANS];
     for (uint32_t k = 0; k < count; k++) {
-        const uint32_t* of = (const uint32_t*)&work[VYRN_WORK_SPANS + 3 * k];
-        spans[k] = (struct vyrn_gpu_span){memory + of[0], of[1], of[2], (uint64_t)number << 32 | of[0]};
+        const uint64_t* of = (const uint64_t*)&work[VYRN_WORK_SPANS + 3 * k];
+        /* The second word of this one is where the addresses to forget end. */
+        if (work[VYRN_WORK_ASKED] == VYRN_ASKED_DROP) {
+            drop((struct vyrn_gpu_key){number, of[0]}, of[1]);
+            return 1;
+        }
+        /* No buffer of a device holds more. */
+        if (of[1] > UINT32_MAX) return 0;
+        spans[k] = (struct vyrn_gpu_span){memory + of[0], (uint32_t)of[1], (uint32_t)of[2], {number, of[0]}};
     }
+    if ((uint64_t)work[VYRN_WORK_LANES] > UINT32_MAX) return 0;
     const uint32_t mask = (uint32_t)work[VYRN_WORK_DEVICE];
     switch (work[VYRN_WORK_ASKED]) {
     case VYRN_ASKED_RUN: {
-        const struct run r = {memory + (uint32_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], (uint32_t)work[VYRN_WORK_HOW]};
+        const struct run r = {memory + (size_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], (uint32_t)work[VYRN_WORK_HOW]};
         return run_kernel(mask, &r);
     }
     case VYRN_ASKED_SEND: return send(mask, &spans[0]);
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);
-    /* The second word of this one is where the addresses to forget end. */
-    case VYRN_ASKED_DROP: drop(spans[0].key, (uint64_t)number << 32 | spans[0].len); return 1;
     default: return 0;
     }
 }

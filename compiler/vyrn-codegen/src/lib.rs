@@ -19,6 +19,7 @@ use vyrn_frontend::ast::*;
 use vyrn_frontend::types::solve_param;
 
 use vyrn_frontend::layout::{shape_of, Rung, Shape};
+use vyrn_frontend::loader::RtWord;
 
 /// Returns the index of the arm that tests a tag, and the tag, when a switch has
 /// the `if let` shape: two arms, one testing a tag and one the default. Such a
@@ -44,8 +45,11 @@ pub use vyrn_frontend::trap::{io as io_message, IO as IO_MESSAGES};
 ///
 /// On an aggregate: the checker's `extern_abi_type_ok` admits the scalars,
 /// `String` and `Unit` only.
-pub(crate) fn extern_abi(ty: &Type) -> Option<wasm::ValType> {
-    match shape_of(ty, &HashMap::new()) {
+pub(crate) fn extern_abi(
+    ty: &Type,
+    types: &dyn vyrn_frontend::types::Decls,
+) -> Option<wasm::ValType> {
+    match shape_of(ty, types) {
         Shape::Void => None,
         Shape::Leaf(l) => Some(wasm::val_type(l)),
         s => unreachable!("the checker admits no `extern` of the shape {s:?}"),
@@ -221,33 +225,33 @@ pub mod observe {
 /// table: `vyrn-genwasm/src/wasi.rs` for the embedded engine, `wasi_host.c` for the wasm2c
 /// route. `std/mem` declares each call as a Vyrn function and `web/wasi-min.js` implements it
 /// for the browser, degraded: no argv, EOF on stdin, no preopens, every `path_open` NOENT.
-pub const WASI_IMPORTS: &[(&str, &[wasm::ValType], &[wasm::ValType])] = {
-    use wasm::ValType::{I32, I64};
+pub const WASI_IMPORTS: &[(&str, &[RtWord], &[RtWord])] = {
+    use RtWord::{Addr, I32, I64};
     &[
-        ("fd_write", &[I32, I32, I32, I32], &[I32]),
-        ("fd_read", &[I32, I32, I32, I32], &[I32]),
+        ("fd_write", &[I32, Addr, I32, Addr], &[I32]),
+        ("fd_read", &[I32, Addr, I32, Addr], &[I32]),
         ("fd_close", &[I32], &[I32]),
         ("proc_exit", &[I32], &[]),
         (
             "path_open",
-            &[I32, I32, I32, I32, I32, I64, I64, I32, I32],
+            &[I32, I32, Addr, I32, I32, I64, I64, I32, Addr],
             &[I32],
         ),
-        ("path_rename", &[I32, I32, I32, I32, I32, I32], &[I32]),
-        ("path_create_directory", &[I32, I32, I32], &[I32]),
-        ("path_remove_directory", &[I32, I32, I32], &[I32]),
-        ("path_unlink_file", &[I32, I32, I32], &[I32]),
-        ("path_filestat_get", &[I32, I32, I32, I32, I32], &[I32]),
+        ("path_rename", &[I32, Addr, I32, I32, Addr, I32], &[I32]),
+        ("path_create_directory", &[I32, Addr, I32], &[I32]),
+        ("path_remove_directory", &[I32, Addr, I32], &[I32]),
+        ("path_unlink_file", &[I32, Addr, I32], &[I32]),
+        ("path_filestat_get", &[I32, I32, Addr, I32, Addr], &[I32]),
         ("fd_sync", &[I32], &[I32]),
-        ("fd_prestat_get", &[I32, I32], &[I32]),
-        ("args_sizes_get", &[I32, I32], &[I32]),
-        ("args_get", &[I32, I32], &[I32]),
-        ("environ_sizes_get", &[I32, I32], &[I32]),
-        ("environ_get", &[I32, I32], &[I32]),
-        ("clock_time_get", &[I32, I64, I32], &[I32]),
-        ("random_get", &[I32, I32], &[I32]),
+        ("fd_prestat_get", &[I32, Addr], &[I32]),
+        ("args_sizes_get", &[Addr, Addr], &[I32]),
+        ("args_get", &[Addr, Addr], &[I32]),
+        ("environ_sizes_get", &[Addr, Addr], &[I32]),
+        ("environ_get", &[Addr, Addr], &[I32]),
+        ("clock_time_get", &[I32, I64, Addr], &[I32]),
+        ("random_get", &[Addr, I32], &[I32]),
         // `listDir`'s entries, in the host's order; `list_dir` sorts them.
-        ("fd_readdir", &[I32, I32, I32, I64, I32], &[I32]),
+        ("fd_readdir", &[I32, Addr, I32, I64, Addr], &[I32]),
     ]
 };
 
@@ -266,47 +270,46 @@ pub(crate) fn wasi_snake(camel: &str) -> String {
 }
 
 /// Every `vyrn_gen` import a generator module makes, with its wasm signature,
-/// in import order. An `I32` argument is a guest address except `splice`'s
-/// first, its tag, and `read`'s second, its mode.
+/// in import order.
 ///
 /// The host side of each is the interpreter's own code (the piece arena,
 /// `render_code`, the splice table, the lexer, the linker), so escaping,
 /// identifier validation and float formatting match by construction.
-pub(crate) const CODE_IMPORTS: &[(&str, &[wasm::ValType], &[wasm::ValType])] = {
-    use wasm::ValType::{I32, I64};
+pub(crate) const CODE_IMPORTS: &[(&str, &[RtWord], &[RtWord])] = {
+    use RtWord::{Addr, I32, I64};
     &[
         // A quote's part: its text, the key of the module that wrote it, and
         // the part's line and column there.
-        ("text", &[I32, I32, I64, I64], &[I64]),
+        ("text", &[Addr, Addr, I64, I64], &[I64]),
         // A String as the call site's data: a reflected type's spelling, or a
         // companion's answer.
-        ("data", &[I32], &[I64]),
+        ("data", &[Addr], &[I64]),
         // A hole's value: its tag, its word, its String, and the indentation
         // of the hole's line.
-        ("splice", &[I32, I64, I32, I32], &[I64]),
-        ("name", &[I32], &[I64]),
+        ("splice", &[I32, I64, Addr, Addr], &[I64]),
+        ("name", &[Addr], &[I64]),
         // A report: its severity word, its anchor and its message.
-        ("diag", &[I32, I32, I32], &[I64]),
-        ("codeAt", &[I32, I64, I64, I32], &[I64]),
+        ("diag", &[Addr, Addr, Addr], &[I64]),
+        ("codeAt", &[Addr, I64, I64, Addr], &[I64]),
         // The parser a grammar writes.
-        ("syntaxParser", &[I32], &[I64]),
+        ("syntaxParser", &[Addr], &[I64]),
         // The reports of a grammar's refusals.
-        ("syntaxReporter", &[I32], &[I64]),
-        ("at", &[I64, I32, I64, I64], &[I64]),
+        ("syntaxReporter", &[Addr], &[I64]),
+        ("at", &[I64, Addr, I64, I64], &[I64]),
         ("concat", &[I64, I64], &[I64]),
         ("render", &[I64], &[I64]),
         // `render` answers with a length and the guest allocates, then `fetch`
         // copies: the host must not allocate inside guest memory.
-        ("fetch", &[I32], &[]),
+        ("fetch", &[Addr], &[]),
         // `reflect` asks the host for a value of a named type (`lex`,
         // `moduleInterface`, `contractOf`) as a flat atom stream; `nextInt` and
         // `nextStr` pull the atoms in the order the decoder walks the type.
         // `nextStr` answers with a length, as `render` does.
-        ("reflect", &[I64, I32], &[]),
+        ("reflect", &[I64, Addr], &[]),
         ("nextInt", &[], &[I64]),
         ("nextStr", &[], &[I64]),
         // The mediated read that serves `readFile`, `readFileBytes` and `listDir`.
-        ("read", &[I32, I32], &[I64]),
+        ("read", &[Addr, I32], &[I64]),
         // A `Code` generator's result, handed over as its handle.
         ("result", &[I64], &[]),
     ]
@@ -605,14 +608,15 @@ mod tests {
     /// wasi call when its doc line opens with the call's name and a parenthesis.
     #[test]
     fn std_mem_declares_exactly_the_wasi_calls() {
-        use crate::wasm::ValType::{self, I32, I64};
         use std::collections::BTreeMap;
+        use RtWord::{Addr, I32, I64};
         let ty = |t: &str| match t.trim() {
-            "Int32" | "Addr" => I32,
+            "Int32" => I32,
+            "Addr" => Addr,
             "Int64" => I64,
             t => panic!("`{t}` is not a wasi type"),
         };
-        let mut declared: BTreeMap<String, (Vec<ValType>, Vec<ValType>)> = BTreeMap::new();
+        let mut declared: BTreeMap<String, (Vec<RtWord>, Vec<RtWord>)> = BTreeMap::new();
         let mut doc = None;
         for line in include_str!("../../../std/mem.vyrn").lines() {
             if let Some(d) = line.strip_prefix("/// `") {

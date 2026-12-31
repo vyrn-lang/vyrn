@@ -601,6 +601,7 @@ par	putBack
 par	blockEnd
 par	parRoom
 par	parRun
+par	parEnd
 par	sendImage
 par	waitFor
 par	landing

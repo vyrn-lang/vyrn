@@ -25,7 +25,7 @@ use vyrn_frontend::ast::{
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
-use vyrn_frontend::layout::{self, Leaf};
+use vyrn_frontend::layout::{self, Leaf, Width};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
 use vyrn_frontend::prelude;
@@ -93,11 +93,11 @@ fn empties(f: &Function, name: &str) -> bool {
 
 /// The number a `std/mem` function answers that asks only for a width: of an
 /// address, or of the fields of the `intrinsic type` a literal names.
-fn width_of(e: &Expr) -> Option<Lit> {
+fn width_of(e: &Expr, w: Width) -> Option<Lit> {
     let Expr::Call { name, args, .. } = e else {
         return None;
     };
-    let bytes = i64::from(layout::PTR_BYTES);
+    let bytes = i64::from(w.bytes());
     let n = match (
         name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)?,
         args.as_slice(),
@@ -106,7 +106,7 @@ fn width_of(e: &Expr) -> Option<Lit> {
         ("addrShift", []) => bytes.trailing_zeros().into(),
         // Of 64-bit addresses, the highest an `Int64` holds.
         ("addrMax", []) => ((1i128 << (8 * bytes)) - 1).min(i64::MAX.into()) as i64,
-        ("fieldBytes", [Expr::Str(ty, _)]) => layout::header_size(ty)?.into(),
+        ("fieldBytes", [Expr::Str(ty, _)]) => layout::header_size(ty, w)?.into(),
         _ => return None,
     };
     Some(Lit::Int(n))
@@ -122,24 +122,25 @@ fn width_of(e: &Expr) -> Option<Lit> {
 fn part_at<'e>(
     name: &str,
     args: &'e [Expr],
+    types: &dyn vyrn_frontend::types::Decls,
 ) -> Option<(Option<&'static str>, &'e Expr, u32, Option<&'e Expr>)> {
     let (Expr::Str(part, _), v) = (args.get(1)?, args.get(2)) else {
         return None;
     };
-    let (prim, width) = match name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)? {
+    let (prim, part_is) = match name.strip_prefix(vyrn_frontend::loader::MEM_PREFIX)? {
         "partAt" => (None, None),
-        "load8At" => (Some("load8"), Some(Leaf::I8)),
-        "load32At" => (Some("load32"), Some(Leaf::I32)),
-        "load64At" => (Some("load64"), Some(Leaf::I64)),
-        "loadAddrAt" => (Some("loadAddr"), Some(Leaf::Ptr)),
-        "store8At" => (Some("store8"), Some(Leaf::I8)),
-        "store32At" => (Some("store32"), Some(Leaf::I32)),
-        "store64At" => (Some("store64"), Some(Leaf::I64)),
-        "storeAddrAt" => (Some("storeAddr"), Some(Leaf::Ptr)),
+        "load8At" => (Some("load8"), Some(LayoutPart::One(Leaf::I8))),
+        "load32At" => (Some("load32"), Some(LayoutPart::One(Leaf::I32))),
+        "load64At" => (Some("load64"), Some(LayoutPart::One(Leaf::I64))),
+        "loadAddrAt" => (Some("loadAddr"), Some(LayoutPart::Addr)),
+        "store8At" => (Some("store8"), Some(LayoutPart::One(Leaf::I8))),
+        "store32At" => (Some("store32"), Some(LayoutPart::One(Leaf::I32))),
+        "store64At" => (Some("store64"), Some(LayoutPart::One(Leaf::I64))),
+        "storeAddrAt" => (Some("storeAddr"), Some(LayoutPart::Addr)),
         _ => return None,
     };
-    let (off, is) = layout::header_part(part)?;
-    (width.is_none_or(|w| is == LayoutPart::One(w))).then_some((prim, &args[0], off, v))
+    let (off, is) = layout::header_part(part, Width::of(types))?;
+    (part_is.is_none_or(|p| is == p)).then_some((prim, &args[0], off, v))
 }
 
 /// The literal a literal expression is; `None` for any other expression.
@@ -9084,7 +9085,7 @@ impl<'a> Builder<'a> {
         if let Some(l) = (lit_of(e).filter(|_| self.literal_impl(e).is_none()))
             .or_else(|| self.schema(e))
             .or_else(|| self.const_of(e))
-            .or_else(|| width_of(e))
+            .or_else(|| width_of(e, Width::of(self.proto.types())))
         {
             return Ok(Val::Lit(l));
         }
@@ -11234,22 +11235,19 @@ impl<'a> Builder<'a> {
         dest: Option<&'a Expr>,
         out: &mut Vec<St>,
     ) -> Result<Rhs, Gap> {
-        if let Some((prim, base, off, v)) = part_at(name, args) {
+        if let Some((prim, base, off, v)) = part_at(name, args, self.proto.types()) {
             // As the call of `load64(base + k)` reads its operands.
             self.frame.drain += 1;
             let mut addr = self.read_val(base, out)?;
             if off != 0 {
-                let int32 = Type::IntN {
-                    bits: 32,
-                    signed: true,
-                };
+                let addr_ty = Width::of(self.proto.types()).integer();
                 let k = Val::Lit(Lit::Int(off.into()));
-                let sum = Rhs::Prim(Op::Bin(BinOp::Add), vec![addr, k], Some(int32.clone()));
+                let sum = Rhs::Prim(Op::Bin(BinOp::Add), vec![addr, k], Some(addr_ty.clone()));
                 if prim.is_none() {
                     self.frame.drain -= 1;
                     return Ok(sum);
                 }
-                let t = self.temp(int32, line);
+                let t = self.temp(addr_ty, line);
                 self.bind(t, sum, out);
                 addr = Val::Name(t);
             }
