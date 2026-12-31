@@ -20,7 +20,7 @@ mod fact_flow;
 mod factcert;
 pub use factcert::{Modeled, MODELED};
 pub mod attempts;
-mod decide;
+pub mod decide;
 pub mod facts;
 mod fixpoint;
 mod idle;

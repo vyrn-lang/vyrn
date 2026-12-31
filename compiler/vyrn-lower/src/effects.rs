@@ -422,14 +422,12 @@ impl Judged<'_> {
                     let own = |k| self.own_bodies(k, e, src);
                     given.iter().flat_map(|k| own(*k)).collect()
                 });
-                let rule = rule!(
-                    EffectsBeyond,
-                    callee = DeclName(&b.callee),
-                    param = b.param,
-                    most = b.most.quoted(),
-                    over = over.quoted(),
-                    why,
-                );
+                let (most, over) = (b.most.quoted(), over.quoted());
+                let callee = DeclName(&b.callee);
+                let rule = match vyrn_frontend::ast::claimed(&self.frames[i].name) {
+                    Some(f) => rule!(ClaimEffects, name = DeclName(f), callee, most, over, why),
+                    None => rule!(EffectsBeyond, callee, param = b.param, most, over, why),
+                };
                 (b.line, rule)
             })
         })

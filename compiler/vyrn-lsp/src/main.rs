@@ -101,7 +101,18 @@ fn analyze_doc(
     text: &str,
     overlays: &HashMap<String, String>,
 ) -> Analysis {
-    analyze_doc_with(session, uri, text, overlays, judge())
+    let mut analysis = analyze_doc_with(session, uri, text, overlays, judge());
+    let refused = |d: &vyrn_frontend::diagnostics::Diagnostic| d.severity == vyrn_frontend::diagnostics::Severity::Error;
+    if analysis.claims && !analysis.diagnostics.iter().any(refused) {
+        // A session of its own: the editor's keeps judgments, and builds no body it kept one for.
+        static BUILT: std::sync::OnceLock<Arc<Session>> = std::sync::OnceLock::new();
+        if let Some((mut opts, resolver, path, _)) = load_context(session, uri, overlays) {
+            opts.session = Some(BUILT.get_or_init(|| Session::new(false)).clone());
+            let refused = vyrn_genwasm::unsettled(text, &path, &opts, &resolver, &*engine());
+            analysis.diagnostics.extend(refused);
+        }
+    }
+    analysis
 }
 
 /// [`analyze_doc`] through `judge`.

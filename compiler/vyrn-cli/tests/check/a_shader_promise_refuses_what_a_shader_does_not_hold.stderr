@@ -1,0 +1,1 @@
+a_shader_promise_refuses_what_a_shader_does_not_hold.vyrn:8:0: `fog` breaks its `where` clause: a device cannot run `fog`: it has a `Float64`, which no kernel holds, at line 9

@@ -799,10 +799,19 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
     };
     let (program, world) = p.checked(path, source)?;
     passed(vyrn_codegen::check_instantiations(&program, &world))?;
-    if vyrn_codegen::fncode::calls(&program) {
+    let claims = vyrn_codegen::fncode::claims(&program);
+    let calls = vyrn_codegen::fncode::calls(&program);
+    if claims || calls {
         vyrn_frontend::movecheck::hosted(Host::Emit, || {
             let (program, world) = p.checked(path, source)?;
-            passed(p.compile(path, &program, world).map(drop))
+            p.settle(path, &program, &world).map_err(|refused| {
+                p.say(&refused, &dos_to_slash(path), "");
+                ExitCode::FAILURE
+            })?;
+            match calls {
+                true => passed(p.emit(path, &program, world).map(drop)),
+                false => Ok(()),
+            }
         })?;
     }
     Ok(())
@@ -962,8 +971,38 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
+        self.settle(root, program, &world).map_err(|refused| {
+            let root = dos_to_slash(root);
+            let said = |d: &Diagnostic| {
+                let file = d.file.as_deref().unwrap_or(&root);
+                format!("{file}:{}: {}", d.line, d.message)
+            };
+            refused.iter().map(said).collect::<Vec<_>>().join("\n")
+        })?;
+        self.emit(root, program, world)
+    }
+
+    /// [`Project::compile`], for a program whose `where` clauses about a function are settled.
+    fn emit(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+    ) -> Result<Vec<u8>, String> {
         self.translating(root, program, |t| {
             vyrn_codegen::direct::compile(program, world, t)
+        })
+    }
+
+    /// Refuses each `where` clause of `program` about its own function that does not hold.
+    fn settle(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: &vyrn_lower::World,
+    ) -> Result<(), Vec<Diagnostic>> {
+        self.translating(root, program, |t| {
+            vyrn_codegen::fncode::settle(program, world, t)
         })
     }
 

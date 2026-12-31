@@ -879,6 +879,38 @@ import { print } from \"std/io\"\n";
     assert!(hover.contains("fn print"), "{hover}");
 }
 
+/// What a clause says of its own function is refused in the editor as `vyrn check` refuses it,
+/// and the hover tells the parts of a clause apart.
+#[test]
+fn a_clause_about_its_function_is_settled_and_explained() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    let uri = "file:///hover/promise.vyrn";
+    let src = "\
+import { Gpu } from \"std/gpu\"
+fn mix(a: Int64) -> Int64 where Gpu.runs(mix) && value >= 0 { return if a > 0 { a } else { 0 } }
+fn wide(a: Int64) -> Int64 where Gpu.runs(wide) { return Int64(Float64(a)) }
+";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let said = client.read_notification("textDocument/publishDiagnostics").to_string();
+    assert!(said.contains("`wide` breaks its `where` clause"), "{said}");
+    assert!(said.contains("a `Float64`, which no kernel holds"), "{said}");
+    assert!(!said.contains("`mix` breaks"), "{said}");
+    let hover = hover_value(&mut client, uri, 1, 4).expect("a hover on the function");
+    assert!(hover.contains("where Gpu.runs(mix) && value >= 0"), "{hover}");
+    assert!(hover.contains("`Gpu.runs(mix)` is about `mix` itself."), "{hover}");
+    assert!(hover.contains("`value >= 0` is about the result."), "{hover}");
+}
+
 /// A type's own function is offered and shown where it is called on the type
 /// with its arguments, in a file and in a document that has none yet.
 #[test]

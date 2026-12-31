@@ -607,6 +607,7 @@ pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
         is_intrinsic,
         effects,
         rules,
+        claim: _,
         annotations: _,
         proof: _,
         body: _,

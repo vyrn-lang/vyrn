@@ -16,6 +16,7 @@ use vyrn_frontend::core::check::{Atom, Guard, Side};
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Val,
 };
+use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::gen::Untranslated;
 use vyrn_frontend::layout;
 use vyrn_frontend::prelude::{Away, Spec};
@@ -175,6 +176,20 @@ pub fn called(
     returns: &Type,
     given: Expr,
 ) -> Result<Code, String> {
+    read(program, world, erased, target, returns, given, false)
+}
+
+/// [`called`]; where `helps`, for a function a run may also call from another, which proves what
+/// it assumes and hands it arrays to write.
+fn read(
+    program: &Program,
+    world: &World,
+    erased: &Erased,
+    target: &Target,
+    returns: &Type,
+    given: Expr,
+    helps: bool,
+) -> Result<Code, String> {
     let Some(body) = target_body(world, target) else {
         return Err("a device cannot run a function the compiler does not know at the call".into());
     };
@@ -183,19 +198,78 @@ pub fn called(
     w.returns.extend(body.id.map(|id| (id, returns.clone())));
     let declared =
         (body.id.and_then(|id| program.functions.get(id.index()))).filter(|f| f.name == *body.name);
-    let made = match w.precondition(declared, body) {
+    let written: Vec<bool> = (declared.iter().filter(|_| helps))
+        .flat_map(|f| &f.params)
+        .map(|p| p.capability == Capability::Modify)
+        .collect();
+    let made = match w.precondition(declared, body).filter(|_| !helps) {
         Some(why) => Err(why),
-        None => w.entry(body, std::slice::from_ref(target)),
+        None => w.entry(body, std::slice::from_ref(target), &written),
     };
     made.map_err(|why| w.refusal(body, &why))?;
     let what = said(body, &body.name);
-    let answer = Some(w.element_of(returns)?);
+    let answer = match helps && *returns == Type::Unit {
+        true => None,
+        false => Some(w.element_of(returns)?),
+    };
     Ok(Code {
         fns: w.out,
         answer,
         given,
         what,
     })
+}
+
+/// Refuses each `where` clause of `program` about its own function that does not hold
+/// ([`vyrn_lower::decide::claims`]): what a translator says where it refuses the function.
+///
+/// # Errors
+///
+/// The refusals, each at its function.
+pub fn settle(
+    program: &Program,
+    world: &World,
+    translate: crate::direct::Translate<'_>,
+) -> Result<(), Vec<Diagnostic>> {
+    let erased = verdict::erased(program, world);
+    let why = std::cell::RefCell::new(Vec::new());
+    let ask = |f: &str, ty: Option<&Type>, with: &str| {
+        let made = (|| {
+            let returns = program.functions.iter().find(|g| g.name == *f);
+            let returns = returns.map_or(Type::Unit, |g| g.ret.clone());
+            let given = given(ty, world.ownership.proto.types())?;
+            let target = Target::Fn(f.to_string());
+            let code = read(program, world, &erased, &target, &returns, given, true)?;
+            translate(with, &code.lit()).map_err(|e| code.refused(e))
+        })();
+        let taken = made.is_ok();
+        why.borrow_mut().extend(made.err());
+        taken
+    };
+    let mut out = Vec::new();
+    for (f, holds) in vyrn_lower::decide::claims(program, world, &ask) {
+        let said = std::mem::take(&mut *why.borrow_mut());
+        let name = program.spellings.written(&f.name);
+        let text = match holds {
+            Some(true) => continue,
+            Some(false) => format!(
+                "`{name}` breaks its `where` clause: {}",
+                match said.is_empty() {
+                    true => "it is false".to_string(),
+                    false => said.join("; "),
+                }
+            ),
+            None => format!(
+                "the `where` clause of `{name}` hands on the function itself, and no constant decides it"
+            ),
+        };
+        let text = program.spellings.unlinked(text);
+        out.push(Diagnostic::error(f.line, 0, "check", text).in_file(f.module.as_deref()));
+    }
+    match out.is_empty() {
+        true => Ok(()),
+        false => Err(out),
+    }
 }
 
 /// Returns the code whose run `i` is turn `i` of the loop `body` holds alone, and what it takes:
@@ -233,6 +307,37 @@ pub fn turns(
         what,
     };
     Ok((code, captures))
+}
+
+/// Whether a `where` clause of `program` is about its own function ([`settle`]).
+pub fn claims(program: &Program) -> bool {
+    (program.functions.iter()).any(|f| vyrn_frontend::ast::claimed(&f.name).is_some())
+}
+
+/// The refusals of [`settle`] in the file `root` that holds `text`, for an editor: its analysis
+/// builds no body a translator could read, so this loads the program as a build does. None for a
+/// program that does not check.
+pub fn unsettled(
+    text: &str,
+    root: &str,
+    opts: &vyrn_frontend::loader::LoadOptions,
+    resolver: &dyn vyrn_frontend::loader::ModuleResolver,
+    engine: &vyrn_frontend::gen::GenEngine,
+) -> Vec<Diagnostic> {
+    let host = vyrn_frontend::movecheck::Host::Emit;
+    vyrn_frontend::movecheck::hosted(host, || {
+        let loaded = vyrn_lower::load_warned(text, root, opts, resolver, Some(engine)).0;
+        let Ok((program, world)) = loaded else {
+            return Vec::new();
+        };
+        let linker = (root, opts, resolver);
+        let settled = settle(&program, &world, &|with, code| {
+            vyrn_frontend::gen::translate(&program, with, code, Some(engine), Some(linker))
+        });
+        let mut refused = settled.err().unwrap_or_default();
+        refused.retain(|d| d.file.as_deref().is_none_or(|f| f == root));
+        refused
+    })
 }
 
 /// Whether `program` runs and may hand a function to a translator. Only the emitter knows which,
@@ -543,8 +648,8 @@ impl<'p> Writer<'p> {
     }
 
     /// The entry that runs `body`.
-    fn entry(&mut self, body: &Body, targets: &[Target]) -> Result<(), String> {
-        if self.results(body)?.is_empty() {
+    fn entry(&mut self, body: &Body, targets: &[Target], written: &[bool]) -> Result<(), String> {
+        if written.is_empty() && self.results(body)?.is_empty() {
             // A record with no field holds nothing, and says so.
             let ty = body.id.and_then(|id| self.returns.get(&id));
             let why = ty
@@ -555,16 +660,16 @@ impl<'p> Writer<'p> {
             }));
         }
         let mut arrays = Vec::new();
-        for p in &body.params {
+        for (i, p) in body.params.iter().enumerate() {
             for (_, ty) in self.leaves(&body.names[p.index()].ty) {
                 arrays.extend(self.element(&ty)?.map(|element| Array {
                     element,
-                    written: false,
+                    written: written.get(i) == Some(&true),
                     total: None,
                 }));
             }
         }
-        self.function(body, targets, &arrays, &[]).map(drop)
+        self.function(body, targets, &arrays, written).map(drop)
     }
 
     /// Reads the loop `body` as [`turns`] says.

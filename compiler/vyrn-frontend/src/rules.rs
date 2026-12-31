@@ -1211,6 +1211,14 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    ClaimEffects { name, callee, most, over, why }
+        "`{name}` breaks its `where` clause: `{callee}` takes a function whose effects are at \
+        most {most}, and `{name}` also has {over}{why}"
+        fix "move that work out of `{name}`, or remove that part of its clause";
+    ClaimOfValue { name, value }
+        "`{value}` stands in a part of the `where` clause of `{name}` that is about `{name}` \
+        itself: the compiler settles that part, and no call gives it a value"
+        fix "join the two parts with `&&`";
     LaneApart { window, why }
         "two turns of this loop may meet at one element: a turn has {window} to itself, and \
         this index may be outside it: {why}"

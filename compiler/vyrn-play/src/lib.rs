@@ -874,6 +874,7 @@ fn load(
 fn check_json(src: &str, project: &Project) -> String {
     let (result, warnings) = load(src, project, Default::default());
     let mut all = match result {
+        Ok((program, _)) if vyrn_codegen::fncode::claims(&program) => unsettled(src, project),
         Ok(_) => Vec::new(),
         Err(diags) => diags,
     };
@@ -1041,6 +1042,11 @@ fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
 
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
     module_or_diags(src, project, |program, world| {
+        if vyrn_codegen::fncode::claims(program) {
+            if let Some(d) = unsettled(src, project).first() {
+                return Err(d.message.clone());
+            }
+        }
         compiled(program, world, project)
     })
 }
@@ -1058,6 +1064,14 @@ fn compiled(
         let linker = (project.root(), &opts, &*files as _);
         vyrn_frontend::gen::translate(program, with, code, Some(&*engine), Some(linker))
     })
+}
+
+/// The `where` clauses about a function of the tab `src` that do not hold.
+fn unsettled(src: &str, project: &Project) -> Vec<Diagnostic> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let opts = project.options(vyrn_frontend::project::Expansions::shared());
+    vyrn_codegen::fncode::unsettled(src, project.root(), &opts, &*files, &*engine)
 }
 
 /// The module `compile` makes of the checked program, or the diagnostics of one

@@ -110,6 +110,9 @@ pub struct Analysis {
     /// (functions and impl methods), so a cursor inside a type or protocol decl
     /// is not taken for the preceding function.
     pub fn_lines: Vec<usize>,
+    /// Whether a `where` clause of the file is about its own function
+    /// ([`crate::ast::claim_name`]), which only an emitter settles.
+    pub claims: bool,
     /// User protocol methods per implementing type (`impl P for T` gives `T`'s
     /// methods), for member completion on a concrete receiver. Indexed from the
     /// linked program when there is one, so imported impls count.
@@ -844,6 +847,8 @@ fn analyze_inner(
         .collect();
     let decl_lines = decl_lines(&program);
     let fn_lines = fn_lines(&program);
+    let claims = (program.functions.iter())
+        .any(|f| f.module.is_none() && ast::claimed(&f.name).is_some());
     let mut symbols = index_symbols(&program, &tok_info, &spellings);
     // Declarations the root imports, indexed from each module's own parse with
     // their file, so hover and go-to-definition reach the imported module.
@@ -1078,6 +1083,7 @@ fn analyze_inner(
         words: program.words,
         decl_lines,
         fn_lines,
+        claims,
         impl_members,
         protocol_members,
         protocols_read,
@@ -1209,6 +1215,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         names: HashMap::new(),
         decl_lines: Vec::new(),
         fn_lines: Vec::new(),
+        claims: false,
         members: Default::default(),
         aliased: HashMap::new(),
         short_fields: HashMap::new(),
@@ -2675,7 +2682,7 @@ fn decl_symbols(
             let detail = function_detail(f, sp);
             out.push(one(
                 Of::Function,
-                sym(&f.name, SymbolKind::Function, f.line, detail, f.doc.clone()),
+                sym(&f.name, SymbolKind::Function, f.line, detail, claim_doc(f, sp, f.doc.clone())),
             ));
         }
     }
@@ -2701,6 +2708,7 @@ fn decl_symbols(
             let doc = (m.doc.clone())
                 .or_else(|| signature_doc(&program.protocols, &imp.protocol, &m.name));
             let detail = function_detail(m, sp);
+            let doc = claim_doc(m, sp, doc);
             out.push(one(
                 Of::ImplMethod,
                 sym(&m.name, SymbolKind::Method, m.line, detail, doc),
@@ -3456,6 +3464,21 @@ fn rules_detail(f: &Function, rules: &[crate::ast::PropRule], sp: &Spellings) ->
     format!(" = {{{} }}", shown.collect::<Vec<_>>().join(","))
 }
 
+/// `doc` and what each part of the clause of `f` is about, where a part is about `f` itself.
+fn claim_doc(f: &Function, sp: &Spellings, doc: Option<String>) -> Option<String> {
+    let Some(own) = &f.claim else {
+        return doc;
+    };
+    let mut out = doc.map_or(String::new(), |d| d + "\n\n");
+    let name = sp.written(&f.name);
+    out += &format!("`{own}` is about `{name}` itself. The compiler checks it, and no call does.");
+    if let Some(e) = &f.ret_clause {
+        let value = crate::checker::pred_summary(e);
+        out += &format!(" `{value}` is about the result.");
+    }
+    Some(out)
+}
+
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
@@ -3519,8 +3542,12 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         }
         _ => say.name(&f.name).to_string(),
     };
-    let ensures = (f.ret_clause.as_ref())
-        .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
+    let value = (f.ret_clause.as_ref()).map(crate::checker::pred_summary);
+    let ensures = match (f.claim.as_deref(), value) {
+        (Some(own), Some(value)) => Some(format!(" where {own} && {value}")),
+        (own, value) => (own.map(String::from).or(value)).map(|c| format!(" where {c}")),
+    };
+    let ensures = ensures
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(

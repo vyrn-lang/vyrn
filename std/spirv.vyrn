@@ -2205,6 +2205,28 @@ export gen fn spirv(code: CheckedCode) -> Translation {
     return translation(bytesOf(words))
 }
 
+/// Whether a shader may be or call the function `code`, which `std/scene` asks. Its arguments are what
+/// a corner or a pixel gets, so any number of them fits. The bytes are empty.
+export gen fn shader(code: CheckedCode) -> Translation {
+    let mut m = drawing(false)
+    let buffers = bind(m, code, 0)
+    let mut f = frame(0, code.fns[0].results, code.fns[0].values, buffers)
+    for p in code.fns[0].params {
+        match p {
+            ByValue(v) => { f.make(m, v, m.id()) }
+            ByPlace(v) => { f.make(m, v, m.id()) }
+            ByArray(_, _) => {}
+        }
+    }
+    m.stage.coord = m.id()
+    m.stage.front = m.id()
+    f.rows(m, code, code.fns[0].rows)
+    return match m.refusal {
+        Some(why) => why.copy(),
+        None => translation([]),
+    }
+}
+
 /// The bytes of `words` of 32 bits.
 fn bytesOf(words: Array<Int64>) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
@@ -2573,15 +2595,20 @@ fn shared(globals: Array<Int64>, model: Int64) -> Array<Int64> {
     return out
 }
 
-/// Appends the module of the two shaders of `code` to `out`, after its number of words, or answers
-/// why there is none.
-fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Translation> {
-    let mut m = Module {
+/// An empty module for shaders.
+fn drawing(plain: Bool) -> Module {
+    return Module {
         ids: 0, floats: true, halves: false, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
         buffers: [], slots: 0, failed: 0, extended: 0, draws: true, stage: noStage()
     }
+}
+
+/// Appends the module of the two shaders of `code` to `out`, after its number of words, or answers
+/// why there is none.
+fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Translation> {
+    let mut m = drawing(plain)
     let mut all: Array<Shader> = []
     for at in 0..code.fns.length {
         if isScene(code, at, "drawn") || isScene(code, at, "unmeshed") || isScene(code, at, "meshed") || isScene(code, at, "sieved") {
