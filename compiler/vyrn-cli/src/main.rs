@@ -1925,6 +1925,11 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
     );
     for v in vyrn_lower::verdict::table(&program, &world) {
         let f = &program.functions[v.id.index()];
+        let rule = rule_of(&program, &f.name);
+        // A literal's type, such as `"on"`, has a rule no one wrote.
+        if rule.as_ref().is_some_and(|r| r.ends_with("\"`")) {
+            continue;
+        }
         let proved = |n: usize| match n {
             1 => "yes, the logic kernel proves its removed check".to_string(),
             n => format!("yes, the logic kernel proves its {n} removed checks"),
@@ -1937,8 +1942,7 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
             Ok(form) => format!("yes, {}", form.text()),
             Err(u) => format!("no, {}", u.text(true)),
         };
-        let name = (rule_of(&program, &f.name))
-            .unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
+        let name = rule.unwrap_or_else(|| program.spellings.speech(None).name(&f.name));
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
         for note in world.contract_notes(v.id) {
             println!("    {}", note.text());
