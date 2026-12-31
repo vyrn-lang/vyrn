@@ -1,7 +1,7 @@
 // A refined kind may take a default, held to its clause as any constant.
 type Positive = UInt32 where value >= 1
 
-type Pool<T, N: Positive = 4> = { slots: SmallArray<T, N>, free: Int64 }
+type Pool<T, N: Positive = 4> = { slots: BoundedArray<T, N>, free: Int64 }
 
 fn room<T, N: Positive>(p: Pool<T, N>) -> Int64 {
     return N

@@ -74,8 +74,13 @@ examples/armhidesname.vyrn	read	yes	no, its effect set is alloc
 examples/armhidesname.vyrn	stored	yes	no, its effect set is alloc
 examples/armhidesname.vyrn	twice	yes	no, its effect set is alloc
 examples/armhidesname.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/arrayliterals.vyrn	total	yes	yes, emulated Int64
+examples/arrayliterals.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/arrayliterals.vyrn	Stack.fromItems	yes	no, its effect set is alloc
+examples/arrayliterals.vyrn	count	yes	no, `s` is Stack<String>, not an integer, Float32, Bool or a read array or record of them
+examples/arrayliterals.vyrn	pair	yes	no, its effect set is alloc
 examples/arrays.vyrn	weekdayLetters	yes	no, its effect set is alloc
-examples/arrays.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/arrays.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	Reading.present	yes	no, `self` is Reading, not an integer, Float32, Bool or a read array or record of them
 examples/assoctype.vyrn	Reading.valueOr	yes	no, `self` is Reading, not an integer, Float32, Bool or a read array or record of them
@@ -222,7 +227,7 @@ examples/brainfuck.vyrn	run	no, it keeps an index check	no, its effect set is al
 examples/brainfuck.vyrn	main	no, it calls `compile`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/branch.vyrn	main	yes	yes, emulated Int64
 examples/branchtypes.vyrn	addOne	yes	yes, emulated Int64
-examples/branchtypes.vyrn	first	yes	no, the value of line 12 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/branchtypes.vyrn	first	yes	no, the value of line 13 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/branchtypes.vyrn	head	yes	no, `pick` is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/branchtypes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/branchtypes.vyrn	where$pAge	yes	yes, emulated Int64
@@ -449,7 +454,7 @@ examples/ctorprotocols.vyrn	double	no, it calls `Option.map`, which is not trap-
 examples/ctorprotocols.vyrn	doubledOne	no, it calls `double`, which is not trap-free	no, its effect set is alloc
 examples/ctorstatic.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/ctorstatic.vyrn	Tree.wrap	yes	no, its effect set is alloc
-examples/ctorstd.vyrn	half	yes	no, the value of line 13 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/ctorstd.vyrn	half	yes	no, the value of line 14 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/ctorstd.vyrn	field	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	big	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
@@ -936,6 +941,13 @@ examples/intsizes.vyrn	total	yes	yes, emulated Int64
 examples/intsizes.vyrn	widen	yes	yes, emulated Int64
 examples/isort.vyrn	main	yes	yes, emulated Int64
 examples/jchain.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
+examples/joinedvalues.vyrn	mk	yes	no, the value of line 6 is V, not an integer, Float32, Bool or a read array or record of them
+examples/joinedvalues.vyrn	show	yes	yes, emulated Int64
+examples/joinedvalues.vyrn	main	no, it calls `tail`, which is not trap-free	no, its effect set is alloc, write-output, module-state
+examples/joinedvalues.vyrn	poke	no, it keeps an index check	no, its effect set is module-state
+examples/joinedvalues.vyrn	both	yes	yes, emulated Int64
+examples/joinedvalues.vyrn	setA	yes	no, `v` is V, not an integer, Float32, Bool or a read array or record of them
+examples/joinedvalues.vyrn	tail	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/jsonbytes.vyrn	ctl	yes	no, its effect set is alloc
 examples/jsonbytes.vyrn	ctlJson	no, it calls `derive$json$jsonEncoders$t43085a5614edeee8`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsonbytes.vyrn	main	no, it calls `derive$json$jsonEncoders$t43085a5614edeee8`, which is not trap-free	no, its effect set is alloc, write-output, trap
@@ -1014,7 +1026,7 @@ examples/knucleotide.vyrn	countKmers	no, it calls `panic`	no, its effect set is 
 examples/knucleotide.vyrn	unpack	no, it keeps an index check	no, its effect set is alloc
 examples/knucleotide.vyrn	pack	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	fixed3	yes	no, its effect set is alloc
-examples/knucleotide.vyrn	ranked	no, it calls `sort`, which is not trap-free	no, its effect set is alloc
+examples/knucleotide.vyrn	ranked	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	report	no, it calls `countKmers`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/knucleotide.vyrn	countOf	no, it calls `countKmers`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/knucleotide.vyrn	syntheticSequence	yes	no, its effect set is alloc
@@ -1528,10 +1540,22 @@ examples/permute.vyrn	apply	yes	no, its effect set is alloc
 examples/permute.vyrn	inverse	yes	no, its effect set is alloc
 examples/permute.vyrn	cycles	yes	no, its effect set is alloc
 examples/permute.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	append	yes	no, its effect set is alloc
+examples/pickedplaces.vyrn	swapped	yes	no, its effect set is alloc
+examples/pickedplaces.vyrn	edit	no, it calls a function value	no, its effect set is alloc
+examples/pickedplaces.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	storeOr	no, it keeps an index check	no, its effect set is alloc
+examples/pickedplaces.vyrn	words	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	pages	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	shelves	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	functions	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	Halves.size	yes	no, `self` is Halves<Page>, not an integer, Float32, Bool or a read array or record of them
+examples/pickedplaces.vyrn	halves	yes	no, its effect set is alloc
 examples/pidigits.vyrn	piDigits	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/pidigits.vyrn	run	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/pidigits.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, module-state
-examples/placeclauses.vyrn	leave	no, it calls `Array.removeAt`, which is not trap-free	no, `line` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/placeclauses.vyrn	leave	yes	no, `line` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/placeclauses.vyrn	skip	yes	yes, emulated Int64
 examples/placeclauses.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output, module-state
 examples/placeorder.vyrn	f	yes	no, its effect set is write-output
@@ -1961,7 +1985,7 @@ examples/shelf/shared/wire.vyrn	where$pTitle	yes	no, `value` is String, not an i
 examples/shelf/shared/wire.vyrn	where$cTitle	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/shelf/shared/wire.vyrn	where$pUrl	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/shelf/shared/wire.vyrn	where$cUrl	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
-examples/shortnames.vyrn	twice	yes	no, the value of line 20 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/shortnames.vyrn	twice	yes	no, the value of line 21 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	grow	yes	no, its effect set is alloc
 examples/shortnames.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/shortnames.vyrn	where$pEven	yes	yes, emulated Int64
@@ -1969,7 +1993,7 @@ examples/shortnames.vyrn	where$cEven	no, it calls `panic`	no, the result is Unit
 examples/shortnames.vyrn	after	no, it calls a function value	no, it calls a function value
 examples/shortnames.vyrn	count	yes	no, `v` is SmallArray<String, 2>, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	size	yes	no, `m` is Map<String, Int64>, not an integer, Float32, Bool or a read array or record of them
-examples/shortnames.vyrn	total	yes	no, the value of line 17 is Array<Float32, 3>, not an integer, Float32, Bool or a read array or record of them
+examples/shortnames.vyrn	total	yes	no, the value of line 18 is Array<Float32, 3>, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	width	yes	yes, emulated Float32
 examples/show.vyrn	tag	no, it keeps an index check	no, its effect set is alloc
 examples/show.vyrn	showValue	yes	no, its effect set is alloc
@@ -2076,6 +2100,9 @@ examples/simdwide.vyrn	max1	yes	no, `a` is Float64, and WGSL has no 64-bit float
 examples/simdwide.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/sizedints.vyrn	wrap32	yes	yes, native
 examples/sizedints.vyrn	main	yes	no, its effect set is write-output
+examples/sizedplaces.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/sizedplaces.vyrn	last	no, it keeps an index check	no, its effect set is alloc
+examples/sizedplaces.vyrn	shown	no, it keeps an index check	no, its effect set is alloc
 examples/slots.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, module-state, trap
 examples/slottable.vyrn	main	no, it calls `get`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/smallarray.vyrn	firstPoint	no, it keeps an index check	no, its effect set is alloc
@@ -3154,7 +3181,7 @@ site/guide/howgraph.vyrn	shown	yes	no, its effect set is alloc
 site/guide/howgraph.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howlinked.vyrn	main	no, it calls `get`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 site/guide/howsort.vyrn	totals	yes	no, its effect set is alloc
-site/guide/howsort.vyrn	main	no, it calls `sort`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/howsort.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howtext.vyrn	slug	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/howtext.vyrn	main	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/howwalk.vyrn	walk	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, fs-info, trap
@@ -3169,7 +3196,7 @@ site/guide/invariants.vyrn	maxOf	yes	yes, emulated Int64
 site/guide/invariants.vyrn	halvings	yes	yes, emulated Int64
 site/guide/invariants.vyrn	sumOdd	yes	yes, emulated Int64
 site/guide/invariants.vyrn	main	yes	no, its effect set is alloc, write-output
-site/guide/iterate.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+site/guide/iterate.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/iterate.vyrn	Countdown.size	yes	yes, emulated Int64
 site/guide/jsonwork.vyrn	read	no, it calls `derive$jsondec$jsonDecoders$t07ba3bd5ab632a9b`, which is not trap-free	no, its effect set is alloc, write-output
 site/guide/jsonwork.vyrn	main	no, it calls `derive$json$jsonEncoders$t07ba3bd5ab632a9b`, which is not trap-free	no, its effect set is alloc, write-output, trap
@@ -5452,8 +5479,8 @@ std/runtime.vyrn	mapReserve	no, it calls `load64`	no, its effect set is alloc, t
 std/runtime.vyrn	mapRemoveAt	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrBlock	no, it calls `store64`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrPush	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	saPush	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrGrow	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	boundedPush	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	arrReserve	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrCopyFrom	no, it calls `load64`	no, its effect set is alloc, trap

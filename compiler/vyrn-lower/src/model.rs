@@ -37,6 +37,7 @@ use vyrn_frontend::core::check::{
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Claims, Ctor, HeadTerm, Lit, Name, Op, Place, Rhs, St, Test, Use, Val,
 };
+use vyrn_frontend::order::Order;
 use vyrn_frontend::prelude::{self, is_length, ShapeMap};
 use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
@@ -78,6 +79,10 @@ pub const REGHOSTS: usize = 48;
 struct Ghosts {
     known: Vec<(usize, usize, usize)>,
     wanted: std::cell::RefCell<Vec<(usize, usize)>>,
+    /// Whether the model is for a proof of the body's checks, which asks
+    /// nothing of the result clause and leaves out each quantifier the model
+    /// does not read: the function's own proof shows both.
+    kept: bool,
 }
 
 impl Ghosts {
@@ -449,6 +454,8 @@ pub struct Typing {
     pub o: Vec<usize>,
     /// `(t, (a, b))`: relation `t` is `a`, then `b` among `a`'s ties.
     pub t: Vec<(usize, (usize, usize))>,
+    /// `(t, a)`: relation `t` is `a` with its operands turned round.
+    pub d: Vec<(usize, usize)>,
 }
 
 /// The bounds of a value of any integer type.
@@ -540,6 +547,8 @@ pub struct Slots {
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,
     thens: Vec<(usize, (usize, usize))>,
+    /// Each `(t, a)` where order `t` is order `a` reversed ([`Typing::d`]).
+    turns: Vec<(usize, usize)>,
     /// How each relation compares two integers ([`compares`]).
     compares: Vec<Option<bool>>,
     /// Each name of a validated integer type, with what the type's rule
@@ -625,6 +634,31 @@ fn called(a: &Arms, sub: &HashMap<String, Bound>, out: &mut Vec<Rel>) {
     a.iter().for_each(|(_, t)| arm(t, sub, out));
 }
 
+/// The order whose `before` relation `r` is, `before` being its linked name.
+fn order_of(before: &str, r: &Rel) -> Option<Order> {
+    match &r.args[..] {
+        [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
+        [Bound::Type(Type::Param(p))] if r.name == before => Some(Order::param(p)),
+        _ => None,
+    }
+}
+
+/// Each `(t, a)` where relation `t` is the `before` of the reverse of the
+/// order `a` is of: `before<Desc<O>>(x, y)` is `before<O>(y, x)`. Of the two,
+/// `t` is the one whose first key runs descending.
+fn turns(before: Option<&str>, rels: &[Rel]) -> Vec<(usize, usize)> {
+    let order = |r: &Rel| order_of(before?, r);
+    let mut out = Vec::new();
+    for (t, r) in rels.iter().enumerate() {
+        let Some(o) = order(r).filter(|o| o.keys().first().is_some_and(|k| k.desc)) else {
+            continue;
+        };
+        let back = Some(Order::desc(o));
+        out.extend(rels.iter().position(|a| order(a) == back).map(|a| (t, a)));
+    }
+    out
+}
+
 /// The relations of `rels` that are orders, those of `before`, and each
 /// `(t, (a, b))` where order `t` refines order `a` by the order `b` of the
 /// keys past `a`'s: `before<t>` is `before<a>`, then `before<b>` among the
@@ -633,13 +667,7 @@ fn laws(before: Option<&str>, rels: &mut Vec<Rel>) -> (Vec<usize>, Vec<(usize, (
     let Some(before) = before else {
         return (Vec::new(), Vec::new());
     };
-    let order = |r: &Rel| match &r.args[..] {
-        [Bound::Type(Type::Order(o))] if r.name == before => Some((**o).clone()),
-        [Bound::Type(Type::Param(p))] if r.name == before => {
-            Some(vyrn_frontend::order::Order::param(p))
-        }
-        _ => None,
-    };
+    let order = |r: &Rel| order_of(before, r);
     let orders: Vec<usize> = (rels.iter().enumerate())
         .filter(|(_, r)| r.name == before)
         .map(|(k, _)| k)
@@ -939,6 +967,8 @@ impl Slots {
             })
             .collect();
         orders.retain(|k| compares[*k].is_none());
+        let mut turns = turns(body.before.as_deref(), &rels);
+        turns.retain(|(t, a)| compares[*t].is_none() && compares[*a].is_none());
         let words = body.names.iter().map(|n| decides(&n.ty, types)).collect();
         let elem = |k: &Kind| matches!(k, Kind::Array { elem } if decides(elem, types));
         let elem_words = kinds.iter().map(elem).collect();
@@ -963,6 +993,7 @@ impl Slots {
             ghost,
             orders,
             thens,
+            turns,
             compares,
             rules: Vec::new(),
             r: next,
@@ -1166,6 +1197,7 @@ impl Slots {
         let mut t = Typing {
             o: self.orders.clone(),
             t: self.thens.clone(),
+            d: self.turns.clone(),
             ..Typing::default()
         };
         for x in 0..names.len() {
@@ -1485,6 +1517,18 @@ fn pushes(callee: &str) -> bool {
     prelude::flows(callee).contains(&Flow::Extend { from: 0, elem: 1 })
 }
 
+/// Whether builtin `callee` answers the array it takes as its first
+/// argument, element for element.
+fn holds(callee: &str) -> bool {
+    prelude::flows(callee).contains(&Flow::Copy { from: 0 })
+}
+
+/// Whether builtin `callee` answers its first argument, which it takes, with
+/// at most an element more, so both are one array.
+fn grows(callee: &str) -> bool {
+    pushes(callee) || holds(callee)
+}
+
 /// Whether builtin `callee` drops the last element of its first argument.
 fn pops(callee: &str) -> bool {
     prelude::flows(callee).contains(&Flow::Truncate { arr: 0 })
@@ -1518,12 +1562,10 @@ fn reassigned(body: &Body, slots: &Slots) -> Vec<bool> {
         let St::Let(n, rhs) = s else { continue };
         let from = match rhs {
             Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) => Some(*m),
-            Rhs::Call { callee, args, .. } if pushes(callee) || pops(callee) => {
-                match args.first() {
-                    Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => Some(*m),
-                    _ => None,
-                }
-            }
+            Rhs::Call { callee, args, .. } if grows(callee) || pops(callee) => match args.first() {
+                Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => Some(*m),
+                _ => None,
+            },
             _ => None,
         };
         if let Some(m) = from.filter(|m| m.index() < n.index() || root[m.index()] != n.index()) {
@@ -2366,7 +2408,7 @@ pub fn removed(
         let mut fixed = Vec::new();
         take_fixed(&mut ss, &mut fixed);
         ss.splice(0..0, fixed);
-        ss = to_its_goals(body, ss);
+        ss = ended(ss, true);
     }
     Ok(sliced(ss, slots.test, true))
 }
@@ -2392,14 +2434,6 @@ fn take_fixed(ss: &mut Vec<Stmt>, out: &mut Vec<Stmt>) {
         }
         true
     });
-}
-
-/// `ss`, the model of `body`, [`ended`] where nothing asks of its result.
-fn to_its_goals(body: &Body, ss: Vec<Stmt>) -> Vec<Stmt> {
-    match body.post.is_empty() && body.implied.is_empty() {
-        true => ended(ss, true),
-        false => ss,
-    }
 }
 
 /// `ss` with a bare return for the rows past its last goal, where every run
@@ -2511,10 +2545,7 @@ pub fn obligations(
     }
     let mut goals = Vec::new();
     let ss = numbered(ss, &mut goals);
-    Ok(Some((
-        sliced(to_its_goals(body, ss), slots.test, false),
-        goals,
-    )))
+    Ok(Some((sliced(ended(ss, true), slots.test, false), goals)))
 }
 
 /// `ss` with each fact of a check a check of its own, its row the fact's
@@ -3623,7 +3654,7 @@ fn put_back(body: &Body, slots: &Slots, ys: &[usize]) -> Vec<usize> {
                 from[n.index()] = match rhs {
                     Rhs::Take(p) => slot(p),
                     Rhs::Val(Val::Name(m)) | Rhs::Read(Place::Name(m)) => from[m.index()],
-                    Rhs::Call { callee, args, .. } if pushes(callee) => match args.first() {
+                    Rhs::Call { callee, args, .. } if grows(callee) => match args.first() {
                         Some((Arg::Val(Val::Name(m)) | Arg::Place(Place::Name(m)), _)) => {
                             from[m.index()]
                         }
@@ -4023,7 +4054,10 @@ fn model_of(
             .collect())
     };
     // A first build finds the ghosts the clauses read; a second reads them.
-    let mut ghosts = Ghosts::default();
+    let mut ghosts = Ghosts {
+        kept: mode != Mode::Shows,
+        ..Ghosts::default()
+    };
     let first = build(&ghosts);
     let wanted = ghosts.wanted.take();
     if wanted.is_empty() {
@@ -4038,7 +4072,15 @@ fn model_of(
     let ss = build(&ghosts)?;
     let mut init = Vec::new();
     for (k, a, g) in &ghosts.known {
-        call_stmts(*k, vec![*a], Vec::new(), &[*a], *g, slots, &mut init)?;
+        call_stmts(
+            *k,
+            vec![*a],
+            Vec::new(),
+            &[*a],
+            *g,
+            (slots, ghosts.kept),
+            &mut init,
+        )?;
         // Nothing wrote the array yet, so it is what it was.
         if slots.calls[*k].claims.same {
             init.push(Stmt::Assume(vec![Poly::var(*g, 1).shift(-1)], Vec::new()));
@@ -4083,7 +4125,8 @@ fn before_returns(ss: Vec<Stmt>, pre: &[Stmt]) -> Vec<Stmt> {
 /// where the body starts, the value of each atom that reads `old(..)`, and
 /// before each return, the value of each other atom, then for each
 /// implication `P ==> Q`, where each atom of `P` holds, a check of each atom
-/// of `Q`.
+/// of `Q`. None where [`Ghosts::kept`] says the
+/// function's own proof shows them.
 fn implied(
     body: &Body,
     slots: &Slots,
@@ -4137,7 +4180,7 @@ fn implied(
         .any(|s| s.atom.reads(Name(0)));
     let (mut entry, mut at_ret, mut checks) = (Vec::new(), Vec::new(), Vec::new());
     let mut next = slots.clause;
-    for i in &body.implied {
+    for i in body.implied.iter().filter(|_| !ghosts.kept) {
         // An atom of `Q` is read where `P` holds, so a value it computes,
         // as an index, need fit only there.
         let mut inner = Vec::new();
@@ -4460,10 +4503,13 @@ fn clause_atom(
             // A ghost holds the call's value on the array as it stands, so
             // the call's clause holds of it here.
             Some(g) => {
-                out.push(Stmt::Assume(Vec::new(), posts(k, &slot, g, slots)?));
+                out.push(Stmt::Assume(
+                    Vec::new(),
+                    posts(k, &slot, g, (slots, ghosts.kept))?,
+                ));
                 out.push(Stmt::Set(b, Ex::Var(g)));
             }
-            None => call_stmts(k, arrays, words, &slot, b, slots, out)?,
+            None => call_stmts(k, arrays, words, &slot, b, (slots, ghosts.kept), out)?,
         }
     }
     Ok(Held::word(b, !o.neg))
@@ -4477,7 +4523,7 @@ fn call_stmts(
     words: Vec<usize>,
     slot: &[usize],
     b: usize,
-    slots: &Slots,
+    slots: (&Slots, bool),
     out: &mut Vec<Stmt>,
 ) -> Result<(), Unfit> {
     let call = Ex::Fit(0, 2, Box::new(Ex::Call(k, arrays, words)));
@@ -4488,17 +4534,26 @@ fn call_stmts(
 }
 
 /// The quantifiers of call `k`'s clause where slot `b` holds its value on
-/// the arguments `slot`.
-fn posts(k: usize, slot: &[usize], b: usize, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
+/// the arguments `slot`; those the model reads alone where `kept` is
+/// [`Ghosts::kept`].
+fn posts(
+    k: usize,
+    slot: &[usize],
+    b: usize,
+    (slots, kept): (&Slots, bool),
+) -> Result<Vec<Quant>, Unfit> {
     let at = |p: Name| match p.index().checked_sub(1) {
         None => Some(b),
         Some(j) => slot.get(j).copied(),
     };
     let c = &slots.calls[k];
-    (c.post.iter())
-        .map(|q| quant(q, slots, &at, &c.solved))
-        .collect::<Option<Vec<_>>>()
-        .ok_or("a call whose clause is outside the fragment")
+    let quants = c.post.iter().map(|q| quant(q, slots, &at, &c.solved));
+    match kept {
+        true => Ok(quants.flatten().collect()),
+        false => {
+            (quants.collect::<Option<_>>()).ok_or("a call whose clause is outside the fragment")
+        }
+    }
 }
 
 /// Two stores of one array, which trade two of its elements where each writes
@@ -4660,7 +4715,15 @@ fn reghost(
                     if *temp >= slots.ghost + GHOSTS + REGHOSTS {
                         return Err("more writes of an array a ghost reads than the model keeps");
                     }
-                    call_stmts(*k, vec![a], Vec::new(), &[a], *temp, slots, &mut out)?;
+                    call_stmts(
+                        *k,
+                        vec![a],
+                        Vec::new(),
+                        &[a],
+                        *temp,
+                        (slots, ghosts.kept),
+                        &mut out,
+                    )?;
                     out.push(Stmt::Set(*g, Ex::Var(*temp)));
                     *temp += 1;
                 }
@@ -5637,6 +5700,92 @@ impl Arrays<'_> {
         let a = self.of(p)?;
         let lists = self.slots.lists(a).into_iter();
         Ok(Stmt::Block(lists.map(|(l, _)| Stmt::Pop(l)).collect()))
+    }
+
+    /// The array, the place and, for a store, the value of a builtin that
+    /// answers the element it takes out of an array: it stores another there
+    /// ([`Flow::Write`]) or moves the last one there ([`Flow::SwapOut`]).
+    fn displaces<'b>(
+        &self,
+        callee: &str,
+        args: &'b [Passed],
+    ) -> Option<(Cow<'b, Place>, &'b Val, Option<&'b Val>)> {
+        let value = |k: usize| match &args.get(k)?.0 {
+            Arg::Val(v) => Some(v),
+            Arg::Place(_) => None,
+        };
+        let place = |k: usize| match &args.get(k)?.0 {
+            Arg::Place(p) => Some(Cow::Borrowed(p)),
+            Arg::Val(Val::Name(n)) => Some(Cow::Owned(Place::Name(*n))),
+            Arg::Val(Val::Lit(_)) => None,
+        };
+        prelude::flows(callee).iter().find_map(|f| match *f {
+            Flow::Write { arr, at, elem } => Some((place(arr)?, value(at)?, Some(value(elem)?))),
+            Flow::SwapOut { arr, at } => Some((place(arr)?, value(at)?, None)),
+            _ => None,
+        })
+    }
+
+    /// Name `n` as element `i` of the array `p` names, where `v` then lies, or
+    /// the last element, which its place loses.
+    fn displaced(&mut self, n: Name, p: &Place, i: &Val, v: Option<&Val>) -> Result<Stmt, Unfit> {
+        const PAST: Unfit = "an element taken out that is more than a word";
+        let a = self.of(p)?;
+        // Of an array whose elements no slot holds, only the length moves.
+        let elem = Place::Elem(Box::new(p.clone()), i.clone());
+        if self.unheld(&elem) && !self.slots.elem_word(a) {
+            let any = self.havoc(n, true).ok_or(PAST)?;
+            let pop = v.is_none().then_some(Stmt::Pop(a));
+            return Ok(Stmt::Block(std::iter::once(any).chain(pop).collect()));
+        }
+        let i = self.index(self.val(i)?);
+        let at = Box::new(i.clone());
+        let last = |l| Ex::Get(l, Box::new(Ex::Op(Calc::Sub, vec![Ex::Len(l), Ex::Lit(1)])));
+        let parts: Vec<(usize, usize, Ex)> = match v {
+            _ if self.whole(n) => {
+                let takes = self.by_field(p, n)?.into_iter();
+                let gives = match v {
+                    Some(Val::Name(r)) => self.by_field(p, *r)?,
+                    Some(_) => return Err(PAST),
+                    None => Vec::new(),
+                };
+                (takes.enumerate())
+                    .map(|(k, (l, x))| {
+                        (
+                            l,
+                            x,
+                            gives.get(k).map_or_else(|| last(l), |(_, y)| Ex::Var(*y)),
+                        )
+                    })
+                    .collect()
+            }
+            // An array of arrays holds the length of each.
+            _ if self.slots.list(n.index()) && self.slots.nested(a).is_some() => {
+                let put = match v {
+                    Some(Val::Name(m)) => self.bounded(*m)?,
+                    Some(_) => return Err(PAST),
+                    None => last(a),
+                };
+                self.views[n.index()] = self.slots.nested(a).cloned();
+                vec![(a, n.index(), put)]
+            }
+            _ if !self.slots.array(a) || self.slots.list(n.index()) => return Err(PAST),
+            Some(v) => {
+                let w = match p {
+                    Place::Name(m) => self.slots.elem_window(m.index()),
+                    _ => None,
+                };
+                vec![(a, n.index(), val(v, self.slots, w)?)]
+            }
+            None => vec![(a, n.index(), last(a))],
+        };
+        let mut out = Vec::new();
+        for (l, x, put) in parts {
+            out.push(Stmt::Set(x, Ex::Get(l, at.clone())));
+            out.push(Stmt::Store(l, i.clone(), put));
+            out.extend(v.is_none().then_some(Stmt::Pop(l)));
+        }
+        Ok(Stmt::Block(out))
     }
 
     /// The array of field `f` of the elements of the array of records `p`
@@ -7892,6 +8041,12 @@ impl Arrays<'_> {
                     Stmt::Ite(Ex::Var(test), full, empty),
                 ])
             }
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if self.displaces(callee, args).is_some() =>
+            {
+                let (p, i, v) = self.displaces(callee, args).ok_or("matched above")?;
+                self.displaced(*n, &p, i, v)?
+            }
             // A record in a record, read whole.
             St::Let(n, Rhs::Read(Place::Field(p, f))) if self.slots.record(n.index()) => {
                 let sets = self.sub_fields(p, f, *n)?.into_iter();
@@ -7921,6 +8076,17 @@ impl Arrays<'_> {
             St::Let(n, Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)))
                 if self.slots.list(n.index()) =>
             {
+                self.root[n.index()] = self.root[m.index()];
+                return Ok(None);
+            }
+            St::Let(n, Rhs::Call { callee, args, .. })
+                if holds(callee)
+                    && self.slots.list(n.index())
+                    && matches!(args.first(), Some((Arg::Val(Val::Name(m)), _)) if self.view(*m).is_none()) =>
+            {
+                let Some((Arg::Val(Val::Name(m)), _)) = args.first() else {
+                    unreachable!("matched above")
+                };
                 self.root[n.index()] = self.root[m.index()];
                 return Ok(None);
             }
@@ -8257,18 +8423,24 @@ impl Arrays<'_> {
                             .map(|q| quant(q, self.slots, &at, &HashMap::new()));
                         let polys = clause_polys(&inv.atoms, &inv.products, self.slots)
                             .ok_or("an invariant outside the fragment")?;
-                        (
-                            self.view_lengths(polys)?,
-                            quants
-                                .collect::<Option<_>>()
+                        // The function's own proof shows each, so a proof of
+                        // its checks may leave out one the model cannot read.
+                        let quants = match self.kept {
+                            true => quants.flatten().collect(),
+                            false => (quants.collect::<Option<_>>())
                                 .ok_or("an invariant quantifier outside the fragment")?,
-                        )
+                        };
+                        (self.view_lengths(polys)?, quants)
                     }
                 };
                 // Each predicate of an array the invariant calls is its ghost.
                 let mut inv = inv;
                 for st in invariant.iter().flat_map(|i| &i.opaque) {
-                    inv.push(self.ghost_atom(&st.atom)?);
+                    match self.ghost_atom(&st.atom) {
+                        Ok(p) => inv.push(p),
+                        Err(_) if self.kept => {}
+                        Err(why) => return Err(why),
+                    }
                 }
                 // Each bounded length stays in `0..=MAX`: a pop lowers one
                 // only where it is past 0, and a push raises one only where

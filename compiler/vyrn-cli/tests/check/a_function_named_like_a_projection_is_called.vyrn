@@ -1,0 +1,11 @@
+// `at(d, 1)` calls the function: a projection of that name on `d`'s type is
+// `d[1]` alone.
+import { Deque } from "std/deque"
+
+fn at<T: Show>(d: Deque<T>, i: Int64) -> String {
+    return d[i].toString()
+}
+
+fn main() -> Int64 {
+    return at(Deque.of([1, 23]), 1).byteLength
+}

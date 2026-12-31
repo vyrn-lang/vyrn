@@ -34,18 +34,18 @@ impl Resizable for Array<_> {
     intrinsic fn swapRemove<T>(modify self: Array<T>, i: Int64) -> T
 }
 
-impl<N: UInt32> Resizable for SmallArray<_, N> {
-    intrinsic fn push<T>(self: SmallArray<T, N>, v: consume T) -> SmallArray<T, N>
-    intrinsic fn pop<T>(modify self: SmallArray<T, N>) -> Option<T>
-    intrinsic fn swapRemove<T>(modify self: SmallArray<T, N>, i: Int64) -> T
+impl<N: UInt32> Resizable for BoundedArray<_, N> {
+    intrinsic fn push<T>(self: BoundedArray<T, N>, v: consume T) -> BoundedArray<T, N>
+    intrinsic fn pop<T>(modify self: BoundedArray<T, N>) -> Option<T>
+    intrinsic fn swapRemove<T>(modify self: BoundedArray<T, N>, i: Int64) -> T
 }
 
 impl Store for Array<_> {
     intrinsic fn replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T
 }
 
-impl<N: UInt32> Store for SmallArray<_, N> {
-    intrinsic fn replace<T>(modify self: SmallArray<T, N>, i: Int64, v: consume T) -> T
+impl<N: UInt32> Store for BoundedArray<_, N> {
+    intrinsic fn replace<T>(modify self: BoundedArray<T, N>, i: Int64, v: consume T) -> T
 }
 
 impl<N: UInt32> Store for Array<_, N> {

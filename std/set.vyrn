@@ -16,6 +16,18 @@ impl<K: Hashable> Contains for Set<K> {
     }
 }
 
+/// `let s: Set<Int64> = [3, 1, 3]` holds 3 and 1.
+impl<K: Hashable> FromItems for Set<K> {
+    type Item = K
+    fn fromItems<N: UInt32>(items: consume Array<K, N>) -> Set<K> {
+        let mut out: Set<K> = Set { items: [:] }
+        for k in consume items {
+            out.items[k] = true
+        }
+        return out
+    }
+}
+
 /// `s.length` is the number of values.
 impl<K: Hashable> Length for Set<K> {
     fn length(self) -> Int64 {

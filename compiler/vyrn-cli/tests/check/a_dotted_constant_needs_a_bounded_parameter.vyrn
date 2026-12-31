@@ -1,5 +1,5 @@
 // `Q.SIZE` names no bounded parameter, so it is no constant in scope.
-fn f(x: SmallArray<Int64, Q.SIZE + 1>) -> Int64 {
+fn f(x: BoundedArray<Int64, Q.SIZE + 1>) -> Int64 {
     return 0
 }
 

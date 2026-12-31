@@ -274,7 +274,7 @@ fn arrayLimit() -> Int64 {
     return 0
 }
 fn smallArray() -> Int64 {
-    let s: SmallArray<Int64, 2> = [1, 2, 3]
+    let s: BoundedArray<Int64, 2> = [1, 2, 3]
     return 0
 }
 fn arrayShare() -> Int64 {

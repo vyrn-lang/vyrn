@@ -218,12 +218,15 @@ const DEFAULT_NATIVE_TARGET: NativeTarget = NativeTarget::V2;
 ///   a different number from wasm's. Output must be byte-identical across
 ///   engines. Passed unconditionally: aarch64's baseline has FMA. At v2 the
 ///   assembly is identical with and without it.
+/// - `-falign-loops=64`: a short loop that crosses a cache line runs at two
+///   thirds of its speed on x86-64, and clang's default is 16, so any change of
+///   the code before a loop could move its time.
 /// - `-pthread`: worker threads. Win32 threads need no flag.
 /// - `-mmacosx-version-min`: the oldest macOS a binary runs on, the value the
 ///   rustls-ffi library is built for too (`VYRN_MACOS_MIN`, `build.rs`), so ld
 ///   links no object built for a newer one.
 fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
-    cmd.arg("-O2").arg("-ffp-contract=off");
+    cmd.args(["-O2", "-ffp-contract=off", "-falign-loops=64"]);
     if cfg!(target_os = "macos") {
         cmd.arg(concat!("-mmacosx-version-min=", env!("VYRN_MACOS_MIN")));
     }

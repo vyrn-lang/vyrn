@@ -12,12 +12,11 @@ impl Block for Aes {
         return "aes"
     }
 }
-fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE> {
+fn pad<B: Block>(b: B) -> BoundedArray<UInt8, B.SIZE> {
     return []
 }
 fn main() -> Int64 {
-    let xs: SmallArray<UInt8, 8> = pad(Aes { key: 1 })
+    let xs: BoundedArray<UInt8, 8> = pad(Aes { key: 1 })
     let n = xs.length
-    drop xs
     return n
 }

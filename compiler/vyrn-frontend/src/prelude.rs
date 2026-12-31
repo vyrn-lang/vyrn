@@ -157,9 +157,9 @@ pub struct Member {
     /// The receiver's capability and, where the member writes one, its type
     /// (`self: Self<A>`); `None` for a static member.
     recv: Option<(Capability, Option<Ty>)>,
-    /// The member's own type parameters, `map<A, B>`: each name, whether it
-    /// is a constructor (`G<_>`), and its bounds.
-    binder: &'static [(&'static str, bool, &'static [&'static str])],
+    /// The member's own type parameters, `map<A, B>`: each name, its kind (a
+    /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
+    binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
     params: &'static [(Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
@@ -169,8 +169,8 @@ pub struct Member {
 
 /// A type a prelude signature spells: one with no name in it, a declared
 /// type by its name, a type parameter or an associated type, a constructor
-/// parameter applied (`Self<A>`), a function type, the implementer or an
-/// array.
+/// parameter applied (`Self<A>`), a function type, the implementer, an array
+/// or an array of a constant length.
 pub enum Ty {
     Of(Type),
     Named(&'static str),
@@ -187,6 +187,11 @@ pub enum Ty {
     Implementer,
     /// `Array<T>` of a type with no name in it.
     Array(Type),
+    /// `Array<elem, len>`, where `len` is a constant of the member's binder.
+    Inline {
+        elem: &'static Ty,
+        len: &'static str,
+    },
 }
 
 impl Ty {
@@ -204,6 +209,11 @@ impl Ty {
             }
             Ty::Implementer => Type::Named(crate::ast::SELF.into()),
             Ty::Array(e) => Type::array(e.clone()),
+            Ty::Inline { elem, len } => {
+                let len = crate::ast::Arg::Const(crate::ast::Norm::param(*len));
+                let elem = crate::ast::Arg::Type(elem.ty());
+                Type::App(Head::Intrinsic(Intrinsic::ArrayN), [elem, len].into())
+            }
         }
     }
 
@@ -262,12 +272,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                     ty: ty.as_ref().map(Ty::ty),
                 }),
                 type_params: (m.binder.iter())
-                    .map(|&(n, ctor, _)| TypeParam {
-                        kind: match ctor {
-                            true => crate::ast::Kind::Ctor,
-                            false => crate::ast::Kind::Type,
-                        },
-                        ..TypeParam::ty(n)
+                    .map(|(n, kind, _)| TypeParam {
+                        kind: kind.clone(),
+                        ..TypeParam::ty(*n)
                     })
                     .collect(),
                 type_bounds: (m.binder.iter())
@@ -446,12 +453,13 @@ pub enum Role {
     FromNat,
     Contains,
     Lanes,
+    FromItems,
 }
 
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 13] = [
+const UNSPELLED: [Role; 14] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -465,6 +473,7 @@ const UNSPELLED: [Role; 13] = [
     Role::FromNat,
     Role::Contains,
     Role::Lanes,
+    Role::FromItems,
 ];
 
 /// Whether `name` is the protocol of a role in [`UNSPELLED`] or of an
@@ -718,7 +727,7 @@ fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
 pub enum Shape {
     Array,
     ArrayN,
-    SmallArray,
+    BoundedArray,
     Map,
     Str,
     /// A number or a `Bool`.
@@ -734,7 +743,7 @@ impl Shape {
         Some(match ty {
             ref arr_ty if let Some(_) = arr_ty.array_of() => Shape::Array,
             Type::App(Head::Intrinsic(Intrinsic::ArrayN), _) => Shape::ArrayN,
-            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _) => Shape::SmallArray,
+            Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _) => Shape::BoundedArray,
             Type::App(Head::Intrinsic(Intrinsic::Map), _) => Shape::Map,
             ref t if t.is_string() => Shape::Str,
             t if t.is_scalar() => Shape::Scalar,
@@ -1055,7 +1064,7 @@ fn table() -> Vec<Builtin> {
         signed: false,
     };
     let step = || Type::Fn(vec![Int, Int, Bool], Box::new(opt(t())));
-    let lists = &[Array, ArrayN, SmallArray];
+    let lists = &[Array, ArrayN, BoundedArray];
     // A method on a number that is one instruction at each type its homes
     // declare it on. Narrower integers have none: they live in an `i32` that
     // `clz` would count from bit 31.
@@ -1173,7 +1182,6 @@ fn table() -> Vec<Builtin> {
             arr(t()),
             &[],
         )),
-        b("@toArray").takes(&[1], takes_none),
         b("@has")
             .on(&[Map])
             .spec(Spec::Finds)
@@ -1222,7 +1230,7 @@ fn table() -> Vec<Builtin> {
         // type owns heap by its shape; on a scalar it is the identity.
         b("@copy")
             .takes(&[1], takes_none)
-            .on(&[Shape::Str, Array, ArrayN, SmallArray, Map, Record, Enum])
+            .on(&[Shape::Str, Array, ArrayN, BoundedArray, Map, Record, Enum])
             .spec(Spec::OwnType)
             .fresh()
             .says(Says::Member(Role::Copy, 0)),
@@ -1682,7 +1690,7 @@ pub fn home_built_in_methods(
 }
 
 /// The members of std/arrayprotocols' impls (`Resizable` and `Store`), each as
-/// its owner's method (`SmallArray.push`) with its protocol member's clause
+/// its owner's method (`BoundedArray.push`) with its protocol member's clause
 /// and, where it writes none, its doc.
 fn built_in_methods() -> impl Iterator<Item = Function> {
     let ArrayProtocols { impls, protocols } = array_protocols();
@@ -1968,6 +1976,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             // `std/inline`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
+            // Its `bounded`: the elements of an inline array, moved the same way.
+            op("bounded", Spec::Builds),
+            // Its `heaped`: the elements of a `BoundedArray`, moved into a block.
+            op("heaped", Spec::Builds),
             op("panic", Spec::Traps(None)),
             op("exit", Spec::Traps(Some("runtime$exitV"))),
             op("task$hostSleep", Spec::HostWait(Unit)),
@@ -2112,11 +2124,11 @@ impl Method {
 }
 
 /// The key of the receiver type `ty` in [`METHODS`]: its home's type key, or
-/// for an `Array<T, N>` or a `SmallArray`, which share the home of `Array`,
+/// for an `Array<T, N>` or a `BoundedArray`, which share the home of `Array`,
 /// the key of its own `impl` block.
 pub fn owner_key(ty: &Type) -> Option<&'static str> {
     match ty {
-        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::SmallArray)), _) => {
+        Type::App(Head::Intrinsic(k @ (Intrinsic::ArrayN | Intrinsic::BoundedArray)), _) => {
             Some(k.key())
         }
         t => crate::types::built_in_key(t),
@@ -2347,7 +2359,7 @@ pub fn rebuilds(name: &str) -> bool {
         && matches!(
             f.ret,
             Type::App(Head::Intrinsic(Intrinsic::Array), _)
-                | Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
                 | Type::App(Head::Intrinsic(Intrinsic::Map), _)
         )
 }
@@ -2433,11 +2445,11 @@ mod tests {
                 "Array.push",
                 "Array.pop",
                 "Array.swapRemove",
-                "SmallArray.push",
-                "SmallArray.pop",
-                "SmallArray.swapRemove",
+                "BoundedArray.push",
+                "BoundedArray.pop",
+                "BoundedArray.swapRemove",
                 "Array.replace",
-                "SmallArray.replace",
+                "BoundedArray.replace",
                 "ArrayN.replace"
             ]
         );
@@ -3001,6 +3013,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "FromNat",
                 "Contains",
                 "Lanes",
+                "FromItems",
                 "Div",
                 "Rem",
                 "BitAnd",
@@ -3070,6 +3083,14 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 t if t.array_of().is_some() => {
                     format!("Ty::Array(Type::{:?})", t.array_of().unwrap())
                 }
+                Type::App(Head::Intrinsic(Intrinsic::ArrayN), args) => {
+                    let len = args[1]
+                        .norm()
+                        .and_then(|n| n.as_param().map(|n| n.to_string()));
+                    let len = len.expect("a length that is a constant parameter");
+                    let elem = ty(args[0].ty().expect("an element type"));
+                    format!("Ty::Inline {{ elem: &{elem}, len: {len:?} }}")
+                }
                 t => {
                     assert!(
                         t.children().next().is_none(),
@@ -3118,8 +3139,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                             })
                             .map(|b| format!("{:?}", b.protocol))
                             .collect();
-                        let ctor = tp.kind == crate::ast::Kind::Ctor;
-                        format!("({:?}, {ctor}, &[{}])", tp.name, bounds.join(", "))
+                        let bounds = bounds.join(", ");
+                        format!("({:?}, Kind::{:?}, &[{bounds}])", tp.name, tp.kind)
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
@@ -3201,13 +3222,13 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
+            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes, FromItems,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);
     }
 
-    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
+    const PROTOCOLS_HEADER: &str = "// Written by prelude::tests::the_protocol_table_is_fresh from prelude.vyrn.\n// Do not edit: the test fails when this file differs from a fresh run, and\n// VYRN_PIN=write rewrites it.\n\nuse super::{Member, Operator, Protocol, Ty};\nuse crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};\n\n/// The byte offset of the prelude's first protocol: a compile parses the text\n/// before it.\n#[rustfmt::skip]\n";
 
     /// A row is matched by call name, so a user function with that name would
     /// inherit its contract.

@@ -1,0 +1,2 @@
+a_projection_picks_only_places_its_site_owns.vyrn:8:8: projection `at` returns a place rooted at `spare`, which the access site does not own: a projection may only return a place inside `self`, a parameter, or a prologue `let` that borrows from one
+a_projection_picks_only_places_its_site_owns.vyrn:11:8: projection `made` returns a value, not a place: a `read`/`modify` result must be a field or element of `self`; a projection that computes a new value is an ordinary `fn` returning `-> T`

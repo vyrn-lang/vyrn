@@ -249,6 +249,8 @@ enum Law {
     Level(usize),
     /// The first is the second, then the third among the pairs that ties.
     InTurn(usize, usize, usize),
+    /// The first is the second with its operands turned round.
+    Turned(usize, usize),
 }
 
 struct Walk<'a> {
@@ -3258,6 +3260,12 @@ impl<'a> Walk<'a> {
                     let p = self.model("inTurnHolds", &[rel, t, x, y, a.e, b.e, h]);
                     self.knows(p, &first, v);
                 }
+                Law::Turned(t, x) if t == k => {
+                    let back = self.related(x, b, a);
+                    let [t, x] = [t, x].map(|k| self.lg.nat(k as u64));
+                    let p = self.model("reverseHolds", &[rel, t, x, a.e, b.e, h]);
+                    self.knows_same(p, v, &back);
+                }
                 _ => {}
             }
         }
@@ -4036,7 +4044,10 @@ impl<'a> Walk<'a> {
         let one_way = t.o.iter().map(|k| Law::OneWay(*k));
         let in_turn = t.t.iter().map(|(t, (a, b))| Law::InTurn(*t, *a, *b));
         let level = t.o.iter().map(|k| Law::Level(*k));
-        let laws: Vec<Law> = one_way.chain(in_turn).chain(level).collect();
+        let turned = t.d.iter().map(|(t, a)| Law::Turned(*t, *a));
+        let laws: Vec<Law> = (one_way.chain(in_turn).chain(level))
+            .chain(turned)
+            .collect();
         (laws.into_iter())
             .map(|law| {
                 let rel = self.relations();
@@ -4044,6 +4055,7 @@ impl<'a> Walk<'a> {
                     Law::OneWay(k) => ("oneWay", vec![k]),
                     Law::Level(k) => ("level", vec![k]),
                     Law::InTurn(t, a, b) => ("inTurn", vec![t, a, b]),
+                    Law::Turned(t, a) => ("reverseOf", vec![t, a]),
                 };
                 let ks = ks.into_iter().map(|k| self.lg.nat(k as u64));
                 let args: Vec<ExprId> = std::iter::once(rel).chain(ks).collect();

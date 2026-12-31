@@ -602,7 +602,7 @@ fn push_node(
         }
         Type::Param(n) => ("param", n, Vec::new(), Vec::new()),
         Type::App(Head::Intrinsic(Intrinsic::Array), _)
-        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
+        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::BoundedArray), _) => {
             ("array", "", ty.children().cloned().collect(), Vec::new())
         }
         ref map_ty if let Some((k, v)) = map_ty.map_of() => {
