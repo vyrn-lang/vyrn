@@ -638,6 +638,7 @@ compiler/vyrn-cli/tests/check/a_split_reads_a_field_its_arm_binds.vyrn	0	cbf29ce
 compiler/vyrn-cli/tests/check/a_statement_refusal_under_a_failed_type_list_stays.vyrn	2	2a6e212798967214	20	20	8d7f5b3f34589508
 compiler/vyrn-cli/tests/check/a_static_function_called_by_dot_is_refused.vyrn	0	cbf29ce484222325	20	18	5c68a0b97aac5343
 compiler/vyrn-cli/tests/check/a_static_member_reads_its_impls_constant.vyrn	0	cbf29ce484222325	20	20	ab18e25cad0e11b9
+compiler/vyrn-cli/tests/check/a_std_function_with_a_default_argument_keeps_its_effects.vyrn	0	cbf29ce484222325	20	15	48e783d9ebfa7094
 compiler/vyrn-cli/tests/check/a_std_name_not_imported_is_named_by_its_specifier_and_kind.vyrn	0	cbf29ce484222325	20	19	e95c06393ee8f67d
 compiler/vyrn-cli/tests/check/a_store_after_an_in_place_sort_ends_its_word_is_refused.vyrn	0	cbf29ce484222325	20	16	8f852cd2a8018602
 compiler/vyrn-cli/tests/check/a_store_and_a_modify_call_may_break_a_promise.vyrn	0	cbf29ce484222325	20	18	45a10309a9d52c36
