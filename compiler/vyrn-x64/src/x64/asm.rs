@@ -68,6 +68,8 @@ enum Rm {
 pub struct Asm {
     code: Vec<u8>,
     labels: Vec<u32>,
+    /// The labels in the order of their places.
+    bound: Vec<Label>,
     /// Jumps to a label not bound yet: the end of the 32-bit field, and the label.
     jumps: Vec<(u32, Label)>,
     relocs: Vec<Reloc>,
@@ -676,8 +678,26 @@ impl Target for Asm {
     }
 
     fn bind(&mut self, l: Label) {
-        let here = self.here();
+        let mut here = self.here();
         self.tested = None;
+        self.bound.push(l);
+        // A jump to the next instruction does nothing.
+        if self.jumps.last() == Some(&(here, l)) && self.code[here as usize - 5] == 0xE9 {
+            self.jumps.pop();
+            let past = here;
+            here -= 5;
+            self.code.truncate(here as usize);
+            // The labels after the jump move with it.
+            self.labels[l.0 as usize] = past;
+            for b in self.bound.iter().rev() {
+                let at = &mut self.labels[b.0 as usize];
+                if *at != past {
+                    break;
+                }
+                *at = here;
+            }
+            return;
+        }
         let at = &mut self.labels[l.0 as usize];
         assert!(*at == UNBOUND, "a label with two places");
         *at = here;

@@ -5,7 +5,7 @@
 //! One scan gives each value a number, the same number to the same operation on the same
 //! numbers. A write of memory starts a new state of it, and a load belongs to a state.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use wasmparser::{Operator, ValType};
 
@@ -322,6 +322,8 @@ struct Scan<'a> {
     holder: Vec<u32>,
     /// For each number the whole constant that it is, and whether that has 64 bits.
     fixed: Vec<Option<(bool, i64)>>,
+    /// The numbers of 32 bits that are never negative.
+    positive: HashSet<u32, BuildHasherDefault<Mix>>,
     stack: Vec<Value>,
     blocks: Vec<Block>,
     /// The place after the last operation that did more than work out a value.
@@ -626,6 +628,7 @@ pub fn once<'a>(
             .map(|l| if l < memory { l } else { NONE })
             .collect(),
         fixed: vec![None; memory as usize + 1],
+        positive: HashSet::default(),
         stack: Vec::new(),
         blocks: Vec::new(),
         clean: 0,
@@ -656,6 +659,12 @@ pub fn once<'a>(
             // A product by 2, 4 or 8 takes one step, and may be part of an address.
             let scaled = matches!(kind, Kind::I32Mul | Kind::I64Mul)
                 && matches!(s.fixed.get(b.n as usize), Some(Some((_, 2 | 4 | 8))));
+            let mut kind = kind;
+            if kind == Kind::I64ExtendI32S && s.positive.contains(&a.n) {
+                // The upper half is 0 already.
+                kind = Kind::I64ExtendI32U;
+                s.edit(here, here, Edit::Op(Operator::I64ExtendI32U));
+            }
             let work = if scaled { 1 } else { work } + a.work + b.work;
             let (x, y) = if commutes(kind) && a.n > b.n {
                 (b.n, a.n)
@@ -683,6 +692,18 @@ pub fn once<'a>(
                 s.divide(&ops, here, (kind, x, y, 0), half, &v);
             }
             s.make((kind, x, y, 0), ty, v, here);
+            let made = s.stack.last().expect("a value").n;
+            let whole = |v: &Value| s.fixed.get(v.n as usize).copied().flatten();
+            let positive = match kind {
+                Kind::I32And => [&a, &b]
+                    .into_iter()
+                    .any(|v| s.positive.contains(&v.n) || whole(v).is_some_and(|c| c.1 >> 31 == 0)),
+                Kind::I32ShrU => whole(&b).is_some_and(|c| c.1 & 31 != 0),
+                _ => false,
+            };
+            if positive {
+                s.positive.insert(made);
+            }
             if kind == Kind::I32Eqz {
                 // It says the opposite of what it is made of.
                 let top = s.stack.last_mut().expect("a value");
@@ -701,6 +722,10 @@ pub fn once<'a>(
                 s.loads.push((a.n, offset, bytes, key));
             }
             s.make(key, ty, a, here);
+            if matches!(kind, Kind::I32Load8U | Kind::I32Load16U) {
+                let made = s.stack.last().expect("a value").n;
+                s.positive.insert(made);
+            }
             continue;
         }
         if let Some((bytes, offset)) = store(op) {
