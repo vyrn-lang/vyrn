@@ -70,4 +70,5 @@ fn Font.draw(self: Font, g: Int64, size: Float64, shift: Float64 = 0) -> Drawn
 ```
 
 Glyph `g` at `size` pixels an em, moved right by `shift`, a part of a pixel. A glyph
-more than 32 ems wide or high, or of more than 16,777,216 pixels, has no ink.
+more than 32 ems wide or high, or of more than 16,777,216 pixels, has no ink, and so has
+one where `size` is not above 0 and at most 65,536 or `shift` is farther than that.

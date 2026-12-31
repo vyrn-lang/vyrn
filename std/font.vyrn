@@ -43,27 +43,27 @@ impl Font {
     /// than one font, and `index` picks one.
     fn read(data: consume Array<UInt8>, index: Int64 where value >= 0 = 0) -> Option<Font> {
         let mut f = Tables { data: data, base: 0, cmap: 0, loca: 0, glyf: 0, hmtx: 0, wide: 0, long: false, glyphs: 0, outlines: 0, global: 0, local: 0, cff: 0, dicts: 0, select: 0, pairs: [], kerns: 0 }
-        if f.u32(0) == 0x74746366 {
+        if f.named(0, "ttcf") {
             if index >= f.u32(8) { return None }
             f.base = f.u32(12 + index * 4)
         } else if index > 0 { return None }
-        let head = f.table(0x68656164)
-        let hhea = f.table(0x68686561)
+        let head = f.table("head")
+        let hhea = f.table("hhea")
         if head == 0 || hhea == 0 { return None }
         let perEm = f.u16(head + 18)
         f.long = f.i16(head + 50) == 1
-        f.glyphs = f.u16(f.table(0x6d617870) + 4)
+        f.glyphs = f.u16(f.table("maxp") + 4)
         let (ascent, descent) = (f.i16(hhea + 4), f.i16(hhea + 6))
         f.wide = f.u16(hhea + 34)
-        f.hmtx = f.table(0x686d7478)
-        f.loca = f.table(0x6c6f6361)
-        f.glyf = f.table(0x676c7966)
-        let map = f.table(0x636d6170)
+        f.hmtx = f.table("hmtx")
+        f.loca = f.table("loca")
+        f.glyf = f.table("glyf")
+        let map = f.table("cmap")
         for i in 0..f.u16(map + 2) {
             let at = map + f.u32(map + 4 + i * 8 + 4)
             if f.u16(at) == 12 || (f.u16(at) == 4 && f.cmap == 0) { f.cmap = at }
         }
-        f.cff = f.table(0x43464620)
+        f.cff = f.table("CFF ")
         if f.cff > 0 {
             let tops = f.past(f.cff + f.u8(f.cff + 2))
             let (from, end) = f.entry(tops, 0)
@@ -93,9 +93,10 @@ impl Font {
     fn kern(self, a: Int64, b: Int64) -> Int64 { return self.tables.kern(a, b) }
 
     /// Glyph `g` at `size` pixels an em, moved right by `shift`, a part of a pixel. A glyph
-    /// more than 32 ems wide or high, or of more than 16,777,216 pixels, has no ink.
+    /// more than 32 ems wide or high, or of more than 16,777,216 pixels, has no ink, and so has
+    /// one where `size` is not above 0 and at most 65,536 or `shift` is farther than that.
     fn draw(self, g: Int64, size: Float64, shift: Float64 = 0.0) -> Drawn {
-        if !(size > 0.0) {
+        if !(size > 0.0 && size <= 65536.0 && shift >= -65536.0 && shift <= 65536.0) {
             return Drawn { w: 0, h: 0, left: 0, top: 0, step: 0.0, ink: [] }
         }
         let scale = size / Float64(self.perEm)
@@ -114,11 +115,20 @@ impl Tables {
 
     fn u32(self, at: Int64) -> Int64 { return self.u16(at) << 16 | self.u16(at + 2) }
 
-    /// Where the table named by the four letters `tag` starts, or 0.
-    fn table(self, tag: Int64) -> Int64 {
+    /// Whether the letters `name` stand at `at`.
+    fn named(self, at: Int64, name: String) -> Bool {
+        let letters = name.bytes()
+        for i in 0..letters.length {
+            if self.u8(at + i) != Int64(letters[i]) { return false }
+        }
+        return true
+    }
+
+    /// Where the table `name` starts, or 0.
+    fn table(self, name: String) -> Int64 {
         for i in 0..self.u16(self.base + 4) {
             let row = self.base + 12 + i * 16
-            if self.u32(row) == tag { return self.u32(row + 8) }
+            if self.named(row, name) { return self.u32(row + 8) }
         }
         return 0
     }
@@ -392,14 +402,14 @@ impl Tables {
 
     /// Collects the kerning tables of `GPOS`, or finds the older `kern` table.
     fn readPairs(modify self) {
-        let gpos = self.table(0x47504f53)
+        let gpos = self.table("GPOS")
         let features = gpos + self.u16(gpos + 6)
         let lookups = gpos + self.u16(gpos + 8)
         let mut seen: Array<Int64> = []
         // A damaged font may name the same tables millions of times.
         let mut left = 20000
         for i in 0..(if gpos == 0 { 0 } else { self.u16(features) }) {
-            if self.u32(features + 2 + i * 6) == 0x6b65726e {
+            if self.named(features + 2 + i * 6, "kern") {
                 let feature = features + self.u16(features + 2 + i * 6 + 4)
                 for k in 0..fewer(self.u16(feature + 2), left) {
                     left -= 1
@@ -417,7 +427,7 @@ impl Tables {
                 if kind == 2 && n < self.u16(lookups) { self.pairs.push(Pairs { at: at, lookup: n }) }
             }
         }
-        let old = self.table(0x6b65726e)
+        let old = self.table("kern")
         if self.pairs.length == 0 && old > 0 && self.u16(old) == 0 && self.u16(old + 8) >> 8 == 0 { self.kerns = old + 10 }
     }
 

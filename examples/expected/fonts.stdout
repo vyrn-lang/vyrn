@@ -25,6 +25,10 @@ shapes.ttf: 8 glyphs, 1000 units an em
 |         |
 A is 600 wide, and V after it stands -120 from there
 a character it lacks is glyph 0
+A at 1.0e300, moved by 0.0: 0 by 0 pixels, 0 of ink
+A at NaN, moved by 0.0: 0 by 0 pixels, 0 of ink
+A at 14.0, moved by 1.0e19: 0 by 0 pixels, 0 of ink
+A at 14.0, moved by NaN: 0 by 0 pixels, 0 of ink
 the first 200 bytes alone: no font
 at 40.0: [AVO] 24.92
 at 40.0: [OVA-] 30.1
@@ -61,6 +65,10 @@ shapes.otf: 8 glyphs, 1000 units an em
 |         |
 A is 600 wide, and V after it stands -120 from there
 a character it lacks is glyph 0
+A at 1.0e300, moved by 0.0: 0 by 0 pixels, 0 of ink
+A at NaN, moved by 0.0: 0 by 0 pixels, 0 of ink
+A at 14.0, moved by 1.0e19: 0 by 0 pixels, 0 of ink
+A at 14.0, moved by NaN: 0 by 0 pixels, 0 of ink
 the first 200 bytes alone: no font
 at 40.0: [AVO] 24.92
 at 40.0: [OVA-] 30.1
