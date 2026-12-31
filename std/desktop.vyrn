@@ -12,7 +12,9 @@
 /// ```
 ///
 /// State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
-/// reads, and `app` names each rule outside it and opens no window. A [`AppPage`] is the same app
+/// reads. Pictures, `select`, `textarea`, tables and `v-html` are not there yet. `app` names
+/// whatever it cannot show on the standard error, and if that is in the first view, it opens no
+/// window. A [`AppPage`] is the same app
 /// without a window, so a test clicks and types in it and compares its pixels.
 
 import { assertEq } from "std/assert"
@@ -36,12 +38,20 @@ import {
 /// A font of an app: the name `font-family` finds it by, and how bold it is.
 export type AppFont = { export family: String, export weight: Int64, export font: Font }
 
-/// The fonts in the files `paths`, each of weight 400. A file that is no font is left out.
+/// The fonts in the files `paths`, each of weight 400. A file that is not there or is no font is
+/// left out and named on the standard error.
 export fn readFonts(paths: Array<String>) -> Array<AppFont> {
     let mut out: Array<AppFont> = []
     for p in paths {
-        if let Some(font) = Font.read(readFileBytes(p) ?? []) {
-            out.push(AppFont { family: "", weight: 400, font: font })
+        match readFileBytes(p) {
+            Err(e) => printError(e),
+            Ok(file) => {
+                if let Some(font) = Font.read(file) {
+                    out.push(AppFont { family: "", weight: 400, font: font })
+                } else {
+                    printError("\{p}: not a font")
+                }
+            },
         }
     }
     return out
@@ -162,8 +172,18 @@ impl AppPage {
         }
     }
 
-    /// What of the page's CSS is outside the part `std/style` reads, a line for each.
+    /// What a window cannot show, a line for each: the CSS that `std/style` does not read, and
+    /// after `show` the elements of the view too.
     fn refused(self) -> Array<String> { return self.sheet.refused.copy() }
+
+    /// Prints what the app `title` cannot show, from line `from` of it on, and answers how many
+    /// lines there are.
+    fn name(self, title: String, from: Int64) -> Int64 {
+        for i in from..self.sheet.refused.length {
+            printError("\{title}: a window cannot show \{self.sheet.refused[i]}")
+        }
+        return self.sheet.refused.length
+    }
 
     /// Gives the page the size of a window, in units of `scale` pixels, and says whether it is dark.
     fn resize(modify self, wide: Float64, high: Float64, scale: Float64 = 1.0, dark: Bool = false) {
@@ -183,7 +203,9 @@ impl AppPage {
         holdView(view)
         if let Some(path) = self.focus.copy() {
             let b = self.boxAt(path)
-            if b < 0 { self.focus = None } else if self.writes(b) {
+            if b < 0 {
+                self.focus = None
+            } else if self.writes(b) {
                 let now = self.valueOf(b)
                 if now != self.edit.value {
                     self.edit.value = now
@@ -712,7 +734,9 @@ impl AppPage {
             }
         }
         if self.layout.boxes[b].tag == "input" {
-            if self.writes(b) { self.drawField(b, clip, opacity) } else if self.attribute(b, "checked") != None {
+            if self.writes(b) {
+                self.drawField(b, clip, opacity)
+            } else if self.attribute(b, "checked") != None {
                 // A tick is a letter few fonts have, so a mark is a smaller box.
                 let by = a.wide * 0.3
                 self.canvas.fill(Area { x: a.x + by, y: a.y + by, wide: a.wide - 2.0 * by, high: a.high - 2.0 * by }, Color.of(0xffffff).faded(opacity), round)
@@ -808,17 +832,17 @@ impl AppPage {
 }
 
 /// Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
-/// event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong.
+/// event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
+/// a later view has that a window cannot show is named too, and the app goes on.
 export fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Array<AppFont>, wide: Int64 = 800, high: Int64 = 600) -> Int64 {
     if fonts.length == 0 {
         printError("\{title}: no font to write with")
         return 1
     }
     let mut page = AppPage.of(css, fonts)
-    if page.refused().length > 0 {
-        for r in page.refused() {
-            printError("\{title}: a window has no \{r}")
-        }
+    page.resize(Float64(wide), Float64(high))
+    page.show(view())
+    if page.name(title, 0) > 0 {
         return 1
     }
     let opened = Window.open(title, wide, high)
@@ -828,6 +852,7 @@ export fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Arra
     let Ok(window) = opened else { return 1 }
     let device: Device = Gpu.open() ?? Cpu.threads()
     let mut open = true
+    let mut told = 0
     while open {
         let mut anew = false
         for event in windowEvents() {
@@ -884,6 +909,7 @@ export fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Arra
                 let (w, h) = window.size()
                 page.resize(w, h, window.scale(), isDark())
                 page.show(view())
+                told = page.name(title, told)
             }
         }
         if anew && open {

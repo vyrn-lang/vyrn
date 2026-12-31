@@ -2,6 +2,7 @@
 /// click, a key, a form and the wheel do to them.
 import { print } from "std/io"
 import { AppPage, readFonts } from "std/desktop"
+import { attr, el, text } from "std/html"
 import { Cpu } from "std/kernels"
 import { round } from "std/math"
 import { components } from "std/vyx"
@@ -9,7 +10,7 @@ import { Modifiers } from "std/window"
 import { counter, vyxCss } from components("./desktopui")
 
 fn main() -> Int64 {
-    let fonts = readFonts(["data/shapes.ttf"])
+    let fonts = readFonts(["data/shapes.ttf", "data/no-such-font.ttf", "desktop.vyrn"])
     if fonts.length == 0 {
         return 1
     }
@@ -61,6 +62,11 @@ fn main() -> Int64 {
         sum = sum * 31 + p
     }
     print("\{page.wide()} pixels a row, all of them \{sum}")
+
+    let mut odd = AppPage.of(["p { --wide: 3; width: var(--wide) }"], fonts)
+    odd.resize(90.0, 100.0)
+    odd.show(el("main", [], [el("img", [], []), el("p", [], [text("V")]), el("input", [attr("type", "range")], [])]))
+    print("and of a view: \{odd.refused()}")
     return 0
 }
 

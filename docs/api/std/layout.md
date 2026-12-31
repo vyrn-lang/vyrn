@@ -88,10 +88,11 @@ fn PlacedView.of() -> PlacedView
 ## PlacedView.show
 
 ```vyrn
-fn PlacedView.show(modify self: PlacedView, view: Html, sheet: Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Unit
+fn PlacedView.show(modify self: PlacedView, view: Html, sheet: modify Sheet, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Unit
 ```
 
-Places `view` in a window of the size of `screen`.
+Places `view` in a window of the size of `screen`. `sheet.refused` gains a line for each
+thing in it that a window cannot show.
 
 ## PlacedView.gather
 
@@ -104,7 +105,7 @@ Gives each element whose words stand in the row around it the area of those word
 ## PlacedView.build
 
 ```vyrn
-fn PlacedView.build(modify self: PlacedView, node: Html, sheet: Sheet, around: Style, path: modify Array<Styled>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64
+fn PlacedView.build(modify self: PlacedView, node: Html, sheet: modify Sheet, around: Style, path: modify Array<Styled>, place: modify Array<Int64>, index: Int64, count: Int64, screen: Screen, at: Pointed, fonts: Array<Weighted>, page: Canvas) -> Int64
 ```
 
 The box of `node`, or -1 if it shows nothing. `place` leads to it, and `path` to its parent.

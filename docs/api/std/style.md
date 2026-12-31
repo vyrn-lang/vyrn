@@ -7,7 +7,7 @@ import { print } from "std/io"
 import { Screen, Sheet, Style, elementOf } from "std/style"
 
 fn main() -> Int64 {
-    let sheet = Sheet.read([".card { padding: 0.5rem 1rem; color: #4f46e5 } .card:hover { opacity: 0.5 }"])
+    let mut sheet = Sheet.read([".card { padding: 0.5rem 1rem; color: #4f46e5 } .card:hover { opacity: 0.5 }"])
     let card = elementOf("div", [("class", "card")])
     let style = sheet.styleOf([card], Style.of(), Screen { wide: 800.0, high: 600.0, dark: false })
     print("\{style.padding[3].px} units at the left, opacity \{style.opacity}")
@@ -16,7 +16,8 @@ fn main() -> Int64 {
 ```
 
 A property, a value or a selector outside that part is never skipped in silence:
-`sheet.refused` has a line for each.
+`sheet.refused` has a line for each. A value that comes through `var(..)` is read when an element
+uses it, so its line is there after `styleOf`.
 
 ## Length
 
@@ -122,6 +123,8 @@ The rules of `chunks` in order, such as the `vyxCss()` of a components module.
 fn Sheet.refuse(modify self: Sheet, what: String) -> Unit
 ```
 
+Adds a line to `refused`, once.
+
 ## Sheet.block
 
 ```vyrn
@@ -139,8 +142,9 @@ fn Sheet.rule(modify self: Sheet, head: String, body: String, only: Array<String
 ## Sheet.styleOf
 
 ```vyrn
-fn Sheet.styleOf(self: Sheet, path: Array<Styled>, around: Style, screen: Screen) -> Style
+fn Sheet.styleOf(modify self: Sheet, path: Array<Styled>, around: Style, screen: Screen) -> Style
 ```
 
 The style of the last element of `path`, which leads to it from the root. `around` is its
-parent's.
+parent's. A declaration whose variables make no value of its property sets nothing, and
+`refused` gains a line for it.
