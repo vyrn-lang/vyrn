@@ -2436,6 +2436,14 @@ impl From<Vec<Arg>> for Args {
     }
 }
 
+/// One allocation, where the iterator knows its length.
+impl FromIterator<Arg> for Args {
+    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
+        let args: std::sync::Arc<[Arg]> = args.into_iter().collect();
+        Args((!args.is_empty()).then_some(args))
+    }
+}
+
 impl From<&[Arg]> for Args {
     fn from(args: &[Arg]) -> Args {
         Args((!args.is_empty()).then(|| args.into()))
@@ -2445,12 +2453,6 @@ impl From<&[Arg]> for Args {
 impl<const N: usize> From<[Arg; N]> for Args {
     fn from(args: [Arg; N]) -> Args {
         Args((N > 0).then(|| args.into()))
-    }
-}
-
-impl FromIterator<Arg> for Args {
-    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
-        args.into_iter().collect::<Vec<_>>().into()
     }
 }
 

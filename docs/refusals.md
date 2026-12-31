@@ -496,7 +496,7 @@ cannot infer `{tp}` of `{name}`: it appears only under arithmetic; write it at t
 
 `{name}` takes {want} type argument(s), got {got}
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_wrong_type_arg_count.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
 
 ## ValueArgNotName
 
@@ -2854,24 +2854,6 @@ an `extern fn` has no body
 `{word}` in the `effects` of `{name}` names no effect
 
 [Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
-
-## SimdNeedsCount
-
-`Simd` needs its number of lanes: `Simd<Float32, 4>`
-
-[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
-
-## BoundedArrayNeedsCapacity
-
-`BoundedArray<T, N>` needs an inline capacity, e.g. `BoundedArray<Int64, 16>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_bounded_array_needs_capacity.vyrn)
-
-## NeedsField
-
-`{name}` needs at least one field, e.g. `{name}<T, field>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
 
 ## NestingTooDeep
 

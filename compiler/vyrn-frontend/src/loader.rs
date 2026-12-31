@@ -8551,9 +8551,9 @@ fn link(
             if d.injected
                 || impl_methods.contains(d.name)
                 || (d.kind == DeclKind::Fn && shared_externs.contains(d.name))
-                // A type word stands for the type in each module, so a function of
+                // A built-in type's name stands for the type in each module, so a function of
                 // that name, which the checker refuses, answers no use of it.
-                || (d.kind == DeclKind::Fn && crate::checker::type_word(d.name))
+                || (d.kind == DeclKind::Fn && crate::spelled::is_built_in(d.name))
             {
                 continue;
             }

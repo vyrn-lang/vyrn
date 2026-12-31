@@ -120,15 +120,13 @@ fn an_extern_takes_no_builtins_name() {
     }
 }
 
-/// A type word converts where it is called, so no function takes one. The refusal names
+/// A built-in type's name converts where it is called, so no function takes one. The refusal names
 /// the declaration alone, in the root and in an imported module, though std's own text
 /// spells most of the words.
 #[test]
-fn no_function_takes_a_type_word() {
+fn no_function_takes_a_built_in_types_name() {
     let dir = common::scratch("type-words");
-    let words: Vec<&str> = (vyrn_frontend::lexer::CONTEXTUAL.iter().copied())
-        .filter(|w| w.starts_with(|c: char| c.is_ascii_uppercase()))
-        .collect();
+    let words: Vec<&str> = vyrn_frontend::spelled::names().collect();
     assert!(words.contains(&"Int64"), "{words:?}");
     let main = "import { print } from \"std/io\"\n\
                 import { parseInt64 } from \"std/num\"\n\

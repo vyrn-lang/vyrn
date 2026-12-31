@@ -1099,6 +1099,9 @@ struct Build<'a> {
     consts: Params,
     /// [`Program::keyed`].
     keyed: bool,
+    /// The type arguments read so far of each type still open, the innermost last, so a
+    /// type allocates no list to gather them.
+    args: Vec<Arg>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1236,6 +1239,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::lease(),
             keyed: false,
+            args: Vec::new(),
             words: Vec::new(),
         }
     }
@@ -1258,6 +1262,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::default(),
             keyed: false,
+            args: Vec::new(),
             words: Vec::new(),
         }
     }
@@ -2811,7 +2816,7 @@ impl<'a> Build<'a> {
                         bounds.push(self.type_bound());
                     }
                     if let Some(b) = bounds.first() {
-                        if kind == crate::ast::Kind::Type {
+                        if kind == crate::ast::Kind::Type && bounds.len() == 1 {
                             kind = crate::ast::Kind::of_bound(&b.protocol);
                         }
                         if matches!(kind, crate::ast::Kind::Type | crate::ast::Kind::Ctor) {
@@ -3509,35 +3514,43 @@ impl<'a> Build<'a> {
             };
             return Type::Fn(params, Box::new(ret));
         }
-        if let Event::Word(_) = self.event() {
-            let name = self.spelling();
-            if name == "any" {
-                let mut of = self.ident();
-                while self.eat(&Tok::Dot) {
-                    of = format!("{of}.{}", self.ident());
-                }
-                return Type::Named(crate::any::name(&of).into());
+        if self.at_word("any") {
+            self.at += 1;
+            let mut of = self.ident();
+            while self.eat(&Tok::Dot) {
+                of = format!("{of}.{}", self.ident());
             }
-            return self.named_type(&name);
+            return Type::Named(crate::any::name(&of).into());
         }
-        let name = self.ident();
         // `ns.User` / `ns.Box<T>`: the loader checks `ns` and rewrites the
         // dotted name to the resolved declaration, so no later pass sees a dot.
-        let mut full = name;
+        let mut full = self.spelling();
         while self.eat(&Tok::Dot) {
-            full = format!("{full}.{}", self.ident());
+            full = Spelling::Own(format!("{full}.{}", self.spelling()));
         }
-        if self.eat(&Tok::Lt) {
-            let mut args = Vec::new();
-            while !self.eat_close() {
-                args.push(self.type_arg());
-                self.eat(&Tok::Comma);
+        let from = self.args.len();
+        let applied = self.eat(&Tok::Lt);
+        while applied && !self.eat_close() {
+            let a = self.type_arg();
+            self.args.push(a);
+            self.eat(&Tok::Comma);
+        }
+        let t = crate::spelled::written(&full, &mut self.args[from..]);
+        let args = self.args.drain(from..);
+        if let Some(t) = t {
+            drop(args);
+            if let Some((key, _)) = t.map_of() {
+                self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }
-            // No grammar word: a module's own `Int` wins, as std/arith's does.
+            return t;
+        }
+        if applied {
+            // A module's own `Int` wins, as std/arith's does.
+            let args: Args = args.collect();
             if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
                 return Type::sized(full == "Int", n.clone());
             }
-            return Type::App(Head::Decl(full.into()), args.into());
+            return Type::App(Head::Decl(full.into()), args);
         }
         Type::Named(full.into())
     }
@@ -3561,117 +3574,6 @@ impl<'a> Build<'a> {
         };
         self.at += 1;
         Some(l)
-    }
-
-    /// The type a constructor or primitive word spells, the word consumed.
-    fn named_type(&mut self, name: &str) -> Type {
-        let one = |b: &mut Self| {
-            b.eat(&Tok::Lt);
-            let inner = b.type_();
-            b.eat_close();
-            inner
-        };
-        let two = |b: &mut Self| {
-            b.eat(&Tok::Lt);
-            let a = b.type_();
-            b.eat(&Tok::Comma);
-            let c = b.type_();
-            b.eat_close();
-            (a, c)
-        };
-        let int = |bits, signed| Type::IntN { bits, signed };
-        match name {
-            // `Int64` is the default integer, but always written: there is no unsized
-            // `Int`.
-            "Int64" => Type::Int,
-            "Int8" => int(8, true),
-            "Int16" => int(16, true),
-            "Int32" => int(32, true),
-            "UInt8" => int(8, false),
-            "UInt16" => int(16, false),
-            "UInt32" => int(32, false),
-            "UInt64" => int(64, false),
-            "Float64" => Type::Float,
-            "Float32" => Type::Float32,
-            "Bool" => Type::Bool,
-            "Prop" => Type::PROP,
-            "String" => Type::string(),
-            "Unit" => Type::Unit,
-            // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
-            "Stream" => Type::stream(one(self)),
-            "Task" => Type::task(one(self)),
-            "Array" => {
-                self.eat(&Tok::Lt);
-                let inner = self.type_();
-                let size = self.eat(&Tok::Comma).then(|| self.type_arg());
-                self.eat_close();
-                match size {
-                    Some(n) => Type::App(
-                        Head::Intrinsic(Intrinsic::ArrayN),
-                        [Arg::Type(inner), n].into(),
-                    ),
-                    None => Type::array(inner),
-                }
-            }
-            // `BoundedArray<T, N>`: up to `N` elements, in place.
-            "BoundedArray" | "Simd" => {
-                self.eat(&Tok::Lt);
-                let inner = self.type_();
-                self.eat(&Tok::Comma);
-                let n = self.type_arg();
-                self.eat_close();
-                let k = match name {
-                    "Simd" => Intrinsic::Simd,
-                    _ => Intrinsic::BoundedArray,
-                };
-                Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
-            }
-            "SimdMask" => {
-                self.eat(&Tok::Lt);
-                let n = self.type_arg();
-                self.eat_close();
-                Type::App(Head::Intrinsic(Intrinsic::SimdMask), [n].into())
-            }
-            // `Map<K, V>`: insertion-ordered. The checker enforces the key
-            // rule, because a validated string type resolves to `String` only there.
-            "Map" => {
-                let (key, val) = two(self);
-                self.keyed |=
-                    !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), &key);
-                Type::map(key, val)
-            }
-            // Compile-time transformers.
-            "Omit" | "Pick" => {
-                self.eat(&Tok::Lt);
-                let base = Box::new(self.type_());
-                let mut keys = Vec::new();
-                while self.eat(&Tok::Comma) {
-                    keys.push(self.ident());
-                }
-                self.eat_close();
-                if name == "Omit" {
-                    Type::Omit(base, keys)
-                } else {
-                    Type::Pick(base, keys)
-                }
-            }
-            "Merge" => {
-                let (a, b) = two(self);
-                Type::Merge(Box::new(a), Box::new(b))
-            }
-            "Partial" => Type::Partial(Box::new(one(self))),
-            // Records are immutable, so `Readonly<T>` is `T`.
-            "Readonly" => one(self),
-            // An ambient sum, at the arguments its declaration takes.
-            other => match crate::sums::named(other) {
-                Some(sum) if sum.params.len() == 1 => sum.of([one(self)]),
-                Some(sum) => {
-                    let (a, c) = two(self);
-                    sum.of([a, c])
-                }
-                None => unreachable!("the grammar's type word is `{other}`"),
-            },
-        }
     }
 
     // Statements.
@@ -4809,6 +4711,7 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: std::mem::take(&mut self.consts),
             keyed: self.keyed,
+            args: Vec::new(),
             words: Vec::new(),
         };
         let e = sub.expr();
