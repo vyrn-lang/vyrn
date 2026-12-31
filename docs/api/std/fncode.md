@@ -5,8 +5,13 @@ A checked function as data, for a library that turns it into code of another mac
 The compiler hands a `CheckedCode` to a translator, a `gen fn` a library exports, while the
 program compiles:
 
-  import { CheckedCode, Translation, translation } from "std/fncode"
-  export gen fn count(code: CheckedCode) -> Translation { return translation([UInt8(code.fns.length)]) }
+```vyrn
+import { CheckedCode, Translation, translation } from "std/fncode"
+
+export gen fn count(code: CheckedCode) -> Translation {
+    return translation([UInt8(code.fns.length)])
+}
+```
 
 Each check of the function is spelled out as a comparison and a `Fail`, each generic
 function is one per type, and a record is a value or an array per field. No row
@@ -339,6 +344,11 @@ are the last row of their block, and so is an `If` or a `Cycle` no path leaves a
 ```vyrn
 type Func = { name: String, file: String, result: Option<Kind>, params: Array<Param>, values: Array<Value>, rows: Array<Row> }
 ```
+
+One function. `file` is `std/math.vyrn` for one of std's and empty for one of the program's
+main file. A translator may write a machine's own instruction for a call, if `name` and
+`file` name a function the machine has: the rows are what the program computes without
+that machine, and the two may round differently.
 
 ## CheckedCode
 

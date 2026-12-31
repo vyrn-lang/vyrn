@@ -239,7 +239,7 @@ Pages of the site (`site/content/`) and std's doc comments, whose reader is a us
 - "You" gives an instruction and receives nothing: no "lets you", "gives you", "hands you" or "tells you".
 - Four shapes turn prose into a template when they repeat: a conclusion after ", so" or ", which"; an absolute for emphasis ("never", "every", "only") that no guarantee backs; "X rather than Y" when no reader assumes Y; a closing reassurance ("and nothing else changes").
 - An example shows one thing, with no second feature beside it. A program of `site/guide/` has its output recorded in a `.stdout` file, which `pagesays` compares with a run.
-- Every code block names its language. A block without one stops the site's build.
+- Every code block is a fence that names its language, and what is not code is a list or a table. A page's block without a language stops the site's build. In std's doc comments, `doc::a_code_block_in_std_names_its_language_and_parses` also refuses an indented block and Vyrn that does not parse. A form with a placeholder, such as `<TagName>`, becomes an example with real names.
 - A paragraph has at most 45 words and two pieces of code; a test of `site/app/density.vyrn` counts them. Parallel facts are a table or a list, a fact about one line of a program is a note on that line, and a second operation gets its own example.
 - An ordered list right after a program is its notes when each item starts with a quoted piece of the program. A link to `b.vyrn#a` marks the lines that `b` adds to `a`.
 - A diagram is data in `site/pictures.von`, drawn in the page's colours. Its caption states what it shows, not its subject.

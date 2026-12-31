@@ -837,7 +837,7 @@ rules! {
     PanicArity { got } "`panic` takes 1 String argument, got {got}";
     PanicType { t } "`panic` needs a String, found {t}";
     GenOnly { name } "`{name}` is only available during generation";
-    GenOnlySurface { surface } "{surface} only available during generation";
+    GenOnlyQuote {} "`vyrn\"\u{2026}\"` code quotes are only available during generation";
     QuoteSplice { t }
         "cannot splice {t} into a code quote \
         (expected String, number, Bool, Name or Code)";

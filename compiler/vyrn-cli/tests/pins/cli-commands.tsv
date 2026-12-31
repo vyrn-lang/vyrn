@@ -2,9 +2,9 @@ command	lines	sentences
 test	1313	2
 why	1061	15
 bench	496	11
-dev	456	16
+dev	457	16
 (dispatch)	427	4
-build	317	18
+build	315	18
 doc	299	9
 serve, dev	286	6
 run	282	5
@@ -13,7 +13,7 @@ routes	227	1
 deps	198	3
 update	194	5
 fmt	186	5
-build, bench	144	0
+build, bench	143	0
 fix	142	1
 (global)	114	2
 vendor	64	6

@@ -2,8 +2,10 @@
 /// generator imports. `openapi(contract)` reflects the contract with
 /// `moduleInterface` and returns a module exporting `openapiJson() -> String`.
 ///
-///   import { openapi } from "std/openapi"
-///   import { openapiJson } from openapi("./contract")
+/// ```vyrn
+/// import { openapi } from "std/openapi"
+/// import { openapiJson } from openapi("./contract")
+/// ```
 ///
 /// The document holds one `POST /rpc/<proc>` path per procedure in declaration
 /// order, with a `200` response and the `422` Issues shape `std/rpc` returns, and

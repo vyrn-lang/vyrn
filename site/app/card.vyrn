@@ -4,7 +4,7 @@ import { vyrnHtml } from "./snippets"
 import { ContentPage } from "std/content"
 import { PageHeader } from "./shape"
 import { areaChapters, chapterAt, blockCode, blockOf, programsOf } from "./guide"
-import { apiEntries, apiKnown, apiModules, exportPhrase } from "./docs"
+import { apiEntries, apiKnown, apiModules, exportPhrase, sigHtml } from "./docs"
 import { packages, packageKnown, offerOf, addCommand } from "./packages"
 import { front, frontLanes } from "./bench"
 import { graphEdges, graphNodes, graphViewBox, edgeCount } from "./stdgraph"
@@ -172,7 +172,7 @@ fn commandHtml(what: String, cmd: String) -> String {
 fn modulePlate(name: String) -> Plate {
     let mut sigs: Array<String> = []
     for e in apiEntries(name) {
-        sigs.push(markupString(e.sig))
+        sigs.push(markupString(sigHtml(e)))
     }
     if sigs.length == 0 {
         sigs.push(escapeHtml("std/" + name))
@@ -257,7 +257,7 @@ test "a plate is the page's own data" {
     let json = plateOf("/docs/std/json")
     assertEq(json.name, exportPhrase(apiEntries("json").length))
     for e in apiEntries("json") {
-        assert(json.body.contains(markupString(e.sig)))
+        assert(json.body.contains(markupString(sigHtml(e))))
     }
     let first = plateOf("/guide/getting-started")
     assertEq(first.name, "first.vyrn")

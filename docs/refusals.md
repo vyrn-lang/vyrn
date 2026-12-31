@@ -1395,11 +1395,11 @@ a vector load/store index must be an Int64, found {i}
 
 `{name}` is only available during generation
 
-## GenOnlySurface
-
-{surface} only available during generation
-
 [Example](../compiler/vyrn-cli/tests/check/syntax_parser_is_gen_only.vyrn)
+
+## GenOnlyQuote
+
+`vyrn"…"` code quotes are only available during generation
 
 ## QuoteSplice
 
@@ -2305,7 +2305,7 @@ a `region` with an `else` may only do what the `else` can undo, and this one has
 
 - Fix: move that work out of `{name}`, or add the missing effects to its clause
 
-[Example](../compiler/vyrn-cli/tests/check/a_function_with_more_effects_than_it_states_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_gpu_fill_has_the_effect_device.vyrn)
 
 ## EffectsOverMember
 
