@@ -56,7 +56,7 @@ fn a_loop_that_pushes_joins_the_loop_that_reads() {
 
 #[test]
 fn a_call_that_makes_an_array_joins_the_loop_that_reads() {
-    check("examples/joinedcalls.vyrn", 17);
+    check("examples/joinedcalls.vyrn", 19);
 }
 
 #[test]
