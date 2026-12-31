@@ -55,6 +55,7 @@ use vyrn_frontend::diagnostics::Fix;
 use vyrn_frontend::guard;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::own::{Exit, StateCallees};
+use vyrn_frontend::prelude::{self, Away, Spec};
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 
@@ -493,6 +494,26 @@ impl Writes<'_> {
                     || (self.aliased(r) && in_element(path))))
     }
 
+    /// Whether `s` copies the elements of the place asked about back from a device, which writes the
+    /// header of an array it only reads.
+    fn brings_home(&self, s: &St) -> bool {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            return false;
+        };
+        let Rhs::Call { callee, args, .. } = rhs else {
+            return false;
+        };
+        let hits = args.iter().any(|(a, _)| match a {
+            Arg::Val(v) => matches!(v, Val::Name(k) if self.under(&Root::N(*k))),
+            Arg::Place(p) => {
+                let (r, path) = root(p);
+                self.hits(&r, &path, false)
+            }
+        });
+        let op = || prelude::intrinsic_op(callee).map(|o| &o.spec);
+        hits && matches!(op(), Some(Spec::Away(Away::Home)))
+    }
+
     fn list(&mut self, ss: &[St]) -> bool {
         let depth = self.depth;
         ss.iter().enumerate().any(|(i, s)| {
@@ -532,6 +553,9 @@ impl Writes<'_> {
                 },
             });
         if hit {
+            return true;
+        }
+        if !self.modify && self.brings_home(s) {
             return true;
         }
         match s {
