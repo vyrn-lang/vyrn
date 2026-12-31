@@ -575,11 +575,11 @@ impl Mix {
                     });
                 }
                 6 if ways > 0 => {
-                    self.condition(f);
+                    self.condition(f, 2);
                     f.instruction(&I::BrIf(self.below(ways.into()) as u32));
                 }
                 7 if ways > 0 => {
-                    self.condition(f);
+                    self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.value(f, 1);
                     f.instruction(&I::LocalSet(self.below(5) as u32))
@@ -587,7 +587,7 @@ impl Mix {
                         .instruction(&I::End);
                 }
                 8 | 9 => {
-                    self.condition(f);
+                    self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
                     if self.below(2) == 0 {
@@ -634,7 +634,7 @@ impl Mix {
     }
 
     fn value(&mut self, f: &mut Function, deep: u32) {
-        match self.below(if deep > 0 { 8 } else { 3 }) {
+        match self.below(if deep > 0 { 9 } else { 3 }) {
             0 | 1 => f.instruction(&I::LocalGet(self.below(5) as u32)),
             2 => f.instruction(&I::I64Const([0, 1, 7, -1][self.below(4) as usize])),
             3 | 4 => {
@@ -660,6 +660,10 @@ impl Mix {
                     _ => I::I64RemU,
                 })
             }
+            6 => {
+                self.condition(f, 1);
+                f.instruction(&I::I64ExtendI32U)
+            }
             _ => {
                 self.value(f, deep - 1);
                 self.value(f, deep - 1);
@@ -672,7 +676,55 @@ impl Mix {
         };
     }
 
-    fn condition(&mut self, f: &mut Function) {
+    /// A comparison, or some that `&&`, `||` and jumps out of a block join.
+    fn condition(&mut self, f: &mut Function, deep: u32) {
+        let joined = BlockType::Result(I32);
+        match self.below(if deep > 0 { 8 } else { 1 }) {
+            1 | 2 => {
+                self.condition(f, deep - 1);
+                f.instruction(&I::If(joined));
+                self.condition(f, deep - 1);
+                f.instruction(&I::Else);
+                match self.below(3) {
+                    2 => self.condition(f, deep - 1),
+                    c => drop(f.instruction(&I::I32Const(c as i32))),
+                }
+                f.instruction(&I::End);
+            }
+            3 => {
+                self.condition(f, deep - 1);
+                f.instruction(&I::If(joined))
+                    .instruction(&I::I32Const(self.below(2) as i32))
+                    .instruction(&I::Else);
+                self.condition(f, deep - 1);
+                f.instruction(&I::End);
+            }
+            4 => {
+                f.instruction(&I::Block(joined));
+                self.condition(f, deep - 1);
+                self.condition(f, 0);
+                f.instruction(&I::BrIf(0)).instruction(&I::Drop);
+                self.condition(f, deep - 1);
+                f.instruction(&I::End);
+            }
+            5 => {
+                f.instruction(&I::Block(joined))
+                    .instruction(&I::Block(BlockType::Empty));
+                self.condition(f, 0);
+                f.instruction(&I::BrIf(0));
+                self.condition(f, deep - 1);
+                f.instruction(&I::Br(1)).instruction(&I::End);
+                self.condition(f, 0);
+                f.instruction(&I::End);
+            }
+            _ => self.compare(f),
+        }
+        if self.below(3) == 0 {
+            f.instruction(&I::I32Eqz);
+        }
+    }
+
+    fn compare(&mut self, f: &mut Function) {
         self.value(f, 0);
         self.value(f, 0);
         f.instruction(&match self.below(6) {
@@ -683,9 +735,6 @@ impl Mix {
             4 => I::I64LeU,
             _ => I::I64GeS,
         });
-        if self.below(3) == 0 {
-            f.instruction(&I::I32Eqz);
-        }
     }
 }
 

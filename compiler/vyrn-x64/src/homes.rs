@@ -11,9 +11,18 @@ use wasmparser::{Operator, ValType};
 /// The registers of locals. A call may change the first [`LOST`], so only a local that no
 /// call crosses lives there, or one used so much that it is saved around each call. A
 /// function that uses one of the others saves it.
-pub const INTS: [Reg; 6] = [Reg::Rdi, Reg::R10, Reg::Rbx, Reg::Rbp, Reg::R12, Reg::R13];
+pub const INTS: [Reg; 8] = [
+    Reg::R8,
+    Reg::R9,
+    Reg::Rdi,
+    Reg::R10,
+    Reg::Rbx,
+    Reg::Rbp,
+    Reg::R12,
+    Reg::R13,
+];
 /// How many whole registers, and how many vector registers, a call may change.
-pub const LOST: (usize, usize) = (2, 4);
+pub const LOST: (usize, usize) = (4, 4);
 pub const FLOATS: [Xmm; 8] = [
     Xmm(8),
     Xmm(9),
@@ -99,8 +108,9 @@ fn weight(loops: usize, arms: usize) -> u64 {
 }
 
 /// Finds the home of each local. The first `params` hold a value at the start. `ends`
-/// gives the position of the `else` or `end` that closes what each position opens.
-pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize) -> Homes {
+/// gives the position of the `else` or `end` that closes what each position opens. If
+/// `few` arguments are passed, the first two registers may hold locals.
+pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize, few: bool) -> Homes {
     let last = ops.len() as u32;
     let mut lives: Vec<Option<Life>> = (0..locals.len())
         .map(|k| {
@@ -225,11 +235,12 @@ pub fn find(ops: &[Operator], ends: &[u32], locals: &[ValType], params: usize) -
                 seat(&mut ints, ints_from, l.from, l.to).map(|r| Home::Int(INTS[r]))
             }
         };
-        let kept = take(after(LOST.0), after(LOST.1));
+        let start = if few { 0 } else { 2 };
+        let kept = take(after(LOST.0).max(start), after(LOST.1));
         // Saving takes a store and a load at each call, a slot one of them at each use.
         let worth = 2 * (calls[past].1 - calls[first].1) < l.weight;
         let saved = kept.is_none() && worth;
-        let taken = if saved { take(0, 0) } else { kept };
+        let taken = if saved { take(start, 0) } else { kept };
         if let (Some(home), false) = (taken, saved) {
             homes.of[k as usize] = home;
             continue;

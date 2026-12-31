@@ -121,9 +121,45 @@ struct Block {
     label: Label,
     /// Whether something reaches the end.
     reached: bool,
+    /// Where its result leads, if that is only a condition.
+    fork: Option<Fork>,
+}
+
+/// A block whose result only decides a branch after it: each way to its end jumps to
+/// where that value leads, and the value is never made.
+#[derive(Clone, Copy)]
+struct Fork {
+    /// Where a value other than 0 leads, and 0.
+    ways: [Label; 2],
+    /// Which of them comes right after the block.
+    next: Option<usize>,
+    /// The place of the block's end.
+    end: usize,
+    then: Then,
+    /// Whether the `else` holds only a constant, so that the test jumps past it.
+    short: bool,
+}
+
+/// What a [`Fork`]'s value decides.
+#[derive(Clone, Copy)]
+enum Then {
+    /// The `if` at this place.
+    If(usize),
+    /// The jump at this place.
+    Jump(usize),
+    /// The fork around it.
+    Out,
+}
+
+impl Fork {
+    fn way(&self, c: i64) -> Label {
+        self.ways[usize::from(c == 0)]
+    }
 }
 
 pub(crate) struct Gen<'m, 'a> {
+    /// The registers of values on the way.
+    temps: &'static [Reg],
     m: &'m Module<'a>,
     pub(crate) a: Asm,
     locals: Vec<ValType>,
@@ -220,8 +256,9 @@ fn float(t: ValType) -> Float {
     }
 }
 
-fn is_temp(r: Reg) -> bool {
-    TEMPS.contains(&r)
+/// The number of whole values among `types`.
+fn ints(types: &[ValType]) -> usize {
+    types.iter().filter(|t| !is_float(**t)).count()
 }
 
 /// The number of arguments of `params` on the stack.
@@ -242,6 +279,8 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
     let mut out = 0;
+    // The most whole arguments of the function and of what it calls.
+    let mut most = ints(ty.params());
     let mut vector = locals.contains(&ValType::V128);
     for (at, op) in ops.iter().enumerate() {
         ends.push(0);
@@ -260,6 +299,7 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
             Operator::Call { function_index } => {
                 let t = m.func_type(*function_index);
                 out = out.max(on_stack(t.params())?);
+                most = most.max(ints(t.params())).max(ints(t.results()));
                 vector |= t.results().contains(&ValType::V128);
             }
             // Every other vector comes from one of these.
@@ -274,7 +314,9 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
             _ => {}
         }
     }
-    let found = homes::find(&ops, &ends, &locals, ty.params().len());
+    // Where no call takes an argument in them, the last two temporaries hold locals.
+    let few = most < 4 && ints(ty.results()) < 4;
+    let found = homes::find(&ops, &ends, &locals, ty.params().len(), few);
     let unit = if vector { 16 } else { 8 };
     let first = (8 * out as i32 + unit - 1) & -unit;
     let mut g = Gen {
@@ -282,6 +324,7 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
         a: Asm::new(),
         locals,
         homes: found.of,
+        temps: &TEMPS[..if few { 4 } else { 6 }],
         around: found.around,
         at: 0,
         stack: Vec::new(),
@@ -307,7 +350,9 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
         results: ty.results().to_vec(),
         label: leave,
         reached: false,
+        fork: None,
     });
+    let tables = ops.iter().any(|o| matches!(o, Operator::BrTable { .. }));
     let mut skip = 0u32;
     let mut done = 0;
     for (at, op) in ops.iter().enumerate() {
@@ -337,6 +382,23 @@ pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
                     && g.blocks.last().is_some_and(|b| b.kind != Kind::Loop) =>
             {
                 continue;
+            }
+            Operator::Block {
+                blockty: BlockType::Type(ValType::I32),
+            }
+            | Operator::If {
+                blockty: BlockType::Type(ValType::I32),
+            } if !g.dead && !tables => {
+                done = g.open_fork(&ops, &ends, at)?;
+                if done > at {
+                    continue;
+                }
+            }
+            Operator::Else | Operator::End => {
+                if let Some(fork) = g.blocks.last().and_then(|b| b.fork) {
+                    done = g.end_fork(&ops, &ends, at, fork)?;
+                    continue;
+                }
             }
             Operator::Br { relative_depth } if g.turn(&ops, *relative_depth)? => continue,
             Operator::I32Shl | Operator::I64Shl | Operator::I32Mul | Operator::I64Mul => {
@@ -545,6 +607,178 @@ impl Gen<'_, '_> {
         Ok(true)
     }
 
+    /// Where the value of the block at `at` leads, if it only decides a branch.
+    fn fork(&mut self, ops: &[Operator], ends: &[u32], at: usize) -> Option<Fork> {
+        let mut end = ends[at] as usize;
+        if matches!(ops[at], Operator::If { .. }) {
+            end = ends[end] as usize;
+        }
+        let mut to = end + 1;
+        while matches!(ops.get(to), Some(Operator::I32Eqz)) {
+            to += 1;
+        }
+        let turned = (to - end - 1) % 2;
+        let mut ways = [self.a.label(), self.a.label()];
+        let around = match ops.get(to)? {
+            Operator::If { .. } => {
+                return Some(Fork {
+                    ways,
+                    next: Some(turned),
+                    end,
+                    then: Then::If(to),
+                    short: false,
+                })
+            }
+            Operator::BrIf { relative_depth } => {
+                let k = self.blocks.len() - 1 - *relative_depth as usize;
+                if self.blocks[k].kind != Kind::Loop && !self.blocks[k].results.is_empty() {
+                    return None;
+                }
+                let (k, _) = self.target(*relative_depth);
+                ways[turned] = self.blocks[k].label;
+                return Some(Fork {
+                    ways,
+                    next: Some(1 - turned),
+                    end,
+                    then: Then::Jump(to),
+                    short: false,
+                });
+            }
+            Operator::Else | Operator::End => 0,
+            Operator::Br { relative_depth } => *relative_depth as usize,
+            _ => return None,
+        };
+        let k = self.blocks.len() - 1 - around;
+        let out = self.blocks[k].fork?;
+        self.blocks[k].reached = true;
+        Some(Fork {
+            ways: [out.ways[turned], out.ways[1 - turned]],
+            next: None,
+            end,
+            then: Then::Out,
+            short: false,
+        })
+    }
+
+    /// Opens the block at `at` if its value only decides a branch, and gives the place of
+    /// what comes next, or `at` if the value is used otherwise.
+    fn open_fork(&mut self, ops: &[Operator], ends: &[u32], at: usize) -> Result<usize, String> {
+        let Some(mut fork) = self.fork(ops, ends, at) else {
+            return Ok(at);
+        };
+        let ty = BlockType::Type(ValType::I32);
+        if matches!(ops[at], Operator::Block { .. }) {
+            self.keep_flags();
+            self.spill_below(0);
+            self.open(Kind::Block, &ty)?;
+            self.blocks.last_mut().expect("the block").fork = Some(fork);
+            return Ok(at + 1);
+        }
+        let t = self.condition();
+        self.spill_below(0);
+        let other = ends[at] as usize;
+        let mut from = at + 1;
+        let kind = match (&ops[at + 1], &ops[other + 1]) {
+            (Operator::I32Const { value }, _) if at + 2 == other => {
+                self.jump_if(t, fork.way((*value).into()));
+                from = other + 1;
+                Kind::Block
+            }
+            (_, Operator::I32Const { value }) if other + 2 == fork.end => {
+                let l = fork.way((*value).into());
+                self.jump_if(t.inverse(), l);
+                fork.short = true;
+                Kind::If(l)
+            }
+            _ => {
+                let l = self.a.label();
+                self.jump_if(t.inverse(), l);
+                Kind::If(l)
+            }
+        };
+        self.open(kind, &ty)?;
+        let b = self.blocks.last_mut().expect("the block");
+        b.reached = from > at + 1 || fork.short;
+        b.fork = Some(fork);
+        Ok(from)
+    }
+
+    /// Ends the arm of a fork at `at`, and gives the place of what comes next.
+    fn end_fork(
+        &mut self,
+        ops: &[Operator],
+        ends: &[u32],
+        at: usize,
+        fork: Fork,
+    ) -> Result<usize, String> {
+        let last = at == fork.end || fork.short;
+        if !self.dead {
+            self.decide(fork, if last { fork.next } else { None });
+            self.blocks.last_mut().expect("the fork").reached = true;
+        }
+        let b = self.blocks.last_mut().expect("the fork");
+        self.stack.truncate(b.height);
+        if !last {
+            let Kind::If(other) = b.kind else {
+                return Err("an `else` with no `if`".into());
+            };
+            b.kind = Kind::Block;
+            self.a.bind(other);
+            self.recount();
+            self.dead = false;
+            return Ok(at + 1);
+        }
+        self.dead = !b.reached;
+        self.blocks.pop();
+        self.recount();
+        if self.dead {
+            return Ok(fork.end + 1);
+        }
+        if let Some(next) = fork.next {
+            self.a.bind(fork.ways[next]);
+        }
+        match fork.then {
+            Then::Out => {
+                self.dead = true;
+                Ok(fork.end + 1)
+            }
+            Then::Jump(to) => Ok(to + 1),
+            Then::If(to) => {
+                let Operator::If { blockty } = &ops[to] else {
+                    return Err("a branch that is no `if`".into());
+                };
+                let other = fork.ways[1 - fork.next.unwrap_or(0)];
+                let around = match blockty {
+                    BlockType::Type(ValType::I32) => self.fork(ops, ends, to),
+                    _ => None,
+                };
+                self.open(Kind::If(other), blockty)?;
+                self.blocks.last_mut().expect("the `if`").fork = around;
+                Ok(to + 1)
+            }
+        }
+    }
+
+    /// Jumps to where the last value leads in `fork`, unless that is the place `next`.
+    fn decide(&mut self, fork: Fork, next: Option<usize>) {
+        let [yes, no] = fork.ways;
+        if let Some(At::Const(c)) = self.stack.last().map(|v| v.at) {
+            self.pop();
+            if next != Some(usize::from(c == 0)) {
+                self.a.jmp(fork.way(c));
+            }
+            return;
+        }
+        let t = self.condition();
+        if next == Some(0) {
+            return self.jump_if(t.inverse(), no);
+        }
+        self.jump_if(t, yes);
+        if next.is_none() {
+            self.a.jmp(no);
+        }
+    }
+
     /// Writes `base + (index << k)`, or a product in the shift's place, which is at `at`, as
     /// one instruction. Gives the
     /// place after it, or `at` if the code there is something else.
@@ -679,7 +913,7 @@ impl Gen<'_, '_> {
     }
 
     pub(crate) fn free(&mut self, r: Reg) {
-        if is_temp(r) {
+        if self.is_temp(r) {
             self.ints &= !(1 << r as u8);
         }
     }
@@ -688,12 +922,21 @@ impl Gen<'_, '_> {
         self.floats &= !(1 << x.0);
     }
 
+    fn is_temp(&self, r: Reg) -> bool {
+        self.temps.contains(&r)
+    }
+
     fn alloc(&mut self) -> Reg {
-        if let Some(r) = TEMPS.into_iter().find(|r| self.ints >> *r as u8 & 1 == 0) {
+        if let Some(r) = self
+            .temps
+            .iter()
+            .copied()
+            .find(|r| self.ints >> *r as u8 & 1 == 0)
+        {
             self.ints |= 1 << r as u8;
             return r;
         }
-        let deep = |v: &Value| matches!(v.at, At::Reg(r) if is_temp(r));
+        let deep = |v: &Value| matches!(v.at, At::Reg(r) if self.is_temp(r));
         let k = self.stack.iter().position(deep);
         let k = k.expect("an instruction holds fewer values than there are registers");
         let At::Reg(r) = self.stack[k].at else {
@@ -867,7 +1110,7 @@ impl Gen<'_, '_> {
             return r;
         }
         match reuse {
-            Some(r) if is_temp(r) => r,
+            Some(r) if self.is_temp(r) => r,
             _ => self.alloc(),
         }
     }
@@ -1019,7 +1262,7 @@ impl Gen<'_, '_> {
         (self.ints, self.floats) = (0, 0);
         for v in &self.stack {
             match v.at {
-                At::Reg(r) if is_temp(r) => self.ints |= 1 << r as u8,
+                At::Reg(r) if self.is_temp(r) => self.ints |= 1 << r as u8,
                 At::Xmm(x) if x.0 < FLOAT_TEMPS => self.floats |= 1 << x.0,
                 _ => {}
             }
@@ -1131,6 +1374,7 @@ impl Gen<'_, '_> {
             results,
             label,
             reached: false,
+            fork: None,
         });
         Ok(())
     }
@@ -1204,7 +1448,7 @@ impl Gen<'_, '_> {
         if let Ok(disp) = i32::try_from(offset) {
             return (Mem::at(MEMORY, disp).plus(r, 0), Some(r));
         }
-        let t = if is_temp(r) { r } else { self.alloc() };
+        let t = if self.is_temp(r) { r } else { self.alloc() };
         self.a.mov_imm(ROOM, offset as i64);
         self.a.lea(Size::B8, t, Mem::at(ROOM, 0).plus(r, 0));
         (Mem::at(MEMORY, 0).plus(t, 0), Some(t))
@@ -1340,7 +1584,7 @@ impl Gen<'_, '_> {
             return self.push(to, ty);
         }
         let mut b = self.int(y);
-        if swaps && self.hint != Home::Int(a) && (!is_temp(a) || self.hint == Home::Int(b)) {
+        if swaps && self.hint != Home::Int(a) && (!self.is_temp(a) || self.hint == Home::Int(b)) {
             std::mem::swap(&mut a, &mut b);
         }
         if self.hint == Home::Int(b) && a != b {
@@ -1385,7 +1629,7 @@ impl Gen<'_, '_> {
             return self.push(to, ty);
         }
         let mut b = self.int(y);
-        if self.hint != Home::Int(a) && (!is_temp(a) || self.hint == Home::Int(b)) {
+        if self.hint != Home::Int(a) && (!self.is_temp(a) || self.hint == Home::Int(b)) {
             std::mem::swap(&mut a, &mut b);
         }
         let to = self.result(Some(a));
@@ -1987,7 +2231,8 @@ impl Gen<'_, '_> {
                 regs.into_iter().for_each(|x| self.free_float(x));
             }
             None => {
-                let regs: Vec<Reg> = (0..n).map(|_| self.alloc()).collect();
+                let more = (1..n).map(|_| self.alloc());
+                let regs: Vec<Reg> = std::iter::once(ROOM).chain(more).take(n as usize).collect();
                 for (r, k) in regs.iter().zip(0..) {
                     self.a.load_narrow(None, Narrow::B1, *r, by(from, k));
                 }
@@ -2000,20 +2245,31 @@ impl Gen<'_, '_> {
         a.into_iter().chain(b).for_each(|r| self.free(r));
     }
 
+    /// Puts a comparison that is still in the flags in a register.
+    fn keep_flags(&mut self) {
+        let Some(At::Flags(t)) = self.stack.last().map(|v| v.at) else {
+            return;
+        };
+        let r = self.alloc();
+        self.flags_to(t, r);
+        self.stack.last_mut().expect("a comparison").at = At::Reg(r);
+    }
+
     fn op(&mut self, op: &Operator) -> Result<(), String> {
         use Operator as O;
         use ValType::{F32, F64, I32, I64};
-        // A comparison stays in the flags only for what reads them next.
         let top = self.stack.len().wrapping_sub(1);
-        if let Some(Value {
-            at: At::Flags(t), ..
-        }) = self.stack.last().copied()
-        {
-            if !matches!(op, O::BrIf { .. } | O::If { .. } | O::I32Eqz | O::Select) {
-                let r = self.alloc();
-                self.flags_to(t, r);
-                self.stack[top].at = At::Reg(r);
+        // A comparison stays in the flags only for what reads them next.
+        let reads = match op {
+            O::BrIf { .. } | O::If { .. } | O::I32Eqz | O::Select => true,
+            O::Br { relative_depth } => {
+                let k = self.blocks.len() - 1 - *relative_depth as usize;
+                self.blocks[k].fork.is_some()
             }
+            _ => false,
+        };
+        if !reads {
+            self.keep_flags();
         }
         match op {
             O::Nop => {}
@@ -2056,7 +2312,12 @@ impl Gen<'_, '_> {
             O::End => self.end()?,
             O::Br { relative_depth } => {
                 let (k, n) = self.target(*relative_depth);
-                self.jump_out(k, n)?;
+                if let Some(fork) = self.blocks[k].fork {
+                    self.decide(fork, None);
+                    self.dead = true;
+                } else {
+                    self.jump_out(k, n)?;
+                }
             }
             O::Return => {
                 let (k, n) = self.target(self.blocks.len() as u32 - 1);
@@ -2073,8 +2334,12 @@ impl Gen<'_, '_> {
                     let past = self.a.label();
                     self.jump_if(t.inverse(), past);
                     let (stack, ints, floats) = (self.stack.clone(), self.ints, self.floats);
-                    self.place(n, &RESULTS)?;
-                    self.a.jmp(label);
+                    if let Some(fork) = self.blocks[k].fork {
+                        self.decide(fork, None);
+                    } else {
+                        self.place(n, &RESULTS)?;
+                        self.a.jmp(label);
+                    }
                     self.a.bind(past);
                     (self.stack, self.ints, self.floats) = (stack, ints, floats);
                 }
@@ -2091,7 +2356,7 @@ impl Gen<'_, '_> {
                 }
                 let last = to.pop().expect("a default");
                 let mut r = self.int(v);
-                if !is_temp(r) {
+                if !self.is_temp(r) {
                     let t = self.alloc();
                     self.a.mov(Size::B4, t, r);
                     r = t;
@@ -2118,6 +2383,16 @@ impl Gen<'_, '_> {
             }),
             O::LocalSet { local_index } => self.set(*local_index),
             O::LocalTee { local_index } => {
+                let v = *self.stack.last().expect("a value");
+                if let (At::Reg(r), Home::Slot(k)) = (v.at, self.homes[*local_index as usize]) {
+                    // The value stays in its register for the next use.
+                    self.pop();
+                    self.vacate(Home::Slot(k));
+                    let to = self.local_slot(k);
+                    self.a.store(Size::B8, to, r);
+                    self.stack.push(v);
+                    return Ok(());
+                }
                 self.set(*local_index);
                 self.stack.push(Value {
                     at: At::Local(*local_index),
