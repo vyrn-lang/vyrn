@@ -2324,8 +2324,9 @@ fn halves(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Ar
     if let Return(values) = rows[last].does {
         ink = values.copy()
     }
-    // The parts of an `Ink`: alpha, then red, green and blue, and whether the pixel is kept.
-    let kept = g.read(m, ink[4])
+    // The parts of an `Ink`: alpha, then red, green and blue, then w, x, y and z of what goes into the
+    // fourth, the second and the third picture, and whether the pixel is kept.
+    let kept = g.read(m, ink[16])
     let gone = m.id()
     let keep = m.id()
     g.ins(SELECTION_MERGE(), [keep, 0])
@@ -2333,11 +2334,16 @@ fn halves(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Ar
     g.ins(LABEL(), [gone])
     g.ins(KILL(), [])
     g.ins(LABEL(), [keep])
-    let color = m.port(OUTPUT(), four, LOCATION(), 0)
-    let rgba = [g.read(m, ink[1]), g.read(m, ink[2]), g.read(m, ink[3]), g.read(m, ink[0])]
-    g.ins(STORE(), [color, g.value(m, COMPOSITE_CONSTRUCT(), four, rgba)])
+    let mut all = joined([m.stage.coord, m.stage.front], ins)
+    let parts = [[1, 2, 3, 0], [9, 10, 11, 8], [13, 14, 15, 12], [5, 6, 7, 4]]
+    for i in 0..parts.length {
+        let to = m.port(OUTPUT(), four, LOCATION(), i)
+        let rgba = [g.read(m, ink[parts[i][0]]), g.read(m, ink[parts[i][1]]), g.read(m, ink[parts[i][2]]), g.read(m, ink[parts[i][3]])]
+        g.ins(STORE(), [to, g.value(m, COMPOSITE_CONSTRUCT(), four, rgba)])
+        all.push(to)
+    }
     g.ins(RETURN(), [])
-    let second = Shader { model: FRAGMENT(), name: "pixel", main: m.close(g, m.answers([]), [], []), ports: joined([m.stage.coord, m.stage.front, color], ins) }
+    let second = Shader { model: FRAGMENT(), name: "pixel", main: m.close(g, m.answers([]), [], []), ports: all }
     return [first, second]
 }
 

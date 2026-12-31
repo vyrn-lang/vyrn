@@ -7,8 +7,9 @@
 /* When a frame is shown: with the screen's next picture, the newest one with it, or at once. */
 enum { VYRN_SYNC_ON, VYRN_SYNC_LATEST, VYRN_SYNC_OFF };
 /* How a pipeline draws, a bit each: mixed with what is behind, added to it, both sides of a
-   triangle, over everything, and by a mesh shader. */
-enum { VYRN_STYLE_MIXED = 1, VYRN_STYLE_ADDED = 2, VYRN_STYLE_BOTH = 4, VYRN_STYLE_TOP = 8, VYRN_STYLE_MESH = 16 };
+   triangle, over everything, and by a mesh shader. `VYRN_STYLE_LAYER` is added for each picture
+   that a draw goes into after the first. */
+enum { VYRN_STYLE_MIXED = 1, VYRN_STYLE_ADDED = 2, VYRN_STYLE_BOTH = 4, VYRN_STYLE_TOP = 8, VYRN_STYLE_MESH = 16, VYRN_STYLE_LAYER = 32 };
 /* What `vyrn_scene_tell` answers. */
 enum { VYRN_SCENE_WIDE, VYRN_SCENE_HIGH, VYRN_SCENE_SECONDS, VYRN_SCENE_STEP, VYRN_SCENE_SYNC, VYRN_SCENE_SAMPLES, VYRN_SCENE_MESH, VYRN_SCENE_FAILED };
 
@@ -28,9 +29,11 @@ int32_t vyrn_scene_picture(int64_t scene, int64_t wide, int64_t high);
 int32_t vyrn_scene_filled(int64_t scene, const uint32_t* pixels, int64_t n, int64_t wide, bool colors);
 /* Begins a frame for a window of `wide` by `high` pixels; false where none can be drawn. */
 bool vyrn_scene_next(int64_t scene, int32_t wide, int32_t high);
-/* The next draws go into `picture`, or on the screen where it is -1, over the color given. */
-bool vyrn_scene_into(int64_t scene, int32_t picture, double red, double green, double blue);
-/* The next draw is of `count` corners or patches with `pipeline`. */
+/* The next draws go into the `n` pictures `pictures`, or on the screen where `n` is 0. The first
+   starts with the color given, and the others with 0. */
+bool vyrn_scene_into(int64_t scene, const int32_t* pictures, int64_t n, double red, double green, double blue);
+/* The next draw is of `count` corners or patches with `pipeline`; false where its layers are not as
+   many as the pictures being drawn into. */
 bool vyrn_scene_draw(int64_t scene, int32_t pipeline, int64_t count);
 /* Draws, with the values the table of `words` words holds (`gpu.h`). */
 int32_t vyrn_scene_work(const int32_t* work, int64_t words);

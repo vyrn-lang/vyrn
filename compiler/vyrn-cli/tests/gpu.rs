@@ -448,6 +448,7 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
     for (name, says) in [
         ("shapes", "10 frames as they should be\n"),
         ("kernels", "40 frames as they should be\n"),
+        ("layers", "0 pixels are wrong\n"),
         (
             "pictures",
             "a picture whose last row is short\n3 frames as they should be\n",
@@ -468,8 +469,16 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
                 .envs(env.iter().copied())
                 .output()
                 .expect("the program runs");
-            let failed = norm(&out.stderr).contains("a check of `corner` failed in a shader");
-            assert_eq!(failed, name == "patches", "{}", norm(&out.stderr));
+            let why = match name {
+                "patches" => "a check of `corner` failed in a shader",
+                "layers" => "the pipeline has 4 layers, and the pictures to draw into are 1",
+                _ => "",
+            };
+            let said = norm(&out.stderr);
+            assert!(
+                said.contains(why) && said.is_empty() == why.is_empty(),
+                "{said}"
+            );
             norm(&out.stdout)
         };
         assert_eq!(run(&[]), says);

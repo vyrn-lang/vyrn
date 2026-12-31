@@ -19,7 +19,7 @@ extern "scene" fn vyrn_scene_pipeline(scene: Int64, code: Array<UInt8>, style: I
 extern "scene" fn vyrn_scene_picture(scene: Int64, wide: Int64, high: Int64) -> Int32
 extern "scene" fn vyrn_scene_filled(scene: Int64, pixels: Array<UInt32>, wide: Int64, colors: Bool) -> Int32
 extern "scene" fn vyrn_scene_next(scene: Int64, wide: Int32, high: Int32) -> Bool
-extern "scene" fn vyrn_scene_into(scene: Int64, picture: Int32, red: Float64, green: Float64, blue: Float64) -> Bool
+extern "scene" fn vyrn_scene_into(scene: Int64, pictures: Array<Int32>, red: Float64, green: Float64, blue: Float64) -> Bool
 extern "scene" fn vyrn_scene_draw(scene: Int64, pipeline: Int32, count: Int64) -> Bool
 extern "scene" fn vyrn_scene_work(work: Array<Int32>) -> Int32
 extern "scene" fn vyrn_scene_end(scene: Int64) -> Bool
@@ -76,15 +76,29 @@ impl Picture {
 /// shader reads as they are, such as the directions of a normal map.
 export type Parts = "colors" | "numbers"
 
-/// The color of a pixel, or none.
-export type Ink = { color: Vec3, alpha: Float32, kept: Bool }
+/// The color of a pixel, or none, and what goes into further pictures.
+export type Ink = { color: Vec3, alpha: Float32, kept: Bool, second: Vec4, third: Vec4, fourth: Vec4 }
 
 /// The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pipeline that is
 /// `seeThrough` or `glowing`.
-export fn ink(color: Vec3, alpha: Float32 = 1.0) -> Ink { return Ink { color: color, alpha: alpha, kept: true } }
+export fn ink(color: Vec3, alpha: Float32 = 1.0) -> Ink {
+    let none = vec4(0.0, 0.0, 0.0, 0.0)
+    return Ink { color: color, alpha: alpha, kept: true, second: none, third: none, fourth: none }
+}
+
+impl Ink {
+    /// The same color, with numbers for the pictures after the first that `frame.intoAll` names. The
+    /// pipeline has the style `layers`. A picture holds each number as a `Float16`.
+    fn beside(self, second: Vec4, third: Vec4 = vec4(0.0, 0.0, 0.0, 0.0), fourth: Vec4 = vec4(0.0, 0.0, 0.0, 0.0)) -> Ink {
+        return Ink { color: self.color, alpha: self.alpha, kept: self.kept, second: second, third: third, fourth: fourth }
+    }
+}
 
 /// No color: the pixel keeps what it had.
-export fn nothing() -> Ink { return Ink { color: vec3(0.0, 0.0, 0.0), alpha: 0.0, kept: false } }
+export fn nothing() -> Ink {
+    let none = vec4(0.0, 0.0, 0.0, 0.0)
+    return Ink { color: vec3(0.0, 0.0, 0.0), alpha: 0.0, kept: false, second: none, third: none, fourth: none }
+}
 
 // `std/spirv` puts the GPU's own instruction in the place of these, by name, and cuts `drawn` in
 // two at its call of `across`.
@@ -168,6 +182,11 @@ impl Style {
 
     /// Drawn over everything before it, near or far.
     fn onTop(self) -> Style { return Style { bits: self.bits | 8 } }
+
+    /// Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.
+    fn layers(self, count: Int32 where value >= 1 && value <= 4) -> Style {
+        return Style { bits: (self.bits & 31) + (count - 1) * 32 }
+    }
 }
 
 /// Two shaders and how they draw, ready to use. `S` is the record each draw hands them, and `C`
@@ -337,16 +356,25 @@ impl Frame {
     /// Turns to `target`, a picture `renderer.target` made, and fills it with `color`. The next draws go
     /// into it, up to `background` or the next `into`, and later draws read it. A shader that reads the
     /// picture it draws into gets black. The top of a [`View`] is the picture's top.
-    fn into(self, target: Picture, color: Vec3) {
-        if !vyrn_scene_into(self.scene, Int32(target.n >> 2), Float64(color.x), Float64(color.y), Float64(color.z)) {
-            panic("a picture that `target` did not make")
+    fn into(self, target: Picture, color: Vec3) { self.intoAll([target], color) }
+
+    /// Turns to several pictures of one size, for a pipeline whose style has as many `layers`. The
+    /// first starts with `color`, and the others with zeros. Later draws read them, so a scene with
+    /// many lights is drawn once and lit in one draw more.
+    fn intoAll(self, targets: Array<Picture>, color: Vec3) {
+        let mut all: Array<Int32> = []
+        for one in targets {
+            all.push(Int32(one.n >> 2))
+        }
+        if all.length == 0 || !vyrn_scene_into(self.scene, all, Float64(color.x), Float64(color.y), Float64(color.z)) {
+            panic(if all.length == 0 { "`intoAll` of no picture" } else { reason().why })
         }
     }
 
     /// Fills the frame with `color`, over what was drawn. It is black otherwise. After `into` the draws
     /// go into the frame again.
     fn background(self, color: Vec3) {
-        let _ = vyrn_scene_into(self.scene, -1, Float64(color.x), Float64(color.y), Float64(color.z))
+        let _ = vyrn_scene_into(self.scene, [], Float64(color.x), Float64(color.y), Float64(color.z))
     }
 
     /// Draws the triangles of the corners 0 to `count - 1`, three each, or the patches 0 to `count - 1`,
@@ -355,7 +383,10 @@ impl Frame {
         if pipeline.scene != self.scene {
             panic("a pipeline of another renderer")
         }
-        if count > 0 && vyrn_scene_draw(self.scene, pipeline.at, count * pipeline.each) {
+        if !vyrn_scene_draw(self.scene, pipeline.at, count * pipeline.each) {
+            panic(reason().why)
+        }
+        if count > 0 {
             hand(self.scene, i -> held(s, i))
         }
     }
@@ -423,4 +454,5 @@ test "a flat view shows its box" {
 test "a style keeps what each word adds" {
     assertEq(solid().seeThrough().bothSides().bits, 5)
     assertEq(solid().glowing().onTop().bits, 10)
+    assertEq(solid().layers(4).seeThrough().layers(3).bits, 65)
 }

@@ -63,6 +63,8 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 #define MOST_PATCHES 65535
 #define MOST_PICTURES 64
 #define MOST_PIPELINES 1024
+/* The most pictures one draw goes into, which every device takes. */
+#define MOST_LAYERS 4
 #define SETS 256
 #define LISTS 16
 /* The least room for the values of a frame's draws. */
@@ -140,8 +142,8 @@ struct scene {
     struct room* back;
     /* When it opened, the frame before began, and the one now. */
     double opened, before, now;
-    /* The picture being drawn into, -1 for the screen and -2 for none, and what is drawn next. */
-    int32_t into, pipeline;
+    /* The pictures being drawn into, -1 for the screen, and what is drawn next. */
+    int32_t into[MOST_LAYERS], layers, pipeline;
     int64_t count;
 };
 
@@ -612,7 +614,6 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     }
     for (s->samples = (uint32_t)samples; s->samples > 1 && !(can & s->samples);) s->samples >>= 1;
     s->sync = sync;
-    s->into = -2;
     static const uint32_t black = 0xff000000;
     g_gpu->renderers++;
     bool made = new_layout(s) && filled_picture(s, &s->blank, &black, 1, 1, true);
@@ -719,11 +720,15 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     mix.dstColorBlendFactor = style & VYRN_STYLE_ADDED ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     mix.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     mix.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    /* Every device takes several pictures that mix in one way. */
+    const uint32_t layers = (uint32_t)(style / VYRN_STYLE_LAYER) + 1;
+    if (layers > MOST_LAYERS) return because("a draw goes into at most %d pictures", MOST_LAYERS) - 1;
+    const VkPipelineColorBlendAttachmentState alike[MOST_LAYERS] = {mix, mix, mix, mix};
     VkPipelineColorBlendStateCreateInfo mixes = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    mixes.attachmentCount = 1;
-    mixes.pAttachments = &mix;
-    const VkFormat color = COLOR;
-    const VkPipelineRenderingCreateInfo into = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &color, DEPTH, VK_FORMAT_UNDEFINED};
+    mixes.attachmentCount = layers;
+    mixes.pAttachments = alike;
+    const VkFormat color[MOST_LAYERS] = {COLOR, COLOR, COLOR, COLOR};
+    const VkPipelineRenderingCreateInfo into = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, layers, color, DEPTH, VK_FORMAT_UNDEFINED};
     VkGraphicsPipelineCreateInfo all = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     all.pNext = &into;
     all.stageCount = 2;
@@ -846,7 +851,7 @@ bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
     if (!good(vkBeginCommandBuffer(f->commands, &once), "vkBeginCommandBuffer")) return false;
     order(f->commands, 0);
     s->screen.drawn = false;
-    s->into = -2;
+    s->layers = 0;
     s->open = true;
     g_gpu->open++;
     s->before = s->now;
@@ -860,31 +865,43 @@ static struct picture* picture_of(struct scene* s, int32_t i) { return i < 0 ? &
 
 /* Ends what is being drawn. What comes later reads the picture. */
 static void leave(struct scene* s) {
-    if (s->into == -2) return;
+    if (!s->layers) return;
     const VkCommandBuffer to = s->frames[s->turn % AHEAD].commands;
     vkCmdEndRenderingKHR(to);
-    turn_image(to, picture_of(s, s->into)->color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-               s->into < 0 ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    s->into = -2;
+    for (int32_t i = 0; i < s->layers; i++)
+        turn_image(to, picture_of(s, s->into[i])->color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                   s->into[i] < 0 ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    s->layers = 0;
 }
 
-/* Begins to draw into `p` over the color `rgb`. */
-static void enter(VkCommandBuffer to, struct picture* p, const float* rgb) {
+/* Begins to draw into the `n` pictures `into`, the first over the color `rgb` and the others over 0. */
+static void enter(struct scene* s, const int32_t* into, int32_t n, const float* rgb) {
+    const VkCommandBuffer to = s->frames[s->turn % AHEAD].commands;
+    /* The depth is that of the first. */
+    struct picture* p = picture_of(s, into[0]);
     const VkImageLayout colors = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, depths = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    turn_image(to, p->color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, colors);
-    if (p->many.image) turn_image(to, p->many.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, colors);
     turn_image(to, p->depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, depths);
-    VkRenderingAttachmentInfo color = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    color.imageView = p->many.image ? p->many.view : p->color.view;
-    color.imageLayout = colors;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    color.storeOp = p->many.image ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-    color.clearValue.color = (VkClearColorValue){{rgb[0], rgb[1], rgb[2], 1}};
-    if (p->many.image) {
-        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        color.resolveImageView = p->color.view;
-        color.resolveImageLayout = colors;
+    VkRenderingAttachmentInfo each[MOST_LAYERS] = {0};
+    for (int32_t i = 0; i < n; i++) {
+        struct picture* one = picture_of(s, into[i]);
+        VkRenderingAttachmentInfo* color = &each[i];
+        turn_image(to, one->color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, colors);
+        if (one->many.image) turn_image(to, one->many.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, colors);
+        color->sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color->imageView = one->many.image ? one->many.view : one->color.view;
+        color->imageLayout = colors;
+        color->loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        color->storeOp = one->many.image ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
+        if (!i) color->clearValue.color = (VkClearColorValue){{rgb[0], rgb[1], rgb[2], 1}};
+        if (one->many.image) {
+            color->resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            color->resolveImageView = one->color.view;
+            color->resolveImageLayout = colors;
+        }
+        one->drawn = true;
+        s->into[i] = into[i];
     }
+    s->layers = n;
     VkRenderingAttachmentInfo depth = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     depth.imageView = p->depth.view;
     depth.imageLayout = depths;
@@ -894,24 +911,33 @@ static void enter(VkCommandBuffer to, struct picture* p, const float* rgb) {
     VkRenderingInfo info = {VK_STRUCTURE_TYPE_RENDERING_INFO};
     info.renderArea = whole;
     info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &color;
+    info.colorAttachmentCount = (uint32_t)n;
+    info.pColorAttachments = each;
     info.pDepthAttachment = &depth;
     vkCmdBeginRenderingKHR(to, &info);
     /* A greater `y` is higher, so the rows count from the last. */
     const VkViewport view = {0, (float)p->high, (float)p->wide, -(float)p->high, 0, 1};
     vkCmdSetViewport(to, 0, 1, &view);
     vkCmdSetScissor(to, 0, 1, &whole);
-    p->drawn = true;
 }
 
-bool vyrn_scene_into(int64_t id, int32_t picture, double red, double green, double blue) {
+static const int32_t g_screen = -1;
+
+bool vyrn_scene_into(int64_t id, const int32_t* pictures, int64_t n, double red, double green, double blue) {
     struct scene* s = find(id);
-    if (!s || !s->open || picture < -1 || picture >= s->picture_count || (picture >= 0 && !s->pictures[picture].depth.image)) return because("there is no open frame");
+    if (!s || !s->open) return because("there is no open frame");
+    if (n > MOST_LAYERS) return because("a draw goes into at most %d pictures", MOST_LAYERS);
+    for (int64_t i = 0; i < n; i++) {
+        const int32_t one = pictures[i];
+        if (one < 0 || one >= s->picture_count || !s->pictures[one].depth.image) return because("a picture that `target` did not make");
+        if (s->pictures[one].wide != s->pictures[pictures[0]].wide || s->pictures[one].high != s->pictures[pictures[0]].high) return because("pictures of two sizes in one draw");
+        for (int64_t k = 0; k < i; k++)
+            if (pictures[k] == one) return because("one picture twice in a draw");
+    }
     const float rgb[3] = {(float)red, (float)green, (float)blue};
     leave(s);
-    enter(s->frames[s->turn % AHEAD].commands, picture_of(s, picture), rgb);
-    s->into = picture;
+    if (n) enter(s, pictures, (int32_t)n, rgb);
+    else enter(s, &g_screen, 1, rgb);
     s->list = VK_NULL_HANDLE;
     return true;
 }
@@ -920,10 +946,8 @@ bool vyrn_scene_draw(int64_t id, int32_t pipeline, int64_t count) {
     struct scene* s = find(id);
     if (!s || !s->open || pipeline < 0 || pipeline >= s->pipeline_count || count < 0 || count > UINT32_MAX) return because("there is no open frame");
     static const float black[3];
-    if (s->into == -2) {
-        enter(s->frames[s->turn % AHEAD].commands, &s->screen, black);
-        s->into = -1;
-    }
+    if (!s->layers) enter(s, &g_screen, 1, black);
+    if (s->layers != s->styles[pipeline] / VYRN_STYLE_LAYER + 1) return because("the pipeline has %d layers, and the pictures to draw into are %d", (int)(s->styles[pipeline] / VYRN_STYLE_LAYER + 1), (int)s->layers);
     s->pipeline = pipeline;
     s->count = count;
     return true;
@@ -968,14 +992,20 @@ static VkDescriptorSet new_set(struct sets** from, VkDescriptorSetLayout layout,
     return set;
 }
 
-/* The pictures a shader reads while `s->into` is drawn. */
+static bool draws_into(const struct scene* s, int32_t picture) {
+    for (int32_t i = 0; i < s->layers; i++)
+        if (s->into[i] == picture) return true;
+    return false;
+}
+
+/* The pictures a shader reads while others are drawn. */
 static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
     if (s->list) return s->list;
     const VkDescriptorSet set = new_set(&f->lists, s->layout_of_list, LISTS, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, MOST_PICTURES);
     if (!set) return set;
     VkDescriptorImageInfo pictures[MOST_PICTURES];
     for (int32_t i = 0; i < MOST_PICTURES; i++) {
-        const bool reads = i < s->picture_count && s->pictures[i].drawn && i != s->into;
+        const bool reads = i < s->picture_count && s->pictures[i].drawn && !draws_into(s, i);
         pictures[i] = (VkDescriptorImageInfo){VK_NULL_HANDLE, reads ? s->pictures[i].color.view : s->blank.color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
     const VkWriteDescriptorSet all = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, MOST_PICTURES, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, pictures, NULL, NULL};
@@ -985,7 +1015,7 @@ static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
 
 int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     struct scene* s = find(work[VYRN_WORK_DEVICE]);
-    if (!s || s->into == -2) return 0;
+    if (!s || !s->layers) return 0;
     struct frame* f = &s->frames[s->turn % AHEAD];
     const uint8_t* memory = (const uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
     const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS + 1), list_of(s, f)};
@@ -1040,8 +1070,7 @@ static bool submit(struct scene* s) {
     struct frame* f = &s->frames[s->turn % AHEAD];
     leave(s);
     if (!s->screen.drawn) {
-        enter(f->commands, &s->screen, black);
-        s->into = -1;
+        enter(s, &g_screen, 1, black);
         leave(s);
     }
     s->turn++;
