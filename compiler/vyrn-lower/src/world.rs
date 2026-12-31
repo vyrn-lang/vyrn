@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 
 use vyrn_frontend::ast::{FnId, Function, Key, Name, Program, Type};
 use vyrn_frontend::checker;
-use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St};
+use vyrn_frontend::core::{rows, Body, Callee, Facts, Rhs, St, Target};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::effects::{atom, Effects};
 use vyrn_frontend::loader::{RUNTIME_PREFIX, TASK_PREFIX};
@@ -1503,9 +1503,13 @@ impl World {
     /// What the call `rhs` may do. `None` where the world cannot name the body
     /// it runs, or a caller supplies one: then it may do anything.
     pub(crate) fn call_effects(&self, rhs: &Rhs) -> Option<Effects> {
+        let holds = |ts: &[Target]| {
+            (ts.iter()).any(|t| matches!(t, Target::Lambda(.., fns) if !fns.is_empty()))
+        };
         let Rhs::Call {
             callee,
             kind,
+            targets,
             awaits: None,
             ..
         } = rhs
@@ -1519,11 +1523,15 @@ impl World {
         if let Some(e) = atom(callee) {
             return Some(e.set());
         }
-        match kind {
-            Callee::Fn(_) => (self.summaries().runs(rhs))
-                .and_then(|f| self.state_use(f))
+        let of = |f| {
+            (self.state_use(f))
                 .filter(|u| !u.opens && u.writes.is_empty())
-                .map(|u| u.effects),
+                .map(|u| u.effects)
+        };
+        match kind {
+            Callee::Fn(_) => self.summaries().runs(rhs).and_then(of),
+            // A lambda that holds a known function calls it as a value.
+            Callee::Bound if !holds(targets) => self.fn_id(callee).and_then(of),
             Callee::Builtin | Callee::Ctor => Some(Effects::PURE),
             Callee::Reserved if callee.starts_with('@') => Some(Effects::PURE),
             _ => None,

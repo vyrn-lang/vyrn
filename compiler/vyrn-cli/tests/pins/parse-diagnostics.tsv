@@ -2140,6 +2140,7 @@ examples/fn_named_like_a_host_extern.vyrn	0	cbf29ce484222325	20	15	5725d67dab605
 examples/fn_param_shadowed.vyrn	0	cbf29ce484222325	20	19	690e80de94ae96de
 examples/fnvalarg.vyrn	0	cbf29ce484222325	20	16	6232219a0efc8d2f
 examples/fnvalstore.vyrn	0	cbf29ce484222325	20	19	f5d9eae9456b25b3
+examples/fonts.vyrn	0	cbf29ce484222325	20	16	332f9ac2d39bd9a9
 examples/foreach.vyrn	0	cbf29ce484222325	20	17	509b20093133e9b1
 examples/freednames.vyrn	0	cbf29ce484222325	20	20	449564a4f773f536
 examples/freelist.vyrn	0	cbf29ce484222325	20	20	aedcf478bbeee6d7
@@ -2189,8 +2190,9 @@ examples/intkeys.vyrn	0	cbf29ce484222325	20	17	ff2da1ccdf46b1d6
 examples/intsizes.vyrn	0	cbf29ce484222325	20	16	f4f2f58516352b59
 examples/isort.vyrn	0	cbf29ce484222325	20	19	8ee4b4d8895b0750
 examples/jchain.vyrn	0	cbf29ce484222325	20	16	2a16b030bfe22694
-examples/joinedcalls.vyrn	0	cbf29ce484222325	20	17	212917bffdafffcc
+examples/joinedcalls.vyrn	0	cbf29ce484222325	20	18	75bfed4e9c696bf9
 examples/joinedloops.vyrn	0	cbf29ce484222325	20	18	d8bab89f53b67b11
+examples/joinedmaps.vyrn	0	cbf29ce484222325	20	17	99a8098b2a82ab78
 examples/joinedvalues.vyrn	0	cbf29ce484222325	20	19	48646ce101c7bff1
 examples/jsonbytes.vyrn	0	cbf29ce484222325	20	18	0b335cbe1fc685c3
 examples/jsoncodec.vyrn	0	cbf29ce484222325	20	18	8d20a50fbb96f722
@@ -2489,7 +2491,7 @@ examples/waiting.vyrn	0	cbf29ce484222325	20	15	7b1da7cba196351c
 examples/waitmembers.vyrn	0	cbf29ce484222325	20	18	3667a5ed4fcee277
 examples/wirekey.vyrn	0	cbf29ce484222325	20	16	b58bd752d569f649
 examples/wordcount.vyrn	0	cbf29ce484222325	20	18	a36392967618e1a3
-site/app/apidoc.vyrn	0	cbf29ce484222325	20	20	6ff19fbdcdf4823f
+site/app/apidoc.vyrn	0	cbf29ce484222325	20	15	3fdfa9afb8e67fa6
 site/app/bench.vyrn	0	cbf29ce484222325	20	18	9384e9efb6829326
 site/app/card.vyrn	0	cbf29ce484222325	20	14	6675cbfe68ee241b
 site/app/code.vyrn	0	cbf29ce484222325	20	19	f14b49e0a1d94a98
@@ -2499,7 +2501,7 @@ site/app/demo.vyrn	0	cbf29ce484222325	20	18	8297d40bac3bd15a
 site/app/demohl.vyrn	0	cbf29ce484222325	20	16	87826fe2b44a2a5b
 site/app/density.vyrn	0	cbf29ce484222325	20	20	0ca2161c827e2b4d
 site/app/deps.vyrn	0	cbf29ce484222325	20	18	e877728d7ac30f29
-site/app/docs.vyrn	0	cbf29ce484222325	20	16	979ebf9589ff923b
+site/app/docs.vyrn	0	cbf29ce484222325	20	14	b06f43daeac995a1
 site/app/docshell.vyrn	0	cbf29ce484222325	20	16	9c40905dd44d9acc
 site/app/drawings.vyrn	0	cbf29ce484222325	20	20	db3cde7bcf093497
 site/app/facts.vyrn	0	cbf29ce484222325	20	17	f015628ee8db2c86
@@ -2719,6 +2721,7 @@ std/fetch.vyrn	0	cbf29ce484222325	20	15	11a250feb4e59dcc
 std/float32.vyrn	0	cbf29ce484222325	20	15	086873330f58659f
 std/float64.vyrn	0	cbf29ce484222325	20	15	32cf6c2909143725
 std/fncode.vyrn	0	cbf29ce484222325	20	18	be223c061959bd99
+std/font.vyrn	0	cbf29ce484222325	20	17	5971f8d4b4039c38
 std/forms.vyrn	0	cbf29ce484222325	20	15	19ef3d573ed046a7
 std/fs.vyrn	0	cbf29ce484222325	20	20	0de837a3d4042724
 std/gpu.vyrn	0	cbf29ce484222325	20	17	8bed8d0c81dc85ae
@@ -2773,6 +2776,7 @@ std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	19	6e4a5bf6c49791a5
 std/packed.vyrn	0	cbf29ce484222325	20	17	69f22dd56896a2e6
 std/par.vyrn	0	cbf29ce484222325	20	18	3140f88feed81eff
+std/paragraph.vyrn	0	cbf29ce484222325	20	18	073809fbcc5e69e0
 std/password.vyrn	0	cbf29ce484222325	20	16	8af7946ae1dd1ca5
 std/perm.vyrn	0	cbf29ce484222325	20	19	fefa4e1fd833e74f
 std/permit.vyrn	0	cbf29ce484222325	20	18	ed074dfe6eb8abb1

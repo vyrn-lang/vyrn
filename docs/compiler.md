@@ -405,16 +405,19 @@ fail included.
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
 
-A call that makes the array has its body placed at the call first, if every
-parameter is `read` and none is a function. The rows of a call that is not joined
+A call that makes the array, or that only loops over it, has its body placed at the
+call first, if every parameter is `read` and each function argument is a lambda or a
+declared function. A chain such as `xs.map(f).filter(p).fold(0, g)` runs as one loop. A
+row between the two loops that the reader needs, such as the first value of a sum, moves
+before both if it needs no check and has no effect. The rows of a call that is not joined
 stay a call. A body grows by at most 512 placed rows, and the copies of one turn, one
 for each push after the first, add at most 256. These counts and the rows are all the
 pass reads, so two builds of one source are the same.
 
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
-`vyrn debug` runs without it. `examples/joinedloops.vyrn` and
-`examples/joinedcalls.vyrn` say of each function what stays.
+`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
+and `examples/joinedmaps.vyrn` say of each function what stays.
 
 ## The kernel: three judgments over the core
 

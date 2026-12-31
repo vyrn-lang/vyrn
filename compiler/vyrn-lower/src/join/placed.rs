@@ -1,48 +1,71 @@
 //! A called body placed where its call stands, and rows copied under fresh
 //! names.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use vyrn_frontend::ast::{Capability, NodeId, Type};
 use vyrn_frontend::core::check::{Check, Guard, Raises, Why};
 use vyrn_frontend::core::{
-    rows, Arg, Body, Callee, Ctor, Memory, Name, NameInfo, Place, Rhs, Site, St, Val,
+    rows, Arg, Body, Callee, Ctor, Memory, Name, NameInfo, Place, Rhs, Site, St, Target, Val,
 };
 
 use super::Rows;
 use crate::World;
 
-/// The rows of the function the call `rhs` runs, which end with the array it
-/// answers in `to`, and the index of the row that makes that array. `None`
-/// where the body is not one that makes an array, fills it and answers it.
+/// A called body, ready to stand in its call's place.
+pub(super) struct Placed {
+    pub(super) rows: Vec<St>,
+    /// The row that makes the answer an empty array, if one does.
+    pub(super) made: Option<usize>,
+    /// If the answer is a text its rows append to in place ([`NameInfo::grows`]), the
+    /// binding the emitter keeps the text's ownership word by.
+    pub(super) grows: Option<NodeId>,
+}
+
+/// The rows of the function the call `rhs` runs, which end with its answer in `to`.
+/// The argument `gone`, an array about to be joined away, keeps its name in them.
 pub(super) fn placed(
     rhs: &Rhs,
     to: Name,
+    gone: Option<Name>,
     body: &mut Body,
     world: &World,
-) -> Option<(Vec<St>, usize)> {
-    let Called {
-        of,
-        args,
-        whole,
-        out,
-        ..
-    } = called(rhs, body, world)?;
-    let mut stmts = falls(whole, out)?;
+) -> Option<Placed> {
+    let Called { of, args, out, .. } = &called(rhs, body, world)?;
+    let mut stmts = falls(whole(of), *out)?;
+    let heap = |a: &Arg| match a {
+        Arg::Val(Val::Name(n)) => Some(body.names[n.index()].heap),
+        _ => None,
+    };
+    let lent: Vec<Option<bool>> = args.iter().map(|(a, _)| heap(a)).collect();
     let mut fresh = Fresh::of(&mut body.names);
-    fresh.to.insert(out, to);
-    for (p, (arg, _)) in of.params.iter().zip(args).rev() {
-        let info = &of.names[p.index()];
+    fresh.to.insert(*out, to);
+    let params = stmts.len();
+    for ((p, (arg, _)), lent) in of.params.iter().zip(args.iter()).zip(lent).rev() {
+        match (arg, gone) {
+            (Arg::Val(Val::Name(n)), Some(gone)) if *n == gone => {
+                fresh.to.insert(*p, gone);
+                continue;
+            }
+            _ => {}
+        }
+        let mut info = of.names[p.index()].clone();
+        // What a function argument captures is the caller's, and its name here was
+        // made from the parameter's.
+        if let Some(heap) = lent {
+            (info.heap, info.borrow, info.releases) = (heap, heap, false);
+        }
         let rhs = match arg {
             Arg::Val(Val::Name(n)) if info.heap => Rhs::Read(Place::Name(*n)),
             Arg::Val(v) => Rhs::Val(v.clone()),
             Arg::Place(p) => Rhs::Read(p.clone()),
         };
         // The argument is the caller's, so its names stay.
-        let p = fresh.bind(*p, info);
+        let p = fresh.bind(*p, &info);
         stmts.insert(0, St::Let(p, rhs));
     }
-    let n = of.params.len();
+    let n = stmts.len() - params;
     // A name may be bound by no row: the value an `if` leaves is stored alone.
     for (i, info) in of.names.iter().enumerate() {
         fresh.bind(Name(i as u32), info);
@@ -50,26 +73,44 @@ pub(super) fn placed(
     fresh.rows(&mut stmts[n..])?;
     let made =
         |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if *n == to && vs.is_empty());
-    let at = stmts.iter().position(made)?;
-    Some((stmts, at))
+    let at = stmts.iter().position(made);
+    let answer = &of.names[out.index()];
+    Some(Placed {
+        rows: stmts,
+        made: at,
+        grows: answer.binding.filter(|_| answer.grows),
+    })
 }
 
 /// A call whose body can be placed.
 pub(super) struct Called<'a> {
-    of: &'a Body,
-    args: &'a [(Arg, Capability)],
-    /// The rows of the body, without the blocks around all of them.
-    whole: &'a [St],
-    /// The row of `whole` that makes the array.
-    made: usize,
-    /// The array it answers.
+    /// The body it runs, with each function argument in place of its parameter.
+    of: Cow<'a, Body>,
+    /// One for each parameter of `of`.
+    args: Cow<'a, [(Arg, Capability)]>,
+    /// The row of [`whole`] that makes the answer an empty array.
+    made: Option<usize>,
+    /// The name it answers.
     out: Name,
 }
 
 impl Called<'_> {
-    /// The rows from the array on. The rows before it keep their place.
-    pub(super) fn rows(&self) -> Rows<'_> {
-        Rows(&self.whole[self.made..], self.of)
+    /// The rows from the array it makes and answers on. The rows before it keep
+    /// their place. `None` if it answers no array it makes.
+    pub(super) fn makes(&self) -> Option<Rows<'_>> {
+        Some(Rows(&whole(&self.of)[self.made?..], &self.of))
+    }
+
+    /// The turn of the loop that reads the argument `out` to its end, if that is all
+    /// the body does with it.
+    pub(super) fn reads(&self, out: Name) -> Option<Rows<'_>> {
+        let is = |a: &Arg| matches!(a, Arg::Val(Val::Name(n)) if *n == out);
+        let mut at = (0..self.args.len()).filter(|i| is(&self.args[*i].0));
+        let (Some(i), None) = (at.next(), at.next()) else {
+            return None;
+        };
+        let r = super::read_once(whole(&self.of), 0, self.of.params[i])?;
+        Some(Rows(r.turn, &self.of))
     }
 }
 
@@ -78,7 +119,6 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<
     let Rhs::Call {
         args,
         kind: Callee::Fn(_),
-        solved,
         targets,
         awaits: None,
         ..
@@ -86,15 +126,70 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<
     else {
         return None;
     };
-    if !solved.is_empty() || !targets.is_empty() {
-        return None;
-    }
     let of = world.body_at(world.summaries().runs(rhs)?)?;
-    let plain = |p: &Name| !matches!(of.names[p.index()].ty, Type::Fn(..) | Type::Param(_));
     let read = args.iter().all(|(_, c)| *c == Capability::Read);
-    if !read || args.len() != of.params.len() || of.id == body.id || !of.lambdas.is_empty() {
+    if !read || of.id == body.id || !of.lambdas.is_empty() {
         return None;
     }
+    // A function argument copies the body, so its shape is asked first.
+    let (_, made) = answers(of)?;
+    let loops = |p: &Name| super::read_once(whole(of), 0, *p).is_some();
+    if made.is_none() && !of.params.iter().any(loops) {
+        return None;
+    }
+    let ty = |p: &Name| &of.names[p.index()].ty;
+    let (of, args) = match &targets[..] {
+        [] => (Cow::Borrowed(of), Cow::Borrowed(&args[..])),
+        // A function the caller was handed or stored is not known here.
+        ts if ts
+            .iter()
+            .any(|t| !matches!(t, Target::Fn(_) | Target::Lambda(..))) =>
+        {
+            return None
+        }
+        ts => {
+            let args = crate::core::in_order(of.params.iter().map(ty), ts, args)?;
+            let takes = of.params.iter().filter(|p| matches!(ty(p), Type::Fn(..)));
+            let bound: Vec<_> = takes.copied().zip(ts.iter().cloned()).collect();
+            let of = crate::core::specialize(of, &bound)?;
+            (Cow::Owned(of), Cow::Owned(args))
+        }
+    };
+    let plain = |p: &Name| !matches!(of.names[p.index()].ty, Type::Fn(..) | Type::Param(_));
+    if args.len() != of.params.len() || !of.params.iter().all(plain) {
+        return None;
+    }
+    let (out, made) = answers(&of)?;
+    // A check that fails names its line, which is one of its own body's file.
+    let checks = |(s, _): (&St, _)| matches!(s, St::Check(c) if c.runs());
+    if of.file != body.file && rows(whole(&of)).any(checks) {
+        return None;
+    }
+    Some(Called {
+        of,
+        args,
+        made,
+        out,
+    })
+}
+
+/// The name `of` answers at its end, and the row of [`whole`] that makes it an empty array.
+fn answers(of: &Body) -> Option<(Name, Option<usize>)> {
+    let list = whole(of);
+    let Some(St::Return {
+        value: Some(Val::Name(out)),
+        ..
+    }) = list.last()
+    else {
+        return None;
+    };
+    let makes =
+        |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if n == out && vs.is_empty());
+    Some((*out, list.iter().position(makes)))
+}
+
+/// The rows of `of`, without the blocks around all of them.
+fn whole(of: &Body) -> &[St] {
     let mut whole = &of.stmts[..];
     while let [St::Block {
         body,
@@ -104,31 +199,7 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<
     {
         whole = body;
     }
-    let Some(St::Return {
-        value: Some(Val::Name(out)),
-        ..
-    }) = whole.last()
-    else {
-        return None;
-    };
-    let makes =
-        |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if n == out && vs.is_empty());
-    let made = whole.iter().position(makes)?;
-    if !of.params.iter().all(plain) {
-        return None;
-    }
-    // A check that fails names its line, which is one of its own body's file.
-    let checks = |(s, _): (&St, _)| matches!(s, St::Check(c) if c.runs());
-    if of.file != body.file && rows(whole).any(checks) {
-        return None;
-    }
-    Some(Called {
-        of,
-        args,
-        whole,
-        made,
-        out: *out,
-    })
+    whole
 }
 
 /// `list`, a list that ends with a return of `out`, with each return a fall
@@ -361,8 +432,9 @@ impl<'a> Fresh<'a> {
                 awaits,
                 ..
             } => {
-                if matches!(kind, Callee::Value(_) | Callee::Bound | Callee::Fork(_))
-                    || !targets.is_empty()
+                let known = |t: &Target| matches!(t, Target::Fn(_) | Target::Lambda(..));
+                if matches!(kind, Callee::Value(_) | Callee::Fork(_))
+                    || !targets.iter().all(known)
                     || awaits.is_some()
                 {
                     return None;
