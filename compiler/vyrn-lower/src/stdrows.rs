@@ -106,8 +106,9 @@ impl Given {
                 };
                 let names: HashMap<String, Name> = (e.homes())
                     .filter_map(|(own, w, m)| {
-                        let to = *linked.get(&(w, m)).unwrap_or(&w);
-                        (to != own).then(|| (own.to_string(), to.into()))
+                        // A short function is linked under its full one's name.
+                        let to = short_or_full(w, |f| linked.get(&(f, m)).copied().unwrap_or(f));
+                        (to != own).then(|| (own.to_string(), (&*to).into()))
                     })
                     .collect();
                 for s in &e.sources {
@@ -126,7 +127,7 @@ impl Given {
             let Some((e, names)) = entries.get(owner) else {
                 continue;
             };
-            match e.row(m, program.spellings.written(&f.name), Some(&f.name)) {
+            match e.row(m, &row_name(program, &f.name), Some(&f.name)) {
                 Some(mut s) => {
                     each_name(&mut s, &mut |n| rename(names, n));
                     out.rows.insert(f.name.clone(), s);
@@ -205,6 +206,20 @@ impl Given {
         (s.judgment.calls.iter())
             .map(|(c, subst)| (c.to_string(), subst.iter().cloned().collect()))
             .collect()
+    }
+}
+
+/// The name an entry keeps the row of `f` under: as its module wrote it. A short function
+/// ([`vyrn_frontend::ast::short_name`]) has a row of its own beside its full one's.
+fn row_name<'a>(program: &'a Program, f: &'a str) -> Cow<'a, str> {
+    short_or_full(f, |f| program.spellings.written(f))
+}
+
+/// `to` of the function `f`, where a short one takes its full one's with its own ending.
+fn short_or_full<'a>(f: &'a str, to: impl Fn(&'a str) -> &'a str) -> Cow<'a, str> {
+    match vyrn_frontend::ast::full_name(f) {
+        Some(full) => Cow::Owned(to(full).to_string() + &f[full.len()..]),
+        None => Cow::Borrowed(to(f)),
     }
 }
 
@@ -528,7 +543,7 @@ impl Entry {
             else {
                 continue;
             };
-            let written = program.spellings.written(&f.name).to_string();
+            let written = row_name(&program, &f.name).into_owned();
             let stored = Stored {
                 judgment,
                 fenced: fenced.clone(),
