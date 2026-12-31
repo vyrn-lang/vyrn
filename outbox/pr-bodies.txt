@@ -1,0 +1,32 @@
+kind: pr
+head: bodies-keyed-by-their-own-text
+base: main
+title: perf(check): an edit of an imported file rechecks what it changed
+
+The editor's check after an edit of an imported file types again only the bodies the edit reached. Before, one edit in an imported file typed every body of the program again.
+
+## What changed
+
+- A body of an imported module is keyed by its own text as the linker left it, as a body of the root file is. The key held the hash of the whole module before.
+- What a reader reads of a function, a type and a module state is taken apart field by field. A field added later doesn't compile until someone says what it means for a reader.
+- This fixes a gap that main has: an edit of a result clause in the root file kept the old answer in the editor.
+
+This branch holds `containers-read-in-place` (#651) and lands after it.
+
+## Numbers
+
+`site/export.vyrn`, one function's body edited in the imported `site/app/nav.vyrn`, median of five edits, three interleaved runs:
+
+| | main | this branch |
+|---|---|---|
+| edit of the imported file | 1.57 to 1.71 s | 1.06 to 1.11 s |
+| bodies typed | all 5,419 | 6 |
+| edit of the root file | 0.9 to 1.0 s | 0.9 to 1.0 s |
+
+No program's code moves: only the editor replays bodies.
+
+## Gates
+
+- [x] workspace tests in release, editor server tests, and vyrn-frontend and the recheck tests with debug assertions, before the join
+- [x] on the join: the census and every recheck test, the ignored ones included (30 passed), formatting
+- [x] 28 edits of an imported module and one of the root give the same answers as a fresh check
