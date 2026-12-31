@@ -1288,6 +1288,11 @@ files or fewer is loaded whole. In a larger one, a search, a zip and a rename co
 files that are loaded, and say how many are not. A stored project holds the commit and
 what the reader changed, not the rest.
 
+The page's address follows the file in sight, with the branch of the link that was
+opened. If that link names no branch, the address names the commit. For a changed copy
+the history entry also holds the project's id, so a reload opens the copy, and the same
+address in another tab opens the repository.
+
 The editor's commands are data too: `site/play/commands.json` holds each one's
 name, group, label, keys and where it applies. The page, the help panel and the
 command palette are rendered from it, and the keys are read from the rendered
