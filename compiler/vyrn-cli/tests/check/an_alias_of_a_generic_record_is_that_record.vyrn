@@ -1,0 +1,24 @@
+// An alias of a record at its arguments is the record: it assigns both ways, and
+// builds it by a literal and by a function of its impl.
+type Page<T> = { items: Array<T>, at: Int64 }
+type Ids = Page<Int64>
+type Names<T> = Page<Page<T>>
+type Again = Ids
+
+impl<T> Page<T> {
+    fn of(items: consume Array<T>) -> Page<T> {
+        return Page { items: items, at: 0 }
+    }
+}
+
+fn first(p: Page<Int64>) -> Int64 {
+    return if p.items.length > 0 { p.items[0] } else { 0 }
+}
+
+fn main() -> Int64 {
+    let a: Ids = Page { items: [1], at: 0 }
+    let b = Ids { items: [2], at: 0 }
+    let c = Again.of([3])
+    let d: Names<Int64> = Names.of([c])
+    return first(a) + first(b) + d.items.length
+}

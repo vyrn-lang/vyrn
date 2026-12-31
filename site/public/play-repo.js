@@ -3,6 +3,7 @@
 //
 // In an address, `{name}` is a value with every sign encoded and `{+name}` one that keeps its slashes. In `links`,
 // `{rest}` is a branch, a tag or a commit, and after it a path. A branch can hold a slash, so the host says where it ends.
+// `raw` lists the origins whose addresses are texts the page may read as they are.
 
 const AT_ONCE = 8;
 // A branch with more parts than this is not looked for.
@@ -15,14 +16,15 @@ const KEEP = "vyrn.play.repo ";
 
 export class RepoError extends Error {}
 
+const encoded = (path) => path.split("/").map(encodeURIComponent).join("/");
 const fill = (template, values) =>
-  template.replace(/\{(\+?)(\w+)\}/g, (_, plus, name) => (plus ? values[name].split("/").map(encodeURIComponent).join("/") : encodeURIComponent(values[name])));
+  template.replace(/\{(\+?)(\w+)\}/g, (_, plus, name) => (plus ? encoded(values[name]) : encodeURIComponent(values[name])));
 
 const literal = (text) => text.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
 const patternOf = (host, link) => new RegExp("^" + literal(link).replace("{repo}", `(?<repo>${host.repo})`).replace("{rest}", "(?<rest>.+)") + "$");
 
 // What the address `text` names: `{url, host, repo, rest, line}`, with no `host` for one that no host of `hosts` has, and
-// null for no address.
+// null for no address. `form` is the one of the host's `links` it was read by.
 export function linkOf(hosts, text) {
   let url;
   try {
@@ -45,7 +47,7 @@ export function linkOf(hosts, text) {
   if (!host) return none;
   for (const link of [...host.links, "{repo}.git", "{repo}"]) {
     const found = patternOf(host, link).exec(path)?.groups;
-    if (found) return { url: url.href, host, repo: found.repo, rest: found.rest ?? "", line: Number(/^#L(\d+)/.exec(url.hash)?.[1] ?? 0) };
+    if (found) return { url: url.href, host, repo: found.repo, rest: found.rest ?? "", form: link, line: Number(/^#L(\d+)/.exec(url.hash)?.[1] ?? 0) };
   }
   return none;
 }
@@ -109,31 +111,84 @@ async function listing(host, repo, ref) {
   return { commit, files: rows.filter((r) => r[key] === value).map((r) => r.path), cut: list.size ? last === list.size : first[list.cut] === true };
 }
 
+// Where the page can read the text at `url`, an address a `vyrn.lock` pins: `{host, url}`, or null for no host of `hosts`.
+export function textAt(hosts, url) {
+  const origin = URL.canParse(url) ? new URL(url).origin : "";
+  const raw = hosts.find((h) => h.raw?.includes(origin));
+  if (raw) return { host: raw, url };
+  const link = linkOf(hosts, url);
+  // A pin names a commit, so its first part is the whole of it.
+  const [, commit, path] = /^([0-9a-f]{40,64})\/(.+)$/.exec(link?.rest ?? "") ?? [];
+  return commit ? { host: link.host, url: fill(link.host.text, { repo: link.repo, commit, path }) } : null;
+}
+
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// The packages of the projects on the page, by the sha256 their lock pins, as play.wasm reads them: the text, or `{error}`
+// for one that did not come. A text is given only if its bytes have that hash.
+export class Packages {
+  #asked = new Map();
+  get({ url, sha256 }, hosts) {
+    const key = `${sha256} ${url}`;
+    if (!this.#asked.has(key)) {
+      const answer = this.#load(url, sha256, hosts).catch((err) => {
+        if (!(err instanceof RepoError)) throw err;
+        this.#asked.delete(key);
+        return { error: err.message };
+      });
+      this.#asked.set(key, answer);
+    }
+    return this.#asked.get(key);
+  }
+  async #load(url, sha256, hosts) {
+    const at = textAt(hosts, url);
+    if (!at) return { error: `the playground loads packages from ${hosts.map((h) => h.name).join(", ")}, not from ${url}` };
+    const keep = await keeperOf("packages");
+    // Kept by its hash and not by its address, since the text at an address with a branch can change under a new pin.
+    const name = `https://packages.invalid/${encodeURIComponent(sha256)}`;
+    const kept = await keep.match(name);
+    const got = kept ?? (await ask(at.host, at.url));
+    if (!got) return { error: `${at.host.name} has no ${url}` };
+    const bytes = await got.arrayBuffer();
+    const hash = hex(await crypto.subtle.digest("SHA-256", bytes));
+    if (hash !== sha256) return { error: `${url} hashes ${hash}, but vyrn.lock pins ${sha256}: the text there changed` };
+    if (bytes.byteLength > TEXT_LIMIT) return { error: `${url} is larger than the ${TEXT_LIMIT / 1e6} MB the playground loads` };
+    if (!kept) await keep.put(name, new Response(bytes));
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch (err) {
+      return { error: `${url} is not UTF-8 text` };
+    }
+  }
+}
+
 export class Repo {
-  // `at` is `{host, repo, commit, path}`: the host's name, the commit whose files these are, and the file or folder the
-  // link named. It is what a stored project holds.
+  // `at` is `{host, repo, commit, path, root}`: the host's name, the commit whose files these are, the file or folder the
+  // link named, and the start of the link up to its branch, or "" for one that names none. It is what a stored project
+  // holds.
   constructor(host, at, { files, cut }, keep) {
     Object.assign(this, { host, at, files, cut, keep, known: new Set(files), asked: new Map(), running: 0, waiting: [] });
   }
 
   // Opens what `link` names.
   static async open(link) {
-    const { host, repo, rest } = link;
+    const { host, repo, rest, form } = link;
     const parts = rest ? rest.split("/") : ["HEAD"];
     for (let n = 1; n <= Math.min(parts.length, REF_PARTS); n++) {
       const [ref, path] = [parts.slice(0, n).join("/"), parts.slice(n).join("/")];
+      const root = rest ? form.replace("{repo}", encoded(repo)).replace("{rest}", encoded(ref)) : "";
       let found;
       try {
         found = await listing(host, repo, ref);
       } catch (err) {
-        const alone = err.limit && path ? await Repo.#alone(host, { host: host.name, repo, commit: ref, path }) : null;
+        const alone = err.limit && path ? await Repo.#alone(host, { host: host.name, repo, commit: ref, path, root }) : null;
         if (alone) return alone;
         throw err;
       }
       if (!found) continue;
       const keep = await keeperOf(`${host.site} ${repo} ${found.commit}`);
       await keep.put(Repo.#listUrl(host, repo, found.commit), new Response(JSON.stringify(found)));
-      const it = new Repo(host, { host: host.name, repo, commit: found.commit, path }, found, keep);
+      const it = new Repo(host, { host: host.name, repo, commit: found.commit, path, root }, found, keep);
       if (path && !it.known.has(path) && !found.files.some((f) => f.startsWith(path + "/"))) throw new RepoError(`${repo} has no ${path} at ${ref}.`);
       return it;
     }
@@ -178,6 +233,11 @@ export class Repo {
   // The address of the file or the folder at `path` in this commit.
   place(path) {
     return this.host.site + "/" + fill(this.host.page, { ...this.at, path });
+  }
+
+  // The address of the file at `path` as the link that was opened writes it, with its branch.
+  address(path) {
+    return this.at.root ? `${this.host.site}/${this.at.root}/${encoded(path)}` : this.place(path);
   }
 
   // The text of the file at `path`, or null for one that is no text.

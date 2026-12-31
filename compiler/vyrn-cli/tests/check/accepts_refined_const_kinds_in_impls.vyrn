@@ -2,7 +2,7 @@
 // function's is: the loop's invariant holds where it starts.
 type Positive = UInt32 where value >= 1
 
-type Ring<T, N: Positive> = { items: SmallArray<T, N>, head: Int64 }
+type Ring<T, N: Positive> = { items: BoundedArray<T, N>, head: Int64 }
 
 protocol Steps {
     fn steps(self) -> Int64
@@ -21,6 +21,5 @@ impl<T, N: Positive> Steps for Ring<T, N> {
 fn main() -> Int64 {
     let r: Ring<Int64, 4> = Ring { items: [], head: 0 }
     let n = r.steps()
-    drop r
     return n
 }

@@ -4,8 +4,8 @@
 // Two parallel columns sharing one capacity, of which `used` positions are taken,
 // and the hash index; std/runtime states the layout.
 
-/// A hash map from `K` to `V` that keeps insertion order, whose operations
-/// are the compiler's.
+/// Values of type `V`, each found by its key of type `K`. A loop goes over
+/// the keys in the order they were added.
 export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int32, idx: Int32, used: Int32 }
 
 import { Key } from "std/keys"
@@ -17,13 +17,13 @@ export type MapEntry<K, V> = { export key: K, export value: V }
 // The map builtins. The machine supplies each body; a module that imports
 // this one skips the blocks unread.
 impl<K, V> Map<K, V> {
-    /// Removes the entry for `k`, keeping the order of the rest, and returns
-    /// whether it was present. Afterwards the map holds no `k`, and holds
-    /// every other key exactly if it held it before.
+    /// Removes `k` and its value, and returns whether
+    /// the map had `k`. The other entries keep their
+    /// order.
     intrinsic fn remove(modify self, k: K) -> Bool where K: LawfulHash => !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 
-    /// Copies the keys, in insertion order. The map holds each of them, and
-    /// no other key.
+    /// A new array with a copy of each key, in the order the keys were
+    /// added.
     intrinsic fn keys(self) -> Array<K> where K: LawfulHash => all(i in 0..value.length, self.has(value[i])) && forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 
 }
@@ -65,14 +65,14 @@ impl<K: Hashable, V> Map<K, V> {
 }
 
 impl<K> Map<K, Int64> {
-    /// Adds `n` to the count at `k`, inserting `k` at `n` when absent, in one
-    /// probe; a statement writes the result back through the receiver.
+    /// Adds `n` to the count stored at `k`. If the map has no `k`, the count
+    /// starts at `n`.
     intrinsic fn tally(self, k: K, n: Int64) -> Map<K, Int64>
 }
 
 impl Map<String, Int64> {
-    /// Tallies as `tally` does, keyed by the bytes `w`: a hit compares them in
-    /// place, and a miss builds the `String` key once and traps on invalid UTF-8.
+    /// `tally` with the key given as UTF-8 bytes. It makes a `String` only for a new
+    /// key, and stops the program if the bytes are no UTF-8 text.
     intrinsic fn tallyBytes(self, w: Array<UInt8>, n: Int64) -> Map<String, Int64>
 }
 

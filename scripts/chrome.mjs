@@ -20,8 +20,8 @@ export const mayLackChrome = () =>
   process.platform === "linux" && process.arch === "arm64" && !found() && "no Chrome on this Linux arm64 host";
 
 // Runs `use` with a page of a new browser, which `flags` start, and closes the browser after it. The page has
-// `send(method, params)` for a protocol call, `on(method, handler)` for its events, `goto(url)`, which waits for the
-// load, and `run(expression)`, which answers the value the page computes.
+// `send(method, params)` for a protocol call, `on(method, handler)` for its events, `goto(url)` and `reload()`, which
+// wait for the load, and `run(expression)`, which answers the value the page computes.
 export async function withPage(use, flags = []) {
   const profile = await mkdtemp(path.join(tmpdir(), "vyrn-chrome-"));
   const chrome = spawn(
@@ -70,14 +70,16 @@ export async function withPage(use, flags = []) {
     const send = (method, params) => call(method, params, sessionId);
     const on = (method, handler) => heard.set(method, handler);
     await send("Page.enable");
+    const loaded = async (method, params) => {
+      const load = new Promise((done) => on("Page.loadEventFired", done));
+      await send(method, params);
+      await load;
+    };
     return await use({
       send,
       on,
-      async goto(url) {
-        const load = new Promise((done) => on("Page.loadEventFired", done));
-        await send("Page.navigate", { url });
-        await load;
-      },
+      goto: (url) => loaded("Page.navigate", { url }),
+      reload: () => loaded("Page.reload"),
       async run(expression) {
         const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
         if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);

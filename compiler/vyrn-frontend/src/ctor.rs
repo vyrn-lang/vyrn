@@ -431,7 +431,8 @@ pub fn record_forms(program: &mut Program, at: usize) {
 
 /// Writes out what an alias of an alias names and each alias with arguments:
 /// after `type A = Array<Int64>`, `type B = A` is `Array<Int64>`, and `Cb<Int64>`
-/// of `type Cb<T> = fn(T) -> T` is `fn(Int64) -> Int64`. An alias on a cycle
+/// of `type Cb<T> = fn(T) -> T` is `fn(Int64) -> Int64`. An alias of a record
+/// with arguments, `type Ids = Page<Int64>`, is that record. An alias on a cycle
 /// keeps its name: a recursive type needs it, and the checker refuses one that
 /// names only itself.
 fn write_aliases_out(program: &mut Program) {
@@ -453,8 +454,29 @@ fn write_aliases_out(program: &mut Program) {
         program.type_decls[i].base = base;
     }
     let types = decl_index(&program.type_decls);
+    let count = program.type_decls.len();
+    // `type Q = P` over a plain record is a union of one member instead.
+    let record = |d: &TypeDecl| {
+        let (mut of, mut applied) = (d, false);
+        // Past one step for each declaration, an alias cycle is all there is.
+        for _ in 0..count {
+            if matches!(of.base, Type::Record(_)) {
+                return applied;
+            }
+            applied |= matches!(of.base, Type::App(..));
+            let next = decl_name(&of.base).filter(|_| of.predicate.is_none());
+            match next.and_then(|n| types.decl(n)) {
+                Some(d) => of = d,
+                None => return false,
+            }
+        }
+        false
+    };
     let whole: HashMap<String, TypeDecl> = (program.type_decls.iter())
-        .filter(|d| generic(d) && names(d) && !names_type(d, &d.name, &types))
+        .filter(|d| {
+            (generic(d) && names(d) || d.type_bounds.is_empty() && record(d))
+                && !names_type(d, &d.name, &types)
+        })
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
     let vectors: HashMap<String, TypeDecl> = (program.type_decls.iter())
@@ -478,6 +500,54 @@ fn write_aliases_out(program: &mut Program) {
             *t = base;
         }
     });
+    let records: HashMap<String, TypeDecl> = (program.type_decls.iter())
+        .filter(|d| whole.contains_key(&d.name) && matches!(d.base, Type::App(Head::Decl(_), _)))
+        .map(|d| (d.name.clone(), d.clone()))
+        .collect();
+    if !records.is_empty() {
+        build_by_alias(program, &records);
+    }
+}
+
+/// Makes `Ids { .. }` and `Ids.of(x)` the literal and the call of the record
+/// that the alias `Ids` names.
+fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
+    let record = |n: &str| match &aliases.get(n)?.base {
+        Type::App(Head::Decl(r), args) => Some((r.to_string(), args)),
+        _ => None,
+    };
+    let owned: HashSet<String> = (program.functions.iter())
+        .filter(|f| crate::ast::owner_of(&f.name).is_some())
+        .map(|f| f.name.to_string())
+        .collect();
+    let mut build = |e: &mut Expr| match e {
+        Expr::StructLit { name, .. } => {
+            if let Some((r, _)) = record(name) {
+                *name = r;
+            }
+        }
+        Expr::Call {
+            form,
+            name,
+            type_args,
+            ..
+        } => {
+            let CallForm::Static(head) = form else { return };
+            let Some((r, args)) = record(head) else {
+                return;
+            };
+            if aliases[head.as_str()].type_params.is_empty() && type_args.is_empty() {
+                *type_args = args.as_slice().to_vec();
+            }
+            let own = crate::ast::owned_name(&r, name);
+            match owned.contains(&own) {
+                true => (*name, *form) = (own.into(), CallForm::Plain),
+                false => *head = r,
+            }
+        }
+        _ => {}
+    };
+    written_sites(program, &mut |_, _| {}, Some(&mut build), None);
 }
 
 /// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a
@@ -888,7 +958,7 @@ pub fn before_check(program: &mut Program) -> Vec<crate::diagnostics::Diagnostic
 pub const HOLE: &str = "hole";
 
 /// Makes each hole of a tag that takes an `Array<T>` the call `T.hole(e)`,
-/// where the module of `T` declares it. Any other hole stays the `value(e)`
+/// where the module of `T` declares it. Any other hole stays the `@value(e)`
 /// the parser wrote.
 fn tag_holes(program: &mut Program) {
     let makers: HashMap<&str, &str> = (program.functions.iter())
@@ -930,7 +1000,7 @@ fn tag_holes(program: &mut Program) {
         };
         for hole in elems {
             if let Expr::Call { name, .. } = hole {
-                if name == "value" {
+                if name == crate::ast::TAG_VALUE {
                     name.clone_from(maker);
                 }
             }
@@ -2704,7 +2774,7 @@ fn fieldless<'d>(decls: &'d [TypeDecl], d: &'d TypeDecl) -> Option<Vec<&'d str>>
 }
 
 /// Writes each module `let` that consteval folds to an integer, as `SIZE`
-/// in `SmallArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
+/// in `BoundedArray<Int64, SIZE>` with `let SIZE: UInt32 = 8`, as its value,
 /// in every type argument and every constant, and each type argument that
 /// names a case of a [`fieldless`] sum as that case. A case that is a type of
 /// its own is one only where the parameter it is written for takes a case.
@@ -2994,6 +3064,24 @@ pub(crate) fn each_type_of(f: &mut Function, ty: &mut dyn FnMut(&mut Type, usize
         lets: None,
     };
     sites.function(f);
+}
+
+/// Calls `f` on every type that `b` writes, a whole type at a time.
+pub(crate) fn each_type_in(b: &mut Block, f: &mut dyn FnMut(&mut Type)) {
+    struct Whole<'f>(&'f mut dyn FnMut(&mut Type));
+    impl TypeSites for Whole<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if let Stmt::Let { ty: Some(t), .. } = s {
+                (self.0)(t);
+            }
+        }
+        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+            e.types_mut().into_iter().for_each(|t| (self.0)(t));
+            true
+        }
+    }
+    sites_block(b, &mut HashSet::new(), &mut Whole(f));
 }
 
 /// Calls `f` on every type `program` writes, and on each part of it, outer

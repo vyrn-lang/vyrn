@@ -253,7 +253,7 @@ impl<'p> Fn_<'_, 'p> {
                     let small = ty.is_none_or(|t| {
                         matches!(
                             &*self.cx.resolved(&t),
-                            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                            Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
                         )
                     });
                     // A thread's copy of a record that holds its totals has none of the

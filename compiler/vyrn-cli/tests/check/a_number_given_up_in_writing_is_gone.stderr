@@ -1,0 +1,2 @@
+a_number_given_up_in_writing_is_gone.vyrn:7:0: `n` is used here but was already consumed by `keep(..)` on line 6
+  (a `consume` parameter takes ownership; the value can't be used afterward)

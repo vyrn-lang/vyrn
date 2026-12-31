@@ -1,4 +1,4 @@
-type Pool<T, N: String> = { slots: SmallArray<T, N> }
+type Pool<T, N: String> = { slots: BoundedArray<T, N> }
 
 fn main() -> Int64 {
     return 0

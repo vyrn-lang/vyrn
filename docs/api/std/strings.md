@@ -311,8 +311,8 @@ that is not a continuation (`0b10xxxxxx`), with no allocation. O(n).
 type String = Array<UInt8> where validUtf8(..)
 ```
 
-A sequence of UTF-8 bytes: an `Array<UInt8>` whose bytes are valid UTF-8.
-Every program names it without an import.
+Text, stored as UTF-8 bytes that are always valid. Every program can use it
+without an import.
 
 ## validUtf8
 

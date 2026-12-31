@@ -14,15 +14,14 @@ arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, 
 arrays	Array.clear	-> value.length == 0
 arrays	Array.copyFrom	-> value.length == ys.length	-> all(k in 0..ys.length, value[k] == ys[k])
 arrays	Array.append	-> value.length == self.length + ys.length	-> all(k in 0..self.length, value[k] == self[k])	-> all(k in 0..ys.length, value[self.length + k] == ys[k])
-arrays	SmallArray.toArray
 arrays	Array.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
 arrays	Array.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
 arrays	Array.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
-arrays	SmallArray.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
-arrays	SmallArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
-arrays	SmallArray.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
+arrays	BoundedArray.push	-> value.length == self.length + 1	-> all(k in 0..self.length, value[k] == self[k])	-> value[self.length] == v
+arrays	BoundedArray.pop	-> self.length == old(self.length) - 1 || old(self.length) == 0 && self.length == old(self.length)	-> value == Some(y) ==> (self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length])	-> value == None ==> (self.length == 0)
+arrays	BoundedArray.swapRemove	-> self.length == old(self.length) - 1	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> i < self.length ==> (self[i] == old(self)[self.length])	-> value == old(self)[i]
 arrays	Array.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
-arrays	SmallArray.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
+arrays	BoundedArray.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
 arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(k in 0..self.length, k != i ==> (self[k] == old(self)[k]))	-> value == old(self)[i]
 assert	panic
 assert	assert
@@ -311,16 +310,32 @@ icons	iconAttrs
 imports	procImports
 imports	importBlock
 inline	concat
+inline	bounded
+inline	heaped
 inline	append
 int64	IntN.clz
 int64	IntN.ctz
 int64	IntN.popcount
 io	print
 io	printError
+json	scanNumber	from: value >= 0
+json	numberFault
+json	numberOf
 json	sortKeys
+json	writeRaw
+json	writeString
+json	writeComma
+json	writtenText
 json	emit
 json	emitPretty
 json	jsonEq
+json	writeMark
+json	writeMember
+json	writeKey
+json	writeInt64
+json	writeUInt64
+json	writeFloat64
+json	writeFloat32
 json	jsonEncoders
 json5	parseJson5
 jsondec	fieldsOf
@@ -527,6 +542,7 @@ net	askSocket
 net	netReply
 net	takeSocket
 net	lookupHost
+num	exactInt
 num	parseFloat64
 num	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	parseFloat32
@@ -536,6 +552,7 @@ num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLe
 num	parseUInt64
 num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 num	f64Str
+num	appendFloat64
 num	f32Str
 num	toFixed	places: value >= 0
 num	float64Bits
@@ -655,8 +672,8 @@ runtime	mapRemoveAt
 runtime	mapNth
 runtime	mapSettle
 runtime	mapKeysCopy
-runtime	arrPush
-runtime	saPush
+runtime	arrGrow
+runtime	boundedPush
 runtime	arrReserve
 runtime	arrAppend
 runtime	arrCopyFrom

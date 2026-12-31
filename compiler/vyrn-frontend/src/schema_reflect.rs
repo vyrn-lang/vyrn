@@ -214,7 +214,14 @@ pub fn module_lit(
     };
     let fn_info = |f: &Function, ps: Vec<Expr>| {
         let anns = annotations(&f.module, &f.annotations);
-        fn_info_lit(f, ps, anns, &types, origins)
+        fn_info_lit(
+            f,
+            program.spellings.written(&f.name),
+            ps,
+            anns,
+            &types,
+            origins,
+        )
     };
     match kind {
         Reflect::Interface => iface(
@@ -373,10 +380,11 @@ fn param_info_lit(p: &Param, types: &HashMap<String, TypeDecl>) -> Expr {
     )
 }
 
-/// `params` are the function's `ParamInfo` literals and `annotations` its
+/// `written` is the function's name as its module writes it, `params` its `ParamInfo` literals and `annotations` its
 /// `AnnotationInfo` literals, in order.
 fn fn_info_lit(
     f: &Function,
+    written: &str,
     params: Vec<Expr>,
     annotations: Vec<Expr>,
     types: &HashMap<String, TypeDecl>,
@@ -391,7 +399,7 @@ fn fn_info_lit(
     struct_lit(
         "FnInfo",
         vec![
-            ("name", Expr::str(f.name.clone())),
+            ("name", Expr::str(written)),
             ("params", array_lit(params)),
             ("ret", Expr::str(ret_spelling)),
             ("retSchema", schema_lit_for_type(&f.ret, types)),
@@ -602,7 +610,7 @@ fn push_node(
         }
         Type::Param(n) => ("param", n, Vec::new(), Vec::new()),
         Type::App(Head::Intrinsic(Intrinsic::Array), _)
-        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
+        | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::BoundedArray), _) => {
             ("array", "", ty.children().cloned().collect(), Vec::new())
         }
         ref map_ty if let Some((k, v)) = map_ty.map_of() => {

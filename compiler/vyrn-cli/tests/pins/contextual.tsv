@@ -5,7 +5,7 @@ consume	0	2	1	0	3
 gen	0	1	0	0	1
 test	0	4	1	0	5
 bench	0	2	1	0	3
-panic	0	0	1	0	1
+panic	0	0	0	0	0
 from	0	0	0	0	0
 as	0	2	0	0	2
 extern	0	2	0	0	2
@@ -14,4 +14,4 @@ logging	0	1	0	0	1
 contract	0	1	0	0	1
 to	0	1	0	0	1
 await	0	1	0	0	1
-all	0	18	9	0	27
+all	0	18	8	0	26

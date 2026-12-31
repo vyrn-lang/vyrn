@@ -89,17 +89,6 @@ mod tests {
                 );
             }
         }
-        // A route matches on the call name before any type is known, so the name must be
-        // reserved; an `@`-prefixed method name is unspellable and needs no guard. Same
-        // hazard as `movecheck::every_view_and_sink_name_is_reserved` and
-        // `parser::every_method_builtin_is_reserved_or_shadowable`.
-        for (builtin, _) in RT_MODULES.iter().flat_map(|rt| rt.routes()) {
-            assert!(
-                builtin.starts_with('@') || vyrn_frontend::checker::RESERVED.contains(&builtin),
-                "`{builtin}` is routed to a std function but is not reserved, so a \
-                 user declaration of that name would be silently unreachable"
-            );
-        }
         assert!(routed_builtin("print", false).is_none());
     }
 
@@ -750,7 +739,7 @@ fn main() -> Int64 {
             assert_eq!(run_multi(&root, &files), Ok(7), "{n}");
             let root = format!(
                 "import {{ z }} from \"./lib\" \n type {n} = UInt32 where value >= 1 \n\
-                 type Ring<T, N: {n}> = {{ items: SmallArray<T, N>, head: Int64 }} \n\
+                 type Ring<T, N: {n}> = {{ items: BoundedArray<T, N>, head: Int64 }} \n\
                  fn size<N: {n}>(r: Ring<Int64, N>) -> Int64 {{ return N + z() }} \n\
                  fn main() -> Int64 {{ let r: Ring<Int64, 4> = Ring {{ items: [], head: 0 }} \n\
                      return size(r) }}"

@@ -1,6 +1,7 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
+import { SmallArray } from "std/smallarray"
 
 /// A kernel reads each kind of array its elements lie in: in the frame, in the
 /// value itself or on the heap.

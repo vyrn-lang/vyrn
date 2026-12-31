@@ -294,6 +294,12 @@ projection `{name}` returns a place rooted at `{root}`, which the access site do
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_may_not_yield_somebody_elses_place.vyrn)
 
+## PickedAfterCall
+
+this call changes an element that an `if` picks, and an argument before it makes a call: bind that argument to a name first
+
+[Example](../compiler/vyrn-cli/tests/check/a_call_before_a_picked_place_is_bound_first.vyrn)
+
 ## DuplicateBlockName
 
 duplicate {noun} name {name:?} (already declared on line {prev})
@@ -1389,11 +1395,11 @@ a vector load/store index must be an Int64, found {i}
 
 `{name}` is only available during generation
 
-## GenOnlySurface
-
-{surface} only available during generation
-
 [Example](../compiler/vyrn-cli/tests/check/syntax_parser_is_gen_only.vyrn)
+
+## GenOnlyQuote
+
+`vyrn"…"` code quotes are only available during generation
 
 ## QuoteSplice
 
@@ -1504,10 +1510,6 @@ indexing needs an Array or String, found {other}
 ## ArrayOpIndex
 
 `{op}` index must be an Int64, found {i}
-
-## ToArrayReceiver
-
-`toArray` needs a SmallArray, found {other}
 
 ## CopyOwned
 
@@ -2853,11 +2855,11 @@ an `extern fn` has no body
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
 
-## SmallArrayNeedsCapacity
+## BoundedArrayNeedsCapacity
 
-`SmallArray<T, N>` needs an inline capacity, e.g. `SmallArray<Int64, 16>`
+`BoundedArray<T, N>` needs an inline capacity, e.g. `BoundedArray<Int64, 16>`
 
-[Example](../compiler/vyrn-cli/tests/check/row_small_array_needs_capacity.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_bounded_array_needs_capacity.vyrn)
 
 ## NeedsField
 
@@ -4035,13 +4037,13 @@ this array literal has {len} elements, past the limit of {limit}
 `{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}
   note: a value this big belongs on the heap, as an `Array<T>`
 
-[Example](../compiler/vyrn-cli/tests/check/smallarray_one_past_the_frame_is_rejected.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/boundedarray_one_past_the_frame_is_rejected.vyrn)
 
-## SmallArrayOverflow
+## BoundedArrayOverflow
 
-this literal has {len} elements but the slot is SmallArray<_, {n}>
+this literal has {len} elements but the slot is BoundedArray<_, {n}>
 
-[Example](../compiler/vyrn-cli/tests/check/literal_a_smallarray_slot.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/literal_a_boundedarray_slot.vyrn)
 
 ## NegNeedsNumber
 

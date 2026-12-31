@@ -850,7 +850,9 @@ impl<'a, 'r> Walk<'a, 'r> {
         let ty = |e: &Expr| self.recorded(e);
         if let Some(p) = self.expansions.modified(self.impls, arg, ty) {
             self.projection(p);
-            self.modify_place(&p.place);
+            for place in vyrn_frontend::project::arms(&p.place) {
+                self.modify_place(place);
+            }
         }
     }
 
@@ -1017,6 +1019,19 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.close(e);
                 return false;
             }
+            // The literal of a type with a `FromItems` impl is a call.
+            Expr::ArrayLit { .. }
+                if self
+                    .impls
+                    .any_of(vyrn_frontend::prelude::Role::FromItems.name()) =>
+            {
+                let ty = self.recorded(e);
+                if let Some(call) = ty.and_then(|t| self.expansions.from_items_at(e, &t)) {
+                    facts_expr(call, locals, self);
+                    self.close(e);
+                    return false;
+                }
+            }
             _ => {}
         }
         true
@@ -1067,13 +1082,14 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.argument_member(role, a);
             }
             // A named projection is the same site as `x[i]` under
-            // its own method name.
+            // its own method name, where no function has the name.
             if name == vyrn_frontend::project::AT {
                 self.site(e, "at", args);
             } else if self
                 .impls
                 .iter()
                 .any(|i| i.places.iter().any(|p| p.name == *name))
+                && !self.functions.iter().any(|f| f.name == *name)
             {
                 self.site(e, name, args);
             }
@@ -1732,7 +1748,9 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 /// `Show` for the builtins that render their argument.
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
     use vyrn_frontend::prelude::{row_role, Role};
-    row_role(internal).or_else(|| matches!(internal, "print" | "value").then_some(Role::Show))
+    row_role(internal).or_else(|| {
+        matches!(internal, "print" | vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+    })
 }
 
 /// The type arguments of `target`, an impl member, at a call whose

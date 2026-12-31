@@ -193,7 +193,7 @@ export fn regexRun(s: Int32, table: Int32, start: Int32, accept: Int32) -> Bool 
 // which is an empty state for each, so nothing initializes them. A freed
 // block's list link lives in its payload.
 //
-// `free` silently ignores a null pointer (an unspilled `SmallArray`, an empty
+// `free` silently ignores a null pointer (an empty
 // buffer) and a header class outside 3-115. Both leak rather than corrupt. An
 // arena block carries class 0, so `free` ignores it and only `regionExit`
 // reclaims it; a literal in the data segment carries class 0 too.
@@ -1084,54 +1084,30 @@ fn arrBlock(cap: Int64, stride: Int32) -> Int32 {
     return h
 }
 
-/// `push` without the element: `len + 1` in the block `h`, which moves to a
-/// block of twice the capacity, or four, when full. Returns the block that
-/// holds the array; the emitter stores the element, then frees `h` if it
-/// moved: the element expression may read the old block through the caller's
-/// word (`std/hash` reads `w[t - 3]` inside `w.push(..)`).
-export fn arrPush(h: Int32, stride: Int32) -> Int32 {
+/// The growth of a `push` into the full block `h`: its elements in a fresh
+/// block of twice the capacity, or four. The emitter tests for room, stores the
+/// length and the element, and frees `h`: after the store where the element is
+/// read from memory, which may be `h` itself (`xs.push(xs[0])` of a record).
+export fn arrGrow(h: Int32, stride: Int32) -> Int32 {
     let len = load64At(h, "Array.len")
-    if len < load64At(h, "Array.cap") {
-        store64At(h, "Array.len", len + 1)
-        return h
-    }
     let mut cap: UInt64 = 4
     if len != 0 {
         cap = len * 2
     }
     let grown = arrBlock(Int64(cap), stride)
     copy(grown + 16, h + 16, Int32(len) * stride)
-    store64At(grown, "Array.len", len + 1)
     return grown
 }
 
-/// `push` on the `SmallArray<T, n>` whose header is at `hdr`, all but the
-/// element: at `len == cap` the live buffer moves to one of twice the capacity,
-/// or one from an `n` of 0. `inl` is the inline slots' offset in the header.
-/// It never moves back inline, so a `pop` below `n` stays on the heap. Returns
-/// the heap buffer the growth left, or 0 when nothing grew or the elements
-/// were inline.
-export fn saPush(hdr: Int32, stride: Int32, n: Int64, inl: Int32) -> Int32 {
-    let len = Int64(load64At(hdr, "SmallArray.len"))
-    let cap = Int64(load64At(hdr, "SmallArray.cap"))
-    let mut stale: Int32 = 0
-    if len == cap {
-        let mut base = hdr + inl
-        if cap != n {
-            base = Int32(load32At(hdr, "SmallArray.data"))
-            stale = base
-        }
-        let mut room = cap * 2
-        if cap == 0 {
-            room = 1
-        }
-        let grown = malloc(room * Int64(stride))
-        copy(grown, base, Int32(len) * stride)
-        store32At(hdr, "SmallArray.data", UInt32(grown))
-        store64At(hdr, "SmallArray.cap", UInt64(room))
+/// `push` on the `BoundedArray<T, n>` at `at`, all but the element: counts it
+/// and returns its index. One that holds `n` elements has no slot left.
+export fn boundedPush(at: Int32, n: Int64) -> Int64 {
+    let len = Int64(load64At(at, "BoundedArray.len"))
+    if len >= n {
+        panic("push: the BoundedArray is full")
     }
-    store64At(hdr, "SmallArray.len", UInt64(len + 1))
-    return stale
+    store64At(at, "BoundedArray.len", UInt64(len + 1))
+    return len
 }
 
 /// `reserve`: room for `n` more elements, grown once to exactly `len + n`.

@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 use vyrn_frontend::ast::{positional, Head, Intrinsic, Spellings, Type, TypeDecl};
 use vyrn_frontend::layout::{array_block, in_layout_order, payload_words, shape_of, Leaf, Shape};
-use vyrn_frontend::prelude::layouts::{array, map, small_array};
+use vyrn_frontend::prelude::layouts::{array, bounded_array, map};
 use vyrn_frontend::types::{represented, resolve, resolved};
 
 /// Where a value's bytes are.
@@ -415,13 +415,9 @@ impl View<'_> {
             (Some((Intrinsic::ArrayN, elem, n)), _) => {
                 self.row(n as u64, part(elem, v.at.clone()))?
             }
-            (Some((Intrinsic::SmallArray, elem, _)), _) => {
-                let len = self.word(&v.at, layout.fields[small_array::LEN])?;
-                // Null until the elements outgrow the inline ones.
-                let first = match self.address(&v.at, layout.fields[small_array::DATA])? {
-                    0 => v.at.past(layout.fields[small_array::INLINE]),
-                    at => Place::Memory(at),
-                };
+            (Some((Intrinsic::BoundedArray, elem, _)), _) => {
+                let len = self.word(&v.at, layout.fields[bounded_array::LEN])?;
+                let first = v.at.past(layout.fields[bounded_array::INLINE]);
                 self.row(len, part(elem, first))?
             }
             (_, Type::Record(fields)) => {
