@@ -22,8 +22,9 @@ enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER };
 /* What a kernel does with a span, in the low four bits of its third word: reads it, answers it,
    or changes it in place. A kernel that changes one answers none. Of one whose elements are
    totals the next four bits name the operator that joins two updates, and the next eight the
-   bytes of an element. */
+   bytes of an element. `VYRN_SPAN_PARTS` is set where a kernel stores an element in parts. */
 enum { VYRN_SPAN_READ, VYRN_SPAN_RESULTS, VYRN_SPAN_CHANGED };
+#define VYRN_SPAN_PARTS (1u << 16)
 enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XOR };
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16

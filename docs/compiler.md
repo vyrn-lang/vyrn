@@ -1028,7 +1028,8 @@ one way from a kernel to a device: the emitter knows no GPU and no import of its
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
 size, where the memory's number is, and then for each binding its address, its length and
-its role: read, results, or changed in place (`std/c/gpu.h`). `how` is 0 where the results
+its role: read, results, or changed in place (`std/c/gpu.h`), with a bit for elements a
+kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies. `how` is 0 where the results
 come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and

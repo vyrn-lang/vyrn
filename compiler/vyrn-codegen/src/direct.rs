@@ -2410,6 +2410,8 @@ fn span_role(total: Option<BinOp>, bytes: u32) -> i32 {
 }
 const SPAN_RESULTS: i32 = 1;
 const SPAN_CHANGED: i32 = 2;
+/// Added to either where an element has several parts, which a kernel stores one by one.
+const SPAN_PARTS: i32 = 1 << 16;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -15655,7 +15657,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::I32WrapI64);
             },
             &types,
-            Some((out, size)),
+            Some((out, size, SPAN_RESULTS | self.span_parts(&of))),
             n,
             line,
             &mut |f, m, b, i| {
@@ -15690,11 +15692,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(aty)
     }
 
+    /// What the role of a span says of elements of `elem`: [`SPAN_PARTS`] or nothing.
+    fn span_parts(&self, elem: &Type) -> i32 {
+        match vyrn_lower::verdict::leaves(elem, self.cx.types).len() {
+            0 | 1 => 0,
+            _ => SPAN_PARTS,
+        }
+    }
+
     /// Runs the kernel `code` over `n` lanes on the device of `host`, and pushes whether it ran
     /// and no lane failed. `push` pushes the capture of an index of `types`, `role` says what the
     /// kernel does with it if it is an array of so many bytes an element, and `device` and
-    /// `how` push those words of the table. The results of a kernel that answers any go to the array `results`, by
-    /// their size.
+    /// `how` push those words of the table. The results of a kernel that answers any go to the
+    /// array of `results`, by their size and with that role.
     #[allow(clippy::too_many_arguments)]
     fn kernel(
         &mut self,
@@ -15703,7 +15713,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         host: u32,
         code: &dyn Fn(&mut Log, &mut Frame),
         types: &[Type],
-        results: Option<(u32, u32)>,
+        results: Option<(u32, u32, i32)>,
         n: u32,
         line: usize,
         push: &mut dyn FnMut(&mut Self, &mut Log, &mut Frame, usize) -> Result<(), String>,
@@ -15760,7 +15770,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         .ins(&Instruction::I32Const(w.stride as i32))
                         .ins(&Instruction::I32Mul);
                 });
-                let is = role(i, w.stride);
+                let is = match role(i, w.stride) {
+                    0 => 0,
+                    is => is | self.span_parts(&w.elem),
+                };
                 word(b, span + 8, &|b| _ = b.ins(&Instruction::I32Const(is)));
                 bound += 1;
                 continue;
@@ -15784,7 +15797,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
         });
         word(b, spans + 8, &|b| _ = b.ins(&Instruction::I32Const(0)));
-        if let Some((out, size)) = results {
+        if let Some((out, size, is)) = results {
             let span = spans + 4 * WORK_SPAN;
             word(b, span, &|b| arr_data(b, out));
             word(b, span + 4, &|b| {
@@ -15794,7 +15807,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I32Mul);
             });
             word(b, span + 8, &|b| {
-                b.ins(&Instruction::I32Const(SPAN_RESULTS));
+                b.ins(&Instruction::I32Const(is));
             });
         }
         let (code_at, size) = (b.local(ValType::I32), b.local(ValType::I32));

@@ -158,10 +158,13 @@ fn colour(i: Int64) -> Colour {
     return c
 }
 
-/// Pixels of four numbers by one kernel that gives a record, and by one kernel for each number.
+/// Pixels of four numbers by one kernel that gives a record, by one kernel for each number, and
+/// by a loop that stores the records.
 fn colours<D: Kernels>(dev: D, n: Int64) {
     let mut whole: Array<Int64> = []
     let mut parts: Array<Int64> = []
+    let mut stored: Array<Int64> = []
+    let mut held = oneFill(n, i -> Colour { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 })
     let mut same = true
     for turn in 0..11 {
         let a = monotonic()
@@ -174,12 +177,14 @@ fn colours<D: Kernels>(dev: D, n: Int64) {
         let c = monotonic()
         whole.push(b - a)
         parts.push(c - b)
+        parallel i in dev.lanes(n) { held[i] = colour(i) }
+        stored.push(monotonic() - c)
         for i in 0..n {
             let one = Colour { red: red[i], green: green[i], blue: blue[i], alpha: alpha[i] }
-            if all[i] != one { same = false }
+            if all[i] != one || held[i] != one { same = false }
         }
     }
-    print("colours \{n}: one kernel \{row(whole)}, a kernel for each number \{row(parts)}, same results: \{same}")
+    print("colours \{n}: one kernel \{row(whole)}, a kernel for each number \{row(parts)}, a loop that stores \{row(stored)}, same results: \{same}")
 }
 
 /// How many steps `at` takes to 1: `most` at the most.
