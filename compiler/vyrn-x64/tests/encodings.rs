@@ -2,6 +2,7 @@
 //! bytes depend on more than their operands.
 
 use vyrn_x64::asm::*;
+use vyrn_x64::packed::Packed;
 use Reg::*;
 
 /// Registers whose numbers are special somewhere: `rsp`/`r12` need an index byte,
@@ -312,6 +313,7 @@ fn every_form() -> Vec<(String, Vec<u8>)> {
     integers(&mut o);
     memory(&mut o);
     floats(&mut o);
+    vectors(&mut o);
     o.0
 }
 
@@ -373,6 +375,57 @@ fn signed(line: String) -> String {
     match last.parse::<u32>() {
         Ok(v) => format!("{rest} {}", v as i32),
         Err(_) => line,
+    }
+}
+
+/// The instructions of `packed.rs`, whose rows LLVM knows by the same name.
+fn vectors(o: &mut Seen) {
+    for a in XMMS {
+        for b in XMMS {
+            let both = format!("xmm{}, xmm{}", a.0, b.0);
+            for &op in Packed::ALL {
+                let name = format!("{op:?}").to_lowercase();
+                match (op, op.has_byte()) {
+                    (_, false) => o.one(format!("{name} {both}"), |x| x.packed(op, a, b)),
+                    (Packed::Cmpps | Packed::Cmppd, _) => {
+                        let kind = &name[3..];
+                        for (k, t) in [(0, "eq"), (1, "lt"), (2, "le"), (3, "unord"), (4, "neq")] {
+                            let text = format!("cmp{t}{kind} {both}");
+                            o.one(text, |x| x.packed_by(op, a, b, k));
+                        }
+                    }
+                    _ => o.one(format!("{name} {both}, 16"), |x| x.packed_by(op, a, b, 16)),
+                }
+            }
+        }
+        let x = format!("xmm{}", a.0);
+        for (s, t) in [(Size::B4, 'd'), (Size::B8, 'q')] {
+            o.one(format!("psll{t} {x}, 9"), |c| {
+                c.shift_lanes(Shift::Shl, s, a, 9)
+            });
+            o.one(format!("psrl{t} {x}, 9"), |c| {
+                c.shift_lanes(Shift::Shr, s, a, 9)
+            });
+        }
+        for r in REGS {
+            for (l, t, s) in [
+                (Lane::B1, 'b', Size::B4),
+                (Lane::B2, 'w', Size::B4),
+                (Lane::B4, 'd', Size::B4),
+                (Lane::B8, 'q', Size::B8),
+            ] {
+                let r_name = name(r, s);
+                let text = format!("pextr{t} {r_name}, {x}, 1");
+                o.one(text, |c| c.lane_to_int(l, r, a, 1));
+                let text = format!("pinsr{t} {x}, {r_name}, 1");
+                o.one(text, |c| c.int_to_lane(l, a, r, 1));
+            }
+        }
+        for m in mems() {
+            let p = place(m);
+            o.one(format!("movups {x}, xmmword ptr {p}"), |c| c.vload(a, m));
+            o.one(format!("movups xmmword ptr {p}, {x}"), |c| c.vstore(m, a));
+        }
     }
 }
 

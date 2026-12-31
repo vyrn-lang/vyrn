@@ -51,7 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
-| `vyrn-x64` | encodes x86-64 instructions for the coming native generator, without an assembler; nothing calls it yet | |
+| `vyrn-x64` | the coming native generator: turns a finished module into an x86-64 object file for the C host, without C code of the program; `vyrn` does not call it yet | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from

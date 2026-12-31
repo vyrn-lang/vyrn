@@ -6,3 +6,11 @@ license = "MIT OR Apache-2.0"
 description = "x86-64 machine code: the encoder of the native generator."
 
 [dependencies]
+# Reads the finished module. `wasmtime` brings the same version, so the lock file gains nothing.
+wasmparser = { version = "0.263", default-features = false, features = ["std", "simd", "features"] }
+
+[dev-dependencies]
+vyrn-codegen = { path = "../vyrn-codegen" }
+wasm-encoder = "0.221"
+# The other engine of `tests/instructions.rs`, built as `vyrn-genwasm` builds it.
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }

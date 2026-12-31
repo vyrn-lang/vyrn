@@ -1,0 +1,2009 @@
+//! The code of one function, in one pass over its instructions.
+//!
+//! The pass holds the module's operand stack as a list of where each value is: a
+//! constant, a local, a register, the flags, or a slot of the frame. A value is
+//! computed when something needs it, so an operation reads its constants and locals
+//! in place. Before a block starts, every value goes to its slot, so all the ways
+//! into the end of a block find the same stack.
+//!
+//! In the code of a module `r15` holds the start of its memory and `r14` its
+//! instance. `r11` and `xmm7` hold nothing between two instructions.
+
+use crate::asm::{
+    Alu, Asm, Bits, Cond, Float, FloatOp, Label, Lane, Mem, Narrow, Reg, Reloc, Round, Shift, Size,
+    Unary, Xmm,
+};
+use crate::homes::{self, is_float, Home};
+use crate::module::Module;
+use wasmparser::{BlockType, MemArg, Operator, ValType};
+
+/// The registers of values between two instructions. A call may change them.
+const TEMPS: [Reg; 6] = [Reg::Rax, Reg::Rcx, Reg::Rdx, Reg::Rsi, Reg::R8, Reg::R9];
+pub(crate) const FLOAT_TEMPS: u8 = 7;
+/// Where the arguments of a call are, the rest on the stack. The first five are C's
+/// second to sixth, so a call of the host moves none of them.
+pub const ARGS: [Reg; 6] = [Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9, Reg::Rax];
+/// Where the results of a call or a block are.
+const RESULTS: [Reg; 6] = [Reg::Rax, Reg::Rdx, Reg::Rcx, Reg::Rsi, Reg::R8, Reg::R9];
+/// Free between two instructions.
+pub(crate) const ROOM: Reg = Reg::R11;
+pub(crate) const FLOAT_ROOM: Xmm = Xmm(7);
+pub const INSTANCE: Reg = Reg::R14;
+pub const MEMORY: Reg = Reg::R15;
+
+/// What the module's code calls beside its functions. `runtime.rs` writes their code.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Helper {
+    Unreachable,
+    DivideByZero,
+    Overflow,
+    Copy,
+    Fill,
+    Grow,
+}
+
+impl Helper {
+    pub const ALL: [Helper; 6] = [
+        Helper::Unreachable,
+        Helper::DivideByZero,
+        Helper::Overflow,
+        Helper::Copy,
+        Helper::Fill,
+        Helper::Grow,
+    ];
+
+    /// The symbol, after those of the module's `funcs` functions.
+    pub fn symbol(self, m: &Module) -> u32 {
+        (m.imports.len() + m.funcs.len()) as u32 + self as u32
+    }
+}
+
+/// A condition the flags hold. Equal floats need two flags.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Test {
+    Is(Cond),
+    FloatsEqual,
+    FloatsDiffer,
+}
+
+impl Test {
+    fn inverse(self) -> Test {
+        match self {
+            Test::Is(c) => Test::Is(c.inverse()),
+            Test::FloatsEqual => Test::FloatsDiffer,
+            Test::FloatsDiffer => Test::FloatsEqual,
+        }
+    }
+}
+
+/// Where a value is. One of 32 bits has zeros above them wherever it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum At {
+    /// The bits of a number.
+    Const(i64),
+    Wide(u128),
+    Local(u32),
+    Reg(Reg),
+    Xmm(Xmm),
+    Flags(Test),
+    /// The slot of its place on the stack.
+    Slot(u32),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Value {
+    pub at: At,
+    pub ty: ValType,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Block,
+    Loop,
+    /// The label is the `else`, until that comes.
+    If(Label),
+}
+
+struct Block {
+    kind: Kind,
+    height: usize,
+    results: Vec<ValType>,
+    label: Label,
+    /// Whether something reaches the end.
+    reached: bool,
+}
+
+pub(crate) struct Gen<'m, 'a> {
+    m: &'m Module<'a>,
+    pub(crate) a: Asm,
+    locals: Vec<ValType>,
+    homes: Vec<Home>,
+    pub(crate) stack: Vec<Value>,
+    blocks: Vec<Block>,
+    /// The temporaries that hold a value, by number.
+    ints: u16,
+    floats: u16,
+    /// The bytes of a slot, 16 where the function has a vector.
+    unit: i32,
+    /// Where the slots of locals start, after the outgoing arguments, and where those
+    /// of the stack do.
+    local_slots: i32,
+    slots: i32,
+    deepest: usize,
+    /// The home the next instruction writes this one's result to.
+    pub(crate) hint: Home,
+    traps: Vec<(Label, Helper)>,
+    dead: bool,
+}
+
+pub struct Code {
+    pub bytes: Vec<u8>,
+    pub relocs: Vec<Reloc>,
+}
+
+fn size(t: ValType) -> Size {
+    if t == ValType::I32 {
+        Size::B4
+    } else {
+        Size::B8
+    }
+}
+
+fn float(t: ValType) -> Float {
+    if t == ValType::F32 {
+        Float::F32
+    } else {
+        Float::F64
+    }
+}
+
+fn is_temp(r: Reg) -> bool {
+    TEMPS.contains(&r)
+}
+
+/// The number of arguments of `params` on the stack.
+fn on_stack(params: &[ValType]) -> Result<usize, String> {
+    let floats = params.iter().filter(|t| is_float(**t)).count();
+    if floats > usize::from(FLOAT_TEMPS) {
+        return Err(format!("a call with {floats} float arguments"));
+    }
+    Ok((params.len() - floats).saturating_sub(ARGS.len()))
+}
+
+/// Writes the module's own function `k`.
+pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
+    let ty = &m.types[m.funcs[k] as usize];
+    let mut locals: Vec<ValType> = ty.params().to_vec();
+    let body = &m.bodies[k];
+    let bad = |e: wasmparser::BinaryReaderError| e.to_string();
+    for l in body.get_locals_reader().map_err(bad)? {
+        let (n, t) = l.map_err(bad)?;
+        locals.extend(std::iter::repeat_n(t, n as usize));
+    }
+    let mut ops = Vec::new();
+    let mut ends: Vec<u32> = Vec::new();
+    let mut open = Vec::new();
+    let mut out = 0;
+    let mut vector = locals.contains(&ValType::V128);
+    for op in body.get_operators_reader().map_err(bad)? {
+        let op = op.map_err(bad)?;
+        let at = ops.len();
+        ends.push(0);
+        match &op {
+            Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => open.push(at),
+            Operator::Else => {
+                let start = open.pop().ok_or("an `else` with no `if`")?;
+                ends[start] = at as u32;
+                open.push(at);
+            }
+            Operator::End => {
+                if let Some(start) = open.pop() {
+                    ends[start] = at as u32;
+                }
+            }
+            Operator::Call { function_index } => {
+                let t = m.func_type(*function_index);
+                out = out.max(on_stack(t.params())?);
+                vector |= t.results().contains(&ValType::V128);
+            }
+            // Every other vector comes from one of these.
+            Operator::V128Load { .. }
+            | Operator::V128Const { .. }
+            | Operator::I8x16Splat
+            | Operator::I16x8Splat
+            | Operator::I32x4Splat
+            | Operator::I64x2Splat
+            | Operator::F32x4Splat
+            | Operator::F64x2Splat => vector = true,
+            _ => {}
+        }
+        ops.push(op);
+    }
+    let found = homes::find(&ops, &ends, &locals, ty.params().len());
+    let unit = if vector { 16 } else { 8 };
+    let first = (8 * out as i32 + unit - 1) & -unit;
+    let mut g = Gen {
+        m,
+        a: Asm::new(),
+        locals,
+        homes: found.of,
+        stack: Vec::new(),
+        blocks: Vec::new(),
+        ints: 0,
+        floats: 0,
+        unit,
+        local_slots: first,
+        slots: first + unit * found.slots as i32,
+        deepest: 0,
+        hint: Home::None,
+        traps: Vec::new(),
+        dead: false,
+    };
+    for &l in &found.zero {
+        g.zero(g.homes[l as usize]);
+    }
+    let leave = g.a.label();
+    g.blocks.push(Block {
+        kind: Kind::Block,
+        height: 0,
+        results: ty.results().to_vec(),
+        label: leave,
+        reached: false,
+    });
+    let mut skip = 0u32;
+    for (at, op) in ops.iter().enumerate() {
+        if g.dead {
+            match op {
+                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => skip += 1,
+                Operator::End if skip > 0 => {
+                    skip -= 1;
+                    continue;
+                }
+                Operator::Else if skip > 0 => continue,
+                Operator::Else | Operator::End => {}
+                _ => continue,
+            }
+            if skip > 0 {
+                continue;
+            }
+        }
+        g.hint = match ops.get(at + 1) {
+            Some(Operator::LocalSet { local_index } | Operator::LocalTee { local_index }) => {
+                match g.homes[*local_index as usize] {
+                    h @ (Home::Int(_) | Home::Float(_)) => h,
+                    _ => Home::None,
+                }
+            }
+            _ => Home::None,
+        };
+        g.op(op)?;
+    }
+
+    // The frame is known only now, so the code around the body comes last.
+    let mut saved: Vec<Reg> = Vec::new();
+    let mut kept: Vec<Xmm> = Vec::new();
+    for h in &g.homes {
+        match h {
+            Home::Int(r) if !saved.contains(r) => saved.push(*r),
+            Home::Float(x) if !kept.contains(x) => kept.push(*x),
+            _ => {}
+        }
+    }
+    let above = g.slots + unit * g.deepest as i32;
+    let mut frame = above + 16 * kept.len() as i32;
+    // A call finds the stack at a multiple of 16.
+    if (frame + 8 * saved.len() as i32) % 16 != 8 {
+        frame += 8;
+    }
+    let stack = Mem::at(Reg::Rsp, 0);
+    let keep = |k: usize| Mem {
+        disp: above + 16 * k as i32,
+        ..stack
+    };
+    for (k, x) in kept.iter().enumerate() {
+        g.a.vload(*x, keep(k));
+    }
+    g.a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, frame);
+    for r in saved.iter().rev() {
+        g.a.pop(*r);
+    }
+    g.a.ret();
+    for (l, h) in std::mem::take(&mut g.traps) {
+        g.a.bind(l);
+        g.a.call(h.symbol(m));
+    }
+    let homes = std::mem::take(&mut g.homes);
+    let (body, relocs) = g.a.finish();
+
+    let mut a = Asm::new();
+    for r in &saved {
+        a.push(*r);
+    }
+    a.alu_imm(Alu::Sub, Size::B8, Reg::Rsp, frame);
+    for (k, x) in kept.iter().enumerate() {
+        a.vstore(keep(k), *x);
+    }
+    let slot = |k: u32| Mem {
+        disp: first + unit * k as i32,
+        ..stack
+    };
+    let (mut ints, mut floats) = (0, 0);
+    for (p, t) in ty.params().iter().enumerate() {
+        if is_float(*t) {
+            let from = Xmm(floats);
+            floats += 1;
+            match homes[p] {
+                Home::Float(x) => a.movaps(x, from),
+                Home::Slot(k) if *t == ValType::V128 => a.vstore(slot(k), from),
+                Home::Slot(k) => a.fstore(float(*t), slot(k), from),
+                _ => {}
+            }
+            continue;
+        }
+        let from = match ARGS.get(ints) {
+            Some(r) => *r,
+            None => {
+                let up = frame + 8 * saved.len() as i32 + 8 + 8 * (ints - ARGS.len()) as i32;
+                a.load(Size::B8, ROOM, Mem { disp: up, ..stack });
+                ROOM
+            }
+        };
+        ints += 1;
+        match homes[p] {
+            Home::Int(r) => a.mov(Size::B8, r, from),
+            Home::Slot(k) => a.store(Size::B8, slot(k), from),
+            _ => {}
+        }
+    }
+    let (mut bytes, _) = a.finish();
+    let start = bytes.len() as u32;
+    bytes.extend(body);
+    let relocs = relocs
+        .into_iter()
+        .map(|r| Reloc {
+            at: r.at + start,
+            ..r
+        })
+        .collect();
+    Ok(Code { bytes, relocs })
+}
+
+impl Gen<'_, '_> {
+    // The registers of values.
+
+    fn slot(&self, k: u32) -> Mem {
+        Mem::at(Reg::Rsp, self.slots + self.unit * k as i32)
+    }
+
+    fn local_slot(&self, k: u32) -> Mem {
+        Mem::at(Reg::Rsp, self.local_slots + self.unit * k as i32)
+    }
+
+    fn zero(&mut self, h: Home) {
+        match h {
+            Home::Int(r) => self.a.alu(Alu::Xor, Size::B4, r, r),
+            Home::Float(x) => self.a.fxor(x, x),
+            Home::Slot(k) => {
+                let to = self.local_slot(k);
+                self.a.store_imm(Size::B8, to, 0);
+                if self.unit == 16 {
+                    let high = Mem {
+                        disp: to.disp + 8,
+                        ..to
+                    };
+                    self.a.store_imm(Size::B8, high, 0);
+                }
+            }
+            Home::None => {}
+        }
+    }
+
+    /// Moves the value at `k` of the stack to its slot. It keeps the flags.
+    fn spill(&mut self, k: usize) {
+        let v = self.stack[k];
+        let to = self.slot(k as u32);
+        match v.at {
+            At::Const(_) | At::Wide(_) | At::Slot(_) => return,
+            At::Reg(r) => {
+                self.a.store(Size::B8, to, r);
+                self.free(r);
+            }
+            At::Xmm(x) => {
+                self.store_float(v.ty, to, x);
+                self.free_float(x);
+            }
+            At::Local(_) if is_float(v.ty) => {
+                self.read_float(v, FLOAT_ROOM);
+                self.store_float(v.ty, to, FLOAT_ROOM);
+            }
+            At::Local(_) => {
+                self.read(v, ROOM);
+                self.a.store(Size::B8, to, ROOM);
+            }
+            At::Flags(_) => unreachable!("the flags outlive an instruction"),
+        }
+        self.stack[k].at = At::Slot(k as u32);
+        self.deepest = self.deepest.max(k + 1);
+    }
+
+    fn store_float(&mut self, t: ValType, to: Mem, x: Xmm) {
+        if t == ValType::V128 {
+            self.a.vstore(to, x);
+        } else {
+            self.a.fstore(float(t), to, x);
+        }
+    }
+
+    /// Moves every value below the top `n` to its slot.
+    fn spill_below(&mut self, n: usize) {
+        for k in 0..self.stack.len() - n {
+            self.spill(k);
+        }
+    }
+
+    /// As [`Gen::spill_below`], but a local stays where it is: a call keeps it.
+    fn spill_temps_below(&mut self, n: usize) {
+        for k in 0..self.stack.len() - n {
+            if matches!(self.stack[k].at, At::Reg(_) | At::Xmm(_)) {
+                self.spill(k);
+            }
+        }
+    }
+
+    pub(crate) fn free(&mut self, r: Reg) {
+        if is_temp(r) {
+            self.ints &= !(1 << r as u8);
+        }
+    }
+
+    pub(crate) fn free_float(&mut self, x: Xmm) {
+        self.floats &= !(1 << x.0);
+    }
+
+    fn alloc(&mut self) -> Reg {
+        if let Some(r) = TEMPS.into_iter().find(|r| self.ints >> *r as u8 & 1 == 0) {
+            self.ints |= 1 << r as u8;
+            return r;
+        }
+        let deep = |v: &Value| matches!(v.at, At::Reg(r) if is_temp(r));
+        let k = self.stack.iter().position(deep);
+        let k = k.expect("an instruction holds fewer values than there are registers");
+        let At::Reg(r) = self.stack[k].at else {
+            unreachable!()
+        };
+        self.spill(k);
+        self.ints |= 1 << r as u8;
+        r
+    }
+
+    pub(crate) fn alloc_float(&mut self) -> Xmm {
+        if let Some(x) = (0..FLOAT_TEMPS).find(|x| self.floats >> x & 1 == 0) {
+            self.floats |= 1 << x;
+            return Xmm(x);
+        }
+        let deep = |v: &Value| matches!(v.at, At::Xmm(x) if x.0 < FLOAT_TEMPS);
+        let k = self.stack.iter().position(deep);
+        let k = k.expect("an instruction holds fewer values than there are registers");
+        let At::Xmm(x) = self.stack[k].at else {
+            unreachable!()
+        };
+        self.spill(k);
+        self.floats |= 1 << x.0;
+        x
+    }
+
+    /// Takes the temporary `r`. No value outside the stack may be in it.
+    fn claim(&mut self, r: Reg) {
+        if self.ints >> r as u8 & 1 != 0 {
+            let k = self.stack.iter().position(|v| v.at == At::Reg(r));
+            self.spill(k.expect("a value on the stack holds the register"));
+        }
+        self.ints |= 1 << r as u8;
+    }
+
+    /// Puts a value in `to`. It keeps the flags.
+    fn read(&mut self, v: Value, to: Reg) {
+        match v.at {
+            At::Const(c) => self.a.mov_imm(to, c),
+            At::Reg(r) if r == to => {}
+            At::Reg(r) => self.a.mov(size(v.ty), to, r),
+            At::Slot(k) => self.a.load(Size::B8, to, self.slot(k)),
+            At::Flags(t) => self.flags_to(t, to),
+            At::Local(l) => match self.homes[l as usize] {
+                Home::Int(r) if r == to => {}
+                Home::Int(r) => self.a.mov(size(v.ty), to, r),
+                Home::Slot(k) => self.a.load(Size::B8, to, self.local_slot(k)),
+                h => unreachable!("a whole number in {h:?}"),
+            },
+            At::Xmm(_) | At::Wide(_) => unreachable!("a whole number in a vector register"),
+        }
+    }
+
+    fn flags_to(&mut self, t: Test, to: Reg) {
+        match t {
+            Test::Is(c) => self.a.set(c, to),
+            Test::FloatsEqual => {
+                self.a.set(Cond::Np, to);
+                self.a.mov_imm(ROOM, 0);
+                self.a.cmov(Cond::Ne, Size::B4, to, ROOM);
+            }
+            Test::FloatsDiffer => {
+                self.a.set(Cond::P, to);
+                self.a.mov_imm(ROOM, 1);
+                self.a.cmov(Cond::Ne, Size::B4, to, ROOM);
+            }
+        }
+    }
+
+    pub(crate) fn read_float(&mut self, v: Value, to: Xmm) {
+        let from = match v.at {
+            At::Const(0) | At::Wide(0) => return self.a.fxor(to, to),
+            At::Const(c) => {
+                self.a.mov_imm(ROOM, c);
+                return self.a.int_to_bits(Size::B8, to, ROOM);
+            }
+            At::Wide(w) => {
+                self.a.mov_imm(ROOM, w as i64);
+                self.a.int_to_bits(Size::B8, to, ROOM);
+                self.a.mov_imm(ROOM, (w >> 64) as i64);
+                return self.a.int_to_lane(Lane::B8, to, ROOM, 1);
+            }
+            At::Xmm(x) => {
+                if x != to {
+                    self.a.movaps(to, x);
+                }
+                return;
+            }
+            At::Slot(k) => self.slot(k),
+            At::Local(l) => match self.homes[l as usize] {
+                Home::Float(x) => {
+                    if x != to {
+                        self.a.movaps(to, x);
+                    }
+                    return;
+                }
+                Home::Slot(k) => self.local_slot(k),
+                h => unreachable!("a float in {h:?}"),
+            },
+            At::Reg(_) | At::Flags(_) => unreachable!("a float in a general register"),
+        };
+        if v.ty == ValType::V128 {
+            self.a.vload(to, from);
+        } else {
+            self.a.fload(float(v.ty), to, from);
+        }
+    }
+
+    pub(crate) fn pop(&mut self) -> Value {
+        self.stack.pop().expect("a value on the stack")
+    }
+
+    /// The register that holds a value taken off the stack: its own, a local's, or a
+    /// temporary it is put in. [`Gen::free`] gives it back.
+    pub(crate) fn int(&mut self, v: Value) -> Reg {
+        match v.at {
+            At::Reg(r) => return r,
+            At::Local(l) => {
+                if let Home::Int(r) = self.homes[l as usize] {
+                    return r;
+                }
+            }
+            _ => {}
+        }
+        let r = self.alloc();
+        self.read(v, r);
+        r
+    }
+
+    pub(crate) fn xmm(&mut self, v: Value) -> Xmm {
+        match v.at {
+            At::Xmm(x) => return x,
+            At::Local(l) => {
+                if let Home::Float(x) = self.homes[l as usize] {
+                    return x;
+                }
+            }
+            _ => {}
+        }
+        let x = self.alloc_float();
+        self.read_float(v, x);
+        x
+    }
+
+    /// Before `h` is written: a value on the stack that would read the local there is
+    /// read now. It keeps the flags.
+    fn vacate(&mut self, h: Home) {
+        for k in 0..self.stack.len() {
+            let v = self.stack[k];
+            let At::Local(l) = v.at else { continue };
+            if self.homes[l as usize] != h {
+                continue;
+            }
+            self.stack[k].at = if is_float(v.ty) {
+                let x = self.alloc_float();
+                self.read_float(v, x);
+                At::Xmm(x)
+            } else {
+                let r = self.alloc();
+                self.read(v, r);
+                At::Reg(r)
+            };
+        }
+    }
+
+    /// The register of a result: the home it goes to next, `reuse` if that is a
+    /// temporary, or a new one.
+    pub(crate) fn to(&mut self, reuse: Option<Reg>) -> Reg {
+        if let Home::Int(r) = self.hint {
+            self.vacate(self.hint);
+            return r;
+        }
+        match reuse {
+            Some(r) if is_temp(r) => r,
+            _ => self.alloc(),
+        }
+    }
+
+    pub(crate) fn to_float(&mut self, reuse: Option<Xmm>) -> Xmm {
+        if let Home::Float(x) = self.hint {
+            self.vacate(self.hint);
+            return x;
+        }
+        match reuse {
+            Some(x) if x.0 < FLOAT_TEMPS => x,
+            _ => self.alloc_float(),
+        }
+    }
+
+    /// Gives back an operand's register, unless the result took it.
+    fn done(&mut self, r: Reg, result: Reg) {
+        if r != result {
+            self.free(r);
+        }
+    }
+
+    pub(crate) fn done_float(&mut self, x: Xmm, result: Xmm) {
+        if x != result {
+            self.free_float(x);
+        }
+    }
+
+    pub(crate) fn push(&mut self, r: Reg, ty: ValType) {
+        self.stack.push(Value { at: At::Reg(r), ty });
+    }
+
+    pub(crate) fn push_float(&mut self, x: Xmm, ty: ValType) {
+        self.stack.push(Value { at: At::Xmm(x), ty });
+    }
+
+    fn push_const(&mut self, c: i64, ty: ValType) {
+        self.stack.push(Value {
+            at: At::Const(c),
+            ty,
+        });
+    }
+
+    pub(crate) fn push_flags(&mut self, t: Test) {
+        self.stack.push(Value {
+            at: At::Flags(t),
+            ty: ValType::I32,
+        });
+    }
+
+    // Results of blocks and arguments of calls.
+
+    /// Moves the top values to `ints` and the first vector registers, and the whole
+    /// numbers past those to the start of the frame. Everything they were in is free
+    /// after, and the values are off the stack.
+    fn place(&mut self, n: usize, ints: &[Reg]) -> Result<(), String> {
+        let values = self.stack.split_off(self.stack.len() - n);
+        let mut moves: Vec<(Reg, Reg)> = Vec::new();
+        let mut float_moves: Vec<(Xmm, Xmm)> = Vec::new();
+        let mut later: Vec<(Value, Reg)> = Vec::new();
+        let mut later_floats: Vec<(Value, Xmm)> = Vec::new();
+        let (mut at, mut floats) = (0, 0);
+        for v in &values {
+            if is_float(v.ty) {
+                let to = Xmm(floats);
+                floats += 1;
+                if to.0 >= FLOAT_TEMPS {
+                    return Err("a block with too many float results".into());
+                }
+                match v.at {
+                    At::Xmm(x) => float_moves.push((to, x)),
+                    _ => later_floats.push((*v, to)),
+                }
+                continue;
+            }
+            match ints.get(at) {
+                Some(&to) => match v.at {
+                    At::Reg(r) => moves.push((to, r)),
+                    _ => later.push((*v, to)),
+                },
+                None => {
+                    let to = Mem::at(Reg::Rsp, 8 * (at - ints.len()) as i32);
+                    let from = match v.at {
+                        At::Reg(r) => r,
+                        _ => {
+                            self.read(*v, ROOM);
+                            ROOM
+                        }
+                    };
+                    self.a.store(Size::B8, to, from);
+                }
+            }
+            at += 1;
+        }
+        while !moves.is_empty() {
+            let free = moves
+                .iter()
+                .position(|(to, _)| !moves.iter().any(|(t, from)| from == to && t != to));
+            match free {
+                Some(k) => {
+                    let (to, from) = moves.swap_remove(k);
+                    if to != from {
+                        self.a.mov(Size::B8, to, from);
+                    }
+                }
+                None => {
+                    let from = moves[0].1;
+                    self.a.mov(Size::B8, ROOM, from);
+                    moves[0].1 = ROOM;
+                }
+            }
+        }
+        while !float_moves.is_empty() {
+            let free = float_moves
+                .iter()
+                .position(|(to, _)| !float_moves.iter().any(|(t, from)| from == to && t != to));
+            match free {
+                Some(k) => {
+                    let (to, from) = float_moves.swap_remove(k);
+                    if to != from {
+                        self.a.movaps(to, from);
+                    }
+                }
+                None => {
+                    let from = float_moves[0].1;
+                    self.a.movaps(FLOAT_ROOM, from);
+                    float_moves[0].1 = FLOAT_ROOM;
+                }
+            }
+        }
+        for (v, to) in later {
+            self.read(v, to);
+        }
+        for (v, to) in later_floats {
+            self.read_float(v, to);
+        }
+        for v in values {
+            match v.at {
+                At::Reg(r) => self.free(r),
+                At::Xmm(x) => self.free_float(x),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The registers in use are those of the stack, and no others.
+    fn recount(&mut self) {
+        (self.ints, self.floats) = (0, 0);
+        for v in &self.stack {
+            match v.at {
+                At::Reg(r) if is_temp(r) => self.ints |= 1 << r as u8,
+                At::Xmm(x) if x.0 < FLOAT_TEMPS => self.floats |= 1 << x.0,
+                _ => {}
+            }
+        }
+    }
+
+    /// Puts the results of a call or a block on the stack, where [`Gen::place`] left them.
+    fn arrive(&mut self, results: &[ValType]) -> Result<(), String> {
+        let (mut ints, mut floats) = (0, 0);
+        for &ty in results {
+            if is_float(ty) {
+                self.push_float(Xmm(floats), ty);
+                floats += 1;
+            } else {
+                let r = RESULTS.get(ints).ok_or("a block with too many results")?;
+                self.push(*r, ty);
+                ints += 1;
+            }
+        }
+        self.recount();
+        Ok(())
+    }
+
+    fn call(&mut self, symbol: u32, params: usize, results: &[ValType]) -> Result<(), String> {
+        self.spill_temps_below(params);
+        self.place(params, &ARGS)?;
+        self.a.call(symbol);
+        self.arrive(results)
+    }
+
+    // Control.
+
+    fn trap(&mut self, h: Helper) -> Label {
+        let l = self.a.label();
+        self.traps.push((l, h));
+        l
+    }
+
+    fn jump_if(&mut self, t: Test, to: Label) {
+        match t {
+            Test::Is(c) => self.a.jcc(c, to),
+            Test::FloatsDiffer => {
+                self.a.jcc(Cond::P, to);
+                self.a.jcc(Cond::Ne, to);
+            }
+            Test::FloatsEqual => {
+                let past = self.a.label();
+                self.a.jcc(Cond::P, past);
+                self.a.jcc(Cond::E, to);
+                self.a.bind(past);
+            }
+        }
+    }
+
+    /// Takes a condition off the stack into the flags.
+    fn condition(&mut self) -> Test {
+        let v = self.pop();
+        if let At::Flags(t) = v.at {
+            return t;
+        }
+        let r = self.int(v);
+        self.a.test(Size::B4, r, r);
+        self.free(r);
+        Test::Is(Cond::Ne)
+    }
+
+    fn open(&mut self, kind: Kind, ty: &BlockType) -> Result<(), String> {
+        let results = match ty {
+            BlockType::Empty => Vec::new(),
+            BlockType::Type(t) => vec![*t],
+            BlockType::FuncType(k) => {
+                let t = &self.m.types[*k as usize];
+                if !t.params().is_empty() {
+                    return Err("a block with parameters".into());
+                }
+                t.results().to_vec()
+            }
+        };
+        let label = self.a.label();
+        if kind == Kind::Loop {
+            self.a.bind(label);
+        }
+        self.blocks.push(Block {
+            kind,
+            height: self.stack.len(),
+            results,
+            label,
+            reached: false,
+        });
+        Ok(())
+    }
+
+    /// The block `depth` levels out, and how many values a jump to it takes.
+    fn target(&mut self, depth: u32) -> (usize, usize) {
+        let k = self.blocks.len() - 1 - depth as usize;
+        let b = &mut self.blocks[k];
+        if b.kind == Kind::Loop {
+            return (k, 0);
+        }
+        b.reached = true;
+        (k, b.results.len())
+    }
+
+    fn jump_out(&mut self, k: usize, n: usize) -> Result<(), String> {
+        self.place(n, &RESULTS)?;
+        let to = self.blocks[k].label;
+        self.a.jmp(to);
+        self.dead = true;
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<(), String> {
+        let b = self.blocks.pop().expect("an open block");
+        if b.kind == Kind::Loop {
+            if self.dead {
+                self.stack.truncate(b.height);
+                self.recount();
+            }
+            return Ok(());
+        }
+        let mut reached = b.reached;
+        if !self.dead {
+            self.place(b.results.len(), &RESULTS)?;
+            reached = true;
+        }
+        if let Kind::If(l) = b.kind {
+            self.a.bind(l);
+            reached = true;
+        }
+        self.a.bind(b.label);
+        self.stack.truncate(b.height);
+        self.dead = !reached;
+        if self.blocks.is_empty() {
+            self.stack.clear();
+            return Ok(());
+        }
+        self.recount();
+        if reached {
+            self.arrive(&b.results)?;
+        }
+        Ok(())
+    }
+
+    // Operations.
+
+    /// `[value + offset]` in the module's memory, and the register to give back.
+    fn address(&mut self, v: Value, arg: &MemArg) -> (Mem, Option<Reg>) {
+        self.address_at(v, arg.offset)
+    }
+
+    fn address_at(&mut self, v: Value, offset: u64) -> (Mem, Option<Reg>) {
+        if let At::Const(c) = v.at {
+            let at = (c as u64).wrapping_add(offset);
+            if let Ok(disp) = i32::try_from(at) {
+                return (Mem::at(MEMORY, disp), None);
+            }
+        }
+        let r = self.int(v);
+        if let Ok(disp) = i32::try_from(offset) {
+            return (Mem::at(MEMORY, disp).plus(r, 0), Some(r));
+        }
+        let t = if is_temp(r) { r } else { self.alloc() };
+        self.a.mov_imm(ROOM, offset as i64);
+        self.a.lea(Size::B8, t, Mem::at(ROOM, 0).plus(r, 0));
+        (Mem::at(MEMORY, 0).plus(t, 0), Some(t))
+    }
+
+    fn load(&mut self, arg: &MemArg, ty: ValType, narrow: Option<(Narrow, bool)>) {
+        let v = self.pop();
+        let (from, r) = self.address(v, arg);
+        let to = self.to(r);
+        match narrow {
+            None => self.a.load(size(ty), to, from),
+            Some((n, signed)) => self.a.load_narrow(signed.then(|| size(ty)), n, to, from),
+        }
+        if let Some(r) = r {
+            self.done(r, to);
+        }
+        self.push(to, ty);
+    }
+
+    fn load_float(&mut self, arg: &MemArg, ty: ValType) {
+        let v = self.pop();
+        let (from, r) = self.address(v, arg);
+        let to = self.to_float(None);
+        if ty == ValType::V128 {
+            self.a.vload(to, from);
+        } else {
+            self.a.fload(float(ty), to, from);
+        }
+        if let Some(r) = r {
+            self.free(r);
+        }
+        self.push_float(to, ty);
+    }
+
+    fn store(&mut self, arg: &MemArg, ty: ValType, narrow: Option<Narrow>) {
+        let v = self.pop();
+        let at = self.pop();
+        if let (At::Const(c), None) = (v.at, narrow) {
+            let small = if ty == ValType::I32 {
+                Some(c as i32)
+            } else {
+                i32::try_from(c).ok()
+            };
+            if let Some(c) = small {
+                let (to, r) = self.address(at, arg);
+                self.a.store_imm(size(ty), to, c);
+                if let Some(r) = r {
+                    self.free(r);
+                }
+                return;
+            }
+        }
+        let from = self.int(v);
+        let (to, r) = self.address(at, arg);
+        match narrow {
+            None => self.a.store(size(ty), to, from),
+            Some(n) => self.a.store_narrow(n, to, from),
+        }
+        self.free(from);
+        if let Some(r) = r {
+            self.free(r);
+        }
+    }
+
+    fn save_float(&mut self, arg: &MemArg, ty: ValType) {
+        let v = self.pop();
+        let at = self.pop();
+        let from = self.xmm(v);
+        let (to, r) = self.address(at, arg);
+        self.store_float(ty, to, from);
+        self.free_float(from);
+        if let Some(r) = r {
+            self.free(r);
+        }
+    }
+
+    /// The constant as an operand of 32 bits, whose sign fills the rest.
+    fn small(v: Value) -> Option<i32> {
+        match v.at {
+            At::Const(c) if v.ty == ValType::I32 => Some(c as i32),
+            At::Const(c) => i32::try_from(c).ok(),
+            _ => None,
+        }
+    }
+
+    fn alu(&mut self, op: Alu, ty: ValType) {
+        let (mut y, mut x) = (self.pop(), self.pop());
+        let swaps = op != Alu::Sub;
+        if swaps && matches!(x.at, At::Const(_)) {
+            std::mem::swap(&mut x, &mut y);
+        }
+        let s = size(ty);
+        let mut a = self.int(x);
+        if let Some(c) = Self::small(y) {
+            let to = self.to(Some(a));
+            let sum = match op {
+                Alu::Add => Some(c),
+                Alu::Sub => c.checked_neg(),
+                _ => None,
+            };
+            match sum {
+                Some(c) if to != a => self.a.lea(s, to, Mem::at(a, c)),
+                _ => {
+                    if to != a {
+                        self.a.mov(s, to, a);
+                    }
+                    self.a.alu_imm(op, s, to, c);
+                }
+            }
+            self.done(a, to);
+            return self.push(to, ty);
+        }
+        let mut b = self.int(y);
+        if swaps && self.hint != Home::Int(a) && (!is_temp(a) || self.hint == Home::Int(b)) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if self.hint == Home::Int(b) && a != b {
+            // `b = a - b`: the result cannot go there before `b` is read.
+            self.hint = Home::None;
+        }
+        let to = self.to(Some(a));
+        if op == Alu::Add && to != a {
+            self.a.lea(s, to, Mem::at(a, 0).plus(b, 0));
+        } else {
+            if to != a {
+                self.a.mov(s, to, a);
+            }
+            self.a.alu(op, s, to, b);
+        }
+        self.done(a, to);
+        self.done(b, to);
+        self.push(to, ty);
+    }
+
+    fn mul(&mut self, ty: ValType) {
+        let (mut y, mut x) = (self.pop(), self.pop());
+        if matches!(x.at, At::Const(_)) {
+            std::mem::swap(&mut x, &mut y);
+        }
+        let s = size(ty);
+        let mut a = self.int(x);
+        if let Some(c) = Self::small(y) {
+            let to = self.to(Some(a));
+            if c > 0 && c & (c - 1) == 0 {
+                if to != a {
+                    self.a.mov(s, to, a);
+                }
+                if c > 1 {
+                    self.a
+                        .shift_imm(Shift::Shl, s, to, c.trailing_zeros() as u8);
+                }
+            } else {
+                self.a.imul_imm(s, to, a, c);
+            }
+            self.done(a, to);
+            return self.push(to, ty);
+        }
+        let mut b = self.int(y);
+        if self.hint != Home::Int(a) && (!is_temp(a) || self.hint == Home::Int(b)) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let to = self.to(Some(a));
+        if to != a {
+            self.a.mov(s, to, a);
+        }
+        self.a.imul(s, to, b);
+        self.done(a, to);
+        self.done(b, to);
+        self.push(to, ty);
+    }
+
+    fn shift(&mut self, op: Shift, ty: ValType) {
+        let (by, v) = (self.pop(), self.pop());
+        let s = size(ty);
+        if let At::Const(c) = by.at {
+            let c = c as u8 & if ty == ValType::I32 { 31 } else { 63 };
+            let a = self.int(v);
+            let to = self.to(Some(a));
+            if to != a {
+                self.a.mov(s, to, a);
+            }
+            if c > 0 {
+                self.a.shift_imm(op, s, to, c);
+            }
+            self.done(a, to);
+            return self.push(to, ty);
+        }
+        // The count goes to `cl`, out of which the other operand moves first.
+        let mut v = v;
+        if v.at == At::Reg(Reg::Rcx) {
+            let r = self.alloc();
+            self.a.mov(Size::B8, r, Reg::Rcx);
+            self.free(Reg::Rcx);
+            v.at = At::Reg(r);
+        }
+        if by.at != At::Reg(Reg::Rcx) {
+            self.claim(Reg::Rcx);
+            self.read(by, Reg::Rcx);
+            if let At::Reg(r) = by.at {
+                self.free(r);
+            }
+        }
+        let a = self.int(v);
+        let to = self.to(Some(a));
+        if to != a {
+            self.a.mov(s, to, a);
+        }
+        self.a.shift_cl(op, s, to);
+        self.done(a, to);
+        self.free(Reg::Rcx);
+        self.push(to, ty);
+    }
+
+    fn divide(&mut self, ty: ValType, signed: bool, rest: bool) {
+        let (by, v) = (self.pop(), self.pop());
+        let s = size(ty);
+        let c = match by.at {
+            At::Const(c) if ty == ValType::I32 && signed => Some(i64::from(c as i32)),
+            At::Const(c) => Some(c),
+            _ => None,
+        };
+        if let Some(c) = c.filter(|c| !signed && *c > 0 && c & (c - 1) == 0) {
+            let a = self.int(v);
+            let to = self.to(Some(a));
+            if rest && i32::try_from(c - 1).is_err() {
+                self.a.mov_imm(ROOM, c - 1);
+                if to != a {
+                    self.a.mov(s, to, a);
+                }
+                self.a.alu(Alu::And, s, to, ROOM);
+            } else {
+                if to != a {
+                    self.a.mov(s, to, a);
+                }
+                if rest {
+                    self.a.alu_imm(Alu::And, s, to, (c - 1) as i32);
+                } else if c > 1 {
+                    self.a
+                        .shift_imm(Shift::Shr, s, to, c.trailing_zeros() as u8);
+                }
+            }
+            self.done(a, to);
+            return self.push(to, ty);
+        }
+        // The divisor stays out of `rax` and `rdx`.
+        let b = match by.at {
+            At::Reg(Reg::Rax | Reg::Rdx) | At::Const(_) | At::Slot(_) => {
+                self.read(by, ROOM);
+                if let At::Reg(r) = by.at {
+                    self.free(r);
+                }
+                ROOM
+            }
+            _ => {
+                let r = self.int(by);
+                if matches!(r, Reg::Rax | Reg::Rdx) {
+                    self.a.mov(Size::B8, ROOM, r);
+                    self.free(r);
+                    ROOM
+                } else {
+                    r
+                }
+            }
+        };
+        if v.at != At::Reg(Reg::Rax) {
+            self.claim(Reg::Rax);
+            self.read(v, Reg::Rax);
+            if let At::Reg(r) = v.at {
+                self.free(r);
+            }
+        }
+        self.claim(Reg::Rdx);
+        if c.is_none_or(|c| c == 0) {
+            let l = self.trap(Helper::DivideByZero);
+            self.a.test(s, b, b);
+            self.a.jcc(Cond::E, l);
+        }
+        let past = self.a.label();
+        if signed {
+            if c.is_none_or(|c| c == -1) {
+                let usual = self.a.label();
+                self.a.alu_imm(Alu::Cmp, s, b, -1);
+                self.a.jcc(Cond::Ne, usual);
+                if rest {
+                    self.a.mov_imm(Reg::Rdx, 0);
+                } else {
+                    let l = self.trap(Helper::Overflow);
+                    self.a.unary(Unary::Neg, s, Reg::Rax);
+                    self.a.jcc(Cond::O, l);
+                }
+                self.a.jmp(past);
+                self.a.bind(usual);
+            }
+            self.a.sign_to_rdx(s);
+            self.a.unary(Unary::Idiv, s, b);
+        } else {
+            self.a.alu(Alu::Xor, Size::B4, Reg::Rdx, Reg::Rdx);
+            self.a.unary(Unary::Div, s, b);
+        }
+        self.a.bind(past);
+        self.free(b);
+        let (to, other) = if rest {
+            (Reg::Rdx, Reg::Rax)
+        } else {
+            (Reg::Rax, Reg::Rdx)
+        };
+        self.free(other);
+        self.push(to, ty);
+    }
+
+    fn compare(&mut self, cond: Cond, ty: ValType) {
+        let (mut y, mut x) = (self.pop(), self.pop());
+        let mut cond = cond;
+        if matches!(x.at, At::Const(_)) && !matches!(y.at, At::Const(_)) {
+            std::mem::swap(&mut x, &mut y);
+            cond = cond.swapped();
+        }
+        let s = size(ty);
+        let a = self.int(x);
+        match Self::small(y) {
+            Some(0) => self.a.test(s, a, a),
+            Some(c) => self.a.alu_imm(Alu::Cmp, s, a, c),
+            None => {
+                let b = self.int(y);
+                self.a.alu(Alu::Cmp, s, a, b);
+                self.free(b);
+            }
+        }
+        self.free(a);
+        self.push_flags(Test::Is(cond));
+    }
+
+    /// Compares two floats. A smaller one is found by asking whether the other is above,
+    /// which a NaN answers with no.
+    fn compare_floats(&mut self, test: Test, swap: bool, ty: ValType) {
+        let (y, x) = (self.pop(), self.pop());
+        let (b, a) = (self.xmm(y), self.xmm(x));
+        let (p, q) = if swap { (b, a) } else { (a, b) };
+        self.a.fcmp(float(ty), p, q);
+        self.free_float(a);
+        self.free_float(b);
+        self.push_flags(test);
+    }
+
+    fn float_op(&mut self, op: FloatOp, ty: ValType) {
+        let (y, x) = (self.pop(), self.pop());
+        let (mut a, mut b) = (self.xmm(x), self.xmm(y));
+        let temp = |x: Xmm| x.0 < FLOAT_TEMPS;
+        let swaps = matches!(op, FloatOp::Add | FloatOp::Mul);
+        if swaps && self.hint != Home::Float(a) && (!temp(a) || self.hint == Home::Float(b)) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if self.hint == Home::Float(b) && a != b {
+            self.hint = Home::None;
+        }
+        let to = self.to_float(Some(a));
+        if to != a {
+            self.a.movaps(to, a);
+        }
+        self.a.float(op, float(ty), to, b);
+        self.done_float(a, to);
+        self.done_float(b, to);
+        self.push_float(to, ty);
+    }
+
+    /// `write(to, from)` on one float.
+    fn float_unary(&mut self, ty: ValType, write: impl FnOnce(&mut Asm, Xmm, Xmm)) {
+        let v = self.pop();
+        let a = self.xmm(v);
+        let to = self.to_float(Some(a));
+        write(&mut self.a, to, a);
+        self.done_float(a, to);
+        self.push_float(to, ty);
+    }
+
+    /// Changes the sign bit, or clears it.
+    fn sign(&mut self, ty: ValType, clear: bool) {
+        let mask = match (ty == ValType::F32, clear) {
+            (true, false) => 1 << 31,
+            (true, true) => (1 << 31) - 1,
+            (false, false) => i64::MIN,
+            (false, true) => i64::MAX,
+        };
+        self.float_unary(ty, |a, to, from| {
+            a.mov_imm(ROOM, mask);
+            a.int_to_bits(Size::B8, FLOAT_ROOM, ROOM);
+            if to != from {
+                a.movaps(to, from);
+            }
+            if clear {
+                a.fand(to, FLOAT_ROOM);
+            } else {
+                a.fxor(to, FLOAT_ROOM);
+            }
+        });
+    }
+
+    fn round(&mut self, mode: Round, ty: ValType) {
+        self.float_unary(ty, |a, to, from| a.round(mode, float(ty), to, from));
+    }
+
+    fn int_unary(&mut self, ty: ValType, write: impl FnOnce(&mut Asm, Reg, Reg)) {
+        let v = self.pop();
+        let a = self.int(v);
+        let to = self.to(Some(a));
+        write(&mut self.a, to, a);
+        self.done(a, to);
+        self.push(to, ty);
+    }
+
+    /// The position of the first or the last bit. `r11` gives the answer for 0.
+    fn scan(&mut self, op: Bits, ty: ValType) {
+        let s = size(ty);
+        let n: i32 = if s == Size::B4 { 32 } else { 64 };
+        self.int_unary(ty, |a, to, from| {
+            let none = if op == Bits::Bsr { 2 * n - 1 } else { n };
+            a.mov_imm(ROOM, i64::from(none));
+            a.bits(op, s, to, from);
+            a.cmov(Cond::E, s, to, ROOM);
+            if op == Bits::Bsr {
+                a.alu_imm(Alu::Xor, s, to, n - 1);
+            }
+        });
+    }
+
+    fn to_float_of(&mut self, from: ValType, ty: ValType, signed: bool) {
+        let v = self.pop();
+        let r = self.int(v);
+        let to = self.to_float(None);
+        self.a.fxor(to, to);
+        let f = float(ty);
+        if signed {
+            self.a.int_to_float(f, size(from), to, r);
+        } else if from == ValType::I32 {
+            self.a.int_to_float(f, Size::B8, to, r);
+        } else {
+            // Past the signed numbers: half of it, with the lost bit kept for the
+            // rounding, and then twice that.
+            let t = self.alloc();
+            let (large, past) = (self.a.label(), self.a.label());
+            self.a.test(Size::B8, r, r);
+            self.a.jcc(Cond::S, large);
+            self.a.int_to_float(f, Size::B8, to, r);
+            self.a.jmp(past);
+            self.a.bind(large);
+            self.a.mov(Size::B8, ROOM, r);
+            self.a.shift_imm(Shift::Shr, Size::B8, ROOM, 1);
+            self.a.mov(Size::B8, t, r);
+            self.a.alu_imm(Alu::And, Size::B8, t, 1);
+            self.a.alu(Alu::Or, Size::B8, ROOM, t);
+            self.a.int_to_float(f, Size::B8, to, ROOM);
+            self.a.float(FloatOp::Add, f, to, to);
+            self.a.bind(past);
+            self.free(t);
+        }
+        self.free(r);
+        self.push_float(to, ty);
+    }
+
+    /// A float cut to a signed whole number: the nearest one where it is out of range,
+    /// and 0 for a NaN.
+    fn cut(&mut self, from: ValType, ty: ValType) {
+        let v = self.pop();
+        let x = self.xmm(v);
+        let to = self.to(None);
+        let (f, s) = (float(from), size(ty));
+        let past = self.a.label();
+        let number = self.a.label();
+        self.a.float_to_int(f, s, to, x);
+        // Only the lowest number, the answer to everything else, overflows here.
+        self.a.alu_imm(Alu::Cmp, s, to, 1);
+        self.a.jcc(Cond::No, past);
+        self.a.fcmp(f, x, x);
+        self.a.jcc(Cond::Np, number);
+        self.a.mov_imm(to, 0);
+        self.a.jmp(past);
+        self.a.bind(number);
+        self.a.fxor(FLOAT_ROOM, FLOAT_ROOM);
+        self.a.fcmp(f, x, FLOAT_ROOM);
+        self.a.jcc(Cond::B, past);
+        let most = if s == Size::B4 {
+            i64::from(i32::MAX)
+        } else {
+            i64::MAX
+        };
+        self.a.mov_imm(to, most);
+        self.a.bind(past);
+        self.free_float(x);
+        self.push(to, ty);
+    }
+
+    /// A float cut to 64 bits without a sign.
+    fn cut_unsigned(&mut self, from: ValType) {
+        let v = self.pop();
+        let x = self.xmm(v);
+        let to = self.to(None);
+        let f = float(from);
+        let (some, large, past) = (self.a.label(), self.a.label(), self.a.label());
+        self.a.fxor(FLOAT_ROOM, FLOAT_ROOM);
+        self.a.fcmp(f, x, FLOAT_ROOM);
+        self.a.jcc(Cond::A, some);
+        self.a.mov_imm(to, 0);
+        self.a.jmp(past);
+        self.a.bind(some);
+        let edge = if f == Float::F32 {
+            i64::from(((1u64 << 63) as f32).to_bits())
+        } else {
+            ((1u64 << 63) as f64).to_bits() as i64
+        };
+        self.a.mov_imm(ROOM, edge);
+        self.a.int_to_bits(Size::B8, FLOAT_ROOM, ROOM);
+        self.a.fcmp(f, x, FLOAT_ROOM);
+        self.a.jcc(Cond::Ae, large);
+        self.a.float_to_int(f, Size::B8, to, x);
+        self.a.jmp(past);
+        self.a.bind(large);
+        let t = self.alloc_float();
+        self.a.movaps(t, x);
+        self.a.float(FloatOp::Sub, f, t, FLOAT_ROOM);
+        self.a.float_to_int(f, Size::B8, to, t);
+        self.free_float(t);
+        // The lowest number says that it is past 2^64.
+        self.a.mov_imm(ROOM, i64::MIN);
+        self.a.alu(Alu::Xor, Size::B8, ROOM, to);
+        self.a.mov(Size::B8, to, ROOM);
+        self.a.jcc(Cond::Ne, past);
+        self.a.mov_imm(to, -1);
+        self.a.bind(past);
+        self.free_float(x);
+        self.push(to, ValType::I64);
+    }
+
+    fn select(&mut self) {
+        let test = self.condition();
+        let (y, x) = (self.pop(), self.pop());
+        if is_float(x.ty) {
+            // `x` in place unless the condition fails.
+            let b = self.xmm(y);
+            let a = self.xmm(x);
+            if self.hint == Home::Float(b) && a != b {
+                self.hint = Home::None;
+            }
+            let to = self.to_float(Some(a));
+            if to != a {
+                self.a.movaps(to, a);
+            }
+            let past = self.a.label();
+            self.jump_if(test, past);
+            self.a.movaps(to, b);
+            self.a.bind(past);
+            self.done_float(a, to);
+            self.done_float(b, to);
+            return self.push_float(to, x.ty);
+        }
+        let b = self.int(y);
+        let a = self.int(x);
+        if self.hint == Home::Int(b) && a != b {
+            self.hint = Home::None;
+        }
+        let to = self.to(Some(a));
+        if to != a {
+            self.a.mov(Size::B8, to, a);
+        }
+        match test {
+            Test::Is(c) => self.a.cmov(c.inverse(), Size::B8, to, b),
+            _ => {
+                let past = self.a.label();
+                self.jump_if(test, past);
+                self.a.mov(Size::B8, to, b);
+                self.a.bind(past);
+            }
+        }
+        self.done(a, to);
+        self.done(b, to);
+        self.push(to, x.ty);
+    }
+
+    fn set(&mut self, l: u32) {
+        let v = self.pop();
+        let h = self.homes[l as usize];
+        if v.at == At::Local(l) {
+            return;
+        }
+        self.vacate(h);
+        match h {
+            Home::Int(r) => self.read(v, r),
+            Home::Float(x) => self.read_float(v, x),
+            Home::Slot(k) if is_float(v.ty) => {
+                let x = self.xmm(v);
+                let to = self.local_slot(k);
+                self.store_float(v.ty, to, x);
+                return self.free_float(x);
+            }
+            Home::Slot(k) => {
+                let to = self.local_slot(k);
+                if let At::Const(c) = v.at {
+                    if let Ok(c) = i32::try_from(c) {
+                        return self.a.store_imm(Size::B8, to, c);
+                    }
+                }
+                let r = self.int(v);
+                self.a.store(Size::B8, to, r);
+                return self.free(r);
+            }
+            Home::None => {}
+        }
+        match v.at {
+            At::Reg(r) => self.free(r),
+            At::Xmm(x) => self.free_float(x),
+            _ => {}
+        }
+    }
+
+    /// Copies up to 64 bytes: all of them are read before one is written.
+    fn copy_few(&mut self, n: i32) {
+        let (from, to) = (self.pop(), self.pop());
+        let (from, a) = self.address_at(from, 0);
+        let (to, b) = self.address_at(to, 0);
+        let by = |m: Mem, k: i32| Mem {
+            disp: m.disp + k,
+            ..m
+        };
+        // The last piece may cover bytes of the one before.
+        let piece = [16, 8, 4].into_iter().find(|p| *p <= n);
+        match piece {
+            Some(p) => {
+                let mut places: Vec<i32> = (0..n / p).map(|k| k * p).collect();
+                if n % p != 0 {
+                    places.push(n - p);
+                }
+                let regs: Vec<Xmm> = places.iter().map(|_| self.alloc_float()).collect();
+                for (x, k) in regs.iter().zip(&places) {
+                    match p {
+                        16 => self.a.vload(*x, by(from, *k)),
+                        8 => self.a.fload(Float::F64, *x, by(from, *k)),
+                        _ => self.a.fload(Float::F32, *x, by(from, *k)),
+                    }
+                }
+                for (x, k) in regs.iter().zip(&places) {
+                    match p {
+                        16 => self.a.vstore(by(to, *k), *x),
+                        8 => self.a.fstore(Float::F64, by(to, *k), *x),
+                        _ => self.a.fstore(Float::F32, by(to, *k), *x),
+                    }
+                }
+                regs.into_iter().for_each(|x| self.free_float(x));
+            }
+            None => {
+                let regs: Vec<Reg> = (0..n).map(|_| self.alloc()).collect();
+                for (r, k) in regs.iter().zip(0..) {
+                    self.a.load_narrow(None, Narrow::B1, *r, by(from, k));
+                }
+                for (r, k) in regs.iter().zip(0..) {
+                    self.a.store_narrow(Narrow::B1, by(to, k), *r);
+                }
+                regs.into_iter().for_each(|r| self.free(r));
+            }
+        }
+        a.into_iter().chain(b).for_each(|r| self.free(r));
+    }
+
+    fn op(&mut self, op: &Operator) -> Result<(), String> {
+        use Operator as O;
+        use ValType::{F32, F64, I32, I64};
+        // A comparison stays in the flags only for what reads them next.
+        let top = self.stack.len().wrapping_sub(1);
+        if let Some(Value {
+            at: At::Flags(t), ..
+        }) = self.stack.last().copied()
+        {
+            if !matches!(op, O::BrIf { .. } | O::If { .. } | O::I32Eqz | O::Select) {
+                let r = self.alloc();
+                self.flags_to(t, r);
+                self.stack[top].at = At::Reg(r);
+            }
+        }
+        match op {
+            O::Nop => {}
+            O::Unreachable => {
+                self.a.call(Helper::Unreachable.symbol(self.m));
+                self.dead = true;
+            }
+            O::Block { blockty } => {
+                self.spill_below(0);
+                self.open(Kind::Block, blockty)?;
+            }
+            O::Loop { blockty } => {
+                self.spill_below(0);
+                self.open(Kind::Loop, blockty)?;
+            }
+            O::If { blockty } => {
+                let t = self.condition();
+                self.spill_below(0);
+                let other = self.a.label();
+                self.jump_if(t.inverse(), other);
+                self.open(Kind::If(other), blockty)?;
+            }
+            O::Else => {
+                let k = self.blocks.len() - 1;
+                let n = self.blocks[k].results.len();
+                if !self.dead {
+                    self.blocks[k].reached = true;
+                    self.jump_out(k, n)?;
+                }
+                let b = &mut self.blocks[k];
+                let Kind::If(other) = b.kind else {
+                    return Err("an `else` with no `if`".into());
+                };
+                b.kind = Kind::Block;
+                self.stack.truncate(b.height);
+                self.a.bind(other);
+                self.recount();
+                self.dead = false;
+            }
+            O::End => self.end()?,
+            O::Br { relative_depth } => {
+                let (k, n) = self.target(*relative_depth);
+                self.jump_out(k, n)?;
+            }
+            O::Return => {
+                let (k, n) = self.target(self.blocks.len() as u32 - 1);
+                self.jump_out(k, n)?;
+            }
+            O::BrIf { relative_depth } => {
+                let t = self.condition();
+                let (k, n) = self.target(*relative_depth);
+                let label = self.blocks[k].label;
+                if n == 0 {
+                    self.jump_if(t, label);
+                } else {
+                    // Without the jump the values stay where they are.
+                    let past = self.a.label();
+                    self.jump_if(t.inverse(), past);
+                    let (stack, ints, floats) = (self.stack.clone(), self.ints, self.floats);
+                    self.place(n, &RESULTS)?;
+                    self.a.jmp(label);
+                    self.a.bind(past);
+                    (self.stack, self.ints, self.floats) = (stack, ints, floats);
+                }
+            }
+            O::BrTable { targets } => {
+                let v = self.pop();
+                let mut to = Vec::new();
+                for t in targets.targets().chain([Ok(targets.default())]) {
+                    let (k, n) = self.target(t.map_err(|e| e.to_string())?);
+                    if n > 0 {
+                        return Err("a table of jumps with values".into());
+                    }
+                    to.push(self.blocks[k].label);
+                }
+                let last = to.pop().expect("a default");
+                let mut r = self.int(v);
+                if !is_temp(r) {
+                    let t = self.alloc();
+                    self.a.mov(Size::B4, t, r);
+                    r = t;
+                }
+                self.a.alu_imm(Alu::Cmp, Size::B4, r, to.len() as i32);
+                self.a.jcc(Cond::Ae, last);
+                self.a.jump_table(r, ROOM, &to);
+                self.free(r);
+                self.dead = true;
+            }
+            O::Call { function_index } => {
+                let t = self.m.func_type(*function_index);
+                self.call(*function_index, t.params().len(), t.results())?;
+            }
+            O::Drop => match self.pop().at {
+                At::Reg(r) => self.free(r),
+                At::Xmm(x) => self.free_float(x),
+                _ => {}
+            },
+            O::Select => self.select(),
+            O::LocalGet { local_index } => self.stack.push(Value {
+                at: At::Local(*local_index),
+                ty: self.locals[*local_index as usize],
+            }),
+            O::LocalSet { local_index } => self.set(*local_index),
+            O::LocalTee { local_index } => {
+                self.set(*local_index);
+                self.stack.push(Value {
+                    at: At::Local(*local_index),
+                    ty: self.locals[*local_index as usize],
+                });
+            }
+            O::GlobalGet { global_index } => {
+                let ty = self.m.globals[*global_index as usize].ty;
+                if is_float(ty) {
+                    return Err("a global float".into());
+                }
+                let to = self.to(None);
+                self.a.load(size(ty), to, global(*global_index));
+                self.push(to, ty);
+            }
+            O::GlobalSet { global_index } => {
+                let v = self.pop();
+                if is_float(v.ty) {
+                    return Err("a global float".into());
+                }
+                let r = self.int(v);
+                self.a.store(Size::B8, global(*global_index), r);
+                self.free(r);
+            }
+
+            O::I32Load { memarg } => self.load(memarg, I32, None),
+            O::I64Load { memarg } => self.load(memarg, I64, None),
+            O::I32Load8U { memarg } => self.load(memarg, I32, Some((Narrow::B1, false))),
+            O::I32Load8S { memarg } => self.load(memarg, I32, Some((Narrow::B1, true))),
+            O::I32Load16U { memarg } => self.load(memarg, I32, Some((Narrow::B2, false))),
+            O::I32Load16S { memarg } => self.load(memarg, I32, Some((Narrow::B2, true))),
+            O::I64Load8U { memarg } => self.load(memarg, I64, Some((Narrow::B1, false))),
+            O::I64Load8S { memarg } => self.load(memarg, I64, Some((Narrow::B1, true))),
+            O::I64Load16U { memarg } => self.load(memarg, I64, Some((Narrow::B2, false))),
+            O::I64Load16S { memarg } => self.load(memarg, I64, Some((Narrow::B2, true))),
+            O::I64Load32U { memarg } => self.load(memarg, I64, Some((Narrow::B4, false))),
+            O::I64Load32S { memarg } => self.load(memarg, I64, Some((Narrow::B4, true))),
+            O::I32Store { memarg } => self.store(memarg, I32, None),
+            O::I64Store { memarg } => self.store(memarg, I64, None),
+            O::I32Store8 { memarg } | O::I64Store8 { memarg } => {
+                self.store(memarg, I32, Some(Narrow::B1));
+            }
+            O::I32Store16 { memarg } | O::I64Store16 { memarg } => {
+                self.store(memarg, I32, Some(Narrow::B2));
+            }
+            O::I64Store32 { memarg } => self.store(memarg, I32, Some(Narrow::B4)),
+            O::F32Load { memarg } => self.load_float(memarg, F32),
+            O::F64Load { memarg } => self.load_float(memarg, F64),
+            O::V128Load { memarg } => self.load_float(memarg, ValType::V128),
+            O::F32Store { memarg } => self.save_float(memarg, F32),
+            O::F64Store { memarg } => self.save_float(memarg, F64),
+            O::V128Store { memarg } => self.save_float(memarg, ValType::V128),
+            O::MemorySize { .. } => {
+                let ty = if self.m.wide { I64 } else { I32 };
+                let to = self.to(None);
+                self.a.load(size(ty), to, Mem::at(INSTANCE, PAGES));
+                self.push(to, ty);
+            }
+            O::MemoryGrow { .. } => {
+                let ty = if self.m.wide { I64 } else { I32 };
+                self.call(Helper::Grow.symbol(self.m), 1, &[ty])?;
+            }
+            O::MemoryCopy { .. } => match self.stack.last().map(|v| v.at) {
+                Some(At::Const(n @ 1..=64)) => {
+                    self.pop();
+                    self.copy_few(n as i32);
+                }
+                _ => self.call(Helper::Copy.symbol(self.m), 3, &[])?,
+            },
+            O::MemoryFill { .. } => self.call(Helper::Fill.symbol(self.m), 3, &[])?,
+
+            O::I32Const { value } => self.push_const(i64::from(*value as u32), I32),
+            O::I64Const { value } => self.push_const(*value, I64),
+            O::F32Const { value } => self.push_const(i64::from(value.bits()), F32),
+            O::F64Const { value } => self.push_const(value.bits() as i64, F64),
+            O::V128Const { value } => self.stack.push(Value {
+                at: At::Wide(u128::from_le_bytes(*value.bytes())),
+                ty: ValType::V128,
+            }),
+
+            O::I32Eqz => {
+                if let At::Flags(t) = self.stack[top].at {
+                    self.stack[top].at = At::Flags(t.inverse());
+                } else {
+                    self.push_const(0, I32);
+                    self.compare(Cond::E, I32);
+                }
+            }
+            O::I64Eqz => {
+                self.push_const(0, I64);
+                self.compare(Cond::E, I64);
+            }
+            O::I32Eq => self.compare(Cond::E, I32),
+            O::I32Ne => self.compare(Cond::Ne, I32),
+            O::I32LtS => self.compare(Cond::L, I32),
+            O::I32LtU => self.compare(Cond::B, I32),
+            O::I32GtS => self.compare(Cond::G, I32),
+            O::I32GtU => self.compare(Cond::A, I32),
+            O::I32LeS => self.compare(Cond::Le, I32),
+            O::I32LeU => self.compare(Cond::Be, I32),
+            O::I32GeS => self.compare(Cond::Ge, I32),
+            O::I32GeU => self.compare(Cond::Ae, I32),
+            O::I64Eq => self.compare(Cond::E, I64),
+            O::I64Ne => self.compare(Cond::Ne, I64),
+            O::I64LtS => self.compare(Cond::L, I64),
+            O::I64LtU => self.compare(Cond::B, I64),
+            O::I64GtS => self.compare(Cond::G, I64),
+            O::I64GtU => self.compare(Cond::A, I64),
+            O::I64LeS => self.compare(Cond::Le, I64),
+            O::I64LeU => self.compare(Cond::Be, I64),
+            O::I64GeS => self.compare(Cond::Ge, I64),
+            O::I64GeU => self.compare(Cond::Ae, I64),
+            O::F32Eq => self.compare_floats(Test::FloatsEqual, false, F32),
+            O::F32Ne => self.compare_floats(Test::FloatsDiffer, false, F32),
+            O::F32Lt => self.compare_floats(Test::Is(Cond::A), true, F32),
+            O::F32Gt => self.compare_floats(Test::Is(Cond::A), false, F32),
+            O::F32Le => self.compare_floats(Test::Is(Cond::Ae), true, F32),
+            O::F32Ge => self.compare_floats(Test::Is(Cond::Ae), false, F32),
+            O::F64Eq => self.compare_floats(Test::FloatsEqual, false, F64),
+            O::F64Ne => self.compare_floats(Test::FloatsDiffer, false, F64),
+            O::F64Lt => self.compare_floats(Test::Is(Cond::A), true, F64),
+            O::F64Gt => self.compare_floats(Test::Is(Cond::A), false, F64),
+            O::F64Le => self.compare_floats(Test::Is(Cond::Ae), true, F64),
+            O::F64Ge => self.compare_floats(Test::Is(Cond::Ae), false, F64),
+
+            O::I32Add => self.alu(Alu::Add, I32),
+            O::I32Sub => self.alu(Alu::Sub, I32),
+            O::I32And => self.alu(Alu::And, I32),
+            O::I32Or => self.alu(Alu::Or, I32),
+            O::I32Xor => self.alu(Alu::Xor, I32),
+            O::I64Add => self.alu(Alu::Add, I64),
+            O::I64Sub => self.alu(Alu::Sub, I64),
+            O::I64And => self.alu(Alu::And, I64),
+            O::I64Or => self.alu(Alu::Or, I64),
+            O::I64Xor => self.alu(Alu::Xor, I64),
+            O::I32Mul => self.mul(I32),
+            O::I64Mul => self.mul(I64),
+            O::I32Shl => self.shift(Shift::Shl, I32),
+            O::I32ShrS => self.shift(Shift::Sar, I32),
+            O::I32ShrU => self.shift(Shift::Shr, I32),
+            O::I32Rotl => self.shift(Shift::Rol, I32),
+            O::I32Rotr => self.shift(Shift::Ror, I32),
+            O::I64Shl => self.shift(Shift::Shl, I64),
+            O::I64ShrS => self.shift(Shift::Sar, I64),
+            O::I64ShrU => self.shift(Shift::Shr, I64),
+            O::I64Rotl => self.shift(Shift::Rol, I64),
+            O::I64Rotr => self.shift(Shift::Ror, I64),
+            O::I32DivS => self.divide(I32, true, false),
+            O::I32DivU => self.divide(I32, false, false),
+            O::I32RemS => self.divide(I32, true, true),
+            O::I32RemU => self.divide(I32, false, true),
+            O::I64DivS => self.divide(I64, true, false),
+            O::I64DivU => self.divide(I64, false, false),
+            O::I64RemS => self.divide(I64, true, true),
+            O::I64RemU => self.divide(I64, false, true),
+            O::I32Clz => self.scan(Bits::Bsr, I32),
+            O::I64Clz => self.scan(Bits::Bsr, I64),
+            O::I32Ctz => self.scan(Bits::Bsf, I32),
+            O::I64Ctz => self.scan(Bits::Bsf, I64),
+            O::I32Popcnt => {
+                self.int_unary(I32, |a, to, r| a.bits(Bits::Popcnt, Size::B4, to, r));
+            }
+            O::I64Popcnt => {
+                self.int_unary(I64, |a, to, r| a.bits(Bits::Popcnt, Size::B8, to, r));
+            }
+            O::I32Extend8S => self.widen(I32, Narrow::B1),
+            O::I32Extend16S => self.widen(I32, Narrow::B2),
+            O::I64Extend8S => self.widen(I64, Narrow::B1),
+            O::I64Extend16S => self.widen(I64, Narrow::B2),
+            O::I64Extend32S | O::I64ExtendI32S => self.widen(I64, Narrow::B4),
+            O::I64ExtendI32U => {
+                // The upper half holds zeros already.
+                self.stack[top].ty = I64;
+            }
+            O::I32WrapI64 => match self.stack[top].at {
+                At::Const(c) => {
+                    self.stack[top] = Value {
+                        at: At::Const(i64::from(c as u32)),
+                        ty: I32,
+                    };
+                }
+                _ => self.int_unary(I32, |a, to, r| a.mov(Size::B4, to, r)),
+            },
+
+            O::F32Add => self.float_op(FloatOp::Add, F32),
+            O::F32Sub => self.float_op(FloatOp::Sub, F32),
+            O::F32Mul => self.float_op(FloatOp::Mul, F32),
+            O::F32Div => self.float_op(FloatOp::Div, F32),
+            O::F64Add => self.float_op(FloatOp::Add, F64),
+            O::F64Sub => self.float_op(FloatOp::Sub, F64),
+            O::F64Mul => self.float_op(FloatOp::Mul, F64),
+            O::F64Div => self.float_op(FloatOp::Div, F64),
+            O::F32Sqrt => {
+                self.float_unary(F32, |a, to, x| a.float(FloatOp::Sqrt, Float::F32, to, x));
+            }
+            O::F64Sqrt => {
+                self.float_unary(F64, |a, to, x| a.float(FloatOp::Sqrt, Float::F64, to, x));
+            }
+            O::F32Neg => self.sign(F32, false),
+            O::F64Neg => self.sign(F64, false),
+            O::F32Abs => self.sign(F32, true),
+            O::F64Abs => self.sign(F64, true),
+            O::F32Floor => self.round(Round::Down, F32),
+            O::F64Floor => self.round(Round::Down, F64),
+            O::F32Ceil => self.round(Round::Up, F32),
+            O::F64Ceil => self.round(Round::Up, F64),
+            O::F32Trunc => self.round(Round::Zero, F32),
+            O::F64Trunc => self.round(Round::Zero, F64),
+            O::F32Nearest => self.round(Round::Nearest, F32),
+            O::F64Nearest => self.round(Round::Nearest, F64),
+            O::F32DemoteF64 => {
+                self.float_unary(F32, |a, to, x| a.float_to_float(Float::F64, to, x));
+            }
+            O::F64PromoteF32 => {
+                self.float_unary(F64, |a, to, x| a.float_to_float(Float::F32, to, x));
+            }
+            O::F32ConvertI32S => self.to_float_of(I32, F32, true),
+            O::F32ConvertI32U => self.to_float_of(I32, F32, false),
+            O::F32ConvertI64S => self.to_float_of(I64, F32, true),
+            O::F32ConvertI64U => self.to_float_of(I64, F32, false),
+            O::F64ConvertI32S => self.to_float_of(I32, F64, true),
+            O::F64ConvertI32U => self.to_float_of(I32, F64, false),
+            O::F64ConvertI64S => self.to_float_of(I64, F64, true),
+            O::F64ConvertI64U => self.to_float_of(I64, F64, false),
+            O::I32TruncSatF32S => self.cut(F32, I32),
+            O::I32TruncSatF64S => self.cut(F64, I32),
+            O::I64TruncSatF32S => self.cut(F32, I64),
+            O::I64TruncSatF64S => self.cut(F64, I64),
+            O::I64TruncSatF32U => self.cut_unsigned(F32),
+            O::I64TruncSatF64U => self.cut_unsigned(F64),
+            O::I32ReinterpretF32 => self.bits_of(I32),
+            O::I64ReinterpretF64 => self.bits_of(I64),
+            O::F32ReinterpretI32 => self.float_of_bits(I32, F32),
+            O::F64ReinterpretI64 => self.float_of_bits(I64, F64),
+            other => return self.vector_op(other),
+        }
+        Ok(())
+    }
+
+    fn widen(&mut self, ty: ValType, from: Narrow) {
+        self.int_unary(ty, |a, to, r| a.extend(Some(size(ty)), from, to, r));
+    }
+
+    fn bits_of(&mut self, ty: ValType) {
+        let v = self.pop();
+        let x = self.xmm(v);
+        let to = self.to(None);
+        self.a.bits_to_int(size(ty), to, x);
+        self.free_float(x);
+        self.push(to, ty);
+    }
+
+    fn float_of_bits(&mut self, from: ValType, ty: ValType) {
+        let v = self.pop();
+        if let At::Const(c) = v.at {
+            return self.push_const(c, ty);
+        }
+        let r = self.int(v);
+        let to = self.to_float(None);
+        self.a.int_to_bits(size(from), to, r);
+        self.free(r);
+        self.push_float(to, ty);
+    }
+}
+
+/// Where the instance holds the memory's size in pages (`object.rs` lays it out).
+pub const PAGES: i32 = 24;
+/// Where its first global is, each 8 bytes.
+pub const GLOBALS: i32 = 56;
+
+fn global(k: u32) -> Mem {
+    Mem::at(INSTANCE, GLOBALS + 8 * k as i32)
+}

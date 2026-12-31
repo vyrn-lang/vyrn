@@ -4,6 +4,8 @@
 //! since its distance is not known; a jump back takes the short form where it
 //! reaches. `tests/encodings.rs` holds each form against LLVM's assembler.
 
+use crate::packed::Packed;
+
 /// A general register, by its number in the encoding.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord)]
 #[repr(u8)]
@@ -50,6 +52,15 @@ pub enum Narrow {
 pub enum Float {
     F32,
     F64,
+}
+
+/// The width of a whole number in a vector.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lane {
+    B1,
+    B2,
+    B4,
+    B8,
 }
 
 /// `[base + index * 2^shift + disp]`.
@@ -238,6 +249,8 @@ pub struct Asm {
     /// Jumps to a label not bound yet: the end of the 32-bit field, and the label.
     jumps: Vec<(u32, Label)>,
     relocs: Vec<Reloc>,
+    /// Cells of jump tables: where, the start of the table, and the label.
+    cells: Vec<(u32, u32, Label)>,
 }
 
 impl Asm {
@@ -257,6 +270,12 @@ impl Asm {
             let to = self.labels[l.0 as usize];
             assert!(to != UNBOUND, "a jump to a label with no place");
             self.patch(end, to);
+        }
+        for (at, start, l) in std::mem::take(&mut self.cells) {
+            let to = self.labels[l.0 as usize];
+            assert!(to != UNBOUND, "a table's label with no place");
+            let at = at as usize;
+            self.code[at..at + 4].copy_from_slice(&to.wrapping_sub(start).to_le_bytes());
         }
         (self.code, self.relocs)
     }
@@ -561,6 +580,15 @@ impl Asm {
         self.sse(float, 0x11, from.0, Rm::M(to));
     }
 
+    /// All 16 bytes, at any address.
+    pub fn vload(&mut self, to: Xmm, from: Mem) {
+        self.op(None, false, &[0x0F, 0x10], to.0, Rm::M(from), false);
+    }
+
+    pub fn vstore(&mut self, to: Mem, from: Xmm) {
+        self.op(None, false, &[0x0F, 0x11], from.0, Rm::M(to), false);
+    }
+
     pub fn float(&mut self, op: FloatOp, float: Float, to: Xmm, from: Xmm) {
         self.sse(float, op as u8, to.0, Rm::R(from.0));
     }
@@ -650,6 +678,72 @@ impl Asm {
         self.op(None, false, &[0x0F, 0x54], to.0, Rm::R(from.0), false);
     }
 
+    /// Copies `rcx` bytes from `[rsi]` to `[rdi]`, upwards.
+    pub fn rep_movsb(&mut self) {
+        self.code.extend([0xF3, 0xA4]);
+    }
+
+    /// Writes `al` to `rcx` bytes from `[rdi]` up.
+    pub fn rep_stosb(&mut self) {
+        self.code.extend([0xF3, 0xAA]);
+    }
+
+    // Vectors.
+
+    pub fn packed(&mut self, op: Packed, to: Xmm, from: Xmm) {
+        assert!(!op.has_byte(), "{op:?} takes a byte");
+        let (prefix, opcode) = op.form();
+        let prefix = (prefix != 0).then_some(prefix);
+        self.op(prefix, false, opcode, to.0, Rm::R(from.0), false);
+    }
+
+    /// As [`Asm::packed`], for the operations with a byte.
+    pub fn packed_by(&mut self, op: Packed, to: Xmm, from: Xmm, by: u8) {
+        assert!(op.has_byte(), "{op:?} takes no byte");
+        let (prefix, opcode) = op.form();
+        let prefix = (prefix != 0).then_some(prefix);
+        self.op(prefix, false, opcode, to.0, Rm::R(from.0), false);
+        self.code.push(by);
+    }
+
+    /// Shifts the lanes of 32 or 64 bits.
+    pub fn shift_lanes(&mut self, op: Shift, lane: Size, x: Xmm, by: u8) {
+        let opcode = match lane {
+            Size::B4 => 0x72,
+            Size::B8 => 0x73,
+        };
+        let part = match op {
+            Shift::Shl => 6,
+            Shift::Shr => 2,
+            _ => panic!("lanes shift with zeros here, not by {op:?}"),
+        };
+        self.op(Some(0x66), false, &[0x0F, opcode], part, Rm::R(x.0), false);
+        self.code.push(by);
+    }
+
+    /// The whole number at `lane`, with zeros above it.
+    pub fn lane_to_int(&mut self, lane: Lane, to: Reg, from: Xmm, k: u8) {
+        let (opcode, wide): (&[u8], bool) = match lane {
+            Lane::B1 => (&[0x0F, 0x3A, 0x14], false),
+            Lane::B2 => (&[0x0F, 0x3A, 0x15], false),
+            Lane::B4 => (&[0x0F, 0x3A, 0x16], false),
+            Lane::B8 => (&[0x0F, 0x3A, 0x16], true),
+        };
+        self.op(Some(0x66), wide, opcode, from.0, Rm::R(to as u8), false);
+        self.code.push(k);
+    }
+
+    pub fn int_to_lane(&mut self, lane: Lane, to: Xmm, from: Reg, k: u8) {
+        let (opcode, wide): (&[u8], bool) = match lane {
+            Lane::B1 => (&[0x0F, 0x3A, 0x20], false),
+            Lane::B2 => (&[0x0F, 0xC4], false),
+            Lane::B4 => (&[0x0F, 0x3A, 0x22], false),
+            Lane::B8 => (&[0x0F, 0x3A, 0x22], true),
+        };
+        self.op(Some(0x66), wide, opcode, to.0, Rm::R(from as u8), false);
+        self.code.push(k);
+    }
+
     // Control.
 
     pub fn label(&mut self) -> Label {
@@ -689,6 +783,27 @@ impl Asm {
         match target {
             UNBOUND => self.jumps.push((end, to)),
             at => self.patch(end, at),
+        }
+    }
+
+    /// Jumps to `to[index]`. `index` must be in range, and holds nothing after, as `room`.
+    pub fn jump_table(&mut self, index: Reg, room: Reg, to: &[Label]) {
+        let table = self.label();
+        let r = room as u8;
+        self.code
+            .extend([0x48 | (r >> 3) << 2, 0x8D, (r & 7) << 3 | 5]);
+        self.code.extend([0; 4]);
+        let end = self.here();
+        self.jumps.push((end, table));
+        let cell = Mem::at(room, 0).plus(index, 2);
+        self.load_narrow(Some(Size::B8), Narrow::B4, index, cell);
+        self.alu(Alu::Add, Size::B8, room, index);
+        self.jmp_reg(room);
+        self.bind(table);
+        let start = self.here();
+        for &l in to {
+            self.cells.push((self.here(), start, l));
+            self.code.extend([0; 4]);
         }
     }
 
