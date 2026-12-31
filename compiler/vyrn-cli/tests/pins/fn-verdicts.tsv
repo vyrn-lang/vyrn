@@ -941,6 +941,61 @@ examples/intsizes.vyrn	total	yes	yes, emulated Int64
 examples/intsizes.vyrn	widen	yes	yes, emulated Int64
 examples/isort.vyrn	main	yes	yes, emulated Int64
 examples/jchain.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
+examples/joinedcalls.vyrn	squares	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	names	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	grown	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	bits	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	shares	no, it keeps a division check	no, its effect set is alloc
+examples/joinedcalls.vyrn	share	no, it keeps a division check	yes, emulated Int64
+examples/joinedcalls.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedcalls.vyrn	bothTwice	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	early	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	texts	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	appended	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	records	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	inALoop	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedcalls.vyrn	writesIt	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedcalls.vyrn	prints	yes	no, its effect set is alloc, write-output
+examples/joinedcalls.vyrn	fails	no, it calls `shares`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedcalls.vyrn	failsQuietly	no, it calls `shares`, which is not trap-free	no, its effect set is alloc
+examples/joinedcalls.vyrn	chained	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	named	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	lined	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedcalls.vyrn	filed	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	oddBits	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	someFiled	yes	no, its effect set is alloc
+examples/joinedcalls.vyrn	callsWhatFails	no, it calls `share`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/joinedloops.vyrn	note	yes	no, its effect set is module-state
+examples/joinedloops.vyrn	double	yes	yes, emulated Int64
+examples/joinedloops.vyrn	odd	yes	yes, emulated Int64
+examples/joinedloops.vyrn	skips	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	texts	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	joinedText	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	prints	yes	no, its effect set is alloc, write-output
+examples/joinedloops.vyrn	readerPrints	yes	no, its effect set is alloc, write-output
+examples/joinedloops.vyrn	makerPrints	yes	no, its effect set is alloc, write-output
+examples/joinedloops.vyrn	failsAfter	no, it keeps a division check	no, its effect set is alloc, write-output
+examples/joinedloops.vyrn	shares	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	last	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	after	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	early	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	itself	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	again	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	twice	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	keeps	no, it keeps an index check	no, its effect set is alloc
+examples/joinedloops.vyrn	nested	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	state	yes	no, its effect set is alloc, module-state
+examples/joinedloops.vyrn	calls	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	onePath	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	renamed	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	records	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	literals	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	rowsOf	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	words	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	feeds	yes	no, its effect set is alloc
+examples/joinedloops.vyrn	divides	no, it keeps a division check	no, its effect set is alloc
+examples/joinedloops.vyrn	main	no, it calls `keeps`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/joinedvalues.vyrn	mk	yes	no, the value of line 6 is V, not an integer, Float32, Bool or a read array or record of them
 examples/joinedvalues.vyrn	show	yes	yes, emulated Int64
 examples/joinedvalues.vyrn	main	no, it calls `tail`, which is not trap-free	no, its effect set is alloc, write-output, module-state
