@@ -72,7 +72,7 @@ fn loader_sections() -> Vec<Section> {
         sec("fn load_modules", Job),
         sec("const GEN_FUEL", Shared),
         sec("fn run_generator", Job),
-        sec("fn generator_cache_key", Job),
+        sec("fn generator_cache_keys", Job),
         sec("fn is_injected", Shared),
         sec("enum DeclKind", Shared),
         sec("fn resolve_aliases", Job),
