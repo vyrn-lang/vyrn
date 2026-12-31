@@ -3926,8 +3926,9 @@ fn cached_parse(key: &str) -> Option<(Program, Rc<Parsed>)> {
 }
 
 /// Hands a fresh parse to its load. A load in a session also keeps a copy under
-/// `key`, because an editor reloads unchanged modules on each keystroke; a
-/// one-shot load parses each text once.
+/// `key`, because an editor reloads unchanged modules on each keystroke. So does
+/// a generator's own load, because most generators of one build share their
+/// modules.
 fn remember(
     key: String,
     program: Program,
@@ -3935,7 +3936,7 @@ fn remember(
     opts: &LoadOptions,
 ) -> (Program, Rc<Parsed>) {
     let parsed = Rc::new(parsed);
-    if opts.session.is_some() {
+    if opts.session.is_some() || opts.nest.depth > 0 {
         let _p = crate::prof::phase("parse (clone)");
         PARSE_CACHE.with(|c| {
             let mut c = c.borrow_mut();
@@ -5589,12 +5590,11 @@ pub(crate) fn generation(
     // this on a hit is sound: an entry is written only after a run that passed
     // this check, and an edit to the generator's sources misses.
     // Run the generator in the mediated sandbox. The engine judges its
-    // program with the lowering's judgments first. An editor call (`memo`)
-    // runs a generator unchecked while the engine holds its compiled module
-    // ([`checked_generator`] says why that is sound); the engine answers
-    // `Unchecked` when it holds none, and the second turn checks. The first
-    // turn with `check` set is the last.
-    let mut check = !memo;
+    // program with the lowering's judgments first. A generator runs unchecked
+    // while the engine holds its compiled module ([`checked_generator`] says why
+    // that is sound); the engine answers `Unchecked` when it holds none, and the
+    // second turn checks. The first turn with `check` set is the last.
+    let mut check = false;
     let (checked, out) = loop {
         let checked = checked_generator(
             gen_mod_key,
@@ -5784,8 +5784,12 @@ pub(crate) type CheckedGens = Vec<(String, String, Rc<CheckedGen>)>;
 
 /// A generator module loaded and checked as a runnable program, with its
 /// transitive sources and the fingerprint the engine keys its artifact on.
+#[derive(Clone)]
 pub(crate) struct CheckedGen {
     program: Program,
+    /// The contracts as their modules declare them, which the check reads; empty
+    /// once it has ([`restamp_contracts`]).
+    contracts: Vec<ContractDecl>,
     /// Each source of the generator's closure with its content hash.
     sources: Vec<(String, String)>,
     /// Whether every source has a readable file, or is a generated module whose
@@ -5883,12 +5887,28 @@ fn checked_generator(
             return Ok(c);
         }
     }
+    // The turn before loaded this program and the engine held no module for it.
+    let loaded = |(m, n, _): &(String, String, Rc<CheckedGen>)| m == gen_mod_key && n == serves;
+    if let Some(at) = held.iter().position(loaded) {
+        let (_, _, c) = held.swap_remove(at);
+        let c = Rc::try_unwrap(c).unwrap_or_else(|c| (*c).clone());
+        return check_loaded(
+            c,
+            gen_mod_key,
+            serves,
+            memo_key,
+            inner,
+            resolver,
+            engine,
+            held,
+        );
+    }
     let gen_source = resolver.read(gen_mod_key).map_err(Err)?;
     let mut own = inner.clone();
     own.nest.gen = Some(name.to_string());
     let (loaded, _, _, gen_graph, _) =
         load_with_origins(&gen_source, gen_mod_key, &own, resolver, engine);
-    let mut gen_program = loaded.map_err(Ok)?;
+    let program = loaded.map_err(Ok)?;
 
     // The generator's transitive sources, hashed: the cache entry records them
     // as inputs, and the wasm engine keys its compiled artifact on them.
@@ -5934,28 +5954,70 @@ fn checked_generator(
         }
         fp
     });
-    // A generator is a runnable program compiled to wasm, so it gets the check
-    // and synthesis a root gets. A caller may skip it only for a program with a
-    // fingerprint: the engine then runs it from a module compiled for that
-    // fingerprint or answers `Unchecked`, so no unchecked program compiles.
-    let checked = check || fingerprint.is_none();
-    if checked {
-        let linker = (gen_mod_key, inner, resolver);
-        let (gdiags, _, _, _) = crate::check_and_synthesize(&mut gen_program, engine, Some(linker));
-        if !gdiags.is_empty() {
-            return Err(Ok(gdiags));
-        }
-    }
-    restamp_contracts(&mut gen_program, gen_mod_key, std_root);
-
-    let checked = Rc::new(CheckedGen {
-        program: gen_program,
+    // A caller may skip the check only for a program with a fingerprint: the
+    // engine then runs it from a module compiled for that fingerprint or answers
+    // `Unchecked`, so no unchecked program compiles.
+    let mut loaded = CheckedGen {
+        contracts: program.contracts.clone(),
+        program,
         sources: gen_sources,
         describable,
         fingerprint,
-        checked,
-    });
-    held.push((gen_mod_key.to_string(), serves.to_string(), checked.clone()));
+        checked: false,
+    };
+    if check || loaded.fingerprint.is_none() {
+        return check_loaded(
+            loaded,
+            gen_mod_key,
+            serves,
+            memo_key,
+            inner,
+            resolver,
+            engine,
+            held,
+        );
+    }
+    restamp_contracts(&mut loaded.program, gen_mod_key, std_root);
+    Ok(hold(loaded, gen_mod_key, serves, memo_key, held))
+}
+
+/// Checks a generator program [`checked_generator`] loaded. A generator is a
+/// runnable program compiled to wasm, so it gets the check and synthesis a root
+/// gets.
+#[allow(clippy::too_many_arguments)]
+fn check_loaded(
+    mut gen: CheckedGen,
+    gen_mod_key: &str,
+    serves: &str,
+    memo_key: Option<String>,
+    inner: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+    engine: Option<&crate::gen::GenEngine>,
+    held: &mut CheckedGens,
+) -> Result<Rc<CheckedGen>, Result<Vec<Diagnostic>, String>> {
+    // The check reads each contract as its module declared it.
+    gen.program.contracts = std::mem::take(&mut gen.contracts);
+    let linker = (gen_mod_key, inner, resolver);
+    let (diags, _, _, _) = crate::check_and_synthesize(&mut gen.program, engine, Some(linker));
+    if !diags.is_empty() {
+        return Err(Ok(diags));
+    }
+    restamp_contracts(&mut gen.program, gen_mod_key, inner.std_root.as_deref());
+    gen.checked = true;
+    Ok(hold(gen, gen_mod_key, serves, memo_key, held))
+}
+
+/// Keeps a generator program for the load's next call, and for the thread's
+/// under `memo_key`.
+fn hold(
+    gen: CheckedGen,
+    gen_mod_key: &str,
+    serves: &str,
+    memo_key: Option<String>,
+    held: &mut CheckedGens,
+) -> Rc<CheckedGen> {
+    let gen = Rc::new(gen);
+    held.push((gen_mod_key.to_string(), serves.to_string(), gen.clone()));
     if let Some(k) = memo_key {
         CHECKED_GENS.with(|m| {
             let mut m = m.borrow_mut();
@@ -5964,10 +6026,10 @@ fn checked_generator(
             if m.len() > 64 {
                 m.clear();
             }
-            m.insert(k, checked.clone());
+            m.insert(k, gen.clone());
         });
     }
-    Ok(checked)
+    gen
 }
 
 /// Contract provenance. A generator is re-loaded as its own root, so a
@@ -6075,6 +6137,10 @@ impl<'a> Roots<'a> {
         let mut from = 0;
         let starts = text.match_indices(['\0', '\n', '\t', ':', '"', '\u{1f}']);
         for at in std::iter::once(0).chain(starts.map(|(at, _)| at + 1)) {
+            // A folder whose own name holds such a mark covers starts of its own.
+            if at < from {
+                continue;
+            }
             let path = &text[at..];
             let Some((i, rest)) = self.each().find_map(|(i, d)| Some((i, under(path, d)?))) else {
                 continue;
@@ -11793,6 +11859,15 @@ mod tests {
         let line = format!("warning {}/app/a.txt:1:1 x", DIRS[0]);
         reported.reports = vec![Report { offset: 0, line }];
         assert!(render(&reported).is_none());
+    }
+
+    /// A folder's own name may hold a mark a path starts after.
+    #[test]
+    fn a_folder_inside_another_folders_name_is_hidden_once() {
+        let roots = Roots([Some("/w2".into()), Some("/w:/w2".into())]);
+        let hidden = roots.hide("/w:/w2/f:/w2/g").unwrap();
+        assert_eq!(hidden, "\u{1}1/f:\u{1}0/g");
+        assert_eq!(roots.show(&hidden), "/w:/w2/f:/w2/g");
     }
 
     /// Two absolute folders of this host.

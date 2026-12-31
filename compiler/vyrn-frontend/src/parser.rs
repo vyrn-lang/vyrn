@@ -564,7 +564,7 @@ pub(crate) fn if_let(
 fn is_separator(tokens: &[Token]) -> bool {
     tokens.iter().all(|t| {
         let (kind, text) = crate::lexer::token_name_and_text(&t.tok);
-        match kind.as_str() {
+        match kind {
             "eof" | "keyword" => true,
             "punct" => !matches!(text.as_str(), "(" | ")" | "{" | "}" | "[" | "]"),
             _ => false,
