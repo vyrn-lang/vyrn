@@ -1244,7 +1244,7 @@ impl Rhs {
         (crate::types::decl_name(&names[c.index()].ty) == Some(callee)).then_some(*c)
     }
 
-    fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
+    pub fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
         match self {
             Rhs::Val(v) => f(v, Use::Read),
             Rhs::Read(p) | Rhs::Take(p) => p.operands(f),

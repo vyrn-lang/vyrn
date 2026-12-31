@@ -1,4 +1,5 @@
 // A stream held in a field, an element and a payload closes with its holder.
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 
 type Box = { s: Stream<Int64>, tag: Int64 }

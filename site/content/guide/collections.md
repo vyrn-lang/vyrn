@@ -53,7 +53,7 @@ Heap memory is allocated when a ninth element is added. [std/smallarray](/docs/s
 4. `?? 0` The value for a missing key.
 5. `scores.keys()` The order in which the keys were first added.
 
-In JSON, a map with string keys is an object. See [JSON and validation](/guide/json.html).
+In JSON, a map is an object. Its keys can be strings, integers or `Bool`. See [JSON and validation](/guide/json.html).
 
 ## Count, test and remove {#mapwork}
 

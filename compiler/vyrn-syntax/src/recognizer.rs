@@ -70,7 +70,6 @@ const HOOKS: &[&str] = &[
     "CLet",
     "CFn",
     "TypeDecl",
-    "LogHead",
     "SkimBody",
     "TestBody",
     "OwnBody",

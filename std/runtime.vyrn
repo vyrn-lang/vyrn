@@ -1,6 +1,5 @@
 /// The runtime in Vyrn. The compiler links
-/// it into every program; a user import of it or of `std/mem` is refused, and
-/// the loader puts it alone in `std/mem`'s audience.
+/// it into every program, and `export module to` keeps it from a program's imports.
 ///
 /// A `String` arrives here as an `Int32` address of an `Array<UInt8>` block:
 /// `Array.len` and `Array.cap`, then the bytes 16 bytes in. Nothing outside
@@ -8,6 +7,8 @@
 /// trap table's line with no site, the same on every engine. A builtin's twin
 /// carries a `V` (`readFileV` for `readFile`), because the builtin's name is
 /// reserved.
+
+export module to "std/task", "std/par", "std/places", "std/turns"
 
 import {
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
@@ -694,7 +695,7 @@ fn mapMix(h: UInt64) -> UInt64 {
     return m ^ (m >> 32)
 }
 
-/// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapFindI64` probes a
+/// An integer's `hash`: SplitMix64's finalizer, the mix `mapFindI64` probes a
 /// map keyed by `Int64` with.
 export fn hashInt64V(k: Int64) -> UInt64 {
     let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
@@ -703,6 +704,11 @@ export fn hashInt64V(k: Int64) -> UInt64 {
     h = (h ^ (h >> 30)) * m1
     h = (h ^ (h >> 27)) * m2
     return h ^ (h >> 31)
+}
+
+/// `Bool`'s `hash`: the one of 1 or 0.
+export fn hashBoolV(k: Bool) -> UInt64 {
+    return hashInt64V(if k { 1 } else { 0 })
 }
 
 /// `String`'s `hash`: FNV-1a over the UTF-8 bytes.

@@ -553,10 +553,6 @@ fn compile_linked(
         externs,
         world,
         erased: Default::default(),
-        log_level: program.log_level,
-        log_sink: program.log_sink.clone(),
-        // Reserved only for a file sink, so a console-sink module reserves nothing.
-        log_fd: matches!(program.log_sink, LogSink::File(_)).then(|| m.reserve(4, 4)),
         audit,
         profile,
         named: debug || vyrn_frontend::loader::named_build() || program.host.cover,
@@ -933,17 +929,6 @@ fn compile_linked(
         return internal("a `main` that does not return Int64", 0);
     }
     let (main, main_waits) = (main.index, main.waits);
-    // The log `file(..)` sink: one descriptor opened once and held for the run. `path_open`
-    // with CREAT|TRUNC is `fopen(path, "w")`.
-    //
-    // On failure the slot holds -1 and `write_all`'s errno test swallows every write, as the
-    // interpreter does. A browser has no preopens, so its file sink is silent rather than trapping.
-    let log_open = cx.log_fd.map(|at| {
-        let LogSink::File(path) = &cx.log_sink else {
-            unreachable!("log_fd implies a file sink")
-        };
-        (at, cx.rt.intern(&mut m, path), cx.rt.open_at)
-    });
     // The leak instrument, in an audited build: the four wordings are interned here
     // and passed to `auditInit`. Nothing else reaches the two functions, so an unaudited build
     // sweeps them.
@@ -1033,12 +1018,6 @@ fn compile_linked(
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
         }
-        if let Some((at, ..)) = log_open {
-            b.ins(&Instruction::I32Const(at as i32))
-                .ins(&Instruction::I32Load(word()))
-                .ins(&Instruction::Call(wasi.at("fd_close")))
-                .ins(&Instruction::Drop);
-        }
         // After the flush, so a leaking program's output precedes the report, and before the
         // exit, because the report replaces the exit code with 135.
         if let Some(ti) = teardown_index {
@@ -1091,16 +1070,6 @@ fn compile_linked(
             b.ins(&Instruction::I32Const(table as i32));
             b.ins(&Instruction::Call(init));
             b.instrument_since(at);
-        }
-        // Before the initializers, because a top-level `let` may log.
-        if let Some((at, path, open_at)) = log_open {
-            b.ins(&Instruction::I32Const(at as i32))
-                .ins(&Instruction::I32Const(path as i32))
-                .ins(&Instruction::I32Const(OFLAGS_CREAT_TRUNC))
-                .ins(&Instruction::I64Const(RIGHT_FD_WRITE))
-                .ins(&Instruction::I32Const(0))
-                .ins(&Instruction::Call(open_at))
-                .ins(&Instruction::I32Store(word()));
         }
         if has_globals {
             b.ins(&Instruction::Call(init_index));
@@ -1501,8 +1470,8 @@ fn abi_section(
 /// and a place in its order.
 const MAP_INDEX_BYTES: i32 = 16;
 
-/// Which key family a `Map` runs on: `Int64` values and packed user keys,
-/// which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
+/// Which key family a `Map` runs on: 64-bit integers, and any other key that is its
+/// bytes, which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
 /// impl is the runtime's FNV lane; or any other key, hashed and compared
 /// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1515,7 +1484,7 @@ enum MapKey {
 
 impl MapKey {
     /// The `(kind, klen)` pair `std/runtime`'s `mapFind` takes: 0 for a byte-block column, 1
-    /// for an `Int64` column, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s
+    /// for a column of 64-bit integers, 2 for a packed key of `klen` bytes. Kind 3 is `tallyBytes`'s
     /// alone, and a key its impls compare has none.
     fn kind(self) -> Option<(i32, i32)> {
         match self {
@@ -2322,14 +2291,6 @@ struct Base<'a> {
     world: Arc<vyrn_lower::World>,
     /// The call rows the World's judgment removes ([`vyrn_lower::verdict::erased`]).
     erased: vyrn_lower::verdict::Erased,
-    /// The log threshold, as an ordinal. Compile-time, so a disabled log site emits no write.
-    log_level: usize,
-    /// Where a log line goes. Compile-time-known, so the write names its
-    /// descriptor directly rather than looking one up.
-    log_sink: LogSink,
-    /// The four bytes holding the file sink's descriptor. `None` for a console sink, which
-    /// reserves nothing.
-    log_fd: Option<u32>,
     /// The [`Caches`] the signatures filled, which every [`Cx`] reads before its own.
     seed: Caches,
     /// Whether this is a profile build: the `SITE` global, the audit's rows and the operation
@@ -2621,7 +2582,7 @@ impl Made<'_> {
             return Ok(made.clone());
         }
         let made = (self.translate)(with, &lit).map_err(|e| code.refused(e))?;
-        let made = Arc::new(made.bytes);
+        let made = Arc::new(made);
         self.translated.insert(key, made.clone());
         Ok(made)
     }
@@ -2630,10 +2591,7 @@ impl Made<'_> {
 /// Runs the translator a program names over the fields of a [`crate::fncode::Code`], while the
 /// program compiles, and returns the bytes it answers ([`vyrn_frontend::gen::translate`]).
 pub type Translate<'a> =
-    &'a dyn Fn(
-        &str,
-        &[(String, Expr)],
-    ) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated>;
+    &'a dyn Fn(&str, &[(String, Expr)]) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated>;
 
 /// The [`Translate`] of a compile that runs no generator.
 ///
@@ -2643,7 +2601,7 @@ pub type Translate<'a> =
 pub fn no_translator(
     with: &str,
     _: &[(String, Expr)],
-) -> Result<vyrn_frontend::gen::Translated, vyrn_frontend::gen::Untranslated> {
+) -> Result<Vec<u8>, vyrn_frontend::gen::Untranslated> {
     Err(vyrn_frontend::gen::Untranslated::Failed {
         with: with.to_string(),
         why: "nothing here runs it".to_string(),
@@ -3026,7 +2984,7 @@ impl<'a> Cx<'a> {
                 // `Code` and `Token` are builtins `resolve` knows without a decl.
                 None if vyrn_frontend::prelude::ambient_type(n).is_some()
                     || vyrn_frontend::ast::is_gen_handle(n)
-                    || vyrn_frontend::ast::is_gen_record(n) => {}
+                    || vyrn_frontend::prelude::is_gen_record(n) => {}
                 None => return Some(format!("the unknown type `{n}`")),
             },
             _ => {}
@@ -3429,7 +3387,7 @@ fn f_shell(line: usize) -> Function {
     Function {
         name: LAMBDA.into(),
         exported: false,
-        export_to: Vec::new(),
+        export_to: Default::default(),
         module: None,
         doc: None,
         type_params: Vec::new(),
@@ -7140,66 +7098,6 @@ impl<'p> Fn_<'_, 'p> {
         Ok(decl.ret.clone())
     }
 
-    /// Writes one log line, `[LEVEL] name: message\n`, to the configured descriptor, with
-    /// `name` and `message` on the stack. Only a call whose level clears the threshold gets
-    /// here. Five `write_all`s avoid allocating a joined string.
-    fn log_write(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        level: &str,
-        line: usize,
-    ) -> Result<(), String> {
-        let prefix = format!("[{}] ", level.trim_start_matches('@').to_uppercase());
-        let (at, plen) = (m.intern_bytes(&prefix), prefix.len() as i32);
-        let colon = m.intern_bytes(": ");
-        let nl = m.intern_bytes("\n");
-        let (name, msg) = (
-            self.scratch(b, ValType::I32, 7),
-            self.scratch(b, ValType::I32, 8),
-        );
-        b.ins(&Instruction::LocalSet(msg));
-        b.ins(&Instruction::LocalSet(name));
-        let write_all = self.cx.rt.write_all;
-        // WASI's stdout (1) or stderr (2), or the descriptor `_start` opened for a file sink.
-        let fd = |b: &mut Frame| match self.cx.log_fd {
-            Some(at) => {
-                b.ins(&Instruction::I32Const(at as i32));
-                b.ins(&Instruction::I32Load(word()));
-            }
-            None => {
-                b.ins(&Instruction::I32Const(match self.cx.log_sink {
-                    LogSink::Stdout => 1,
-                    _ => 2,
-                }));
-            }
-        };
-        if self.cx.log_fd.is_none() && matches!(self.cx.log_sink, LogSink::File(_)) {
-            return internal("a `file(..)` log sink with no descriptor", line);
-        }
-        let konst = |b: &mut Frame, p: Hole, n: i32| {
-            fd(b);
-            b.hole(p.0)
-                .ins(&Instruction::I32Const(n))
-                .ins(&Instruction::Call(write_all))
-                .ins(&Instruction::Drop);
-        };
-        konst(b, at, plen);
-        let string = |b: &mut Frame, l: u32| {
-            fd(b);
-            b.ins(&Instruction::LocalGet(l));
-            str_bytes(b);
-            b.ins(&Instruction::LocalGet(l));
-            str_len32(b);
-            b.ins(&Instruction::Call(write_all)).ins(&Instruction::Drop);
-        };
-        string(b, name);
-        konst(b, colon, 2);
-        string(b, msg);
-        konst(b, nl, 1);
-        Ok(())
-    }
-
     /// Pushes the out-pointer for an aggregate result before the arguments; `None` for a
     /// non-aggregate. It is the consumer's storage when that holds this type, else a new slot.
     /// A result left in a parameter ([`Sig::in_place`]) pushes nothing here: [`Fn_::moved_in`]
@@ -8097,11 +7995,14 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::Drop);
             }
         }
-        // Frees the step's capture block: the stream owns its fn value. An empty
-        // capture set is payload 0, which `free` refuses.
+        // The stream owns its step, so what the step captured goes with it: a wrapper's
+        // step holds the function it was given.
+        let f = b.local(ValType::I32);
         b.ins(&Instruction::LocalGet(a));
-        b.ins(&Instruction::I32Load(word_at(sl.fields[3])));
-        b.ins(&Instruction::Call(self.cx.rt.free));
+        b.ins(&Instruction::I32Const(sl.fields[2] as i32));
+        b.ins(&Instruction::I32Add);
+        b.ins(&Instruction::LocalSet(f));
+        self.rel_at(m, b, f, &step, line)?;
         self.depth -= 1;
         b.ins(&Instruction::End);
         Ok(())
@@ -11033,15 +10934,13 @@ impl<'p> Fn_<'_, 'p> {
         let k = match mk {
             MapKey::I64 => {
                 let k = b.local(ValType::I64);
-                self.part(m, b, parts, key, &Type::Int, line)?;
+                self.part(m, b, parts, key, key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
             MapKey::Pack(_) => {
-                let raw = b.local(ValType::I32);
                 self.part(m, b, parts, key, key_t, line)?;
-                b.ins(&Instruction::LocalSet(raw));
-                self.pack_key(b, raw, key_t, line)?
+                self.pack_key(b, key_t, line)?
             }
             MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
@@ -11354,7 +11253,10 @@ impl<'p> Fn_<'_, 'p> {
     /// Which key family a map runs on ([`MapKey`]).
     fn map_key(&mut self, key_t: &Type, line: usize) -> Result<MapKey, String> {
         Ok(match self.cx.resolve(key_t) {
-            Type::Int => MapKey::I64,
+            t if t.is_integral() || t == Type::Bool => match self.cx.layout(key_t, line)?.size {
+                8 => MapKey::I64,
+                n => MapKey::Pack(n),
+            },
             t @ (Type::Record(_) | Type::Enum(_)) => match ftypes::key_hashed(&t, self.cx.types) {
                 false => MapKey::Pack(self.cx.layout(key_t, line)?.size),
                 true if matches!(self.cx.repr(key_t, line)?, Repr::Agg(_)) => {
@@ -11374,16 +11276,22 @@ impl<'p> Fn_<'_, 'p> {
             .map_or(Type::string(), |(k, _)| k)
     }
 
-    /// Packs a user key into a zeroed frame slot, so a byte compare is field-wise equality.
-    /// `src` holds the key's address; returns a local holding the slot's.
-    fn pack_key(
-        &mut self,
-        b: &mut Frame,
-        src: u32,
-        key_t: &Type,
-        line: usize,
-    ) -> Result<u32, String> {
+    /// Packs the key on the stack into a zeroed frame slot, so a byte compare is field-wise
+    /// equality. Returns a local holding the slot's address.
+    fn pack_key(&mut self, b: &mut Frame, key_t: &Type, line: usize) -> Result<u32, String> {
         let l = self.cx.layout(key_t, line)?;
+        if let Repr::Scalar(v) = self.cx.repr(key_t, line)? {
+            let (key, dst) = (b.local(v), b.local(ValType::I32));
+            b.ins(&Instruction::LocalSet(key));
+            let off = b.alloc(l.size, l.align);
+            b.slot(off);
+            b.ins(&Instruction::LocalTee(dst));
+            b.ins(&Instruction::LocalGet(key));
+            b.ins(&self.cx.store(key_t, 0));
+            return Ok(dst);
+        }
+        let src = b.local(ValType::I32);
+        b.ins(&Instruction::LocalSet(src));
         let off = b.alloc(l.size, l.align);
         let dst = b.local(ValType::I32);
         b.slot(off);
@@ -11464,15 +11372,13 @@ impl<'p> Fn_<'_, 'p> {
         let k = match mk {
             MapKey::I64 => {
                 let k = b.local(ValType::I64);
-                self.core_val(m, b, key, &Type::Int, line)?;
+                self.core_val(m, b, key, &key_t, line)?;
                 b.ins(&Instruction::LocalSet(k));
                 k
             }
             MapKey::Pack(_) => {
-                let raw = b.local(ValType::I32);
                 self.core_val(m, b, key, &key_t, line)?;
-                b.ins(&Instruction::LocalSet(raw));
-                self.pack_key(b, raw, &key_t, line)?
+                self.pack_key(b, &key_t, line)?
             }
             MapKey::Bytes | MapKey::Impls(_) => {
                 let k = b.local(ValType::I32);
@@ -11596,36 +11502,6 @@ impl<'p> Fn_<'_, 'p> {
                 b.ins(&Instruction::LocalSet(s));
                 self.stream_release(m, b, Place::Local(s), &elem, line)?;
             }
-        }
-        Ok(Type::Unit)
-    }
-
-    /// The builtins [`Spec::Logs`] names.
-    ///
-    /// A `Logger` is its name string, so `logger(name)` is the identity. A level call
-    /// evaluates both operands whatever the threshold, as the interpreter does.
-    /// Below the compile-time threshold it emits no write, so a disabled site costs nothing.
-    fn logs(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        name: &str,
-        args: &[(Val, Capability)],
-        line: usize,
-    ) -> Result<Type, String> {
-        if name == "logger" {
-            self.core_arg(m, b, name, args, 0, Some(&Type::string()), line)?;
-            return Ok(Type::Logger);
-        }
-        self.core_arg(m, b, name, args, 0, Some(&Type::Logger), line)?;
-        self.core_arg(m, b, name, args, 1, Some(&Type::string()), line)?;
-        if log_internal(name).unwrap_or(0) < self.cx.log_level {
-            // Below the threshold: the two values are the only thing this
-            // site leaves behind, and `Unit` means nobody consumes them.
-            b.ins(&Instruction::Drop);
-            b.ins(&Instruction::Drop);
-        } else {
-            self.log_write(m, b, name, line)?;
         }
         Ok(Type::Unit)
     }
@@ -12876,12 +12752,6 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
 
     rt
 }
-
-/// The `path_open` right and flags `_start` opens a `file(..)` log sink with, from the
-/// `wasi_snapshot_preview1` witx: `oflags::creat | trunc` is `fopen(path, "w")`, and
-/// `right::fd_write` is the one right the sink needs.
-const RIGHT_FD_WRITE: i64 = 1 << 6;
-const OFLAGS_CREAT_TRUNC: i32 = 1 | 8;
 
 /// The type of `.length` or `.byteLength` on `base`, or `None`. `base` is already resolved.
 ///
@@ -14372,8 +14242,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                     }
                 }
-                // `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue`
-                // the loop. `St::Loop` is infinite, so the back edge is unconditional.
                 St::Loop {
                     body: inner, lanes, ..
                 } => {
@@ -14398,26 +14266,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                     let picks = self.core_w.picks.len();
                     self.core_pick_once(b, inner);
-                    let brk = self.depth;
-                    b.ins(&Instruction::Block(BlockType::Empty));
-                    self.depth += 1;
-                    let cont = self.depth;
-                    b.ins(&Instruction::Loop(BlockType::Empty));
-                    self.depth += 1;
-                    self.loops.push((brk, cont, self.regions.len()));
-                    let scope = self.scope.len();
-                    let r = self.core_stmts(m, b, inner, first);
-                    self.leave(b, scope);
-                    self.loops.pop();
+                    let r = self.core_loops(m, b, inner, first);
                     self.core_w.over.truncate(over);
                     self.core_w.picks.truncate(picks);
                     r?;
-                    let back = self.br_to(cont);
-                    b.ins(&Instruction::Br(back));
-                    self.depth -= 1;
-                    b.ins(&Instruction::End);
-                    self.depth -= 1;
-                    b.ins(&Instruction::End);
                     if out {
                         self.depth -= 1;
                         b.ins(&Instruction::End);
@@ -14934,8 +14786,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
                     .clone()
                     .ok_or_else(|| defect("a block the checker did not type", line)),
-                Some(Spec::Logs) if callee == "logger" => Ok(Type::Logger),
-                Some(Spec::Logs) => Ok(Type::Unit),
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
@@ -16086,9 +15936,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 return self.effect(m, b, callee, args, line);
             }
-            Some(Spec::Logs) => {
-                return self.logs(m, b, callee, args, line);
-            }
             // A pull binds two names, and [`Fn_::core_stmts`] emits it.
             Some(Spec::Pulls) => return internal("a pull apart from its loop head", line),
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
@@ -16571,8 +16418,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
     }
 
-    /// Whether `n` is a header a loop walks: a borrow of an array, a small array or a
-    /// String that a `for` binds, or that a `while` indexes and never rebuilds.
+    /// Whether `n` is a header a loop walks: a borrow of an array, a small array or a map
+    /// that a `for` binds, or that a `while` indexes and never rebuilds.
     fn core_walked(&self, n: Name) -> bool {
         let body = self.body();
         let info = &body.names[n.index()];
@@ -16582,6 +16429,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.cx.represented(&info.ty),
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
                     | Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
+                    | Type::App(Head::Intrinsic(Intrinsic::Map), _)
             )
     }
 
@@ -17116,6 +16964,115 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalSet(l));
             }
         }
+        Ok(())
+    }
+
+    /// The loop `body`. A read of a container that may have holes asks at each turn whether
+    /// it has any, and clang vectorizes no loop that asks. A loop of plain rows
+    /// ([`Fn_::core_plain`]) asks once instead and is written twice, the second time for
+    /// containers without holes.
+    fn core_loops(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        body: &'a [St],
+        first: u32,
+    ) -> Result<(), String> {
+        let mut holed = Vec::new();
+        if !self.core_plain(body, &mut holed) || holed.is_empty() {
+            return self.core_loop(m, b, body, first);
+        }
+        for (i, (_, h)) in holed.iter().enumerate() {
+            b.ins(&Instruction::LocalGet(*h));
+            if i > 0 {
+                b.ins(&Instruction::I32Or);
+            }
+        }
+        b.ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        self.core_loop(m, b, body, first)?;
+        b.ins(&Instruction::Else);
+        let walks = self.core_w.walks.clone();
+        for (n, _) in &holed {
+            if let Some(w) = &mut self.core_w.walks[n.index()] {
+                w.holes = None;
+            }
+        }
+        let r = self.core_loop(m, b, body, first);
+        self.core_w.walks = walks;
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        r
+    }
+
+    /// Whether the rows `ss` of a loop only move and compute values of one local: no call,
+    /// no loop, no check that runs and nothing to release. `holed` takes each header they read an
+    /// element of that may have holes, and the local that says whether it has.
+    fn core_plain(&self, ss: &[St], holed: &mut Vec<(Name, u32)>) -> bool {
+        use vyrn_frontend::core::Place as At;
+        if self.resume.is_some() || self.cx.oracle.is_some() || self.cx.debug {
+            return false;
+        }
+        let framed = |n: Name| self.core_framed(&self.body().names[n.index()].ty);
+        ss.iter().all(|s| match s {
+            St::Let(n, rhs) => {
+                if let Rhs::Read(At::Elem(of, _)) = rhs {
+                    if let At::Name(of) = **of {
+                        let walk = self.core_w.walks[of.index()].as_ref();
+                        if let Some((_, h)) = walk.and_then(|w| w.holes) {
+                            if !holed.contains(&(of, h)) {
+                                holed.push((of, h));
+                            }
+                        }
+                    }
+                }
+                let moves = match rhs {
+                    Rhs::Read(_) | Rhs::Val(_) => true,
+                    Rhs::Prim(op, ..) => !matches!(op, Op::Closure(_)),
+                    _ => false,
+                };
+                moves && framed(*n)
+            }
+            St::Store {
+                place: At::Name(n), ..
+            } => framed(*n),
+            St::Check(k) => !k.runs(),
+            St::If { then, els, .. } => self.core_plain(then, holed) && self.core_plain(els, holed),
+            St::Block { body, memory, .. } => {
+                *memory == Memory::Around && self.core_plain(body, holed)
+            }
+            St::Break { .. } | St::Continue { .. } => true,
+            _ => false,
+        })
+    }
+
+    /// `block { loop { .. br 0 } }`: `St::Break` targets the block and `St::Continue` the
+    /// loop. `St::Loop` is infinite, so the back edge is unconditional.
+    fn core_loop(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        body: &'a [St],
+        first: u32,
+    ) -> Result<(), String> {
+        let brk = self.depth;
+        b.ins(&Instruction::Block(BlockType::Empty));
+        self.depth += 1;
+        let cont = self.depth;
+        b.ins(&Instruction::Loop(BlockType::Empty));
+        self.depth += 1;
+        self.loops.push((brk, cont, self.regions.len()));
+        let scope = self.scope.len();
+        let r = self.core_stmts(m, b, body, first);
+        self.leave(b, scope);
+        self.loops.pop();
+        r?;
+        let back = self.br_to(cont);
+        b.ins(&Instruction::Br(back));
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        self.depth -= 1;
+        b.ins(&Instruction::End);
         Ok(())
     }
 
@@ -19899,7 +19856,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Translated
                 | Spec::Away(_)
                 | Spec::Claims
-                | Spec::Logs
                 | Spec::Traps(_),
             ) => true,
             // A build into a slot is an aggregate call ([`Fn_::core_agg_call`]); one that
@@ -20709,9 +20665,6 @@ mod tests {
             gappend: HashMap::new(),
             externs: HashMap::new(),
             // `Program`'s defaults: nothing here logs.
-            log_level: DEFAULT_LOG_LEVEL,
-            log_sink: LogSink::Stderr,
-            log_fd: None,
             audit: false,
             profile: false,
             named: false,

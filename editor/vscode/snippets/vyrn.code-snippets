@@ -47,7 +47,7 @@
     "body": [
       "impl ${1:Protocol} for ${2:Type} {",
       "    fn ${3:method}(self) -> ${4:String} {",
-      "        ${0:return str(self)}",
+      "        ${0:return \"${2:Type}\"}",
       "    }",
       "}"
     ],
@@ -69,13 +69,6 @@
     ],
     "description": "Import names from a module"
   },
-  "logging": {
-    "prefix": "logging",
-    "body": [
-      "logging { level: ${1|trace,debug,info,warn,error|}, sink: ${2|stderr,stdout|} }"
-    ],
-    "description": "Configure the leveled logger (threshold + sink)"
-  },
   "test": {
     "prefix": "test",
     "body": [
@@ -91,7 +84,7 @@
     "prefix": "bench",
     "body": [
       "bench \"${1:name}\" {",
-      "    ${0:blackBox($2)}",
+      "    let ${2:result} = blackBox(${0:work()})",
       "}"
     ],
     "description": "A bench block: blackBox the work, run with `vyrn bench`"

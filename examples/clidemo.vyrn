@@ -1,5 +1,6 @@
 // The command line as a record type.
 
+import { args } from "std/env"
 import { wantsHelp } from "std/cli"
 import { Serve, parseServe, helpServe } from "./lib/serve"
 import { print } from "std/io"
