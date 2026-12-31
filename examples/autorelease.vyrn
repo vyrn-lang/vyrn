@@ -1,22 +1,22 @@
 // A hundred thousand values through one slot.
 
-import { Slots, newSlots, insert, remove, capacity } from "std/slots"
+import { Slots } from "std/slots"
 import { print } from "std/io"
 
 fn main() -> Int64 {
-    let mut cells: Slots<Int64> = newSlots()
+    let mut cells: Slots<Int64> = Slots.new()
     let mut i = 0
     let mut last = 0
     while i < 100000 {
         let v = i
-        let h = insert(cells, v)
+        let h = cells.insert(v)
         cells[h] = cells[h] + 1
         last = cells[h]
-        remove(cells, h) // the slot goes back; the next turn takes it
+        cells.remove(h) // the slot goes back; the next turn takes it
         i = i + 1
     }
 
     print(last) // 100000
-    print(capacity(cells)) // 1 — a hundred thousand values, one slot
+    print(cells.capacity()) // 1 — a hundred thousand values, one slot
     return 0
 }

@@ -129,8 +129,8 @@ fn no_function_takes_a_built_in_types_name() {
     let words: Vec<&str> = vyrn_frontend::spelled::names().collect();
     assert!(words.contains(&"Int64"), "{words:?}");
     let main = "import { print } from \"std/io\"\n\
-                import { parseInt64 } from \"std/num\"\n\
-                fn main() -> Int64 {\n    print(parseInt64(\"1\") ?? 0)\n    return 0\n}\n";
+                import { f64Str } from \"std/num\"\n\
+                fn main() -> Int64 {\n    print(f64Str(1.5))\n    return 0\n}\n";
     let (own, root) = (dir.join("own.vyrn"), dir.join("root.vyrn"));
     std::fs::write(&root, format!("import {{ one }} from \"./lib\"\n{main}")).unwrap();
     for w in words {

@@ -16,9 +16,9 @@ import { rpc } from "std/rpc"
 import { rpcHandle } from rpc("./server/api")
 import { openapi } from "std/openapi"
 import { openapiJson } from openapi("./server/api/pastes")
-import { pagesWith } from "std/ui"
-import * as appPages from pagesWith("./app/routes", "", ".")
-import * as rawPages from pagesWith("./server/routes", "", ".")
+import { pages } from "std/ui"
+import * as appPages from pages("./app/routes", "", ".")
+import * as rawPages from pages("./server/routes", "", ".")
 import { tw } from "std/tw"
 import * as theme from tw("./theme.json")
 import { mount, surface } from "std/http"
@@ -84,7 +84,7 @@ fn routed(req: Request) -> Response {
     // contains `raw/[id].vyrn`, so its route says `/raw/{id}` itself.
     //
     // The last two lists are the streams and sockets. They are
-    // not routes and they do not carry `Policy`; `mount` resolves them first,
+    // not routes and they do not carry the policies of one; `mount` resolves them first,
     // because a stream's path is exact and `/pastes/{id}` is exactly the shape
     // that would swallow one.
     return match mount(req, [[surface("/_", rpcHandle)], pastesHttp.routes(), rawPages.routes(), appPages.routes()], pastesHttp.feeds(), pastesHttp.sockets()) {

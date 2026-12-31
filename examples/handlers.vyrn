@@ -1,6 +1,7 @@
 // A function value of a type whose stored functions wait is awaited where it
 // is called. A function that does not wait is a value of that type too: its
 // call finishes where it starts. A task forks a function that calls the value.
+import { Duration } from "std/duration"
 import { both, race, joinAll, sleep, Race, First, Second } from "std/task"
 import { print } from "std/io"
 
@@ -10,7 +11,7 @@ type Step = fn(Int64) -> String
 
 fn fetch(ms: Int64) -> String {
     let url = "/item/\{ms}"
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return "\{url} after \{ms}"
 }
 
@@ -23,14 +24,14 @@ fn step(s: Step, ms: Int64) -> String {
 }
 
 fn reply(ms: Int64) -> Reply {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Reply { name: "reply \{ms}", ms: ms }
 }
 
 fn main() -> Int64 {
     let prefix = "lambda"
     let steps: Array<Step> = [fetch, local, ms -> {
-        await sleep(ms)
+        await sleep(Duration.millis(ms))
         return "\{prefix} after \{ms}"
     }]
     for s in steps {

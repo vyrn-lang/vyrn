@@ -8684,6 +8684,25 @@ impl<'a> Checker<'a> {
         Ok(answers.then_some(member))
     }
 
+    /// Whether `args[0].name()` is a protocol's member rather than the builtin
+    /// function `name`: a bound answers it, or an impl that writes a body for
+    /// it. An intrinsic member is the builtin's row.
+    fn written_member(
+        &self,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<bool, Diagnostic> {
+        let (Some(recv), true) = (args.first(), self.protocol_methods.contains(name)) else {
+            return Ok(false);
+        };
+        let ty = self.receiver(recv, scope, fn_ret)?;
+        let written = |i: &ImplBlock| (i.methods.iter()).any(|m| m.name == name && !m.is_intrinsic);
+        Ok(param_head(&ty).is_some()
+            || crate::types::type_key(&ty).is_some_and(|k| self.impls.of_key(&k).any(written)))
+    }
+
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.
     fn owned_method(
         &self,
@@ -9282,6 +9301,10 @@ impl<'a> Checker<'a> {
                 return Ok(code());
             }
         }
+        let row = match row {
+            Some(_) if dot && self.written_member(name, args, scope, fn_ret)? => None,
+            row => row,
+        };
         if let Some(row) = row {
             if let Some(a) = &row.arity {
                 if !a.counts.contains(&args.len()) {
@@ -10062,7 +10085,7 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            // A parameter no argument mentions (`fn newSlots<T>() -> Slots<T>`)
+            // A parameter no argument mentions (`fn Slots.new<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {

@@ -12,8 +12,8 @@ use common::{scratch, vyrn};
 
 /// A program whose acceptance reads a std row: `sleep` waits only by its
 /// frames, and an `await` before a call that does not wait is refused.
-const ROOT: &str = "import { sleep } from \"std/task\"\n\
-                    fn nap() {\n    await sleep(5)\n}\n\
+const ROOT: &str = "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\n\
+                    fn nap() {\n    await sleep(Duration.millis(5))\n}\n\
                     fn main() -> Int64 {\n    await nap()\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -525,7 +525,7 @@ export fn viaAny(hook: any Hook) -> Int64 {
     assert!(err.contains("`names` is written here while"), "{err}");
     let closed = bumps.entries("closed-");
     assert!(closed.iter().all(|(_, text)| !text.contains("viaAny")));
-    let err = agree(&tree("await sleep(1)"), "viaAny", 1);
+    let err = agree(&tree("await sleep(Duration.millis(1))"), "viaAny", 1);
     assert!(err.contains("`any Hook.fire` waits"), "{err}");
 }
 
@@ -540,6 +540,29 @@ fn a_std_body_whose_calls_close_is_given() {
             closed(&t).contains(&entry.to_string()),
             "{entry} is not given"
         );
+    }
+}
+
+/// `listDir` sorts with `sortBy`, whose row it brings: a program that calls only
+/// `listDir` gives both, and one that sorts by itself reads `sortBy`'s body, for
+/// `listDir`'s instance and its own.
+#[test]
+fn a_generic_only_std_bodies_call_is_given_and_one_the_program_calls_is_built() {
+    let program = |own: &str| {
+        format!(
+            "import {{ listDir }} from \"std/fs\"\n\n\
+             fn main() -> Int64 {{\n    let n = match listDir(\".\") {{\n        \
+             Ok(es) => es.length,\n        Err(e) => 0,\n    }}\n    return {own}\n}}\n"
+        )
+    };
+    for (name, own) in [
+        ("stdrows-generic", "n - n"),
+        (
+            "stdrows-generic-own",
+            "[n, 0].sortBy(x -> 0 - x).length - 2",
+        ),
+    ] {
+        agree(&tree_of(name, &program(own)), "listDir", 0);
     }
 }
 

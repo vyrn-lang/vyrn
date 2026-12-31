@@ -1,3 +1,4 @@
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 type Roster = { names: Array<String> }
@@ -11,7 +12,7 @@ export fn rename() {
 export fn letters() -> Int64 {
     let mut n = 0
     for name in roster.names {
-        await sleep(1)
+        await sleep(Duration.millis(1))
         n = n + name.byteLength
     }
     return n

@@ -1194,20 +1194,30 @@ struct Walked<'a> {
     lambda_bodies: std::collections::HashSet<NodeId>,
 }
 
-/// [`walk`] of `f`'s body, or for a given body the calls its stored row
+/// `func`'s type parameters by name, each at its argument.
+fn subst_of(func: &Function, type_args: &[Bound]) -> BTreeMap<String, Bound> {
+    (func.type_params.iter().map(|tp| tp.name.clone()))
+        .zip(type_args.iter().cloned())
+        .collect()
+}
+
+/// [`walk`] of `f`'s body at the type arguments `args`, or for a given body the calls its stored row
 /// keeps, with no facts and no lambda body.
 fn walk_of<'a>(
     recorded: &checker::Recorded,
     program: &'a Program,
     f: &'a Function,
-    subst: HashMap<String, Bound>,
+    args: &[Bound],
     given: &crate::stdrows::Given,
 ) -> Walked<'a> {
     match &f.body {
-        vyrn_frontend::ast::Body::Written(b) => walk(recorded, program, b, subst, Some(&f.ret)),
+        vyrn_frontend::ast::Body::Written(b) => {
+            let subst = subst_of(f, args).into_iter().collect();
+            walk(recorded, program, b, subst, Some(&f.ret))
+        }
         vyrn_frontend::ast::Body::Given(_) => Walked {
             facts: NodeTypes::default(),
-            calls: given.calls(f),
+            calls: given.calls(f, args),
             lambda_bodies: Default::default(),
         },
     }
@@ -1485,11 +1495,6 @@ fn build<'a>(
     // thread would. `ahead` holds a walk for each of the first bodies in the
     // queue, so a body queued after the wave waits for the next one.
     let mut ahead: VecDeque<Walked> = VecDeque::new();
-    let subst_of = |func: &Function, type_args: &[Bound]| -> BTreeMap<String, Bound> {
-        (func.type_params.iter().map(|tp| tp.name.clone()))
-            .zip(type_args.iter().cloned())
-            .collect()
-    };
     while let Some((func_id, func, type_args)) = queue.pop_front() {
         let subst = subst_of(func, &type_args);
         let flat: HashMap<String, Bound> = subst.clone().into_iter().collect();
@@ -1514,9 +1519,8 @@ fn build<'a>(
                 },
                 || (),
                 |_, (_, f, args, kept)| {
-                    let flat = || subst_of(f, args).into_iter().collect();
                     kept.is_none()
-                        .then(|| walk_of(recorded, program, f, flat(), given))
+                        .then(|| walk_of(recorded, program, f, args, given))
                 },
             );
             for ((id, f, args, kept), fresh) in wave.into_iter().zip(fresh) {
@@ -1524,8 +1528,7 @@ fn build<'a>(
                     (Some(w), _) => w,
                     // `fresh` holds a walk for every body `kept` does not.
                     (None, fresh) => {
-                        let flat = subst_of(f, args).into_iter().collect();
-                        let w = fresh.unwrap_or_else(|| walk_of(recorded, program, f, flat, given));
+                        let w = fresh.unwrap_or_else(|| walk_of(recorded, program, f, args, given));
                         if let Some(ws) = &mut walks {
                             ws.keep(id, args, &w);
                         }
@@ -1620,10 +1623,11 @@ pub fn as_written<'a>(
     (program.functions.iter().enumerate())
         .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .filter(|(i, f)| keep(FnId::nth(*i), f))
-        .map(|(i, func)| {
+        // A given one was judged so in the load that wrote its rows.
+        .filter_map(|(i, func)| Some((i, func, func.body.written()?)))
+        .map(|(i, func, body)| {
             let func_id = FnId::nth(i);
             let type_args: Vec<Bound> = func.type_params.iter().map(|tp| tp.bound()).collect();
-            let body = func.body.written().expect("a generic is written");
             let facts = walk(&recorded, program, body, HashMap::new(), Some(&func.ret)).facts;
             Instance {
                 func,

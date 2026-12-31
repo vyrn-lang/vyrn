@@ -12,7 +12,7 @@
 /// latency cost most programs do not want.
 import { randomSeed } from "std/random"
 import { assert, assertEq } from "std/assert"
-import { readFile, writeFile, renameFile, removeFile, exists } from "std/fs"
+import { FileError, NotFound, readFile, writeFile, renameFile, removeFile, exists } from "std/fs"
 
 export type Missing = {}
 
@@ -20,26 +20,36 @@ export type Corrupt = { export value: Array<Issue> }
 
 export type Loaded<T> = { export value: T }
 
-/// What `loadFile` found. A missing file is not a corrupt one.
-export type LoadResult<T> = Missing | Corrupt | Loaded<T>
+/// A file is there, or may be, and cannot be read. A save would replace it.
+export type Unreadable = { export why: FileError }
 
-/// Reads the file at `path` and decodes its text. A file that cannot be read
-/// is `Missing`; `Corrupt` holds every issue `decode` reports.
+/// What `loadFile` found.
+export type LoadResult<T> = Missing | Unreadable | Corrupt | Loaded<T>
+
+/// Reads the file at `path` and decodes its text. `Corrupt` holds every issue
+/// `decode` reports.
 export fn loadFile<T>(path: String, decode: fn(String) -> Validation<T>) -> LoadResult<T> {
-    return match readFile(path) {
+    let read = readFile(path)
+    if let Err(NotFound(_)) = read {
+        return Missing
+    }
+    return match consume read {
         Ok(text) => match decode(text) {
             Valid(value) => Loaded(value),
             Invalid(issues) => Corrupt(issues),
         },
-        Err(why) => Missing,
+        Err(why) => Unreadable(why),
     }
 }
 
-/// The value `loadFile` finds, or `other` if the file is missing or corrupt.
+/// The value `loadFile` finds, and otherwise `other`: a file that cannot be read
+/// and a corrupt one give `other` too, so a program that saves over the file
+/// matches on `loadFile` instead.
 export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other: consume T) -> T {
     return match loadFile(path, decode) {
         Loaded(value) => value,
-        Corrupt(issues) => other,
+        Corrupt(_) => other,
+        Unreadable(_) => other,
         Missing => other,
     }
 }
@@ -51,14 +61,14 @@ export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other
 /// The temp is `<path>.tmp.<seed>` with a per-call seed, so concurrent writers
 /// never share a temp; the last rename wins. A failure removes the temp; a
 /// crash can leave one behind.
-export fn writeAtomic(path: String, content: String) -> Result<Bool, String> {
+export fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {
     let u: UInt64 = UInt64(randomSeed())
     return writeAtomicTemp("\{path}.tmp.\{u.toString()}", path, content)
 }
 
 /// `writeAtomic` with the temp named by the caller, so a test can reach the
 /// rename failure.
-fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, String> {
+fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, FileError> {
     let done = match writeFile(tmp, content) {
         Ok(written) => renameFile(tmp, path),
         Err(why) => Err(why),
@@ -89,4 +99,18 @@ test "a failed save reports why and leaves the target untouched" {
     let r = writeAtomicTemp("wa-rename-failure.tmp", "no/such/dir/state.json", "{}")
     assert(match r { Ok(b) => false, Err(e) => true })
     assert(!exists("wa-rename-failure.tmp"))
+}
+
+fn wordOf(path: String) -> String {
+    return match loadFile<String>(path, s -> Valid(s.copy())) {
+        Missing => "missing",
+        Unreadable(_) => "unreadable",
+        Corrupt(_) => "corrupt",
+        Loaded(_) => "loaded",
+    }
+}
+
+test "only a file that is not there is missing" {
+    assertEq(wordOf("no-such-file.json"), "missing")
+    assertEq(wordOf("."), "unreadable")
 }

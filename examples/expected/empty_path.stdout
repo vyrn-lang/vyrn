@@ -1,15 +1,14 @@
-readFile: cannot read ``
-readFileBytes: cannot read ``
-writeFile: cannot write ``
-appendFile: cannot write ``
-copyFile: cannot read ``
-renameFile: cannot write `data/never`
-fsyncFile: cannot write ``
+readFile: cannot find ``
+readFileBytes: cannot find ``
+writeFile: cannot find ``
+appendFile: cannot find ``
+copyFile: cannot find ``
+renameFile: cannot find ``
+fsyncFile: cannot find ``
 removeFile: answered
 removeDir: answered
-createDir: cannot create the directory ``
-createDir: cannot create the directory `/never`
-fileInfo: cannot read ``
-listDir: cannot list ``
-listDirKinds: cannot list ``
+createDir: cannot find ``
+createDir: access to `/never` is denied
+fileInfo: cannot find ``
+listDir: cannot find ``
 exists: false

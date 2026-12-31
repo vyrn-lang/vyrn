@@ -782,7 +782,7 @@ const ROWS: &[Row] = &[
 fn shapes_fixture() -> String {
     let pad = "x".repeat(900);
     format!(
-        r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
+        r#"import {{ Slots }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
 import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
@@ -970,9 +970,9 @@ export extern fn takenField() {{
 }}
 
 export extern fn slotsContainer() {{
-    let mut s: Slots<String> = newSlots()
-    let h = insert(s, tag() + "!")
-    seen = seen + count(s)
+    let mut s: Slots<String> = Slots.new()
+    let h = s.insert(tag() + "!")
+    seen = seen + s.length
 }}
 
 /// The price of copying views. `m.keys()` copies its keys, and the snapshot
@@ -1064,7 +1064,7 @@ export extern fn argsBlock() {{
 export extern fn clockRead() {{
     let mut i = 0
     while i < 100 {{
-        seen = seen + monotonic()
+        seen = seen + monotonic().toNanos()
         i = i + 1
     }}
 }}
@@ -2666,7 +2666,7 @@ import { print } from \"std/io\"\n";
 /// copy: each comes back to the caller owned, and each is disposed of once.
 #[test]
 fn a_must_use_element_is_replaced_sorted_and_removed_by_moves() {
-    let src = r#"import { Slots, newSlots, insert, remove } from "std/slots"
+    let src = r#"import { Slots } from "std/slots"
 
 type Txn = { label: String, n: Int64 }
 
@@ -2686,9 +2686,9 @@ fn vyrnTestMain() -> Int64 {
     let up = ts.sortBy((t) -> t.n)
     total = total * 10 + up[0].n
     drop up
-    let mut s: Slots<Txn> = newSlots()
-    let h = insert(s, ts.swapRemove(0))
-    match remove(s, h) {
+    let mut s: Slots<Txn> = Slots.new()
+    let h = s.insert(ts.swapRemove(0))
+    match s.remove(h) {
         Some(t) => {
             total = total * 10 + t.n
             drop t
@@ -2859,10 +2859,10 @@ fn a_unit_parameter_is_one_unread_word() {
     let shapes = [
         ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("fork", "import { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("fork", "import { Duration } from \"std/duration\"\nimport { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("waits", "import { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("waits", "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
     ];
     for (stem, body) in shapes {
         let src = format!(
@@ -4073,7 +4073,7 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
 /// the array's deep release.
 #[test]
 fn an_array_of_a_generic_owned_type_releases_each_element() {
-    let src = "import { Slots, newSlots, insert } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = newSlots()                let h = insert(s, \"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
+    let src = "import { Slots } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = Slots.new()                let h = s.insert(\"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
     clean_on_both_routes(&common::scratch("slots-array"), "slots", src, "1");
 }
 
@@ -4637,12 +4637,13 @@ const PAYLOADS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "a body that waits",
-        r#"import { sleep } from "std/task"
+        r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
     let h: Option<fn(Int64) -> Int64> = Some(f)
-    await sleep(1)
+    await sleep(Duration.millis(1))
     let c = h.copy()
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return ran(h) + ran(c)
 }
 "#,

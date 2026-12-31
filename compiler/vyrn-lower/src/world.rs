@@ -1526,6 +1526,18 @@ impl World {
         self.proved.contains(&body.file)
     }
 
+    /// Whether the frame of the function `name` waits: its body holds an `await`,
+    /// and the judgment found that a call of it may wait. An instance whose types
+    /// never wait keeps its `await`s and is a plain frame.
+    pub fn frame_waits(&self, name: &str) -> bool {
+        let Some(id) = self.fn_id(name) else {
+            return false;
+        };
+        let may =
+            |u: &crate::effects::StateUse| u.effects.has(vyrn_frontend::effects::Effect::Waits);
+        self.state_use(id).is_none_or(may) && self.body_at(id).is_some_and(Body::waits)
+    }
+
     /// Whether a call through a value of the `fn` type `ty` waits: the waits bit
     /// of the type ([`crate::effects::Judged::waiting_values`]).
     pub fn waits_through(&self, ty: &Type) -> bool {

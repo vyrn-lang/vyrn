@@ -1,4 +1,4 @@
-import { mount, Socket } from "std/http"
+import { mount, SocketRoute } from "std/http"
 import { ws } from "std/live"
 import { Request, Response } from "std/message"
 import { WebSocket, publishTo } from "std/websocket"
@@ -11,7 +11,7 @@ fn chat(client: WebSocket, req: Request, params: Map<String, String>) {
     }
 }
 
-fn sockets() -> Array<Socket> {
+fn sockets() -> Array<SocketRoute> {
     return [ws("/chat", chat)]
 }
 
