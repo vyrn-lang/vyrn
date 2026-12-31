@@ -436,7 +436,8 @@ The pass reads the clause and names no type. It leaves a copy as written if
 - a row before the last read of the copy may change or release the original, or waits,
 - the original is module state,
 - the copy or its release runs a function that the program declares,
-- the clause has a bound, as `where K: LawfulHash`, that the types do not meet.
+- the clause has a bound, as `where K: LawfulHash`, that the types do not meet. Among the
+  keys std has, the integers of each size and `String` meet it, and `Bool` does not.
 
 No row moves, so a loop that ends early, prints or fails does the same as before. `for k
 in m` over a map takes its keys as `m.keys()` does, so a loop that stores into `m` keeps

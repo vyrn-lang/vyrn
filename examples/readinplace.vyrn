@@ -4,6 +4,7 @@
 
 import { print } from "std/io"
 
+type Percent = Int64 where value >= 0 && value <= 100
 type P = { name: String, tags: Array<String> }
 
 // 0 left: a loop over a map.
@@ -44,6 +45,37 @@ fn sum(m: Map<Int64, String>) -> Int64 {
     let mut n = 0
     for k in m.keys() { n = n + k }
     return n
+}
+
+// 0 left: small integer keys.
+fn sumSmall(m: Map<UInt8, String>) -> Int64 {
+    let mut s = 0
+    for k in m { s = s + Int64(k) }
+    return s
+}
+
+// 0 left: `Int32` keys, one after the other from any place.
+fn spread(m: Map<Int32, String>) -> Int64 {
+    let ks = m.keys()
+    if ks.length < 2 { return 0 }
+    return Int64(ks[ks.length - 1]) - Int64(ks[0])
+}
+
+// 1 left: std does not prove that a `Bool` key's hash follows its `==`.
+fn both(m: Map<Bool, String>) -> Bool {
+    let mut t = false
+    let mut f = false
+    for k in m {
+        if k { t = true } else { f = true }
+    }
+    return t && f
+}
+
+// 1 left: nor does it for a type with a rule.
+fn sumRuled(m: Map<Percent, String>) -> Int64 {
+    let mut s = 0
+    for k in m { s = s + k }
+    return s
 }
 
 // 0 left: an array, whole.
@@ -165,6 +197,7 @@ fn main() -> Int64 {
     m.remove("k1")
     print("\{total(m)} \{placeOf(m, "k27")} \{placeOf(m, "none")} \{untilLong(m)}")
     print("\{atPlace(m, 2)} \{sum([4: "a", 5: "b"])}")
+    print("\{sumSmall([200: "a", 100: "b"])} \{spread([-5: "a", 7: "b"])} \{both([true: "a"])} \{sumRuled([4: "a", 5: "b"])}")
     let mut xs = ["a\{m.length}", "bcd"]
     print("\{lengths(xs)} \{handed(xs)} \{about(P { name: "it\{m.length}", tags: xs.copy() })}")
     let mut by: Map<Int64, Int64> = [:]

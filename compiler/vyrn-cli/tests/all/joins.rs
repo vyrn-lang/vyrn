@@ -87,5 +87,5 @@ fn a_function_given_to_a_call_runs_in_the_joined_loop() {
 #[test]
 fn a_copy_that_is_only_read_is_not_made() {
     let (source, dump) = lowered("examples/readinplace.vyrn");
-    counts(&source, &dump, &COPIES.map(String::from), 19);
+    counts(&source, &dump, &COPIES.map(String::from), 23);
 }
