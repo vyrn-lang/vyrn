@@ -1,6 +1,7 @@
 // A type with no impl of its own answers a protocol by its base's: a direct call
 // and a bound both take `Tone` as a String and `Few` as an array. An impl for the
-// type itself wins over its base's, as `Loud`'s does.
+// type itself wins over its base's, as `Loud`'s does. A function of the base's own, such
+// as `startsWith`, is called the same way.
 
 import { print } from "std/io"
 
@@ -46,5 +47,7 @@ fn main() -> Int64 {
     show(few)
     print(loud.label())
     show(loud)
+    print(tone.startsWith("so"))
+    print(tone.replace("o", "0"))
     return 0
 }
