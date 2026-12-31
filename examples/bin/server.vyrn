@@ -83,7 +83,7 @@ fn routed(req: Request) -> Response {
     // contains `raw/[id].vyrn`, so its route says `/raw/{id}` itself.
     //
     // The last two lists are the streams and sockets. They are
-    // not routes and they do not carry `Policy`; `mount` resolves them first,
+    // not routes and they do not carry the policies of one; `mount` resolves them first,
     // because a stream's path is exact and `/pastes/{id}` is exactly the shape
     // that would swallow one.
     return match mount(req, [[surface("/_", rpcHandle)], pastesHttp.routes(), rawPages.routes(), appPages.routes()], pastesHttp.feeds(), pastesHttp.sockets()) {

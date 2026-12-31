@@ -15,14 +15,14 @@ import { Request } from "std/message"
 /// eager, so mapping records to frames would buffer the whole feed.
 export type Feed = fn(Request, Map<String, String>, Int64) -> Stream<String>
 
-/// Mounts `feed` as an event stream at `pattern`. Its policy is `std/http`'s
-/// `Wire`.
+/// Mounts `feed` as an event stream at `pattern`. Its policy is the methods of
+/// `Live`.
 export fn sse(pattern: String, feed: consume Feed) -> Live {
     return httpEvents(pattern, (req, ps, seed) -> serveStream(feed(req, ps, seed)))
 }
 
 /// Mounts `talk` as a WebSocket at `pattern`: it runs in a task of its own for
-/// each client (`std/websocket`). Its policy is `std/http`'s `Frames`.
+/// each client (`std/websocket`). Its policy is the methods of `SocketRoute`.
 export fn ws(pattern: String, talk: consume Talk) -> SocketRoute {
     return httpSocket(pattern, (req, ps, seed) -> openSocket(talk, req, ps))
 }

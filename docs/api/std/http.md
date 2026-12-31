@@ -52,7 +52,7 @@ Whether an `Err` payload is the absence this resource is named after. A
 ## Route
 
 ```vyrn
-type Route = { method: String, pattern: String, prefix: Bool, run: Handler, whole: Surface, derived: String, maxAge: Int64, validator: Bool, modified: String, varyOn: String, ok: Int64, location: String, missing: IsMissing }
+type Route = { method: String, pattern: String, prefix: Bool, run: Handler, whole: Surface, derived: String, maxAge: Option<Duration>, validator: Bool, modified: Option<String>, varyOn: Option<String>, ok: Option<Int64>, location: Option<String>, missing: IsMissing }
 ```
 
 One route: a method, a full path pattern (base + sub-path), what runs, and
@@ -67,7 +67,7 @@ are flat rather than a nested record, so no `fn` value sits one record deeper.
 ## GET
 
 ```vyrn
-fn GET(r: Route) -> Route
+fn GET(r: consume Route) -> Route
 ```
 
 Sets the route's method; `POST`, `PUT`, `PATCH` and `DELETE` are the same
@@ -76,25 +76,25 @@ with their verb. Uppercase, because the five verbs are HTTP's own spelling.
 ## POST
 
 ```vyrn
-fn POST(r: Route) -> Route
+fn POST(r: consume Route) -> Route
 ```
 
 ## PUT
 
 ```vyrn
-fn PUT(r: Route) -> Route
+fn PUT(r: consume Route) -> Route
 ```
 
 ## PATCH
 
 ```vyrn
-fn PATCH(r: Route) -> Route
+fn PATCH(r: consume Route) -> Route
 ```
 
 ## DELETE
 
 ```vyrn
-fn DELETE(r: Route) -> Route
+fn DELETE(r: consume Route) -> Route
 ```
 
 ## surface
@@ -106,54 +106,69 @@ fn surface(prefix: String, run: consume Surface) -> Route
 A whole subsystem mounted under `prefix`, such as the RPC surface or a page
 router, in the `handle` shape.
 
-## Policy
+## Route.cacheFor
 
 ```vyrn
-protocol Policy { fn cacheFor(self, time: Duration) -> Route; fn etag(self) -> Route; fn lastModified(self, field: String) -> Route; fn vary(self, headers: String) -> Route; fn status(self, code: Int64) -> Route; fn createdAt(self, template: String) -> Route; fn notFoundWhen(self, isMissing: IsMissing) -> Route }
+fn Route.cacheFor(consume self: Route, time: Duration) -> Route
 ```
-
-The route policy. Every method is `Route -> Route`, so the chain stays one
-nominal value to the checker:
-
-```vyrn
-GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().notFoundWhen(|why| why == "no such user")
-```
-
-### `fn cacheFor(self, time: Duration) -> Route`
 
 `Cache-Control: max-age=N` on a successful answer. Neither `public`, which
 would let a shared cache store a credentialed response (RFC 9111 section
 3.5), nor `private`, which would stop a CDN caching the anonymous GET.
 
-### `fn etag(self) -> Route`
+## Route.etag
+
+```vyrn
+fn Route.etag(consume self: Route) -> Route
+```
 
 A strong `ETag`, and `If-None-Match` answered with 304. The tag is
 `FNV-1a-64(contentType + "\n" + body)` in hex: the representation, so two
 `Vary` variants differ, and content only, so every process emits the same
 tag. A 64-bit collision serves a 304 for content the client lacks.
 
-### `fn lastModified(self, field: String) -> Route`
+## Route.lastModified
+
+```vyrn
+fn Route.lastModified(consume self: Route, field: String) -> Route
+```
 
 `Last-Modified` from the named epoch-millis field, and `If-Modified-Since`
 answered with 304. A missing field writes no header rather than trapping.
 
-### `fn vary(self, headers: String) -> Route`
+## Route.vary
+
+```vyrn
+fn Route.vary(consume self: Route, headers: String) -> Route
+```
 
 The `Vary` header, in place of the handler's.
 
-### `fn status(self, code: Int64) -> Route`
+## Route.status
+
+```vyrn
+fn Route.status(consume self: Route, code: Int64) -> Route
+```
 
 The status a successful answer carries, such as 202. An error keeps its
 own status.
 
-### `fn createdAt(self, template: String) -> Route`
+## Route.createdAt
+
+```vyrn
+fn Route.createdAt(consume self: Route, template: String) -> Route
+```
 
 `201 Created` with a `Location` built from the response: `"/pastes/{id}"`
 takes `{id}` from the created object's `id` field. A template, because a
 closure over the output type would make `Route` generic. An unknown
 `{name}` stays verbatim in the URL.
 
-### `fn notFoundWhen(self, isMissing: IsMissing) -> Route`
+## Route.notFoundWhen
+
+```vyrn
+fn Route.notFoundWhen(consume self: Route, isMissing: IsMissing) -> Route
+```
 
 Which `Err` payloads are an absence: `.notFoundWhen(|why| why == "no such
 paste")` makes that error a 404, and every other `Err` stays a 200.
@@ -171,11 +186,11 @@ module that does.
 ## Live
 
 ```vyrn
-type Live = { pattern: String, opens: Opens, retry: Int64, resume: Bool, derived: String }
+type Live = { pattern: String, opens: Opens, retry: Option<Duration>, resume: Bool, derived: String }
 ```
 
-A mounted event stream. Not a `Route`: every `Policy` option describes a
-response that exists all at once, and an option meaningless to a transport is
+A mounted event stream. Not a `Route`: each policy of a `Route` describes a
+response that exists all at once, and one meaningless to a transport is
 absent from it.
 
 ## httpEvents
@@ -188,22 +203,21 @@ An event stream at `pattern`, which `opens` starts; `std/live`'s `sse` is the
 one to call. The pattern is an argument: a feed takes the request, not a
 record, so there are no fields to check the placeholders against.
 
-## Wire
+## Live.retryAfter
 
 ```vyrn
-protocol Wire { fn retryAfter(self, time: Duration) -> Live; fn resumable(self) -> Live }
+fn Live.retryAfter(consume self: Live, time: Duration) -> Live
 ```
-
-A stream's policy. No `keepAlive`: a pull producer with nothing to say ends
-rather than idling.
-
-### `fn retryAfter(self, time: Duration) -> Live`
 
 `retry: N` before the first frame. A producer cannot say "nothing yet",
 so a feed that catches up ends and the client returns `time` later: this is
 the poll interval.
 
-### `fn resumable(self) -> Live`
+## Live.resumable
+
+```vyrn
+fn Live.resumable(consume self: Live) -> Live
+```
 
 `Last-Event-ID` becomes the producer's seed, so the feed resumes where the
 client left off. Write the cursor as each frame's `id`. Without
@@ -224,7 +238,7 @@ cannot inject an event, and a browser keeps the id: it drops one that holds a NU
 ## SocketRoute
 
 ```vyrn
-type SocketRoute = { pattern: String, opens: Opens, closing: CloseCode, subproto: String, fragment: Int64, derived: String }
+type SocketRoute = { pattern: String, opens: Opens, closing: CloseCode, subproto: Option<String>, fragment: Option<Int64>, derived: String }
 ```
 
 A mounted WebSocket; not a `Route`. `std/serve` asks a client that is silent
@@ -239,13 +253,23 @@ fn httpSocket(pattern: String, opens: consume Opens) -> SocketRoute
 A WebSocket at `pattern`, which `opens` starts; `std/live`'s `ws` is the one
 to call.
 
-## Frames
+## SocketRoute.closeCode
 
 ```vyrn
-protocol Frames { fn closeCode(self, code: CloseCode) -> SocketRoute; fn subprotocol(self, name: String) -> SocketRoute; fn maxFrame(self, size: Int64) -> SocketRoute }
+fn SocketRoute.closeCode(consume self: SocketRoute, code: CloseCode) -> SocketRoute
 ```
 
-A socket's policy.
+## SocketRoute.subprotocol
+
+```vyrn
+fn SocketRoute.subprotocol(consume self: SocketRoute, name: String) -> SocketRoute
+```
+
+## SocketRoute.maxFrame
+
+```vyrn
+fn SocketRoute.maxFrame(consume self: SocketRoute, size: Int64 where value > 0) -> SocketRoute
+```
 
 ## mount
 

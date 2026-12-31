@@ -1,6 +1,6 @@
 import { Duration } from "std/duration"
 import { print } from "std/io"
-import { http, mount, Policy, Route, GET, POST } from "std/http"
+import { http, mount, Route, GET, POST } from "std/http"
 import { Request, Response } from "std/message"
 import { add, byId, list } from http("./booksapi")
 

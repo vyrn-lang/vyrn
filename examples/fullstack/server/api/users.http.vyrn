@@ -9,10 +9,9 @@
 /// M2 is the policy below, and every line of it is a decision no reflection could
 /// make: how long a lookup may be cached, that it carries a validator, where a
 /// created user lives, and which of `del`'s two errors means the user was never
-/// there. It reads left to right because `Policy`'s methods are protocol methods
-/// on a record.
+/// there. It reads left to right because each policy is a method of `Route`.
 import { Duration } from "std/duration"
-import { http, Policy, Route, DELETE, GET, POST } from "std/http"
+import { http, Route, DELETE, GET, POST } from "std/http"
 import { byId, create, del } from http("./users")
 
 export fn routes() -> Array<Route> {

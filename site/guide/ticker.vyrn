@@ -1,6 +1,6 @@
 import { Duration } from "std/duration"
 import { print } from "std/io"
-import { event, mount, Live, Wire } from "std/http"
+import { event, mount, Live } from "std/http"
 import { sse } from "std/live"
 import { Request, Response } from "std/message"
 import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"

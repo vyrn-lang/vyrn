@@ -23,8 +23,8 @@ eager, so mapping records to frames would buffer the whole feed.
 fn sse(pattern: String, feed: consume Feed) -> Live
 ```
 
-Mounts `feed` as an event stream at `pattern`. Its policy is `std/http`'s
-`Wire`.
+Mounts `feed` as an event stream at `pattern`. Its policy is the methods of
+`Live`.
 
 ## ws
 
@@ -33,4 +33,4 @@ fn ws(pattern: String, talk: consume Talk) -> SocketRoute
 ```
 
 Mounts `talk` as a WebSocket at `pattern`: it runs in a task of its own for
-each client (`std/websocket`). Its policy is `std/http`'s `Frames`.
+each client (`std/websocket`). Its policy is the methods of `SocketRoute`.
