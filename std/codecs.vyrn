@@ -52,7 +52,10 @@ fn ascii(b: Array<UInt8>) -> String {
 
 /// Bytes that are not text, such as a digest, as lowercase hex.
 export fn hexEncode<B: Bytes>(data: B) -> String {
-    let b = data.bytes()
+    return hexOf(data.bytes())
+}
+
+fn hexOf(b: Array<UInt8>) -> String {
     let mut out: Array<UInt8> = []
     let mut i = 0
     while i < b.length {
@@ -120,7 +123,10 @@ fn b64Val(c: UInt8) -> Int64 {
 
 /// Base64 of bytes that are not text, such as a digest: they can hold a NUL and need not be UTF-8.
 export fn base64Encode<B: Bytes>(data: B) -> String {
-    let b = data.bytes()
+    return base64Of(data.bytes())
+}
+
+fn base64Of(b: Array<UInt8>) -> String {
     let tbl = b64Alphabet()
     let mut out: Array<UInt8> = []
     let mut i = 0

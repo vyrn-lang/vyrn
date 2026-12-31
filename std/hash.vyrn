@@ -10,10 +10,14 @@ import { assertEq } from "std/assert"
 
 /// The FNV-1a-64 hash of `data`, text or bytes.
 export fn fnv1a<B: Bytes>(data: B) -> UInt64 {
+    return fnv1aOf(data.bytes())
+}
+
+fn fnv1aOf(data: Array<UInt8>) -> UInt64 {
     let offset: UInt64 = 0xcbf2_9ce4_8422_2325
     let prime: UInt64 = 0x0100_0000_01b3
     let mut h: UInt64 = offset
-    for b in data.bytes() {
+    for b in data {
         h = (h ^ UInt64(b)) * prime
     }
     return h

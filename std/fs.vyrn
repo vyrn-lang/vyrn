@@ -73,8 +73,8 @@ fn failed(errno: Int64, act: String, path: String) -> FileError {
 }
 
 /// `r` with its errno as the error it says.
-fn said<T>(r: consume Result<T, Int64>, act: String, path: String) -> Result<T, FileError> {
-    return match consume r {
+fn said(r: Result<Bool, Int64>, act: String, path: String) -> Result<Bool, FileError> {
+    return match r {
         Ok(v) => Ok(v),
         Err(errno) => Err(failed(errno, act, path)),
     }
@@ -107,12 +107,18 @@ intrinsic fn namesAt(p: String) -> Result<Array<String>, Int64> effects fsList
 
 /// The text of the file at `p`. A path that holds a NUL names no file.
 export fn readFile(p: String) -> Result<String, FileError> {
-    return said(textAt(p), "read", p)
+    return match textAt(p) {
+        Ok(all) => Ok(all),
+        Err(errno) => Err(failed(errno, "read", p)),
+    }
 }
 
 /// The bytes of the file at `p`.
 export fn readFileBytes(p: String) -> Result<Array<UInt8>, FileError> {
-    return said(bytesAt(p), "read", p)
+    return match bytesAt(p) {
+        Ok(all) => Ok(all),
+        Err(errno) => Err(failed(errno, "read", p)),
+    }
 }
 
 /// Creates or truncates the file at `p` and writes `s`; `Ok(true)` when every
