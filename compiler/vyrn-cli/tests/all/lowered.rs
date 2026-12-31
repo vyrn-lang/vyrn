@@ -498,7 +498,8 @@ fn walk(path: &std::path::Path) -> Seen {
         .map(|f| (f.name.as_str(), f))
         .collect();
     // Each instance's callers. An instance only unreached bodies call is
-    // unreached, though another instance of its function runs.
+    // unreached, though another instance of its function runs. The body of a
+    // `gen fn` is unreached too, since the compiler alone runs it.
     let mut callers: HashMap<String, Vec<String>> = HashMap::new();
     for inst in &lowered.instances {
         let from = inst_key(&inst.func.name, &inst.type_args, &decls);
@@ -515,7 +516,10 @@ fn walk(path: &std::path::Path) -> Seen {
         }
     }
     let mut idle: BTreeSet<&str> = (lowering.iter())
-        .filter(|k| !runs(k.split('<').next().unwrap_or(k)))
+        .filter(|k| {
+            let f = k.split('<').next().unwrap_or(k);
+            !runs(f) || by_name.get(f).is_some_and(|f| f.is_gen)
+        })
         .map(String::as_str)
         .collect();
     // Measure: the instances not idle yet.
