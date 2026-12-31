@@ -7977,9 +7977,9 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     did_open(&mut client, &uri, "vyrn", &text);
     let _ = read_diags_for(&mut client, "syntax.vyrn");
     let (_, parser) = prelude_row(&mut client, &uri, &text, "syntaxParser(path)", 1);
-    assert_eq!(parser, "fn syntaxParser(String) -> Code", "{parser}");
+    assert_eq!(parser, "fn syntaxParser(path: String) -> Code", "{parser}");
     let (_, reporter) = prelude_row(&mut client, &uri, &text, "syntaxReporter(path)", 1);
-    assert_eq!(reporter, "fn syntaxReporter(String) -> Code", "{reporter}");
+    assert_eq!(reporter, "fn syntaxReporter(path: String) -> Code", "{reporter}");
 }
 
 /// The generator's path string jumps to the file it names.
