@@ -1,4 +1,4 @@
-// The logic binds each name once, so a logic function holds no `let mut`.
+// The name stands for its new value after the write.
 import { Nat } from "std/logic"
 
 fn bump(a: Nat) -> Nat {
@@ -7,7 +7,7 @@ fn bump(a: Nat) -> Nat {
     return n
 }
 
-theorem wrong(a: Nat) where bump(a) == a + 1 {
+theorem grows(a: Nat) where bump(a) == a + 1 {
     simp(bump)
 }
 

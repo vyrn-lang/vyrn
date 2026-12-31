@@ -1,0 +1,54 @@
+import { List, Nil, Cons, append } from "std/logic"
+
+/// Reads `xs` in order: `step` has an element and what the elements after it answer.
+fn read<A, K>(xs: List<A>, step: fn(A, K) -> K, end: K) -> K {
+    return match xs {
+        Nil => end,
+        Cons(h, t) => step(h, read(t, step, end)),
+    }
+}
+
+theorem readNext<A, K>(xs: List<A>, v: A, step: fn(A, K) -> K) where forall end: K, read(append(xs, Cons(v, Nil)), step, end) == read(xs, step, step(v, end)) {
+    induction xs {
+        Nil => intro(end) simp(append, read),
+        Cons(h, t), ih => intro(end) simp(append, read, ih),
+    }
+}
+
+/// Whatever reads what a `map` made can read the array itself.
+theorem mapRead<A, B, K>(xs: Array<A>, f: fn(A) -> B, step: fn(B, K) -> K) where forall end: K, read(xs.map(f), step, end) == read(xs, (x, k) -> step(f(x), k), end) {
+    turns
+    intro(end) simp(read)
+    intro(before, x, rest, more, out, sofar, next)
+    apply next
+    intro(end)
+    simp(readNext, sofar)
+}
+
+/// A sum with a `for` loop is such a reader.
+fn total(xs: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    for x in xs { sum = sum + x }
+    return sum
+}
+
+/// One turn of `total`, with what the turns after it answer for each sum.
+fn addTurn(x: Int64, k: fn(Int64) -> Int64, s: Int64) -> Int64 { return k(s + x) }
+
+fn same(s: Int64) -> Int64 { return s }
+
+fn at<S, R>(f: fn(S) -> R, s: S) -> R { return f(s) }
+
+theorem totalReads(xs: Array<Int64>) where total(xs) == at(read(xs, addTurn, same), 0) {
+    rfl
+}
+
+/// The sum of a `map` makes no array.
+theorem totalMap(xs: Array<Int64>, f: fn(Int64) -> Int64) where total(xs.map(f)) == at(read(xs, (x, k) -> addTurn(f(x), k), same), 0) {
+    rw(totalReads)
+    rw(mapRead)
+}
+
+fn main() -> Int64 {
+    return total([1, 2].map(x -> x + 1))
+}

@@ -488,6 +488,7 @@ impl<'a> Elab<'a> {
                 T::Omega
             }
             ast::Tactic::Decide => T::Decide,
+            ast::Tactic::Turns => T::Turns,
             ast::Tactic::Bounds => {
                 return Err("`bounds` closes the goals of a body's `proof` block".into())
             }

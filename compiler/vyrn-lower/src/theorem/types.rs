@@ -41,6 +41,16 @@ impl<'a> Elab<'a> {
             }
             Type::Named(k) | Type::Param(k) => (k, &[]),
             Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
+            Type::App(ast::Head::Intrinsic(ast::Intrinsic::Array), args) => {
+                let [ast::Arg::Type(elem)] = &args[..] else {
+                    return Err(format!("`{t}` has no meaning in the logic"));
+                };
+                let a = self.ty(elem, scope)?;
+                let u = self.universe(a)?;
+                let n = self.array_name(t)?;
+                let c = self.env.store.cnst(n, &[u]);
+                return Ok(self.env.store.app(c, a));
+            }
             Type::Fn(params, ret) => {
                 let mut xs = Vec::new();
                 for t in params {
@@ -82,6 +92,43 @@ impl<'a> Elab<'a> {
         Ok(self.env.store.apps(c, &targs))
     }
 
+    /// The definition of the array type `t`'s constructor: at each element
+    /// type, the `List` of the elements in order.
+    fn array_name(&mut self, t: &Type) -> Res<Name> {
+        let key = vyrn_frontend::types::built_in_key(t).ok_or("an array of no name")?;
+        let own = format!("{}.{key}", vyrn_logic::BUILTINS);
+        let n = self.env.store.name(&own);
+        if self.env.get(n).is_none() {
+            let d = self.list(key)?;
+            let list = self.declare(d)?;
+            let st = &mut self.env.store;
+            let u = st.name("u");
+            let level = st.param(u);
+            let up = st.succ(level);
+            let sort = st.sort(up);
+            let decl = Decl::Def {
+                name: n,
+                params: vec![u],
+                ty: st.pi(sort, sort),
+                value: st.cnst(list, &[level]),
+                hint: Hint::Abbrev,
+            };
+            (self.env.add(decl)).map_err(|e| format!("the logic kernel refuses `{key}`: {e:?}"))?;
+            self.types.insert(n, key.to_string());
+        }
+        Ok(n)
+    }
+
+    /// std/logic's `List`, the model of the run-time type keyed `of`.
+    fn list(&self, of: &str) -> Res<&'a ast::TypeDecl> {
+        (self.decls())
+            .find(|d| self.kernel_name(d) == vyrn_logic::LIST)
+            .ok_or_else(|| {
+                let logic = vyrn_frontend::loader::LOGIC_SPEC;
+                format!("a value of `{of}` is a list of the logic where {logic} is imported")
+            })
+    }
+
     /// Every type the program declares. An ambient sum, `Option` or
     /// `Result`, whose home's copy the link drops, is reached only by its
     /// name ([`Elab::named`]), a variant ([`Elab::with_variant`]) or its
@@ -104,12 +151,7 @@ impl<'a> Elab<'a> {
         if !t.is_string() {
             return self.int();
         }
-        let d = (self.decls())
-            .find(|d| self.kernel_name(d) == vyrn_logic::LIST)
-            .ok_or_else(|| {
-                let logic = vyrn_frontend::loader::LOGIC_SPEC;
-                format!("a `String` is a list of the logic where {logic} is imported")
-            })?;
+        let d = self.list(ast::STRING)?;
         let byte = Type::IntN {
             bits: 8,
             signed: false,
@@ -262,9 +304,14 @@ impl<'a> Elab<'a> {
         if let Some(&n) = self.declared.get(&std::ptr::from_ref(d)) {
             return Ok(n);
         }
-        let n = self.declare_new(d)?;
-        self.declared.insert(std::ptr::from_ref(d), n);
-        Ok(n)
+        if self.declaring.contains(&std::ptr::from_ref(d)) {
+            return Err(held_through_another(d));
+        }
+        self.declaring.push(d);
+        let n = self.declare_new(d);
+        self.declaring.pop();
+        self.declared.insert(std::ptr::from_ref(d), n.clone()?);
+        n
     }
 
     fn declare_new(&mut self, d: &ast::TypeDecl) -> Res<Name> {
@@ -300,6 +347,9 @@ impl<'a> Elab<'a> {
             let ctor = self.case_name(ctor);
             let mut xs = Vec::new();
             for t in fields {
+                if inside_another(t, &d.name) {
+                    return Err(held_through_another(d));
+                }
                 let t = self.ty(t, &scope)?;
                 xs.push(self.local(t));
             }
@@ -499,4 +549,29 @@ fn unify(pattern: &Type, t: &Type, params: &[&str], args: &mut [Option<Type>]) -
         }
         _ => pattern == t,
     }
+}
+
+fn held_through_another(d: &ast::TypeDecl) -> String {
+    let name = &d.name;
+    format!("`{name}` holds itself through another type, which has no meaning in the logic")
+}
+
+/// Whether the type `name` stands inside another type that `t` holds: a field of
+/// the type itself, or of a function that takes or answers it, is not.
+fn inside_another(t: &Type, name: &str) -> bool {
+    let inner = |t: &Type| t.children().into_iter().any(|c| names(c, name));
+    match t {
+        Type::Fn(ps, ret) => ps.iter().chain([&**ret]).any(|t| inside_another(t, name)),
+        t if vyrn_frontend::types::decl_name(t) == Some(name) => inner(t),
+        t => names(t, name),
+    }
+}
+
+/// Whether `t` names the type `name`.
+fn names(t: &Type, name: &str) -> bool {
+    let mut hit = false;
+    vyrn_frontend::types::walk_type(t, &mut |t| {
+        hit |= vyrn_frontend::types::decl_name(t) == Some(name)
+    });
+    hit
 }

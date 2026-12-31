@@ -121,7 +121,7 @@ impl Capability {
     ///
     /// This is the floor's whole vocabulary, read from the lattice rows. `None`
     /// covers an effect every target has (`alloc`, output, the clock, entropy,
-    /// module state, `trap`, `waits`, `unbounded`) and one that exists only in the generator (`gen-only`).
+    /// module state, `trap`, `waits`, `unbounded`, `device`) and one that exists only in the generator (`gen-only`).
     pub fn of(e: crate::effects::Effect) -> Option<Capability> {
         use crate::effects::Effect;
         Some(match e {
@@ -142,7 +142,8 @@ impl Capability {
             | Effect::Trap
             | Effect::GenOnly
             | Effect::Waits
-            | Effect::Unbounded => return None,
+            | Effect::Unbounded
+            | Effect::Device => return None,
         })
     }
 }

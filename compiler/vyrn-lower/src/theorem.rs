@@ -404,6 +404,8 @@ struct Elab<'a> {
     types: HashMap<Name, String>,
     /// Each declaration declared, by its address, and its inductive.
     declared: HashMap<*const ast::TypeDecl, Name>,
+    /// The declarations being declared, outermost first.
+    declaring: Vec<*const ast::TypeDecl>,
     /// Each module's path in kernel names, by its key.
     paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
     /// The types whose laws of `==` [`Elab::lawful`] is proving: a law
@@ -484,12 +486,24 @@ struct Scope<'s> {
     rec: Option<&'s Rec>,
 }
 
-/// The statements after a block, read in the scope the block stands in: a name
-/// the block declares ends with it.
-struct Rest<'a> {
-    stmts: &'a [Stmt],
-    scope: &'a Scope<'a>,
-    then: Option<&'a Rest<'a>>,
+/// What runs after a block of statements.
+enum Next<'n> {
+    /// Nothing: the function ends, which only a `return` does.
+    End,
+    /// The statements after it in the block around it, which binds the first
+    /// `within` names, then what follows that block.
+    Then {
+        stmts: &'n [Stmt],
+        within: usize,
+        next: &'n Next<'n>,
+    },
+    /// The turns after this one of a loop whose body it is: `ih` at the
+    /// values of the names at `state`. `out` is what follows the loop.
+    Turn {
+        ih: ExprId,
+        state: &'n [usize],
+        out: &'n Next<'n>,
+    },
 }
 
 /// A structural recursion: the function's name, its parameters' names, the
@@ -505,6 +519,12 @@ struct Rec {
 }
 
 impl Scope<'_> {
+    /// Where the local `name` stands, which a statement writes.
+    fn place(&self, name: &str) -> Res<usize> {
+        (self.locals.iter().rposition(|(n, _)| n == name))
+            .ok_or_else(|| format!("`{name}` is no local, and the logic writes no other name"))
+    }
+
     /// The names a signature or a theorem of `p` reads: `Self` and each
     /// associated type are `me`.
     fn of(p: &ast::ProtocolDecl, me: ExprId) -> Self {
@@ -563,6 +583,7 @@ impl<'a> Elab<'a> {
             paths: Default::default(),
             deciding: Vec::new(),
             granted: HashMap::new(),
+            declaring: Vec::new(),
             stated: Default::default(),
             reading: Vec::new(),
             ruling: Vec::new(),
@@ -595,6 +616,32 @@ impl<'a> Elab<'a> {
     fn logic_name(&self, linked: &str) -> String {
         let spec = vyrn_frontend::loader::LOGIC_SPEC.replace('/', ".");
         format!("{spec}.{}", self.program.spellings.written(linked))
+    }
+}
+
+/// Each name a statement of `stmts` or of a block in it writes.
+fn written(stmts: &[Stmt], on: &mut impl FnMut(&str)) {
+    for s in stmts {
+        match s {
+            Stmt::Assign { name, .. } => on(name),
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                written(&then_block.stmts, on);
+                else_block.iter().for_each(|b| written(&b.stmts, on));
+            }
+            Stmt::ForIn { body, .. } => written(&body.stmts, on),
+            Stmt::Expr(Expr::Match { arms, .. }, _) => {
+                for a in arms {
+                    if let ast::ArmBody::Block(b) = &a.body {
+                        written(&b.stmts, on);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 

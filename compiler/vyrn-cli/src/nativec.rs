@@ -54,8 +54,6 @@ pub struct Objects {
 pub struct Uses {
     /// The host operations the module starts ([`vyrn_codegen::toolchain::host_ops`]).
     pub ops: Vec<String>,
-    /// The module runs kernels ([`vyrn_codegen::toolchain::GPU_C`]).
-    pub kernels: bool,
     /// The module throws ([`vyrn_codegen::toolchain::throws`]).
     pub throws: bool,
 }
@@ -224,7 +222,7 @@ impl Native {
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
         let stem = named("host", &[headers, host.as_bytes()]);
         paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{} {} {}\n", uses.kernels, uses.throws, uses.ops.join(" "));
+        let mut text = format!("{} {}\n", uses.throws, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -240,11 +238,9 @@ impl Native {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let (kernels, rest) = lines.next()?.split_once(' ')?;
-        let (throws, ops) = rest.split_once(' ')?;
+        let (throws, ops) = lines.next()?.split_once(' ')?;
         let uses = Uses {
             ops: ops.split_whitespace().map(str::to_string).collect(),
-            kernels: kernels.parse().ok()?,
             throws: throws.parse().ok()?,
         };
         let paths = lines
@@ -270,7 +266,6 @@ impl Native {
         let host = vyrn_codegen::toolchain::wasi_host_c(&c.header, foreign);
         let uses = Uses {
             ops: vyrn_codegen::toolchain::host_ops(&c.header),
-            kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),
             throws: vyrn_codegen::toolchain::throws(&c.header),
         };
         Ok((c.texts(), host, uses))

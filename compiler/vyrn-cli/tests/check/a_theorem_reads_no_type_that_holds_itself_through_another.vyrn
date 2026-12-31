@@ -1,0 +1,24 @@
+import { List, Nil, Cons } from "std/logic"
+
+type Left = { right: Option<Right>, n: Int64 }
+type Right = { left: Option<Left> }
+type Outer = { inner: Inner, n: Int64 }
+type Inner = { outers: Array<Outer> }
+type Tree = { kids: Array<Tree>, n: Int64 }
+type Chain = End | Link
+type End = { e: Int64 }
+type Link = { next: Option<Chain>, n: Int64 }
+
+fn left(x: Left) -> Int64 { return x.n }
+fn outer(x: Outer) -> Int64 { return x.n }
+fn tree(x: Tree) -> Int64 { return x.n }
+fn link(x: Link) -> Int64 { return x.n }
+
+theorem ofLeft(x: Left) where left(x) == x.n { simp(left) }
+theorem ofOuter(x: Outer) where outer(x) == x.n { simp(outer) }
+theorem ofTree(x: Tree) where tree(x) == x.n { simp(tree) }
+theorem ofLink(x: Link) where link(x) == x.n { simp(link) }
+
+fn main() -> Int64 {
+    return 0
+}

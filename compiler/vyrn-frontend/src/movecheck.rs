@@ -328,7 +328,8 @@ fn tactic_exprs<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) 
             | Tactic::Bounds
             | Tactic::Rfl
             | Tactic::Omega
-            | Tactic::Decide => {}
+            | Tactic::Decide
+            | Tactic::Turns => {}
         }
     }
 }

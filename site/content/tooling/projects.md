@@ -77,7 +77,11 @@ A module declares a function with `extern "sqlite3" fn`, and clang compares the 
 
 A library's `on` key replaces these options on one system, such as `windows`.
 
-Only the project itself can allow C code. The `c` key of a dependency is ignored.
+Only the project itself can allow C code. The `c` key of a dependency is ignored unless the project names that library, with `from` as the path to the dependency's directory:
+
+```json
+"c": { "sqlite3": { "from": "libs/sqlite" } }
+```
 
 ## Server and browser code {#audience}
 

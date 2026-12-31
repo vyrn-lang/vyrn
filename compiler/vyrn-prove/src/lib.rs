@@ -58,6 +58,10 @@ pub enum Tactic {
     /// proposition by its decision: the arm `true` holds it, `false` its
     /// negation, and each `if` on it takes that branch.
     Cases(Term, Vec<Case>),
+    /// Reads the goal's first loop over an array by what holds at the head of
+    /// each turn: the goal as it would stand if the loop ended there, of the
+    /// elements before. Opens that at no element, then that a turn keeps it.
+    Turns,
     /// Rewrites with each equation, left to right, once.
     Rw(Vec<Term>),
     /// Unfolds each definition where its recursion reduces and rewrites with
@@ -361,6 +365,7 @@ impl Prover<'_> {
                 self.chain(h, g, heads, target, false)
             }
             Tactic::Simp(items) => self.simp(h, g, items),
+            Tactic::Turns => self.turns(h, g),
             Tactic::Ring => self.ring(h, g),
             Tactic::Omega => self.omega(h, g),
             Tactic::Decide => self.decide(h, g),

@@ -1,0 +1,18 @@
+// A call in the logic only answers a value, so it reads no function that changes its argument.
+import { Nat } from "std/logic"
+
+fn bump(n: modify Int64) -> Int64 {
+    n = n + 1
+    return n
+}
+
+fn twice(x: Int64) -> Bool {
+    let mut n = x
+    let a = bump(n)
+    let b = bump(n)
+    return a == b
+}
+
+theorem wrong(x: Int64) where twice(x) == true { simp(twice) }
+
+fn main() -> Int64 { return if twice(1) { 1 } else { 0 } }
