@@ -21,7 +21,7 @@ fn MOST_BUFFERS() -> Int64 { return 16 }
 /// does not promise the CPU's results, and may differ from them.
 export setting nativeFloat: Bool = false
 
-fn FLOATS() -> String { return "a `Float32`, which only a GPU that promises the CPU's results computes" }
+fn FLOATS() -> String { return "a `Float32`, which only a GPU opened by `FloatGpu.open<Float32>()` computes" }
 
 // The numbers of the SPIR-V specification.
 fn MAGIC() -> Int64 { return 0x07230203 }
@@ -383,7 +383,6 @@ impl Module {
     /// The type of `bits` a buffer holds `kind` in: no buffer holds a `Bool`.
     fn stored(modify self, kind: Kind, bits: Int64) -> Int64 {
         if isFloat(kind) {
-            self.floats = true
             return self.ty(TYPE_FLOAT(), [32])
         }
         return self.int(bits, signed(kind))
@@ -1660,7 +1659,7 @@ fn totalsOf(code: CheckedCode) -> Map<Int64, Bool> {
 /// Appends a module of `code` to `out`, after its number of words, or answers why there is none.
 fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool) -> Option<Translation> {
     let mut m = Module {
-        ids: 0, floats: false, plain: plain, refusal: None,
+        ids: 0, floats: floats, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
         buffers: [], slots: 0, failed: 0, extended: 0
@@ -1722,8 +1721,19 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
 }
 
 /// The forms of the kernel `code`, the fastest first. A device runs the first whose capabilities
-/// it has, and every device has those of the last.
-fn module(code: CheckedCode, floats: Bool) -> Translation {
+/// it has, and every device has those of the last. A `Float32` is refused, unless
+/// `translated<T>` names it: `T` is `Float32` or a tuple with it. A device runs such a kernel if
+/// it keeps subnormals and signed zeros and rounds to nearest even. Under
+/// `--set std/spirv.nativeFloat=true` any device may.
+export gen fn spirv(code: CheckedCode) -> Translation {
+    let mut floats = false
+    for n in code.given {
+        match n.kind {
+            "Float32" => { floats = true }
+            "record" | "tuple" => {}
+            _ => { return refused(0, 0, "`\{n.spelling}` to compute, which `std/spirv` writes no code for") }
+        }
+    }
     let mut words: Array<Int64> = []
     for plain in [false, true] {
         match write(words, code, floats, plain) {
@@ -1739,15 +1749,4 @@ fn module(code: CheckedCode, floats: Bool) -> Translation {
         }
     }
     return translation(out)
-}
-
-/// The module of a kernel of integers and `Bool`. One with a `Float32` is refused.
-export gen fn spirv(code: CheckedCode) -> Translation {
-    return module(code, false)
-}
-
-/// The module of a kernel that may compute `Float32`. A device runs it if it keeps subnormals
-/// and signed zeros and rounds to nearest even. Under `--set std/spirv.nativeFloat=true` any device may.
-export gen fn floatSpirv(code: CheckedCode) -> Translation {
-    return module(code, true)
 }

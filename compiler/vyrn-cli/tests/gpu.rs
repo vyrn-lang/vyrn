@@ -183,7 +183,7 @@ fn local_size(words: &[u32]) -> Option<[u32; 3]> {
 
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
 /// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
-/// ran on the CPU in silence fails here. `FloatGpu.open()` is `None` where the device does not
+/// ran on the CPU in silence fails here. `FloatGpu.open<Float32>()` is `None` where the device does not
 /// promise the CPU's results, and `--set std/spirv.nativeFloat=true` opens it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
@@ -293,14 +293,20 @@ fn pair() -> &'static str {
 /// The program `name` in `dir`, with a group of every device where it opens one.
 fn on_a_group(dir: &Path, name: &str) -> PathBuf {
     let mut src = std::fs::read_to_string(program(name)).unwrap();
-    for (of, device) in [("FloatGpu", "FloatDevice"), ("Gpu", "Device")] {
-        let group = format!("DeviceGroup.of({of}.all())");
-        src = (src.replace(&format!("{of}.open() ?? Cpu.threads()"), &group))
-            .replace(&format!(" {of}.open()"), &format!(" Some({group})"));
-        for (ty, end) in [(of, ","), (device, ","), (device, ")")] {
+    for (of, name, device) in [
+        ("<Float32>", "FloatGpu", "FloatDevice"),
+        ("", "Gpu", "Device"),
+    ] {
+        let (group, one) = (
+            format!("DeviceGroup.of({name}.all{of}())"),
+            format!("{name}{of}"),
+        );
+        src = (src.replace(&format!("{name}.open{of}() ?? Cpu.threads()"), &group))
+            .replace(&format!(" {name}.open{of}()"), &format!(" Some({group})"));
+        for (ty, end) in [(&*one, ","), (device, ","), (device, ")")] {
             src = src.replace(
                 &format!(": {ty}{end}"),
-                &format!(": DeviceGroup<{of}>{end}"),
+                &format!(": DeviceGroup<{one}>{end}"),
             );
         }
     }
@@ -569,28 +575,29 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             ..ALL
         },
     ];
-    let main = |open: &str, of: &str| {
+    let main = |open: &str, given: &str, of: &str| {
         let src = format!(
             "import {{ {open} }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
-             fn main() -> Int64 {{\n    let Some(dev) = {open}.open() else {{ return 1 }}\n    \
+             fn main() -> Int64 {{\n    let Some(dev) = {open}.open{given}() else {{ return 1 }}\n    \
              return dev.fill(9, i -> {of}(i) + {of}(i)).length\n}}\n"
         );
         let file = dir.join("twice.vyrn");
         std::fs::write(&file, src).unwrap();
         file
     };
-    for (open, of, flags, runs) in [
-        ("FloatGpu", "Float32", &[][..], false),
+    for (open, given, of, flags, runs) in [
+        ("FloatGpu", "<Float32>", "Float32", &[][..], false),
         (
             "FloatGpu",
+            "<Float32>",
             "Float32",
             &["--set", "std/spirv.nativeFloat=true"],
             true,
         ),
         // A module with no `Float32` asks for no control.
-        ("Gpu", "Int32", &[], true),
+        ("Gpu", "", "Int32", &[], true),
     ] {
-        let built = modules(&dir, &main(open, of), flags);
+        let built = modules(&dir, &main(open, given, of), flags);
         assert_eq!(
             built.len(),
             4,

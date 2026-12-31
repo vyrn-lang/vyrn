@@ -58,7 +58,7 @@ fn show(name: String, xs: Array<Int64>) {
 
 fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
-    let floating = FloatGpu.open() ?? Cpu.threads()
+    let floating = FloatGpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
     show("counts", gpu.fill(n, counts))
     show("countsSmall", gpu.fill(n, countsSmall))

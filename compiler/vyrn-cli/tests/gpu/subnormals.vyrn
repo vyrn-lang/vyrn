@@ -6,7 +6,7 @@ import { Cpu, Kernels } from "std/kernels"
 import { subnormalKernels } from "std/kerneltests"
 
 fn main() -> Int64 {
-    let dev = FloatGpu.open() ?? Cpu.threads()
+    let dev = FloatGpu.open<Float32>() ?? Cpu.threads()
     for line in subnormalKernels(dev) { print(line) }
     print("done")
     return 0

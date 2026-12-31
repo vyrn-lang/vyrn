@@ -3,7 +3,7 @@
 import { panic } from "std/assert"
 import { translated, CheckedCode, Translation } from "std/fncode"
 import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
-import { floatSpirv, spirv } from "std/spirv"
+import { spirv } from "std/spirv"
 import { textEnd, textOf, unrun } from "std/turns"
 
 // `std/spirv` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
@@ -31,10 +31,10 @@ let later: Int32 = 2
 intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects alloc + device
 
 /// What `turnsOf` takes for a loop whose turns are lanes of the devices of `host` in `device`, which run the
-/// module the translator `with` writes of the loop. If `with` refuses it, the program does not compile. The
+/// module the translator `with` writes of the loop, given the type `F`. If `with` refuses it, the program does not compile. The
 /// host copies back each array the loop writes. A loop with a lane that fails a check runs on
 /// the CPU, in order, and prints why there.
-intrinsic fn laneTurns(device: Int64, with: fn(CheckedCode) -> Translation, host: fn(Array<Int32>) -> Bool effects foreign) -> Int64
+intrinsic fn laneTurns<F>(device: Int64, with: fn(CheckedCode) -> Translation, host: fn(Array<Int32>) -> Bool effects foreign) -> Int64
 
 /// `xs`, which the devices of `host` in `device` also hold from here on.
 intrinsic fn arraySend<T>(xs: consume Array<T>, device: Int64, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects device
@@ -42,26 +42,26 @@ intrinsic fn arraySend<T>(xs: consume Array<T>, device: Int64, host: fn(Array<In
 /// `work`, a table of the library's own, with what `host` wrote into it.
 intrinsic fn askDevice(work: consume Array<Int32>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<Int32> effects device
 
-/// A GPU for kernels of integers and `Bool`.
-export type Gpu = { id: Int64 }
+/// A GPU for kernels of integers, `Bool` and the float types `F`, one type or a tuple of them. It
+/// computes them as the CPU does: its driver promises to keep subnormals and signed zeros and to
+/// round to nearest even.
+export type FloatGpu<F> = { id: Int64 }
 
-/// A GPU that also computes `Float32` as the CPU does: its driver promises to
-/// keep subnormals and signed zeros and to round to nearest even.
-export type FloatGpu = { id: Int64 }
+/// What a GPU is opened for that computes no float.
+export type NoFloats = {}
+
+/// A GPU for kernels of integers and `Bool`.
+export type Gpu = FloatGpu<NoFloats>
+
+/// A GPU that computes `F` exactly, or the CPU's threads.
+export type FloatDevice<F> = FloatGpu<F> | Cpu
 
 /// A GPU if the machine has one, otherwise the CPU's threads.
-export type Device = Gpu | Cpu
-
-/// A GPU that computes `Float32` exactly, or the CPU's threads.
-export type FloatDevice = FloatGpu | Cpu
+export type Device = FloatDevice<NoFloats>
 
 // The kernel that finds out if there is a GPU.
 fn same(i: Int64) -> Int64 {
     return i
-}
-
-fn asFloat(i: Int64) -> Float32 {
-    return Float32(i)
 }
 
 // A device is the bit of its place in the host's list.
@@ -179,60 +179,31 @@ fn listed() -> Array<Int64> {
     return discrete
 }
 
-fn opens(id: Int64) -> Bool {
-    return runLanes(1, id, back, same, translated(same, spirv), vulkan).length == 1
+/// Whether `gpu` runs a kernel written for `F`.
+fn runs<F>(gpu: FloatGpu<F>) -> Bool {
+    return runLanes(1, gpu.id, back, same, translated<F>(same, spirv), vulkan).length == 1
 }
 
-fn opensFloat(id: Int64) -> Bool {
-    return runLanes(1, id, back, asFloat, translated(asFloat, floatSpirv), vulkan).length == 1
-}
-
-impl Gpu {
-    /// The machine's best GPU; `None` if there is no GPU.
-    fn open() -> Option<Gpu> {
+impl<F> FloatGpu<F> {
+    /// The machine's best GPU that computes `F` exactly, or its best GPU if the program was built
+    /// with `--set std/spirv.nativeFloat=true`; `None` if there is no such GPU.
+    fn open() -> Option<FloatGpu<F>> {
         for id in listed() {
-            if opens(id) {
-                return Some(Gpu { id: id })
-            }
-        }
-        return None
-    }
-
-    /// Each GPU of the machine, the best first.
-    fn all() -> Array<Gpu> {
-        let mut out: Array<Gpu> = []
-        for id in listed() {
-            if opens(id) {
-                out.push(Gpu { id: id })
-            }
-        }
-        return out
-    }
-
-    /// What its driver says of it.
-    fn info(self) -> DeviceInfo {
-        return infoOf(self.id)
-    }
-}
-
-impl FloatGpu {
-    /// The machine's best GPU whose driver promises exact `Float32`, or its best GPU if
-    /// the program was built with `--set std/spirv.nativeFloat=true`.
-    fn open() -> Option<FloatGpu> {
-        for id in listed() {
-            if opensFloat(id) {
-                return Some(FloatGpu { id: id })
+            let gpu: FloatGpu<F> = FloatGpu { id: id }
+            if runs(gpu) {
+                return Some(gpu)
             }
         }
         return None
     }
 
     /// Each GPU that `open` could give, the best first.
-    fn all() -> Array<FloatGpu> {
-        let mut out: Array<FloatGpu> = []
+    fn all() -> Array<FloatGpu<F>> {
+        let mut out: Array<FloatGpu<F>> = []
         for id in listed() {
-            if opensFloat(id) {
-                out.push(FloatGpu { id: id })
+            let gpu: FloatGpu<F> = FloatGpu { id: id }
+            if runs(gpu) {
+                out.push(gpu)
             }
         }
         return out
@@ -263,16 +234,16 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
     unrun(told(askWhy, 0, textName))
 }
 
-impl Kernels for Gpu {
+impl<F> Kernels for FloatGpu<F> {
     fn lanes(self, n: Int64) -> Turns where value.count == n {
-        return turnsOf(n, laneTurns(self.id, spirv, vulkan))
+        return turnsOf(n, laneTurns<F>(self.id, spirv, vulkan))
     }
 
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
             return []
         }
-        let out = runLanes(n, self.id, back, f, translated(f, spirv), vulkan)
+        let out = runLanes(n, self.id, back, f, translated<F>(f, spirv), vulkan)
         if out.length < n {
             rerun(n, f)
         }
@@ -283,7 +254,7 @@ impl Kernels for Gpu {
         if !sized(n) {
             return deviceArray([])
         }
-        let out = deviceArray(runLanes(n, self.id, stay, f, translated(f, spirv), vulkan))
+        let out = deviceArray(runLanes(n, self.id, stay, f, translated<F>(f, spirv), vulkan))
         if out.length < n {
             rerun(n, f)
         }
@@ -294,64 +265,7 @@ impl Kernels for Gpu {
         if !sized(n) {
             return started(deviceArray([]))
         }
-        let out = deviceArray(runLanes(n, self.id, later, f, translated(f, spirv), vulkan))
-        if out.length < n {
-            rerun(n, f)
-        }
-        return started(out)
-    }
-
-    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
-        return deviceArray(arraySend(xs, self.id, vulkan))
-    }
-
-    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
-        return reduceThere(self, xs, zero, f)
-    }
-
-    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
-        return self.fill(xs.length, i -> f(xs[i]))
-    }
-
-    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
-        let full = xs.length / reduceSize()
-        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
-        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
-    }
-}
-
-impl Kernels for FloatGpu {
-    fn lanes(self, n: Int64) -> Turns where value.count == n {
-        return turnsOf(n, laneTurns(self.id, floatSpirv, vulkan))
-    }
-
-    fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
-        if !sized(n) {
-            return []
-        }
-        let out = runLanes(n, self.id, back, f, translated(f, floatSpirv), vulkan)
-        if out.length < n {
-            rerun(n, f)
-        }
-        return out
-    }
-
-    fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
-        if !sized(n) {
-            return deviceArray([])
-        }
-        let out = deviceArray(runLanes(n, self.id, stay, f, translated(f, floatSpirv), vulkan))
-        if out.length < n {
-            rerun(n, f)
-        }
-        return out
-    }
-
-    fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
-        if !sized(n) {
-            return started(deviceArray([]))
-        }
-        let out = deviceArray(runLanes(n, self.id, later, f, translated(f, floatSpirv), vulkan))
+        let out = deviceArray(runLanes(n, self.id, later, f, translated<F>(f, spirv), vulkan))
         if out.length < n {
             rerun(n, f)
         }
@@ -378,29 +292,7 @@ impl Kernels for FloatGpu {
 }
 
 // The C shares a kernel among the devices whose bits are set.
-fn together(each: Array<Gpu>) -> Gpu {
-    let mut ids = 0
-    for gpu in each {
-        ids = ids | gpu.id
-    }
-    return Gpu { id: ids }
-}
-
-impl Shares for Gpu {
-    fn fillTogether<T>(each: Array<Gpu>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
-        return together(each).fill(n, f)
-    }
-
-    fn sendTogether<T>(each: Array<Gpu>, xs: consume Array<T>) -> DeviceArray<T> {
-        return together(each).send(xs)
-    }
-
-    fn lanesTogether(each: Array<Gpu>, n: Int64) -> Turns where value.count == n {
-        return together(each).lanes(n)
-    }
-}
-
-fn floatsTogether(each: Array<FloatGpu>) -> FloatGpu {
+fn together<F>(each: Array<FloatGpu<F>>) -> FloatGpu<F> {
     let mut ids = 0
     for gpu in each {
         ids = ids | gpu.id
@@ -408,20 +300,18 @@ fn floatsTogether(each: Array<FloatGpu>) -> FloatGpu {
     return FloatGpu { id: ids }
 }
 
-impl Shares for FloatGpu {
-    fn fillTogether<T>(each: Array<FloatGpu>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
-        return floatsTogether(each).fill(n, f)
+impl<F> Shares for FloatGpu<F> {
+    fn fillTogether<T>(each: Array<FloatGpu<F>>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        return together(each).fill(n, f)
     }
 
-    fn sendTogether<T>(each: Array<FloatGpu>, xs: consume Array<T>) -> DeviceArray<T> {
-        return floatsTogether(each).send(xs)
+    fn sendTogether<T>(each: Array<FloatGpu<F>>, xs: consume Array<T>) -> DeviceArray<T> {
+        return together(each).send(xs)
     }
 
-    fn lanesTogether(each: Array<FloatGpu>, n: Int64) -> Turns where value.count == n {
-        return floatsTogether(each).lanes(n)
+    fn lanesTogether(each: Array<FloatGpu<F>>, n: Int64) -> Turns where value.count == n {
+        return together(each).lanes(n)
     }
 }
 
-impl Kernels for Device {}
-
-impl Kernels for FloatDevice {}
+impl<F> Kernels for FloatDevice<F> {}

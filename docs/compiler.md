@@ -989,7 +989,7 @@ when the wasm route inlines runtime leaf calls.
 `translated(f, with)` of `std/fncode` is constant bytes: what the library
 function `with` makes of `f`'s checked code while the program compiles. The
 compiler holds no GPU knowledge. `std/spirv` is one such library, and
-`std/gpu` calls `translated(f, spirv)`.
+`std/gpu` calls `translated<F>(f, spirv)`, where `F` is what the device was opened for.
 
 `vyrn_codegen::fncode` writes `f` from the same core bodies the wasm emitter
 reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
@@ -1043,8 +1043,9 @@ kernel has such an integer. The second (`Module.plain`) needs none of them: an i
 a store clears its bits and sets them by two atomic steps. `gpu.c` runs the first form whose
 capabilities the device has (`pick_form`).
 
-`spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
-that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
+`spirv` takes integers and `Bool`, and also `Float32` if the call is
+`translated<Float32>(f, spirv)`. `CheckedCode.given` holds that type as data. A module
+written for `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
 three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
 through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
@@ -1069,7 +1070,7 @@ kernel stores in parts, which `gpu.c` makes in the device's own memory and then 
 come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
-`FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
+`FloatGpu.open<Float32>()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
 
 `device` is a set of bits, one for each device of the host's list. A library may also hand
@@ -1128,7 +1129,7 @@ turns write is bound for writing, the host copies it in, and copies it back if n
 lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach, through the instances of
-generic functions too (`World::runners`), the intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+generic functions too (`World::runners`), the intrinsic `laneTurns<F>(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with` and `F`
 among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 

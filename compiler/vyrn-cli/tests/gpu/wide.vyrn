@@ -70,7 +70,7 @@ fn bits(xs: Array<Float32>) -> Array<Int64> {
 
 fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
-    let floats = FloatGpu.open() ?? Cpu.threads()
+    let floats = FloatGpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
     show("divides", gpu.fill(n, divides))
     show("dividesPlain", gpu.fill(n, dividesPlain).map(x -> Int64(x)))

@@ -806,8 +806,8 @@ fn main() -> Int64 {
 The arrays the loop reads and writes are copied to the GPU, and those it writes
 are copied back. A `DeviceArray` the loop reads is there already. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
-elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
-`Float32`. Any other loop that a GPU may run is refused, also if the machine has
+elements it reads and writes are integers, `Bool` or, on a
+`FloatGpu<Float32>`, `Float32`. Any other loop that a GPU may run is refused, also if the machine has
 no GPU:
 
 ```

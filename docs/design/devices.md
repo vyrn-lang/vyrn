@@ -68,7 +68,7 @@ A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
 `--set std/spirv.nativeFloat=true` gives that up for a build. A GPU may run integers exactly and
-not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
+not `Float32`, so a program names the float types it needs: `FloatGpu.open<Float32>()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `vyrn check`. `reduce` has one fixed order on every device: each run of 256
 elements from its first, then `zero` and the runs' answers in order. So a sum of
