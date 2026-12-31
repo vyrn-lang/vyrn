@@ -83,7 +83,9 @@ type Edit = { value: String, caret: Int64, anchor: Int64, before: String, compos
 export type AppPage = {
     sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64,
     over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64,
-    edit: Edit, written: Map<String, String>
+    edit: Edit, written: Map<String, String>,
+    /// What a copy took last and a paste writes. [`app`] keeps it equal to the system's.
+    export clipboard: String
 }
 
 fn report(event: String, path: Array<Int64>, bubbles: Bool, more: Array < (String, String) >) -> String {
@@ -155,7 +157,8 @@ impl AppPage {
         }
         return AppPage {
             sheet: Sheet.read(rules), canvas: canvas, fonts: faces, layout: PlacedView.of(), screen: Screen { wide: 0.0, high: 0.0, dark: false }, scale: 1.0,
-            over: None, focus: None, held: None, keys: false, x: -1.0, y: -1.0, edit: Edit { value: "", caret: 0, anchor: 0, before: "", composing: "" }, written: [:]
+            over: None, focus: None, held: None, keys: false, x: -1.0, y: -1.0, edit: Edit { value: "", caret: 0, anchor: 0, before: "", composing: "" }, written: [:],
+            clipboard: ""
         }
     }
 
@@ -568,14 +571,14 @@ impl AppPage {
         if code == "KeyC" || code == "KeyX" {
             let some = self.selected()
             if some != "" && self.kindOf(b) != "password" {
-                copyText(some)
+                self.clipboard = some
                 if code == "KeyX" {
                     self.write("")
                 }
             }
         }
         if code == "KeyV" {
-            self.write(pastedText().replace("\n", " "))
+            self.write(self.clipboard.replace("\n", " "))
         }
     }
 
@@ -853,7 +856,18 @@ export fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Arra
                 changed = page.scroll(down * 48.0)
             }
             if let KeyDown(key, code, with, again) = e {
+                let command = with.control || with.system
+                let copies = command && (code == "KeyC" || code == "KeyX")
+                if copies {
+                    page.clipboard = ""
+                }
+                if command && code == "KeyV" {
+                    page.clipboard = pastedText()
+                }
                 page.key(key, code, with, again)
+                if copies && page.clipboard != "" {
+                    copyText(page.clipboard)
+                }
             }
             if let KeyUp(_, _, _) = e {
                 changed = false

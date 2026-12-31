@@ -23,10 +23,17 @@ after a click: OOO V AVO OVA VOVA O OO OOO OOOO
   [3.2] 5.0, 90.0: 80.0 by 12.5
   [3.3] 5.0, 102.5: 80.0 by 12.5
 after a text and Backspace: OOO V AVO OVA VOVA AO O OO OOO OOOO
-after the box is checked by a key: OOOO V AVO OVA VOVA AO O OO OOO OOOO
+cut and pasted twice: OOO V AVO OVA VOVA AOAO O OO OOO OOOO
+  [2] 5.0, 46.0: 80.0 by 30.0
+  [3] 5.0, 80.0: 80.0 by 15.0
+  [3.0] 5.0, 80.0: 80.0 by 12.5
+  [3.1] 5.0, 92.5: 80.0 by 12.5
+  [3.2] 5.0, 105.0: 80.0 by 12.5
+  [3.3] 5.0, 117.5: 80.0 by 12.5
+after the box is checked by a key: OOOO V AVO OVA VOVA AOAO O OO OOO OOOO
   [0.0] 5.0, 7.0: 28.0 by 12.5
 scrolled: true, and at the end: false
-after the wheel: OOOO V AVO OVA VOVA AO O OO OOO OOOO
+after the wheel: OOOO V AVO OVA VOVA AOAO O OO OOO OOOO
   [3.0] 5.0, 45.0: 80.0 by 12.5
   [3.1] 5.0, 57.5: 80.0 by 12.5
   [3.2] 5.0, 70.0: 80.0 by 12.5

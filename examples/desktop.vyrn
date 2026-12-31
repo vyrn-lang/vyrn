@@ -5,6 +5,7 @@ import { AppPage, readFonts } from "std/desktop"
 import { Cpu } from "std/kernels"
 import { round } from "std/math"
 import { components } from "std/vyx"
+import { Modifiers } from "std/window"
 import { counter, vyxCss } from components("./desktopui")
 
 fn main() -> Int64 {
@@ -32,6 +33,13 @@ fn main() -> Int64 {
     page.key("Backspace")
     page.show(counter(2))
     show("after a text and Backspace", page, before)
+
+    let control = Modifiers { shift: false, control: true, alt: false, system: false }
+    for code in ["KeyA", "KeyX", "KeyV", "KeyV"] {
+        page.key("", code, control)
+        page.show(counter(2))
+    }
+    show("cut and pasted twice", page, before)
 
     page.key("Tab")
     page.key(" ")
