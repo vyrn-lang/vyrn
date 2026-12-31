@@ -132,7 +132,7 @@ compiler/vyrn-cli/tests/check/a_declaration_refused_in_an_import_names_its_file_
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_1.vyrn	0	cbf29ce484222325	20	15	7b31f464b29bd729
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_2.vyrn	0	cbf29ce484222325	20	17	8121bb4429a7bc4f
 compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_3.vyrn	0	cbf29ce484222325	20	16	255ea0e8c208c05b
-compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_4.vyrn	0	cbf29ce484222325	20	18	d54639c2d0d9310a
+compiler/vyrn-cli/tests/check/a_declared_show_renders_in_all_three_renderers_4.vyrn	0	cbf29ce484222325	20	18	b2b3037173e39b03
 compiler/vyrn-cli/tests/check/a_default_must_have_the_members_declared_type.vyrn	0	cbf29ce484222325	20	18	7972449766d62879
 compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn	2	25ef9dd40dff3ace	20	20	dc9a8d668cbdc46b
 compiler/vyrn-cli/tests/check/a_default_stands_for_the_last_arguments.vyrn	0	cbf29ce484222325	20	15	8483f60d280ea41e
@@ -1892,7 +1892,6 @@ compiler/vyrn-cli/tests/shapes/a-stream-a-producer-builds-in-a-slot-of-its-own.v
 compiler/vyrn-cli/tests/shapes/a-stream-boxed-answers-its-address.vyrn	0	cbf29ce484222325	20	16	0881459c89768847
 compiler/vyrn-cli/tests/shapes/a-stream-handed-to-a-function-that-returns-it.vyrn	0	cbf29ce484222325	20	18	0ab43429e608b0de
 compiler/vyrn-cli/tests/shapes/a-string-accumulator-seeded-stored-into-and-borrowed.vyrn	0	cbf29ce484222325	20	16	a909e22704910ac3
-compiler/vyrn-cli/tests/shapes/a-string-boxed-by-value-while-its-owner-lives.vyrn	0	cbf29ce484222325	20	12	63bd972944aa17a0
 compiler/vyrn-cli/tests/shapes/a-string-interpolated-by-a-tagged-template-while-its-owner-lives.vyrn	0	cbf29ce484222325	20	16	40f12f083f2bf49c
 compiler/vyrn-cli/tests/shapes/a-string-name-bound-concatenated-and-printed.vyrn	0	cbf29ce484222325	20	16	479b646bd4dc0268
 compiler/vyrn-cli/tests/shapes/a-string-taken-out-of-a-field-on-one-edge-and-in-a-loop.vyrn	0	cbf29ce484222325	20	15	36a32ee0fade060d
