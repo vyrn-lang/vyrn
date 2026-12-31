@@ -29,7 +29,6 @@ import { assert, assertEq } from "std/assert"
 import { base64DecodeBytes, base64Encode } from "std/codecs"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/net"
-import { parseFloat64 } from "std/num"
 import {
     Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
     SqlQuery, SqlRefused, SqlText, SqlValue, answered, sql,
@@ -194,7 +193,7 @@ fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
     }
     let s = String.fromBytesOr(b.slice(from, to), "")
     if kind == 700 || kind == 701 {
-        if let Some(x) = parseFloat64(s) {
+        if let Some(x) = Float64.parse(s) {
             return SqlFloat(x)
         }
         let huge = 1.0e308 * 10.0

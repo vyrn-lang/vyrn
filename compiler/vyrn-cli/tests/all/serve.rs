@@ -339,7 +339,7 @@ fn a_server_refuses_an_unknown_argument() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).replace('\r', ""),
         "error: unknown option `--prot`\nerror: unexpected argument `80`\n\
-         error: option `--port` expects a whole number, 0 to 65535\n"
+         error: option `--port` expects a number, 0 to 65535\n"
     );
     let help = run(&["--help"]);
     assert_eq!(help.status.code(), Some(0));

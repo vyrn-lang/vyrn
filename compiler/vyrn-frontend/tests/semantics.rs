@@ -60,6 +60,16 @@ const STD: &[(&str, &str)] = &[
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
     ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
+    ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
+    ("std/uint64.vyrn", include_str!("../../../std/uint64.vyrn")),
+    (
+        "std/float32.vyrn",
+        include_str!("../../../std/float32.vyrn"),
+    ),
+    (
+        "std/float64.vyrn",
+        include_str!("../../../std/float64.vyrn"),
+    ),
     (
         "std/openapi.vyrn",
         include_str!("../../../std/openapi.vyrn"),

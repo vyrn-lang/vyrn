@@ -42,6 +42,15 @@ const RT_FILES: &[(&str, &str)] = &[
     ),
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
+    ("std/uint64.vyrn", include_str!("../../../std/uint64.vyrn")),
+    (
+        "std/float32.vyrn",
+        include_str!("../../../std/float32.vyrn"),
+    ),
+    (
+        "std/float64.vyrn",
+        include_str!("../../../std/float64.vyrn"),
+    ),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),

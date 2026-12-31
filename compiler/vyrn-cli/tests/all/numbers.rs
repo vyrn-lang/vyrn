@@ -220,7 +220,7 @@ fn to_fixed_rounds_the_exact_value() {
     }
 }
 
-/// `parseFloat64` and `parseFloat32` against an implementation known to be
+/// `Float64.parse` and `Float32.parse` against an implementation known to be
 /// correctly rounded. The corpus is the standard list of values that break
 /// naive parsers, the borders of `std/num`'s paths, random digit strings at
 /// random exponents, and non-numbers such as `"1 "` a parser must refuse.
@@ -384,13 +384,13 @@ fn parsefloat_is_bit_identical_to_rusts_own_parser() {
         .iter()
         .map(|s| {
             format!(
-                "    print(match parseFloat64(\"{0}\") {{ Some(v) => float64Bits(v).toString(), None => \"None\" }})\n    print(match parseFloat32(\"{0}\") {{ Some(v) => float32Bits(v).toString(), None => \"None\" }})\n",
+                "    print(match Float64.parse(\"{0}\") {{ Some(v) => float64Bits(v).toString(), None => \"None\" }})\n    print(match Float32.parse(\"{0}\") {{ Some(v) => float32Bits(v).toString(), None => \"None\" }})\n",
                 s.replace('\\', "\\\\").replace('"', "\\\"")
             )
         })
         .collect();
     let src = format!(
-        "import {{ float32Bits, float64Bits, parseFloat32, parseFloat64 }} from \"std/num\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
+        "import {{ float32Bits, float64Bits }} from \"std/num\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
     );
 
     let dir = common::scratch("m4a-strtod");

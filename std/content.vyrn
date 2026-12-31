@@ -30,7 +30,6 @@
 /// a file, by a path from the page, embeds that file: the program decides how.
 
 import { parseVon, Von, VonDoc, VRecord } from "std/von"
-import { parseInt64 } from "std/num"
 import { report, reportHere, Error } from "std/diag"
 import { join } from "std/code"
 import { readFile, listDir } from "std/fs"
@@ -110,7 +109,7 @@ export gen fn vonFault(path: String, why: String) -> Code {
         Some(cut) => why.substring(cut + 2, why.byteLength),
         None => why.copy(),
     }
-    return report(Error, path, parseInt64(at[1].text) ?? 1, parseInt64(at[4].text) ?? 1, text)
+    return report(Error, path, Int64.parse(at[1].text) ?? 1, Int64.parse(at[4].text) ?? 1, text)
 }
 
 type Line = { line: Int64, text: String }
