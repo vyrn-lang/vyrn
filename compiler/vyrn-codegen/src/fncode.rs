@@ -19,6 +19,7 @@ use vyrn_frontend::core::{
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::gen::Untranslated;
 use vyrn_frontend::layout;
+use vyrn_frontend::loader;
 use vyrn_frontend::prelude::{Away, Spec};
 use vyrn_frontend::schema_reflect;
 use vyrn_frontend::validate;
@@ -246,10 +247,19 @@ pub fn settle(
         why.borrow_mut().extend(made.err());
         taken
     };
+    let std = vyrn_frontend::manifest::std_root();
     let mut out = Vec::new();
     for (f, holds) in vyrn_lower::decide::claims(program, world, &ask) {
         let said = std::mem::take(&mut *why.borrow_mut());
         let name = program.spellings.written(&f.name);
+        // The refusal stands in the function's file already.
+        let own = f.module.as_deref();
+        let own = own.map(|m| format!("{}: ", loader::shown_key(m, std.as_deref())));
+        let bare = |s: String| match own.as_deref().and_then(|own| s.strip_prefix(own)) {
+            Some(rest) => rest.to_string(),
+            None => s,
+        };
+        let said: Vec<String> = said.into_iter().map(bare).collect();
         let text = match holds {
             Some(true) => continue,
             Some(false) => format!(

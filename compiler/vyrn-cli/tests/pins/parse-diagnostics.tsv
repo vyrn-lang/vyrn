@@ -56,6 +56,7 @@ compiler/vyrn-cli/tests/check/a_braced_enum_takes_a_trailing_comma.vyrn	0	cbf29c
 compiler/vyrn-cli/tests/check/a_branch_on_an_order_predicate_states_its_fact.vyrn	0	cbf29ce484222325	20	17	95c6fec8cc9b788a
 compiler/vyrn-cli/tests/check/a_branch_on_has_proves_a_map_key.vyrn	0	cbf29ce484222325	20	17	c308a0d1bfb2ede0
 compiler/vyrn-cli/tests/check/a_branch_that_ends_the_value_type_may_pop.vyrn	0	cbf29ce484222325	20	19	ba7525e8e35e04e5
+compiler/vyrn-cli/tests/check/a_broken_promise_names_its_file_once.vyrn	0	cbf29ce484222325	20	18	d5baaf3b8f7d8004
 compiler/vyrn-cli/tests/check/a_call_before_a_picked_place_is_bound_first.vyrn	0	cbf29ce484222325	20	18	fd4ec5b353b9abd7
 compiler/vyrn-cli/tests/check/a_call_given_module_state_may_use_other_module_state.vyrn	0	cbf29ce484222325	20	16	6d14413c260a8912
 compiler/vyrn-cli/tests/check/a_call_in_a_proof_after_a_push_lacks_its_callees_need.vyrn	0	cbf29ce484222325	20	18	9143f8dba3b667be
@@ -1276,6 +1277,7 @@ compiler/vyrn-cli/tests/check/prefix_consume_a_prefix_take_of_module_state.vyrn	
 compiler/vyrn-cli/tests/check/prefix_consume_a_prefix_take_of_module_state_at_a_call.vyrn	0	cbf29ce484222325	20	20	4555afc6b7caa568
 compiler/vyrn-cli/tests/check/prefix_consume_the_consume_signature.vyrn	0	cbf29ce484222325	20	17	3ba89b0a8a37057a
 compiler/vyrn-cli/tests/check/prefix_consume_the_take_at_the_place_the_field_is_bound.vyrn	0	cbf29ce484222325	20	19	3cb447ffba8f0214
+compiler/vyrn-cli/tests/check/promises/lib.vyrn	0	cbf29ce484222325	20	19	280cc0c7472b416b
 compiler/vyrn-cli/tests/check/proven_interpolation_at_return_and_let_boundaries_1.vyrn	0	cbf29ce484222325	20	18	276b33cc59e59f69
 compiler/vyrn-cli/tests/check/proven_interpolation_at_return_and_let_boundaries_2.vyrn	0	cbf29ce484222325	20	18	33c23309e840e37c
 compiler/vyrn-cli/tests/check/pure_gen_fn_is_accepted.vyrn	0	cbf29ce484222325	20	17	2e42cc2b207f6e03
