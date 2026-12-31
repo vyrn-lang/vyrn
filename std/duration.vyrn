@@ -1,15 +1,20 @@
 /// A length of time: how long `sleep` waits, when `timeout` gives up, how long a
 /// cookie lasts.
 ///
-///   import { Duration } from "std/duration"
+/// ```vyrn
+/// import { Duration } from "std/duration"
+/// import { sleep } from "std/task"
 ///
-///   await sleep(Duration.millis(30))
-///   let limit = Duration.minutes(1) + Duration.seconds(30)
-///   if monotonic() - start > limit { .. }
+/// fn pause() {
+///     let limit = Duration.minutes(1) + Duration.seconds(30)
+///     await sleep(if Duration.hours(1) > limit { limit } else { Duration.millis(30) })
+/// }
+/// ```
 
-import { assert, assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 
 /// A length of time to the nanosecond, up to 292 years, or as far below zero.
+/// A sum, a difference or a product past that traps.
 export type Duration = { ns: Int64 }
 
 impl Duration {
@@ -52,21 +57,37 @@ impl Duration {
         return self.ns / 1000000
     }
 
+    /// The fewest whole milliseconds that last as long: what a wait asks a
+    /// host that counts milliseconds, so it does not end early.
+    fn atLeastMillis(self) -> Int64 {
+        return self.ns / 1000000 + (if self.ns % 1000000 > 0 { 1 } else { 0 })
+    }
+
     /// The whole seconds; what is left over is dropped.
     fn toSeconds(self) -> Int64 {
         return self.ns / 1000000000
     }
 }
 
+/// `ns` as a duration, unless the operation that made it `wrapped`.
+fn whole(ns: Int64, wrapped: Bool) -> Duration {
+    if wrapped {
+        panic("a duration is at most 292 years")
+    }
+    return Duration { ns: ns }
+}
+
 impl Add for Duration {
     fn add(self, other: Duration) -> Duration {
-        return Duration { ns: self.ns + other.ns }
+        let ns = self.ns + other.ns
+        return whole(ns, (self.ns ^ ns) & (other.ns ^ ns) < 0)
     }
 }
 
 impl Sub for Duration {
     fn sub(self, other: Duration) -> Duration {
-        return Duration { ns: self.ns - other.ns }
+        let ns = self.ns - other.ns
+        return whole(ns, (self.ns ^ other.ns) & (self.ns ^ ns) < 0)
     }
 }
 
@@ -74,7 +95,8 @@ impl Mul for Duration {
     type Other = Int64
 
     fn mul(self, other: Int64) -> Duration {
-        return Duration { ns: self.ns * other }
+        let ns = self.ns * other
+        return whole(ns, other == -1 && ns == self.ns && ns != 0 || other != 0 && other != -1 && ns / other != self.ns)
     }
 }
 
@@ -109,6 +131,9 @@ test "the units agree" {
     assertEq(Duration.micros(1), Duration.nanos(1000))
     assertEq(Duration.millis(1999).toSeconds(), 1)
     assertEq(Duration.micros(2500).toMillis(), 2)
+    assertEq(Duration.micros(2500).atLeastMillis(), 3)
+    assertEq(Duration.millis(2).atLeastMillis(), 2)
+    assertEq(Duration.micros(-2500).atLeastMillis(), -2)
 }
 
 test "durations add, subtract, scale and compare" {

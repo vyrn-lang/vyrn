@@ -28,7 +28,7 @@ export type Sub = { name: String, handler: EventHandler }
 
 /// Runs `run` each time `time` has passed.
 export fn every(time: Duration, run: consume fn()) -> Sub {
-    return Sub { name: "every:\{time.toMillis()}", handler: onPlain(run) }
+    return Sub { name: "every:\{time.atLeastMillis()}", handler: onPlain(run) }
 }
 
 /// Runs `run` when `key`, a `KeyboardEvent.key`, goes down anywhere on the page.

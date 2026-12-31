@@ -132,9 +132,13 @@ A bell that tasks wait at until another task rings it. It is a plain value,
 so module state and a forked task may hold it; what the bell is about, the
 program keeps beside it:
 
+```vyrn
+fn waitForMail() {
     while inbox.length == 0 {
         await news.wait()
     }
+}
+```
 
 No other task runs between the test and the wait, so no ring is lost there.
 

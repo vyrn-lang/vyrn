@@ -45,7 +45,7 @@ intrinsic fn hostResume(root: Int32, frame: Int32) -> Int32 effects trap
 /// deadline of the wake this task runs in, or after the start of the program
 /// or of the request: the time the task computes before it counts against it.
 export fn sleep(time: Duration) {
-    await hostSleep(time.toMillis())
+    await hostSleep(time.atLeastMillis())
 }
 
 /// The results of the two tasks of a `both`, in argument order.
@@ -143,9 +143,13 @@ export fn stopTask(task: Int64) {
 /// so module state and a forked task may hold it; what the bell is about, the
 /// program keeps beside it:
 ///
+/// ```vyrn
+/// fn waitForMail() {
 ///     while inbox.length == 0 {
 ///         await news.wait()
 ///     }
+/// }
+/// ```
 ///
 /// No other task runs between the test and the wait, so no ring is lost there.
 export type Bell = { id: Int64 }

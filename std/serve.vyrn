@@ -159,8 +159,15 @@ export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
     return await serveWithin(handler, at, usualLimits())
 }
 
-/// `serve` with limits of the program's own, such as a larger body for uploads.
+/// `serve` with limits of the program's own, such as a larger body for uploads. A
+/// limit of no time for a request or an idle connection is refused as an address
+/// it cannot listen at is.
 export fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64 {
+    let none = Duration.nanos(0)
+    if limits.request <= none || limits.idle <= none {
+        printError("error: a server's limits `request` and `idle` must be longer than \{none}")
+        return 1
+    }
     match await listening(at) {
         Ok(on) => { await answerAll(handler, at, limits, on) },
         Err(why) => {

@@ -275,6 +275,53 @@ import { Request, Response } from "std/message"
     }
 }
 
+/// A wait never ends before its time, though the host counts milliseconds: 100
+/// waits of 0.9 ms take 90 at least. A server refuses a limit of no time, and a
+/// sum of durations past what one holds traps.
+#[test]
+fn a_duration_is_waited_out_and_refused_where_it_cannot_be_one() {
+    let dir = std::env::temp_dir().join(format!("vyrn_durations_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { Duration } from "std/duration"
+import { print } from "std/io"
+import { Response } from "std/message"
+import { Limits, Listen, serveWithin, usualLimits } from "std/serve"
+import { sleep } from "std/task"
+import { monotonic } from "std/time"
+
+fn main() -> Int64 {
+    let start = monotonic()
+    for i in 0..100 {
+        await sleep(Duration.micros(900))
+    }
+    print(monotonic() - start >= Duration.millis(90))
+    let usual = usualLimits()
+    let none = Limits { body: 1, request: Duration.nanos(0), idle: usual.idle.copy(), stop: usual.stop.copy() }
+    print(await serveWithin(req -> Response.text(200, "text/plain", ""), Listen { host: "127.0.0.1", port: 0 }, none))
+    print(Duration.days(106751) + Duration.days(106751))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "true\n1\n", "{err}");
+    assert!(
+        err.contains("`request` and `idle` must be longer than 0 s"),
+        "{err}"
+    );
+    assert!(err.contains("a duration is at most 292 years"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A server program refuses an argument it does not know, and lists those it does.
 #[test]
 fn a_server_refuses_an_unknown_argument() {

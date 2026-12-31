@@ -583,7 +583,7 @@ impl Redis {
         putPart(out, value.bytes())
         if let Some(t) = time {
             putPart(out, bytes("PX"))
-            putPart(out, bytes(t.toMillis().toString()))
+            putPart(out, bytes(t.atLeastMillis().toString()))
         }
         only(await sent(self, out, 1, false))?
         return Ok(true)
@@ -607,7 +607,7 @@ impl Redis {
 
     /// Forgets `key` after `time`, and whether it was there.
     fn expire(self, key: String, time: Duration) -> Result<Bool, RedisError> {
-        return Ok(await self.count(["PEXPIRE", key.copy(), time.toMillis().toString()])? > 0)
+        return Ok(await self.count(["PEXPIRE", key.copy(), time.atLeastMillis().toString()])? > 0)
     }
 
     /// Sends `text` to everyone who listens to `channel`, and answers how many

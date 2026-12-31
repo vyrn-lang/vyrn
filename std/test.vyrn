@@ -232,7 +232,7 @@ export fn planText() -> String {
         JsonField { key: "only", value: JBool(asked.only) },
         JsonField { key: "attempts", value: JNum("\{asked.attempts}") },
         JsonField { key: "runs", value: JNum("\{asked.runs}") },
-        JsonField { key: "timeout", value: JNum("\{(asked.timeout ?? Duration.nanos(0)).toMillis()}") },
+        JsonField { key: "timeout", value: JNum("\{(asked.timeout ?? Duration.nanos(0)).atLeastMillis()}") },
     ]))
 }
 

@@ -4,13 +4,20 @@
 /// issued, and the identity of the container that issued it. It owns no heap, so
 /// it copies freely and is never released.
 ///
-///     import { Slots } from "std/slots"
+/// ```vyrn
+/// import { Slots } from "std/slots"
 ///
+/// type Person = { name: String }
+///
+/// fn main() -> Int64 {
 ///     let mut people: Slots<Person> = Slots.new()
 ///     let h = people.insert(Person { name: "ada" })
-///     people[h].name = "lovelace"       // traps on a dead handle, like a[i] on OOB
-///     match people.get(h) { Some(p) => .., None => .. }     // liveness as a value
-///     let gone = people.remove(h)      // the payload; the generation bumps
+///     // Traps on a dead handle, as `a[i]` does past the end.
+///     people[h].name = "lovelace"
+///     let gone = people.remove(h)
+///     return if people.alive(h) { 1 } else { 0 }
+/// }
+/// ```
 ///
 /// A handle from another container of the same element type is dead, not
 /// plausible: every container takes an identity and every handle carries it.

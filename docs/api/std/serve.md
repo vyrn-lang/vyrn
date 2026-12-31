@@ -98,7 +98,9 @@ standard error and returns 1. Both are exit codes.
 fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64
 ```
 
-`serve` with limits of the program's own, such as a larger body for uploads.
+`serve` with limits of the program's own, such as a larger body for uploads. A
+limit of no time for a request or an idle connection is refused as an address
+it cannot listen at is.
 
 ## serveArgs
 
