@@ -1948,6 +1948,8 @@ compiler/vyrn-cli/tests/shapes/str-of-a-string-temporary.vyrn	0	cbf29ce484222325
 compiler/vyrn-cli/tests/shapes/two-lambdas-in-two-holes-on-one-line.vyrn	0	cbf29ce484222325	20	17	60fe9387bfe0a9b3
 compiler/vyrn-cli/tests/shapes/two-lambdas-on-one-line-as-targets.vyrn	0	cbf29ce484222325	20	17	35bf58297ad19c0d
 compiler/vyrn-cli/tests/shapes/two-lambdas-on-one-line.vyrn	0	cbf29ce484222325	20	20	dcadfa14fee5f255
+compiler/vyrn-cli/tests/swaps/hostile.vyrn	0	cbf29ce484222325	20	19	576e86c3b46fd4c5
+compiler/vyrn-cli/tests/swaps/lib/unproved.vyrn	0	cbf29ce484222325	20	20	d5f7c81965093096
 compiler/vyrn-cli/tests/unlicensed/u04_whole_after_a_hole_heapless.vyrn	0	cbf29ce484222325	20	16	00443d91cf4ea216
 compiler/vyrn-cli/tests/unlicensed/u06_use_after_consume_heapless.vyrn	0	cbf29ce484222325	20	12	206233277896fac4
 compiler/vyrn-cli/tests/unlicensed/u09_for_in_consume_with_nothing_to_take.vyrn	0	cbf29ce484222325	20	17	4a1d7854574d9762
@@ -2221,6 +2223,7 @@ examples/leak/server/main.vyrn	0	cbf29ce484222325	20	18	905272958b69ae3d
 examples/leak/shared/format.vyrn	0	cbf29ce484222325	20	16	ff737862e4f3ddf9
 examples/length.vyrn	0	cbf29ce484222325	20	19	6b9cc85be9cab6f0
 examples/lib/area_spelling.vyrn	0	cbf29ce484222325	20	18	47278922491d088e
+examples/lib/arraylaws.vyrn	0	cbf29ce484222325	20	18	125bfd43e495f2fc
 examples/lib/bands.vyrn	0	cbf29ce484222325	20	18	5639af8a2f3de25d
 examples/lib/bodies.vyrn	0	cbf29ce484222325	20	18	0aa7bbec789aa860
 examples/lib/gen_palette.vyrn	0	cbf29ce484222325	20	17	e18113ccb1ea300c
@@ -2338,6 +2341,7 @@ examples/protocol_scalar.vyrn	0	cbf29ce484222325	20	18	3d7b019f05a9a083
 examples/protocolcall.vyrn	0	cbf29ce484222325	20	17	4a2b75cbe2f6de19
 examples/protoplace.vyrn	0	cbf29ce484222325	20	16	3b3476371f38f628
 examples/protorec.vyrn	0	cbf29ce484222325	20	18	d8171368c31b5c1e
+examples/provedswaps.vyrn	0	cbf29ce484222325	20	19	f3b7b8d8aa84c5ff
 examples/pushorder.vyrn	0	cbf29ce484222325	20	17	ee47cd728aef5fa3
 examples/queues.vyrn	0	cbf29ce484222325	20	18	00471c5f3955722b
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	cdc518088d96a95f

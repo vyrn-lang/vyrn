@@ -1744,6 +1744,21 @@ examples/protorec.vyrn	Crate.bump	yes	yes, emulated Int64
 examples/protorec.vyrn	Crate.label	yes	no, its effect set is alloc
 examples/protorec.vyrn	Box.grow	yes	no, the value of line 31 is Box, not an integer, Float32, Bool or a read array or record of them
 examples/protorec.vyrn	describe	yes	no, its effect set is alloc
+examples/provedswaps.vyrn	make	yes	no, its effect set is alloc
+examples/provedswaps.vyrn	chain	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	temp	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	prints	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	fails	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	keeps	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	changes	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	moves	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	captured	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	inLoop	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	both	no, it calls `mapped`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	plain	no, it calls `renamed`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	loose	no, it calls `renamed`, which is not trap-free	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/provedswaps.vyrn	Loose.eq	yes	no, `self` is Loose, not an integer, Float32, Bool or a read array or record of them
 examples/pushorder.vyrn	key	yes	no, its effect set is alloc
 examples/pushorder.vyrn	latest	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/pushorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
