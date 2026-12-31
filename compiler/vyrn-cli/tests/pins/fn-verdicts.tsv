@@ -2505,11 +2505,9 @@ site/app/apidoc.vyrn	isInternal	yes	no, `toks` is Array<Token>, not an integer, 
 site/app/apidoc.vyrn	statesLanguage	yes	no, `toks` is Array<Token>, not an integer, Float32, Bool or a read array or record of them
 site/app/apidoc.vyrn	testNames	yes	no, its effect set is alloc
 site/app/apidoc.vyrn	headerDoc	yes	no, its effect set is alloc
-site/app/apidoc.vyrn	indentOf	no, it calls `String.trimStart`, which is not trap-free	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	docMarkdown	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	linked	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/apidoc.vyrn	summaryOf	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
-site/app/apidoc.vyrn	trusted	yes	no, its effect set is gen-only
 site/app/apidoc.vyrn	apiDocs	no, it calls `exportsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/bench.vyrn	run1File	yes	no, its effect set is alloc
 site/app/bench.vyrn	run1Href	yes	no, its effect set is alloc
@@ -2587,7 +2585,7 @@ site/app/card.vyrn	counted	yes	no, its effect set is alloc
 site/app/card.vyrn	lastSegment	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/card.vyrn	listPlate	no, it calls `inlineCode`, which is not trap-free	no, its effect set is alloc, trap
 site/app/card.vyrn	commandHtml	no, it calls `shellHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/app/card.vyrn	modulePlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/card.vyrn	modulePlate	no, it calls `sigHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/card.vyrn	packagePlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/card.vyrn	chapterPlate	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/card.vyrn	releasePlate	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
@@ -2674,6 +2672,7 @@ site/app/docs.vyrn	apiGroups	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiKnown	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiEntries	yes	no, its effect set is alloc
 site/app/docs.vyrn	sharedMembers	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+site/app/docs.vyrn	sigHtml	no, it calls `codeMarkup`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/docs.vyrn	docHtml	no, it calls `pageHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/docs.vyrn	exportPhrase	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiBlurb	no, it calls `blurbFrom`, which is not trap-free	no, its effect set is alloc, trap
@@ -2906,7 +2905,7 @@ site/app/pagemd.vyrn	mdPaths	no, it calls `chapters`, which is not trap-free	no,
 site/app/pagemd.vyrn	markdownOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pagemd.vyrn	graphMd	no, it calls `asMarkdown`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pagemd.vyrn	chapterMd	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pagemd.vyrn	moduleMd	no, it calls `asMarkdown`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pagemd.vyrn	moduleMd	no, it calls `fenced`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	fenced	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	trailer	yes	no, its effect set is alloc
 site/app/pagemd.vyrn	absolute	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -4111,7 +4110,7 @@ std/hints.vyrn	refusal	no, it calls `policyOf`, which is not trap-free	no, its e
 std/hints.vyrn	reportText	no, it calls `earned`, which is not trap-free	no, its effect set is alloc, trap
 std/html.vyrn	el	yes	no, its effect set is alloc
 std/html.vyrn	text	yes	no, its effect set is alloc
-std/html.vyrn	empty	yes	no, the value of line 65 is Html, not an integer, Float32, Bool or a read array or record of them
+std/html.vyrn	empty	yes	no, the value of line 71 is Html, not an integer, Float32, Bool or a read array or record of them
 std/html.vyrn	cls	yes	no, its effect set is alloc
 std/html.vyrn	attr	yes	no, its effect set is alloc
 std/html.vyrn	on	yes	no, its effect set is alloc
@@ -4481,7 +4480,7 @@ std/json.vyrn	isNumber	yes	no, `text` is String, not an integer, Float32, Bool o
 std/json.vyrn	placedFloat	yes	no, its effect set is alloc
 std/json.vyrn	textFloat	no, it calls `panic`	no, its effect set is alloc, trap
 std/json.vyrn	scanNumber	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
-std/json.vyrn	badNumber	yes	no, the value of line 204 is NumberScan, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	badNumber	yes	no, the value of line 208 is NumberScan, not an integer, Float32, Bool or a read array or record of them
 std/json.vyrn	numberFault	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 std/json.vyrn	numberOf	no, it keeps a slice check	no, its effect set is alloc, trap
 std/json.vyrn	sortKeys	no, it calls `sortKeysFields`, which is not trap-free	no, its effect set is alloc
@@ -6492,8 +6491,8 @@ std/ui.vyrn	headTitleOf	yes	no, its effect set is alloc
 std/ui.vyrn	uiDocument	no, it keeps a where rule check	no, its effect set is alloc, trap
 std/ui.vyrn	noQuery	yes	no, its effect set is alloc
 std/ui.vyrn	uiNoData	yes	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
-std/ui.vyrn	noPaths	yes	no, the value of line 246 is Array<Unit>, not an integer, Float32, Bool or a read array or record of them
-std/ui.vyrn	uiNoView	yes	no, the value of line 299 is Html, not an integer, Float32, Bool or a read array or record of them
+std/ui.vyrn	noPaths	yes	no, the value of line 260 is Array<Unit>, not an integer, Float32, Bool or a read array or record of them
+std/ui.vyrn	uiNoView	yes	no, the value of line 313 is Html, not an integer, Float32, Bool or a read array or record of them
 std/ui.vyrn	uiNoRespond	no, it keeps a where rule check	no, its effect set is alloc
 std/ui.vyrn	uiAcceptNames	yes	no, its effect set is alloc
 std/ui.vyrn	uiWantsData	yes	no, its effect set is alloc

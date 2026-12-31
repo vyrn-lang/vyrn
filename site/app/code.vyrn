@@ -109,6 +109,14 @@ test "markup in a snippet cannot escape the pre" {
     assert(isNone(coloured("cobol", "a")))
 }
 
+test "a word that is a keyword only in its place is coloured there and nowhere else" {
+    assertEq(markupString(codeMarkup("vyrn", "contract A")), "<span class=\"k\">contract </span><span class=\"t\">A</span>")
+    assertEq(markupString(codeMarkup("vyrn", "contract = 1")), "contract = <span class=\"n\">1</span>")
+    assertEq(markupString(codeMarkup("vyrn", "x: read T")), "<span class=\"vd\">x</span>: <span class=\"k\">read </span><span class=\"t\">T</span>")
+    assertEq(markupString(codeMarkup("vyrn", "test \"a\"")), "<span class=\"k\">test </span><span class=\"s\">&quot;a&quot;</span>")
+    assertEq(markupString(codeMarkup("vyx", "<script>\nstate { }")).split("\n")[1], "<span class=\"k\">state </span>{ }")
+}
+
 test "a signature cannot break out of an attribute" {
     assertEq(escapeHtml("\" onerror=\"alert(1)"), "&quot; onerror=&quot;alert(1)")
     assertEq(escapeHtml("it's"), "it&#39;s")

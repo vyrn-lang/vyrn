@@ -3,13 +3,21 @@
 File-based routing as a generator: `pages(dir)` scans a
 directory of page modules at generation time and returns a router module.
 
-  import { pages } from "std/ui"
-  import { route } from pages("./pages")
-  fn handle(req: Request) -> Response { return route(req) }
+```vyrn
+import { pages } from "std/ui"
+import { route } from pages("./pages")
+import { Request, Response } from "std/message"
 
-  pages/index.vyrn        -> GET /
-  pages/items/index.vyrn  -> GET /items
-  pages/items/[id].vyrn   -> GET /items/:id
+fn handle(req: Request) -> Response {
+    return route(req)
+}
+```
+
+| Page module | Route |
+|---|---|
+| `pages/index.vyrn` | `GET /` |
+| `pages/items/index.vyrn` | `GET /items` |
+| `pages/items/[id].vyrn` | `GET /items/:id` |
 
 A page module exports what the `Page` contract below allows. A page with
 `[bracket]` segments exports `type Params`, whose field names must equal the
@@ -77,9 +85,11 @@ type Head = { title: Option<String>, root: Array<Attr>, nodes: Array<Html> }
 What a page or a layout contributes to the document: its title, attributes
 of the `html` element, and the nodes of its `<head>` in order.
 
-    export fn head() -> Head {
-        return Head { title: Some("Home"), root: [], nodes: [moduleScript("/app.js")] }
-    }
+```vyrn
+export fn head() -> Head {
+    return Head { title: Some("Home"), root: [], nodes: [moduleScript("/app.js")] }
+}
+```
 
 ## noHead
 
@@ -135,9 +145,11 @@ type Query<T> = { run: fn() -> T }
 A page's data, produced by a deferred call. The page blocks until the data
 lands; return a [`Lazy`](#lazy) to render first and fill in later.
 
-    export fn data() -> Query<Array<Paste>> {
-        return query(|| listPastes().pastes)
-    }
+```vyrn
+export fn data() -> Query<Array<Paste>> {
+    return query(() -> listPastes().pastes)
+}
+```
 
 ## Lazy
 
@@ -159,9 +171,11 @@ type ParamQuery<P, T> = { run: fn(P) -> T }
 A page's data when it depends on the route parameters. `P` is the page's own
 `Params`, which `std/ui` cannot name.
 
-    export fn data() -> ParamQuery<Params, Result<Paste, PageError>> {
-        return paramQuery(|p: Params| fetch(p.id))
-    }
+```vyrn
+export fn data() -> ParamQuery<Params, Result<Paste, PageError>> {
+    return paramQuery(p -> fetch(p.id))
+}
+```
 
 ## ParamLazy
 

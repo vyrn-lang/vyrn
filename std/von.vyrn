@@ -1,6 +1,8 @@
 /// VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 ///
-///   import { parseVon, toVon, Von, VonDoc } from "std/von"
+/// ```vyrn
+/// import { parseVon, toVon, Von, VonDoc } from "std/von"
+/// ```
 ///
 /// A `.von` document is one or more `import type { T } from "..."` lines and
 /// one literal value, with no operators, calls, bindings or interpolation.

@@ -3,8 +3,10 @@
 /// `sdlText() -> String`, baked at generation time from the reflected type
 /// sources and procedure signatures.
 ///
-///   import { sdl } from "std/graphql"
-///   import { sdlText } from sdl("./contract")
+/// ```vyrn
+/// import { sdl } from "std/graphql"
+/// import { sdlText } from sdl("./contract")
+/// ```
 ///
 /// Mapping rules:
 ///   - a record becomes a `type` and an `input` twin (`Book`, `BookInput`); a

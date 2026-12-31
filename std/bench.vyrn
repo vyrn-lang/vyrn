@@ -104,10 +104,10 @@ export type BenchResult = {
 
 /// Times one bench body and returns its statistics:
 ///
-///   1. warm up for about 50 ms, discarding results;
-///   2. double the per-sample iteration count until one sample takes 1 ms;
-///   3. collect samples until at least 31 and 500 ms, capped at 2 s;
-///   4. compute min, median and mean per-iteration time.
+/// 1. warm up for about 50 ms, discarding results;
+/// 2. double the per-sample iteration count until one sample takes 1 ms;
+/// 3. collect samples until at least 31 and 500 ms, capped at 2 s;
+/// 4. compute min, median and mean per-iteration time.
 ///
 /// The body keeps its work alive with `blackBox`, so the compiler cannot delete
 /// it between iterations.
