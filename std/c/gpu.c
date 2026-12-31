@@ -688,6 +688,8 @@ struct part {
     /* The bytes copied to the device and back. */
     uint64_t in, out;
     int bound_all;
+    /* Whether only `totals` holds what the lanes made, and `rooms` what was there before. */
+    int away;
 };
 
 /* What a run is. */
@@ -742,6 +744,7 @@ static int bind(struct part* p, const struct run* r) {
         if (span->role >> 4 & 15) {
             if (!make_room(g, &p->totals[b], span->len, KEPT)) return 0;
             p->bound[b] = p->totals[b].buffer;
+            p->away = 1;
         }
     }
     return 1;
@@ -810,7 +813,8 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     /* A row of groups is as long as every device allows; the kernel counts the rows. */
     const uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
     g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
-    if (lanes == r->lanes) {
+    const int last = lanes == r->lanes;
+    if (last) {
         order(j);
         move_totals(p, j, r, 1);
     }
@@ -818,6 +822,7 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
         end(j);
         return 0;
     }
+    if (last) p->away = 0;
     p->job = j;
     p->from = from;
     p->lanes = lanes;
@@ -965,7 +970,7 @@ static int run(struct part* parts, uint32_t of, const struct run* r) {
     }
     if (next < r->lanes) good = 0;
     for (uint32_t i = 0; good && i < of; i++)
-        if (parts[i].done && parts[i].done < r->lanes) good = fetch_totals(&parts[i], r);
+        if (parts[i].done && parts[i].away) good = fetch_totals(&parts[i], r);
     for (uint32_t b = VYRN_SLOTS + 1; good && b < r->count; b++)
         if (does(&r->spans[b]) == VYRN_SPAN_CHANGED) merge(&r->spans[b], b, parts, of);
     return good;

@@ -265,6 +265,27 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     }
 }
 
+/// The first of two devices of one name, which the name of the second begins with.
+fn pair() -> &'static str {
+    let names = || gpu::devices().iter().map(|d| &d.0);
+    names()
+        .find(|n| names().filter(|m| m.contains(n.as_str())).count() > 1)
+        .expect("two devices of one name")
+}
+
+/// The program `name` in `dir`, with a group of every device where it opens one.
+fn on_a_group(dir: &Path, name: &str) -> PathBuf {
+    let mut src = std::fs::read_to_string(program(name)).unwrap();
+    for of in ["FloatGpu", "Gpu"] {
+        let group =
+            format!(" (if {of}.all().length > 0 {{ Some({of}.of({of}.all())) }} else {{ None }})");
+        src = src.replace(&format!(" {of}.open()"), &group);
+    }
+    let file = dir.join(name);
+    std::fs::write(&file, src).unwrap();
+    file
+}
+
 /// Each program that opens a group of every device instead of one prints the same there. The
 /// lanes of a kernel are shared, so the log has a line for each device that ran some.
 #[test]
@@ -284,11 +305,7 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
         let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
         (printed, ran)
     };
-    // The first of two devices of one name, which the name of the second begins with.
-    let names = || gpu::devices().iter().map(|d| &d.0);
-    let pair = names()
-        .find(|n| names().filter(|m| m.contains(n.as_str())).count() > 1)
-        .expect("two devices of one name");
+    let pair = pair();
     let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
     let wasm2c = wasm2c.unwrap().expect("wasm2c");
     let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
@@ -300,17 +317,7 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
         if ["speed.vyrn", "subnormals.vyrn"].contains(&name.as_str()) {
             continue;
         }
-        let mut src = std::fs::read_to_string(&path).unwrap();
-        for of in ["FloatGpu", "Gpu"] {
-            src = src.replace(
-                &format!(" {of}.open()"),
-                &format!(
-                    " (if {of}.all().length > 0 {{ Some({of}.of({of}.all())) }} else {{ None }})"
-                ),
-            );
-        }
-        let (file, exe) = (dir.join(&name), dir.join(format!("{name}-exe")));
-        std::fs::write(&file, src).unwrap();
+        let (file, exe) = (on_a_group(&dir, &name), dir.join(format!("{name}-exe")));
         // The compiler looks for its tools from the program's directory, which is no project here.
         let out = (vyrn().args(["build", "--set", "native-float", "-o"]))
             .args([&exe, &file])
@@ -328,6 +335,52 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
         shared += ran.iter().filter(|d| *d != first).count();
     }
     assert!(shared > 100, "the second device ran {shared} kernels");
+}
+
+/// The first device of a group takes all lanes, and gives every total, where the second has no
+/// room for the kernel. The program stops where the second runs out of room halfway, as where a
+/// GPU by itself does not run a kernel. `Gpu.all()` runs one kernel on each device, and
+/// `on_a_group` calls it twice.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs two Vulkan devices and clang (scripts/ci/gpu.sh)"]
+fn a_group_with_a_full_gpu_loses_nothing_in_silence() {
+    let (dir, pair) = (scratch("gpu-full"), pair());
+    // `pair` loaded the machine's loader.
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let real = (maps.lines())
+        .find_map(|l| {
+            l.split_whitespace()
+                .last()
+                .filter(|f| f.contains("/libvulkan.so"))
+        })
+        .expect("the Vulkan loader");
+    let clang = vyrn_codegen::toolchain::find_clang().expect("clang");
+    let made = (Command::new(clang).args(["-shared", "-fPIC", "-o"]))
+        .arg(dir.join("libvulkan.so.1"))
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/full_gpu.c"))
+        .output()
+        .expect("clang runs");
+    assert!(made.status.success(), "{}", norm(&made.stderr));
+    let file = on_a_group(&dir, "joined.vyrn");
+    let run = |gpu: &str, room: &str| {
+        let out = (vyrn().arg("run").arg(&file))
+            .envs([("VYRN_GPU", gpu), ("VYRN_GPU_LOG", "1")])
+            .envs([("FULL_AFTER", room), ("REAL_VULKAN", real)])
+            .env("LD_LIBRARY_PATH", &dir)
+            .output()
+            .expect("vyrn run");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    let (cpu, _) = run("off", "0");
+    let (alone, log) = run(pair, "2");
+    assert_eq!(alone, cpu, "{log}");
+    assert_eq!(log.matches(" ran 100000 lanes").count(), 4, "{log}");
+    assert!(!log.contains(" did not "), "{log}");
+    let (halfway, log) = run(pair, "3");
+    assert_eq!(halfway, "", "{log}");
+    let stops = "error: the GPU did not run a kernel";
+    assert!(log.lines().any(|l| l.starts_with(stops)), "{log}");
 }
 
 /// A kernel that fails a check after `start` returned stops the program where it asks for the
