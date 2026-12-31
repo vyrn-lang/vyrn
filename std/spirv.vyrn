@@ -6,7 +6,7 @@
 /// parameter, where an array's is its length and the last is the first lane, then the number of
 /// lanes, then a word a lane makes 1 where it fails a check. `Gpu` of `std/gpu` runs it.
 
-import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Element, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
 /// binds: the most each device allows.
@@ -132,7 +132,7 @@ fn OFFSET() -> Int64 { return 35 }
 fn NO_CONTRACTION() -> Int64 { return 42 }
 fn GLOBAL_INVOCATION_ID() -> Int64 { return 28 }
 
-type Buffer = { var: Int64, element: Element, slot: Int64, total: Bool }
+type Buffer = { var: Int64, element: Layout, slot: Int64, total: Bool }
 
 type Module = {
     ids: Int64, floats: Bool, refusal: Option<Translation>,
@@ -227,11 +227,11 @@ fn isFloat(kind: Kind) -> Bool {
 }
 
 /// The element of an array of words.
-fn words() -> Element {
-    return Element { parts: [Part { kind: unsigned(32), at: 0 }], size: 4 }
+fn words() -> Layout {
+    return Layout { parts: [Part { kind: unsigned(32), at: 0 }], size: 4 }
 }
 
-fn hasFloat(element: Element) -> Bool {
+fn hasFloat(element: Layout) -> Bool {
     for part in element.parts {
         if isFloat(part.kind) {
             return true
@@ -416,7 +416,7 @@ impl Module {
     }
 
     /// The type a buffer holds `element` in: a structure if it has more than one part.
-    fn element(modify self, element: Element) -> Int64 {
+    fn element(modify self, element: Layout) -> Int64 {
         if element.parts.length == 1 {
             let kind = element.parts[0].kind.copy()
             return self.stored(kind, bitsOf(kind))
@@ -436,7 +436,7 @@ impl Module {
         return ty
     }
 
-    fn array(modify self, element: Element) -> Int64 {
+    fn array(modify self, element: Layout) -> Int64 {
         let of = self.element(element)
         let ids = self.ids
         let array = self.ty(TYPE_RUNTIME_ARRAY(), [of])
@@ -501,7 +501,7 @@ impl Frame {
     }
 
     /// The address of part `part` of element `at` of the array block `var`.
-    fn part(modify self, m: modify Module, var: Int64, element: Element, at: Int64, part: Int64) -> Int64 {
+    fn part(modify self, m: modify Module, var: Int64, element: Layout, at: Int64, part: Int64) -> Int64 {
         let kind = element.parts[part].kind.copy()
         let to = m.pointer(STORAGE_BUFFER(), m.stored(kind, bitsOf(kind)))
         let way = [var, m.index(0), at]
@@ -702,7 +702,7 @@ impl Frame {
         return if isBool(kind) { self.truth(m, v) } else { v }
     }
 
-    fn store(modify self, m: modify Module, var: Int64, element: Element, at: Int64, part: Int64, value: Int64) {
+    fn store(modify self, m: modify Module, var: Int64, element: Layout, at: Int64, part: Int64, value: Int64) {
         let kind = element.parts[part].kind.copy()
         let mut v = value
         if isBool(kind) {

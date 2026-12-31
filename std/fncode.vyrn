@@ -39,14 +39,14 @@ export type ByPlace = { export value: Int64 }
 /// A number that an element of an array holds, `at` bytes after the element's first.
 export type Part = { export kind: Kind, export at: Int64 }
 
-/// An element of an array and the `size` bytes it takes. A record has a part for each number in it
+/// How an array holds an element: its parts and the `size` bytes it takes. A record has a part for each number in it
 /// and in the records inside it, in the order of their places, and maybe bytes that are no part. Anything else
 /// is one part.
-export type Element = { export parts: Array<Part>, export size: Int64 }
+export type Layout = { export parts: Array<Part>, export size: Int64 }
 
 /// A parameter that is an array. The rows of a function name its arrays by number, in the
 /// order of its parameters. Two parameters may be one array.
-export type ByArray = { export element: Element, export written: Bool }
+export type ByArray = { export element: Layout, export written: Bool }
 
 export type Param = ByValue | ByPlace | ByArray
 
@@ -142,7 +142,7 @@ export type Func = { export name: String, export file: String, export results: A
 /// The functions a function calls and itself, the entry, at 0. The entry's parameters are what
 /// it captures and then its own. `answer` says how an array holds what the entry answers, a part
 /// for each result, and is `None` if it answers nothing. `settings` are the names `vyrn build --set` gives the build.
-export type CheckedCode = { export fns: Array<Func>, export answer: Option<Element>, export settings: Array<String> }
+export type CheckedCode = { export fns: Array<Func>, export answer: Option<Layout>, export settings: Array<String> }
 
 /// What a translator answers.
 export type Translation = { export text: String }

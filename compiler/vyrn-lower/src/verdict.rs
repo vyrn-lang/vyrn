@@ -200,7 +200,7 @@ impl Unfit {
                 match kind {
                     Scalar::Float64 => "and WGSL has no 64-bit float",
                     Scalar::Other =>
-                        "not an integer, Float32, Bool or a read array or record of them",
+                        "no integer, Float32, Bool, record of them or read array of either",
                 }
             ),
             Unfit::Inexact(what, l) => {

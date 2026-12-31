@@ -1544,7 +1544,7 @@ impl Element {
             )
         };
         record(
-            "Element",
+            "Layout",
             vec![
                 ("parts", list(self.parts.iter().map(part))),
                 ("size", Expr::int(self.size.into())),

@@ -965,7 +965,7 @@ calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
 once per target. A record is each scalar and array it holds, in memory order
 (`verdict::leaves`), so a function answers one value per number of its result, and an array of
-records has an `Element` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
+records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 
 `with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
