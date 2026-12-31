@@ -241,12 +241,16 @@ impl<'a> Session<'a> {
                     ty,
                     module,
                     held,
+                    setting,
                     init: _,
                     doc: _,
                     line: _,
                 } = g;
                 let bound = (&b.ty, b.mutable);
-                write!(h, "{name}|{mutable}|{ty:?}|{module:?}|{held:?}|{bound:?}")
+                write!(
+                    h,
+                    "{name}|{mutable}|{ty:?}|{module:?}|{held:?}|{setting}|{bound:?}"
+                )
             }
             Looked::Decl(DeclKind::Protocol, _) => return None,
             // A miss names no table, so a declaration of the name in any of
