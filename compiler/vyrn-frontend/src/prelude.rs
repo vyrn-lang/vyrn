@@ -807,6 +807,8 @@ pub enum ShapeMap {
     SwapsOut(usize),
     /// Each position reads itself, except one, which operand `k` replaces.
     Writes(usize),
+    /// Each position reads itself, except those the call fills from no single operand.
+    Fills,
     /// No position stays.
     Empties,
     /// Each position reads the same position of operand `k`, for each of its
@@ -874,6 +876,9 @@ pub struct Builtin {
     /// The index check a call makes of its operands, which a pass that proves
     /// bounds in range may remove.
     pub indexes: Option<Indexes>,
+    /// The operand whose elements a call changes in place, for a row with no signature to
+    /// say it. Its length stays.
+    pub changes: Option<usize>,
     /// The one module that may call it, as an import specifier. The loader
     /// refuses a call from any other module: a call that could read a value
     /// at a type no argument fixes is trusted to that module alone.
@@ -964,10 +969,12 @@ fn b(name: &'static str) -> Builtin {
 
 impl Builtin {
     /// The row's shape map: what the clause of its declaration in
-    /// its home states ([`flows`]), else [`ShapeMap::Unknown`].
+    /// its home states ([`flows`]), else what [`Builtin::changes`] says, else
+    /// [`ShapeMap::Unknown`].
     pub fn shape(&self) -> ShapeMap {
         let mut stated = flows(self.name).iter().filter_map(|f| ShapeMap::of(*f));
-        stated.next().unwrap_or_default()
+        let fills = (self.changes == Some(0)).then_some(ShapeMap::Fills);
+        stated.next().or(fills).unwrap_or_default()
     }
 
     /// [`Builtin::shape`] for a call with `args` operands. It states the
@@ -1063,6 +1070,13 @@ impl Builtin {
     fn indexes(self, indexes: Indexes) -> Self {
         Builtin {
             indexes: Some(indexes),
+            ..self
+        }
+    }
+
+    fn changes(self, operand: usize) -> Self {
+        Builtin {
+            changes: Some(operand),
             ..self
         }
     }
@@ -1309,7 +1323,7 @@ fn table() -> Vec<Builtin> {
             .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
         vector("@simd_of"),
         vector("@simd_load").indexes(Indexes::Lanes),
-        vector("@simd_store").indexes(Indexes::Lanes),
+        vector("@simd_store").indexes(Indexes::Lanes).changes(0),
         vector("@simd_splat"),
         // `min` and `max` follow IEEE-754-2019 `minimum` (wasm's rule): NaN
         // propagates and `-0.0 < +0.0`. Not `minNum` (`llvm.minnum`,
@@ -2370,9 +2384,10 @@ pub fn returns() -> impl Iterator<Item = (&'static str, &'static Type)> {
 
 /// The capability parameter `i` of `name` declares.
 pub fn capability(name: &str, i: usize) -> Option<Capability> {
-    signature(name)
-        .and_then(|f| f.params.get(i))
-        .map(|p| p.capability)
+    match signature(name) {
+        Some(f) => f.params.get(i).map(|p| p.capability),
+        None => (builtin(name)?.changes == Some(i)).then_some(Capability::Modify),
+    }
 }
 
 /// Whether `name` rebuilds its receiver: the first parameter has the result's
