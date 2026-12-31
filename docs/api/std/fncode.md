@@ -345,6 +345,11 @@ are the last row of their block, and so is an `If` or a `Cycle` no path leaves a
 type Func = { name: String, file: String, result: Option<Kind>, params: Array<Param>, values: Array<Value>, rows: Array<Row> }
 ```
 
+One function. `file` is `std/math.vyrn` for one of std's and empty for one of the program's
+main file. A translator may write a machine's own instruction for a call, if `name` and
+`file` name a function the machine has: the rows are what the program computes without
+that machine, and the two may round differently.
+
 ## CheckedCode
 
 ```vyrn

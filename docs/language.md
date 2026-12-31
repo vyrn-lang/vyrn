@@ -919,7 +919,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A function without the clause has the effects its body has, and nothing is checked.
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
-- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion.
+- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU.
 - A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
 - A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
@@ -1430,7 +1430,7 @@ An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `
 
 ### C libraries
 
-`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name.
+`extern "name" fn f(..) -> R` declares the C function `f` of the library `name`, and `extern "name" type T` a C type the program holds by pointer. `vyrn.json` says what `name` is under its `c` key ([tooling.md](tooling.md), Packages): the headers, the project's own C files and what to link. Only the root project's manifest counts, so a dependency calls no library the project does not name. The project's entry may take its description `from` the directory of a dependency that has its own C.
 
 ```vyrn
 extern "sqlite3" type sqlite3
@@ -1467,7 +1467,7 @@ The declaration is what the program trusts, so it is never exported: one module 
 - What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
 - A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
 - A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/par` and a generator refuse it.
-- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
 
 ## Input and output
 
