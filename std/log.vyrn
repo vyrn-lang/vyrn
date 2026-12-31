@@ -131,9 +131,10 @@ export type LogLine = {
 }
 
 impl LogLine {
-    /// The line as `Stderr` writes it: `[INFO] api: signed in user=42`. A text
-    /// that is empty or holds a space, a quote, `=` or a control character
-    /// stands in quotes, so no value adds a line or a field of its own.
+    /// The line as `Stderr` writes it: `[INFO] api: signed in user=42`. A field's
+    /// name or text that is empty or holds a space, a quote, `=` or a control
+    /// character stands in quotes, and a line break in the message is written
+    /// `\n`, so no text adds a line of its own.
     fn text(self) -> String {
         let level = match self.level {
             Trace => "TRACE",
@@ -142,7 +143,7 @@ impl LogLine {
             Warn => "WARN",
             Error => "ERROR",
         }
-        let mut out = "[\{level}] \{self.logger}: \{self.message}"
+        let mut out = oneLine("[\{level}] \{self.logger}: \{self.message}")
         for f in self.fields {
             out = out + f.text
         }
@@ -151,7 +152,9 @@ impl LogLine {
 }
 
 /// Where log lines go. `write` gets each line that is not below the lowest
-/// level. It must not log a line itself, because that line comes back to it.
+/// level. It must not log a line itself, because that line comes back to it, and
+/// it cannot call `setLogging`, which replaces the sink that is writing: a program
+/// with such a `write` is refused.
 export protocol LogSink {
     fn write(self, line: LogLine)
 }
@@ -258,7 +261,7 @@ impl Logger {
     /// `[INFO] api: signed in user=42`.
     fn with<V: LogValue>(self, key: consume String, value: V) -> Logger {
         let data = value.logValue()
-        let text = " \{key}=\{fieldText(data)}"
+        let text = " \{bareOrQuoted(key)}=\{fieldText(data)}"
         let mut fields = self.fields.copy()
         fields.push(LogField { key: key, value: data, text: text })
         return Logger { name: self.name.copy(), fields: fields }
@@ -284,16 +287,41 @@ fn fieldText(value: LogData) -> String {
     }
 }
 
-/// `text`, in quotes if it needs them: `"` and `\` after a backslash, a line
-/// break as `\n`, and any other control character as `\x1b`.
+fn isControl(b: UInt8) -> Bool {
+    return b < ' ' || b == 127
+}
+
+/// `text`, in quotes if it is empty or holds a space, a quote, `=` or a control
+/// character.
 fn bareOrQuoted(text: String) -> String {
-    let hex = "0123456789abcdef"
     let mut bare = text != ""
+    for b in text.bytes() {
+        bare = bare && !isControl(b) && b != ' ' && b != '"' && b != '='
+    }
+    if bare {
+        return text.copy()
+    }
+    return "\"\{escaped(text, true)}\""
+}
+
+/// `text` without a line break of its own.
+fn oneLine(text: consume String) -> String {
+    for b in text.bytes() {
+        if isControl(b) {
+            return escaped(text, false)
+        }
+    }
+    return text
+}
+
+/// `text` with a line break as `\n` and any other control character as `\x1b`,
+/// and for a text in `quotes` a backslash before `"` and `\`.
+fn escaped(text: String, quotes: Bool) -> String {
+    let hex = "0123456789abcdef"
     let mut out: Array<UInt8> = []
     for b in text.bytes() {
-        let control = b < ' ' || b == 127
-        bare = bare && !control && b != ' ' && b != '"' && b != '='
-        if control || b == '"' || b == '\\' {
+        let control = isControl(b)
+        if control || quotes && (b == '"' || b == '\\') {
             out.push('\\')
         }
         if b == '\n' {
@@ -306,12 +334,9 @@ fn bareOrQuoted(text: String) -> String {
             out.push(b)
         }
     }
-    if bare {
-        return text.copy()
-    }
     // A String's bytes with ASCII written between them stay UTF-8.
     return match stringFromBytes(out) {
-        Ok(quoted) => "\"\{quoted}\"",
+        Ok(t) => t,
         Err(_) => "",
     }
 }
@@ -352,6 +377,15 @@ test "a field keeps its kind, and its text cannot forge a field or a line" {
         fields: log.fields.copy(),
     }
     assertEq(line.text(), "[INFO] api: in user=-42 ok=true ratio=1.5 far=inf none=none empty=\"\" name=\"a b=\\\"c\\\\\\\"\\n\\x1bé\"")
+    let odd = LogLine {
+        level: Error,
+        logger: "a\nb",
+        message: "bad\n[INFO] \u{1b}é \"c:\\d\"",
+        fields: log.with("k\nq", 1).fields.copy(),
+    }
+    let said = odd.text()
+    assert(said.startsWith("[ERROR] a\\nb: bad\\n[INFO] \\x1bé \"c:\\d\" user=-42"))
+    assert(said.endsWith(" \"k\\nq\"=1"))
     assert(line.fields[0].value == LogNumber { digits: "-42" })
     assert(line.fields[1].value == LogFlag { value: true })
     assert(line.fields[3].value == LogText { value: "inf" })
