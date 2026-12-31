@@ -1,0 +1,91 @@
+kind: pr
+head: sizes-in-the-declaration
+base: main
+title: feat(types)!: a type states the sizes it allows in its own declaration
+
+The sizes a type allows stand in its own declaration, for std's types and for yours.
+
+It holds `inline-code-keeps-its-operators` and `repeated-lookups-made-once`, so the three land together.
+
+## What changed
+The compiler held the list of sizes a `Simd<T, N>`, `Int<N>` and `UInt<N>` may have. Now a `where` on a type's declaration limits its parameters, for any type, and std's types use it as a user's does.
+
+```vyrn
+export intrinsic type Simd<T, N: UInt32>
+where sizeOf<T>() * N == 16 || sizeOf<T>() * N == 32 || sizeOf<T>() * N == 64
+
+type Packet<T, N: UInt32> = { items: Array<T, N>, count: Int64 }
+where sizeOf<T>() * N <= 1024 && count >= 0
+```
+
+- `sizeOf<T>()` is the size the emitter uses, for any type. It stands only in such a `where`.
+- A part of the clause that names only parameters is decided when the program is compiled: where the type is written, or at the call that gives a generic function its size. A part that names a field stays a rule of the value.
+- A limit holds inside another type too: `Outer<9>` with a field `Array<P<Int64, N>>` is refused by the limit of `P`, and the message names both.
+- The numbers of a limit are 128-bit and checked, so none wraps. One the compiler cannot count is refused as undecided.
+- `sizeOf` measures each type once. `vyrn check` over 40 levels of records with two fields each takes 0.12 s. A second walk with the same fault, `types::reaches`, is fixed as well; main has it (2.9 s at 22 levels).
+- Refused with their own message: a part that names both a field and a parameter, a clause that is no condition, one that needs its own type's size, and one on an alias.
+
+### What a wrong size says
+
+`vyrn check` and the editor show the same sentence. The editor underlines the type's name.
+
+| Written | Message |
+|---|---|
+| `Simd<Float32, 3>` | `` `Simd<Float32, 3>` breaks the `where` of `Simd`: `sizeOf<T>() * N` is 12, and it must be 16, 32 or 64 `` |
+| `UInt<12>` | `` `UInt<12>` breaks the `where` of `UInt`: `N` is 12, and it must be 8, 16, 32 or 64 `` |
+| `Packet<Float64, 200>` | `` `Packet<Float64, 200>` breaks the `where` of `Packet`, `sizeOf<T>() * N <= 1024`: `sizeOf<T>() * N` is 1600 `` |
+
+Hovering `Simd`, `Int` or `Packet` shows the declaration with its limit, and the API pages of `std/simd`, `std/int64` and `std/uint64` show it too.
+
+### BREAKING CHANGE: `Simd<Bool, N>` is `SimdMask<N>`
+
+Comparing two vectors gives a `SimdMask<N>`. It could not stay `Simd<Bool, N>` under one `where`:
+
+- A `Bool` is 1 byte, so the clause would refuse `Simd<Bool, 4>`, which is what comparing two `Simd<Float32, 4>` gives.
+- A mask has no lane size of its own: the same 4 answers come from 4-byte and from 8-byte lanes. Any clause in terms of `sizeOf<Bool>()` would state something false.
+- A clause compares numbers. "Or `T` is `Bool`" would be a rule that names one type.
+
+Only code that writes the type changes. `v < w`, `m.select(a, b)`, `anyTrue()`, `allTrue()` and `lane(i)` stay. Three examples in this repository named it.
+
+### What stays in the compiler
+
+- Which types have lane instructions, and the instruction for each operation.
+- An instruction computes with 16 bytes, so a longer vector is two or four of them.
+
+`SmallArray` and `BoundedArray` have no size limit in the compiler.
+
+## Numbers
+
+### Counts that grow
+
+- `intrinsic fn` goes from 135 to 136: `lane` is declared once on `Simd` and once on `SimdMask`. It adds no instruction and no unproved clause.
+- `vyrn why` no longer says that `anyV`, `allV` and the `select` functions of the vector examples could run on a GPU. It took `Simd<Bool, 4>` for an array of `Bool`; no kernel could call them.
+
+### Allocations of `vyrn check`
+
+A program that names `Simd`, `Int<N>` or `UInt<N>` pays once for reading std's declaration, about 270 allocations. Against the version this branch joined, over 386 roots:
+
+| Root | Before | After | |
+|---|---|---|---|
+| examples/simdoob.vyrn | 5,107 | 5,377 | +5.3% |
+| examples/simdoobstore.vyrn | 5,112 | 5,382 | +5.3% |
+| examples/simd.vyrn | 6,452 | 6,725 | +4.2% |
+| examples/intsizes.vyrn | 14,848 | 15,318 | +3.2% |
+| examples/simdsizes.vyrn | 86,895 | 87,414 | +0.6% |
+| site/export.vyrn, build | 10,496,698 | 10,493,882 | -0.03% |
+
+22 roots pass 0.1%: ten that name such a type, and twelve small ones that pay up to 30 more. The budget is 5.5%.
+
+## Gates
+
+On the head, which holds gpu-host-in-a-library 46cce035 and main 3a852b12:
+
+- Workspace: 2,437 of 2,437, in the release build and with debug assertions.
+- Slow tests: 64 of 65. `init_rechecks` needs Lean, which only CI's Lean job has.
+- std's proofs pass and std/proofs.lock is unchanged. The wasm of every example and the fuel are unchanged.
+- Joined with main 4e307986, the inline code and the lookups: 156 recorded-result tests pass, five pins written again (declarations, fn-verdicts, frontend-census, parse-diagnostics, parser-census), API pages up to date.
+- `vyrn check` over 2,821 programs: five that existed print another message, each named in a `Corpus-Moves` trailer.
+- Editor server 197 of 197, vyrn-genwasm 5 of 5, API pages up to date.
+- Before the last join and the allocation change: web and VS Code 215 of 215, GPU 2 of 2, and the site's tests. One needed the search index's gzipped ceiling raised from 35,000 to 35,500 bytes (it is 35,001).
+
+Licence: Max, 2026-12-30.
