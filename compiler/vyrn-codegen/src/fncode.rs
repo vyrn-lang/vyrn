@@ -58,13 +58,24 @@ pub enum Param {
     Array { element: Element, written: bool },
 }
 
+/// An operation on one value.
+#[derive(Debug, Clone, Copy)]
+pub enum Alone {
+    Negate,
+    Not,
+    Leading,
+    Trailing,
+    Ones,
+}
+
 /// What a row does; `std/fncode` says what each means.
 #[derive(Debug, Clone)]
 pub enum Step {
     Const(usize, i64),
-    Unary(UnOp, usize, usize),
+    Unary(Alone, usize, usize),
     Binary(BinOp, usize, usize, usize),
     Convert(usize, usize),
+    Bits(usize, usize),
     Length(usize, usize),
     /// The array, the element and its part.
     Load(usize, usize, usize, usize),
@@ -1200,6 +1211,9 @@ impl<'b> Frame<'_, '_, 'b> {
         {
             return Ok(vec![self.on_device(*op, callee, args)?]);
         }
+        if let Some(v) = self.instruction(callee, args)? {
+            return Ok(vec![v]);
+        }
         let world = self.w.world;
         let body = match (kind, Target::called(callee, targets)) {
             (Callee::Bound, Some(t)) => target_body(world, t),
@@ -1237,6 +1251,37 @@ impl<'b> Frame<'_, '_, 'b> {
         let bound: Vec<_> = taken.zip(targets.iter().cloned()).collect();
         let body = vyrn_lower::core::specialize(&body, &bound).ok_or(unknown)?;
         self.run(&body, targets, &args)
+    }
+
+    /// What a call that is one instruction answers; `None` for any other.
+    fn instruction(
+        &mut self,
+        callee: &str,
+        args: &[(Arg, Capability)],
+    ) -> Result<Option<usize>, String> {
+        let [(Arg::Val(v), _)] = args else {
+            return Ok(None);
+        };
+        if let Some(Spec::Typed(params, ret)) = vyrn_lower::core::builtin_row(callee, false) {
+            let ([from], Ok(to)) = (params.as_slice(), self.w.kind(ret)) else {
+                return Ok(None);
+            };
+            // The one pair of them a kernel holds. (`direct::builtin_spec`)
+            let Ok(from) = self.w.kind(from) else {
+                return Ok(None);
+            };
+            let v = self.val(v, from)?;
+            return Ok(Some(self.make(to, |to| Step::Bits(to, v))));
+        }
+        let does = match callee {
+            "@clz" => Alone::Leading,
+            "@ctz" => Alone::Trailing,
+            "@popcount" => Alone::Ones,
+            _ => return Ok(None),
+        };
+        let kind = self.kind_of(v)?.unwrap_or(PLAIN);
+        let v = self.val(v, kind)?;
+        Ok(Some(self.make(kind, |to| Step::Unary(does, to, v))))
     }
 
     /// What an operation on an array a device holds answers in a run, where each array is.
@@ -1356,14 +1401,12 @@ impl<'b> Frame<'_, '_, 'b> {
     fn unary(&mut self, op: UnOp, v: &Val) -> Result<usize, String> {
         let kind = self.kind_of(v)?.unwrap_or(PLAIN);
         let v = self.val(v, kind)?;
-        match (op, kind) {
-            (UnOp::Not, Kind::Bool)
-            | (UnOp::BitNot, Kind::Int(_))
-            | (UnOp::Neg, Kind::Int(_) | Kind::Float32) => {
-                Ok(self.make(kind, |to| Step::Unary(op, to, v)))
-            }
-            _ => Err(format!("`{op:?}` on its operand")),
-        }
+        let does = match (op, kind) {
+            (UnOp::Not, Kind::Bool) | (UnOp::BitNot, Kind::Int(_)) => Alone::Not,
+            (UnOp::Neg, Kind::Int(_) | Kind::Float32) => Alone::Negate,
+            _ => return Err(format!("`{op:?}` on its operand")),
+        };
+        Ok(self.make(kind, |to| Step::Unary(does, to, v)))
     }
 
     /// The kind `l op r` runs at, as `direct` picks it: a plain `Int` on the left takes the
@@ -1387,7 +1430,7 @@ impl<'b> Frame<'_, '_, 'b> {
             (Kind::Bool, And) => Ok(self.both(a, b)),
             (Kind::Bool, Or) => Ok(self.either(a, b)),
             (Kind::Bool, Implies) => {
-                let not = self.make(kind, |to| Step::Unary(UnOp::Not, to, a));
+                let not = self.make(kind, |to| Step::Unary(Alone::Not, to, a));
                 Ok(self.either(not, b))
             }
             (Kind::Float32, Add | Sub | Mul | Div)
@@ -1612,7 +1655,7 @@ impl Step {
                 record("Const", vec![("to", at(*to)), ("bits", Expr::int(*bits))])
             }
             Step::Unary(op, to, a) => {
-                let op = record(if *op == UnOp::Neg { "Negate" } else { "Not" }, vec![]);
+                let op = record(&format!("{op:?}"), vec![]);
                 record("Unary", vec![("op", op), ("to", at(*to)), ("a", at(*a))])
             }
             Step::Binary(op, to, a, b) => record(
@@ -1625,6 +1668,7 @@ impl Step {
                 ],
             ),
             Step::Convert(to, a) => record("Convert", vec![("to", at(*to)), ("a", at(*a))]),
+            Step::Bits(to, a) => record("Bits", vec![("to", at(*to)), ("a", at(*a))]),
             Step::Length(to, a) => record("Count", vec![("to", at(*to)), ("array", at(*a))]),
             Step::Load(to, a, i, part) => record(
                 "Load",

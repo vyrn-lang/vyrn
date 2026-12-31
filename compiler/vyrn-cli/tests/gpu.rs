@@ -151,6 +151,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "elements.vyrn",
         "balls.vyrn",
         "wide.vyrn",
+        "narrow.vyrn",
     ] {
         for words in modules(&dir, &program(src), &["--set", "native-float"]) {
             validate(&dir, &words);
@@ -235,6 +236,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
         ("wide.vyrn", 5, 3, ""),
+        ("narrow.vyrn", 3, 5, ""),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);

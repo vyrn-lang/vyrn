@@ -9,7 +9,7 @@
 /// A kernel has two forms, each after its number of words. A device without integers of 64 bits,
 /// or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
 
-import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
+import { Plus, And, BinaryOp, BoolKind, Leave, ByArray, ByPlace, ByValue, Call, Const, Again, Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, If, IntKind, Join, Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing, Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation, Unary, UnaryOp, Value, Xor, Binary, refused, translation } from "std/fncode"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
 /// binds: the most each device allows.
@@ -27,6 +27,8 @@ fn FLOATS() -> String { return "a `Float32`, which only a GPU that promises the 
 fn MAGIC() -> Int64 { return 0x07230203 }
 fn VERSION_1_3() -> Int64 { return 0x00010300 }
 fn EXTENSION() -> Int64 { return 10 }
+fn EXTENDED_IMPORT() -> Int64 { return 11 }
+fn EXTENDED() -> Int64 { return 12 }
 fn MEMORY_MODEL() -> Int64 { return 14 }
 fn ENTRY_POINT() -> Int64 { return 15 }
 fn EXECUTION_MODE() -> Int64 { return 16 }
@@ -94,6 +96,7 @@ fn BIT_OR() -> Int64 { return 197 }
 fn BIT_XOR() -> Int64 { return 198 }
 fn BIT_AND() -> Int64 { return 199 }
 fn BIT_NOT() -> Int64 { return 200 }
+fn BIT_COUNT() -> Int64 { return 205 }
 fn ATOMIC_LOAD() -> Int64 { return 227 }
 fn ATOMIC_STORE() -> Int64 { return 228 }
 fn ATOMIC_COMPARE_EXCHANGE() -> Int64 { return 230 }
@@ -112,6 +115,12 @@ fn UNREACHABLE() -> Int64 { return 255 }
 fn MODULE_PROCESSED() -> Int64 { return 330 }
 fn LOGICAL() -> Int64 { return 0 }
 fn GLSL450() -> Int64 { return 1 }
+
+/// Of the extended instructions `GLSL.std.450`: the smaller word, and the number of a word's
+/// lowest 1 or of its highest, all ones for 0.
+fn LEAST() -> Int64 { return 38 }
+fn HIGHEST() -> Int64 { return 75 }
+fn LOWEST() -> Int64 { return 73 }
 fn GL_COMPUTE() -> Int64 { return 5 }
 fn LOCAL_SIZE() -> Int64 { return 17 }
 fn SHADER() -> Int64 { return 1 }
@@ -147,7 +156,7 @@ type Module = {
     ids: Int64, floats: Bool, plain: Bool, refusal: Option<Translation>,
     capabilities: Map<Int64, Bool>, known: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>,
     decorations: Array<Int64>, globals: Array<Int64>, functions: Array<Int64>,
-    buffers: Array<Buffer>, slots: Int64, failed: Int64
+    buffers: Array<Buffer>, slots: Int64, failed: Int64, extended: Int64
 }
 
 type Open = { again: Int64, end: Int64, goes: Bool }
@@ -495,6 +504,14 @@ impl Module {
             put(self.globals, VARIABLE(), [ty, self.failed, PRIVATE(), no])
         }
         return self.failed
+    }
+
+    /// The extended instructions `GLSL.std.450`.
+    fn glsl(modify self) -> Int64 {
+        if self.extended == 0 {
+            self.extended = self.id()
+        }
+        return self.extended
     }
 
     /// Writes a function of `types` whose first block is `f`.
@@ -990,10 +1007,52 @@ impl Frame {
         return self.narrowed(m, self.value(m, if signed(kind) { op.sign } else { op.plain }, ty, [a, b]), kind)
     }
 
+    /// How many bits of `a` the operation `op` counts. It counts in words: a device counts in no
+    /// longer integer.
+    fn counted(modify self, m: modify Module, op: UnaryOp, kind: Kind, a: Int64) -> Int64 {
+        let bits = bitsOf(kind)
+        let word = unsigned(32)
+        let mut n = 0
+        if bits == 64 {
+            let low = self.countedWord(m, op, self.low(m, a), 32)
+            let high = self.countedWord(m, op, self.high(m, a, kind), 32)
+            let both = self.word32(m, I_ADD(), low, high)
+            // The word the count begins at decides, unless it is all 0.
+            let whole = m.index(32)
+            n = match op {
+                Leading => self.pick(m, self.value(m, I_EQUAL(), m.bool(), [high, whole]), both, high),
+                Trailing => self.pick(m, self.value(m, I_EQUAL(), m.bool(), [low, whole]), both, low),
+                Ones => both,
+                Negate => both,
+                Not => both,
+            }
+        } else {
+            let plain = self.asWord(m, a, kind)
+            n = self.countedWord(m, op, if bits < 32 { self.word32(m, BIT_AND(), plain, m.index((1 << bits) - 1)) } else { plain }, bits)
+        }
+        return self.converted(m, n, word, kind)
+    }
+
+    /// [`Frame::counted`] of the low `bits` bits of a word whose others are 0.
+    fn countedWord(modify self, m: modify Module, op: UnaryOp, a: Int64, bits: Int64) -> Int64 {
+        let int = m.held(unsigned(32))
+        return match op {
+            // The highest 1 of 0 is all ones, which is -1.
+            Leading => self.word32(m, I_SUB(), m.index(bits - 1), self.value(m, EXTENDED(), int, [m.glsl(), HIGHEST(), a])),
+            Trailing => self.value(m, EXTENDED(), int, [m.glsl(), LEAST(), self.value(m, EXTENDED(), int, [m.glsl(), LOWEST(), a]), m.index(bits)]),
+            Ones => self.value(m, BIT_COUNT(), int, [a]),
+            Negate => a,
+            Not => a,
+        }
+    }
+
     fn unary(modify self, m: modify Module, op: UnaryOp, kind: Kind, a: Int64) -> Int64 {
         let ty = m.held(kind)
         return match op {
             Not => self.narrowed(m, self.value(m, if isBool(kind) { LOGICAL_NOT() } else { BIT_NOT() }, ty, [a]), kind),
+            Leading => self.counted(m, op, kind, a),
+            Trailing => self.counted(m, op, kind, a),
+            Ones => self.counted(m, op, kind, a),
             Negate => if isFloat(kind) {
                 self.value(m, F_NEGATE(), ty, [a])
             } else {
@@ -1201,6 +1260,10 @@ impl Frame {
                 let v = self.read(m, a)
                 self.make(m, to, self.converted(m, v, self.values[a].kind.copy(), self.values[to].kind.copy()))
             }
+            Bits(to, a) => {
+                let v = self.read(m, a)
+                self.make(m, to, self.value(m, BITCAST(), m.held(self.values[to].kind), [v]))
+            }
             Count(to, array) => {
                 let slot = self.slot(m, m.buffers[self.arrays[array]].slot, unsigned(32))
                 self.make(m, to, self.converted(m, slot, unsigned(32), int64()))
@@ -1390,6 +1453,7 @@ fn madeBy(does: Action) -> Array<Int64> {
         Unary(_, to, _) => [to],
         Binary(_, to, _, _) => [to],
         Convert(to, _) => [to],
+        Bits(to, _) => [to],
         Count(to, _) => [to],
         Load(to, _, _, _) => [to],
         Set(to, _) => [to],
@@ -1423,6 +1487,7 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
             Unary(_, _, _) => {}
             Binary(_, _, _, _) => {}
             Convert(_, _) => {}
+            Bits(_, _) => {}
             Count(_, _) => {}
             Load(_, _, _, _) => {}
             Store(_, _, _, _) => {}
@@ -1565,6 +1630,7 @@ fn findTotals(code: CheckedCode, at: Int64, arrays: Array<Int64>, rows: Array<Ro
             Unary(_, _, _) => {}
             Binary(_, _, _, _) => {}
             Convert(_, _) => {}
+            Bits(_, _) => {}
             Count(_, _) => {}
             Load(_, _, _, _) => {}
             Store(_, _, _, _) => {}
@@ -1597,7 +1663,7 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
         ids: 0, floats: false, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
-        buffers: [], slots: 0, failed: 0
+        buffers: [], slots: 0, failed: 0, extended: 0
     }
     if !floats {
         for i in 0..code.fns.length {
@@ -1642,6 +1708,9 @@ fn write(out: modify Array<Int64>, code: CheckedCode, floats: Bool, plain: Bool)
     }
     if m.floats {
         put(words, EXTENSION(), text("SPV_KHR_float_controls"))
+    }
+    if m.extended > 0 {
+        put(words, EXTENDED_IMPORT(), joined([m.extended], text("GLSL.std.450")))
     }
     put(words, MEMORY_MODEL(), [LOGICAL(), GLSL450()])
     put(words, ENTRY_POINT(), joined(joined([GL_COMPUTE(), main], text("main")), [input]))
