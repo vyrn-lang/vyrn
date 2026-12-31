@@ -111,13 +111,16 @@ export type Themed = { export dark: Bool }
 /// The keys that change what others do. `system` is the Windows key, or Command on a Mac.
 export type Modifiers = { export shift: Bool, export control: Bool, export alt: Bool, export system: Bool }
 
+/// The place of a key, by what a US keyboard has there. These are the names of `KeyboardEvent.code`,
+/// and `"Unidentified"` is any other key. A comparison with a name that is not here does not compile.
+export type KeyPlace = String where value =~ "Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|(Control|Shift|Alt|Meta)(Left|Right)|Enter|Escape|Backspace|Tab|Space|Minus|Equal|Bracket(Left|Right)|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|CapsLock|PrintScreen|ScrollLock|Pause|Insert|Home|PageUp|Delete|End|PageDown|NumLock|Numpad([0-9]|Divide|Multiply|Subtract|Add|Enter|Decimal|Equal)|IntlBackslash|ContextMenu|Power|Unidentified"
+
 /// A key went down. `key` is what it means to this user, `"a"`, `"?"` or `"ArrowLeft"`, and `code` is
-/// its place on a US keyboard, `"KeyA"`. Both have the names of a page's `KeyboardEvent`.
-/// `again` says that the key is held.
-export type KeyDown = { export key: String, export code: String, export with: Modifiers, export again: Bool }
+/// its place. `again` is true for a key that is held.
+export type KeyDown = { export key: String, export code: KeyPlace, export with: Modifiers, export again: Bool }
 
 /// A key went up.
-export type KeyUp = { export key: String, export code: String, export with: Modifiers }
+export type KeyUp = { export key: String, export code: KeyPlace, export with: Modifiers }
 
 /// The user wrote `text`, by keys or an input method.
 export type Typed = { export text: String }
@@ -161,17 +164,19 @@ export type PadAdded = { export pad: Int64, export name: String }
 
 export type PadRemoved = { export pad: Int64 }
 
-/// A button went down or up. Its name is its place, for a pad of any maker: `"south"`, `"east"`,
-/// `"west"` and `"north"` are the four on the right (A, B, X and Y of an Xbox pad), then there are
-/// `"back"`, `"guide"`, `"start"`, `"left-stick"`, `"right-stick"`, `"left-shoulder"`,
-/// `"right-shoulder"`, `"up"`, `"down"`, `"left"`, `"right"`, `"share"`, `"right-paddle-1"`,
-/// `"left-paddle-1"`, `"right-paddle-2"`, `"left-paddle-2"`, `"touchpad"` and `"other"`.
-export type PadPressed = { export pad: Int64, export button: String, export down: Bool }
+/// A button of a gamepad, by its place on a pad of any maker. The four on the right are `"south"`,
+/// `"east"`, `"west"` and `"north"`, which are A, B, X and Y of an Xbox pad.
+export type PadButton = String where value =~ "south|east|west|north|back|guide|start|(left|right)-(stick|shoulder)|up|down|left|right|share|(left|right)-paddle-[12]|touchpad|other"
 
-/// A stick or a trigger moved. `axis` is `"left-x"`, `"left-y"`, `"right-x"` or `"right-y"`, where
-/// `to` is -1 for left and up and 1 for right and down, or `"left-trigger"` or
-/// `"right-trigger"`, where it is 0 to 1.
-export type PadMoved = { export pad: Int64, export axis: String, export to: Float64 }
+/// A direction of a stick, or a trigger.
+export type PadAxis = String where value =~ "(left|right)-[xy]|(left|right)-trigger|other"
+
+/// A button went down or up.
+export type PadPressed = { export pad: Int64, export button: PadButton, export down: Bool }
+
+/// A stick or a trigger moved. `to` is -1 for left and up and 1 for right and down, and 0 to 1 for a
+/// trigger.
+export type PadMoved = { export pad: Int64, export axis: PadAxis, export to: Float64 }
 
 /// A finger on the touchpad of a gamepad, at parts of its width and height.
 export type PadTouched = { export pad: Int64, export finger: Int64, export down: Bool, export x: Float64, export y: Float64, export pressure: Float64 }
@@ -207,14 +212,14 @@ export type FileKind = { export name: String, export endings: Array<String> }
 export type TrayEntry = { export label: String, export checked: Option<Bool>, export enabled: Bool }
 
 /// The names of `PadPressed` in SDL's order.
-let buttons: Array<String> = [
+let buttons: Array<PadButton> = [
     "south", "east", "west", "north", "back", "guide", "start", "left-stick", "right-stick", "left-shoulder",
     "right-shoulder", "up", "down", "left", "right", "share", "right-paddle-1", "left-paddle-1", "right-paddle-2",
     "left-paddle-2", "touchpad",
 ]
 
 /// The names of `PadMoved` in SDL's order.
-let axes: Array<String> = ["left-x", "left-y", "right-x", "right-y", "left-trigger", "right-trigger"]
+let axes: Array<PadAxis> = ["left-x", "left-y", "right-x", "right-y", "left-trigger", "right-trigger"]
 
 /// The values of `PointerShape` in SDL's order.
 let shapes: Array<String> = [
@@ -426,8 +431,8 @@ fn inputOf(kind: Int64, words: Array<Int64>, at: Array<Float64>) -> WindowInput 
         15 => TextDropped { text: text, x: at[0], y: at[1] },
         16 => PadAdded { pad: words[1], name: text },
         17 => PadRemoved { pad: words[1] },
-        18 => PadPressed { pad: words[1], button: named(buttons, words[2]), down: words[3] != 0 },
-        19 => PadMoved { pad: words[1], axis: named(axes, words[2]), to: at[0] },
+        18 => PadPressed { pad: words[1], button: named(buttons, words[2]) ?? "other", down: words[3] != 0 },
+        19 => PadMoved { pad: words[1], axis: named(axes, words[2]) ?? "other", to: at[0] },
         20 => PadTouched { pad: words[1], finger: words[2], down: words[3] != 0, x: at[0], y: at[1], pressure: at[2] },
         21 => tilted(words, at),
         22 => if words[1] < 0 { NoFileDialog {} } else { FilesChosen { paths: chosen(words[1]) } },
@@ -440,8 +445,9 @@ fn tilted(words: Array<Int64>, at: Array<Float64>) -> WindowInput {
     return PadPushed { pad: words[1], x: at[0], y: at[1], z: at[2] }
 }
 
-fn named(names: Array<String>, i: Int64) -> String {
-    return if i >= 0 && i < names.length { names[i].copy() } else { "other" }
+/// Name `i` of a list.
+fn named<T>(names: Array<T>, i: Int64) -> Option<T> {
+    return if i >= 0 && i < names.length { Some(names[i].copy()) } else { None }
 }
 
 /// The paths of the last answer of a dialog. One that is not UTF-8 is left out.
@@ -454,38 +460,29 @@ fn chosen(count: Int64) -> Array<String> {
     return out
 }
 
-/// The places of the keys from USB usage 40 on.
-let places: Array<String> = [
-    "Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash",
-    "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "CapsLock", "F1", "F2", "F3", "F4",
-    "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "PrintScreen", "ScrollLock", "Pause", "Insert", "Home",
-    "PageUp", "Delete", "End", "PageDown", "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "NumLock",
-    "NumpadDivide", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadEnter", "Numpad1", "Numpad2", "Numpad3",
-    "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "Numpad0", "NumpadDecimal", "IntlBackslash",
-    "ContextMenu", "Power", "NumpadEqual",
+/// The places of the keys from USB usage 4 on.
+let places: Array<KeyPlace> = [
+    "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL",
+    "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX",
+    "KeyY", "KeyZ", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8",
+    "Digit9", "Digit0", "Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal", "BracketLeft",
+    "BracketRight", "Backslash", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period",
+    "Slash", "CapsLock", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "PrintScreen", "ScrollLock", "Pause", "Insert", "Home", "PageUp", "Delete", "End", "PageDown",
+    "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "NumLock", "NumpadDivide", "NumpadMultiply",
+    "NumpadSubtract", "NumpadAdd", "NumpadEnter", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5",
+    "Numpad6", "Numpad7", "Numpad8", "Numpad9", "Numpad0", "NumpadDecimal", "IntlBackslash",
+    "ContextMenu", "Power", "NumpadEqual", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
+    "F21", "F22", "F23", "F24",
 ]
 
 /// The keys from usage 224 on.
-let sides: Array<String> = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight"]
+let sides: Array<KeyPlace> = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight"]
 
-/// The name of the place of USB usage `usage`, or `"Unidentified"`.
-fn codeOf(usage: Int64) -> String {
-    if usage >= 4 && usage < 30 {
-        return "Key\{String.fromBytesOr([UInt8(usage + 61)], "")}"
-    }
-    if usage >= 30 && usage < 40 {
-        return "Digit\{(usage - 29) % 10}"
-    }
-    if usage >= 40 && usage < 40 + places.length {
-        return places[usage - 40].copy()
-    }
-    if usage >= 104 && usage < 116 {
-        return "F\{usage - 91}"
-    }
-    if usage >= 224 && usage < 232 {
-        return sides[usage - 224].copy()
-    }
-    return "Unidentified"
+/// The place of the key of USB usage `usage`.
+fn codeOf(usage: Int64) -> KeyPlace {
+    let name = if usage >= 224 { named(sides, usage - 224) } else { named(places, usage - 4) }
+    return name ?? "Unidentified"
 }
 
 /// What the key at `usage` means, which writes `text` or nothing.
@@ -493,7 +490,7 @@ fn keyOf(usage: Int64, text: String) -> String {
     if text != "" {
         return text.copy()
     }
-    let code = codeOf(usage)
+    let code: String = codeOf(usage)
     if usage >= 224 {
         return code.replace("Left", "").replace("Right", "")
     }
