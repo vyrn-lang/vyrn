@@ -42,7 +42,8 @@ use vyrn_frontend::manifest::{
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::runs::Act;
 use vyrn_frontend::schema::Json;
-use vyrn_frontend::symbols::{After, ShownGoal};
+use vyrn_frontend::symbolmap::same_file;
+use vyrn_frontend::symbols::{After, RunNote, ShownGoal};
 use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
     analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
@@ -1066,6 +1067,32 @@ fn compiled(
     })
 }
 
+/// Where the functions of the tab `src` run. A tab that hands no function to a translator does not
+/// say it: another tab that imports it does.
+fn places(src: &str, project: &Project) -> Vec<RunNote> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let of = |text: &str, root: &str| {
+        let opts = project.options(vyrn_frontend::project::Expansions::shared());
+        vyrn_codegen::fncode::places(text, root, &opts, &*files, &*engine)
+    };
+    let root = project.root();
+    let mut own = of(src, root);
+    own.retain(|n| n.file.is_none());
+    if !own.is_empty() {
+        return own;
+    }
+    (project.files.iter())
+        .filter(|(path, _)| path != root && path.ends_with(".vyrn"))
+        .map(|(path, text)| {
+            let mut found = of(text, path);
+            found.retain(|n| n.file.as_ref().is_some_and(|f| same_file(f, root)));
+            found
+        })
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}
+
 /// The `where` clauses about a function of the tab `src` that do not hold.
 fn unsettled(src: &str, project: &Project) -> Vec<Diagnostic> {
     let files = std::sync::Arc::new(project.resolver());
@@ -1410,6 +1437,21 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         let step = steps.filter(|at| at.0 >= t.line).min();
         let to = step.unwrap_or((t.line, 1));
         lens(t.line, t.title(src), "theorem", &t.name, to);
+    }
+    let places = match found
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        true => Vec::new(),
+        false => places(src, project),
+    };
+    for n in &places {
+        // A press lists where the program names the function, so where it hands it over.
+        let at = (found.symbols.iter())
+            .find(|s| s.file.is_none() && s.line == n.line)
+            .map_or((n.line, 1), |s| (s.line, s.col));
+        lens(n.line, n.text.clone(), "references", &n.name, at);
     }
     let own = |s: &&Symbol| {
         let kind = matches!(s.kind, SymbolKind::Function | SymbolKind::Type);
@@ -2318,6 +2360,32 @@ mod tests {
         assert_eq!(
             said(b, &project),
             ["1 2 references [references twice] (1, 11)"]
+        );
+    }
+
+    /// The kernel stands in one tab and the call that hands it to a GPU in another.
+    #[test]
+    fn a_lens_says_where_a_function_runs() {
+        let kernels = "fn twice(i: Int64) -> Int64 {\n    return i * 2\n}\n\nexport fn next(i: Int64) -> Int64 {\n    return twice(i) + 1\n}\n\nexport fn plain(i: Int64) -> Int64 {\n    return i\n}\n";
+        let main = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\nimport { next, plain } from \"./kernels\"\n\nfn main() -> Int64 {\n    let Some(gpu) = Gpu.open() else { return 1 }\n    print(\"\\{gpu.fill(4, next)[plain(0)]}\")\n    return 0\n}\n";
+        let project = Project {
+            path: "kernels.vyrn".into(),
+            files: vec![
+                ("kernels.vyrn".into(), kernels.into()),
+                ("main.vyrn".into(), main.into()),
+            ],
+            ..Project::default()
+        };
+        let said: Vec<String> = (lenses_of(kernels, &project).into_iter())
+            .filter(|l| l.title.starts_with("runs on"))
+            .map(|l| format!("{} {} [{} {}] {:?}", l.line, l.title, l.act, l.name, l.to))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "1 runs on the GPU: called by `next` [references twice] (1, 4)",
+                "5 runs on the GPU: as `f` of `Gpu.fill` [references next] (5, 11)",
+            ]
         );
     }
 

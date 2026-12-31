@@ -324,19 +324,48 @@ pub fn unsettled(
     resolver: &dyn vyrn_frontend::loader::ModuleResolver,
     engine: &vyrn_frontend::gen::GenEngine,
 ) -> Vec<Diagnostic> {
-    let host = vyrn_frontend::movecheck::Host::Emit;
-    vyrn_frontend::movecheck::hosted(host, || {
-        let loaded = vyrn_lower::load_warned(text, root, opts, resolver, Some(engine)).0;
-        let Ok((program, world)) = loaded else {
-            return Vec::new();
-        };
+    built(text, root, opts, resolver, engine, |program, world| {
         let linker = (root, opts, resolver);
-        let settled = settle(&program, &world, &|with, code| {
-            vyrn_frontend::gen::translate(&program, with, code, Some(engine), Some(linker))
+        let settled = settle(program, world, &|with, code| {
+            vyrn_frontend::gen::translate(program, with, code, Some(engine), Some(linker))
         });
         let mut refused = settled.err().unwrap_or_default();
         refused.retain(|d| d.file.as_deref().is_none_or(|f| f == root));
         refused
+    })
+    .unwrap_or_default()
+}
+
+/// Where the functions of the file `root` that holds `text`, and of each module it reaches, run
+/// ([`vyrn_lower::runs_on::notes`]). For an editor, as [`unsettled`] is: empty for a program that
+/// does not check. A program that reaches no translator is loaded and not checked.
+pub fn places(
+    text: &str,
+    root: &str,
+    opts: &vyrn_frontend::loader::LoadOptions,
+    resolver: &dyn vyrn_frontend::loader::ModuleResolver,
+    engine: &vyrn_frontend::gen::GenEngine,
+) -> Vec<vyrn_frontend::symbols::RunNote> {
+    let loaded = vyrn_frontend::loader::load(text, root, opts, resolver, Some(engine));
+    if !loaded.is_ok_and(|p| p.intrinsics().iter().any(hands)) {
+        return Vec::new();
+    }
+    let notes = vyrn_lower::runs_on::notes;
+    built(text, root, opts, resolver, engine, notes).unwrap_or_default()
+}
+
+/// What `read` finds in the program at `root`, loaded as a build loads it, so with every body.
+fn built<T>(
+    text: &str,
+    root: &str,
+    opts: &vyrn_frontend::loader::LoadOptions,
+    resolver: &dyn vyrn_frontend::loader::ModuleResolver,
+    engine: &vyrn_frontend::gen::GenEngine,
+    read: impl FnOnce(&Program, &World) -> T,
+) -> Option<T> {
+    vyrn_frontend::movecheck::hosted(vyrn_frontend::movecheck::Host::Emit, || {
+        let loaded = vyrn_lower::load_warned(text, root, opts, resolver, Some(engine)).0;
+        loaded.ok().map(|(program, world)| read(&program, &world))
     })
 }
 
@@ -344,13 +373,16 @@ pub fn unsettled(
 /// so a check of such a program emits it.
 pub fn calls(program: &Program) -> bool {
     let runs = program.functions.iter().any(|f| f.name == *"main");
-    let hands = |f: &Function| {
-        matches!(
-            vyrn_frontend::prelude::intrinsic_op(&f.name).map(|o| &o.spec),
-            Some(Spec::Translated | Spec::DeviceTurns)
-        )
-    };
     runs && program.intrinsics().iter().any(hands)
+}
+
+/// Whether the intrinsic `f` hands a function to a translator.
+fn hands(f: &Function) -> bool {
+    let op = vyrn_frontend::prelude::intrinsic_op(&f.name);
+    matches!(
+        op.map(|o| &o.spec),
+        Some(Spec::Translated | Spec::DeviceTurns)
+    )
 }
 
 /// The body `target` runs, specialized over the functions it captures.

@@ -563,7 +563,7 @@ pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Bo
 
 /// The source function whose code `body` is, and the instance of it that `body` is or was lifted
 /// out of: `f@lambda:L:C` is a lambda of `f`.
-fn held_by(program: &Program, world: &World, body: &Body) -> Option<(FnId, FnId)> {
+pub(crate) fn held_by(program: &Program, world: &World, body: &Body) -> Option<(FnId, FnId)> {
     let holder = world.fn_id(body.name.split("@lambda").next().unwrap_or_default())?;
     let generic = world.fn_rows()[holder.index()].generic.as_ref();
     let source = generic.map_or(holder, |g| g.0);

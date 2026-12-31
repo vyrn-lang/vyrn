@@ -1126,6 +1126,34 @@ reach the server differently from the CLI and differ per platform, so a test
 that passes through the CLI or on Windows says nothing of the server on
 Linux: the server's tests pin a Unix absolute path.
 
+#### Where a function runs
+
+`vyrn/costLenses` also answers one lens above each function that a library
+translates for another machine, and above each function such a function calls.
+This includes a function that a `parallel` loop calls on a device's lanes:
+
+```
+runs on the GPU: as `f` of `Gpu.fill` · needs `Float32`
+runs on the GPU and the CPU: called by `stone`, `main`
+```
+
+The lens says as which parameter the program hands the function over and who
+calls it, three names at most. A function that runs on the CPU alone has no
+lens. `needs` lists the types the program opened the device for, if the
+function or what it calls uses them. A library may run a kernel again on the
+CPU to find the check that failed, and the lens does not count that.
+
+The compiler names no machine. The words come from the library's translator:
+`@Machine { name: "the GPU" }` of `std/fncode` stands above its `gen fn`. For
+a translator without one, the lens names the translator. See
+`vyrn_lower::runs_on`.
+
+A module of kernels often hands over no function itself. The server then asks
+the nearest file that imports the module. It builds the bodies of the whole
+program for this, which takes 0.6 s on `examples/rocks`, and asks
+again only if a name in the document changed or another document was edited.
+While the document has an error, the lenses stay as they were.
+
 ### The VS Code extension
 
 `editor/vscode/` is plain JavaScript with no compile step. `extension.js` starts
@@ -1227,7 +1255,8 @@ analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
 shows its sentence on hover. `play_lenses` says what stands above a line, and what a
 press acts on: `main` and each test run, a function or a type lists its references, and
-a theorem's verdict shows its first goal. `play_files` says what each tab of the project is:
+a theorem's verdict shows its first goal. It also says
+[where a function runs](#where-a-function-runs), from the other tabs too. `play_files` says what each tab of the project is:
 its kind, the name of its language and its icon. The last `languages` entry of
 the nearest `vyrn.json` that names the tab decides, as for the compiler, else
 the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked

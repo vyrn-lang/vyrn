@@ -165,6 +165,11 @@ export type CheckedCode = { export fns: Array<Func>, export answer: Option<Layou
 /// What a translator answers.
 export type Translation = { export text: String }
 
+/// What a translator writes for: `@Machine { name: "the GPU" }` above its `gen fn`. The editor
+/// says the name above each function that a program hands to the translator, and above what such
+/// a function calls.
+export type Machine = { export name: String }
+
 /// The bytes the translator `with` makes of `f`'s checked code while the program compiles.
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 /// `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in

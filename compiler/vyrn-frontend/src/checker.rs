@@ -857,14 +857,15 @@ fn check_accum_inner(
             continue;
         };
         let full = program.functions.iter().find(|g| g.name == *of);
-        let value = |n: &str| {
-            n == "value" || full.is_some_and(|g| g.params.iter().any(|p| p.name == *n))
-        };
+        let value =
+            |n: &str| n == "value" || full.is_some_and(|g| g.params.iter().any(|p| p.name == *n));
         let mut met = None;
-        for b in f.body.written() {
+        if let Some(b) = f.body.written() {
             crate::ast::each_expr(b, &mut |e| {
                 if let Expr::Var { name, line, .. } = e {
-                    met = met.take().or_else(|| value(name).then(|| (name.clone(), *line)));
+                    met = met
+                        .take()
+                        .or_else(|| value(name).then(|| (name.clone(), *line)));
                 }
                 met.is_none()
             });
@@ -4302,7 +4303,17 @@ impl<'a> Checker<'a> {
                 let of = |u: &&TypeDecl| reads(u) && crate::types::names_type(u, &t.name, self);
                 reads(t) || program.type_decls.iter().any(|u| of(&u))
             }
-            Annotated::Fn(_) => false,
+            // The editor reads one on a translator, a `gen fn` that takes a type of `home`
+            // (`vyrn_lower::runs_on`).
+            Annotated::Fn(f) => {
+                f.is_gen
+                    && f.params.first().is_some_and(|p| match &p.ty {
+                        Type::Named(n) => self
+                            .decl(n)
+                            .is_some_and(|t| t.module.as_ref() == Some(home)),
+                        _ => false,
+                    })
+            }
         };
         let reflected = program.reflectors.contains(home);
         match (beside || reflected && on.exported(), reflected) {

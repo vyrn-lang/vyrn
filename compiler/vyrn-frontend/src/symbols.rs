@@ -334,6 +334,18 @@ pub struct ContractNote {
     pub text: String,
 }
 
+/// Where a function runs, if the program hands it to a translator or such a function calls it.
+#[derive(Debug, Clone)]
+pub struct RunNote {
+    /// The function, as its module writes it.
+    pub name: String,
+    /// The module that declares it; `None` for this document.
+    pub file: Option<String>,
+    /// 1-based line of the declaration.
+    pub line: usize,
+    pub text: String,
+}
+
 /// What one verb does on one line of a function, in the words `vyrn why --cost` prints.
 #[derive(Debug, Clone)]
 pub struct CostLine {
@@ -847,8 +859,8 @@ fn analyze_inner(
         .collect();
     let decl_lines = decl_lines(&program);
     let fn_lines = fn_lines(&program);
-    let claims = (program.functions.iter())
-        .any(|f| f.module.is_none() && ast::claimed(&f.name).is_some());
+    let claims =
+        (program.functions.iter()).any(|f| f.module.is_none() && ast::claimed(&f.name).is_some());
     let mut symbols = index_symbols(&program, &tok_info, &spellings);
     // Declarations the root imports, indexed from each module's own parse with
     // their file, so hover and go-to-definition reach the imported module.
@@ -2682,7 +2694,13 @@ fn decl_symbols(
             let detail = function_detail(f, sp);
             out.push(one(
                 Of::Function,
-                sym(&f.name, SymbolKind::Function, f.line, detail, claim_doc(f, sp, f.doc.clone())),
+                sym(
+                    &f.name,
+                    SymbolKind::Function,
+                    f.line,
+                    detail,
+                    claim_doc(f, sp, f.doc.clone()),
+                ),
             ));
         }
     }
