@@ -20,6 +20,10 @@
 //! entry's rows by the length each row is written after, and decodes a row
 //! only for a function the program links.
 //!
+//! An entry also holds a row for each instance of a generic function its rows
+//! reach by their calls, from any std module: a generic that only given bodies
+//! reach is given too ([`loader::is_given_generic`]).
+//!
 //! A row names a declaration by its written name and module, so a program
 //! that renames one apart reads it under the program's name. [`Given::read`]
 //! is the one constructor of the table the placer and the worklist read, so
@@ -41,12 +45,13 @@ use vyrn_frontend::effects::{self, Call, Effect, Effects, Mark, Walked};
 use vyrn_frontend::gen::GenEngine;
 use vyrn_frontend::loader::{self, Inputs, LoadOptions, ModuleResolver};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
+use vyrn_frontend::order::{Key, Leaf, Order};
 use vyrn_frontend::session::Session;
 
 use crate::Instance;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows13";
+const TAG: &str = "stdrows14";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -624,12 +629,14 @@ impl Entry {
             if !loader::is_given_generic(f, program.spellings.written(&f.name)) {
                 continue;
             }
+            let k = f.module.as_deref().unwrap_or(root);
+            // The importer has no body to build where the row is missing.
+            let none = |args: &[Bound]| vec![missing(&crate::spell(&f.name, args), k)];
             let args: Option<Vec<Bound>> = (f.type_params.iter())
                 .map(|p| Some(subst.iter().find(|(n, _)| *n == p.name)?.1.clone()))
                 .collect();
-            let (Some(args), Some(fenced)) = (args, fenced.get(f.name.as_str())) else {
-                continue;
-            };
+            let args = args.ok_or_else(|| none(&[]))?;
+            let fenced = fenced.get(f.name.as_str()).ok_or_else(|| none(&args))?;
             // An importer has no body to tell which constants one instance
             // serves, so it asks by the arguments the call has.
             if !met.insert((callee, args.clone())) {
@@ -637,16 +644,13 @@ impl Entry {
             }
             let mut shared = args.clone();
             crate::share(&world.ownership.record, &program, f, &mut shared);
-            let k = f.module.as_deref().unwrap_or(root);
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
             let key = (
                 k.to_string(),
                 hash.to_string(),
                 crate::spell(&f.name, &shared),
             );
-            let Some(judgment) = judged.get(&key).cloned() else {
-                continue;
-            };
+            let judgment = judged.get(&key).cloned().ok_or_else(|| none(&args))?;
             calls.extend(judgment.calls.iter().cloned());
             instances.push((f.name.to_string(), args, stored(judgment, fenced)));
         }
@@ -873,6 +877,7 @@ const TASK: usize = INT_N + 16;
 const CONST_PARAM: usize = INT_N + 17;
 const CONST_BOOL: usize = INT_N + 18;
 const CONST_VARIANT: usize = INT_N + 19;
+const ORDER: usize = INT_N + 20;
 
 /// One bit per effect of `set`, at its place in [`Effect::ALL`].
 fn mask_of(set: Effects) -> usize {
@@ -1071,8 +1076,7 @@ impl<'a> Enc<'a> {
     /// # Panics
     ///
     /// On a type no checked signature or row holds: a type-level operator the
-    /// checker resolves (`Omit`, `Pick`, `Merge`, `Partial`), an order, or an
-    /// error type.
+    /// checker resolves (`Omit`, `Pick`, `Merge`, `Partial`), or an error type.
     fn ty(&mut self, t: &'a Type) {
         if let Some(i) = LEAVES.iter().position(|l| l == t) {
             return self.u(i);
@@ -1154,6 +1158,25 @@ impl<'a> Enc<'a> {
                 self.u(MAP);
                 self.ty(k);
                 self.ty(v);
+            }
+            Type::Order(o) => {
+                self.u(ORDER);
+                self.ty(o.elem());
+                self.list(o.keys().iter(), |e, k| {
+                    e.u(usize::from(k.desc));
+                    match &k.leaf {
+                        Leaf::Value => e.u(0),
+                        Leaf::Field(f) => {
+                            e.u(1);
+                            e.s(f);
+                        }
+                        Leaf::Param(i) => {
+                            e.u(2);
+                            e.u(*i);
+                        }
+                    }
+                });
+                self.tys(o.params());
             }
             other => panic!("a stored row holds the type `{other:?}`"),
         }
@@ -1389,6 +1412,20 @@ impl<'t> Dec<'t> {
             LAZY => Type::Lazy(self.boxed()?),
             ELEM => Type::Elem(self.boxed()?),
             MAP => Type::map(self.ty()?, self.ty()?),
+            ORDER => {
+                let elem = self.ty()?;
+                let keys = self.list(|d| {
+                    let desc = d.u()? == 1;
+                    let leaf = match d.u()? {
+                        0 => Leaf::Value,
+                        1 => Leaf::Field(d.s()?),
+                        2 => Leaf::Param(d.u()?),
+                        _ => return None,
+                    };
+                    Some(Key { leaf, desc })
+                })?;
+                Type::Order(Box::new(Order::stored(elem, keys, self.tys()?)?))
+            }
             _ => return None,
         })
     }
