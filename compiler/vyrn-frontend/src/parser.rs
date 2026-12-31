@@ -2974,7 +2974,8 @@ impl<'a> Build<'a> {
             let Tok::Int(v) = self.advance() else {
                 unreachable!("peeked an integer")
             };
-            return Norm::lit(i128::from(v));
+            // The token holds the 64 bits, and a sign is no part of it.
+            return Norm::lit(i128::from(v as u64));
         }
         let word = self.at_word(Norm::MIN) || self.at_word(Norm::MAX);
         let name = self.ident();
