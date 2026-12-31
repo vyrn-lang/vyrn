@@ -14,6 +14,7 @@
 /* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
 #define VYRN_ENTRY_CORNER "corner"
 #define VYRN_ENTRY_PIXEL "pixel"
+#define VYRN_ENTRY_SIEVE "sieve"
 /* What a module built with `--set std/spirv.nativeFloat=true` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */

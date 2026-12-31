@@ -450,6 +450,11 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
         ("kernels", "40 frames as they should be\n"),
         ("layers", "0 pixels are wrong\n"),
         (
+            "sparse",
+            "1: 0 pixels are wrong\n4096: 0 pixels are wrong\n4000: 0 pixels are wrong\n\
+             4096: 0 pixels are wrong\n5000000: 0 pixels are wrong\n",
+        ),
+        (
             "pictures",
             "a picture whose last row is short\n3 frames as they should be\n",
         ),
@@ -471,6 +476,7 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
                 .expect("the program runs");
             let why = match name {
                 "patches" => "a check of `corner` failed in a shader",
+                "sparse" => "a check of `size` failed in a shader",
                 "layers" => "the pipeline has 4 layers, and the pictures to draw into are 1",
                 _ => "",
             };

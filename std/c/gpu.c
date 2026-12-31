@@ -306,11 +306,11 @@ static VkResult make_device(struct gpu* g, int draws) {
         with[extensions++] = "VK_KHR_dynamic_rendering";
         shared->shows = g_windows && offers(g->physical, "VK_KHR_swapchain");
         if (shared->shows) with[extensions++] = "VK_KHR_swapchain";
-        shared->meshes = mesh && meshes.meshShader;
+        shared->meshes = mesh && meshes.meshShader && meshes.taskShader;
         if (shared->meshes) with[extensions++] = "VK_EXT_mesh_shader";
         meshes = (VkPhysicalDeviceMeshShaderFeaturesEXT){0};
         meshes.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
-        meshes.meshShader = VK_TRUE;
+        meshes.meshShader = meshes.taskShader = VK_TRUE;
         rendering.dynamicRendering = VK_TRUE;
         rendering.pNext = shared->meshes ? &meshes : NULL;
         v12.pNext = &rendering;

@@ -7,9 +7,9 @@
 /* When a frame is shown: with the screen's next picture, the newest one with it, or at once. */
 enum { VYRN_SYNC_ON, VYRN_SYNC_LATEST, VYRN_SYNC_OFF };
 /* How a pipeline draws, a bit each: mixed with what is behind, added to it, both sides of a
-   triangle, over everything, and by a mesh shader. `VYRN_STYLE_LAYER` is added for each picture
+   triangle, over everything, by a mesh shader, and with one before it that skips empty patches. `VYRN_STYLE_LAYER` is added for each picture
    that a draw goes into after the first. */
-enum { VYRN_STYLE_MIXED = 1, VYRN_STYLE_ADDED = 2, VYRN_STYLE_BOTH = 4, VYRN_STYLE_TOP = 8, VYRN_STYLE_MESH = 16, VYRN_STYLE_LAYER = 32 };
+enum { VYRN_STYLE_MIXED = 1, VYRN_STYLE_ADDED = 2, VYRN_STYLE_BOTH = 4, VYRN_STYLE_TOP = 8, VYRN_STYLE_MESH = 16, VYRN_STYLE_SPARSE = 32, VYRN_STYLE_LAYER = 64 };
 /* What `vyrn_scene_tell` answers. */
 enum { VYRN_SCENE_WIDE, VYRN_SCENE_HIGH, VYRN_SCENE_SECONDS, VYRN_SCENE_STEP, VYRN_SCENE_SYNC, VYRN_SCENE_SAMPLES, VYRN_SCENE_MESH, VYRN_SCENE_FAILED };
 

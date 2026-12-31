@@ -142,6 +142,16 @@ fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: f
     return color(s, mixed, pixel())
 }
 
+/// `meshed` for patches of which most are empty: `std/spirv` asks for their sizes in a shader of its own.
+fn sieved<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+    let has = size(s, patch)
+    let three = joins(s, patch, nthTriangle(has.corners, has.triangles))
+    let c = corner(s, patch, nthCorner(three.a, three.b, three.c))
+    let place = c.place()
+    let mixed = across(c, place)
+    return color(s, mixed, pixel())
+}
+
 /// `drawn` for the patches of a GPU without mesh shaders.
 fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
     let c = unpatched(s, i, size, joins, corner)
@@ -185,8 +195,12 @@ impl Style {
 
     /// Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.
     fn layers(self, count: Int32 where value >= 1 && value <= 4) -> Style {
-        return Style { bits: (self.bits & 31) + (count - 1) * 32 }
+        return Style { bits: (self.bits & 63) + (count - 1) * 64 }
     }
+
+    /// For `patches` whose `size` is mostly 0, such as those out of sight. The GPU asks for 64 sizes at
+    /// once before it starts a patch.
+    fn sparse(self) -> Style { return Style { bits: self.bits | 32 } }
 }
 
 /// Two shaders and how they draw, ready to use. `S` is the record each draw hands them, and `C`
@@ -262,6 +276,10 @@ impl Renderer {
     /// `corner(s, patch, i)`. On a GPU with mesh shaders each corner is made once, else once for each
     /// triangle.
     fn patches<S, C: Placed>(self, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+        if self.meshes() && style.bits & 32 != 0 {
+            let code = compiled((a: Drawn<S>) -> sieved(a.s, a.i, size, joins, corner, color))
+            return self.made(vyrn_scene_pipeline(self.at, code, style.bits | 16), 1)
+        }
         if self.meshes() {
             let code = compiled((a: Drawn<S>) -> meshed(a.s, a.i, size, joins, corner, color))
             return self.made(vyrn_scene_pipeline(self.at, code, style.bits | 16), 1)
@@ -454,5 +472,5 @@ test "a flat view shows its box" {
 test "a style keeps what each word adds" {
     assertEq(solid().seeThrough().bothSides().bits, 5)
     assertEq(solid().glowing().onTop().bits, 10)
-    assertEq(solid().layers(4).seeThrough().layers(3).bits, 65)
+    assertEq(solid().layers(4).seeThrough().layers(3).bits, 129)
 }

@@ -161,6 +161,14 @@ fn STRING() -> Int64 { return 7 }
 fn VERSION_1_4() -> Int64 { return 0x10400 }
 fn PUSH_CONSTANT() -> Int64 { return 9 }
 fn MESH() -> Int64 { return 5365 }
+fn TASK() -> Int64 { return 5364 }
+fn EMIT_MESH_TASKS() -> Int64 { return 5294 }
+fn TASK_PAYLOAD() -> Int64 { return 5402 }
+fn GROUP_MEMORY() -> Int64 { return 4 }
+fn CONTROL_BARRIER() -> Int64 { return 224 }
+fn GROUP_SCOPE() -> Int64 { return 2 }
+/// What was written to the memory of a group is seen after the barrier.
+fn GROUP_ORDER() -> Int64 { return 0x108 }
 fn MESH_SHADING() -> Int64 { return 5283 }
 fn SET_MESH_OUTPUTS() -> Int64 { return 5295 }
 fn TRIANGLE_INDICES() -> Int64 { return 5296 }
@@ -213,10 +221,10 @@ type Module = {
 /// the row being written is in, which the pixels beside may not take, and `slopes` whether the
 /// function being written compares pixels. `sloped` holds the written functions that do. `reports` is
 /// the buffer that takes the number of a text of `texts`, which says what check failed.
-type Stage = { coord: Int64, front: Int64, pictures: Int64, ways: Int64, inside: Int64, slopes: Bool, sloped: Map<Int64, Bool>, reports: Int64, texts: Array<Int64> }
+type Stage = { coord: Int64, front: Int64, pictures: Int64, ways: Int64, inside: Int64, slopes: Bool, sloped: Map<Int64, Bool>, reports: Int64, texts: Array<Int64>, pushed: Int64 }
 
 fn noStage() -> Stage {
-    return Stage { coord: 0, front: 0, pictures: 0, ways: 0, inside: 0, slopes: false, sloped: [:], reports: 0, texts: [] }
+    return Stage { coord: 0, front: 0, pictures: 0, ways: 0, inside: 0, slopes: false, sloped: [:], reports: 0, texts: [], pushed: 0 }
 }
 
 type Open = { again: Int64, end: Int64, goes: Bool }
@@ -2209,9 +2217,72 @@ fn corners(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: A
     return Shader { model: VERTEX(), name: "corner", main: m.close(f, m.answers([]), [], []), ports: joined([index, place], outs) }
 }
 
+/// The number `nth` that a command hands its shaders: the first patch, and how many there are.
+fn pushed(m: modify Module, f: modify Frame, nth: Int64) -> Int64 {
+    let int = m.held(unsigned(32))
+    if m.stage.pushed == 0 {
+        let block = m.block([int, int])
+        m.stage.pushed = m.id()
+        put(m.globals, VARIABLE(), [m.pointer(PUSH_CONSTANT(), block), m.stage.pushed, PUSH_CONSTANT()])
+    }
+    return f.value(m, LOAD(), int, [f.value(m, ACCESS_CHAIN(), m.pointer(PUSH_CONSTANT(), int), [m.stage.pushed, m.index(nth)])])
+}
+
+/// The first coordinate of the group, which is its number.
+fn groupOf(m: modify Module, f: modify Frame, three: Int64, port: Int64) -> Int64 {
+    return f.value(m, COMPOSITE_EXTRACT(), m.held(unsigned(32)), [f.value(m, LOAD(), three, [port]), 0])
+}
+
+/// The shader before that of the patches, whose groups look at 64 patches each. A lane asks `at` for
+/// the size of one, and leaves its number for a mesh shader if it has a triangle.
+fn sieve(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>, kept: Int64) -> Shader {
+    let int = m.held(unsigned(32))
+    let three = m.ty(TYPE_VECTOR(), [int, 3])
+    let shared = m.pointer(GROUP_MEMORY(), int)
+    let count = m.id()
+    put(m.globals, VARIABLE(), [shared, count, GROUP_MEMORY()])
+    let group = m.port(INPUT(), three, BUILT_IN(), WORKGROUP_ID())
+    let local = m.port(INPUT(), int, BUILT_IN(), LOCAL_INDEX())
+
+    // A failed check ends this function alone, so its lane still comes to the barrier.
+    let rows = code.fns[at].rows.copy()
+    let sized = callOf(code, rows, "nthTriangle")
+    let mut look = frame(at, [], code.fns[at].values, buffers)
+    let patch = m.id()
+    give(m, look, code, at, look.converted(m, patch, unsigned(32), int64()))
+    look.rows(m, code, rows.slice(0, sized.row))
+    let some = look.atMost(m, sized.args[1], m.index(PATCH()))
+    let after = look.only(m, look.value(m, U_LESS(), m.bool(), [m.index(0), some]))
+    let place = look.value(m, ATOMIC_I_ADD(), int, [count, m.index(GROUP_SCOPE()), m.index(0), m.index(1)])
+    look.ins(STORE(), [look.value(m, ACCESS_CHAIN(), m.pointer(TASK_PAYLOAD(), int), [kept, m.index(0), place]), patch])
+    look.ins(BRANCH(), [after])
+    look.ins(LABEL(), [after])
+    look.ins(RETURN(), [])
+    let nothing = m.answers([])
+    let asks = m.close(look, nothing, [int], [patch])
+
+    let mut f = frame(at, [], [], [])
+    let mine = f.value(m, LOAD(), int, [local])
+    let first = f.only(m, f.value(m, I_EQUAL(), m.bool(), [mine, m.index(0)]))
+    f.ins(STORE(), [count, m.index(0)])
+    f.ins(BRANCH(), [first])
+    f.ins(LABEL(), [first])
+    let wait = [m.index(GROUP_SCOPE()), m.index(GROUP_SCOPE()), m.index(GROUP_ORDER())]
+    f.ins(CONTROL_BARRIER(), wait)
+    let nth = f.word32(m, I_ADD(), f.word32(m, I_MUL(), groupOf(m, f, three, group), m.index(PATCH())), mine)
+    let there = f.only(m, f.value(m, U_LESS(), m.bool(), [nth, pushed(m, f, 1)]))
+    f.ins(FUNCTION_CALL(), [nothing, m.id(), asks, f.word32(m, I_ADD(), pushed(m, f, 0), nth)])
+    f.ins(BRANCH(), [there])
+    f.ins(LABEL(), [there])
+    f.ins(CONTROL_BARRIER(), wait)
+    f.ins(EMIT_MESH_TASKS(), [f.value(m, LOAD(), int, [count]), m.index(1), m.index(1), kept])
+    return Shader { model: TASK(), name: "sieve", main: m.close(f, nothing, [], []), ports: [group, local] }
+}
+
 /// The shader of one patch, which is a group of lanes: the function `at` up to its row `over`. Each
-/// lane joins the triangle of its number, and then makes the corner of its number.
-fn patches(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Array<Int64>, kinds: Array<Kind>, buffers: Array<Int64>) -> Shader {
+/// lane joins the triangle of its number, and then makes the corner of its number. `kept` holds the
+/// numbers of the patches of a `sieve`, or is 0.
+fn patches(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Array<Int64>, kinds: Array<Kind>, buffers: Array<Int64>, kept: Int64) -> Shader {
     let int = m.held(unsigned(32))
     let three = m.ty(TYPE_VECTOR(), [int, 3])
     let rows = code.fns[at].rows.copy()
@@ -2225,14 +2296,14 @@ fn patches(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: A
     let outs = ports(m, OUTPUT(), kinds, PATCH())
     m.capabilities[MESH_SHADING()] = true
 
-    // One command draws 65,535 patches at most, and the next starts at another number.
-    let base = m.id()
-    let push = m.block([int])
-    put(m.globals, VARIABLE(), [m.pointer(PUSH_CONSTANT(), push), base, PUSH_CONSTANT()])
-    let from = f.value(m, LOAD(), int, [f.value(m, ACCESS_CHAIN(), m.pointer(PUSH_CONSTANT(), int), [base, m.index(0)])])
     let mine = f.value(m, LOAD(), int, [local])
-    let nth = f.value(m, COMPOSITE_EXTRACT(), int, [f.value(m, LOAD(), three, [group]), 0])
-    let patch = f.word32(m, I_ADD(), from, nth)
+    let nth = groupOf(m, f, three, group)
+    let patch = if kept > 0 {
+        f.value(m, LOAD(), int, [f.value(m, ACCESS_CHAIN(), m.pointer(TASK_PAYLOAD(), int), [kept, m.index(0), nth])])
+    } else {
+        // One command draws 65,535 patches at most, and the next starts at another number.
+        f.word32(m, I_ADD(), pushed(m, f, 0), nth)
+    }
     give(m, f, code, at, f.converted(m, patch, unsigned(32), int64()))
 
     let sized = callOf(code, rows, "nthTriangle")
@@ -2302,10 +2373,17 @@ fn halves(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Ar
         kinds.push(code.fns[at].values[v].kind.copy())
     }
 
-    let first = if isScene(code, at, "meshed") {
-        patches(m, code, at, over, given, kinds, buffers)
+    let mut all: Array<Shader> = []
+    if isScene(code, at, "sieved") {
+        let kept = m.id()
+        let numbers = m.ty(TYPE_STRUCT(), [m.ty(TYPE_FIXED_ARRAY(), [int, m.index(PATCH())])])
+        put(m.globals, VARIABLE(), [m.pointer(TASK_PAYLOAD(), numbers), kept, TASK_PAYLOAD()])
+        all.push(patches(m, code, at, over, given, kinds, buffers, kept))
+        all.push(sieve(m, code, at, buffers, kept))
+    } else if isScene(code, at, "meshed") {
+        all.push(patches(m, code, at, over, given, kinds, buffers, 0))
     } else {
-        corners(m, code, at, over, given, kinds, buffers)
+        all.push(corners(m, code, at, over, given, kinds, buffers))
     }
 
     let mut g = frame(at, [], code.fns[at].values, buffers)
@@ -2334,26 +2412,27 @@ fn halves(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Ar
     g.ins(LABEL(), [gone])
     g.ins(KILL(), [])
     g.ins(LABEL(), [keep])
-    let mut all = joined([m.stage.coord, m.stage.front], ins)
+    let mut names = joined([m.stage.coord, m.stage.front], ins)
     let parts = [[1, 2, 3, 0], [9, 10, 11, 8], [13, 14, 15, 12], [5, 6, 7, 4]]
     for i in 0..parts.length {
         let to = m.port(OUTPUT(), four, LOCATION(), i)
         let rgba = [g.read(m, ink[parts[i][0]]), g.read(m, ink[parts[i][1]]), g.read(m, ink[parts[i][2]]), g.read(m, ink[parts[i][3]])]
         g.ins(STORE(), [to, g.value(m, COMPOSITE_CONSTRUCT(), four, rgba)])
-        all.push(to)
+        names.push(to)
     }
     g.ins(RETURN(), [])
-    let second = Shader { model: FRAGMENT(), name: "pixel", main: m.close(g, m.answers([]), [], []), ports: all }
-    return [first, second]
+    all.push(Shader { model: FRAGMENT(), name: "pixel", main: m.close(g, m.answers([]), [], []), ports: names })
+    return all
 }
 
-/// The variables among `globals` that are no input or output of a shader.
-fn shared(globals: Array<Int64>) -> Array<Int64> {
+/// The variables among `globals` that are no input or output of the shader `model`, which may name them.
+fn shared(globals: Array<Int64>, model: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     let mut at = 0
     while at < globals.length {
         let class = globals[at + 3]
-        if globals[at] & 0xffff == VARIABLE() && class != INPUT() && class != OUTPUT() {
+        if globals[at] & 0xffff == VARIABLE() && class != INPUT() && class != OUTPUT()
+            && (class != GROUP_MEMORY() || model == TASK()) && (class != TASK_PAYLOAD() || model != FRAGMENT()) {
             out.push(globals[at + 2])
         }
         at += globals[at] >> 16
@@ -2372,7 +2451,7 @@ fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Tra
     }
     let mut all: Array<Shader> = []
     for at in 0..code.fns.length {
-        if isScene(code, at, "drawn") || isScene(code, at, "unmeshed") || isScene(code, at, "meshed") {
+        if isScene(code, at, "drawn") || isScene(code, at, "unmeshed") || isScene(code, at, "meshed") || isScene(code, at, "sieved") {
             for i in 0..code.fns[at].rows.length {
                 if let Call(callee, to, args) = code.fns[at].rows[i].does {
                     if isScene(code, callee, "across") {
@@ -2409,7 +2488,7 @@ fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Tra
     put(words, MEMORY_MODEL(), [LOGICAL(), GLSL450()])
     for one in all {
         // From version 1.4 on an entry point names each variable, not only its inputs and outputs.
-        let names = if mesh { joined(one.ports, shared(m.globals)) } else { one.ports.copy() }
+        let names = if mesh { joined(one.ports, shared(m.globals, one.model)) } else { one.ports.copy() }
         put(words, ENTRY_POINT(), joined(joined([one.model, one.main], text(one.name)), names))
     }
     if mesh {
@@ -2418,7 +2497,10 @@ fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Tra
         put(words, EXECUTION_MODE(), [all[0].main, OUTPUT_PRIMITIVES(), PATCH()])
         put(words, EXECUTION_MODE(), [all[0].main, OUTPUT_TRIANGLES()])
     }
-    put(words, EXECUTION_MODE(), [all[1].main, ORIGIN_UPPER_LEFT()])
+    if all[1].model == TASK() {
+        put(words, EXECUTION_MODE(), [all[1].main, LOCAL_SIZE(), PATCH(), 1, 1])
+    }
+    put(words, EXECUTION_MODE(), [all[all.length - 1].main, ORIGIN_UPPER_LEFT()])
     words.append(m.stage.texts.copy())
     words.append(m.decorations.copy())
     words.append(m.globals.copy())

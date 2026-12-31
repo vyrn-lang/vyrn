@@ -59,8 +59,8 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
    pipeline has its own word, as far from the next as any device asks. */
 #define REPORTS 15
 #define APART 256
-/* The most patches of one command that every device takes. */
-#define MOST_PATCHES 65535
+/* The most groups of mesh or task shaders of one command that every device takes. */
+#define MOST_GROUPS 65535
 #define MOST_PICTURES 64
 #define MOST_PIPELINES 1024
 /* The most pictures one draw goes into, which every device takes. */
@@ -563,6 +563,13 @@ static bool new_frame(const struct scene* s, struct frame* f) {
            good(vkCreateSemaphore(g_device, &semaphore, NULL, &f->taken), "vkCreateSemaphore");
 }
 
+/* What a command hands its shaders (`std/spirv`): the first patch, and how many there are. */
+struct pushed {
+    uint64_t from, count;
+};
+
+static VkShaderStageFlags pushes(void) { return g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_TASK_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT; }
+
 static bool new_layout(struct scene* s) {
     VkDescriptorSetLayoutBinding some[MOST_ARRAYS + 1] = {0};
     for (uint32_t i = 0; i <= MOST_ARRAYS; i++)
@@ -591,7 +598,7 @@ static bool new_layout(struct scene* s) {
     VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layout.setLayoutCount = 2;
     layout.pSetLayouts = both;
-    const VkPushConstantRange first = {g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, 0, 4};
+    const VkPushConstantRange first = {pushes(), 0, sizeof(struct pushed)};
     layout.pushConstantRangeCount = 1;
     layout.pPushConstantRanges = &first;
     return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout");
@@ -688,10 +695,11 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
         free(words);
         return -1;
     }
-    const bool mesh = style & VYRN_STYLE_MESH, blend = style & (VYRN_STYLE_MIXED | VYRN_STYLE_ADDED);
-    const VkPipelineShaderStageCreateInfo stages[2] = {
+    const bool mesh = style & VYRN_STYLE_MESH, sparse = mesh && style & VYRN_STYLE_SPARSE, blend = style & (VYRN_STYLE_MIXED | VYRN_STYLE_ADDED);
+    const VkPipelineShaderStageCreateInfo stages[3] = {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, mesh ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, module, VYRN_ENTRY_CORNER, NULL},
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module, VYRN_ENTRY_PIXEL, NULL}};
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, module, VYRN_ENTRY_PIXEL, NULL},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_TASK_BIT_EXT, module, VYRN_ENTRY_SIEVE, NULL}};
     /* No corner is read for a shader: it reads the program's arrays itself. */
     const VkPipelineVertexInputStateCreateInfo inputs = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo triangles = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -731,7 +739,7 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     const VkPipelineRenderingCreateInfo into = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, layers, color, DEPTH, VK_FORMAT_UNDEFINED};
     VkGraphicsPipelineCreateInfo all = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     all.pNext = &into;
-    all.stageCount = 2;
+    all.stageCount = sparse ? 3 : 2;
     all.pStages = stages;
     all.pVertexInputState = mesh ? NULL : &inputs;
     all.pInputAssemblyState = mesh ? NULL : &triangles;
@@ -1052,15 +1060,22 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     vkUpdateDescriptorSets(g_device, MOST_ARRAYS + 1, writes, 0, NULL);
     vkCmdBindPipeline(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipelines[s->pipeline]);
     vkCmdBindDescriptorSets(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->layout, 0, 2, sets, 0, NULL);
-    if (s->styles[s->pipeline] & VYRN_STYLE_MESH)
+    struct pushed some = {0, (uint64_t)s->count};
+    if (s->styles[s->pipeline] & VYRN_STYLE_MESH) {
+        /* The patches of one group. */
+        const uint32_t each = s->styles[s->pipeline] & VYRN_STYLE_SPARSE ? 64 : 1;
         for (uint32_t from = 0, left = (uint32_t)s->count; left;) {
-            const uint32_t n = left < MOST_PATCHES ? left : MOST_PATCHES;
-            vkCmdPushConstants(f->commands, s->layout, VK_SHADER_STAGE_MESH_BIT_EXT, 0, 4, &from);
-            vkCmdDrawMeshTasksEXT(f->commands, n, 1, 1);
+            const uint32_t n = left < MOST_GROUPS * each ? left : MOST_GROUPS * each;
+            some.from = from;
+            some.count = n;
+            vkCmdPushConstants(f->commands, s->layout, pushes(), 0, sizeof some, &some);
+            vkCmdDrawMeshTasksEXT(f->commands, (n + each - 1) / each, 1, 1);
             from += n;
             left -= n;
         }
-    else vkCmdDraw(f->commands, (uint32_t)s->count, 1, 0, 0);
+    } else {
+        vkCmdDraw(f->commands, (uint32_t)s->count, 1, 0, 0);
+    }
     return 1;
 }
 
