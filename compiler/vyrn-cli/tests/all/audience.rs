@@ -692,6 +692,73 @@ fn a_module_of_a_program_names_its_importers() {
     assert!(!ok && err.contains("secret.vyrn:3:"), "{err}");
 }
 
+/// An export's own `export to` wins over its module's list, for a named and a namespace
+/// import, and a refused namespace import says so once.
+#[test]
+fn an_exports_own_importers_win_over_its_modules() {
+    let dir = scratch("moduletoown");
+    let source = "module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n\n\
+                  export to \"./main\" fn door() -> Int64 { return key() }\n\n\
+                  export to \"./near\" fn hatch() -> Int64 { return key() }\n";
+    write(&dir, "secret.vyrn", source);
+    write(
+        &dir,
+        "near.vyrn",
+        "import { key } from \"./secret\"\nexport fn half() -> Int64 { return key() }\n",
+    );
+    let check = |main: &str| {
+        write(&dir, "main.vyrn", main);
+        let out = (vyrn().arg("check").arg(dir.join("main.vyrn")))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        (out.status.success(), err)
+    };
+    for (import, call) in [
+        ("import { door } from \"./secret\"", "door()"),
+        ("import * as s from \"./secret\"", "s.door()"),
+    ] {
+        let (ok, err) = check(&format!(
+            "{import}\nfn main() -> Int64 {{ return {call} }}\n"
+        ));
+        assert!(ok, "{err}");
+    }
+    for (import, call) in [
+        ("import { door, key } from \"./secret\"", "key()"),
+        ("import { hatch } from \"./secret\"", "hatch()"),
+        ("import * as s from \"./secret\"", "s.key()"),
+        ("import * as s from \"./secret\"", "s.hatch()"),
+    ] {
+        let (ok, err) = check(&format!(
+            "{import}\nfn main() -> Int64 {{ return {call} }}\n"
+        ));
+        assert!(!ok && err.contains("./near"), "{import} {call}: {err}");
+        assert_eq!(err.matches("main.vyrn:").count(), 1, "{err}");
+    }
+    write(
+        &dir,
+        "other.vyrn",
+        "export fn key() -> Int64 { return 1 }\n",
+    );
+    let (_, err) = check(
+        "import { key } from \"./other\"\nimport * as s from \"./secret\"\n\
+         fn main() -> Int64 { return s.key() + key() }\n",
+    );
+    assert!(
+        err.contains("`key` is exported from `./secret` only"),
+        "{err}"
+    );
+    write(
+        &dir,
+        "secret.vyrn",
+        "module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
+    );
+    let (ok, err) =
+        check("import * as s from \"./secret\"\nfn main() -> Int64 { return s.key() }\n");
+    assert!(!ok && err.matches("main.vyrn:").count() == 1, "{err}");
+    assert!(err.contains("`./secret` may be imported only by"), "{err}");
+}
+
 /// `vyrn why` answers "imported by" about a project that does not compile.
 ///
 /// This is why `main.rs`'s `project_imports` exists beside `loader::module_graph`: that

@@ -8389,10 +8389,16 @@ fn link(
         // Foreign names imported here, and what its `T.f(..)` calls name.
         let mut visible: HashSet<String> = m.type_calls.clone();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
+            let at = (imp.line, imp.col);
             let to = narrowed.iter().find(|(key, _)| *key == target);
-            if let Some((_, to)) =
-                to.filter(|(_, to)| !admitted(to, target, m, (imp.line, imp.col)))
-            {
+            // An export's own list wins over its module's.
+            let own = |name: &str| qualified.contains_key(&(target.as_str(), name));
+            let reaches = || match imp.namespace {
+                Some(_) => (qualified.iter())
+                    .any(|((key, _), to)| *key == target && admitted(to, target, m, at)),
+                None => imp.names.iter().all(|n| own(&n.original)),
+            };
+            if let Some((_, to)) = to.filter(|(_, to)| !admitted(to, target, m, at) && !reaches()) {
                 let importers = importers(to, target, &m.key, opts);
                 let rule = rule!(
                     ModuleOnlyTo,
@@ -8400,7 +8406,12 @@ fn link(
                     importers
                 );
                 errors.push(refused_import(m, imp, imp.line, rule));
+                // One refusal is enough, so what the import names is not judged again.
                 visible.extend(imp.names.iter().map(|n| n.original.clone()));
+                if imp.namespace.is_some() {
+                    let all = owner.iter().filter(|(_, (key, _))| key == target);
+                    visible.extend(all.map(|(n, _)| n.to_string()));
+                }
                 continue;
             }
             // A namespace import reaches every exported decl of the
@@ -8414,7 +8425,7 @@ fn link(
                     if def_module == target
                         && *exported
                         && !visible.contains(*name)
-                        && shut_out(name, target, m, at).is_none()
+                        && unimported(name, target, m, at).is_none()
                     {
                         visible.insert(name.to_string());
                     }
@@ -8591,7 +8602,9 @@ fn link(
                         // The use's column is unknown; the start of its line
                         // only picks the sentence, since the use is refused
                         // either way.
-                        let rule = match unimported(name, def_module, m, (line, 1)) {
+                        let to = unimported(name, def_module, m, (line, 1));
+                        let name = spellings.written(name);
+                        let rule = match to {
                             Some(to) => exported_only_to(name, to, def_module, &m.key, opts),
                             None => {
                                 let def_module = spoken(&m.key, def_module, opts);
