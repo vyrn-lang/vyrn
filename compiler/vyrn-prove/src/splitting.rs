@@ -5,8 +5,7 @@ use super::*;
 impl Prover<'_> {
     /// `items` as a std/logic `List` of `ty`, a type of the universe `z`.
     pub(super) fn list(&mut self, z: LevelId, ty: ExprId, items: &[ExprId]) -> ExprId {
-        let [nil, cons] =
-            ["Nil", "Cons"].map(|c| self.cnst(&format!("{}.{c}", vyrn_logic::LIST), &[z]));
+        let [nil, cons] = [vyrn_logic::NIL, vyrn_logic::CONS].map(|c| self.cnst(c, &[z]));
         let nil = self.s.store().app(nil, ty);
         (items.iter().rev()).fold(nil, |l, x| self.s.store().apps(cons, &[ty, *x, l]))
     }

@@ -715,8 +715,7 @@ impl<'a> Elab<'a> {
     /// The list of `vs`, each of type `elem`.
     pub(super) fn listed(&mut self, elem: ExprId, u: LevelId, vs: &[ExprId]) -> ExprId {
         let st = &mut self.env.store;
-        let list = st.name(vyrn_logic::LIST);
-        let [nil, cons] = ["Nil", "Cons"].map(|c| st.name_str(list, c));
+        let [nil, cons] = [vyrn_logic::NIL, vyrn_logic::CONS].map(|c| st.name(c));
         let (nil, cons) = (st.cnst(nil, &[u]), st.cnst(cons, &[u]));
         let nil = st.app(nil, elem);
         (vs.iter().rev()).fold(nil, |t, v| st.apps(cons, &[elem, *v, t]))

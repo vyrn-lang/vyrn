@@ -328,6 +328,8 @@ pub const ARITH: &str = "std.arith";
 
 /// std/logic's `List`, a run-time `String`'s model: its bytes in order.
 pub const LIST: &str = "std.logic.List";
+pub const NIL: &str = "std.logic.List.Nil";
+pub const CONS: &str = "std.logic.List.Cons";
 
 /// std/logic's `append`, which an array's `push` is.
 pub const APPEND: &str = "std.logic.append";
