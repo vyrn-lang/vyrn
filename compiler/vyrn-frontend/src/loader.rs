@@ -500,6 +500,12 @@ fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
     }
 }
 
+/// Whether `key` is a file under `std_root`, which [`shown_key`] does not say: a project may have
+/// a folder `std` of its own.
+pub fn under_std(key: &str, std_root: Option<&str>) -> bool {
+    std_root.is_some_and(|root| under(&normal(key), &normal(root)).is_some())
+}
+
 /// `path` below the folder `dir`, which ends in no slash.
 fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     path.strip_prefix(dir)?.strip_prefix('/')
@@ -3517,7 +3523,7 @@ fn text_hash(text: &str) -> String {
 
 /// Whether `key` is a module of the std tree.
 pub fn in_std(key: &str, opts: &LoadOptions) -> bool {
-    StdTree::new(opts).holds(&normalize(key))
+    under_std(key, opts.std_root.as_deref())
 }
 
 /// The std tree's key prefix, normalized once, so a link asks [`in_std`] of

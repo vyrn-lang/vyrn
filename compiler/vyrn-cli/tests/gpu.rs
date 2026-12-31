@@ -699,6 +699,81 @@ fn a_page_has_no_gpu_and_builds() {
     assert!(said.contains("std/sqlite.vyrn"), "{said}");
 }
 
+/// A project's own `std/narrow.vyrn` is not std's: its `Float16` adds as it says, in a kernel too,
+/// and needs no GPU that computes a `Float16`.
+#[test]
+fn a_file_of_a_project_with_the_name_of_one_of_std_keeps_its_own_operators() {
+    let dir = own_narrow();
+    let out = (vyrn().args(["run", "main.vyrn"]).current_dir(&dir))
+        .env("VYRN_STD", std_dir())
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
+}
+
+/// The same on a GPU opened for std's `Float16`, where std's operators are instructions.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_gpu_keeps_the_operators_of_a_file_with_the_name_of_one_of_std() {
+    let dir = own_narrow();
+    let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
+    let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
+    let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true"]))
+        .args(["main.vyrn", "-o", "own"])
+        .current_dir(&dir)
+        .env("VYRN_STD", std_dir())
+        .env("VYRN_WASM2C", &wasm2c.unwrap().expect("wasm2c").exe)
+        .env("VYRN_SIMDE", &simde)
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let out = (Command::new(dir.join("own")).env("VYRN_GPU_LOG", "1"))
+        .output()
+        .expect("the program runs");
+    let log = norm(&out.stderr);
+    assert_eq!(log.matches(" ran 3 lanes").count(), 2, "{log}");
+    assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
+}
+
+fn std_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join("std")
+}
+
+/// A project with a `std/narrow.vyrn`, whose `main.vyrn` adds by it in two kernels.
+fn own_narrow() -> Scratch {
+    let dir = scratch("gpu-own-std");
+    std::fs::create_dir_all(dir.join("std")).unwrap();
+    std::fs::write(
+        dir.join("std/narrow.vyrn"),
+        "export type Float16 = { export v: UInt32 }\n\nimpl Add for Float16 {\n    \
+         fn add(self, o: Float16) -> Float16 {\n        \
+         return Float16 { v: self.v + o.v * 3 }\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.vyrn"),
+        "import { print } from \"std/io\"\n\
+         import { Float16 } from \"./std/narrow\"\n\
+         import { Float16 as Half } from \"std/narrow\"\n\
+         import { Gpu } from \"std/gpu\"\n\
+         import { Cpu, Kernels } from \"std/kernels\"\n\n\
+         fn tripled(i: Int64) -> UInt32 {\n    \
+         return (Float16 { v: UInt32(i) } + Float16 { v: 5 }).v\n}\n\n\
+         fn main() -> Int64 {\n    \
+         let halves = (Gpu.open<Half>() ?? Cpu.threads()).fill(3, tripled)\n    \
+         let plain = (Gpu.open() ?? Cpu.threads()).fill(3, tripled)\n    \
+         print(\"\\{halves} \\{plain}\")\n    return 0\n}\n",
+    )
+    .unwrap();
+    dir
+}
+
 /// `vyrn run` holds the C of `std/gpu`, so a program that uses a GPU needs no C compiler.
 #[test]
 fn a_gpu_program_runs_with_no_c_compiler() {
