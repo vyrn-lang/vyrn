@@ -1,0 +1,38 @@
+/// Two fonts of five shapes each, one of each kind of outline: their letters drawn, the
+/// distance between them, and a damaged file.
+import { print } from "std/io"
+import { readFileBytes } from "std/fs"
+import { Drawn, Font } from "std/font"
+
+fn main() -> Int64 {
+    for name in ["shapes.ttf", "shapes.otf"] {
+        let data = readFileBytes("data/\{name}") ?? []
+        let cut = data.slice(0, 200)
+        let Some(font) = Font.read(data) else {
+            print("\{name} is no font")
+            return 1
+        }
+        print("\{name}: \{font.glyphs} glyphs, \{font.perEm} units an em")
+        // U+00C5 is a letter made of two others.
+        for c in [0x4f, 0xc5] {
+            show(font.draw(font.glyph(c), 14.0))
+        }
+        let (a, v) = (font.glyph(0x41), font.glyph(0x56))
+        print("A is \{font.advance(a)} wide, and V after it stands \{font.kern(a, v)} from there")
+        print("a character it lacks is glyph \{font.glyph(0x5a)}")
+        print("the first 200 bytes alone: \{match Font.read(cut) { Some(_) => "a font", None => "no font" }}")
+    }
+    return 0
+}
+
+/// Prints a glyph with a mark for how much of each pixel it covers.
+fn show(d: Drawn) {
+    let marks = [" ", ".", "+", "#"]
+    for y in 0..d.h {
+        let mut row = ""
+        for x in 0..d.w {
+            row = row + marks[Int64(d.ink[y * d.w + x]) / 64]
+        }
+        print("|" + row + "|")
+    }
+}

@@ -36,6 +36,7 @@
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
 - [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
+- [std/font](std/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.

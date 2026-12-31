@@ -1,0 +1,56 @@
+shapes.ttf: 8 glyphs, 1000 units an em
+|  .+##+.  |
+| #######+ |
+|.##+..+##.|
+|##.    +#+|
+|##     .##|
+|##     .##|
+|##.    +#+|
+|+##.  .##.|
+| ######## |
+|  +####.  |
+|          |
+|   .#    |
+|   ..    |
+|    .    |
+|   .#    |
+|   ##    |
+|   ##+   |
+|  +###   |
+|  ##.#.  |
+| +#. ##  |
+| ##  +#. |
+|.####### |
+|######## |
+|         |
+A is 600 wide, and V after it stands -120 from there
+a character it lacks is glyph 0
+the first 200 bytes alone: no font
+shapes.otf: 8 glyphs, 1000 units an em
+|   +#++   |
+| .######  |
+| ##+..### |
+|+#+    ##+|
+|##     .#+|
+|##     .##|
+|##+    +#+|
+|.##+  +## |
+| +######. |
+|  .###+   |
+|          |
+|   .#    |
+|   ..    |
+|    .    |
+|   .#    |
+|   ##    |
+|   ##+   |
+|  +###   |
+|  ##.#.  |
+| +#. ##  |
+| ##  +#. |
+|.####### |
+|######## |
+|         |
+A is 600 wide, and V after it stands -120 from there
+a character it lacks is glyph 0
+the first 200 bytes alone: no font
