@@ -7446,10 +7446,9 @@ std/window.vyrn	windowEvents	no, it keeps an index check	no, its effect set is a
 std/window.vyrn	replaces	yes	no, `next` is WindowEvent, no integer, Float32, Bool, record of them or read array of either
 std/window.vyrn	inputOf	no, it keeps an index check	no, its effect set is alloc, foreign, module-state, trap
 std/window.vyrn	tilted	no, it keeps an index check	no, its effect set is alloc
-std/window.vyrn	named	yes	no, its effect set is alloc
 std/window.vyrn	chosen	no, it calls `vyrn_window_path`, which is not trap-free	no, its effect set is alloc, foreign, trap
-std/window.vyrn	codeOf	no, it keeps an index check	no, its effect set is alloc, module-state
-std/window.vyrn	keyOf	no, it calls `codeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/window.vyrn	codeOf	yes	no, its effect set is alloc, module-state
+std/window.vyrn	keyOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/window.vyrn	setPointerShape	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign, module-state
 std/window.vyrn	isDark	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is foreign
 std/window.vyrn	copyText	no, it calls `vyrn_window_start`, which is not trap-free	no, its effect set is alloc, foreign, trap
@@ -7487,8 +7486,15 @@ std/window.vyrn	WindowInput.toString	yes	no, its effect set is alloc
 std/window.vyrn	Modifiers.toString	yes	no, its effect set is alloc
 std/window.vyrn	Pointer.toString	yes	no, its effect set is alloc
 std/window.vyrn	PointerKind.toString	yes	no, its effect set is alloc
+std/window.vyrn	where$pKeyPlace	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cKeyPlace	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$pPadAxis	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cPadAxis	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$pPadButton	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	where$cPadButton	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/window.vyrn	where$pPointerShape	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/window.vyrn	where$cPointerShape	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/window.vyrn	named	yes	no, its effect set is alloc
 std/wire.vyrn	Wire.open	no, it keeps a where clause check	no, its effect set is alloc, socket, module-state, trap, waits
 std/wire.vyrn	Wire.encrypted	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
 std/wire.vyrn	Wire.isEncrypted	yes	no, `self` is Wire, no integer, Float32, Bool, record of them or read array of either

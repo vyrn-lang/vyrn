@@ -270,6 +270,7 @@ compiler/vyrn-cli/tests/check/a_job_that_holds_a_function_that_holds_a_door_is_r
 compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn	0	cbf29ce484222325	20	19	b0be68a395f91097
 compiler/vyrn-cli/tests/check/a_join_of_two_borrows_reads_both_places.vyrn	0	cbf29ce484222325	20	19	97584a16c5a0ac87
 compiler/vyrn-cli/tests/check/a_joined_flag_a_call_modifies_gives_no_part.vyrn	0	cbf29ce484222325	20	16	4737568cd381a9ce
+compiler/vyrn-cli/tests/check/a_key_no_keyboard_has_is_refused.vyrn	0	cbf29ce484222325	20	16	124d44a560d596e8
 compiler/vyrn-cli/tests/check/a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn	0	cbf29ce484222325	20	19	a09af727582bed83
 compiler/vyrn-cli/tests/check/a_key_the_call_changes_is_not_kept_is_refused.vyrn	0	cbf29ce484222325	20	18	29580a573819ecdf
 compiler/vyrn-cli/tests/check/a_key_whose_eq_wraps_is_not_lawful.vyrn	0	cbf29ce484222325	20	18	e950e3f3ff1bdae4
@@ -2849,7 +2850,7 @@ std/vyx-hints.vyrn	0	cbf29ce484222325	20	16	3c2d50da16416cf7
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	19	56348d1e13832d89
 std/vyx.vyrn	0	cbf29ce484222325	20	16	d2221a6f94d93388
 std/websocket.vyrn	0	cbf29ce484222325	20	17	58e0b258eb15ce5e
-std/window.vyrn	0	cbf29ce484222325	20	15	4adf92cc11fc7ab0
+std/window.vyrn	0	cbf29ce484222325	20	19	3d763ac6f1be1eb7
 std/wire.vyrn	0	cbf29ce484222325	20	17	f723222d69379b95
 std/wsaccept.vyrn	0	cbf29ce484222325	20	16	285331b4a7c72bb0
 std/wsclient.vyrn	0	cbf29ce484222325	20	18	d983becdfe8831b9
