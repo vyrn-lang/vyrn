@@ -135,7 +135,6 @@ Prep tracks 3 to 7 have landed: `free` tells a literal and an arena block by the
 
 S1 and S2 have landed: `prelude/layouts.rs` is written from the declarations, and `std/runtime` reads headers by part name (`load64At(h, "Array.len")`, `std/runtime.vyrn`). `compiler/vyrn-cli/tests/pins/layout-facts.tsv` holds R2 at 57 and R3 at 0, against 155 and 4 in the baseline.
 
-- R7, the runtime heap numbers. `ARENA_ON = 476` (`direct.rs`) and `HEAP_HEADER_BYTES = 8_768` (`wasm.rs`) restate `std/runtime`'s heap map; decision D10 moves them to the written table.
 - S3 to S6, operations as std bodies. `pop_at`, `swap_remove_at`, `replace_at`, `arr_rebuild`, `push_elem`, `sa_to_array`, `str_join`, `append_in_place`, `bytes_of`, `string_of`, `string_from_bytes`, `str_range` and 17 `map_*` functions are still emitter arms in `direct.rs`. Parked on 2026-12-05: `pushV` lost on wasm2c and wasmtime (revcomp +13 to +29 percent) because wasmtime inlines nothing, and D8 decided against an emitter inliner. Reopens with a measured route that keeps a call per operation within the bench table's noise band.
 - R8 and V, the map key column. `layout-facts.tsv` counts 8 statements in Rust and 4 in `std/runtime`; D11 gives the column one home with the map family (S6).
 - R5 and R6, the sum tag word and literal block bytes: 21 and 13 in `layout-facts.tsv`. The sum rule stays an engine rule (D9); a literal that restates a header size is a defect.

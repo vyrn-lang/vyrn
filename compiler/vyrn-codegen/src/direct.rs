@@ -1788,7 +1788,7 @@ impl ShapeWalk {
 enum Dup {
     /// A fresh block with the same bytes.
     Fresh,
-    /// The same block at its address plus the word at [`MOVED_BY`]: `blockMoved` of a value
+    /// The same block at its address plus the word at [`moved_by`]: `blockMoved` of a value
     /// whose blocks another instance laid out.
     Moved,
 }
@@ -2387,7 +2387,7 @@ enum Asked {
 
 /// The words of the table before its spans: where its own first word is, what is asked, the
 /// lanes, how they run, where the kernel's code is and its size, and where the word at
-/// [`MEMORY_NUMBER`] is.
+/// [`memory_number`] is.
 const WORK_HEAD: u32 = 7;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
@@ -3283,10 +3283,10 @@ fn mem_ins(
         "genRead" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.read)),
         "genFetch" => cx.gen.map_or(I::Unreachable, |g| I::Call(g.fetch)),
         "load8" => I::I32Load8U(at(0)),
-        "load32" => I::I32Load(at(2)),
+        "load32" | "loadAddr" => I::I32Load(at(2)),
         "load64" => I::I64Load(at(3)),
         "store8" => I::I32Store8(at(0)),
-        "store32" => I::I32Store(at(2)),
+        "store32" | "storeAddr" => I::I32Store(at(2)),
         "store64" => I::I64Store(at(3)),
         "copy" => MEMORY_COPY,
         "fill" => I::MemoryFill(0),
@@ -5787,7 +5787,7 @@ impl<'p> Fn_<'_, 'p> {
         if matches!(self.regions.last(), Some(Region::Mark(_) | Region::Own(_))) {
             b.ins(&Instruction::I32Const(STATICS_LIMIT as i32))
                 .ins(&Instruction::I32Const(i32::from(on)))
-                .ins(&Instruction::I32Store(word_at(ARENA_ON)));
+                .ins(&Instruction::I32Store(word_at(arena_on())));
         }
     }
 
@@ -9684,7 +9684,7 @@ impl<'p> Fn_<'_, 'p> {
     /// audited build counts the block as made here.
     fn moved(&self, b: &mut Frame, src: u32, nb: u32) {
         b.ins(&Instruction::LocalGet(src))
-            .ins(&Instruction::I32Const((STATICS_LIMIT + MOVED_BY) as i32))
+            .ins(&Instruction::I32Const((STATICS_LIMIT + moved_by()) as i32))
             .ins(&Instruction::I32Load(word()))
             .ins(&Instruction::I32Add)
             .ins(&Instruction::LocalSet(nb));
@@ -12749,22 +12749,30 @@ const LIT: u32 = 8;
 /// How many `region` scopes may be open at once; the language owns the number.
 use vyrn_frontend::trap::REGION_MAX;
 
-/// Offset from `heapBase()` of `std/runtime`'s region routing flag, the one heap address both
-/// the module and the emitter name. The module owns the heap's first 480 bytes (the arena's
-/// words are 468, 472 and 476); the emitter writes only this word, to route the next `String`
-/// allocation to the open region's arena. See [`Fn_::arena_route`] and `std/runtime.vyrn`.
-const ARENA_ON: u32 = 476;
-/// The word of a region's buffer that holds the address it ends at (`std/places`).
-const REGION_END: u32 = 60;
+/// The offset of a word of `std/runtime` or `std/places` that the emitter reads or writes
+/// too, by the field the `intrinsic type` there states.
+fn part(path: &str) -> u32 {
+    let (at, _) = vyrn_frontend::layout::header_part(path).expect("a field std states");
+    at
+}
+
+/// Offset from `heapBase()` of the arena's routing flag, which routes the next `String`
+/// allocation to the open region's arena. See [`Fn_::arena_route`].
+fn arena_on() -> u32 {
+    part("Heap.routed")
+}
 
 /// Offset from `heapBase()` of the distance a moved value's blocks lie from the addresses it
-/// names ([`Dup::Moved`]), in a cell `std/runtime` leaves it. The head of class 1, which no block
-/// has either, keeps the environment `envGet` read.
-const MOVED_BY: u32 = 8688;
+/// names ([`Dup::Moved`]).
+fn moved_by() -> u32 {
+    part("Heap.moved")
+}
 
 /// Offset from `heapBase()` of the number a device's host knows this memory by, 0 until it gives
-/// one, in a cell `std/runtime` leaves it.
-const MEMORY_NUMBER: u32 = 8736;
+/// one.
+fn memory_number() -> u32 {
+    part("Heap.memory")
+}
 
 /// Replace a `String` on the stack with its byte length, an `i64`.
 fn str_len(b: &mut Frame) {
@@ -15261,7 +15269,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(t) = ret.map(|t| self.cx.sub(t).into_owned()) else {
             return internal("a moved block the checker did not type", line);
         };
-        b.ins(&Instruction::I32Const((STATICS_LIMIT + MOVED_BY) as i32));
+        b.ins(&Instruction::I32Const((STATICS_LIMIT + moved_by()) as i32));
         self.core_arg(m, b, callee, args, 1, Some(&INT32), line)?;
         b.ins(&Instruction::I32Store(word()));
         self.core_arg(m, b, callee, args, 0, Some(&INT32), line)?;
@@ -15438,7 +15446,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::I32Store(word_at(0)))
             .slot(words + 24)
             .ins(&Instruction::I32Const(
-                (STATICS_LIMIT + MEMORY_NUMBER) as i32,
+                (STATICS_LIMIT + memory_number()) as i32,
             ))
             .ins(&Instruction::I32Store(word_at(0)));
         (block, words)
@@ -15453,7 +15461,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let may_hold = !matches!(asked, Asked::Send);
         if may_hold {
             b.ins(&Instruction::I32Const(
-                (STATICS_LIMIT + MEMORY_NUMBER) as i32,
+                (STATICS_LIMIT + memory_number()) as i32,
             ))
             .ins(&Instruction::I32Load(word_at(0)))
             .ins(&Instruction::If(BlockType::Result(ValType::I32)));
@@ -16765,7 +16773,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .ins(&Instruction::GlobalSet(SP))
             .ins(&Instruction::I32Const(STATICS_LIMIT as i32))
             .ins(&Instruction::I32Const(0))
-            .ins(&Instruction::I32Store(word_at(ARENA_ON)))
+            .ins(&Instruction::I32Store(word_at(arena_on())))
             .ins(&Instruction::LocalGet(mark))
             .ins(&Instruction::Call(exit));
         // The arrays of the region that a device holds.
@@ -16773,7 +16781,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if !hosts.is_empty() {
             let end = b.local(ValType::I32);
             b.ins(&Instruction::LocalGet(full))
-                .ins(&Instruction::I32Load(word_at(REGION_END)))
+                .ins(&Instruction::I32Load(word_at(part("Region.end"))))
                 .ins(&Instruction::LocalSet(end));
             self.ask(b, &hosts, Asked::Drop, (full, end));
             b.ins(&Instruction::Drop);
@@ -20574,7 +20582,10 @@ mod tests {
                 let emits = mem_ins(&c, prim).is_some();
                 assert_eq!(
                     emits,
-                    !(matches!(prim, "addr" | "adopt") || prim.ends_with("At")),
+                    !(matches!(
+                        prim,
+                        "addr" | "adopt" | "addrBytes" | "addrShift" | "addrMax" | "fieldBytes"
+                    ) || prim.ends_with("At")),
                     "`std/mem.{prim}`"
                 );
             }

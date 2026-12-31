@@ -113,7 +113,7 @@ The empty `Option` for a value like `like`.
 ## abandon
 
 ```vyrn
-fn abandon(r: Int32) -> Unit
+fn abandon(r: Addr) -> Unit
 ```
 
 Ends the region of the buffer `r` and every one inside it, with all that was
@@ -122,7 +122,7 @@ allocated in it: nothing outside has any of it yet.
 ## close
 
 ```vyrn
-fn close(word: Int32) -> Unit
+fn close(word: Addr) -> Unit
 ```
 
 Ends the region that `word` names, and nothing where it has ended: a `return`
@@ -131,7 +131,7 @@ ends it before it frees the allocator.
 ## allocate
 
 ```vyrn
-fn allocate(n: Int64) -> Int32
+fn allocate(n: Int64) -> Addr
 ```
 
 `malloc` in a program that uses a region with an allocator.
@@ -139,7 +139,7 @@ fn allocate(n: Int64) -> Int32
 ## release
 
 ```vyrn
-fn release(p: Int32) -> Unit
+fn release(p: Addr) -> Unit
 ```
 
 `free` in a program that uses a region with an allocator.

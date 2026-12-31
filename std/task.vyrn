@@ -4,7 +4,7 @@
 /// marked `await` (language.md, Waiting).
 
 import { assertEq } from "std/assert"
-import { arenaSwap, exited, regionExit, free } from "std/runtime"
+import { arenaFree, arenaSwap, exited, regionExit } from "std/runtime"
 
 /// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
 /// one to call.
@@ -1004,10 +1004,10 @@ fn regionSwap(other: Int64) -> Int64 {
 }
 
 /// Frees the region's arena and makes `outer` the arena again: `regionExit(0)`
-/// frees every chunk but the oldest, which the swap hands back to `free`.
+/// frees every chunk but the oldest, which goes back to the allocator.
 fn regionClose(outer: Int64) {
     regionExit(0)
-    free(Int32(arenaSwap(outer, false)))
+    arenaFree(arenaSwap(outer, false))
 }
 
 /// Hands the region's chunks to `outer`, whose region frees them: a `return`

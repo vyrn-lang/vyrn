@@ -12,6 +12,24 @@ use vyrn_genwasm::engine;
 mod common;
 use common::run_compiled;
 
+/// Links `root`, then runs the rewrites the check reads a program through, as
+/// the compiler does before each check.
+fn load(
+    root: &str,
+    root_id: &str,
+    opts: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+    engine: Option<&vyrn_frontend::gen::GenEngine>,
+) -> Result<vyrn_frontend::ast::Program, Vec<vyrn_frontend::diagnostics::Diagnostic>> {
+    let mut program = vyrn_frontend::loader::load(root, root_id, opts, resolver, engine)?;
+    let refused = vyrn_frontend::ctor::before_check(&mut program);
+    if refused.is_empty() {
+        Ok(program)
+    } else {
+        Err(refused)
+    }
+}
+
 /// Every runtime module a builtin can inject, their imports, and `std/runtime`,
 /// where the compiled route finds builtin bodies. Added to every resolver: injection
 /// depends on the mention, so a test need not know which files a builtin implies.

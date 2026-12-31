@@ -1124,7 +1124,7 @@ impl Fn_<'_, '_> {
 
     /// Says how far the blocks a [`Dup::Moved`] walk meets travelled.
     fn moved_by(&self, b: &mut Frame, by: u32) {
-        b.ins(&Instruction::I32Const((STATICS_LIMIT + MOVED_BY) as i32))
+        b.ins(&Instruction::I32Const((STATICS_LIMIT + moved_by()) as i32))
             .ins(&Instruction::LocalGet(by))
             .ins(&Instruction::I32Store(word()));
     }

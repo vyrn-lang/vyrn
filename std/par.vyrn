@@ -1,7 +1,10 @@
 /// Runs pure functions on several CPU threads, with the results a sequential run gives.
 
 import { free, malloc } from "std/runtime"
-import { copy as copyBytes, fill, heapBase, load32, memorySize, regionWord, store32 } from "std/mem"
+import {
+    Addr, UAddr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt, memorySize,
+    partAt, regionWord, storeAddr, storeAddrAt,
+} from "std/mem"
 import { assert, panic } from "std/assert"
 
 // A worker is another instance of the program's own module on another thread,
@@ -27,7 +30,7 @@ intrinsic fn hostWorkers() -> Int32
 
 /// Hands the image from `at` to `end` to a worker, and returns the job's id.
 /// The host has copied the image when this returns.
-intrinsic fn hostStart(at: Int32, end: Int32) -> Int32
+intrinsic fn hostStart(at: Addr, end: Addr) -> Int32
 
 /// Waits for job `id`: the size of its result's image, or -1 when no worker
 /// gave one.
@@ -35,7 +38,7 @@ intrinsic fn hostJoin(id: Int32) -> Int32
 
 /// Copies the result of job `id` to `at` and forgets the job; returns the
 /// address the image had in the worker.
-intrinsic fn hostTake(id: Int32, at: Int32) -> Int32
+intrinsic fn hostTake(id: Int32, at: Addr) -> Addr
 
 // The compiler calls the next two for a loop whose turns run in the program's memory.
 
@@ -44,83 +47,89 @@ intrinsic fn hostTake(id: Int32, at: Int32) -> Int32
 /// order or 2 to send copies to the workers. `room` is what a thread needs of the stack, plus 1
 /// where a turn may trap. `own` is the bytes a thread has of its own, for totals that the program
 /// adds up. The first trap in the order of the turns ends the program.
-intrinsic fn hostTurns(block: Int32, n: Int64, jobs: Int64, room: Int32, own: Int32) -> Int32
+intrinsic fn hostTurns(block: Addr, n: Int64, jobs: Int64, room: Int32, own: Int32) -> Int32
 
 /// Says that this thread traps. A thread of `hostTurns` waits here for any other that does:
 /// a trap is written through the runtime's own bytes. Returns 0.
 intrinsic fn hostHalt() -> Int32
 
 /// A new block with room for the value `like` may hold.
-intrinsic fn blockFor<T>(like: Option<T>) -> Int32 effects alloc
+intrinsic fn blockFor<T>(like: Option<T>) -> Addr effects alloc
 
 /// Moves `x` into the block at `at`.
-intrinsic fn blockPut<T>(at: Int32, x: consume T)
+intrinsic fn blockPut<T>(at: Addr, x: consume T)
 
 /// Runs the turns of a loop whose image has its first block at `at`, `by` bytes past where it
 /// was made, and returns what `parRun` does.
-intrinsic fn runTurns(at: Int32, by: Int32) -> Int64
+intrinsic fn runTurns(at: Addr, by: Addr) -> Int64
 
 /// The value of the block at `at`, which was filled in a memory where each
 /// block lay `by` bytes lower. Frees that block; the value owns the others.
-intrinsic fn blockMoved<T>(at: Int32, by: Int32) -> T effects alloc
+intrinsic fn blockMoved<T>(at: Addr, by: Addr) -> T effects alloc
 
 // The allocator's words an image sets aside: a free list per class, the arena's
 // words (`std/runtime`) and the open buffer of a region (`std/places`). With them at zero each new block comes from
 // the end of the heap, so an image is one span.
 
 /// Sets the allocator's words aside and returns the block that keeps them.
-export to "std/turns" fn setAside() -> Int32 {
-    let saved = malloc(484)
-    copyBytes(saved, heapBase(), 480)
-    let word = load32(regionWord())
-    store32(saved + 480, word)
-    store32(regionWord(), word & 255)
-    fill(heapBase(), 0, 464)
-    fill(heapBase() + 468, 0, 12)
+export to "std/turns" fn setAside() -> Addr {
+    let base = heapBase()
+    let words = partAt(base, "Heap.out") - base
+    let saved = malloc(Int64(words) + 8)
+    copyBytes(saved, base, words)
+    let word = loadAddr(regionWord())
+    storeAddr(saved + words, word)
+    storeAddr(regionWord(), word & 255)
+    let top = loadAddrAt(base, "Heap.top")
+    fill(base, 0, words)
+    storeAddrAt(base, "Heap.top", top)
     return saved
 }
 
 /// Puts back what `setAside` kept. What was allocated since stays with `keep`
 /// and is gone without it.
-export to "std/turns" fn putBack(saved: Int32, keep: Bool) {
-    let top = load32(heapBase() + 464)
-    copyBytes(heapBase(), saved, 480)
-    store32(regionWord(), load32(saved + 480))
+export to "std/turns" fn putBack(saved: Addr, keep: Bool) {
+    let base = heapBase()
+    let words = partAt(base, "Heap.out") - base
+    let top = loadAddrAt(base, "Heap.top")
+    copyBytes(base, saved, words)
+    storeAddr(regionWord(), loadAddr(saved + words))
     if keep {
-        store32(heapBase() + 464, top)
+        storeAddrAt(base, "Heap.top", top)
     }
     free(saved)
 }
 
 /// The end of the heap.
-export to "std/turns" fn blockEnd() -> Int32 {
-    return heapBase() + 8768 + Int32(load32(heapBase() + 464))
+export to "std/turns" fn blockEnd() -> Addr {
+    return partAt(heapBase(), "Heap.blocks") + loadAddrAt(heapBase(), "Heap.top")
 }
 
 /// A span of `n` bytes at the end of the heap for an image, whose first block
 /// header replaces the span's own.
-fn span(n: Int32) -> Int32 {
+fn span(n: Addr) -> Addr {
     let p = malloc(Int64(n) - 8)
-    store32(heapBase() + 464, UInt32(p - 8 + n - heapBase() - 8768))
+    storeAddrAt(heapBase(), "Heap.top", p - 8 + n - partAt(heapBase(), "Heap.blocks"))
     return p - 8
 }
 
 /// A worker's first call for a job: an empty heap, and the address where the
 /// host puts the job's image of `n` bytes.
 export extern fn parRoom(n: Int32) -> Int32 {
-    fill(heapBase(), 0, 480)
-    return span(n)
+    fill(heapBase(), 0, partAt(heapBase(), "Heap.out") - heapBase())
+    return Int32(span(Addr(n)))
 }
 
-/// A worker's second call: runs the job whose image lies at `at`, `by` bytes
+/// A worker's second call: runs the job whose image lies at `image`, `by` bytes
 /// past where it was made. Its result's image starts at the low half of the
 /// answer and ends at the high half.
-export extern fn parRun(at: Int32, by: Int32) -> Int64 {
+export extern fn parRun(image: Int32, by: Int32) -> Int64 {
+    let at = Addr(image)
     // `std/turns` marks its images by a size no block has.
     if load32(at) == 4294967295 {
-        return runTurns(at + 8, by)
+        return runTurns(at + 8, Addr(by))
     }
-    let job = blockMoved<fn() -> Int64>(at + 8, by)
+    let job = blockMoved<fn() -> Int64>(at + 8, Addr(by))
     return job()
 }
 
@@ -135,13 +144,13 @@ fn answer<B>(x: B) -> Int64 {
 
 /// Hands `job` to a worker, and returns its id. `root` is the block made for
 /// it first of its image, and every block the job owns was made since.
-fn send(root: Int32, job: consume fn() -> Int64 effects alloc + trap + unbounded) -> Int32 {
+fn send(root: Addr, job: consume fn() -> Int64 effects alloc + trap + unbounded) -> Int32 {
     blockPut(root, job)
     return sendImage(root - 8)
 }
 
 /// Hands the image from `at` to the end of the heap to a worker, and returns the job's id.
-export to "std/turns" fn sendImage(at: Int32) -> Int32 {
+export to "std/turns" fn sendImage(at: Addr) -> Int32 {
     return hostStart(at, blockEnd())
 }
 
@@ -151,12 +160,12 @@ export to "std/turns" fn waitFor(id: Int32) -> Int32 {
 }
 
 /// Where the image of a result lies, and how far it travelled.
-export to "std/turns" type Landed = { export at: Int32, export by: Int32 }
+export to "std/turns" type Landed = { export at: Addr, export by: Addr }
 
 /// Copies the result of job `id`, an image of `n` bytes, past the end of the heap, with
 /// room before it for a copy. The caller holds `setAside` around the call. 512 bytes are for what
 /// `setAside` keeps.
-export to "std/turns" fn landing(id: Int32, n: Int32) -> Landed {
+export to "std/turns" fn landing(id: Int32, n: Addr) -> Landed {
     span(n + 512)
     let at = span(n)
     return Landed { at: at, by: at - hostTake(id, at) }
@@ -189,7 +198,7 @@ fn finish<B>(id: Int32) -> Option<B> {
         return None
     }
     let mut saved = setAside()
-    let to = landing(id, n)
+    let to = landing(id, Addr(n))
     let mut landed = Some(blockMoved<B>(to.at + 8, to.by))
     putBack(saved, false)
     let out = landed.copy()
@@ -211,9 +220,8 @@ export fn workers() -> Int64 {
 /// `workers`, or 1 inside a region with an `else`: a full region leaves the functions here
 /// with their jobs still running.
 export to "std/turns" fn hands() -> Int64 {
-    let r = Int32(load32(regionWord()) & 4294967040)
-    // `std/places` lays out the block.
-    if r != 0 && load32(r + 56) != 0 {
+    let r = loadAddr(regionWord()) & -256
+    if r != 0 && load32At(r, "Region.orElse") != 0 {
         return 1
     }
     return workers()

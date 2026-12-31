@@ -41,16 +41,14 @@ pub const DATA_BASE: u32 = STACK_BYTES;
 /// memory.
 pub const STATICS_LIMIT: u32 = 16 * 1024 * 1024;
 
-/// Bytes `std/runtime` occupies at `heapBase()` before its first block: the
-/// free-list heads, the I/O buffers, the host imports' scratch, the digit
-/// buffer. The map is in `std/runtime.vyrn` above `drain`. The declared memory
-/// must cover it, or the first host call that uses the scratch writes past the
-/// end of memory.
-const HEAP_HEADER_BYTES: u32 = 8_768;
-
 /// The pages every module's memory starts with: the stack, the statics and the
-/// runtime header. `malloc` grows memory from there.
-const MEMORY_PAGES: u32 = (STATICS_LIMIT + HEAP_HEADER_BYTES).div_ceil(65_536);
+/// words `std/runtime` keeps at `heapBase()` before its first block, or the first
+/// host call that uses its scratch would write past the end of memory. `malloc`
+/// grows memory from there.
+fn memory_pages() -> u32 {
+    let words = vyrn_frontend::layout::header_size("Heap").expect("std/runtime states its words");
+    (STATICS_LIMIT + words).div_ceil(65_536)
+}
 
 /// clang's frame alignment on wasm32.
 const FRAME_ALIGN: u32 = 16;
@@ -814,7 +812,7 @@ impl Module {
         }
 
         let mem = MemoryType {
-            minimum: u64::from(MEMORY_PAGES),
+            minimum: u64::from(memory_pages()),
             maximum: None,
             memory64: false,
             shared: false,
@@ -2021,31 +2019,6 @@ mod tests {
         let mut m = Module::new(Imports::default());
         m.reserve_func(&[], &[]);
         let _ = m.finish();
-    }
-
-    /// [`HEAP_HEADER_BYTES`] copies a Vyrn number; the map above `drain` in
-    /// `std/runtime.vyrn` is the source.
-    #[test]
-    fn the_runtime_header_is_the_size_std_runtime_says_it_is() {
-        let map = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../std/runtime.vyrn")
-            .canonicalize()
-            .expect("std/runtime.vyrn is in the tree");
-        let src = std::fs::read_to_string(&map).expect("read std/runtime.vyrn");
-        let line = src
-            .lines()
-            .find(|l| l.contains("the allocator's first block"))
-            .expect("the heap map names the allocator's first block");
-        let at: u32 = line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|w| w.parse().ok())
-            .expect("the row starts with the offset");
-        assert_eq!(
-            at, HEAP_HEADER_BYTES,
-            "std/runtime.vyrn puts its first block at {at}, and the emitted memory \
-             reserves {HEAP_HEADER_BYTES} for the header in front of it"
-        );
     }
 
     #[test]

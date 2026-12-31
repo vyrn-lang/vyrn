@@ -2,7 +2,7 @@
 /// it into every program; a user import of it or of `std/mem` is refused, and
 /// the loader puts it alone in `std/mem`'s audience.
 ///
-/// A `String` arrives here as an `Int32` address of an `Array<UInt8>` block:
+/// A `String` arrives here as the address of an `Array<UInt8>` block:
 /// `Array.len` and `Array.cap`, then the bytes 16 bytes in. Nothing outside
 /// this module holds an address. A `panic` here prints the
 /// trap table's line with no site, the same on every engine. A builtin's twin
@@ -10,9 +10,10 @@
 /// reserved.
 
 import {
+    Addr, UAddr, addrBytes, addrMax, addrShift, fieldBytes, partAt, loadAddr, storeAddr,
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, load32At, load64At, store32At, store64At, ioTable, utf8Table, site,
-    procExit,
+    addr, adopt, load8At, load32At, load64At, loadAddrAt, store8At, store32At, store64At, storeAddrAt,
+    ioTable, utf8Table, site, procExit,
     fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
     pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
     environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
@@ -20,7 +21,7 @@ import {
 import { panic } from "std/assert"
 
 /// `strlen`: the bytes before the NUL at `p`, a C string WASI hands over.
-export fn strLen(p: Int32) -> Int32 {
+export fn strLen(p: Addr) -> Addr {
     let mut q = p
     while load8(q) != 0 {
         q = q + 1
@@ -30,8 +31,8 @@ export fn strLen(p: Int32) -> Int32 {
 
 /// How many of the `n` bytes at `a` and at `b` are equal before the first pair
 /// that differs.
-fn commonBytes(a: Int32, b: Int32, n: Int32) -> Int32 {
-    let mut i: Int32 = 0
+fn commonBytes(a: Addr, b: Addr, n: Addr) -> Addr {
+    let mut i: Addr = 0
     while n - i >= 8 && load64(a + i) == load64(b + i) {
         i = i + 8
     }
@@ -43,9 +44,9 @@ fn commonBytes(a: Int32, b: Int32, n: Int32) -> Int32 {
 
 /// `strcmp`: unsigned byte order, then length, which is `String` order.
 /// Negative, zero or positive.
-export fn strCmp(a: Int32, b: Int32) -> Int32 {
-    let la = Int32(load64At(a, "Array.len"))
-    let lb = Int32(load64At(b, "Array.len"))
+export fn strCmp(a: Addr, b: Addr) -> Int32 {
+    let la = Addr(load64At(a, "Array.len"))
+    let lb = Addr(load64At(b, "Array.len"))
     let mut n = la
     if lb < la {
         n = lb
@@ -54,13 +55,13 @@ export fn strCmp(a: Int32, b: Int32) -> Int32 {
     if i < n {
         return Int32(load8(a + 16 + i)) - Int32(load8(b + 16 + i))
     }
-    return la - lb
+    return Int32(la - lb)
 }
 
 /// `starts`: whether the C string `a` begins with the bytes of the String `b`.
-export fn starts(a: Int32, b: Int32) -> Bool {
-    let n = Int32(load64At(b, "Array.len"))
-    let mut i: Int32 = 0
+export fn starts(a: Addr, b: Addr) -> Bool {
+    let n = Addr(load64At(b, "Array.len"))
+    let mut i: Addr = 0
     while i < n {
         if load8(a + i) != load8(b + 16 + i) {
             return false
@@ -71,8 +72,8 @@ export fn starts(a: Int32, b: Int32) -> Bool {
 }
 
 /// Writes the bytes of the String `s` to `fd`, as `writeAll` does.
-fn writeStr(fd: Int32, s: Int32) -> Int32 {
-    return writeAll(fd, s + 16, Int32(load64At(s, "Array.len")))
+fn writeStr(fd: Int32, s: Addr) -> Int32 {
+    return writeAll(fd, s + 16, Addr(load64At(s, "Array.len")))
 }
 
 /// `int_str`: the decimal digits of `v`, two's complement when `signed`, else
@@ -112,7 +113,7 @@ export fn intStr(v: Int64, signed: Bool) -> String {
 /// `str_i64`: `strtoll(p, 0, 10)` without whitespace skip or clamp: an optional
 /// sign, then digits up to the first non-digit. The only callers read
 /// `VYRN_FIXED_TIME` and `VYRN_FIXED_SEED`.
-export fn strI64(p: Int32) -> Int64 {
+export fn strI64(p: Addr) -> Int64 {
     let mut q = p
     let mut neg = false
     let c0 = load8(q)
@@ -142,9 +143,9 @@ export fn strI64(p: Int32) -> Int64 {
 /// classes of transitions. State 0 accepts; 12 rejects and absorbs, so the loop
 /// needs no early exit. Accepts exactly what Rust's `from_utf8` accepts. The
 /// ASCII prefix goes eight bytes at a time.
-export fn utf8Valid(s: Int32, len: Int32, table: Int32) -> Bool {
+export fn utf8Valid(s: Addr, len: Addr, table: Addr) -> Bool {
     let hi: UInt64 = 0x8080_8080_8080_8080
-    let mut i: Int32 = 0
+    let mut i: Addr = 0
     while len - i >= 8 {
         if (load64(s + i) & hi) != 0 {
             break
@@ -153,8 +154,8 @@ export fn utf8Valid(s: Int32, len: Int32, table: Int32) -> Bool {
     }
     let mut st: Int32 = 0
     while i < len {
-        let cls = Int32(load8(table + Int32(load8(s + i))))
-        st = Int32(load8(table + 256 + st + cls))
+        let cls = Int32(load8(table + Addr(load8(s + i))))
+        st = Int32(load8(table + 256 + Addr(st) + Addr(cls)))
         i = i + 1
     }
     return st == 0
@@ -165,13 +166,13 @@ export fn utf8Valid(s: Int32, len: Int32, table: Int32) -> Bool {
 /// non-match, so the walk only tests for the end. `table` is `states x 256`
 /// four-byte entries, `accept` one byte per state. The byte is read unsigned,
 /// or a UTF-8 continuation byte would index negative.
-export fn regexRun(s: Int32, table: Int32, start: Int32, accept: Int32) -> Bool {
-    let end = s + 16 + Int32(load64At(s, "Array.len"))
+export fn regexRun(s: Addr, table: Addr, start: Addr, accept: Addr) -> Bool {
+    let end = s + 16 + Addr(load64At(s, "Array.len"))
     let mut p = s + 16
     let mut st = start
     while p != end {
-        let ch = Int32(load8(p))
-        st = Int32(load32(table + (st << 10) + (ch << 2)))
+        let ch = Addr(load8(p))
+        st = Addr(load32(table + (st << 10) + (ch << 2)))
         p = p + 1
     }
     return load8(accept + st) != 0
@@ -187,11 +188,10 @@ export fn regexRun(s: Int32, table: Int32, start: Int32, accept: Int32) -> Bool 
 // then the class word. So the class sits at `p - 4`, and a literal carries
 // only that word.
 //
-// The heap's first bytes are the allocator's: one head per class (116 words),
-// the bump offset at 464, the arena's words at 468-476, the I/O cells from 480,
-// the digit cell at 8736; the first block starts at 8768. All start at zero,
-// which is an empty state for each, so nothing initializes them. A freed
-// block's list link lives in its payload.
+// The heap's first bytes are the runtime's own words, which `Heap` states; the
+// first block starts at `Heap.blocks`. All start at zero, which is an empty state
+// for each, so nothing initializes them. A freed block's list link lives in its
+// payload.
 //
 // `free` silently ignores a null pointer (an empty
 // buffer) and a header class outside 3-115. Both leak rather than corrupt. An
@@ -204,10 +204,42 @@ export fn regexRun(s: Int32, table: Int32, start: Int32, accept: Int32) -> Bool 
 // size widens unsigned: a request in (2^31 - 8, 2^31] rounds to 2^31, which an
 // `Int32` reads as negative, and class 115's size is 2^31 (`mallocround`).
 
+/// The runtime's words, from `heapBase()` on. State that outlives a call, and scratch a
+/// host import writes through, lives here, because this module has no module state: an
+/// initializer that ran after a top-level `let` printed would reset the buffer.
+intrinsic type Heap {
+    // One head per class. No block has class 0, 1 or 2, so those three words are the
+    // audit's block (`auditInit`), and the environment `envGet` read and its length.
+    audit: Addr, env: Addr, envs: Addr, heads: Array<Addr, 113>,
+    // How far the bump region reaches past `blocks`.
+    top: Addr,
+    // The arena: the chunk being bumped, 0 when it has none, the next free byte in
+    // that chunk, and a flag, nonzero while the emitter routes a `String` here. Only
+    // `strNew` reads the flag, so a program with no region pays nothing.
+    chunk: Addr, next: Addr, routed: Int32,
+    // `writeAll` gathers fd 1 in `out`; `readLineV` scatters fd 0 from `input`.
+    out: Array<UInt8, 4096>, outLen: Int32, input: Array<UInt8, 4096>, inLen: Int32, inPos: Int32,
+    // The length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`).
+    slurped: Int32,
+    // How far a moved value's blocks lie from the addresses it names: the emitter's.
+    moved: Int32,
+    // The newline `printStr` writes, and whether `exitV` ends the program.
+    newline: UInt8, exiting: UInt8,
+    // The host imports' out-parameters. One host call is in flight at a time.
+    scratch: Array<Int64, 4>,
+    // The fixed clock's monotonic counter.
+    ticks: Int64,
+    // The number a device's host knows this memory by, the emitter's, then the end of a
+    // cell for digits, which `digitsAt` writes backwards from its last byte.
+    memory: Int32, digits: Array<UInt8, 28>,
+    // The allocator's first block.
+    blocks: Array<Int64, 0>,
+}
+
 /// `malloc`: `n` bytes, eight-aligned, from the class's free list or the bump
 /// region. Traps `out of memory` when the request cannot fit a wasm32 memory
 /// or `grow` refuses.
-export fn malloc(n: Int64) -> Int32 {
+export fn malloc(n: Int64) -> Addr {
     if UInt64(n) > 2147483648 {
         panic("out of memory")
     }
@@ -219,36 +251,36 @@ export fn malloc(n: Int64) -> Int32 {
     let shift = 29 - t.clz()
     let sub = (t >> shift) & 3
     let cls = (shift << 2) + sub
-    let size = (sub + 5) << shift
+    let size = (Addr(sub) + 5) << Addr(shift)
     let base = heapBase()
-    let h = base + (cls << 2)
-    let head = Int32(load32(h))
+    let h = base + (Addr(cls) << addrShift())
+    let head = loadAddr(h)
     if head != 0 {
-        store32(h, load32(head))
+        storeAddr(h, loadAddr(head))
         auditBirth(head, size)
         return head
     }
     // The new block's class word, four bytes into its header.
-    let c = base + 8772 + Int32(load32(base + 464))
+    let c = partAt(base, "Heap.blocks") + 4 + loadAddrAt(base, "Heap.top")
     // In 64 bits so the sum cannot wrap.
-    let end = Int64(UInt32(c)) + Int64(UInt32(size)) + 4
-    if end > 4294967295 {
+    let end = Int64(UAddr(c)) + Int64(UAddr(size)) + 4
+    if end > addrMax() {
         panic("out of memory")
     }
-    let need = Int32((end + 65535) >> 16) - memorySize()
+    let need = Addr((end + 65535) >> 16) - memorySize()
     if need > 0 {
         if grow(need) == -1 {
             panic("out of memory")
         }
     }
-    store32(base + 464, UInt32(end - Int64(base) - 8768))
+    storeAddrAt(base, "Heap.top", Addr(end - Int64(partAt(base, "Heap.blocks"))))
     store32(c, UInt32(cls))
     auditBirthNew(c, size)
     return c + 4
 }
 
 /// `free`: pushes `p`'s block on its class's list. See the refusals above.
-export fn free(p: Int32) {
+export fn free(p: Addr) {
     if p == 0 {
         return
     }
@@ -257,9 +289,9 @@ export fn free(p: Int32) {
         return
     }
     auditDeath(p, cls)
-    let h = heapBase() + (cls << 2)
-    store32(p, load32(h))
-    store32(h, UInt32(p))
+    let h = heapBase() + (Addr(cls) << addrShift())
+    storeAddr(p, loadAddr(h))
+    storeAddr(h, p)
 }
 
 // The exit-residue instrument: is every block back on a free list when the
@@ -267,10 +299,8 @@ export fn free(p: Int32) {
 // audited build (`VYRN_LEAK_CHECK`; `Fn_::call` in `direct.rs`), so a normal
 // build emits no call and `Module::sweep` drops these bodies.
 //
-// Classes 0-2 cannot occur, so their heads at `heapBase() + 0..8` are free
-// memory. The instrument keeps its block's address in the first; zero means
-// not armed. The block holds the live count, the live bytes, four interned
-// wordings and the address of the profile table (0 when no site is counted).
+// `Heap.audit` holds the address of the instrument's block, zero while it is not
+// armed. `Audit` states the block.
 // A block's second header word is its liveness mark (0 free, else 1 plus the
 // site that made it), so a double or foreign free is caught at the site,
 // before the push corrupts the list.
@@ -281,45 +311,49 @@ export fn free(p: Int32) {
 // blocks made, bytes made, blocks freed, bytes live. `vyrn run --profile`
 // reads it after the run.
 
+/// The instrument's block: the live count, the live bytes, four interned wordings and
+/// the address of the profile table, 0 when no site is counted.
+intrinsic type Audit { live: Int32, bytes: Int32, pre: Addr, mid: Addr, post: Addr, twice: Addr, table: Addr }
+
 /// A class's payload size, the inverse of `malloc`'s `cls`.
-fn classSize(cls: Int32) -> Int32 {
-    return ((cls & 3) + 5) << (cls >> 2)
+fn classSize(cls: Int32) -> Addr {
+    return (Addr(cls & 3) + 5) << Addr(cls >> 2)
 }
 
 /// Arms the instrument; the emitter calls it first in `_start`. The block is
 /// allocated before its address is stored, so it never counts itself.
-fn auditInit(pre: Int32, mid: Int32, post: Int32, dbl: Int32, table: Int32) {
-    let s = malloc(32)
-    store32(s, 0)
-    store32(s + 4, 0)
-    store32(s + 8, UInt32(pre))
-    store32(s + 12, UInt32(mid))
-    store32(s + 16, UInt32(post))
-    store32(s + 20, UInt32(dbl))
-    store32(s + 24, UInt32(table))
-    store32(heapBase(), UInt32(s))
+fn auditInit(pre: Addr, mid: Addr, post: Addr, dbl: Addr, table: Addr) {
+    let s = malloc(Int64(fieldBytes("Audit")))
+    store32At(s, "Audit.live", 0)
+    store32At(s, "Audit.bytes", 0)
+    storeAddrAt(s, "Audit.pre", pre)
+    storeAddrAt(s, "Audit.mid", mid)
+    storeAddrAt(s, "Audit.post", post)
+    storeAddrAt(s, "Audit.twice", dbl)
+    storeAddrAt(s, "Audit.table", table)
+    storeAddrAt(heapBase(), "Heap.audit", s)
 }
 
 /// `auditBirth` for a block `malloc` carved from the bump region: `c` is its class word, so the
 /// payload starts four bytes on. The operand lives here, so the call site stays a bare call
 /// that the operation counter can leave out.
-fn auditBirthNew(c: Int32, size: Int32) {
+fn auditBirthNew(c: Addr, size: Addr) {
     auditBirth(c + 4, size)
 }
 
-fn auditBirth(p: Int32, size: Int32) {
-    let s = Int32(load32(heapBase()))
+fn auditBirth(p: Addr, size: Addr) {
+    let s = loadAddrAt(heapBase(), "Heap.audit")
     if s == 0 {
         return
     }
     let at = site(size)
-    let live = load32(s + 4) + UInt32(size)
+    let live = load32At(s, "Audit.bytes") + UInt32(size)
     store32(p - 8, UInt32(at + 1))
-    store32(s, load32(s) + 1)
-    store32(s + 4, live)
-    let table = Int32(load32(s + 24))
+    store32At(s, "Audit.live", load32At(s, "Audit.live") + 1)
+    store32At(s, "Audit.bytes", live)
+    let table = loadAddrAt(s, "Audit.table")
     if table != 0 {
-        let row = table + 16 + (at << 5)
+        let row = table + 16 + (Addr(at) << 5)
         store64(row, load64(row) + 1)
         store64(row + 8, load64(row + 8) + UInt64(size))
         store64(row + 24, load64(row + 24) + UInt64(size))
@@ -331,21 +365,21 @@ fn auditBirth(p: Int32, size: Int32) {
 
 /// A block goes back, after `free`'s refusals and before its push. A block
 /// not marked live is a double or foreign free.
-fn auditDeath(p: Int32, cls: Int32) {
-    let s = Int32(load32(heapBase()))
+fn auditDeath(p: Addr, cls: Int32) {
+    let s = loadAddrAt(heapBase(), "Heap.audit")
     if s == 0 {
         return
     }
-    let mark = Int32(load32(p - 8))
+    let mark = Addr(load32(p - 8))
     if mark == 0 {
         auditFail(s)
     }
     store32(p - 8, 0)
     // A read after the free reads 0xA5 bytes instead of the stale value.
     fill(p, 165, classSize(cls))
-    store32(s, load32(s) - 1)
-    store32(s + 4, load32(s + 4) - UInt32(classSize(cls)))
-    let table = Int32(load32(s + 24))
+    store32At(s, "Audit.live", load32At(s, "Audit.live") - 1)
+    store32At(s, "Audit.bytes", load32At(s, "Audit.bytes") - UInt32(classSize(cls)))
+    let table = loadAddrAt(s, "Audit.table")
     if table != 0 {
         let row = table + 16 + ((mark - 1) << 5)
         store64(row + 16, load64(row + 16) + 1)
@@ -354,23 +388,23 @@ fn auditDeath(p: Int32, cls: Int32) {
 }
 
 /// Counts a block another instance made, which `std/par` moved into this memory.
-fn auditArrive(p: Int32) {
+fn auditArrive(p: Addr) {
     auditBirth(p, classSize(Int32(load32(p - 4))))
 }
 
 /// Uncounts a block the runtime holds for the process's life (`envGet`'s
 /// environment pair), so it is not reported as the program's residue.
-fn auditForget(p: Int32) {
-    let s = Int32(load32(heapBase()))
+fn auditForget(p: Addr) {
+    let s = loadAddrAt(heapBase(), "Heap.audit")
     if s == 0 {
         return
     }
-    let mark = Int32(load32(p - 8))
+    let mark = Addr(load32(p - 8))
     let size = classSize(Int32(load32(p - 4)))
     store32(p - 8, 0)
-    store32(s, load32(s) - 1)
-    store32(s + 4, load32(s + 4) - UInt32(size))
-    let table = Int32(load32(s + 24))
+    store32At(s, "Audit.live", load32At(s, "Audit.live") - 1)
+    store32At(s, "Audit.bytes", load32At(s, "Audit.bytes") - UInt32(size))
+    let table = loadAddrAt(s, "Audit.table")
     if table != 0 {
         let row = table + 16 + ((mark - 1) << 5)
         store64(row, load64(row) - 1)
@@ -381,8 +415,8 @@ fn auditForget(p: Int32) {
 
 /// The double-free report: one line on fd 2 and exit 134, at the site, while
 /// the list is still readable.
-fn auditFail(s: Int32) {
-    writeStr(2, Int32(load32(s + 20)))
+fn auditFail(s: Addr) {
+    writeStr(2, loadAddrAt(s, "Audit.twice"))
     procExit(134)
 }
 
@@ -392,19 +426,19 @@ fn auditFail(s: Int32) {
 /// build writes the residue into its table and exits as the program did.
 export fn auditExit() {
     let base = heapBase()
-    let s = Int32(load32(base))
+    let s = loadAddrAt(base, "Heap.audit")
     if s == 0 {
         return
     }
-    let mut live = Int32(load32(s))
-    let mut bytes = Int32(load32(s + 4))
-    let mut c = Int32(load32(base + 468))
+    let mut live = Int32(load32At(s, "Audit.live"))
+    let mut bytes = Int32(load32At(s, "Audit.bytes"))
+    let mut c = loadAddrAt(base, "Heap.chunk")
     while c != 0 {
         live = live - 1
-        bytes = bytes - classSize(Int32(load32(c - 4)))
-        c = Int32(load32(c))
+        bytes = bytes - Int32(classSize(Int32(load32(c - 4))))
+        c = loadAddrAt(c, "Chunk.older")
     }
-    let table = Int32(load32(s + 24))
+    let table = loadAddrAt(s, "Audit.table")
     if table != 0 {
         store32(table + 4, UInt32(live))
         store32(table + 8, UInt32(bytes))
@@ -413,10 +447,10 @@ export fn auditExit() {
     if live == 0 {
         return
     }
-    let pre = Int32(load32(s + 8))
-    let mid = Int32(load32(s + 12))
-    let post = Int32(load32(s + 16))
-    let buf = base + 8736
+    let pre = loadAddrAt(s, "Audit.pre")
+    let mid = loadAddrAt(s, "Audit.mid")
+    let post = loadAddrAt(s, "Audit.post")
+    let buf = partAt(base, "Heap.memory")
     writeStr(2, pre)
     let n = digitsAt(buf, 31, Int64(live), false)
     writeAll(2, n, buf + 32 - n)
@@ -428,15 +462,8 @@ export fn auditExit() {
 }
 
 // The region arena. An allocation inside `region { .. }` is a bump, and the
-// closing brace gives all of it back at once. Its words:
-//
-//   468  the chunk being bumped, 0 when the arena has none
-//   472  the next free byte in that chunk
-//   476  the routing flag: nonzero while the emitter routes a `String` here.
-//        Only `strNew` reads it, so a program with no region pays nothing
-//
-// A chunk is one `malloc` block: the older chunk at 0, the end address at 4,
-// blocks from 8. A new chunk is at least 4 KiB or as large as the request.
+// closing brace gives all of it back at once. A new chunk is at least 4 KiB or as
+// large as the request. `Heap` states the arena's words.
 //
 // Routing is lexical: the emitter raises the flag around exactly the calls
 // `Fn_::arena_route` in `direct.rs` marks. Everything else allocated while a
@@ -454,97 +481,108 @@ export fn auditExit() {
 // chunk in the low half, the next free byte in the high, 0 when empty. Each
 // line here costs every program to lex, so the notes are not doc comments.
 
+/// What a chunk of the arena, one `malloc` block, starts with: the older chunk and the
+/// address the chunk ends at. Its blocks follow.
+intrinsic type Chunk { older: Addr, end: Addr }
+
 /// The bump inside the open region's chunks. A new chunk is an ordinary
 /// `malloc` block, which the flag does not affect.
-fn arenaAlloc(n: Int64, base: Int32) -> Int32 {
+fn arenaAlloc(n: Int64, base: Addr) -> Addr {
     if UInt64(n) > 2147483648 {
         panic("out of memory")
     }
     // In 64 bits, as in `malloc`: a request near the limit is 2 GiB with its
     // header, and a chunk near the top of a wasm32 memory would wrap the sum.
     let size = ((n + 7) & -8) + 8
-    let mut c = Int32(load32(base + 468))
-    let mut cur = Int32(load32(base + 472))
-    let full = c == 0 || Int64(UInt32(cur)) + size > Int64(load32(c + 4))
+    let mut c = loadAddrAt(base, "Heap.chunk")
+    let mut cur = loadAddrAt(base, "Heap.next")
+    let full = c == 0 || Int64(UAddr(cur)) + size > Int64(UAddr(loadAddrAt(c, "Chunk.end")))
     if full {
         let mut body = size
         if body < 4096 {
             body = 4096
         }
-        let nc = malloc(body + 8)
-        store32(nc, UInt32(c))
-        store32(nc + 4, UInt32(Int64(nc) + 8 + body))
-        store32(base + 468, UInt32(nc))
+        let nc = malloc(body + Int64(fieldBytes("Chunk")))
+        storeAddrAt(nc, "Chunk.older", c)
+        storeAddrAt(nc, "Chunk.end", Addr(Int64(nc) + Int64(fieldBytes("Chunk")) + body))
+        storeAddrAt(base, "Heap.chunk", nc)
         c = nc
-        cur = nc + 8
+        cur = nc + fieldBytes("Chunk")
     }
     // Class 0: the ownership test above.
     store32(cur + 4, 0)
-    store32(base + 472, UInt32(Int64(cur) + size))
+    storeAddrAt(base, "Heap.next", Addr(Int64(cur) + size))
     return cur + 8
 }
 
 /// `region_enter`'s arena half: the bump top, which `regionExit` restores. The
 /// nesting depth and its trap stay with the emitter.
-export fn regionEnter() -> Int32 {
-    return Int32(load32(heapBase() + 472))
+export fn regionEnter() -> Addr {
+    return loadAddrAt(heapBase(), "Heap.next")
 }
 
 /// `region_exit`: frees everything bumped since `mark`, down to the chunk
 /// `mark` points into or the oldest, whichever comes first.
-export fn regionExit(mark: Int32) {
+export fn regionExit(mark: Addr) {
     let base = heapBase()
-    let mut c = Int32(load32(base + 468))
+    let mut c = loadAddrAt(base, "Heap.chunk")
     while c != 0 {
-        let holds = UInt32(mark) >= UInt32(c + 8) && UInt32(mark) <= UInt32(load32(c + 4))
+        let holds = UAddr(mark) >= UAddr(c + 8) && UAddr(mark) <= UAddr(load32(c + 4))
         if holds {
             break
         }
-        let next = Int32(load32(c))
+        let next = loadAddrAt(c, "Chunk.older")
         // The oldest chunk stays if it is standard-size; an oversized one
         // would pin its memory for the program's life.
-        if next == 0 && Int32(load32(c + 4)) - c - 8 == 4096 {
+        if next == 0 && loadAddrAt(c, "Chunk.end") - c - fieldBytes("Chunk") == 4096 {
             break
         }
         free(c)
         c = next
     }
-    store32(base + 468, UInt32(c))
+    storeAddrAt(base, "Heap.chunk", c)
     // A region opened on an empty arena marks below the retained chunk: all of
     // it is free again.
     let mut cur = mark
-    if c != 0 && UInt32(cur) < UInt32(c + 8) {
-        cur = c + 8
+    if c != 0 && UAddr(cur) < UAddr(c + fieldBytes("Chunk")) {
+        cur = c + fieldBytes("Chunk")
     }
-    store32(base + 472, UInt32(cur))
+    storeAddrAt(base, "Heap.next", cur)
 }
 
 /// Makes `a` the arena and returns the one it replaced; with `join`, the
 /// replaced arena's chunks go behind the oldest chunk of `a`, which holds one.
 export to "./task" fn arenaSwap(a: Int64, join: Bool) -> Int64 {
-    let was = Int64(load64(heapBase() + 468))
-    let mut c = Int32(a)
-    while join && load32(c) != 0 {
-        c = Int32(load32(c))
+    // The two words as one, so an arena's addresses have 32 bits here. `await` keeps
+    // one in a frame's local.
+    let was = Int64(load64(partAt(heapBase(), "Heap.chunk")))
+    let mut c = Addr(a)
+    while join && loadAddrAt(c, "Chunk.older") != 0 {
+        c = loadAddrAt(c, "Chunk.older")
     }
     if join {
-        store32(c, UInt32(was))
+        storeAddrAt(c, "Chunk.older", Addr(was))
     }
-    store64(heapBase() + 468, UInt64(a))
+    store64(partAt(heapBase(), "Heap.chunk"), UInt64(a))
     return was
+}
+
+/// Frees the arena `a`, which `arenaSwap` answered and which holds one chunk.
+export to "./task" fn arenaFree(a: Int64) {
+    free(Addr(a))
 }
 
 // Strings. A `String` is an `Array<UInt8>`: the address of a block holding
 // `Array.len` and `Array.cap`, then the bytes 16 bytes in. A data-segment
 // literal has `cap == len`, so no append writes into it, and a class word of
-// 0, so `free` leaves it. Lengths are `Int32` offsets into a wasm32 memory.
+// 0, so `free` leaves it. Lengths are offsets into this memory.
 
 /// `str_new`: one block holding the header and room for `cap` bytes, `len`
 /// of them in use. The only place the region arena is routed.
-export fn strNew(len: Int32, cap: Int32) -> Int32 {
+export fn strNew(len: Addr, cap: Addr) -> Addr {
     let heap = heapBase()
-    let mut p: Int32 = 0
-    if load32(heap + 476) != 0 {
+    let mut p: Addr = 0
+    if load32At(heap, "Heap.routed") != 0 {
         p = arenaAlloc(Int64(cap) + 16, heap)
     } else {
         p = malloc(Int64(cap) + 16)
@@ -555,9 +593,9 @@ export fn strNew(len: Int32, cap: Int32) -> Int32 {
 }
 
 /// `concat`: `a + b` as a fresh String of exact size.
-export fn strConcat(a: Int32, b: Int32) -> Int32 {
-    let la = Int32(load64At(a, "Array.len"))
-    let lb = Int32(load64At(b, "Array.len"))
+export fn strConcat(a: Addr, b: Addr) -> Addr {
+    let la = Addr(load64At(a, "Array.len"))
+    let lb = Addr(load64At(b, "Array.len"))
     let r = strNew(la + lb, la + lb)
     copy(r + 16, a + 16, la)
     copy(r + 16 + la, b + 16, lb)
@@ -572,26 +610,26 @@ export fn strConcat(a: Int32, b: Int32) -> Int32 {
 /// block doubles when full, so N appends copy O(N) bytes. The grow is
 /// `strNew`, `copy`, `free`: a doubling always leaves its size class, so an
 /// in-place realloc would never hit.
-export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
-    let vlen = Int32(load64At(v, "Array.len"))
-    let len = Int32(load64At(p, "Array.len"))
+export fn strAppend(own: Addr, p: Addr, v: Addr) -> Addr {
+    let vlen = Addr(load64At(v, "Array.len"))
+    let len = Addr(load64At(p, "Array.len"))
     let mut q = p
-    let mut cap: Int32 = 0
+    let mut cap: Addr = 0
     if Int32(load32(own)) == 0 {
         cap = len + vlen
-        if UInt32(cap) < 32 {
+        if UAddr(cap) < 32 {
             cap = 32
         }
         q = strNew(len, cap)
         copy(q + 16, p + 16, len)
         store32(own, 1)
     } else {
-        cap = Int32(load64At(p, "Array.cap"))
+        cap = Addr(load64At(p, "Array.cap"))
     }
     let need = len + vlen
-    if UInt32(need) > UInt32(cap) {
+    if UAddr(need) > UAddr(cap) {
         let mut nc = cap << 1
-        if UInt32(nc) < UInt32(need) {
+        if UAddr(nc) < UAddr(need) {
             nc = need
         }
         let nb = strNew(len, nc)
@@ -611,13 +649,13 @@ export fn strAppend(own: Int32, p: Int32, v: Int32) -> Int32 {
 /// 1 returns `butf8`, an interned message never freed, else the `len` bytes at
 /// `data` are copied into a fresh String. Payloads are addresses as `Int64`, the
 /// `Result<String, String>` shape.
-export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> Result<Int64, Int64> {
+export fn strFromBytes(data: Addr, len: Addr, fault: Addr, butf8: Addr) -> Result<Int64, Int64> {
     if fault != 0 {
-        return Err(Int64(UInt32(butf8)))
+        return Err(Int64(UAddr(butf8)))
     }
     let buf = strNew(len, len)
     copy(buf + 16, data, len)
-    return Ok(Int64(UInt32(buf)))
+    return Ok(Int64(UAddr(buf)))
 }
 
 // Maps. A `Map` header is `{ keys, vals, len, cap, idx, used }`: buffer
@@ -648,7 +686,7 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 // `kind` names a key's layout for a lookup, `klen` is its byte count, and the
 // key travels as an `Int64`: the value for an `Int64` key, else an address.
 //
-//   0  bytes        a 4-byte pointer to an `Array<UInt8>` block, which a
+//   0  bytes        the address of an `Array<UInt8>` block, which a
 //                   String is; `mapHash` over its bytes; a byte compare
 //   1  Int64        an 8-byte value column; SplitMix64's finalizer; the bits
 //   2  pack         `klen` canonical bytes inline; `mapHash`; a byte
@@ -667,9 +705,9 @@ export fn strFromBytes(data: Int32, len: Int32, fault: Int32, butf8: Int32) -> R
 
 /// A hash of the `n` bytes at `p`, eight a step. It reads no byte past them, so
 /// the last step takes the last eight again, or fewer than eight from both ends.
-fn mapHash(p: Int32, n: Int32) -> UInt64 {
+fn mapHash(p: Addr, n: Addr) -> UInt64 {
     let mut h = UInt64(n)
-    let mut i: Int32 = 0
+    let mut i: Addr = 0
     while n - i > 8 {
         h = mapMix(h ^ load64(p + i))
         i = i + 8
@@ -720,13 +758,13 @@ export fn hashStringV(s: String) -> UInt64 {
 /// `map_probe`: from bucket `from`, the first of the `nb` buckets that is empty
 /// or names an entry whose stored hash is `h`. The emitter compares the entry's
 /// key through `eq` and probes on from the next bucket when it differs.
-export fn mapProbe(idx: Int32, nb: Int32, h: Int32, from: Int32) -> Int32 {
+export fn mapProbe(idx: Addr, nb: Int32, h: Int32, from: Int32) -> Int32 {
     let mask = nb - 1
-    let hashes = idx + nb * 4 - 4
+    let hashes = idx + Addr(nb) * 4 - 4
     let mut s = from & mask
     while true {
-        let ent = Int32(load32(idx + s * 4))
-        if ent == 0 || Int32(load32(hashes + ent * 4)) == h {
+        let ent = Int32(load32(idx + Addr(s) * 4))
+        if ent == 0 || Int32(load32(hashes + Addr(ent) * 4)) == h {
             return s
         }
         s = (s + 1) & mask
@@ -739,14 +777,14 @@ export fn mapProbe(idx: Int32, nb: Int32, h: Int32, from: Int32) -> Int32 {
 ///
 /// The two lanes are apart because an `Int64` key is compared without a look at
 /// its hash, and because one more call level cost k-nucleotide 20 percent.
-export fn mapFind(kind: Int32, klen: Int32, keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
+export fn mapFind(kind: Int32, klen: Addr, keys: Addr, key: Int64, idx: Addr, cap: Int32) -> Int32 {
     if kind == 1 {
         return mapFindI64(keys, key, idx, cap)
     }
     return mapFindBytes(kind, klen, keys, key, idx, cap)
 }
 
-fn mapFindI64(keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
+fn mapFindI64(keys: Addr, key: Int64, idx: Addr, cap: Int32) -> Int32 {
     let h = mapStored(hashInt64V(key))
     if cap == 0 {
         return h
@@ -754,11 +792,11 @@ fn mapFindI64(keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
     let mask = cap * 2 - 1
     let mut s = h & mask
     while true {
-        let ent = Int32(load32(idx + s * 4))
+        let ent = Int32(load32(idx + Addr(s) * 4))
         if ent == 0 {
             return h
         }
-        if Int64(load64(keys + (ent - 1) * 8)) == key {
+        if Int64(load64(keys + Addr(ent - 1) * 8)) == key {
             return ent - 1
         }
         s = (s + 1) & mask
@@ -766,11 +804,11 @@ fn mapFindI64(keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
     return h
 }
 
-fn mapFindBytes(kind: Int32, klen: Int32, keys: Int32, key: Int64, idx: Int32, cap: Int32) -> Int32 {
-    let mut p = Int32(key)
+fn mapFindBytes(kind: Int32, klen: Addr, keys: Addr, key: Int64, idx: Addr, cap: Int32) -> Int32 {
+    let mut p = Addr(key)
     let mut n = klen
     if kind == 0 {
-        n = Int32(load64At(p, "Array.len"))
+        n = Addr(load64At(p, "Array.len"))
         p = p + 16
     }
     let h = mapStored(mapHash(p, n))
@@ -781,16 +819,16 @@ fn mapFindBytes(kind: Int32, klen: Int32, keys: Int32, key: Int64, idx: Int32, c
     let mut s = h
     while true {
         s = mapProbe(idx, nb, h, s)
-        let ent = Int32(load32(idx + s * 4))
+        let ent = Int32(load32(idx + Addr(s) * 4))
         if ent == 0 {
             return h
         }
-        let mut at = keys + (ent - 1) * klen
+        let mut at = keys + Addr(ent - 1) * klen
         let mut len = n
         if kind != 2 {
-            let stored = Int32(load32(keys + (ent - 1) * 4))
+            let stored = loadAddr(keys + Addr(ent - 1) * addrBytes())
             at = stored + 16
-            len = Int32(load64At(stored, "Array.len"))
+            len = Addr(load64At(stored, "Array.len"))
         }
         if len == n && commonBytes(at, p, n) == n {
             return ent - 1
@@ -807,20 +845,20 @@ fn mapStored(h: UInt64) -> Int32 {
 
 /// Names position `i`, whose hash is `h`, in the first empty of the `nb` buckets
 /// after its hash.
-fn mapPut(idx: Int32, nb: Int32, h: Int32, i: Int32) {
+fn mapPut(idx: Addr, nb: Int32, h: Int32, i: Int32) {
     let mask = nb - 1
     let mut s = h & mask
-    while load32(idx + s * 4) != 0 {
+    while load32(idx + Addr(s) * 4) != 0 {
         s = (s + 1) & mask
     }
-    store32(idx + s * 4, UInt32(i + 1))
+    store32(idx + Addr(s) * 4, UInt32(i + 1))
 }
 
 /// The bucket that names position `i`, whose hash is `h`.
-fn mapBucket(idx: Int32, nb: Int32, h: Int32, i: Int32) -> Int32 {
+fn mapBucket(idx: Addr, nb: Int32, h: Int32, i: Int32) -> Int32 {
     let mask = nb - 1
     let mut s = h & mask
-    while Int32(load32(idx + s * 4)) != i + 1 {
+    while Int32(load32(idx + Addr(s) * 4)) != i + 1 {
         s = (s + 1) & mask
     }
     return s
@@ -829,14 +867,14 @@ fn mapBucket(idx: Int32, nb: Int32, h: Int32, i: Int32) -> Int32 {
 /// `map_append`: takes the next position of the map at `hdr` for a key it does
 /// not hold, whose stored hash is `h`, and returns it. The emitter stores the
 /// key, of `ks` bytes, and the value, of `esz`.
-export fn mapAppend(hdr: Int32, h: Int32, ks: Int32, esz: Int32) -> Int32 {
+export fn mapAppend(hdr: Addr, h: Int32, ks: Addr, esz: Addr) -> Int32 {
     if load32At(hdr, "Map.used") == load32At(hdr, "Map.cap") {
         mapReserve(hdr, ks, esz)
     }
     let i = Int32(load32At(hdr, "Map.used"))
     let nb = Int32(load32At(hdr, "Map.cap")) * 2
-    let idx = Int32(load32At(hdr, "Map.idx"))
-    store32(idx + (nb + i) * 4, UInt32(h))
+    let idx = loadAddrAt(hdr, "Map.idx")
+    store32(idx + Addr(nb + i) * 4, UInt32(h))
     mapPut(idx, nb, h, i)
     store32At(hdr, "Map.used", UInt32(i + 1))
     store64At(hdr, "Map.len", load64At(hdr, "Map.len") + 1)
@@ -846,7 +884,7 @@ export fn mapAppend(hdr: Int32, h: Int32, ks: Int32, esz: Int32) -> Int32 {
 /// Makes room in the map at `hdr`, which has no free position: closes its holes,
 /// and grows it unless they were a quarter of it. A quarter keeps the entries
 /// moved per insert under four. Capacity goes 0 to 4, then doubles.
-fn mapReserve(hdr: Int32, ks: Int32, esz: Int32) {
+fn mapReserve(hdr: Addr, ks: Addr, esz: Addr) {
     mapSettle(hdr, ks, esz)
     let len = Int32(load64At(hdr, "Map.len"))
     let cap = Int32(load32At(hdr, "Map.cap"))
@@ -859,62 +897,62 @@ fn mapReserve(hdr: Int32, ks: Int32, esz: Int32) {
     }
     // In 64 bits: the product may not fit 32; `malloc` judges it.
     let nk = malloc(Int64(nc) * Int64(ks))
-    let ok = Int32(load32At(hdr, "Map.keys"))
-    copy(nk, ok, len * ks)
+    let ok = loadAddrAt(hdr, "Map.keys")
+    copy(nk, ok, Addr(len) * ks)
     free(ok)
-    store32At(hdr, "Map.keys", UInt32(nk))
+    storeAddrAt(hdr, "Map.keys", nk)
     let nv = malloc(Int64(nc) * Int64(esz))
-    let ov = Int32(load32At(hdr, "Map.vals"))
-    copy(nv, ov, len * esz)
+    let ov = loadAddrAt(hdr, "Map.vals")
+    copy(nv, ov, Addr(len) * esz)
     free(ov)
-    store32At(hdr, "Map.vals", UInt32(nv))
+    storeAddrAt(hdr, "Map.vals", nv)
     store32At(hdr, "Map.cap", UInt32(nc))
     let ni = malloc(Int64(nc) * 16)
-    let oi = Int32(load32At(hdr, "Map.idx"))
-    fill(ni, 0, nc * 8)
-    let hashes = ni + nc * 8
-    fill(hashes + nc * 4, 0, nc * 4)
-    copy(hashes, oi + cap * 8, len * 4)
+    let oi = loadAddrAt(hdr, "Map.idx")
+    fill(ni, 0, Addr(nc) * 8)
+    let hashes = ni + Addr(nc) * 8
+    fill(hashes + Addr(nc) * 4, 0, Addr(nc) * 4)
+    copy(hashes, oi + Addr(cap) * 8, Addr(len) * 4)
     free(oi)
-    store32At(hdr, "Map.idx", UInt32(ni))
+    storeAddrAt(hdr, "Map.idx", ni)
     let mut i: Int32 = 0
     while i < len {
-        mapPut(ni, nc * 2, Int32(load32(hashes + i * 4)), i)
+        mapPut(ni, nc * 2, Int32(load32(hashes + Addr(i) * 4)), i)
         i = i + 1
     }
 }
 
 /// `map_remove_at`: makes a hole of position `i`, whose key and value the
 /// emitter has released.
-export fn mapRemoveAt(hdr: Int32, ks: Int32, esz: Int32, i: Int32) {
+export fn mapRemoveAt(hdr: Addr, ks: Addr, esz: Addr, i: Int32) {
     let nb = Int32(load32At(hdr, "Map.cap")) * 2
     let mask = nb - 1
-    let idx = Int32(load32At(hdr, "Map.idx"))
-    let hashes = idx + nb * 4
+    let idx = loadAddrAt(hdr, "Map.idx")
+    let hashes = idx + Addr(nb) * 4
     // The probes past the freed bucket must not end at it, so each later bucket
     // of the run whose hash starts at or before it moves back into it.
-    let mut gap = mapBucket(idx, nb, Int32(load32(hashes + i * 4)), i)
+    let mut gap = mapBucket(idx, nb, Int32(load32(hashes + Addr(i) * 4)), i)
     let mut s = (gap + 1) & mask
-    let mut ent = load32(idx + s * 4)
+    let mut ent = load32(idx + Addr(s) * 4)
     while ent != 0 {
-        let home = Int32(load32(hashes + Int32(ent) * 4 - 4))
+        let home = Int32(load32(hashes + Addr(ent) * 4 - 4))
         if ((s - home) & mask) >= ((s - gap) & mask) {
-            store32(idx + gap * 4, ent)
+            store32(idx + Addr(gap) * 4, ent)
             gap = s
         }
         s = (s + 1) & mask
-        ent = load32(idx + s * 4)
+        ent = load32(idx + Addr(s) * 4)
     }
-    store32(idx + gap * 4, 0)
-    store32(hashes + i * 4, 0)
+    store32(idx + Addr(gap) * 4, 0)
+    store32(hashes + Addr(i) * 4, 0)
     let len = Int32(load64At(hdr, "Map.len")) - 1
     let mut used = Int32(load32At(hdr, "Map.used"))
     store64At(hdr, "Map.len", UInt64(Int64(len)))
-    while used > 0 && load32(hashes + used * 4 - 4) == 0 {
+    while used > 0 && load32(hashes + Addr(used) * 4 - 4) == 0 {
         used = used - 1
     }
     store32At(hdr, "Map.used", UInt32(used))
-    mapForget(hashes + nb * 2, len + 1, i)
+    mapForget(hashes + Addr(nb) * 2, len + 1, i)
     if used - len > len {
         mapSettle(hdr, ks, esz)
     }
@@ -922,13 +960,13 @@ export fn mapRemoveAt(hdr: Int32, ks: Int32, esz: Int32, i: Int32) {
 
 /// How many of the first `n` cells of `order` hold an answer. A walk filled the
 /// last one, and a queue the first few, so the search asks for those first.
-fn mapSeen(order: Int32, n: Int32) -> Int32 {
-    if n == 0 || Int32(load32(order + n * 4 - 4)) > 0 {
+fn mapSeen(order: Addr, n: Int32) -> Int32 {
+    if n == 0 || Int32(load32(order + Addr(n) * 4 - 4)) > 0 {
         return n
     }
     let mut lo: Int32 = 0
     let mut hi: Int32 = 1
-    while hi < n && Int32(load32(order + hi * 4 - 4)) > 0 {
+    while hi < n && Int32(load32(order + Addr(hi) * 4 - 4)) > 0 {
         lo = hi
         hi = hi * 2
     }
@@ -939,7 +977,7 @@ fn mapSeen(order: Int32, n: Int32) -> Int32 {
     hi = hi - 1
     while lo < hi {
         let mid = (lo + hi) / 2
-        if Int32(load32(order + mid * 4)) > 0 {
+        if Int32(load32(order + Addr(mid) * 4)) > 0 {
             lo = mid + 1
         } else {
             hi = mid
@@ -951,16 +989,16 @@ fn mapSeen(order: Int32, n: Int32) -> Int32 {
 /// Empties the cells of `order` that name position `i` or a later one, in a map
 /// of `len` entries, the one at `i` included. A read filled each cell, so it paid
 /// for this.
-fn mapForget(order: Int32, len: Int32, i: Int32) {
+fn mapForget(order: Addr, len: Int32, i: Int32) {
     let mut n = mapSeen(order, len)
     let mut from: Int32 = 0
     if n < len {
-        from = Int32(load32(order + n * 4)) & 0x7fff_ffff
-        store32(order + n * 4, 0)
+        from = Int32(load32(order + Addr(n) * 4)) & 0x7fff_ffff
+        store32(order + Addr(n) * 4, 0)
     }
-    while n > 0 && Int32(load32(order + n * 4 - 4)) > i {
+    while n > 0 && Int32(load32(order + Addr(n) * 4 - 4)) > i {
         n = n - 1
-        store32(order + n * 4, 0)
+        store32(order + Addr(n) * 4, 0)
         from = i
     }
     // `mapSettle` moves the entries before a start that is already there.
@@ -970,30 +1008,30 @@ fn mapForget(order: Int32, len: Int32, i: Int32) {
     // Only an entry that is there starts its search here: a later one may take a
     // position before `from` that is free again.
     if n < len - 1 {
-        store32(order + n * 4, UInt32(from) | 0x8000_0000)
+        store32(order + Addr(n) * 4, UInt32(from) | 0x8000_0000)
     }
 }
 
 /// `map_nth`: the position of entry `i` of the map at `hdr`, which has holes and
 /// more than `i` entries. Entries read in order cost constant time each, and a
 /// removal costs a later read at most the entries after it.
-export fn mapNth(hdr: Int32, i: Int32) -> Int32 {
-    let hashes = Int32(load32At(hdr, "Map.idx")) + Int32(load32At(hdr, "Map.cap")) * 8
-    let order = hashes + Int32(load32At(hdr, "Map.cap")) * 4
-    let mut next = Int32(load32(order + i * 4))
+export fn mapNth(hdr: Addr, i: Int32) -> Int32 {
+    let hashes = loadAddrAt(hdr, "Map.idx") + Addr(load32At(hdr, "Map.cap")) * 8
+    let order = hashes + Addr(load32At(hdr, "Map.cap")) * 4
+    let mut next = Int32(load32(order + Addr(i) * 4))
     if next <= 0 {
         let mut n = mapSeen(order, i)
-        let start = Int32(load32(order + n * 4))
+        let start = Int32(load32(order + Addr(n) * 4))
         next = 0
         if start < 0 {
             next = start & 0x7fff_ffff
         }
-        if n > 0 && Int32(load32(order + n * 4 - 4)) > next {
-            next = Int32(load32(order + n * 4 - 4))
+        if n > 0 && Int32(load32(order + Addr(n) * 4 - 4)) > next {
+            next = Int32(load32(order + Addr(n) * 4 - 4))
         }
         while n <= i {
             next = mapRun(hashes, next) + 1
-            store32(order + n * 4, UInt32(next))
+            store32(order + Addr(n) * 4, UInt32(next))
             n = n + 1
         }
     }
@@ -1002,44 +1040,44 @@ export fn mapNth(hdr: Int32, i: Int32) -> Int32 {
 
 /// `map_settle`: closes the holes of the map at `hdr`, moving each run of entries
 /// down in both columns, so positions `0..len` are the entries.
-export fn mapSettle(hdr: Int32, ks: Int32, esz: Int32) {
+export fn mapSettle(hdr: Addr, ks: Addr, esz: Addr) {
     let used = Int32(load32At(hdr, "Map.used"))
     let len = Int32(load64At(hdr, "Map.len"))
     if used == len {
         return
     }
     let nb = Int32(load32At(hdr, "Map.cap")) * 2
-    let keys = Int32(load32At(hdr, "Map.keys"))
-    let vals = Int32(load32At(hdr, "Map.vals"))
-    let idx = Int32(load32At(hdr, "Map.idx"))
-    let hashes = idx + nb * 4
-    mapForget(hashes + nb * 2, len, 0)
+    let keys = loadAddrAt(hdr, "Map.keys")
+    let vals = loadAddrAt(hdr, "Map.vals")
+    let idx = loadAddrAt(hdr, "Map.idx")
+    let hashes = idx + Addr(nb) * 4
+    mapForget(hashes + Addr(nb) * 2, len, 0)
     let mut to: Int32 = 0
     let mut from: Int32 = 0
     while to < len {
         from = mapRun(hashes, from)
         let start = from
         let first = to
-        while from < used && load32(hashes + from * 4) != 0 {
-            let h = Int32(load32(hashes + from * 4))
+        while from < used && load32(hashes + Addr(from) * 4) != 0 {
+            let h = Int32(load32(hashes + Addr(from) * 4))
             // An entry already moved names a position below this one, so one
             // bucket names this position.
-            store32(idx + mapBucket(idx, nb, h, from) * 4, UInt32(to + 1))
-            store32(hashes + to * 4, UInt32(h))
+            store32(idx + Addr(mapBucket(idx, nb, h, from)) * 4, UInt32(to + 1))
+            store32(hashes + Addr(to) * 4, UInt32(h))
             to = to + 1
             from = from + 1
         }
-        copy(keys + first * ks, keys + start * ks, (to - first) * ks)
-        copy(vals + first * esz, vals + start * esz, (to - first) * esz)
+        copy(keys + Addr(first) * ks, keys + Addr(start) * ks, Addr(to - first) * ks)
+        copy(vals + Addr(first) * esz, vals + Addr(start) * esz, Addr(to - first) * esz)
     }
     store32At(hdr, "Map.used", UInt32(len))
 }
 
 /// The first position from `i` that is no hole; one follows, because the last
 /// taken position is an entry.
-fn mapRun(hashes: Int32, i: Int32) -> Int32 {
+fn mapRun(hashes: Addr, i: Int32) -> Int32 {
     let mut at = i
-    while load32(hashes + at * 4) == 0 {
+    while load32(hashes + Addr(at) * 4) == 0 {
         at = at + 1
     }
     return at
@@ -1047,22 +1085,22 @@ fn mapRun(hashes: Int32, i: Int32) -> Int32 {
 
 /// `map_keys_copy`: the keys copied into an `Array` block of their own. The
 /// emitter copies keys that own heap afterwards.
-export fn mapKeysCopy(hdr: Int32, ks: Int32) -> Int32 {
+export fn mapKeysCopy(hdr: Addr, ks: Addr) -> Addr {
     let len = Int32(load64At(hdr, "Map.len"))
     let used = Int32(load32At(hdr, "Map.used"))
-    let keys = Int32(load32At(hdr, "Map.keys"))
+    let keys = loadAddrAt(hdr, "Map.keys")
     let h = arrBlock(Int64(len), ks)
     store64At(h, "Array.len", UInt64(len))
     if used == len {
-        copy(h + 16, keys, len * ks)
+        copy(h + 16, keys, Addr(len) * ks)
         return h
     }
-    let hashes = Int32(load32At(hdr, "Map.idx")) + Int32(load32At(hdr, "Map.cap")) * 8
+    let hashes = loadAddrAt(hdr, "Map.idx") + Addr(load32At(hdr, "Map.cap")) * 8
     let mut to: Int32 = 0
     let mut from: Int32 = 0
     while to < len {
         from = mapRun(hashes, from)
-        copy(h + 16 + to * ks, keys + from * ks, ks)
+        copy(h + 16 + Addr(to) * ks, keys + Addr(from) * ks, ks)
         to = to + 1
         from = from + 1
     }
@@ -1090,7 +1128,7 @@ export fn mapKeysCopy(hdr: Int32, ks: Int32) -> Int32 {
 // site.
 
 /// A fresh block with room for `cap` elements of `stride` bytes and `len` 0.
-fn arrBlock(cap: Int64, stride: Int32) -> Int32 {
+fn arrBlock(cap: Int64, stride: Addr) -> Addr {
     let h = malloc(16 + cap * Int64(stride))
     store64At(h, "Array.len", 0)
     store64At(h, "Array.cap", UInt64(cap))
@@ -1101,20 +1139,20 @@ fn arrBlock(cap: Int64, stride: Int32) -> Int32 {
 /// block of twice the capacity, or four. The emitter tests for room, stores the
 /// length and the element, and frees `h`: after the store where the element is
 /// read from memory, which may be `h` itself (`xs.push(xs[0])` of a record).
-export fn arrGrow(h: Int32, stride: Int32) -> Int32 {
+export fn arrGrow(h: Addr, stride: Addr) -> Addr {
     let len = load64At(h, "Array.len")
     let mut cap: UInt64 = 4
     if len != 0 {
         cap = len * 2
     }
     let grown = arrBlock(Int64(cap), stride)
-    copy(grown + 16, h + 16, Int32(len) * stride)
+    copy(grown + 16, h + 16, Addr(len) * stride)
     return grown
 }
 
 /// `push` on the `BoundedArray<T, n>` at `at`, all but the element: counts it
 /// and returns its index. One that holds `n` elements has no slot left.
-export fn boundedPush(at: Int32, n: Int64) -> Int64 {
+export fn boundedPush(at: Addr, n: Int64) -> Int64 {
     let len = Int64(load64At(at, "BoundedArray.len"))
     if len >= n {
         panic("push: the BoundedArray is full")
@@ -1124,7 +1162,7 @@ export fn boundedPush(at: Int32, n: Int64) -> Int64 {
 }
 
 /// `reserve`: room for `n` more elements, grown once to exactly `len + n`.
-export fn arrReserve(h: Int32, stride: Int32, n: Int64) -> Int32 {
+export fn arrReserve(h: Addr, stride: Addr, n: Int64) -> Addr {
     let len = Int64(load64At(h, "Array.len"))
     let need = len + n
     if need <= Int64(load64At(h, "Array.cap")) {
@@ -1135,7 +1173,7 @@ export fn arrReserve(h: Int32, stride: Int32, n: Int64) -> Int32 {
         panic("out of memory")
     }
     let grown = arrBlock(need, stride)
-    copy(grown + 16, h + 16, Int32(len) * stride)
+    copy(grown + 16, h + 16, Addr(len) * stride)
     store64At(grown, "Array.len", UInt64(len))
     free(h)
     return grown
@@ -1144,7 +1182,7 @@ export fn arrReserve(h: Int32, stride: Int32, n: Int64) -> Int32 {
 /// `append`: the elements of the block `x` after the receiver's; one growth
 /// to the larger of `cap * 2` and the need. The caller frees `x`, which is
 /// never the receiver, because `append` consumes it.
-export fn arrAppend(h: Int32, stride: Int32, x: Int32) -> Int32 {
+export fn arrAppend(h: Addr, stride: Addr, x: Addr) -> Addr {
     let xlen = Int64(load64At(x, "Array.len"))
     if xlen == 0 {
         return h
@@ -1159,17 +1197,17 @@ export fn arrAppend(h: Int32, stride: Int32, x: Int32) -> Int32 {
             nc = need
         }
         r = arrBlock(nc, stride)
-        copy(r + 16, h + 16, Int32(len) * stride)
+        copy(r + 16, h + 16, Addr(len) * stride)
         free(h)
     }
-    copy(r + 16 + Int32(len) * stride, x + 16, Int32(xlen) * stride)
+    copy(r + 16 + Addr(len) * stride, x + 16, Addr(xlen) * stride)
     store64At(r, "Array.len", UInt64(need))
     return r
 }
 
 /// `copyFrom`: the receiver's block refilled with the elements of `x`. Grows
 /// without copying the dead contents; a self-copy moves nothing.
-export fn arrCopyFrom(h: Int32, stride: Int32, x: Int32) -> Int32 {
+export fn arrCopyFrom(h: Addr, stride: Addr, x: Addr) -> Addr {
     let xlen = Int64(load64At(x, "Array.len"))
     let mut r = h
     if xlen > Int64(load64At(h, "Array.cap")) {
@@ -1177,7 +1215,7 @@ export fn arrCopyFrom(h: Int32, stride: Int32, x: Int32) -> Int32 {
         r = arrBlock(xlen, stride)
     }
     if x != r {
-        copy(r + 16, x + 16, Int32(xlen) * stride)
+        copy(r + 16, x + 16, Addr(xlen) * stride)
     }
     // A `cap` of 0 is the empty array's header, which nothing writes.
     if r != 0 {
@@ -1187,7 +1225,7 @@ export fn arrCopyFrom(h: Int32, stride: Int32, x: Int32) -> Int32 {
 }
 
 /// `clear`: the length zeroed; block and capacity are kept for the next fill.
-export fn arrClear(h: Int32) {
+export fn arrClear(h: Addr) {
     if h != 0 {
         store64At(h, "Array.len", 0)
     }
@@ -1196,10 +1234,10 @@ export fn arrClear(h: Int32) {
 /// `bytes(s, from, to)`: the string's bytes `from..to`, copied into a fresh
 /// `Array<UInt8>`, returned as its block. The caller guarantees
 /// `0 <= from <= to <= s.byteLength`.
-export fn bytesOf(s: Int32, from: Int64, to: Int64) -> Int32 {
+export fn bytesOf(s: Addr, from: Int64, to: Int64) -> Addr {
     let n = to - from
     let h = arrBlock(n, 1)
-    copy(h + 16, s + 16 + Int32(from), Int32(n))
+    copy(h + 16, s + 16 + Addr(from), Addr(n))
     store64At(h, "Array.len", UInt64(n))
     return h
 }
@@ -1208,19 +1246,19 @@ export fn bytesOf(s: Int32, from: Int64, to: Int64) -> Int32 {
 /// `None` if `from` or `to` is a continuation byte. The caller guarantees
 /// `0 <= from <= to <= s.byteLength`. Cut at character boundaries, valid UTF-8
 /// with no NUL stays so, so the copy runs no check.
-export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
+export fn strOf(s: Addr, from: Int64, to: Int64) -> Option<Int64> {
     let n = Int64(load64At(s, "Array.len"))
     let b = s + 16
-    if from < n && (load8(b + Int32(from)) & 192) == 128 {
+    if from < n && (load8(b + Addr(from)) & 192) == 128 {
         return None
     }
-    if to < n && (load8(b + Int32(to)) & 192) == 128 {
+    if to < n && (load8(b + Addr(to)) & 192) == 128 {
         return None
     }
-    let len = Int32(to - from)
+    let len = Addr(to - from)
     let buf = strNew(len, len)
-    copy(buf + 16, b + Int32(from), len)
-    return Some(Int64(UInt32(buf)))
+    copy(buf + 16, b + Addr(from), len)
+    return Some(Int64(UAddr(buf)))
 }
 
 // I/O, over the host imports `std/mem` declares. The `@.io.*` wording is never
@@ -1228,27 +1266,8 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 // `io_message_parts` and passes them in. A `dest` is the caller's slot for an
 // aggregate the emitter reads back.
 //
-// State that outlives a call, and scratch a host import writes through, lives
-// in cells after the allocator's 480 bytes; this module has no module state
-// (an initializer running after a top-level `let` printed would reset the
-// buffer). Offsets from `heapBase()`, all zeroed by the engine:
-//
-//   480    stdout buffer, 4,096 bytes    `writeAll` gathers fd 1 here
-//   4576   stdout position
-//   4580   stdin buffer, 4,096 bytes     `readLineV` scatters fd 0 from here
-//   8676   stdin length                  what the last `fd_read` returned
-//   8680   stdin position                the next byte
-//   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
-//   8688   how far a moved value lies     the emitter's (`MOVED_BY` in `direct.rs`)
-//   8692   one byte: the newline `printStr` writes
-//   8693   one byte: whether `exitV` ends the program
-//   8696   32 bytes of scratch for the host imports' out-parameters
-//   8728   the fixed clock's monotonic counter, an `Int64`
-//   8736   the emitter's `MEMORY_NUMBER`, then 28 bytes of digits, written backwards (`digitsAt`)
-//   8768   the allocator's first block
-//
-// One host call is in flight at a time, so the scratch is never shared. Both
-// buffers save a syscall per byte or line (reverse-complement, fasta).
+// `Heap` states the cells that outlive a call. Both buffers save a syscall per byte
+// or line (reverse-complement, fasta).
 //
 // Rights and flags are the preview1 witx's: `right::fd_read` 2,
 // `right::fd_sync` 16, `right::fd_write` 64, `right::fd_readdir` 16384;
@@ -1257,20 +1276,30 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 // not POSIX's 18. A `dirent` is a 24-byte header (`d_next: u64, d_ino: u64,
 // d_namlen: u32, d_type: u8`, three bytes of padding), then the name.
 
+/// A run of bytes `fd_write` or `fd_read` moves, and how many it moved.
+intrinsic type Transfer { at: Addr, len: Addr, done: Addr }
+
+/// Two sizes a host answers: how many strings, and the bytes of them all.
+intrinsic type Sizes { count: Addr, bytes: Addr }
+
+/// The interned halves of a wording around the value it names; the second is 0 for a
+/// trap that names none.
+intrinsic type Wording { before: Addr, after: Addr }
+
 /// Writes `n` bytes at `p` to `fd` in as many `fd_write`s as it takes. Zero
 /// when every byte went; else the errno, or 1 for a write that moved nothing.
-fn drain(fd: Int32, p: Int32, n: Int32) -> Int32 {
-    let iov = heapBase() + 8696
+fn drain(fd: Int32, p: Addr, n: Addr) -> Int32 {
+    let iov = partAt(heapBase(), "Heap.scratch")
     let mut q = p
     let mut left = n
     while left != 0 {
-        store32(iov, UInt32(q))
-        store32(iov + 4, UInt32(left))
-        let e = fdWrite(fd, iov, 1, iov + 8)
+        storeAddrAt(iov, "Transfer.at", q)
+        storeAddrAt(iov, "Transfer.len", left)
+        let e = fdWrite(fd, iov, 1, partAt(iov, "Transfer.done"))
         if e != 0 {
             return e
         }
-        let w = Int32(load32(iov + 8))
+        let w = loadAddrAt(iov, "Transfer.done")
         if w == 0 {
             return 1
         }
@@ -1285,19 +1314,19 @@ fn drain(fd: Int32, p: Int32, n: Int32) -> Int32 {
 /// is gathered; any other write flushes the buffer first, so order holds
 /// against stderr and files. A trap writes fd 2 before exiting, which flushes;
 /// `_start` flushes with a zero-length write to fd 2.
-export fn writeAll(fd: Int32, p: Int32, n: Int32) -> Int32 {
+export fn writeAll(fd: Int32, p: Addr, n: Addr) -> Int32 {
     let base = heapBase()
-    let buffered = fd == 1 && UInt32(n) < 4096
+    let buffered = fd == 1 && UAddr(n) < 4096
     let mut st: Int32 = 0
-    let pos = Int32(load32(base + 4576))
-    if pos != 0 && (!buffered || UInt32(pos + n) > 4096) {
-        store32(base + 4576, 0)
-        st = drain(1, base + 480, pos)
+    let pos = Addr(load32At(base, "Heap.outLen"))
+    if pos != 0 && (!buffered || UAddr(pos + n) > 4096) {
+        store32At(base, "Heap.outLen", 0)
+        st = drain(1, partAt(base, "Heap.out"), pos)
     }
     if buffered {
-        let at = Int32(load32(base + 4576))
-        copy(base + 480 + at, p, n)
-        store32(base + 4576, UInt32(at + n))
+        let at = Addr(load32At(base, "Heap.outLen"))
+        copy(partAt(base, "Heap.out") + at, p, n)
+        store32At(base, "Heap.outLen", UInt32(at + n))
     } else {
         let s2 = drain(fd, p, n)
         if s2 != 0 {
@@ -1308,18 +1337,18 @@ export fn writeAll(fd: Int32, p: Int32, n: Int32) -> Int32 {
 }
 
 /// `print_str`: the bytes, then a newline.
-export fn printStr(s: Int32) {
+export fn printStr(s: Addr) {
     let base = heapBase()
     writeStr(1, s)
-    store8(base + 8692, '\n')
-    writeAll(1, base + 8692, 1)
+    store8At(base, "Heap.newline", '\n')
+    writeAll(1, partAt(base, "Heap.newline"), 1)
 }
 
 /// `printError`: the bytes of `line` and a newline in one write to fd 2, so
 /// lines of two programs that share it never mix.
 export fn printErrorV(line: String) {
     let s = addr(line)
-    let n = Int32(load64At(s, "Array.len"))
+    let n = Addr(load64At(s, "Array.len"))
     let out = strNew(n + 1, n + 1)
     copy(out + 16, s + 16, n)
     store8(out + 16 + n, '\n')
@@ -1333,33 +1362,33 @@ export fn printErrorV(line: String) {
 /// The environment is read once and held for the process's life, because
 /// answers point into it and a clock read in a loop would otherwise grow the
 /// heap until `malloc` traps. The pointer array and count live in the dead
-/// class heads at +4 and +8; zero means not read yet. A failing
+/// `Heap.env` and `Heap.envs`; zero means not read yet. A failing
 /// `environ_sizes_get` caches nothing.
-export fn envGet(key: Int32) -> Int32 {
+export fn envGet(key: Addr) -> Addr {
     let base = heapBase()
-    if load32(base + 4) == 0 {
-        let sc = base + 8696
-        store32(sc, 0)
-        store32(sc + 4, 0)
-        if environSizesGet(sc, sc + 4) != 0 {
+    if loadAddrAt(base, "Heap.env") == 0 {
+        let sc = partAt(base, "Heap.scratch")
+        storeAddrAt(sc, "Sizes.count", 0)
+        storeAddrAt(sc, "Sizes.bytes", 0)
+        if environSizesGet(sc, partAt(sc, "Sizes.bytes")) != 0 {
             return 0
         }
-        let n = Int32(load32(sc))
-        let pa = malloc(Int64((n << 2) + 8))
-        let blob = malloc(Int64(Int32(load32(sc + 4)) + 1))
+        let n = loadAddrAt(sc, "Sizes.count")
+        let pa = malloc(Int64((n << addrShift()) + 8))
+        let blob = malloc(Int64(loadAddrAt(sc, "Sizes.bytes") + 1))
         auditForget(pa)
         auditForget(blob)
         environGet(pa, blob)
-        store32(base + 4, UInt32(pa))
-        store32(base + 8, UInt32(n))
+        storeAddrAt(base, "Heap.env", pa)
+        storeAddrAt(base, "Heap.envs", n)
     }
-    let ptrs = Int32(load32(base + 4))
-    let cnt = Int32(load32(base + 8))
-    let mut i: Int32 = 0
-    while UInt32(i) < UInt32(cnt) {
-        let e = Int32(load32(ptrs + (i << 2)))
+    let ptrs = loadAddrAt(base, "Heap.env")
+    let cnt = loadAddrAt(base, "Heap.envs")
+    let mut i: Addr = 0
+    while UAddr(i) < UAddr(cnt) {
+        let e = loadAddr(ptrs + (i << addrShift()))
         if starts(e, key) {
-            return e + Int32(load64At(key, "Array.len"))
+            return e + Addr(load64At(key, "Array.len"))
         }
         i = i + 1
     }
@@ -1372,21 +1401,21 @@ export fn envGet(key: Int32) -> Int32 {
 export fn exitV(code: Int64) {
     let base = heapBase()
     writeAll(2, base, 0)
-    store8(base + 8693, 1)
+    store8At(base, "Heap.exiting", 1)
     procExit(Int32(code & 255))
 }
 
 /// Whether `exitV` ends the program.
 export fn exited() -> Bool {
-    return load8(heapBase() + 8693) != 0
+    return load8At(heapBase(), "Heap.exiting") != 0
 }
 
 /// `env`: a copy of the value of the variable `name`. A name that holds a `=`
 /// names no variable, though `envGet` would match one by its value's start.
 export fn envV(name: String) -> Option<String> {
     let nm = addr(name)
-    let len = Int32(load64At(nm, "Array.len"))
-    let mut i: Int32 = 0
+    let len = Addr(load64At(nm, "Array.len"))
+    let mut i: Addr = 0
     while i < len {
         if load8(nm + 16 + i) == '=' {
             return None
@@ -1410,7 +1439,7 @@ export fn envV(name: String) -> Option<String> {
 
 /// The injected value `key` names when set and non-empty, else 0; an empty
 /// value falls through to the real host.
-fn injected(key: Int32) -> Int32 {
+fn injected(key: Addr) -> Addr {
     let e = envGet(key)
     if e != 0 && load8(e) != 0 {
         return e
@@ -1420,12 +1449,12 @@ fn injected(key: Int32) -> Int32 {
 
 /// `now_millis`: epoch milliseconds, or `VYRN_FIXED_TIME` when set. A failing
 /// clock reads 0.
-export fn nowMillis(fixedTime: Int32) -> Int64 {
+export fn nowMillis(fixedTime: Addr) -> Int64 {
     let e = injected(fixedTime)
     if e != 0 {
         return strI64(e)
     }
-    let out = heapBase() + 8696
+    let out = partAt(heapBase(), "Heap.scratch")
     if clockTimeGet(0, 1000000, out) != 0 {
         return 0
     }
@@ -1434,14 +1463,14 @@ export fn nowMillis(fixedTime: Int32) -> Int64 {
 
 /// `mono_nanos`: monotonic nanoseconds. Under a fixed clock, the interpreter's
 /// `1e9 + n * 1e6` for the n-th call, so engines agree byte for byte.
-export fn monoNanos(fixedTime: Int32) -> Int64 {
+export fn monoNanos(fixedTime: Addr) -> Int64 {
     let base = heapBase()
     if injected(fixedTime) != 0 {
-        let n = Int64(load64(base + 8728))
-        store64(base + 8728, UInt64(n + 1))
+        let n = Int64(load64At(base, "Heap.ticks"))
+        store64At(base, "Heap.ticks", UInt64(n + 1))
         return n * 1000000 + 1000000000
     }
-    let out = base + 8696
+    let out = partAt(base, "Heap.scratch")
     clockTimeGet(1, 1000, out)
     return Int64(load64(out))
 }
@@ -1449,15 +1478,15 @@ export fn monoNanos(fixedTime: Int32) -> Int64 {
 /// `n` bytes at `at` from the host's CSPRNG, in runs of the 65,536 a page's
 /// `getRandomValues` fills at most. A host that has none stops the program: a
 /// secret made of what the memory held is worse than no answer.
-fn entropy(at: Int32, n: Int32) {
-    let mut done: Int32 = 0
-    while UInt32(done) < UInt32(n) {
+fn entropy(at: Addr, n: Addr) {
+    let mut done: Addr = 0
+    while UAddr(done) < UAddr(n) {
         let left = UInt32(n - done)
         let run: Int32 = if left > 65536 { 65536 } else { Int32(left) }
         if randomGet(at + done, run) != 0 {
             panic("the host gave no random bytes")
         }
-        done = done + run
+        done = done + Addr(run)
     }
 }
 
@@ -1468,18 +1497,18 @@ export fn randomBytesV(n: Int64) -> Array<UInt8> {
         panic("`randomBytes` takes a length of 0 or more")
     }
     let h = arrBlock(n, 1)
-    entropy(h + 16, Int32(n))
+    entropy(h + 16, Addr(n))
     store64At(h, "Array.len", UInt64(n))
     return adopt(h)
 }
 
 /// `random_seed`: eight CSPRNG bytes as an `Int64`, or `VYRN_FIXED_SEED`.
-export fn randomSeedV(fixedSeed: Int32) -> Int64 {
+export fn randomSeedV(fixedSeed: Addr) -> Int64 {
     let e = injected(fixedSeed)
     if e != 0 {
         return strI64(e)
     }
-    let out = heapBase() + 8696
+    let out = partAt(heapBase(), "Heap.scratch")
     entropy(out, 8)
     return Int64(load64(out))
 }
@@ -1489,28 +1518,28 @@ export fn randomSeedV(fixedSeed: Int32) -> Int64 {
 /// into its own String, ascending from `argv[1]` into slot 0, so each slot is
 /// read before it is overwritten. The host's blob is freed; the copies are
 /// never freed. Two words of slack keep the pointer block non-empty.
-fn argsAt() -> Int32 {
-    let sc = heapBase() + 8696
-    store32(sc, 0)
-    store32(sc + 4, 0)
-    argsSizesGet(sc, sc + 4)
-    let cnt = Int32(load32(sc))
-    let blk = malloc(Int64((cnt << 2) + 24))
+fn argsAt() -> Addr {
+    let sc = partAt(heapBase(), "Heap.scratch")
+    storeAddrAt(sc, "Sizes.count", 0)
+    storeAddrAt(sc, "Sizes.bytes", 0)
+    argsSizesGet(sc, partAt(sc, "Sizes.bytes"))
+    let cnt = loadAddrAt(sc, "Sizes.count")
+    let blk = malloc(Int64((cnt << addrShift()) + 24))
     let ptrs = blk + 16
-    let blob = malloc(Int64(Int32(load32(sc + 4)) + 1))
+    let blob = malloc(Int64(loadAddrAt(sc, "Sizes.bytes") + 1))
     argsGet(ptrs, blob)
-    let mut i: Int32 = 1
-    while UInt32(i) < UInt32(cnt) {
-        let e = Int32(load32(ptrs + (i << 2)))
+    let mut i: Addr = 1
+    while UAddr(i) < UAddr(cnt) {
+        let e = loadAddr(ptrs + (i << addrShift()))
         let n = strLen(e)
         let c = strNew(n, n)
         copy(c + 16, e, n)
-        store32(ptrs + ((i - 1) << 2), UInt32(c))
+        storeAddr(ptrs + ((i - 1) << addrShift()), c)
         i = i + 1
     }
     free(blob)
-    let mut n: Int32 = 0
-    if UInt32(cnt) > 1 {
+    let mut n: Addr = 0
+    if UAddr(cnt) > 1 {
         n = cnt - 1
     }
     store64At(blk, "Array.len", UInt64(Int64(n)))
@@ -1531,26 +1560,26 @@ export fn argsV() -> Array<String> {
 /// The payload is the buffer, adopted as the String.
 export fn readLineV() -> Option<String> {
     let base = heapBase()
-    let inBuf = base + 4580
-    let mut pos = Int32(load32(base + 8680))
-    let mut end = Int32(load32(base + 8676))
-    let mut cap: Int32 = 64
-    let mut buf: Int32 = 0
-    let mut len: Int32 = 0
+    let inBuf = partAt(base, "Heap.input")
+    let mut pos = Addr(load32At(base, "Heap.inPos"))
+    let mut end = Addr(load32At(base, "Heap.inLen"))
+    let mut cap: Addr = 64
+    let mut buf: Addr = 0
+    let mut len: Addr = 0
     while true {
-        if UInt32(pos) >= UInt32(end) {
-            let iov = base + 8696
-            store32(iov, UInt32(inBuf))
-            store32(iov + 4, 4096)
-            store32(iov + 8, 0)
+        if UAddr(pos) >= UAddr(end) {
+            let iov = partAt(base, "Heap.scratch")
+            storeAddrAt(iov, "Transfer.at", inBuf)
+            storeAddrAt(iov, "Transfer.len", 4096)
+            storeAddrAt(iov, "Transfer.done", 0)
             // An error and an empty read both answer EOF, and neither may
             // leave the buffer looking full.
             end = 0
-            if fdRead(0, iov, 1, iov + 8) == 0 {
-                end = Int32(load32(iov + 8))
+            if fdRead(0, iov, 1, partAt(iov, "Transfer.done")) == 0 {
+                end = loadAddrAt(iov, "Transfer.done")
             }
             pos = 0
-            store32(base + 8676, UInt32(end))
+            store32At(base, "Heap.inLen", UInt32(end))
             if end == 0 {
                 break
             }
@@ -1560,7 +1589,7 @@ export fn readLineV() -> Option<String> {
         }
         let from = pos
         let mut nl = false
-        while UInt32(pos) < UInt32(end) {
+        while UAddr(pos) < UAddr(end) {
             let c = load8(inBuf + pos)
             if c == '\n' {
                 nl = true
@@ -1569,8 +1598,8 @@ export fn readLineV() -> Option<String> {
             pos = pos + 1
         }
         let n = pos - from
-        if UInt32(len + n) > UInt32(cap) {
-            while UInt32(len + n) > UInt32(cap) {
+        if UAddr(len + n) > UAddr(cap) {
+            while UAddr(len + n) > UAddr(cap) {
                 cap = cap << 1
             }
             let nb = strNew(0, cap)
@@ -1585,7 +1614,7 @@ export fn readLineV() -> Option<String> {
             break
         }
     }
-    store32(base + 8680, UInt32(pos))
+    store32At(base, "Heap.inPos", UInt32(pos))
     if buf == 0 {
         return None
     }
@@ -1607,12 +1636,12 @@ export fn readLineV() -> Option<String> {
 ///
 /// ponytail: no prefix matching against the preopens' names, so an absolute
 /// guest path opens only under a preopen mounted at `/`.
-export fn openAt(path: Int32, oflags: Int32, rights: Int64, fdFlags: Int32) -> Int32 {
-    let plen = Int32(load64At(path, "Array.len"))
-    let sc = heapBase() + 8696
+export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> Int32 {
+    let plen = Addr(load64At(path, "Array.len"))
+    let sc = partAt(heapBase(), "Heap.scratch")
     let mut fd: Int32 = 3
     while fdPrestatGet(fd, sc) == 0 {
-        if pathOpen(fd, 1, path + 16, plen, oflags, rights, 0, fdFlags, sc + 8) == 0 {
+        if pathOpen(fd, 1, path + 16, Int32(plen), oflags, rights, 0, fdFlags, sc + 8) == 0 {
             return Int32(load32(sc + 8))
         }
         fd = fd + 1
@@ -1621,46 +1650,46 @@ export fn openAt(path: Int32, oflags: Int32, rights: Int64, fdFlags: Int32) -> I
 }
 
 /// `read_all`: the whole descriptor as the block of an `Array<UInt8>` with
-/// `cap == len`, its length also in the cell at 8684; 0 on a read error, the
+/// `cap == len`, its length also in `Heap.slurped`; 0 on a read error, the
 /// block freed. A read loop, so a pipe reads like a file; 1,024 bytes, then
 /// doubling.
-fn readAll(fd: Int32) -> Int32 {
+fn readAll(fd: Int32) -> Addr {
     let base = heapBase()
-    let iov = base + 8696
-    let mut cap: Int32 = 1024
-    let mut buf = malloc(Int64(UInt32(cap)) + 16)
-    let mut len: Int32 = 0
+    let iov = partAt(base, "Heap.scratch")
+    let mut cap: Addr = 1024
+    let mut buf = malloc(Int64(UAddr(cap)) + 16)
+    let mut len: Addr = 0
     while true {
-        if UInt32(len) >= UInt32(cap) {
+        if UAddr(len) >= UAddr(cap) {
             // In 64 bits: doubling 2 GiB is 0 in an `Int32`.
-            let nb = malloc(Int64(UInt32(cap)) * 2 + 16)
+            let nb = malloc(Int64(UAddr(cap)) * 2 + 16)
             cap = cap << 1
             copy(nb + 16, buf + 16, len)
             free(buf)
             buf = nb
         }
-        store32(iov, UInt32(buf + 16 + len))
-        store32(iov + 4, UInt32(cap - len))
-        store32(iov + 8, 0)
-        if fdRead(fd, iov, 1, iov + 8) != 0 {
+        storeAddrAt(iov, "Transfer.at", buf + 16 + len)
+        storeAddrAt(iov, "Transfer.len", cap - len)
+        storeAddrAt(iov, "Transfer.done", 0)
+        if fdRead(fd, iov, 1, partAt(iov, "Transfer.done")) != 0 {
             free(buf)
             return 0
         }
-        let got = Int32(load32(iov + 8))
+        let got = loadAddrAt(iov, "Transfer.done")
         if got == 0 {
             break
         }
         len = len + got
     }
-    store64At(buf, "Array.len", UInt64(UInt32(len)))
-    store64At(buf, "Array.cap", UInt64(UInt32(len)))
-    store32(base + 8684, UInt32(len))
+    store64At(buf, "Array.len", UInt64(UAddr(len)))
+    store64At(buf, "Array.cap", UInt64(UAddr(len)))
+    store32At(base, "Heap.slurped", UInt32(len))
     return buf
 }
 
 /// `err3`: one I/O message with the path between the two interned halves, as a
 /// fresh String the `Err` owns.
-fn err3(pre: Int32, mid: Int32, post: Int32) -> Int32 {
+fn err3(pre: Addr, mid: Addr, post: Addr) -> Addr {
     let t = strConcat(pre, mid)
     let r = strConcat(t, post)
     free(t)
@@ -1671,14 +1700,14 @@ fn err3(pre: Int32, mid: Int32, post: Int32) -> Int32 {
 /// wording's position among the `IO` entries with a `%s`, which is the order
 /// `ioTable` lays them out in: 0 readerr, 1 writeerr, 2 utf8err, 3 listerr,
 /// 4 xdeverr, 5 mkdirerr, 6 rmerr.
-fn ioErr(k: Int32, path: Int32) -> Int64 {
-    let t = ioTable() + (k << 3)
-    return Int64(UInt32(err3(Int32(load32(t)), path, Int32(load32(t + 4)))))
+fn ioErr(k: Int32, path: Addr) -> Int64 {
+    let t = ioTable() + Addr(k) * fieldBytes("Wording")
+    return Int64(UAddr(err3(loadAddrAt(t, "Wording.before"), path, loadAddrAt(t, "Wording.after"))))
 }
 
 /// Opens and slurps `path`: the block `readAll` answers, or 0 when the open or
 /// the read failed.
-fn slurpFile(path: Int32) -> Int32 {
+fn slurpFile(path: Addr) -> Addr {
     let fd = openAt(path, 0, 2, 0)
     if fd < 0 {
         return 0
@@ -1691,16 +1720,16 @@ fn slurpFile(path: Int32) -> Int32 {
 /// The slurp under a generation: `genRead` answers `(status << 32) | len` and
 /// stashes the bytes, and `genFetch` copies them into a buffer allocated here,
 /// because the host must not allocate in guest memory. A status other than 0
-/// answers 0; the length goes to 8684. The answer is the block of an `Array<UInt8>` with `cap == len`, which is a
+/// answers 0; the length goes to `Heap.slurped`. The answer is the block of an `Array<UInt8>` with `cap == len`, which is a
 /// String's block too.
-fn slurpGen(path: Int32, mode: Int32) -> Int32 {
+fn slurpGen(path: Addr, mode: Int32) -> Addr {
     let base = heapBase()
     let packed = UInt64(genRead(path, mode))
     if (packed >> 32) != 0 {
         return 0
     }
-    let len = Int32(packed)
-    store32(base + 8684, UInt32(len))
+    let len = Addr(packed)
+    store32At(base, "Heap.slurped", UInt32(len))
     let s = strNew(len, len)
     genFetch(s + 16)
     return s
@@ -1708,17 +1737,17 @@ fn slurpGen(path: Int32, mode: Int32) -> Int32 {
 
 /// `readFile` after the slurp: the UTF-8 check. The block is freed on a
 /// failure.
-fn readFileFrom(path: Int32, buf: Int32) -> Result<Int64, Int64> {
-    let len = Int32(load64At(buf, "Array.len"))
+fn readFileFrom(path: Addr, buf: Addr) -> Result<Int64, Int64> {
+    let len = Addr(load64At(buf, "Array.len"))
     if !utf8Valid(buf + 16, len, utf8Table()) {
         free(buf)
         return Err(ioErr(2, path))
     }
-    return Ok(Int64(UInt32(buf)))
+    return Ok(Int64(UAddr(buf)))
 }
 
 /// `read_file`: `readFile` as a `Result<String, String>`.
-fn readFileAt(path: Int32) -> Result<Int64, Int64> {
+fn readFileAt(path: Addr) -> Result<Int64, Int64> {
     let buf = slurpFile(path)
     if buf == 0 {
         return Err(ioErr(0, path))
@@ -1728,7 +1757,7 @@ fn readFileAt(path: Int32) -> Result<Int64, Int64> {
 
 /// `readFileAt` under a generation, in the host's String read mode, 0
 /// (the text mode of `vyrn-genwasm`'s `serve`).
-fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
+fn readFileGenAt(path: Addr) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 0)
     if buf == 0 {
         return Err(ioErr(0, path))
@@ -1738,28 +1767,28 @@ fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
 
 /// `read_file_bytes`: the slurp without the UTF-8 check. A one-word
 /// array rides in the payload word.
-fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
+fn readFileBytesAt(path: Addr) -> Result<Int64, Int64> {
     let buf = slurpFile(path)
     if buf == 0 {
         return Err(ioErr(0, path))
     }
-    return Ok(Int64(UInt32(buf)))
+    return Ok(Int64(UAddr(buf)))
 }
 
 /// `readFileBytesAt` under a generation, in the host's byte mode, 1.
-fn readFileBytesGenAt(path: Int32) -> Result<Int64, Int64> {
+fn readFileBytesGenAt(path: Addr) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 1)
     if buf == 0 {
         return Err(ioErr(0, path))
     }
-    return Ok(Int64(UInt32(buf)))
+    return Ok(Int64(UAddr(buf)))
 }
 
 /// `write_file_bytes`: the only file writer. Creates the file, truncates it or
 /// with `append` starts at its end, and writes every byte; `Ok` carries 1 (`true`). The open, the write and the
 /// close share one message. The descriptor is closed on every path, and a
 /// failed close fails the write.
-fn writeBytesAt(path: Int32, p: Int32, n: Int32, append: Bool) -> Result<Int64, Int64> {
+fn writeBytesAt(path: Addr, p: Addr, n: Addr, append: Bool) -> Result<Int64, Int64> {
     let fd = if append { openAt(path, 1, 64, 1) } else { openAt(path, 9, 64, 0) }
     if fd < 0 {
         return Err(ioErr(1, path))
@@ -1774,32 +1803,32 @@ fn writeBytesAt(path: Int32, p: Int32, n: Int32, append: Bool) -> Result<Int64, 
 /// `writeFileBytes`: the array's elements and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
+    return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), false))
 }
 
 /// `appendFileBytes`.
 export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
+    return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), true))
 }
 
 /// `write_file`: a String's block is an `Array<UInt8>`'s.
 export fn writeFileV(path: String, s: String) -> Result<Bool, String> {
     let h = addr(s)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
+    return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), false))
 }
 
 /// `appendFile`.
 export fn appendFileV(path: String, s: String) -> Result<Bool, String> {
     let h = addr(s)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
+    return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), true))
 }
 
 /// `writeStdout(bytes)`: `print` for bytes, through the same buffered writer.
 /// Its status is dropped, as `print` drops it.
 export fn writeStdoutV(b: Array<UInt8>) {
     let h = addr(b)
-    writeAll(1, h + 16, Int32(load64At(h, "Array.len")))
+    writeAll(1, h + 16, Addr(load64At(h, "Array.len")))
 }
 
 /// `rename_file`: the atomic overwrite, as a `Result<Bool, String>`.
@@ -1807,14 +1836,14 @@ export fn writeStdoutV(b: Array<UInt8>) {
 /// `errno::xdev` gives `@.io.xdeverr`, any other failure `@.io.writeerr`, both
 /// about the target. A failure is remembered, since a later preopen may still
 /// succeed; no preopen at all is an io failure.
-fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
-    let flen = Int32(load64At(from, "Array.len"))
-    let tlen = Int32(load64At(to, "Array.len"))
-    let sc = heapBase() + 8696
+fn renameAt(from: Addr, to: Addr) -> Result<Int64, Int64> {
+    let flen = Addr(load64At(from, "Array.len"))
+    let tlen = Addr(load64At(to, "Array.len"))
+    let sc = partAt(heapBase(), "Heap.scratch")
     let mut fd: Int32 = 3
     let mut xdev = false
     while fdPrestatGet(fd, sc) == 0 {
-        let e = pathRename(fd, from + 16, flen, fd, to + 16, tlen)
+        let e = pathRename(fd, from + 16, Int32(flen), fd, to + 16, Int32(tlen))
         if e == 0 {
             return Ok(1)
         }
@@ -1834,10 +1863,10 @@ fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
 /// removes a file, 3 writes the filestat at `out`. The answer is 0 or an errno:
 /// `noent` (44) says nothing is there, over a preopen the path leaves, and any
 /// other failure wins over both.
-fn onPath(op: Int32, path: Int32, out: Int32) -> Int32 {
+fn onPath(op: Int32, path: Addr, out: Addr) -> Int32 {
     let p = path + 16
     let n = Int32(load64At(path, "Array.len"))
-    let sc = heapBase() + 8696
+    let sc = partAt(heapBase(), "Heap.scratch")
     let mut fd: Int32 = 3
     let mut worst: Int32 = 76
     while fdPrestatGet(fd, sc) == 0 {
@@ -1864,7 +1893,7 @@ fn onPath(op: Int32, path: Int32, out: Int32) -> Int32 {
 /// `makeDir`: `Ok` carries 0 if `path` is a directory already. The filestat
 /// decides that and not the errno, because a host may refuse for another reason
 /// a directory that exists.
-fn makeDirAt(path: Int32) -> Result<Int64, Int64> {
+fn makeDirAt(path: Addr) -> Result<Int64, Int64> {
     if onPath(0, path, 0) == 0 {
         return Ok(1)
     }
@@ -1879,7 +1908,7 @@ fn makeDirAt(path: Int32) -> Result<Int64, Int64> {
 
 /// `removeDir` and `removeFile`, `op` 1 and 2 of `onPath`: `Ok` carries 0 if
 /// nothing was there.
-fn removeAt(op: Int32, path: Int32) -> Result<Int64, Int64> {
+fn removeAt(op: Int32, path: Addr) -> Result<Int64, Int64> {
     let e = onPath(op, path, 0)
     if e == 0 {
         return Ok(1)
@@ -1893,7 +1922,7 @@ fn removeAt(op: Int32, path: Int32) -> Result<Int64, Int64> {
 /// `statFile`: three words of the filestat, the file type, the size and the
 /// modification time in nanoseconds. The block has the filestat's 64 bytes, and
 /// the words move to its front.
-fn statAt(path: Int32) -> Result<Int64, Int64> {
+fn statAt(path: Addr) -> Result<Int64, Int64> {
     let blk = malloc(80)
     let st = blk + 16
     if onPath(3, path, st) != 0 {
@@ -1905,14 +1934,14 @@ fn statAt(path: Int32) -> Result<Int64, Int64> {
     store64(st + 16, load64(st + 48))
     store64At(blk, "Array.len", 3)
     store64At(blk, "Array.cap", 8)
-    return Ok(Int64(UInt32(blk)))
+    return Ok(Int64(UAddr(blk)))
 }
 
 /// `fsync_file`: the durability step: open, sync, close. The open asks
 /// for write and sync rights (without sync a host may refuse `ENOTCAPABLE`)
 /// and no oflags, so it neither creates nor truncates. Every failure is
 /// `@.io.writeerr` about the path.
-fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
+fn fsyncAt(path: Addr) -> Result<Int64, Int64> {
     let fd = openAt(path, 0, 80, 0)
     if fd < 0 {
         return Err(ioErr(1, path))
@@ -1925,7 +1954,7 @@ fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
 }
 
 /// `readdir_blob`: the directory's entry names joined with `\n`, as the block
-/// of an `Array<UInt8>`, its length at 8684; or 0 when the directory cannot be
+/// of an `Array<UInt8>`, its length in `Heap.slurped`; or 0 when the directory cannot be
 /// read. The encoding is the generator host's, so
 /// `splitNames` takes either. `.` and `..` are dropped; with `kinds` a
 /// directory's name gets a `/`. The order is the host's.
@@ -1936,46 +1965,46 @@ fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
 ///
 /// ponytail: a 4 KiB read buffer, so a name longer than that re-reads
 /// forever; NAME_MAX is 255.
-fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
+fn readdirBlob(path: Addr, kinds: Bool) -> Addr {
     let base = heapBase()
     let fd = openAt(path, 2, 16384, 0)
     if fd < 0 {
         return 0
     }
-    let mut cap: Int32 = 1024
+    let mut cap: Addr = 1024
     let mut buf = malloc(Int64(cap) + 16)
     let rb = malloc(4096)
-    let mut len: Int32 = 0
+    let mut len: Addr = 0
     let mut cookie: Int64 = 0
-    let usedAt = base + 8696
+    let usedAt = partAt(base, "Heap.scratch")
     while true {
         if fdReaddir(fd, rb, 4096, cookie, usedAt) != 0 {
             free(buf)
             buf = 0
             break
         }
-        let used = Int32(load32(usedAt))
-        let mut off: Int32 = 0
-        while UInt32(off + 24) <= UInt32(used) {
+        let used = loadAddr(usedAt)
+        let mut off: Addr = 0
+        while UAddr(off + 24) <= UAddr(used) {
             let ent = rb + off
-            let namlen = Int32(load32(ent + 16))
-            if UInt32(namlen + off + 24) > UInt32(used) {
+            let namlen = Addr(load32(ent + 16))
+            if UAddr(namlen + off + 24) > UAddr(used) {
                 break
             }
             cookie = Int64(load64(ent))
             let dtype = load8(ent + 20)
             let name = ent + 24
             // `.` and `..`: a name of one or two bytes that are all `.`.
-            let dot = UInt32(namlen) <= 2 && load8(name) == '.' && load8(name + namlen - 1) == '.'
+            let dot = UAddr(namlen) <= 2 && load8(name) == '.' && load8(name + namlen - 1) == '.'
             if !dot {
                 // Room for the name, a `/` and the `\n`.
                 let need = namlen + 2 + len
-                if UInt32(need) > UInt32(cap) {
+                if UAddr(need) > UAddr(cap) {
                     cap = cap << 1
-                    if UInt32(cap) <= UInt32(need) {
+                    if UAddr(cap) <= UAddr(need) {
                         cap = need
                     }
-                    let nb = malloc(Int64(UInt32(cap)) + 16)
+                    let nb = malloc(Int64(UAddr(cap)) + 16)
                     copy(nb + 16, buf + 16, len)
                     free(buf)
                     buf = nb
@@ -1991,7 +2020,7 @@ fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
             }
             off = off + 24 + namlen
         }
-        if UInt32(used) < 4096 {
+        if UAddr(used) < 4096 {
             break
         }
     }
@@ -2004,11 +2033,11 @@ fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
     if len != 0 {
         len = len - 1
     }
-    store32(base + 8684, UInt32(len))
+    store32At(base, "Heap.slurped", UInt32(len))
     return buf
 }
 
-fn strCopy(p: Int32, n: Int32) -> Int32 {
+fn strCopy(p: Addr, n: Addr) -> Addr {
     let s = strNew(n, n)
     copy(s + 16, p, n)
     return s
@@ -2022,11 +2051,11 @@ fn strCopy(p: Int32, n: Int32) -> Int32 {
 /// sorts before joining.
 ///
 /// ponytail: insertion sort, quadratic in the listing's length.
-fn splitNames(blob: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
+fn splitNames(blob: Addr, len: Addr, sort: Bool) -> Result<Int64, Int64> {
     let buf = blob + 16
-    let mut n: Int32 = 0
-    let mut i: Int32 = 0
-    while UInt32(i) < UInt32(len) {
+    let mut n: Addr = 0
+    let mut i: Addr = 0
+    while UAddr(i) < UAddr(len) {
         if load8(buf + i) == '\n' {
             n = n + 1
         }
@@ -2039,52 +2068,52 @@ fn splitNames(blob: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
     if room == 0 {
         room = 1
     }
-    let blk = malloc(16 + Int64(room) * 4)
+    let blk = malloc(16 + Int64(room) * Int64(addrBytes()))
     let names = blk + 16
     let mut start = buf
-    let mut k: Int32 = 0
+    let mut k: Addr = 0
     i = 0
-    while UInt32(i) < UInt32(len) {
+    while UAddr(i) < UAddr(len) {
         if load8(buf + i) == '\n' {
-            store32(names + (k << 2), UInt32(strCopy(start, buf + i - start)))
+            storeAddr(names + (k << addrShift()), strCopy(start, buf + i - start))
             k = k + 1
             start = buf + i + 1
         }
         i = i + 1
     }
     if len != 0 {
-        store32(names + (k << 2), UInt32(strCopy(start, buf + len - start)))
+        storeAddr(names + (k << addrShift()), strCopy(start, buf + len - start))
     }
     if sort {
         i = 1
-        while UInt32(i) < UInt32(n) {
-            let own = Int32(load32(names + (i << 2)))
+        while UAddr(i) < UAddr(n) {
+            let own = loadAddr(names + (i << addrShift()))
             k = i
             while k != 0 {
-                let prev = Int32(load32(names + ((k - 1) << 2)))
+                let prev = loadAddr(names + ((k - 1) << addrShift()))
                 if strCmp(prev, own) <= 0 {
                     break
                 }
-                store32(names + (k << 2), UInt32(prev))
+                storeAddr(names + (k << addrShift()), prev)
                 k = k - 1
             }
-            store32(names + (k << 2), UInt32(own))
+            storeAddr(names + (k << addrShift()), own)
             i = i + 1
         }
     }
     free(blob)
-    store64At(blk, "Array.len", UInt64(UInt32(n)))
-    store64At(blk, "Array.cap", UInt64(UInt32(n)))
-    return Ok(Int64(UInt32(blk)))
+    store64At(blk, "Array.len", UInt64(UAddr(n)))
+    store64At(blk, "Array.cap", UInt64(UAddr(n)))
+    return Ok(Int64(UAddr(blk)))
 }
 
 /// `list_dir`: `listDir` and `listDirKinds`, sorted.
-fn listDirAt(path: Int32, kinds: Bool) -> Result<Int64, Int64> {
+fn listDirAt(path: Addr, kinds: Bool) -> Result<Int64, Int64> {
     let buf = readdirBlob(path, kinds)
     if buf == 0 {
         return Err(ioErr(3, path))
     }
-    return splitNames(buf, Int32(load32(heapBase() + 8684)), true)
+    return splitNames(buf, Addr(load32At(heapBase(), "Heap.slurped")), true)
 }
 
 /// `listDirV` under a generation: the listing comes sorted and recorded from
@@ -2092,12 +2121,12 @@ fn listDirAt(path: Int32, kinds: Bool) -> Result<Int64, Int64> {
 /// either engine invalidates the same cache entry. `mode` is `vyrn-genwasm`'s
 /// `MODE_LIST` 2 or `MODE_LIST_KINDS` 4; the host appends the kind `/` before
 /// joining.
-fn listDirGenAt(path: Int32, mode: Int32) -> Result<Int64, Int64> {
+fn listDirGenAt(path: Addr, mode: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, mode)
     if buf == 0 {
         return Err(ioErr(3, path))
     }
-    return splitNames(buf, Int32(load32(heapBase() + 8684)), false)
+    return splitNames(buf, Addr(load32At(heapBase(), "Heap.slurped")), false)
 }
 
 // The I/O builtins' typed faces: `loader::RT_MODULES` routes each call here,
@@ -2175,7 +2204,7 @@ export fn appPathGenV(path: String) -> String {
 /// address of the first. No allocation: a trap must not need the heap to say
 /// why it trapped. The magnitude is taken in `UInt64`, so `Int64.min` prints;
 /// an unsigned value prints its magnitude.
-fn digitsAt(buf: Int32, end: Int32, v: Int64, signed: Bool) -> Int32 {
+fn digitsAt(buf: Addr, end: Addr, v: Int64, signed: Bool) -> Addr {
     let mut u: UInt64 = UInt64(v)
     let neg = signed && v < 0
     if neg {
@@ -2200,7 +2229,7 @@ fn digitsAt(buf: Int32, end: Int32, v: Int64, signed: Bool) -> Int32 {
 /// `print(n: Int64)`: the digits and a newline to fd 1, in one `writeAll`; the
 /// newline sits at the end of the cell.
 export fn printI64(v: Int64, signed: Bool) {
-    let buf = heapBase() + 8736
+    let buf = partAt(heapBase(), "Heap.memory")
     store8(buf + 31, '\n')
     let at = digitsAt(buf, 30, v, signed)
     writeAll(1, at, buf + 32 - at)
@@ -2208,7 +2237,7 @@ export fn printI64(v: Int64, signed: Bool) {
 
 /// `bool_str`: the interned literal itself, not a copy. `print` frees nothing;
 /// `@str` copies at its call site.
-export fn boolStr(v: Bool, t: Int32, f: Int32) -> Int32 {
+export fn boolStr(v: Bool, t: Addr, f: Addr) -> Addr {
     if v {
         return t
     }
@@ -2217,25 +2246,25 @@ export fn boolStr(v: Bool, t: Int32, f: Int32) -> Int32 {
 
 /// `trap(msg)`: the message on fd 2 and exit 1. Not a wasm `unreachable`,
 /// which would print the engine's wording.
-export fn trapV(msg: Int32) {
-    trap(msg + 16, Int32(load64At(msg, "Array.len")))
+export fn trapV(msg: Addr) {
+    trap(msg + 16, Addr(load64At(msg, "Array.len")))
 }
 
 /// `trapAt(rule, v, table)`: the trap table's row `rule`, with `v` between the
 /// halves of a row that has one. `table` is eight rows
 /// of two addresses laid out from `vyrn_frontend::trap::Rule`: the wording
 /// before the value, and after it, or zero for a row with no value.
-export fn trapAt(rule: Int32, v: Int64, table: Int32) {
-    let row = table + (rule << 3)
-    let pre = Int32(load32(row))
-    let post = Int32(load32(row + 4))
+export fn trapAt(rule: Int32, v: Int64, table: Addr) {
+    let row = table + Addr(rule) * fieldBytes("Wording")
+    let pre = loadAddrAt(row, "Wording.before")
+    let post = loadAddrAt(row, "Wording.after")
     if post == 0 {
-        trap(pre + 16, Int32(load64At(pre, "Array.len")))
+        trap(pre + 16, Addr(load64At(pre, "Array.len")))
     }
     writeStr(2, pre)
-    let buf = heapBase() + 8736
+    let buf = partAt(heapBase(), "Heap.memory")
     let at = digitsAt(buf, 31, v, true)
     writeAll(2, at, buf + 32 - at)
-    trap(post + 16, Int32(load64At(post, "Array.len")))
+    trap(post + 16, Addr(load64At(post, "Array.len")))
 }
 import { stringFromBytes } from "std/text"

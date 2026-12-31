@@ -14,10 +14,10 @@ host puts the job's image of `n` bytes.
 ## parRun
 
 ```vyrn
-export extern fn parRun(at: Int32, by: Int32) -> Int64
+export extern fn parRun(image: Int32, by: Int32) -> Int64
 ```
 
-A worker's second call: runs the job whose image lies at `at`, `by` bytes
+A worker's second call: runs the job whose image lies at `image`, `by` bytes
 past where it was made. Its result's image starts at the low half of the
 answer and ends at the high half.
 

@@ -251,8 +251,8 @@ fn header(parts: &[LayoutPart], mut inline: Shape) -> Shape {
 /// The shape of one header part; an `Inline` part holds no bytes of its own.
 fn part(p: LayoutPart) -> Shape {
     match p {
-        LayoutPart::Ptr => Shape::Leaf(Leaf::Ptr),
-        LayoutPart::I64 => Shape::Leaf(Leaf::I64),
+        LayoutPart::One(l) => Shape::Leaf(l),
+        LayoutPart::Many(l, n) => Shape::Array(n, Box::new(Shape::Leaf(l))),
         LayoutPart::Inline => Shape::Void,
     }
 }
@@ -345,25 +345,33 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
     })
 }
 
-/// The offset and size in bytes of the header field `path`, `"Type.field"` as
-/// [`layouts::NAMED`] names it, from the address a value of the type holds;
-/// `None` for a name the table does not hold. The offsets are [`header`]'s
-/// layout.
-pub fn header_part(path: &str) -> Option<(i64, u32)> {
-    // Measured once: the core builder asks once per header access in std.
+/// The layout of each header of [`layouts::NAMED`], measured once: the core builder
+/// asks once per header access in std.
+fn headers() -> &'static [Layout] {
     static HEADERS: OnceLock<Vec<Layout>> = OnceLock::new();
-    let (ty, field) = path.split_once('.')?;
-    let t = layouts::NAMED.iter().position(|(n, ..)| *n == ty)?;
-    let (_, names, parts) = layouts::NAMED[t];
-    let i = names.iter().position(|n| *n == field)?;
-    let l = &HEADERS.get_or_init(|| {
+    HEADERS.get_or_init(|| {
         (layouts::NAMED.iter())
             .map(|(_, _, parts)| header(parts, Shape::Void).layout())
             .collect::<Result<_, _>>()
             .expect("a header of a few words fits in a u32")
-    })[t];
-    let size = part(parts[i]).layout().ok()?.size;
-    Some((i64::from(l.fields[i]), size))
+    })
+}
+
+/// The offset in bytes and the part of the header field `path`, `"Type.field"` as
+/// [`layouts::NAMED`] names it, from the address a value of the type holds;
+/// `None` for a name the table does not hold.
+pub fn header_part(path: &str) -> Option<(u32, LayoutPart)> {
+    let (ty, field) = path.split_once('.')?;
+    let t = layouts::NAMED.iter().position(|(n, ..)| *n == ty)?;
+    let (_, names, parts) = layouts::NAMED[t];
+    let i = names.iter().position(|n| *n == field)?;
+    Some((headers()[t].fields[i], parts[i]))
+}
+
+/// The bytes of the fields of the type `ty` of [`layouts::NAMED`].
+pub fn header_size(ty: &str) -> Option<u32> {
+    let t = layouts::NAMED.iter().position(|(n, ..)| *n == ty)?;
+    Some(headers()[t].size)
 }
 
 /// The header of an `Array`'s heap block: `len` and `cap` at the offsets
@@ -577,19 +585,33 @@ mod tests {
     use super::*;
 
     /// A header part no layout states is a call the emitter refuses where a program
-    /// reaches it; every part `std/runtime` names is a field.
+    /// reaches it; every part the modules over `std/mem` name is a field, and every
+    /// type whose fields they measure is one.
     #[test]
-    fn every_runtime_field_name_has_an_offset() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/runtime.vyrn");
-        let src = std::fs::read_to_string(path).expect("std/runtime");
-        let fields: Vec<&str> = (src.split("At(").skip(1))
-            .filter_map(|s| s.split_once(", \"")?.1.split_once('"').map(|(f, _)| f))
-            .collect();
-        assert!(fields.len() > 60, "{} literals", fields.len());
-        for f in fields {
-            assert!(header_part(f).is_some(), "`{f}` names no header field");
+    fn every_field_name_of_the_runtime_has_an_offset() {
+        let mut fields = 0;
+        for module in ["runtime", "places", "par", "turns"] {
+            let root = env!("CARGO_MANIFEST_DIR");
+            let path = format!("{root}/../../std/{module}.vyrn");
+            let src = std::fs::read_to_string(path).expect("a std module");
+            let literal = |s: &str| s.split_once('"').map(|(f, _)| f.to_string());
+            for s in src.split("fieldBytes(\"").skip(1) {
+                let ty = literal(s).expect("a literal ends");
+                assert!(header_size(&ty).is_some(), "`{ty}` states no fields");
+            }
+            for f in (src.split("At(").skip(1))
+                .filter_map(|s| s.split_once(", \"").and_then(|(_, s)| literal(s)))
+                .filter(|f| f.contains('.') && !f.contains(' '))
+            {
+                assert!(header_part(&f).is_some(), "`{f}` names no header field");
+                fields += 1;
+            }
         }
-        assert_eq!(header_part("Array.cap"), Some((8, 8)));
+        assert!(fields > 150, "{fields} literals");
+        assert_eq!(
+            header_part("Array.cap"),
+            Some((8, LayoutPart::One(Leaf::I64)))
+        );
     }
 
     /// Written out rather than derived, so a change to `shape_of` or to the

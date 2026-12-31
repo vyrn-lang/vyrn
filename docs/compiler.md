@@ -816,8 +816,18 @@ The module's shape:
   `PTR_BYTES` wide. Equal shapes are one representation. Every size is a
   checked `u32`. A built-in header's parts and field indexes come from
   `prelude::layouts`, which a test writes from the `intrinsic type`
-  declarations in std; `header_part` gives a field's offset. A leaf's wasm
-  type, load and store are `wasm.rs`'s.
+  declarations in std; `header_part` gives a field's offset. The runtime's own
+  words are such types too (`Heap`, `Region`), so the emitter reads their
+  offsets there. A leaf's wasm type, load and store are `wasm.rs`'s.
+- Addresses in std: `std/mem` names the type of an address, `Addr`, and its
+  unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. A
+  module over `std/mem` converts a number it adds to one, `p + Addr(n)`, and
+  measures with `addrBytes()`, `fieldBytes("Heap")` and part names, which the
+  core builder writes as constants. `addresses::std_checks_with_addresses_of_64_bits`
+  checks those modules with both types at 64 bits. Three things stay at 32 bits
+  there: a block has at most 2 GiB (`malloc`'s classes), `std/task` keeps a
+  region's arena as two addresses in one `Int64` (`arenaSwap`), and `std/par`
+  answers an image as two in one (`parRun`).
 - Control flow: `St::If`, `St::Loop`, `St::Block` and `St::Switch` map onto
   wasm's `if`, `block` and `loop`, and `break` and `continue` onto `br`. A body never emits `return`, which would skip the frame's
   epilogue; a `return` is a `br` to the body's outer block.
@@ -1011,7 +1021,7 @@ allows, and the floor counts the host itself for no artifact (`sends::hosts_alon
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
 stays where it is. `gpu.c` holds a buffer of the device under the block's address and
 the number of its memory (`held`), which it writes into the memory the first time
-(`MEMORY_NUMBER`), and a run binds that buffer where a span has the
+(`Heap.memory` of `std/runtime`), and a run binds that buffer where a span has the
 address of one, with no copy. `keep` runs the lanes with `keep` set, and the
 elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing

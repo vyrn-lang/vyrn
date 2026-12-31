@@ -608,7 +608,7 @@ mod tests {
         use crate::wasm::ValType::{self, I32, I64};
         use std::collections::BTreeMap;
         let ty = |t: &str| match t.trim() {
-            "Int32" => I32,
+            "Int32" | "Addr" => I32,
             "Int64" => I64,
             t => panic!("`{t}` is not a wasi type"),
         };
