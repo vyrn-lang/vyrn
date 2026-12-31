@@ -95,11 +95,6 @@ impl Given {
         let linked: HashMap<(&str, &str), &str> = (program.spellings.decls.iter())
             .map(|(l, (w, m))| ((w.as_str(), m.as_str()), l.as_str()))
             .collect();
-        // A short function is linked under its full one's name.
-        let link = |w: &str, m: &str| -> String {
-            let full = vyrn_frontend::ast::full_name(w).unwrap_or(w);
-            linked.get(&(full, m)).unwrap_or(&full).to_string() + &w[full.len()..]
-        };
         let mut entries: BTreeMap<&str, (Arc<Entry>, HashMap<String, Name>)> = BTreeMap::new();
         for f in &given {
             let m = f.module.as_deref().expect("a given function is imported");
@@ -111,8 +106,8 @@ impl Given {
                 };
                 let names: HashMap<String, Name> = (e.homes())
                     .filter_map(|(own, w, m)| {
-                        let to = link(w, m);
-                        (to != own).then(|| (own.to_string(), to.as_str().into()))
+                        let to = linked_name(&linked, w, m);
+                        (to != own).then(|| (own.to_string(), (&*to).into()))
                     })
                     .collect();
                 for s in &e.sources {
@@ -213,11 +208,32 @@ impl Given {
     }
 }
 
+/// The name the program links `w` of the module `m` under: a short function
+/// ([`vyrn_frontend::ast::short_name`]) follows its full one.
+fn linked_name<'n>(
+    linked: &HashMap<(&'n str, &'n str), &'n str>,
+    w: &'n str,
+    m: &'n str,
+) -> Cow<'n, str> {
+    match vyrn_frontend::ast::full_name(w) {
+        Some(full) => {
+            let to = *linked.get(&(full, m)).unwrap_or(&full);
+            Cow::Owned(to.to_string() + &w[full.len()..])
+        }
+        None => Cow::Borrowed(*linked.get(&(w, m)).unwrap_or(&w)),
+    }
+}
+
 /// The name an entry keeps the row of `f` under: as its module wrote it. A short function
 /// ([`vyrn_frontend::ast::short_name`]) has a row of its own beside its full one's.
-fn row_name(program: &Program, f: &str) -> String {
-    let full = vyrn_frontend::ast::full_name(f).unwrap_or(f);
-    program.spellings.written(full).to_string() + &f[full.len()..]
+fn row_name<'a>(program: &'a Program, f: &'a str) -> Cow<'a, str> {
+    match vyrn_frontend::ast::full_name(f) {
+        Some(full) => {
+            let written = program.spellings.written(full);
+            Cow::Owned(written.to_string() + &f[full.len()..])
+        }
+        None => Cow::Borrowed(program.spellings.written(f)),
+    }
 }
 
 /// Renames `n` to the name `names` gives it, if any.
@@ -540,7 +556,7 @@ impl Entry {
             else {
                 continue;
             };
-            let written = row_name(&program, &f.name);
+            let written = row_name(&program, &f.name).into_owned();
             let stored = Stored {
                 judgment,
                 fenced: fenced.clone(),
