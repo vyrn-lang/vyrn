@@ -4,7 +4,6 @@
 /// signature says String, bytes or a C type, so no program imports it.
 
 import { panic } from "std/assert"
-import { zeros } from "std/packed"
 import { stringFromBytes } from "std/text"
 
 /// How many bytes stand before the NUL of the text at `at`.
@@ -34,7 +33,7 @@ export fn bytesFromC(at: Int64) -> Option<Array<UInt8>> {
     if at == 0 {
         return None
     }
-    let mut b = zeros(vyrn_text_length(at))
+    let mut b = Array.filled(vyrn_text_length(at), UInt8(0))
     vyrn_text_copy(at, b)
     return Some(b)
 }

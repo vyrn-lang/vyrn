@@ -115,7 +115,6 @@ crypto	timingSafeEqual
 crypto	sha256
 csrf	csrfToken
 csrf	csrfValid
-deflate	filled
 deflate	lengthsOf
 deflate	deflate
 deflate	inflate
@@ -577,7 +576,6 @@ packed	noFields
 packed	fieldCount
 packed	fieldBytes
 packed	fieldText
-packed	zeros
 par	hostWorkers
 par	hostStart
 par	hostJoin

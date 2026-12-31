@@ -283,6 +283,25 @@ impl<T> Array<T> {
         return out
     }
 
+    /// `n` copies of `v`. Past the first 256 it copies them a block at a time.
+    fn filled(n: Int64 where value >= 0, v: T) -> Array<T> where value.length == n {
+        let mut out: Array<T> = []
+        out.reserve(n)
+        if n >= 512 {
+            while out.length < 256 where out.length <= 256 {
+                out.push(v.copy())
+            }
+            let block = out.copy()
+            while out.length <= n - 256 where out.length <= n {
+                out.append(block.copy())
+            }
+        }
+        while out.length < n where out.length <= n {
+            out.push(v.copy())
+        }
+        return out
+    }
+
     /// Inserts `v` before the element at `at`, or at the end if `at` is the
     /// length. The elements after it move up one place and keep their order.
     fn insertAt(modify self, at: Int64 where value >= 0 && value <= self.length, v: consume T) where self.length == old(self.length) + 1 {
@@ -409,6 +428,14 @@ test "slice, insertAt and removeAt keep the order" {
     assertEq(xs.indexOf("c") ?? -1, 2)
     assertEq(xs.indexOf("q") ?? -1, -1)
     assertEq(xs.findIndex(x -> x == "d") ?? -1, 3)
+}
+
+test "filled answers as many copies as it is asked for" {
+    for n in [0, 1, 255, 256, 511, 512, 513, 767, 768, 1000] {
+        let xs = Array.filled(n, "ab")
+        assertEq(xs.length, n)
+        assert(xs.all((x) -> x == "ab"))
+    }
 }
 
 test "groupBy keeps the order of the keys and of each group" {

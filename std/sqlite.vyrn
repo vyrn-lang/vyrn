@@ -37,7 +37,6 @@ import {
     FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
     SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql, sqlName,
 } from "std/sql"
-import { zeros } from "std/packed"
 import { stringFromBytes } from "std/text"
 
 extern "sqlite" type sqlite3
@@ -146,7 +145,7 @@ fn column(st: sqlite3_stmt, k: Int32) -> SqlValue {
     if kind == 5 {
         return SqlNull
     }
-    let mut b = zeros(Int64(sqlite3_column_bytes(st, k)))
+    let mut b = Array.filled(Int64(sqlite3_column_bytes(st, k)), UInt8(0))
     vyrn_sqlite_column(st, k, b)
     if kind == 4 {
         return SqlBytes(b)
