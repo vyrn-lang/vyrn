@@ -54,7 +54,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "Skip",
         "std/test's mark of a test and std/bodymodel's empty statement in proofs",
     ),
-    ("cli", "std/args' accessor and std/cli's generator"),
     (
         "join",
         "std/code joins pieces and std/task joins a task; a program that needs both renames one",

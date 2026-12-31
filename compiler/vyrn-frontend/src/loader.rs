@@ -5002,6 +5002,10 @@ fn annotate(
         (decls(program).map(|d| (d.name.to_string(), d.line))).collect();
     for (ti, ai, (name, run), consts) in runs {
         let t = &types[&program.type_decls[ti].name];
+        // `types` holds the first declaration of a name. The checker refuses a second one.
+        if t.line != program.type_decls[ti].line {
+            continue;
+        }
         let a = &t.annotations[ai];
         let g = a.generator.as_ref().expect("the pass above resolved it");
         let (code, iface) = crate::schema_reflect::annotated_lit(t, &types, &specifiers, &origins);

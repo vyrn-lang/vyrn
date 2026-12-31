@@ -1,7 +1,6 @@
 # API Reference
 
 - [std/answer](std/answer.md) — The stream a handler answers a request with: `serveStream` hands it over, and
-- [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
