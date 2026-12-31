@@ -10104,8 +10104,12 @@ impl<'a> Checker<'a> {
                     let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         let mut late: Vec<&String> = Vec::new();
-                        for (_, f) in &pairs {
-                            if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
+                        for (tp, f) in &pairs {
+                            // What an outer call still solves fixes nothing, so
+                            // the default stands: `size(made())`.
+                            let open = |t: &Bound| still_open(t) && default(tp).is_some();
+                            let t = from_ctx.get(f).filter(|t| !open(t));
+                            if let (false, Some(t)) = (subst.contains_key(f), t) {
                                 subst.insert(f.clone(), t.clone());
                                 late.push(f);
                             }
@@ -11637,6 +11641,19 @@ fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
             found = true;
         }
     });
+    found
+}
+
+/// Whether `b` mentions a parameter that a call or a literal around it renamed
+/// apart ([`Checker::rename_apart`]) and has not solved.
+fn still_open(b: &Bound) -> bool {
+    let mut found = false;
+    let mut see = |n: &str| found |= n.contains('\'');
+    match b {
+        Bound::Type(t) => crate::types::each_param(t, &mut see),
+        Bound::Const(n) => n.each_param(&mut |p| see(p)),
+        _ => {}
+    }
     found
 }
 
