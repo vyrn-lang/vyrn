@@ -17,6 +17,7 @@ pub mod packed;
 mod pe;
 pub mod program;
 mod runtime;
+mod tidy;
 mod vector;
 
 /// The C the object of a module links with: it reserves the memory and grows it.

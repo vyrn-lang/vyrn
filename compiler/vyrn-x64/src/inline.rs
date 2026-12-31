@@ -4,10 +4,14 @@
 //! edit of a function changes its own code and, if it is small, its callers' code.
 
 use crate::module::Module;
+use crate::tidy::tidy;
 use wasmparser::{BlockType, FunctionBody, Operator, ValType};
 
-/// The most operations of a function that stands in its caller.
+/// The most operations of a function that stands in its caller, once [`tidy`] took out
+/// what it does not need.
 const MOST: usize = 40;
+/// The most operations it is read with.
+const READ: usize = 3 * MOST;
 /// How deep small functions stand in one another.
 const DEPTH: usize = 4;
 
@@ -60,7 +64,7 @@ impl<'a> Small<'a> {
         let mut ops = Vec::new();
         for op in body.get_operators_reader().map_err(bad)? {
             // One more than the function's own `end`.
-            if ops.len() > MOST {
+            if ops.len() > READ {
                 return Ok(None);
             }
             ops.push(op.map_err(bad)?);
@@ -71,6 +75,10 @@ impl<'a> Small<'a> {
         }
         let locals = locals(ty.params(), body)?;
         let params = ty.params().len();
+        let mut ops = tidy(ops, locals.len(), params);
+        if ops.len() > MOST {
+            return Ok(None);
+        }
         let mut leaves = false;
         // Where each open block starts, and for each local the block of its first use, if
         // that is a write, and whether it is still open.

@@ -17,6 +17,7 @@ use crate::divide;
 use crate::homes::{self, is_float, Home};
 use crate::inline;
 use crate::module::Module;
+use crate::tidy::tidy;
 use wasmparser::{BlockType, MemArg, Operator, ValType};
 
 /// The registers of values between two instructions. A call may change them.
@@ -226,6 +227,7 @@ fn on_stack(params: &[ValType]) -> Result<usize, String> {
 pub fn compile(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
     let (locals, ops) = inline::body(m, k)?;
+    let ops = tidy(ops, locals.len(), ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
     let mut out = 0;
