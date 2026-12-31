@@ -328,6 +328,26 @@ fn compareFloats<D: Kernels>(dev: D, name: String, wrong: modify Array<String>, 
     }
 }
 
+/// A record whose numbers stand in memory in another order than here, with bytes between two
+/// elements that are no number's.
+type Inner = { low: UInt8, high: Int64, on: Bool }
+type Shape = { tag: Int16, inner: Inner, count: UInt32 }
+
+fn shape(i: Int64) -> Shape {
+    let inner = Inner { low: UInt8(i * 3), high: i << 33, on: i % 3 == 1 }
+    return Shape { tag: Int16(0 - i), inner: inner, count: UInt32(i * i) }
+}
+
+/// A record changed by its fields and as a whole.
+fn turned(s: Shape, by: Int64) -> Shape {
+    let mut out = s
+    out.inner.high -= by
+    if s.inner.on {
+        out.inner = Inner { low: s.inner.low + 1, high: out.inner.high, on: s.count > 90 }
+    }
+    return out
+}
+
 /// The kernels with no `Float32` whose results on `dev` are not the CPU's, each with its first
 /// wrong lane. Empty if `dev` is right.
 export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
@@ -374,6 +394,9 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         compare(dev, "guarded", wrong, i -> guarded(words, turn > 9, i))
         let w = Window { on: turn % 2 == 0, by: a32, xs: words.copy(), low: list(n, i -> UInt8(i * 3)), start: turn }
         compare(dev, "seen", wrong, i -> seen(w, i))
+        let shapes = list(runs(), i -> shape(i + a64))
+        compare(dev, "shape", wrong, i -> shape(i + a64))
+        compare(dev, "turned", wrong, i -> turned(shapes[i], i64))
     }
     loops(dev, wrong)
     return wrong
@@ -445,6 +468,18 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     differ("a store of UInt32", wrong, words, list(n, i -> UInt32(i) ^ 0xffff0000))
     differ("a store of Int64", wrong, longs, list(n, i -> i - 5))
     differ("a store of Bool", wrong, flags, list(n, i -> i % 2 == 1))
+
+    let mut shapes = list(n, i -> shape(i))
+    parallel i in dev.lanes(n) {
+        if i % 4 == 0 { shapes[i] = turned(shapes[i], i) } else { shapes[i].inner.low ^= 255 }
+        shapes[i].tag -= 9
+    }
+    let mut want = list(n, i -> shape(i))
+    for i in 0..n {
+        if i % 4 == 0 { want[i] = turned(want[i], i) } else { want[i].inner.low ^= 255 }
+        want[i].tag -= 9
+    }
+    differ("a store of a record", wrong, shapes, want)
 
     let mut sum8 = list(4, i -> UInt8(250))
     let mut sum16 = list(3, i -> Int16(32000))

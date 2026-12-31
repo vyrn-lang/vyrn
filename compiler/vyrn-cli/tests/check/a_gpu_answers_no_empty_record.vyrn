@@ -1,0 +1,12 @@
+// A record with no field takes no bytes, so a kernel has nothing to answer.
+import { Gpu } from "std/gpu"
+import { Kernels } from "std/kernels"
+
+type Nothing = {}
+
+fn main() -> Int64 {
+    if let Some(device) = Gpu.open() {
+        return device.fill(3, i -> Nothing {}).length
+    }
+    return 0
+}

@@ -949,9 +949,9 @@ impl Project {
         compile: impl FnOnce(vyrn_codegen::direct::Translate<'_>) -> T,
     ) -> T {
         let (engine, root) = (engine(), dos_to_slash(root));
-        compile(&|with, fns| {
+        compile(&|with, code| {
             let linker = (root.as_str(), &self.opts, &self.resolver as _);
-            vyrn_frontend::gen::translate(program, with, fns, Some(&*engine), Some(linker))
+            vyrn_frontend::gen::translate(program, with, code, Some(&*engine), Some(linker))
         })
     }
 
