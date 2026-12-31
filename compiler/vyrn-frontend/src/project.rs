@@ -358,7 +358,7 @@ impl Expansions {
             write(&mut tree);
             *at = Box::leak(Box::new(tree));
         }
-        let mut stmts = |ss: &mut Vec<Stmt>, f: &mut dyn FnMut(&mut Block)| {
+        let stmts = |ss: &mut Vec<Stmt>, f: &mut dyn FnMut(&mut Block)| {
             let mut b = Block {
                 id: Id::NEW,
                 stmts: std::mem::take(ss),
@@ -366,7 +366,7 @@ impl Expansions {
             f(&mut b);
             *ss = b.stmts;
         };
-        let mut expr = |e: &mut Expr, f: &mut dyn FnMut(&mut Block)| {
+        let expr = |e: &mut Expr, f: &mut dyn FnMut(&mut Block)| {
             let mut one = vec![Stmt::expr(std::mem::replace(e, Expr::int(0)))];
             stmts(&mut one, f);
             if let Some(Stmt::Expr(back, _)) = one.pop() {
