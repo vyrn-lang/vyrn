@@ -1376,8 +1376,8 @@ pub enum Untranslated {
     Failed { with: String, why: String },
 }
 
-/// The bytes the translator `program` links as `with` makes of the functions `fns`, an array
-/// literal of `Func`. It runs as the generator of a `toJson` site does ([`derive`]).
+/// The bytes the translator `program` links as `with` makes of the `CheckedCode` of the
+/// fields `code`. It runs as the generator of a `toJson` site does ([`derive`]).
 ///
 /// # Errors
 ///
@@ -1385,7 +1385,7 @@ pub enum Untranslated {
 pub fn translate(
     program: &Program,
     with: &str,
-    fns: &Expr,
+    code: &[(String, Expr)],
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
 ) -> Result<Vec<u8>, Untranslated> {
@@ -1396,7 +1396,7 @@ pub fn translate(
     let code = Expr::StructLit {
         id: crate::ast::Id::NEW,
         name: "CheckedCode".into(),
-        fields: vec![("fns".into(), fns.clone())],
+        fields: code.to_vec(),
         line: 0,
     };
     let text = answer(program, with, &code, true, engine, linker).map_err(|f| match f {

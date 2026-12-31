@@ -244,9 +244,9 @@ a lambda:
 
 ## Open
 
-- A record as an element. A kernel holds integers, `Bool`, `Float32` and `read`
-  arrays and records of them, and `vyrn check` refuses any other function by its calls and
-  line.
+- A union, an `Option` or an array of fixed size as an element or a result. A kernel holds
+  integers, `Bool`, `Float32`, records of them and `read` arrays of either, and `vyrn check`
+  refuses any other function by its calls and line.
 
 ## Not built
 
