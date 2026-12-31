@@ -1,0 +1,38 @@
+kind: pr
+number: 638
+title: feat(gpu)!: a library runs the kernels, and the GPU code leaves the compiler
+
+A function of the GPU library runs the kernels, so the compiler and `vyrn` no longer hold the code that talks to a GPU.
+
+## What changed
+
+- **The library brings the host.** The device intrinsics take a function `fn(Array<Int32>) -> Bool effects foreign` of the library and hand it a table of the work: what is asked, the lanes, the kernel's code and the arrays. `docs/compiler.md` states the table. Another API needs a translator and such a function, and no change of the compiler.
+- **Vulkan is std's C.** `gpu.c` moves to `std/c`, as the library `gpu` of std's own `vyrn.json`, beside `sqlite`. `vyrn-cli/src/gpu.rs` is deleted. `vyrn` holds that library's one function, so `vyrn run` of a GPU program needs no C compiler.
+- **An effect of its own.** `fill`, `map` and the other calls have the effect `device`, not `foreign`.
+- **Web pages.** A program that uses `Gpu` builds for a web page, where `Gpu.open()` is `None`. It was refused.
+- **A dependency's own C.** `"c": { "x": { "from": "libs/x" } }` takes the description of `x` from the `vyrn.json` in that directory. The project still names each library. A remote import is refused there.
+- **Replaceable functions.** In a `CheckedCode` a function's name is plain, and a file of std reads `std/math.vyrn` on every machine. A translator may write its machine's own instruction for a call (`examples/translator.vyrn`). `std/spirv` replaces none, because the results may differ from the CPU's.
+
+BREAKING CHANGE: `device` is a word of `effects`. A project's own `c` entry named `sqlite` or `gpu` no longer replaces std's.
+
+Accepted loss: GPU memory of an instance that ends by a trap, or by a reload of the dev server, is freed when the process ends. It was freed with the instance.
+
+## Numbers
+
+Against the branch before it, e5f3826a:
+
+- compiler/*/src, Rust: +566, -409. `gpu.c` and its two headers move from it to `std/c`
+- std, Vyrn only: +38, -49
+- Tesla T4, `tests/gpu/speed.vyrn` of main 45d9b892 and of 411a3f17 in turns, three each on one machine: every result equals the CPU's, and the new time over the old, the fastest of three, is 0.97 at the median of 63 rows. `cheap 4000000` takes either 8.5 or 16.2 ms with both. `mandelbrot` of 64,000 to 1,000,000 also has two speeds
+- `--target wasm` of tests/gpu/fills.vyrn: 53,582 to 52,183 bytes
+- allocations: 389 roots, none over the threshold; site/export.vyrn +0.000%
+- corpus: 2,810 roots, two moved, both in a `Corpus-Moves:` trailer (a line number of std/gpu); three are new
+
+## Gates
+
+- workspace: 2,433 pass. With debug assertions 2,431 pass, before the join of e5f3826a, which changes comments, the site and the pins
+- ignored suites, also before that join: all 56, the fixtures after the new example got its output; `guardmut` 1; GPU tests on lavapipe
+- std's proofs lock did not move
+- editor server 178 + 7, genwasm 12 + 5, web and VS Code 215, playground 39, all site tests
+- `vyrn doc --std --verify`: up to date
+- Windows: `gpu.c` did not compile there in the merge queue, since `windows.h` brings a `send` of its own. The file now sets `WIN32_LEAN_AND_MEAN`; clang with the mingw-w64 headers gave the same two errors before and none after
