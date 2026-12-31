@@ -1308,7 +1308,7 @@ import { squares } from "./gentable"
 import { squareOf } from squares()
 ```
 
-- The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. `vyrn emit-gen file.vyrn` prints what each generator wrote.
+- The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. A call may leave out its last arguments where the generator has defaults for them: `pages("./pages")` calls `gen fn pages(dir: String, own: String = "", kit: String = "")`. The default runs in the generator and is no input path: a generator reads only what its caller writes. `vyrn emit-gen file.vyrn` prints what each generator wrote.
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
 - A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy, logging sink or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
 - A generator may read with `std/fs`'s `readFile`, `readFileBytes` and `listDir`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.

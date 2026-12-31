@@ -4548,12 +4548,49 @@ fn module_gen(m: &Module, name: &str) -> Option<GenFn> {
     Some(GenFn::of(&f))
 }
 
+/// How many arguments a generator's call may write: all of its parameters, or
+/// fewer where the last ones have defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Arity {
+    least: usize,
+    most: usize,
+}
+
+impl Arity {
+    fn of(params: &[Param]) -> Arity {
+        let defaults = params.iter().filter(|p| p.default.is_some()).count();
+        Arity {
+            least: params.len() - defaults,
+            most: params.len(),
+        }
+    }
+
+    /// The function that a call of the generator `name` with `got` arguments runs:
+    /// `name` itself, or the one that passes the defaults left out
+    /// ([`crate::ast::short_name`]). `skip` parameters are not the call's to write.
+    fn run(self, name: &str, got: usize, skip: usize) -> Result<String, Rule> {
+        let n = got + skip;
+        if n == self.most {
+            return Ok(name.to_string());
+        }
+        if self.least <= n && n < self.most {
+            return Ok(crate::ast::short_name(name, n));
+        }
+        let (least, most) = (self.least.saturating_sub(skip), self.most - skip);
+        let want = match least < most {
+            true => format!("{least} to {most}"),
+            false => most.to_string(),
+        };
+        Err(rule!(GenImportArity, name, want, got))
+    }
+}
+
 /// An exported `gen fn` as a load reads it: what a generator import checks its
 /// call against, and the paths its `export to` admits.
 #[derive(Clone, Debug, PartialEq)]
 struct GenFn {
     name: String,
-    params: usize,
+    takes: Arity,
     /// The return type as a sentence spells it, when it is not `Code`.
     ret: Option<String>,
     export_to: Vec<String>,
@@ -4564,7 +4601,7 @@ impl GenFn {
         let code = f.ret == Type::Named("Code".into());
         GenFn {
             name: f.name.to_string(),
-            params: f.params.len(),
+            takes: Arity::of(&f.params),
             ret: (!code).then(|| f.ret.to_string()),
             export_to: f.export_to.clone(),
         }
@@ -4799,20 +4836,13 @@ fn run_generator(
 
     // The generator must be an exported `gen fn` in a module this file loaded.
     let (gen_mod_key, gen_fn) = home.ok_or_else(|| err(rule!(GenImportNotGen, name)))?;
-    if gen_fn.params != consts.len() {
-        return Err(err(rule!(
-            GenImportArity,
-            name,
-            want = gen_fn.params,
-            got = consts.len()
-        )));
-    }
+    let run = gen_fn.takes.run(name, consts.len(), 0).map_err(err)?;
     if let Some(ret) = &gen_fn.ret {
         return Err(err(rule!(GenImportNotCode, name, ret)));
     }
     let generated = run_resolved(
         importer,
-        name,
+        &run,
         (&consts, &[]),
         gen_mod_key,
         Site { line, root_key },
@@ -4928,16 +4958,14 @@ fn annotate(
             let Some(consts) = consts else {
                 return Err(at(rule!(AnnotationConstArgs, name)));
             };
-            if consts.len() + 2 != params.len() {
-                let (want, got) = (params.len() - 2, consts.len());
-                return Err(at(rule!(GenImportArity, name, want, got)));
-            }
+            let run = Arity::of(&params).run(&name, consts.len(), 2);
+            let run = run.map_err(at)?;
             let params = params[2..].iter().map(|p| p.name.to_string()).collect();
             a.generator = Some(AnnotationGen {
                 module: target.clone(),
                 params,
             });
-            runs.push((ti, ai, name, consts));
+            runs.push((ti, ai, (name, run), consts));
         }
     }
     if runs.is_empty() {
@@ -4972,7 +5000,7 @@ fn annotate(
     let origins = crate::schema_reflect::Origins::new([(own, key, text)]);
     let mut written: Vec<(String, usize)> =
         (decls(program).map(|d| (d.name.to_string(), d.line))).collect();
-    for (ti, ai, name, consts) in runs {
+    for (ti, ai, (name, run), consts) in runs {
         let t = &types[&program.type_decls[ti].name];
         let a = &t.annotations[ai];
         let g = a.generator.as_ref().expect("the pass above resolved it");
@@ -4986,7 +5014,7 @@ fn annotate(
         let call = (consts.as_slice(), &reflected[..]);
         let g = run_resolved(
             key,
-            &name,
+            &run,
             call,
             &g.module,
             site,
@@ -5361,6 +5389,7 @@ fn run_resolved(
 ) -> Result<Generated, Vec<Diagnostic>> {
     let Site { line, root_key } = site;
     let err = |rule: Rule| -> Vec<Diagnostic> { vec![load_error(importer, root_key, line, rule)] };
+    let declared = crate::ast::full_name(name).unwrap_or(name);
     let mut call = gen_call(importer, consts, root_key, opts);
     let arg_repr = call.arg_repr.clone();
     if !reflected.is_empty() {
@@ -5394,11 +5423,11 @@ fn run_resolved(
             })
             .collect(),
         GenFault::Run(crate::gen::GenError::Failed(trap)) => {
-            err(rule!(GenFailed, name, args = arg_repr, trap))
+            err(rule!(GenFailed, name = declared, args = arg_repr, trap))
         }
         GenFault::Run(crate::gen::GenError::Unchecked) => err(rule!(
             GenFailed,
-            name,
+            name = declared,
             args = arg_repr,
             trap = "the engine asked to check a checked program"
         )),
@@ -5548,9 +5577,12 @@ pub(crate) fn generation(
             Ok(ds) => GenFault::Load(ds),
             Err(why) => GenFault::Reread(why),
         })?;
+        let full = crate::ast::full_name(name).unwrap_or(name);
+        let linked =
+            own_gen(&checked.program, full).unwrap_or(full).to_string() + &name[full.len()..];
         let out = crate::gen::generate(
             &checked.program,
-            own_gen(&checked.program, name).unwrap_or(name),
+            &linked,
             call.consts,
             crate::gen::GenInputs {
                 engine,
@@ -6066,7 +6098,10 @@ fn render_cache_entry(
     }
     for g in gens.unwrap_or_default() {
         let ret = g.ret.as_deref().unwrap_or("-");
-        body.push_str(&format!("{}\t{}\t{ret}", g.name, g.params));
+        body.push_str(&format!(
+            "{}\t{}\t{}\t{ret}",
+            g.name, g.takes.least, g.takes.most
+        ));
         g.export_to
             .iter()
             .for_each(|t| body.push_str(&format!("\t{t}")));
@@ -6283,14 +6318,18 @@ fn read_cache_entry(
             let mut gens = Vec::new();
             for _ in 0..count.parse::<usize>().ok()? {
                 let mut field = line()?.split('\t');
-                let (name, params) = (field.next()?.to_string(), field.next()?.parse().ok()?);
+                let name = field.next()?.to_string();
+                let takes = Arity {
+                    least: field.next()?.parse().ok()?,
+                    most: field.next()?.parse().ok()?,
+                };
                 let ret = Some(field.next()?)
                     .filter(|r| *r != "-")
                     .map(str::to_string);
                 let export_to = field.map(str::to_string).collect();
                 gens.push(GenFn {
                     name,
-                    params,
+                    takes,
                     ret,
                     export_to,
                 });
@@ -10202,7 +10241,9 @@ fn keep_reached(program: &mut Program, gen: &str, std: bool) {
     let calls: Vec<String> = (RUNTIME_CALLS.iter())
         .map(|(n, ..)| format!("{RUNTIME_PREFIX}{n}"))
         .collect();
-    let mut roots: Vec<&str> = own_gen(program, gen).into_iter().collect();
+    // What passes a gen fn's defaults is kept beside it ([`reached`]).
+    let declared = crate::ast::full_name(gen).unwrap_or(gen);
+    let mut roots: Vec<&str> = own_gen(program, declared).into_iter().collect();
     if std {
         let gens = program.functions.iter().filter(|f| f.module.is_none());
         roots.extend(

@@ -419,14 +419,14 @@ pub fn run_pure(
     Some(run())
 }
 
-/// Whether the engine can serve this function: an exported `gen fn` returning
-/// `Code`, a module, or `String`, an editor companion's answer, and taking
-/// its reflected parameters ([`reflected`]) and then `String` or `Int64`
-/// parameters (written to argv and read back, `Int64` by `parse`). A translator
-/// answers a `Translation`. The loader links only a `Code` result.
+/// Whether the engine can serve this function: an exported `gen fn`, or what
+/// passes the defaults of one. It returns `Code`, a module, or `String`, an
+/// editor companion's answer, and takes its reflected parameters
+/// ([`reflected`]) and then `String` or `Int64` parameters (written to argv and
+/// read back, `Int64` by `parse`). A translator answers a `Translation`. The
+/// loader links only a `Code` result.
 fn dispatchable(f: &Function, p: &Program) -> bool {
-    f.is_gen
-        && f.exported
+    f.generates()
         && (returns_code(f) || f.ret.is_string() || translates(f, p))
         && f.params[reflected(f, p)..]
             .iter()

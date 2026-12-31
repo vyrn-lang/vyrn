@@ -2030,6 +2030,12 @@ impl Function {
         }
     }
 
+    /// Whether an import line may run the function: an exported `gen fn`, or
+    /// what a call of one that leaves arguments out runs ([`short_name`]).
+    pub fn generates(&self) -> bool {
+        self.is_gen && (self.exported || full_name(&self.name).is_some())
+    }
+
     /// Returns a function no source spells: line 0, column 0, in the root
     /// module, with no doc, type parameters or flags. A caller sets the rest
     /// with struct update.

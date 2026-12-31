@@ -1192,3 +1192,109 @@ fn an_unreached_body_of_a_user_generator_module_stays_refused() {
     );
     assert!(t.refusal().contains("expected Int64"));
 }
+
+/// A generator call leaves out its last arguments where the generator has
+/// defaults for them. A default runs in the generator, reads the arguments
+/// before it, and names no input: what a generator reads, its caller writes.
+#[test]
+fn a_generator_call_leaves_out_its_defaults() {
+    let dir = std::env::temp_dir().join(format!("vyrn_genwasm_defaults_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("near.txt", "near");
+    write(
+        "gen.vyrn",
+        r#"import { readFile } from "std/fs"
+
+fn twice(s: String) -> String {
+    return s + s
+}
+
+export gen fn hi(who: String, other: String = twice(who), n: Int64 = 3) -> Code {
+    return vyrn"export fn said() -> String { return \{"\{who} \{other} \{n}"} }"
+}
+
+export gen fn reads(tag: String, path: String = "./near.txt") -> Code {
+    let text = readFile(path) ?? "nothing"
+    return vyrn"export fn read() -> String { return \{tag + text} }"
+}
+
+export gen fn tagged(t: TypeCode, iface: ModuleInterface, tag: String = "plain") -> Code {
+    return vyrn"fn \{name("tag" + t.info.name)}() -> String { return \{tag} }"
+}
+"#,
+    );
+    write(
+        "main.vyrn",
+        r#"import { hi, tagged } from "./gen"
+import * as one from hi("a")
+import * as two from hi("a", "b")
+import * as three from hi("a", "b", 4)
+import { print } from "std/io"
+
+@tagged
+type P = { x: Int64 }
+
+@tagged("own")
+type Q = { x: Int64 }
+
+fn main() -> Int64 {
+    print(one.said())
+    print(two.said())
+    print(three.said())
+    print(tagP() + " " + tagQ())
+    return 0
+}
+"#,
+    );
+    for (name, call) in [
+        ("few", "hi()"),
+        ("many", "hi(\"a\", \"b\", 4, 5)"),
+        ("path", "reads(\"a\")"),
+    ] {
+        write(
+            &format!("{name}.vyrn"),
+            &format!("import {{ hi, reads }} from \"./gen\"\nimport * as x from {call}\n\nfn main() -> Int64 {{\n    return 0\n}}\n"),
+        );
+    }
+    let vyrn = |cmd: &str, name: &str| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_vyrn"))
+            .arg(cmd)
+            .arg(dir.join(name))
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&out.stdout), text(&out.stderr))
+    };
+    // Twice: the second run reads what the first one cached.
+    for _ in 0..2 {
+        let (said, why) = vyrn("run", "main.vyrn");
+        assert_eq!(said, "a aa 3\na b 3\na b 4\nplain own\n", "{why}");
+    }
+    for (name, says) in [
+        ("few.vyrn", "generator `hi` takes 1 to 3 argument(s), got 0"),
+        (
+            "many.vyrn",
+            "generator `hi` takes 1 to 3 argument(s), got 4",
+        ),
+        ("path.vyrn", "escapes its declared inputs"),
+    ] {
+        let (_, why) = vyrn("check", name);
+        assert!(why.contains(says), "{name}: {why}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_settled_generator_that_gained_a_default_still_takes_its_call() {
+    let t = StdTool::new("tool_default_later");
+    t.age();
+    t.written();
+    t.edit(
+        "std/tool.vyrn",
+        "mk(tag: String)",
+        "mk(tag: String, more: String = \"\")",
+    );
+    assert!(t.written().contains("return 103"));
+}
