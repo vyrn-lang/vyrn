@@ -109,6 +109,92 @@ impl<'a> Elab<'a> {
         self.intrinsic(&p.assoc, sig, key, m).map(Some)
     }
 
+    /// A copy of `x`, whose own type gives no `copy`: `x`, where no part of a
+    /// value of the type may have an `impl Copy` either. Such an impl answers
+    /// what its body says, and one of a type parameter's type is not known, so
+    /// any other copy is an opaque function of `x`.
+    pub(super) fn copied(&mut self, x: ExprId) -> Res<ExprId> {
+        let t = self.type_of(x)?;
+        if self.copies_to_itself(t) {
+            return Ok(x);
+        }
+        let level = self.universe(t)?;
+        let st = &mut self.env.store;
+        let n = st.name(&format!("{}.copied", vyrn_logic::BUILTINS));
+        if self.env.get(n).is_none() {
+            let st = &mut self.env.store;
+            let u = st.name("u");
+            let of = st.param(u);
+            let of = st.succ(of);
+            let sort = st.sort(of);
+            let a = self.local(sort);
+            let v = self.local(a);
+            let decl = Decl::Opaque {
+                name: n,
+                params: vec![u],
+                ty: self.s().bind(true, &[a, v], a),
+                value: self.s().bind(false, &[a, v], v),
+            };
+            (self.env.add(decl)).map_err(|e| format!("the logic kernel refuses a copy: {e:?}"))?;
+        }
+        let st = &mut self.env.store;
+        let c = st.cnst(n, &[level]);
+        Ok(st.apps(c, &[t, x]))
+    }
+
+    /// Whether no value of the logic's type `t` holds a part with an
+    /// `impl Copy`, or one whose type is not known here.
+    fn copies_to_itself(&self, t: ExprId) -> bool {
+        let (head, args) = self.env.store.spine(t);
+        let key = (self.env.store.head_const(head)).and_then(|(n, _)| self.types.get(&n));
+        key.is_some_and(|k| self.parts_copy_to_themselves(k))
+            && args.iter().all(|a| self.copies_to_itself(*a))
+    }
+
+    /// [`Elab::copies_to_itself`] of the type keyed `key`, its type parameters
+    /// left to the arguments.
+    fn parts_copy_to_themselves(&self, key: &str) -> bool {
+        let mut seen = vec![key.to_string()];
+        let mut at = 0;
+        while at < seen.len() {
+            if seen[..at].contains(&seen[at]) {
+                at += 1;
+                continue;
+            }
+            if (self.linked_member(&seen[at], Role::Copy.member(0))).is_some() {
+                return false;
+            }
+            let d = self.named(&seen[at]);
+            at += 1;
+            let Some(d) = d else {
+                // The first key names a type the logic holds.
+                if at == 1 {
+                    continue;
+                }
+                return false;
+            };
+            let mut plain = true;
+            vyrn_frontend::types::walk_type(&d.base, &mut |t| match t {
+                Type::Param(p) | Type::Named(p) if d.type_params.iter().any(|q| *q.name == **p) => {
+                }
+                t if t.is_string() => {}
+                Type::Named(n) | Type::App(ast::Head::Decl(n), _) => seen.push(n.to_string()),
+                // A union's case is a type declared apart, held by its shape.
+                Type::Enum(vs) => {
+                    let of = vs.iter().filter(|v| self.named(&v.name).is_some());
+                    seen.extend(of.map(|v| v.name.to_string()));
+                }
+                Type::Record(_) | Type::Union(_) | Type::Unit => {}
+                Type::App(ast::Head::Intrinsic(ast::Intrinsic::Array), _) => {}
+                t => plain &= t.is_scalar(),
+            });
+            if !plain {
+                return false;
+            }
+        }
+        true
+    }
+
     /// The built-in type `key`'s intrinsic member `m`, of the protocol's
     /// signature `sig`: its model's member `m` where the model's type has
     /// one and the answer is no built-in type's value, so `Int64`'s `eq` is

@@ -30,12 +30,15 @@ theorem byCase<K>(c: Bool, a: K, b: K, v: K) where (c == true ==> a == v) ==> (c
     }
 }
 
-theorem filt<A>(xs: Array<A>, f: fn(A) -> Bool) where xs.filter(f) == kept(xs, f) {
+/// `filter` copies what it keeps, and a type's own `copy` may answer another
+/// value, so the claim is about the types whose copies are equal.
+theorem filt<A>(xs: Array<A>, f: fn(A) -> Bool) where (forall a: A, a.copy() == a) ==> xs.filter(f) == kept(xs, f) {
+    intro(same)
     turns
     simp(kept)
     intro(before, x, rest, more, out, sofar, next)
     apply byCase
-    intro(y) apply next simp(keptYes, y, sofar)
+    intro(y) apply next simp(keptYes, y, sofar, same)
     intro(n) apply next simp(keptNo, n, sofar)
 }
 

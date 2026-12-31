@@ -2,6 +2,8 @@
 
 use super::*;
 
+use vyrn_frontend::core::check::Flow;
+
 impl<'a> Elab<'a> {
     /// Whether `ty` is `Prop`, the sort of claims, however its level is
     /// written.
@@ -355,19 +357,23 @@ impl<'a> Elab<'a> {
                         return Ok(self.env.store.apps(f, &xs));
                     }
                 }
-                // A push answers its receiver with the value after its elements.
-                let grows = vyrn_frontend::core::check::Flow::Extend { from: 0, elem: 1 };
-                if vyrn_frontend::prelude::flows(name).contains(&grows) {
-                    let xs = self.expr(&args[0], None, scope)?;
-                    return self.push(xs, &args[1], scope);
+                // A built-in member, which no impl of the receiver's type gives.
+                let flows = vyrn_frontend::prelude::flows(name);
+                let member = vyrn_frontend::prelude::method_surface(name);
+                if !flows.is_empty() {
+                    let recv = self.expr(&args[0], want, scope)?;
+                    let key = self.key_of(recv).ok();
+                    let own = key.and_then(|k| self.linked_member(&k, member)).is_some();
+                    // A push answers its receiver with the value after its elements.
+                    if !own && flows.contains(&Flow::Extend { from: 0, elem: 1 }) {
+                        return self.push(recv, &args[1], scope);
+                    }
+                    if !own && flows.contains(&Flow::Same { from: 0 }) {
+                        return self.copied(recv);
+                    }
                 }
-                // A copy of a value is the value.
-                let same = vyrn_frontend::core::check::Flow::Same { from: 0 };
-                if vyrn_frontend::prelude::flows(name).contains(&same) {
-                    return self.expr(&args[0], want, scope);
-                }
-                let sig = self.method(name, &args[0], scope)?;
-                self.instance(name, sig.c, sig.types, args, want, scope)
+                let sig = self.method(member, &args[0], scope)?;
+                self.instance(member, sig.c, sig.types, args, want, scope)
             }
             // `T.fromNat(n)`: the member `T`'s bound gives.
             Expr::Call {

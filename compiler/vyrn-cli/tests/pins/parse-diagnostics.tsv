@@ -124,6 +124,7 @@ compiler/vyrn-cli/tests/check/a_copy_made_for_you_refuses_a_release.vyrn	0	cbf29
 compiler/vyrn-cli/tests/check/a_copy_of_a_sorted_array_is_sorted.vyrn	0	cbf29ce484222325	20	18	692d32d9d912f373
 compiler/vyrn-cli/tests/check/a_copy_of_an_array_literal_grows.vyrn	0	cbf29ce484222325	20	13	4408db8861ce000d
 compiler/vyrn-cli/tests/check/a_copy_of_an_inner_array_keeps_its_length_after_a_store.vyrn	0	cbf29ce484222325	20	20	edd600ad62e2702d
+compiler/vyrn-cli/tests/check/a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn	0	cbf29ce484222325	20	19	4fbf9f31265092ba
 compiler/vyrn-cli/tests/check/a_copyable_type_meets_a_copy_bound.vyrn	0	cbf29ce484222325	20	15	2e73936614220470
 compiler/vyrn-cli/tests/check/a_data_annotation_needs_a_reader.vyrn	0	cbf29ce484222325	20	18	e211db921f0774b6
 compiler/vyrn-cli/tests/check/a_declaration_bound_holds_at_each_use.vyrn	0	cbf29ce484222325	20	18	e8f1836132cb126a
@@ -665,11 +666,12 @@ compiler/vyrn-cli/tests/check/a_theorem_of_another_module_relates_no_array.vyrn	
 compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	0	cbf29ce484222325	20	19	07566ebdc882739e
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	0	cbf29ce484222325	20	20	6ff9540b7eb6c660
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	0	cbf29ce484222325	20	19	00fd6c639b8b5c91
-compiler/vyrn-cli/tests/check/a_theorem_reads_a_loop_that_skips_or_stops_early.vyrn	0	cbf29ce484222325	20	20	4face6da042fb239
+compiler/vyrn-cli/tests/check/a_theorem_reads_a_loop_that_skips_or_stops_early.vyrn	0	cbf29ce484222325	20	18	870aafd1df9a5563
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	0	cbf29ce484222325	20	18	0adae560f6d09849
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_union_of_records.vyrn	0	cbf29ce484222325	20	16	aadf03b5a4917a67
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_wrapping_sum_as_a_function.vyrn	0	cbf29ce484222325	20	18	da26d52d2fca6daf
 compiler/vyrn-cli/tests/check/a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn	0	cbf29ce484222325	20	19	363f073ae29a7429
+compiler/vyrn-cli/tests/check/a_theorem_reads_the_copy_a_type_writes.vyrn	0	cbf29ce484222325	20	17	d3ab879137527f09
 compiler/vyrn-cli/tests/check/a_theorem_reads_the_laws_its_bound_states.vyrn	0	cbf29ce484222325	20	19	b35c42f2d04cc3d3
 compiler/vyrn-cli/tests/check/a_trade_of_two_elements_keeps_the_values_of_an_array.vyrn	0	cbf29ce484222325	20	18	d43d9c575f7e119b
 compiler/vyrn-cli/tests/check/a_trade_through_an_index_that_moved_is_no_permutation.vyrn	0	cbf29ce484222325	20	17	a53d96db80d06d08
