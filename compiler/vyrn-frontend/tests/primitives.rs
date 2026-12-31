@@ -46,7 +46,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@tallyBytes", Memory, "Map: tally keyed by raw bytes; the key exists only on a miss"),
     ("@at", Memory, "Array: indexed read; also traps out of bounds"),
     ("@list", Memory, "a fixed and a growable array share one representation"),
-    ("@toArray", Memory, "SmallArray: copy the inline/spilled buffer out"),
+    ("@toArray", Memory, "BoundedArray: copy the inline/spilled buffer out"),
     ("@pop", Memory, "Array: shrink by one, writing back through the binding"),
     ("@swapRemove", Memory, "Array: swap-and-shrink; also traps"),
     ("@replace", Memory, "Array: store in place, the old element out; also traps"),
@@ -112,7 +112,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("schemaOf", Compiler, "reflects a type DECLARATION into a Schema literal"),
     ("contractOf", Compiler, "reflects a module contract"),
     ("jsonSchema", Compiler, "renders a declaration as JSON Schema at compile time"),
-    ("value", Compiler, "boxes a scalar by its type; anything else routes to `impl Show`"),
+    ("@value", Compiler, "boxes a scalar by its type; anything else routes to `impl Show`"),
     ("blackBox", Compiler, "an optimizer barrier is a backend property"),
     ("@pull", Compiler, "the core's callee for a stream `for` head; no program spells it"),
     ("@strAppend", Compiler, "the core's callee for a String accumulator; no program spells it"),
@@ -188,6 +188,7 @@ fn the_direct_backend_carries_the_census_too() {
         "@slot" => Some("ELEM"),
         "contractOf" | "toJson" | "fromJson" => Some("routed_callee"),
         "schemaOf" => Some("schema_at"),
+        "@value" => Some("TAG_VALUE"),
         _ => None,
     };
     // The core states a builtin's row and the emitter answers it, so a row

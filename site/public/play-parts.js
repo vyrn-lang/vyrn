@@ -2,7 +2,7 @@
 // file the compiler does not read.
 import { $$ } from "./dom.js";
 import { runVyrn } from "./wasi-min.js";
-import { filterTree } from "./vyrn-ui.js";
+import { filterTree, holds } from "./vyrn-ui.js";
 
 let opened = null;
 
@@ -23,11 +23,15 @@ async function load() {
   return parts;
 }
 
-const parentsOf = (path) => path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+// The rows a filter shows, of a project with more files than it can list.
+const FOUND = 500;
+export const parentsOf = (path) => path.split("/").slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join("/"));
 
 // Draws the tree in `box`. `ide` holds the files and what a row does.
 export function bindTree(box, parts, ide) {
   const shut = new Set();
+  // The shut folders that were drawn without all they hold. A repository has thousands of files.
+  let bare = new Set();
   let shown = null;
   const field = () => box.querySelector('[type="search"]');
   const rowOf = (path) => $$("[data-path]", box).find((row) => row.dataset.path === path);
@@ -37,18 +41,32 @@ export function bindTree(box, parts, ide) {
     // A name being typed stands in the tree. What it becomes draws the tree again.
     if (!parts() || box.querySelector(".newname")) return;
     const current = ide.active() ?? "";
-    if (current !== shown) {
+    const moved = current !== shown;
+    if (moved) {
       shown = current;
       for (const dir of parentsOf(current)) shut.delete(dir);
     }
     const asked = field()?.value ?? "";
     const had = document.activeElement;
     const focus = had === field() ? "" : box.contains(had) ? had.closest("[data-path]")?.dataset.path : undefined;
-    box.innerHTML = parts().treeHtml(JSON.stringify({ files: ide.files(), folders: ide.folders(), shut: [...shut], changes: ide.changes(), icons: ide.icons(), current }));
+    const caret = had === field() ? had.selectionStart : 0;
+    const changes = ide.changes();
+    bare = new Set();
+    let files = ide.files();
+    if (asked.trim()) files = files.filter((path) => holds(path, asked)).slice(0, FOUND);
+    else
+      files = files.filter((path) => {
+        const top = path in changes ? undefined : parentsOf(path).find((dir) => shut.has(dir));
+        if (top) bare.add(top);
+        return !top;
+      });
+    box.innerHTML = parts().treeHtml(JSON.stringify({ files, folders: [...new Set([...ide.folders(), ...bare])], shut: asked.trim() ? [] : [...shut], changes, icons: ide.icons(files), current }));
     field().value = asked;
+    if (had && !had.isConnected) field().setSelectionRange(caret, caret);
     filterTree(field().parentElement, asked);
+    if (asked.trim() && !files.length) field().after(Object.assign(document.createElement("p"), { className: "cap", role: "status", textContent: "No file has this in its path." }));
     if (focus !== undefined) (focus === "" ? field() : (rowOf(focus) ?? rowOf(current)))?.focus();
-    rowOf(current)?.scrollIntoView({ block: "nearest" });
+    if (moved) rowOf(current)?.scrollIntoView({ block: "nearest" });
   }
 
   // A toggle event does not bubble. A folder the filter opened is not one the reader did.
@@ -59,9 +77,13 @@ export function bindTree(box, parts, ide) {
       const { path } = entryOf(e.target.querySelector("summary"));
       if (e.target.open) shut.delete(path);
       else shut.add(path);
+      if (e.target.open && bare.has(path)) draw();
     },
     true,
   );
+  box.addEventListener("input", (e) => e.target === field() && draw());
+  // The filter's own Escape empties it without an input event.
+  box.addEventListener("keydown", (e) => e.key === "Escape" && e.target === field() && field().value && setTimeout(draw));
   const on = (event, act) =>
     box.addEventListener(event, (e) => {
       const row = e.target.closest("[data-path]");
@@ -86,6 +108,11 @@ export function bindTree(box, parts, ide) {
   return {
     draw,
     focus: () => (rowOf(shown) ?? box.querySelector("[data-path]"))?.focus(),
+    shut(folders) {
+      shut.clear();
+      for (const dir of folders) shut.add(dir);
+      shown = null;
+    },
     openFolder(path) {
       for (const dir of [...parentsOf(path), path]) shut.delete(dir);
       draw();

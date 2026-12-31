@@ -1,10 +1,10 @@
-//! The structural census of the CLI crate: `main.rs`, `wasmrun.rs`, `remote.rs`
-//! and `lib.rs`, tiled by kind and again by command.
+//! The structural census of the CLI crate: `main.rs`, `testrun.rs`, `coverage.rs`,
+//! `wasmrun.rs`, `remote.rs` and `lib.rs`, tiled by kind and again by command.
 //!
 //! A section is an anchor item plus every item after it up to the next anchor,
 //! from the anchor's own doc comment, so the sections tile each file. The second
 //! column counts `eprintln!` sites: what the driver says in its own words. All
-//! four files count together, so a rule moving between them is not a deletion.
+//! the files count together, so a rule moving between them is not a deletion.
 
 use crate::common;
 
@@ -68,6 +68,8 @@ const fn sec(at: &'static str, kind: Kind) -> Section {
 fn files() -> Vec<(&'static str, Vec<Section>)> {
     vec![
         ("compiler/vyrn-cli/src/main.rs", main_sections()),
+        ("compiler/vyrn-cli/src/testrun.rs", testrun_sections()),
+        ("compiler/vyrn-cli/src/coverage.rs", coverage_sections()),
         ("compiler/vyrn-cli/src/wasmrun.rs", wasmrun_sections()),
         ("compiler/vyrn-cli/src/remote.rs", remote_sections()),
         ("compiler/vyrn-cli/src/lib.rs", lib_sections()),
@@ -115,7 +117,6 @@ fn main_sections() -> Vec<Section> {
         sec("fn laws_cmd", Cmd("laws")),
         sec("fn vendor", Cmd("vendor")),
         sec("fn json_pretty", Shared),
-        sec("fn test_cmd", Cmd("test")),
         sec("fn bench_cmd", Cmd("bench")),
         sec("fn bench_native", Cmd("bench")),
         sec("fn bench_ungate_list", Cmd("bench")),
@@ -128,11 +129,24 @@ fn main_sections() -> Vec<Section> {
         sec("fn dev_cmd", Cmd("dev")),
         sec("struct DevAssets", Cmd("dev")),
         sec("fn run_cmd", Cmd("run")),
-        sec("fn bodies_wasm", Cmd("test, bench")),
         sec("fn build", Cmd("build")),
         sec("fn build_wasm2c", Cmd("build")),
         sec("mod tests", Tests),
     ]
+}
+
+fn testrun_sections() -> Vec<Section> {
+    use Kind::*;
+    vec![
+        sec("enum Status", Cmd("test")),
+        sec("fn run_bodies", Cmd("test, bench")),
+        sec("fn say", Cmd("test")),
+    ]
+}
+
+fn coverage_sections() -> Vec<Section> {
+    use Kind::*;
+    vec![sec("struct Covered", Cmd("test")), sec("mod tests", Tests)]
 }
 
 fn wasmrun_sections() -> Vec<Section> {

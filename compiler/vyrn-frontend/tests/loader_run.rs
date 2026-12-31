@@ -89,17 +89,6 @@ mod tests {
                 );
             }
         }
-        // A route matches on the call name before any type is known, so the name must be
-        // reserved; an `@`-prefixed method name is unspellable and needs no guard. Same
-        // hazard as `movecheck::every_view_and_sink_name_is_reserved` and
-        // `parser::every_method_builtin_is_reserved_or_shadowable`.
-        for (builtin, _) in RT_MODULES.iter().flat_map(|rt| rt.routes()) {
-            assert!(
-                builtin.starts_with('@') || vyrn_frontend::checker::RESERVED.contains(&builtin),
-                "`{builtin}` is routed to a std function but is not reserved, so a \
-                 user declaration of that name would be silently unreachable"
-            );
-        }
         assert!(routed_builtin("print", false).is_none());
     }
 
@@ -750,7 +739,7 @@ fn main() -> Int64 {
             assert_eq!(run_multi(&root, &files), Ok(7), "{n}");
             let root = format!(
                 "import {{ z }} from \"./lib\" \n type {n} = UInt32 where value >= 1 \n\
-                 type Ring<T, N: {n}> = {{ items: SmallArray<T, N>, head: Int64 }} \n\
+                 type Ring<T, N: {n}> = {{ items: BoundedArray<T, N>, head: Int64 }} \n\
                  fn size<N: {n}>(r: Ring<Int64, N>) -> Int64 {{ return N + z() }} \n\
                  fn main() -> Int64 {{ let r: Ring<Int64, 4> = Ring {{ items: [], head: 0 }} \n\
                      return size(r) }}"
@@ -1891,22 +1880,20 @@ fn main() -> Int64 { return shape().byteLength }"#;
     }
 
     #[test]
-    fn a_protocol_method_name_is_never_renamed_apart_for_privacy() {
-        // `w.fetch()` parses as `fetch(w)` and dispatches to impls first. The name-privacy
-        // rename of a private `fetch` declared in two modules must not turn the call into
-        // `fetch__from0(w)`, which loses the dispatch.
-        let proto = "export protocol Draw { fn fetch(self) -> Int64 }                      export type W = { v: Int64 }                      impl Draw for W { fn fetch(self) -> Int64 { return self.v } }";
-        let other = "fn fetch(n: Int64) -> Int64 { return n + 1 }                      export fn other() -> Int64 { return fetch(1) }";
-        let root = "import { W } from \"./proto\"                     import { other } from \"./other\"                     fn fetch(n: Int64) -> Int64 { return n * 2 }                     fn main() -> Int64 { let w = W { v: 7 } return w.fetch() + other() }";
-        let e = gen_err(root, &[("proto.vyrn", proto), ("other.vyrn", other)]);
-        assert!(
-            !e.contains("__from"),
-            "no minted spelling in the refusal: {e}"
-        );
-        assert!(
-            e.contains("`fetch` is declared by both"),
-            "the clash is named: {e}"
-        );
+    fn a_private_function_and_a_protocol_method_share_a_name() {
+        // The link renames the private `fetch` of two modules apart. `w.fetch()` keeps
+        // its name, so it still dispatches to the impl.
+        let proto = "export protocol Draw { fn fetch(self) -> Int64 } \
+                     export type W = { export v: Int64 } \
+                     impl Draw for W { fn fetch(self) -> Int64 { return self.v } }";
+        let other = "fn fetch(n: Int64) -> Int64 { return n + 1 } \
+                     export fn other() -> Int64 { return fetch(1) }";
+        let root = "import { Draw, W } from \"./proto\" \
+                    import { other } from \"./other\" \
+                    fn fetch(n: Int64) -> Int64 { return n + 100 } \
+                    fn main() -> Int64 { let w = W { v: 10 } return w.fetch() + fetch(0) + other() }";
+        let files = [("proto.vyrn", proto), ("other.vyrn", other)];
+        assert_eq!(run(root, &files).unwrap(), 112);
     }
 
     #[test]

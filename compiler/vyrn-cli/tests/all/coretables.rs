@@ -442,3 +442,21 @@ fn run() {
         .sum();
     assert_eq!(untyped, 0, "right-hand sides with no producer type");
 }
+
+/// A generic call takes an array literal for a type with a `FromItems` impl: the checker names
+/// the open parameter apart in each check of the body, and the lowering must still find the
+/// types of the call. One build in eight had none before the table held written names.
+#[test]
+fn an_array_literal_of_an_open_type_builds_every_time() {
+    let path = repo_root().join("examples/arrayliterals.vyrn");
+    for turn in 0..40 {
+        let program = load(&path).expect("the example loads");
+        let lowered = vyrn_lower::lower(&program);
+        let world = vyrn_lower::analyze(&program);
+        for inst in &lowered.instances {
+            if let Err(gap) = vyrn_lower::core::build(&program, &world, inst) {
+                panic!("build {turn}: {gap:?}");
+            }
+        }
+    }
+}

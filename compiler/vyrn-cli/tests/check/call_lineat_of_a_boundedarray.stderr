@@ -1,0 +1,1 @@
+call_lineat_of_a_boundedarray.vyrn:4:11: `lineAt` argument 1 expects Array<UInt8>, found BoundedArray<UInt8, 4>

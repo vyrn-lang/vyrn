@@ -10,7 +10,7 @@ examples/aliascontext.vyrn	where$pAge	yes	yes, emulated Int64
 examples/aliascontext.vyrn	where$cAge	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/annotated/route_gen.vyrn	describe	yes	no, its effect set is alloc
 examples/annotated/route_gen.vyrn	shown	yes	no, its effect set is alloc
-examples/annotated/route_gen.vyrn	routeTable	no, it calls `derive$jsondec$jsonDecoders$t5b5c6a8a5d81f52e`, which is not trap-free	no, its effect set is alloc, gen-only
+examples/annotated/route_gen.vyrn	routeTable	no, it calls `derive$jsondec$jsonDecoders$t5b5c6a8a5d81f52e`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 examples/annotated/users.vyrn	findUsers	yes	no, `text` is String, not an integer, Float32, Bool or a read array or record of them
 examples/annotated/users.vyrn	addUser	yes	no, `name` is String, not an integer, Float32, Bool or a read array or record of them
 examples/annotated/users.vyrn	helper	yes	yes, emulated Int64
@@ -74,8 +74,13 @@ examples/armhidesname.vyrn	read	yes	no, its effect set is alloc
 examples/armhidesname.vyrn	stored	yes	no, its effect set is alloc
 examples/armhidesname.vyrn	twice	yes	no, its effect set is alloc
 examples/armhidesname.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/arrayliterals.vyrn	total	yes	yes, emulated Int64
+examples/arrayliterals.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/arrayliterals.vyrn	Stack.fromItems	yes	no, its effect set is alloc
+examples/arrayliterals.vyrn	count	yes	no, `s` is Stack<String>, not an integer, Float32, Bool or a read array or record of them
+examples/arrayliterals.vyrn	pair	yes	no, its effect set is alloc
 examples/arrays.vyrn	weekdayLetters	yes	no, its effect set is alloc
-examples/arrays.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/arrays.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/assoctype.vyrn	Reading.present	yes	no, `self` is Reading, not an integer, Float32, Bool or a read array or record of them
 examples/assoctype.vyrn	Reading.valueOr	yes	no, `self` is Reading, not an integer, Float32, Bool or a read array or record of them
@@ -143,7 +148,7 @@ examples/bin/server/api/pastes.http.vyrn	where$c"untrusted"	no, it calls `panic`
 examples/bin/server/api/pastes.vyrn	recent	no, it calls `listPastes`, which is not trap-free	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	byId	yes	no, its effect set is alloc, module-state
 examples/bin/server/api/pastes.vyrn	create	no, it calls `createPaste`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
-examples/bin/server/persist.vyrn	loadStore	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, module-state
+examples/bin/server/persist.vyrn	loadStore	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, module-state, trap
 examples/bin/server/persist.vyrn	emptyStore	yes	no, its effect set is alloc
 examples/bin/server/persist.vyrn	warnEmpty	yes	no, its effect set is alloc, write-output, module-state
 examples/bin/server/persist.vyrn	saveStore	no, it calls `writeStore`, which is not trap-free	no, its effect set is alloc, write-output, fs-write, random, module-state, trap
@@ -162,7 +167,7 @@ examples/bin/server/store.vyrn	getPaste	yes	no, its effect set is alloc, module-
 examples/bin/server/store.vyrn	createPaste	no, it keeps a where rule check	no, its effect set is alloc, write-output, fs-write, clock, random, module-state, trap
 examples/bin/server/store.vyrn	pasteCount	yes	no, its effect set is module-state
 examples/bin/server/store.vyrn	pasteAt	no, it keeps an index check	no, its effect set is alloc, module-state
-examples/bin/server/store.vyrn	decodeOrEmpty	no, it calls `derive$jsondec$jsonDecoders$t7b41935a1aea7dd7`, which is not trap-free	no, its effect set is alloc
+examples/bin/server/store.vyrn	decodeOrEmpty	no, it calls `derive$jsondec$jsonDecoders$t7b41935a1aea7dd7`, which is not trap-free	no, its effect set is alloc, trap
 examples/bin/server/util.vyrn	digit36	no, it keeps an index check	no, its effect set is alloc
 examples/bin/server/util.vyrn	base36	no, it calls `digit36`, which is not trap-free	no, its effect set is alloc
 examples/bin/server/util.vyrn	fullDigest	no, it calls `base36`, which is not trap-free	no, its effect set is alloc
@@ -222,7 +227,7 @@ examples/brainfuck.vyrn	run	no, it keeps an index check	no, its effect set is al
 examples/brainfuck.vyrn	main	no, it calls `compile`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/branch.vyrn	main	yes	yes, emulated Int64
 examples/branchtypes.vyrn	addOne	yes	yes, emulated Int64
-examples/branchtypes.vyrn	first	yes	no, the value of line 12 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/branchtypes.vyrn	first	yes	no, the value of line 13 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/branchtypes.vyrn	head	yes	no, `pick` is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/branchtypes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/branchtypes.vyrn	where$pAge	yes	yes, emulated Int64
@@ -449,7 +454,7 @@ examples/ctorprotocols.vyrn	double	no, it calls `Option.map`, which is not trap-
 examples/ctorprotocols.vyrn	doubledOne	no, it calls `double`, which is not trap-free	no, its effect set is alloc
 examples/ctorstatic.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/ctorstatic.vyrn	Tree.wrap	yes	no, its effect set is alloc
-examples/ctorstd.vyrn	half	yes	no, the value of line 13 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/ctorstd.vyrn	half	yes	no, the value of line 14 is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/ctorstd.vyrn	field	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	big	yes	no, its effect set is alloc
 examples/ctorstd.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
@@ -549,8 +554,8 @@ examples/enumarray.vyrn	main	no, it calls `describe`, which is not trap-free	no,
 examples/enumcodec.vyrn	report	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/enumcodec.vyrn	roundShape	no, it calls `derive$json$jsonEncoders$t4b01abd665fdb523`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/enumcodec.vyrn	decodeShape	no, it calls `report`, which is not trap-free	no, its effect set is alloc, write-output, trap
-examples/enumcodec.vyrn	decodeLookup	no, it calls `report`, which is not trap-free	no, its effect set is alloc, write-output
-examples/enumcodec.vyrn	main	no, it calls `decodeShape`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/enumcodec.vyrn	decodeLookup	no, it calls `report`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/enumcodec.vyrn	main	no, it calls `derive$json$jsonEncoders$t1072a069fc487822`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/enumcodec.vyrn	where$pRadius	yes	yes, emulated Int64
 examples/enumcodec.vyrn	where$cRadius	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/environment.vyrn	set	yes	no, its effect set is alloc, env
@@ -705,7 +710,7 @@ examples/fullstack/client/boot.vyrn	view	yes	no, its effect set is alloc, extern
 examples/fullstack/client/boot.vyrn	setId	yes	no, its effect set is alloc, module-state
 examples/fullstack/client/boot.vyrn	loadUser	no, it calls `usersById`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/fullstack/client/boot.vyrn	removeUser	no, it calls `usersDel`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/fullstack/client/boot.vyrn	showServerIssues	no, it calls `renderIssues`, which is not trap-free	no, its effect set is alloc, module-state
+examples/fullstack/client/boot.vyrn	showServerIssues	no, it calls `renderIssues`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/fullstack/client/boot.vyrn	vyrnPatch	no, it calls `patchView`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/fullstack/client/boot.vyrn	vyrnView	no, it calls `mountedView`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/fullstack/client/boot.vyrn	vyrnEvent	no, it calls `fireEvent`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
@@ -936,6 +941,13 @@ examples/intsizes.vyrn	total	yes	yes, emulated Int64
 examples/intsizes.vyrn	widen	yes	yes, emulated Int64
 examples/isort.vyrn	main	yes	yes, emulated Int64
 examples/jchain.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
+examples/joinedvalues.vyrn	mk	yes	no, the value of line 6 is V, not an integer, Float32, Bool or a read array or record of them
+examples/joinedvalues.vyrn	show	yes	yes, emulated Int64
+examples/joinedvalues.vyrn	main	no, it calls `tail`, which is not trap-free	no, its effect set is alloc, write-output, module-state
+examples/joinedvalues.vyrn	poke	no, it keeps an index check	no, its effect set is module-state
+examples/joinedvalues.vyrn	both	yes	yes, emulated Int64
+examples/joinedvalues.vyrn	setA	yes	no, `v` is V, not an integer, Float32, Bool or a read array or record of them
+examples/joinedvalues.vyrn	tail	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/jsonbytes.vyrn	ctl	yes	no, its effect set is alloc
 examples/jsonbytes.vyrn	ctlJson	no, it calls `derive$json$jsonEncoders$t43085a5614edeee8`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsonbytes.vyrn	main	no, it calls `derive$json$jsonEncoders$t43085a5614edeee8`, which is not trap-free	no, its effect set is alloc, write-output, trap
@@ -961,8 +973,8 @@ examples/jsondecbytes.vyrn	showColor	no, it calls `derive$json$jsonEncoders$t685
 examples/jsondecbytes.vyrn	showShape	no, it calls `derive$json$jsonEncoders$t4b01abd665fdb523`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsondecbytes.vyrn	famOf	no, it calls `derive$jsondec$jsonDecoders$tbb46622e4fc16a56`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsondecbytes.vyrn	numsOf	no, it calls `derive$jsondec$jsonDecoders$td8302285ddfe2bc2`, which is not trap-free	no, its effect set is alloc, trap
-examples/jsondecbytes.vyrn	ageOf	no, it calls `derive$jsondec$jsonDecoders$t841e44dfab58ab21`, which is not trap-free	no, its effect set is alloc
-examples/jsondecbytes.vyrn	colorOf	no, it calls `derive$jsondec$jsonDecoders$t6851ce33f4a59d5d`, which is not trap-free	no, its effect set is alloc, trap
+examples/jsondecbytes.vyrn	ageOf	no, it calls `derive$jsondec$jsonDecoders$t841e44dfab58ab21`, which is not trap-free	no, its effect set is alloc, trap
+examples/jsondecbytes.vyrn	colorOf	no, it calls `showColor`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsondecbytes.vyrn	shapeOf	no, it calls `derive$jsondec$jsonDecoders$t4b01abd665fdb523`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsondecbytes.vyrn	showS	no, it calls `derive$json$jsonEncoders$t604b2fc45680fc61`, which is not trap-free	no, its effect set is alloc, trap
 examples/jsondecbytes.vyrn	sOf	no, it calls `derive$jsondec$jsonDecoders$t604b2fc45680fc61`, which is not trap-free	no, its effect set is alloc, trap
@@ -972,7 +984,7 @@ examples/jsondecbytes.vyrn	where$cAge	no, it calls `panic`	no, the result is Uni
 examples/jsondecode.vyrn	addressBytes	yes	no, `a` is Address, not an integer, Float32, Bool or a read array or record of them
 examples/jsondecode.vyrn	hasGeo	yes	no, `a` is Address, not an integer, Float32, Bool or a read array or record of them
 examples/jsondecode.vyrn	tally	yes	no, its effect set is alloc
-examples/jsondecode.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$tc2eed040ec81503a`, which is not trap-free	no, its effect set is alloc, read-input, write-output, module-state
+examples/jsondecode.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$tc2eed040ec81503a`, which is not trap-free	no, its effect set is alloc, read-input, write-output, module-state, trap
 examples/jsondecode.vyrn	where$pQty	yes	yes, emulated Int64
 examples/jsondecode.vyrn	where$cQty	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/jsondepth.vyrn	nest	yes	no, its effect set is alloc
@@ -1014,7 +1026,7 @@ examples/knucleotide.vyrn	countKmers	no, it calls `panic`	no, its effect set is 
 examples/knucleotide.vyrn	unpack	no, it keeps an index check	no, its effect set is alloc
 examples/knucleotide.vyrn	pack	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	fixed3	yes	no, its effect set is alloc
-examples/knucleotide.vyrn	ranked	no, it calls `sort`, which is not trap-free	no, its effect set is alloc
+examples/knucleotide.vyrn	ranked	yes	no, its effect set is alloc
 examples/knucleotide.vyrn	report	no, it calls `countKmers`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/knucleotide.vyrn	countOf	no, it calls `countKmers`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/knucleotide.vyrn	syntheticSequence	yes	no, its effect set is alloc
@@ -1038,8 +1050,8 @@ examples/langbench.vyrn	mapMisses	yes	no, `m` is Map<String, Int64>, not an inte
 examples/langbench.vyrn	interpolate	yes	no, its effect set is alloc
 examples/langbench.vyrn	callN	no, it calls a function value	no, it calls a function value
 examples/langbench.vyrn	doc	yes	no, its effect set is alloc
-examples/langbench.vyrn	size	yes	no, `j` is Json, not an integer, Float32, Bool or a read array or record of them
-examples/langbench.vyrn	parseSize	yes	no, `r` is Result<Json, String>, not an integer, Float32, Bool or a read array or record of them
+examples/langbench.vyrn	size	no, it calls `JsonNumber.toString`, which is not trap-free	no, its effect set is alloc, trap
+examples/langbench.vyrn	parseSize	no, it calls `size`, which is not trap-free	no, its effect set is alloc, trap
 examples/langbench.vyrn	main	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/langbench.vyrn	Stone.weigh	yes	yes, emulated Int64
 examples/langbench.vyrn	weighN	yes	yes, emulated Int64
@@ -1138,7 +1150,7 @@ examples/literalpatterns.vyrn	where$pMethod	yes	no, `value` is String, not an in
 examples/literalpatterns.vyrn	where$cMethod	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/literaltypes.vyrn	asks	yes	no, `m` is Method, not an integer, Float32, Bool or a read array or record of them
 examples/literaltypes.vyrn	count	yes	no, `ms` is Array<Method>, not an integer, Float32, Bool or a read array or record of them
-examples/literaltypes.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$t2f77d86f44f9786a`, which is not trap-free	no, its effect set is alloc, write-output
+examples/literaltypes.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$t2f77d86f44f9786a`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/literaltypes.vyrn	where$p"GET"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/literaltypes.vyrn	where$c"GET"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/literaltypes.vyrn	where$p"GET" | "POST"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -1199,6 +1211,20 @@ examples/mapdemo.vyrn	main	no, it calls `derive$json$jsonEncoders$t8ebd75a2b4694
 examples/mapdemo.vyrn	where$pCount	yes	yes, emulated Int64
 examples/mapdemo.vyrn	where$cCount	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/mapfor.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mapholes.vyrn	next	yes	yes, emulated Int64
+examples/mapholes.vyrn	all	no, it calls `run`, which is not trap-free	no, its effect set is alloc
+examples/mapholes.vyrn	astray	no, it keeps an index check	no, its effect set is alloc
+examples/mapholes.vyrn	reused	no, it calls `astray`, which is not trap-free	no, its effect set is alloc
+examples/mapholes.vyrn	letters	yes	no, its effect set is alloc
+examples/mapholes.vyrn	lengths	yes	no, its effect set is alloc
+examples/mapholes.vyrn	main	no, it calls `all`, which is not trap-free	no, its effect set is alloc, write-output
+examples/mapholes.vyrn	P.hash	yes	yes, emulated Int64
+examples/mapholes.vyrn	S.hash	yes	no, `self` is S, not an integer, Float32, Bool or a read array or record of them
+examples/mapholes.vyrn	P.eq	yes	yes, emulated Int64
+examples/mapholes.vyrn	Rec.eq	yes	yes, emulated Int64
+examples/mapholes.vyrn	S.eq	yes	no, `self` is S, not an integer, Float32, Bool or a read array or record of them
+examples/mapholes.vyrn	Option.eq	yes	no, `self` is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/mapholes.vyrn	run	no, it keeps a division check	no, its effect set is alloc
 examples/mapkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	Point.hash	yes	yes, emulated Int64
 examples/mapkey.vyrn	Suit.hash	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array or record of them
@@ -1351,7 +1377,7 @@ examples/namedplace.vyrn	ensureBench	yes	no, its effect set is alloc, module-sta
 examples/namedplace.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/namespace.vyrn	colorName	yes	no, `c` is Color, not an integer, Float32, Bool or a read array or record of them
 examples/namespace.vyrn	past	yes	no, its effect set is alloc
-examples/namespace.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$td626a623af1d62f2`, which is not trap-free	no, its effect set is alloc, write-output
+examples/namespace.vyrn	main	no, it calls `derive$jsondec$jsonDecoders$td626a623af1d62f2`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/narrowfits.vyrn	next	no, it keeps a where clause check	yes, packed UInt8
 examples/narrowfits.vyrn	countTo	yes	yes, native
 examples/narrowfits.vyrn	half	no, it keeps a where clause check	yes, emulated UInt64
@@ -1528,10 +1554,22 @@ examples/permute.vyrn	apply	yes	no, its effect set is alloc
 examples/permute.vyrn	inverse	yes	no, its effect set is alloc
 examples/permute.vyrn	cycles	yes	no, its effect set is alloc
 examples/permute.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	append	yes	no, its effect set is alloc
+examples/pickedplaces.vyrn	swapped	yes	no, its effect set is alloc
+examples/pickedplaces.vyrn	edit	no, it calls a function value	no, its effect set is alloc
+examples/pickedplaces.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	storeOr	no, it keeps an index check	no, its effect set is alloc
+examples/pickedplaces.vyrn	words	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	pages	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	shelves	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	functions	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/pickedplaces.vyrn	Halves.size	yes	no, `self` is Halves<Page>, not an integer, Float32, Bool or a read array or record of them
+examples/pickedplaces.vyrn	halves	yes	no, its effect set is alloc
 examples/pidigits.vyrn	piDigits	no, it keeps an index check	no, its effect set is alloc, module-state
 examples/pidigits.vyrn	run	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/pidigits.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, module-state
-examples/placeclauses.vyrn	leave	no, it calls `Array.removeAt`, which is not trap-free	no, `line` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/placeclauses.vyrn	leave	yes	no, `line` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
 examples/placeclauses.vyrn	skip	yes	yes, emulated Int64
 examples/placeclauses.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output, module-state
 examples/placeorder.vyrn	f	yes	no, its effect set is write-output
@@ -1865,7 +1903,7 @@ examples/shelf/client/boot.vyrn	detailView	yes	no, its effect set is alloc, modu
 examples/shelf/client/boot.vyrn	view	no, it calls `listView`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/shelf/client/boot.vyrn	bootList	no, it calls `openList`, which is not trap-free	no, its effect set is alloc, extern, module-state
 examples/shelf/client/boot.vyrn	bootDetail	no, it calls `openDetail`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
-examples/shelf/client/boot.vyrn	showServerIssues	no, it calls `showIssues`, which is not trap-free	no, its effect set is alloc, module-state
+examples/shelf/client/boot.vyrn	showServerIssues	no, it calls `showIssues`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/shelf/client/boot.vyrn	vyrnPatch	no, it calls `view`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
 examples/shelf/client/boot.vyrn	vyrnView	no, it calls `mountedView`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/shelf/client/boot.vyrn	vyrnEvent	no, it calls `fireEvent`, which is not trap-free	no, its effect set is alloc, extern, module-state, trap
@@ -1902,7 +1940,7 @@ examples/shelf/client/store.vyrn	cancelDelete	yes	no, its effect set is module-s
 examples/shelf/client/store.vyrn	confirmDelete	no, it keeps a where rule check	no, its effect set is alloc, extern, module-state, trap
 examples/shelf/client/store.vyrn	cycleRate	no, it keeps a where rule check	no, its effect set is alloc, extern, module-state, trap
 examples/shelf/client/store.vyrn	nextRating	yes	no, its effect set is module-state
-examples/shelf/client/store.vyrn	showIssues	no, it calls `derive$jsondec$jsonDecoders$t1c738c01737dd8fc`, which is not trap-free	no, its effect set is alloc, module-state
+examples/shelf/client/store.vyrn	showIssues	no, it calls `derive$jsondec$jsonDecoders$t1c738c01737dd8fc`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/shelf/client/store.vyrn	setFilter	yes	no, its effect set is alloc, module-state
 examples/shelf/client/store.vyrn	clearFilter	yes	no, its effect set is module-state
 examples/shelf/client/store.vyrn	toggleLang	yes	no, its effect set is module-state
@@ -1961,7 +1999,7 @@ examples/shelf/shared/wire.vyrn	where$pTitle	yes	no, `value` is String, not an i
 examples/shelf/shared/wire.vyrn	where$cTitle	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/shelf/shared/wire.vyrn	where$pUrl	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 examples/shelf/shared/wire.vyrn	where$cUrl	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
-examples/shortnames.vyrn	twice	yes	no, the value of line 20 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
+examples/shortnames.vyrn	twice	yes	no, the value of line 21 is Simd<Float32, 4>, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	grow	yes	no, its effect set is alloc
 examples/shortnames.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
 examples/shortnames.vyrn	where$pEven	yes	yes, emulated Int64
@@ -1969,7 +2007,7 @@ examples/shortnames.vyrn	where$cEven	no, it calls `panic`	no, the result is Unit
 examples/shortnames.vyrn	after	no, it calls a function value	no, it calls a function value
 examples/shortnames.vyrn	count	yes	no, `v` is SmallArray<String, 2>, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	size	yes	no, `m` is Map<String, Int64>, not an integer, Float32, Bool or a read array or record of them
-examples/shortnames.vyrn	total	yes	no, the value of line 17 is Array<Float32, 3>, not an integer, Float32, Bool or a read array or record of them
+examples/shortnames.vyrn	total	yes	no, the value of line 18 is Array<Float32, 3>, not an integer, Float32, Bool or a read array or record of them
 examples/shortnames.vyrn	width	yes	yes, emulated Float32
 examples/show.vyrn	tag	no, it keeps an index check	no, its effect set is alloc
 examples/show.vyrn	showValue	yes	no, its effect set is alloc
@@ -2076,6 +2114,9 @@ examples/simdwide.vyrn	max1	yes	no, `a` is Float64, and WGSL has no 64-bit float
 examples/simdwide.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/sizedints.vyrn	wrap32	yes	yes, native
 examples/sizedints.vyrn	main	yes	no, its effect set is write-output
+examples/sizedplaces.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/sizedplaces.vyrn	last	no, it keeps an index check	no, its effect set is alloc
+examples/sizedplaces.vyrn	shown	no, it keeps an index check	no, its effect set is alloc
 examples/slots.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, module-state, trap
 examples/slottable.vyrn	main	no, it calls `get`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/smallarray.vyrn	firstPoint	no, it keeps an index check	no, its effect set is alloc
@@ -2114,7 +2155,7 @@ examples/statemod/right.vyrn	bumpFromRight	yes	no, its effect set is module-stat
 examples/statemod/store.vyrn	currentCount	yes	no, its effect set is module-state
 examples/statemod/store.vyrn	bump	yes	no, its effect set is module-state
 examples/statemod/trace.vyrn	mark	yes	no, its effect set is write-output
-examples/storage.vyrn	config	no, it calls `derive$jsondec$jsonDecoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc
+examples/storage.vyrn	config	no, it calls `derive$jsondec$jsonDecoders$tcfed6fa2bea6a177`, which is not trap-free	no, its effect set is alloc, trap
 examples/storage.vyrn	describe	yes	no, its effect set is alloc
 examples/storage.vyrn	main	no, it calls `loadFile`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
 examples/storefromarms.vyrn	pair	yes	no, its effect set is alloc
@@ -2322,7 +2363,7 @@ examples/unions.vyrn	pick	yes	yes, emulated Int64
 examples/unions.vyrn	widen	yes	yes, emulated Int64
 examples/unions.vyrn	checked	no, it keeps a where rule check	yes, emulated Int64
 examples/unions.vyrn	key	yes	no, its effect set is alloc
-examples/unions.vyrn	main	no, it calls `checked`, which is not trap-free	no, its effect set is alloc, write-output
+examples/unions.vyrn	main	no, it calls `checked`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/unions.vyrn	where$pAge	yes	yes, emulated Int64
 examples/unions.vyrn	where$cAge	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/unions.vyrn	where$pDigits	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -2400,7 +2441,7 @@ examples/vlog.vyrn	parseLevel	yes	no, its effect set is alloc
 examples/vlog.vyrn	levelName	yes	no, `l` is Level, not an integer, Float32, Bool or a read array or record of them
 examples/vlog.vyrn	hms	no, it calls `fromMillis`, which is not trap-free	no, its effect set is alloc
 examples/vlog.vyrn	humanizeDuration	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, trap
-examples/vlog.vyrn	decodeLine	no, it calls `derive$jsondec$jsonDecoders$t95b53cb0efef827d`, which is not trap-free	no, its effect set is alloc
+examples/vlog.vyrn	decodeLine	no, it calls `derive$jsondec$jsonDecoders$t95b53cb0efef827d`, which is not trap-free	no, its effect set is alloc, trap
 examples/vlog.vyrn	readStdinLines	yes	no, its effect set is alloc, read-input
 examples/vlog.vyrn	recordsFrom	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/vlog.vyrn	tallyLevels	yes	no, its effect set is alloc
@@ -2478,8 +2519,8 @@ site/app/bench.vyrn	hexAt	no, it keeps an index check	no, its effect set is allo
 site/app/bench.vyrn	charOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	microsOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	recordText	yes	no, its effect set is alloc, fs-read, module-state
+site/app/bench.vyrn	listed	yes	no, its effect set is alloc
 site/app/bench.vyrn	programs	no, it calls `scalarAt`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
-site/app/bench.vyrn	gameHref	yes	no, its effect set is alloc
 site/app/bench.vyrn	loadCells	no, it calls `scalarAt`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	cellOf	no, it calls `loadCells`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	p50Of	no, it calls `cellOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
@@ -2501,6 +2542,7 @@ site/app/bench.vyrn	shareOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	thousandthsText	yes	no, its effect set is alloc
 site/app/bench.vyrn	buildOf	yes	no, its effect set is alloc
 site/app/bench.vyrn	lanesFor	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	front	yes	no, its effect set is alloc
 site/app/bench.vyrn	summed	no, it calls `cellOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	frontLanes	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	runBars	no, it calls `panic`	no, its effect set is alloc, fs-read, module-state, trap
@@ -2509,11 +2551,15 @@ site/app/bench.vyrn	seriesOf	no, it calls `panic`	no, its effect set is alloc, t
 site/app/bench.vyrn	lanesOf	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	fullGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	frontGroups	no, it calls `memOf`, which is not trap-free	no, its effect set is alloc, trap
-site/app/bench.vyrn	srcHref	yes	no, its effect set is alloc
-site/app/bench.vyrn	nativeVsRust	no, it calls `ratioOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	srcHref	no, it calls `openHref`, which is not trap-free	no, its effect set is alloc, trap
+site/app/bench.vyrn	baseOf	no, it calls `seriesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	verdictOf	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
+site/app/bench.vyrn	sections	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	panelOf	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/bench.vyrn	axisPanels	no, it calls `sparkOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	listAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/bench.vyrn	sparkOf	no, it keeps a division check	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	firstOf	yes	yes, emulated Int64
 site/app/bench.vyrn	usAt	yes	yes, emulated Int64
 site/app/bench.vyrn	envText	no, it calls `objectAt`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	benchMachine	no, it calls `textAt`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
@@ -2590,12 +2636,12 @@ site/app/crawler.vyrn	where$p"same"	yes	no, `value` is String, not an integer, F
 site/app/crawler.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/app/demo.vyrn	demoPath	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 site/app/demo.vyrn	demoCommand	yes	no, its effect set is alloc
-site/app/demo.vyrn	demoIsFixture	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/demo.vyrn	demoError	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/demo.vyrn	loadDemo	no, it calls `readData`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/demo.vyrn	demoSteps	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/demo.vyrn	demoVersion	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/demo.vyrn	demoRecorded	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/demo.vyrn	demoIsFixture	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/demo.vyrn	demoError	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/demo.vyrn	loadDemo	no, it calls `readData`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/demo.vyrn	demoSteps	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/demo.vyrn	demoVersion	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/demo.vyrn	demoRecorded	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/demohl.vyrn	demoCode	no, it keeps an index check	no, its effect set is alloc, fs-read, trap, gen-only
 site/app/demohl.vyrn	stepsOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/demohl.vyrn	fieldAfter	no, it keeps an index check	no, its effect set is alloc, trap
@@ -2644,7 +2690,7 @@ site/app/facts.vyrn	releaseField	no, it calls `contentLines`, which is not trap-
 site/app/facts.vyrn	repoFacts	no, it calls `vyrnStems`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/feed.vyrn	feedName	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 site/app/feed.vyrn	feedUrl	yes	no, its effect set is alloc
-site/app/feed.vyrn	feedItemCount	no, it calls `releaseRows`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/feed.vyrn	feedItemCount	no, it calls `releaseRows`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/feed.vyrn	feedXml	no, it calls `feedOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/feed.vyrn	feedOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/feed.vyrn	channelWords	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
@@ -2665,6 +2711,7 @@ site/app/gensrc.vyrn	sampleLookup	yes	no, its effect set is alloc, gen-only
 site/app/gensrc.vyrn	sampleList	yes	no, its effect set is alloc, gen-only
 site/app/github.vyrn	repoName	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 site/app/github.vyrn	ghBlob	yes	no, its effect set is alloc
+site/app/github.vyrn	openHref	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/github.vyrn	ghSpec	yes	no, its effect set is alloc
 site/app/github.vyrn	ghRaw	yes	no, its effect set is alloc
 site/app/github.vyrn	ghRelease	yes	no, its effect set is alloc
@@ -2711,22 +2758,22 @@ site/app/guidecode.vyrn	isUpper	yes	yes, packed UInt8
 site/app/guidecode.vyrn	callsOf	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	callsIn	no, it calls `callsOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/guidecode.vyrn	guideCode	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
-site/app/history.vyrn	readData	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read
+site/app/history.vyrn	readData	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/history.vyrn	textOf	yes	no, its effect set is alloc, fs-read
 site/app/history.vyrn	historyPath	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 site/app/history.vyrn	historyCommand	yes	no, its effect set is alloc
 site/app/history.vyrn	fixturePath	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
-site/app/history.vyrn	historyIsFixture	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/history.vyrn	loadHistory	no, it calls `readData`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/history.vyrn	historyError	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/history.vyrn	historyIsFixture	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/history.vyrn	loadHistory	no, it calls `readData`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/history.vyrn	historyError	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/history.vyrn	releasesIn	yes	no, its effect set is alloc
-site/app/history.vyrn	fixtureReleaseRows	no, it calls `readData`, which is not trap-free	no, its effect set is alloc, fs-read
-site/app/history.vyrn	numberAt	yes	no, its effect set is alloc
+site/app/history.vyrn	fixtureReleaseRows	no, it calls `readData`, which is not trap-free	no, its effect set is alloc, fs-read, trap
+site/app/history.vyrn	numberAt	no, it calls `numText`, which is not trap-free	no, its effect set is alloc, trap
 site/app/history.vyrn	wholeOf	yes	no, its effect set is alloc
-site/app/history.vyrn	days	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/history.vyrn	releaseRows	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/history.vyrn	testBlockCount	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/history.vyrn	testFileCount	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/history.vyrn	days	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/history.vyrn	releaseRows	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/history.vyrn	testBlockCount	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/history.vyrn	testFileCount	no, it calls `loadHistory`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/hl.vyrn	pieces	yes	no, its effect set is alloc
 site/app/hl.vyrn	emit	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/hl.vyrn	lineStarts	yes	no, its effect set is alloc
@@ -2839,14 +2886,14 @@ site/app/packages.vyrn	moduleFiles	yes	no, its effect set is alloc, fs-list
 site/app/packages.vyrn	exportNames	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/packages.vyrn	exportName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/packages.vyrn	cutAt	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-site/app/packages.vyrn	isEntry	no, it calls `artifactsOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/packages.vyrn	oneSided	no, it calls `manifestFields`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/packages.vyrn	isEntry	no, it calls `artifactsOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/packages.vyrn	oneSided	no, it calls `manifestFields`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/packages.vyrn	offerOf	no, it calls `exportNames`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/packages.vyrn	aliasOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/packages.vyrn	addCommand	no, it calls `offerOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
-site/app/packages.vyrn	artifactsOf	no, it calls `manifestFields`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/packages.vyrn	artifactsOf	no, it calls `manifestFields`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/packages.vyrn	withArtifact	yes	no, its effect set is alloc
-site/app/packages.vyrn	manifestFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/packages.vyrn	manifestFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/pagemd.vyrn	mdUrl	no, it calls `swapExtension`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	mdName	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	swapExtension	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -2894,13 +2941,13 @@ site/app/pictures.vyrn	cellsHtml	no, it calls `lineHtml`, which is not trap-free
 site/app/pictures.vyrn	storesHtml	no, it calls `storesText`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	cellsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	storesText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
-site/app/play.vyrn	playCommands	no, it calls `derive$jsondec$jsonDecoders$te67a10cab9953627`, which is not trap-free	no, its effect set is alloc, fs-read
-site/app/play.vyrn	commandSets	no, it calls `playCommands`, which is not trap-free	no, its effect set is alloc, fs-read
+site/app/play.vyrn	playCommands	no, it calls `derive$jsondec$jsonDecoders$te67a10cab9953627`, which is not trap-free	no, its effect set is alloc, fs-read, trap
+site/app/play.vyrn	commandSets	no, it calls `playCommands`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/play.vyrn	keyLabel	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
-site/app/play.vyrn	exampleGroups	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list
+site/app/play.vyrn	exampleGroups	no, it calls `rows`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
 site/app/play.vyrn	examplesJson	no, it calls `derive$json$jsonEncoders$ta61eced3246f7caa`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
 site/app/play.vyrn	exampleOf	yes	no, its effect set is alloc, fs-read, fs-list
-site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read
+site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/play.vyrn	namesIn	yes	no, its effect set is alloc, fs-list
 site/app/play.vyrn	textOf	yes	no, its effect set is alloc, fs-read
 site/app/refusedcode.vyrn	refusedCode	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
@@ -2909,18 +2956,18 @@ site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdModules	yes	no, its effect set is alloc
 site/app/repo.vyrn	blob	yes	no, its effect set is alloc
 site/app/repo.vyrn	backendCount	yes	yes, emulated Int64
-site/app/repo.vyrn	hasRelease	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/repo.vyrn	releaseTag	no, it calls `newest`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/repo.vyrn	releaseDate	no, it calls `newest`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/repo.vyrn	newest	no, it calls `releaseRows`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/app/repo.vyrn	releasePre	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/repo.vyrn	hasRelease	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/repo.vyrn	releaseTag	no, it calls `newest`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/repo.vyrn	releaseDate	no, it calls `newest`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/repo.vyrn	newest	no, it calls `releaseRows`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/repo.vyrn	releasePre	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/repo.vyrn	isPrerelease	yes	no, its effect set is alloc
-site/app/repo.vyrn	releaseUrl	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
+site/app/repo.vyrn	releaseUrl	no, it calls `releaseTag`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/repo.vyrn	releaseUrlOf	yes	no, its effect set is alloc
 site/app/say.vyrn	say	no, it calls `filled`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/say.vyrn	sayMarkdown	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/say.vyrn	filled	no, it calls `installTargets`, which is not trap-free	no, its effect set is alloc, trap
-site/app/say.vyrn	siteLink	yes	no, its effect set is alloc
+site/app/say.vyrn	siteLink	no, it calls `openHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	rows	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/search.vyrn	namedSections	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	showsVyx	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
@@ -3118,8 +3165,8 @@ site/guide/groups.vyrn	main	no, it calls `size`, which has no body to judge	no, 
 site/guide/guestbook.vyrn	problem	no, it keeps a where rule check	no, its effect set is alloc, fs-read, module-state, trap
 site/guide/guestbook.vyrn	sign	no, it keeps a where rule check	no, its effect set is alloc, fs-read, fs-write, random, module-state, trap
 site/guide/guestbook.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, fs-read, fs-write, random, module-state, trap
-site/guide/guestentries.vyrn	entries	no, it calls `loadFileOr`, which is not trap-free	no, its effect set is alloc, fs-read, module-state
-site/guide/guestentries.vyrn	keep	no, it calls `entries`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, random, module-state, trap
+site/guide/guestentries.vyrn	entries	no, it calls `loadFileOr`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/guide/guestentries.vyrn	keep	no, it calls `derive$json$jsonEncoders$t7e6bbda0ccb88071`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, random, module-state, trap
 site/guide/guestentries.vyrn	where$pAuthor	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/guide/guestentries.vyrn	where$cAuthor	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/guide/guestentries.vyrn	where$pWords	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -3148,7 +3195,7 @@ site/guide/howgraph.vyrn	shown	yes	no, its effect set is alloc
 site/guide/howgraph.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howlinked.vyrn	main	no, it calls `get`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 site/guide/howsort.vyrn	totals	yes	no, its effect set is alloc
-site/guide/howsort.vyrn	main	no, it calls `sort`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/howsort.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/howtext.vyrn	slug	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/howtext.vyrn	main	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/howwalk.vyrn	walk	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, fs-info, trap
@@ -3163,9 +3210,9 @@ site/guide/invariants.vyrn	maxOf	yes	yes, emulated Int64
 site/guide/invariants.vyrn	halvings	yes	yes, emulated Int64
 site/guide/invariants.vyrn	sumOdd	yes	yes, emulated Int64
 site/guide/invariants.vyrn	main	yes	no, its effect set is alloc, write-output
-site/guide/iterate.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+site/guide/iterate.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/iterate.vyrn	Countdown.size	yes	yes, emulated Int64
-site/guide/jsonwork.vyrn	read	no, it calls `derive$jsondec$jsonDecoders$t07ba3bd5ab632a9b`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/jsonwork.vyrn	read	no, it calls `derive$jsondec$jsonDecoders$t07ba3bd5ab632a9b`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/jsonwork.vyrn	main	no, it calls `derive$json$jsonEncoders$t07ba3bd5ab632a9b`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/jsonwork.vyrn	where$pEmail	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/guide/jsonwork.vyrn	where$cEmail	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -3242,7 +3289,7 @@ site/guide/rules.vyrn	clamp	yes	yes, emulated Int64
 site/guide/rules.vyrn	nearest	yes	yes, emulated Int64
 site/guide/rules.vyrn	main	no, it calls `peek`, which is not trap-free	no, its effect set is alloc, write-output
 site/guide/runcommand.vyrn	main	no, it calls `runCommand`, which is not trap-free	no, its effect set is alloc, write-output, waits, process
-site/guide/savedvalue.vyrn	describe	no, it keeps an index check	no, its effect set is alloc, fs-read
+site/guide/savedvalue.vyrn	describe	no, it keeps an index check	no, its effect set is alloc, fs-read, trap
 site/guide/savedvalue.vyrn	main	no, it calls `describe`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, random, trap
 site/guide/savedvalue.vyrn	where$pConfig.port	yes	yes, emulated Int64
 site/guide/savedvalue.vyrn	where$cConfig.port	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
@@ -3286,7 +3333,7 @@ site/guide/ticker.vyrn	where$p"unreachable"	yes	no, `value` is String, not an in
 site/guide/ticker.vyrn	where$c"unreachable"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/guide/ticker.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/guide/ticker.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
-site/guide/todo.vyrn	load	no, it keeps an index check	no, its effect set is alloc, fs-read
+site/guide/todo.vyrn	load	no, it keeps an index check	no, its effect set is alloc, fs-read, trap
 site/guide/todo.vyrn	run	no, it calls `load`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, random, trap
 site/guide/todo.vyrn	report	yes	no, its effect set is write-output
 site/guide/todo.vyrn	main	no, it calls `run`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, args, random, trap
@@ -3336,7 +3383,7 @@ site/play/fib/main.vyrn	main	yes	no, its effect set is write-output
 site/play/hello/main.vyrn	main	yes	no, its effect set is write-output
 site/play/input/main.vyrn	main	yes	no, its effect set is alloc, read-input, write-output
 site/play/json/main.vyrn	total	yes	no, `order` is Order, not an integer, Float32, Bool or a read array or record of them
-site/play/json/main.vyrn	receive	no, it calls `derive$jsondec$jsonDecoders$tc2eed040ec81503a`, which is not trap-free	no, its effect set is alloc, write-output, trap
+site/play/json/main.vyrn	receive	no, it calls `derive$json$jsonEncoders$tc2eed040ec81503a`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/play/json/main.vyrn	main	no, it calls `receive`, which is not trap-free	no, its effect set is alloc, read-input, write-output, trap
 site/play/json/main.vyrn	where$pEmail	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 site/play/json/main.vyrn	where$cEmail	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -3474,7 +3521,6 @@ std/bodymodel.vyrn	marked	yes	no, it is recursive
 std/c.vyrn	textForC	no, it calls `panic`	no, its effect set is alloc, trap
 std/c.vyrn	bytesForC	no, it calls `textForC`, which is not trap-free	no, its effect set is alloc, trap
 std/c.vyrn	bytesFromC	no, it calls `vyrn_text_length`, which is not trap-free	no, its effect set is alloc, foreign
-std/c.vyrn	zeros	no, it keeps a shift check	no, its effect set is alloc
 std/c.vyrn	textFromC	no, it calls `panic`	no, its effect set is alloc, foreign, trap
 std/c.vyrn	needPointer	no, it calls `panic`	no, its effect set is alloc, trap
 std/c.vyrn	needBytesFromC	no, it calls `needPointer`, which is not trap-free	no, its effect set is alloc, foreign, trap
@@ -3499,7 +3545,7 @@ std/cli.vyrn	cliBaseOf	yes	no, its effect set is alloc
 std/cli.vyrn	cliBytes	yes	no, its effect set is alloc
 std/cli.vyrn	cliBoundsText	yes	no, its effect set is alloc
 std/cli.vyrn	cliWant	yes	no, its effect set is alloc
-std/cli.vyrn	cliOptShort	no, it calls `derive$jsondec$jsonDecoders$te85c3847bd30f572`, which is not trap-free	no, its effect set is alloc
+std/cli.vyrn	cliOptShort	no, it calls `derive$jsondec$jsonDecoders$te85c3847bd30f572`, which is not trap-free	no, its effect set is alloc, trap
 std/cli.vyrn	cliPlansOf	no, it keeps an index check	no, its effect set is alloc, trap
 std/cli.vyrn	cliDeclaresHelp	yes	no, `plans` is Array<CliPlan>, not an integer, Float32, Bool or a read array or record of them
 std/cli.vyrn	cliHelpLeft	yes	no, its effect set is alloc
@@ -3826,6 +3872,10 @@ std/fetch.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, F
 std/fetch.vyrn	where$c"unreachable"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/fetch.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/fetch.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/fncode.vyrn	Translation.reading	yes	no, its effect set is alloc
+std/fncode.vyrn	digit	yes	yes, packed UInt8
+std/fncode.vyrn	translation	yes	no, its effect set is alloc
+std/fncode.vyrn	refused	yes	no, its effect set is alloc
 std/forms.vyrn	Form.field	yes	no, its effect set is alloc
 std/forms.vyrn	Form.file	yes	no, its effect set is alloc
 std/forms.vyrn	formOf	no, it calls `formWithin`, which is not trap-free	no, its effect set is alloc, trap
@@ -3847,11 +3897,13 @@ std/fs.vyrn	createDir	yes	no, its effect set is alloc, fs-write
 std/fs.vyrn	createUnder	yes	no, its effect set is alloc, fs-write
 std/fs.vyrn	fileInfo	no, it keeps an index check	no, its effect set is alloc, fs-info
 std/fs.vyrn	exists	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, fs-info
+std/gpu.vyrn	same	yes	yes, emulated Int64
+std/gpu.vyrn	asFloat	yes	yes, emulated Int64
 std/gpu.vyrn	Gpu.open	yes	no, its effect set is alloc
 std/gpu.vyrn	FloatGpu.open	yes	no, its effect set is alloc
 std/gpu.vyrn	sized	no, it calls `panic`	no, its effect set is module-state, trap
-std/gpu.vyrn	Gpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 136 is Turns, not an integer, Float32, Bool or a read array or record of them
-std/gpu.vyrn	FloatGpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 182 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	Gpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 140 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	FloatGpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 186 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/grammar.editor.vyrn	grammarLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/grammar.editor.vyrn	grammarItem	yes	no, its effect set is alloc
 std/grammar.editor.vyrn	vyrnCheckGrammar	yes	no, its effect set is gen-only
@@ -3897,17 +3949,17 @@ std/graphql.vyrn	gqlRootMembers	no, it calls `gqlNullableMember`, which is not t
 std/graphql.vyrn	gqlPlaceholderMember	yes	no, its effect set is alloc
 std/graphql.vyrn	sdl	no, it calls `gqlTypeSdl`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/graphql.vyrn	gqlSay	yes	no, its effect set is alloc
-std/graphql.vyrn	gqlValue	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/graphql.vyrn	gqlValue	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/graphql.vyrn	gqlWord	yes	no, its effect set is alloc
-std/graphql.vyrn	gqlList	no, it calls `gqlValue`, which is not trap-free	no, its effect set is alloc
-std/graphql.vyrn	gqlObject	no, it calls `gqlValue`, which is not trap-free	no, its effect set is alloc
+std/graphql.vyrn	gqlList	no, it calls `gqlValue`, which is not trap-free	no, its effect set is alloc, trap
+std/graphql.vyrn	gqlObject	no, it calls `gqlValue`, which is not trap-free	no, its effect set is alloc, trap
 std/graphql.vyrn	gqlScanned	yes	yes, emulated Int64
 std/graphql.vyrn	gqlArgTaken	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlKeyTaken	yes	no, its effect set is alloc
-std/graphql.vyrn	gqlArgs	no, it calls `gqlValue`, which is not trap-free	no, its effect set is alloc
-std/graphql.vyrn	gqlSels	no, it calls `gqlArgs`, which is not trap-free	no, its effect set is alloc
-std/graphql.vyrn	gqlParseQuery	no, it keeps an index check	no, its effect set is alloc
-std/graphql.vyrn	gqlOperation	no, it calls `gqlSels`, which is not trap-free	no, its effect set is alloc
+std/graphql.vyrn	gqlArgs	no, it calls `gqlValue`, which is not trap-free	no, its effect set is alloc, trap
+std/graphql.vyrn	gqlSels	no, it calls `gqlArgs`, which is not trap-free	no, its effect set is alloc, trap
+std/graphql.vyrn	gqlParseQuery	no, it keeps an index check	no, its effect set is alloc, trap
+std/graphql.vyrn	gqlOperation	no, it calls `gqlSels`, which is not trap-free	no, its effect set is alloc, trap
 std/graphql.vyrn	gqlFieldIndex	yes	no, `fields` is Array<JsonField>, not an integer, Float32, Bool or a read array or record of them
 std/graphql.vyrn	gqlCheckSel	no, it calls a function value	no, its effect set is alloc
 std/graphql.vyrn	gqlOk	yes	no, its effect set is alloc
@@ -3920,7 +3972,7 @@ std/graphql.vyrn	gqlProjectCore	no, it calls `gqlPickNamed`, which is not trap-f
 std/graphql.vyrn	gqlProjectEach	no, it calls `gqlProject`, which is not trap-free	no, its effect set is alloc
 std/graphql.vyrn	gqlPick	no, it calls a function value	no, its effect set is alloc
 std/graphql.vyrn	gqlFieldFault	no, it calls `gqlCheckSel`, which is not trap-free	no, its effect set is alloc
-std/graphql.vyrn	gqlQueryText	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/graphql.vyrn	gqlQueryText	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/graphql.vyrn	gqlEnvelopeQuery	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlQueryMember	yes	no, its effect set is alloc
 std/graphql.vyrn	gqlStrOr	yes	no, its effect set is alloc
@@ -4139,16 +4191,16 @@ std/http.vyrn	httpFresh	no, it calls `httpAnyMatch`, which is not trap-free	no, 
 std/http.vyrn	httpHeader	yes	no, its effect set is alloc
 std/http.vyrn	httpAnyMatch	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpUnweak	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
-std/http.vyrn	httpMapMissing	no, it calls `httpMaybe404`, which is not trap-free	no, its effect set is alloc
+std/http.vyrn	httpMapMissing	no, it calls `httpMaybe404`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpMaybe404	no, it calls `httpAsk`, which is not trap-free	no, `r` is Route, not an integer, Float32, Bool or a read array or record of them
 std/http.vyrn	httpAsk	no, it calls a function value	no, it calls a function value
-std/http.vyrn	httpErrOf	no, it calls `httpSingle`, which is not trap-free	no, its effect set is alloc
+std/http.vyrn	httpErrOf	no, it calls `httpSingle`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpStrOf	yes	no, its effect set is alloc
-std/http.vyrn	httpSingle	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/http.vyrn	httpSingle	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpSingleOf	yes	no, its effect set is alloc
-std/http.vyrn	httpPayload	no, it calls `httpSingle`, which is not trap-free	no, its effect set is alloc
-std/http.vyrn	httpScalar	no, it calls `httpPayload`, which is not trap-free	no, its effect set is alloc
-std/http.vyrn	httpText	yes	no, its effect set is alloc
+std/http.vyrn	httpPayload	no, it calls `httpSingle`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpScalar	no, it calls `httpText`, which is not trap-free	no, its effect set is alloc, trap
+std/http.vyrn	httpText	no, it calls `JsonNumber.toString`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpFill	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpStamp	no, it calls `fromMillis`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpMatch	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
@@ -4163,7 +4215,7 @@ std/http.vyrn	httpSubsumes	no, it calls `String.split`, which is not trap-free	n
 std/http.vyrn	httpInput	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpValue	yes	no, its effect set is alloc
 std/http.vyrn	httpAt	yes	no, its effect set is alloc
-std/http.vyrn	httpBodyFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/http.vyrn	httpBodyFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/http.vyrn	httpBasePath	no, it keeps an index check	no, its effect set is alloc, trap
 std/http.vyrn	httpFields	no, it keeps an index check	no, its effect set is alloc
 std/http.vyrn	httpIsNumeric	yes	no, `n` is TypeNode, not an integer, Float32, Bool or a read array or record of them
@@ -4306,7 +4358,7 @@ std/i18n.vyrn	flattenObj	yes	no, its effect set is alloc
 std/i18n.vyrn	flattenValue	yes	no, its effect set is alloc
 std/i18n.vyrn	localeFromObj	yes	no, its effect set is alloc
 std/i18n.vyrn	localeFromJson	yes	no, its effect set is alloc
-std/i18n.vyrn	parseLocaleJson	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/i18n.vyrn	parseLocaleJson	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/i18n.vyrn	localeKeys	yes	no, its effect set is alloc
 std/i18n.vyrn	entryIndex	yes	no, `d` is LocaleData, not an integer, Float32, Bool or a read array or record of them
 std/i18n.vyrn	hasKey	yes	no, `d` is LocaleData, not an integer, Float32, Bool or a read array or record of them
@@ -4368,8 +4420,8 @@ std/icons.vyrn	iconsAt	no, it calls `iconsModule`, which is not trap-free	no, it
 std/icons.vyrn	cannotRead	yes	no, its effect set is alloc
 std/icons.vyrn	iconsModule	no, it calls `iconsCode`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/icons.vyrn	iconsCode	no, it calls `String.splitWhitespace`, which is not trap-free	no, its effect set is alloc, trap, gen-only
-std/icons.vyrn	iconCollection	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
-std/icons.vyrn	collectionOf	yes	no, its effect set is alloc
+std/icons.vyrn	iconCollection	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
+std/icons.vyrn	collectionOf	no, it calls `numText`, which is not trap-free	no, its effect set is alloc, trap
 std/icons.vyrn	collectionError	yes	no, its effect set is alloc
 std/icons.vyrn	boxOf	yes	no, its effect set is alloc
 std/icons.vyrn	glyphBox	no, it calls `String.splitWhitespace`, which is not trap-free	no, its effect set is alloc, trap
@@ -4390,7 +4442,7 @@ std/icons.vyrn	notFound	yes	no, its effect set is alloc
 std/icons.vyrn	nearest	yes	no, its effect set is alloc
 std/icons.vyrn	iconProvider	no, it calls `String.splitWhitespace`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/icons.vyrn	iconNoName	yes	no, its effect set is alloc
-std/icons.vyrn	iconRequest	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/icons.vyrn	iconRequest	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/icons.vyrn	iconCollectionOf	yes	no, its effect set is alloc
 std/icons.vyrn	iconNowhere	yes	no, its effect set is alloc
 std/icons.vyrn	iconProviderModule	no, it calls `camel`, which is not trap-free	no, its effect set is alloc, gen-only
@@ -4412,28 +4464,57 @@ std/icons.vyrn	toyCollection	yes	no, the result is String, not an integer, Float
 std/imports.vyrn	procImports	yes	no, its effect set is alloc, gen-only
 std/imports.vyrn	importBlock	yes	no, its effect set is alloc, gen-only
 std/int64.vyrn	Int64.parse	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	JsonNumber.of	yes	no, its effect set is alloc
+std/json.vyrn	JsonNumber.ofFloat64	no, it calls `JsonNumber.parse`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	JsonNumber.parse	no, it calls `numberOf`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	JsonNumber.toString	no, it calls `writtenText`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	JsonNumber.toFloat64	no, it calls `textFloat`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	JsonNumber.toInt64	yes	no, `self` is JsonNumber, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	isNumber	yes	no, `text` is String, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	placedFloat	yes	no, its effect set is alloc
+std/json.vyrn	textFloat	no, it calls `panic`	no, its effect set is alloc, trap
+std/json.vyrn	scanNumber	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	badNumber	yes	no, the value of line 204 is NumberScan, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	numberFault	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	numberOf	no, it keeps a slice check	no, its effect set is alloc, trap
 std/json.vyrn	sortKeys	no, it calls `sortKeysFields`, which is not trap-free	no, its effect set is alloc
 std/json.vyrn	sortKeysArray	no, it calls `sortKeys`, which is not trap-free	no, its effect set is alloc
 std/json.vyrn	sortKeysFields	no, it keeps an index check	no, its effect set is alloc
-std/json.vyrn	hex2	yes	no, its effect set is alloc
-std/json.vyrn	emitString	no, it keeps an index check	no, its effect set is alloc
-std/json.vyrn	numberOk	yes	no, its effect set is alloc
-std/json.vyrn	emitNumber	no, it calls `panic`	no, its effect set is alloc, trap
-std/json.vyrn	emitArr	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
-std/json.vyrn	emitObj	no, it calls `emitString`, which is not trap-free	no, its effect set is alloc, trap
-std/json.vyrn	emit	no, it calls `emitNumber`, which is not trap-free	no, its effect set is alloc, trap
-std/json.vyrn	spaces	no, it calls `panic`	no, its effect set is alloc, trap
-std/json.vyrn	prettyIntoAt	no, it calls `emitNumber`, which is not trap-free	no, its effect set is alloc, module-state, trap
-std/json.vyrn	emitPretty	no, it calls `prettyIntoAt`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/json.vyrn	writeRaw	yes	no, its effect set is alloc
+std/json.vyrn	writeString	yes	no, its effect set is alloc
+std/json.vyrn	writeEscape	yes	no, its effect set is alloc
+std/json.vyrn	writeComma	no, it keeps an index check	no, its effect set is alloc
+std/json.vyrn	writtenText	no, it calls `panic`	no, its effect set is alloc, trap
+std/json.vyrn	notANumber	no, it calls `panic`	no, its effect set is alloc, trap
+std/json.vyrn	writeNumber	yes	no, its effect set is alloc
+std/json.vyrn	writePlaced	yes	no, its effect set is alloc
+std/json.vyrn	writeDigits	yes	no, its effect set is alloc
+std/json.vyrn	writeValue	no, it calls `writeComma`, which is not trap-free	no, its effect set is alloc
+std/json.vyrn	emit	no, it calls `writtenText`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	writeLine	yes	no, its effect set is alloc
+std/json.vyrn	writePretty	no, it calls `writeComma`, which is not trap-free	no, its effect set is alloc
+std/json.vyrn	emitPretty	no, it calls `writtenText`, which is not trap-free	no, its effect set is alloc, trap
 std/json.vyrn	jsonEq	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
-std/json.vyrn	jsonEncoders	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/json.vyrn	writeMark	yes	no, its effect set is alloc
+std/json.vyrn	writeMember	no, it calls `writeComma`, which is not trap-free	no, its effect set is alloc
+std/json.vyrn	writeKey	no, it calls `writeComma`, which is not trap-free	no, its effect set is alloc
+std/json.vyrn	writeInt64	yes	no, its effect set is alloc
+std/json.vyrn	writeUInt64	yes	no, its effect set is alloc
+std/json.vyrn	writeFloat64	no, it calls `notANumber`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	writeFloat32	no, it calls `notANumber`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	jsonEncoders	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/json.vyrn	jsonEncoder	no, it keeps an index check	no, its effect set is alloc, gen-only
-std/json.vyrn	jsonEncoderBody	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/json.vyrn	keyHead	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	jsonEncoderBody	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
 std/json.vyrn	jsonRecordOf	no, it keeps an index check	no, it is recursive
-std/json.vyrn	jsonFields	no, it keeps an index check	no, its effect set is alloc, gen-only
-std/json.vyrn	jsonLiteral	no, it keeps an index check	no, its effect set is gen-only
-std/json.vyrn	jsonCase	no, it keeps an index check	no, its effect set is alloc, gen-only
-std/json.vyrn	jsonVariant	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/json.vyrn	jsonFields	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/json.vyrn	jsonLiteral	no, it keeps an index check	no, its effect set is alloc, trap
+std/json.vyrn	jsonCase	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/json.vyrn	jsonVariant	no, it keeps an index check	no, its effect set is alloc, trap, gen-only
+std/json.vyrn	jsonTagged	no, it calls `keyHead`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+std/json.vyrn	shown	no, it calls `JsonNumber.toString`, which is not trap-free	no, its effect set is alloc, trap
+std/json.vyrn	where$pjson$NumberText	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/json.vyrn	where$cjson$NumberText	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/json5.vyrn	maxDepth	yes	yes, emulated Int64
 std/json5.vyrn	newP5	yes	no, its effect set is alloc
 std/json5.vyrn	cur	yes	yes, emulated Int64
@@ -4451,14 +4532,15 @@ std/json5.vyrn	isIdentStart	yes	yes, emulated Int64
 std/json5.vyrn	isIdentPart	yes	yes, emulated Int64
 std/json5.vyrn	parseIdentKey	yes	no, its effect set is alloc
 std/json5.vyrn	eatWord	yes	no, its effect set is alloc
-std/json5.vyrn	parseNumber5	yes	no, its effect set is alloc
-std/json5.vyrn	parseValue5	yes	no, its effect set is alloc
-std/json5.vyrn	parseJson5	yes	no, its effect set is alloc
-std/json5.vyrn	parsed	yes	no, its effect set is alloc
-std/json5.vyrn	parseErr	yes	no, its effect set is alloc
+std/json5.vyrn	parseNumber5	no, it calls `numberFrom`, which is not trap-free	no, its effect set is alloc, trap
+std/json5.vyrn	numberFrom	no, it calls `JsonNumber.parse`, which is not trap-free	no, its effect set is alloc, trap
+std/json5.vyrn	parseValue5	no, it calls `parseNumber5`, which is not trap-free	no, its effect set is alloc, trap
+std/json5.vyrn	parseJson5	no, it calls `parseValue5`, which is not trap-free	no, its effect set is alloc, trap
+std/json5.vyrn	parsed	no, it calls `parseJson5`, which is not trap-free	no, its effect set is alloc, trap
+std/json5.vyrn	parseErr	no, it calls `parseJson5`, which is not trap-free	no, its effect set is alloc, trap
 std/jsondec.vyrn	fieldsOf	yes	no, its effect set is alloc
 std/jsondec.vyrn	itemsOf	yes	no, its effect set is alloc
-std/jsondec.vyrn	numText	yes	no, its effect set is alloc
+std/jsondec.vyrn	numText	no, it calls `JsonNumber.toString`, which is not trap-free	no, its effect set is alloc, trap
 std/jsondec.vyrn	hasField	yes	no, `fs` is Array<JsonField>, not an integer, Float32, Bool or a read array or record of them
 std/jsondec.vyrn	fieldAt	yes	no, its effect set is alloc
 std/jsondec.vyrn	elemAt	yes	no, its effect set is alloc
@@ -4469,14 +4551,14 @@ std/jsondec.vyrn	pushValidate	yes	no, its effect set is alloc
 std/jsondec.vyrn	fieldPath	yes	no, its effect set is alloc
 std/jsondec.vyrn	indexPath	yes	no, its effect set is alloc
 std/jsondec.vyrn	pathAt	yes	no, its effect set is alloc
-std/jsondec.vyrn	openDoc	yes	no, its effect set is alloc
+std/jsondec.vyrn	openDoc	no, it calls `jsonReader`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	closeDoc	no, it calls `finishJson`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	kindAt	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
+std/jsondec.vyrn	kindAt	no, it calls `jsonKindAt`, which is not trap-free	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
 std/jsondec.vyrn	kindName	yes	no, the value of line 180 is String, not an integer, Float32, Bool or a read array or record of them
-std/jsondec.vyrn	expect	no, it calls `skipJsonValue`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	readNull	no, it calls `readJsonKeyword`, which is not trap-free	no, its effect set is alloc
+std/jsondec.vyrn	expect	no, it calls `jsonKindAt`, which is not trap-free	no, its effect set is alloc, trap
+std/jsondec.vyrn	readNull	no, it calls `jsonKindAt`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	readString	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	skipValue	no, it calls `skipJsonValue`, which is not trap-free	no, its effect set is alloc
+std/jsondec.vyrn	skipValue	no, it calls `skipJsonValue`, which is not trap-free	no, its effect set is alloc, trap
 std/jsondec.vyrn	enterObject	no, it calls `enterJsonObject`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	enterArray	no, it calls `enterJsonArray`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	readKey	no, it calls `readJsonKey`, which is not trap-free	no, its effect set is alloc
@@ -4484,21 +4566,21 @@ std/jsondec.vyrn	keyIs	no, it calls `readJsonKeyIf`, which is not trap-free	no, 
 std/jsondec.vyrn	nextMember	no, it calls `nextJsonMember`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	nextItem	no, it calls `nextJsonItem`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	keySet	yes	no, its effect set is alloc
-std/jsondec.vyrn	member	no, it calls `refuseJsonDuplicate`, which is not trap-free	no, its effect set is alloc
+std/jsondec.vyrn	member	no, it calls `readJsonColon`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	mapMember	no, it calls `admitJsonKey`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	skipMember	no, it calls `mapMember`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	tagAt	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc
+std/jsondec.vyrn	skipMember	no, it calls `mapMember`, which is not trap-free	no, its effect set is alloc, trap
+std/jsondec.vyrn	tagAt	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc, trap
 std/jsondec.vyrn	takeIssues	no, it keeps an index check	no, its effect set is alloc
 std/jsondec.vyrn	putIssues	no, it keeps an index check	no, its effect set is alloc
 std/jsondec.vyrn	copyIssue	yes	no, its effect set is alloc
-std/jsondec.vyrn	dStr	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	dBool	no, it calls `readJsonKeyword`, which is not trap-free	no, its effect set is alloc
-std/jsondec.vyrn	dInt64	no, it calls `dIntRange`, which is not trap-free	no, its effect set is alloc
+std/jsondec.vyrn	dStr	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc, trap
+std/jsondec.vyrn	dBool	no, it calls `readJsonKeyword`, which is not trap-free	no, its effect set is alloc, trap
+std/jsondec.vyrn	dInt64	no, it calls `dIntRange`, which is not trap-free	no, its effect set is alloc, trap
 std/jsondec.vyrn	dIntKey	yes	no, its effect set is alloc
-std/jsondec.vyrn	dIntRange	no, it keeps a where clause check	no, its effect set is alloc
-std/jsondec.vyrn	dUIntMax	no, it keeps a where clause check	no, its effect set is alloc
-std/jsondec.vyrn	dFloat64	no, it keeps a where clause check	no, its effect set is alloc
-std/jsondec.vyrn	dFloat32	no, it keeps a where clause check	no, its effect set is alloc
+std/jsondec.vyrn	dIntRange	no, it calls `readJsonNumber`, which is not trap-free	no, its effect set is alloc, trap
+std/jsondec.vyrn	dUIntMax	no, it keeps a where clause check	no, its effect set is alloc, trap
+std/jsondec.vyrn	dFloat64	no, it calls `readJsonNumber`, which is not trap-free	no, its effect set is alloc, trap
+std/jsondec.vyrn	dFloat32	no, it keeps a where clause check	no, its effect set is alloc, trap
 std/jsondec.vyrn	jsonDecoders	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/jsondec.vyrn	jsonDecoder	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/jsondec.vyrn	isName	yes	no, its effect set is alloc
@@ -4513,52 +4595,53 @@ std/jsondec.vyrn	jsonPayloadArm	no, it keeps an index check	no, its effect set i
 std/jsondec.vyrn	jsonScalarBody	no, it keeps an index check	no, its effect set is gen-only
 std/jsondec.vyrn	narrowed	yes	no, its effect set is gen-only
 std/jsonread.vyrn	maxDepth	yes	yes, emulated Int64
-std/jsonread.vyrn	jsonReader	yes	no, its effect set is alloc
-std/jsonread.vyrn	peek	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
+std/jsonread.vyrn	jsonReader	no, it calls `skipWs`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	peek	no, it keeps an index check	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
 std/jsonread.vyrn	ahead	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
 std/jsonread.vyrn	step	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
-std/jsonread.vyrn	errAt	yes	no, its effect set is alloc
-std/jsonread.vyrn	refuse	yes	no, its effect set is alloc
+std/jsonread.vyrn	errAt	no, it keeps an index check	no, its effect set is alloc
+std/jsonread.vyrn	refuse	no, it calls `errAt`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	jsonRefused	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
-std/jsonread.vyrn	skipWs	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
-std/jsonread.vyrn	finishJson	yes	no, its effect set is alloc
-std/jsonread.vyrn	jsonKindAt	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
+std/jsonread.vyrn	skipWs	no, it calls `peek`, which is not trap-free	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
+std/jsonread.vyrn	finishJson	no, it calls `skipWs`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	jsonKindAt	no, it calls `peek`, which is not trap-free	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
 std/jsonread.vyrn	jsonKindName	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 std/jsonread.vyrn	isHex	yes	yes, emulated Int64
 std/jsonread.vyrn	hexVal	yes	yes, emulated Int64
 std/jsonread.vyrn	pushUtf8	yes	no, its effect set is alloc
-std/jsonread.vyrn	readHex4	yes	no, its effect set is alloc
-std/jsonread.vyrn	readJsonString	yes	no, its effect set is alloc
-std/jsonread.vyrn	refusedString	yes	no, its effect set is alloc
-std/jsonread.vyrn	readJsonNumber	no, it keeps a slice check	no, its effect set is alloc
-std/jsonread.vyrn	skipJsonNumber	yes	no, its effect set is alloc
-std/jsonread.vyrn	refusedNumber	yes	no, its effect set is alloc
-std/jsonread.vyrn	isDigit	yes	yes, emulated Int64
-std/jsonread.vyrn	skipDigits	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
-std/jsonread.vyrn	readJsonKeyword	yes	no, its effect set is alloc
-std/jsonread.vyrn	enter	yes	no, its effect set is alloc
+std/jsonread.vyrn	readHex4	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	readJsonString	no, it keeps an index check	no, its effect set is alloc
+std/jsonread.vyrn	refusedString	no, it calls `refuse`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	readJsonNumber	no, it calls `scanJsonNumber`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	skipJsonNumber	no, it calls `scanJsonNumber`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	scanJsonNumber	no, it keeps a where clause check	no, its effect set is alloc
+std/jsonread.vyrn	readJsonKeyword	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	enter	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	leave	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
-std/jsonread.vyrn	enterJsonObject	yes	no, its effect set is alloc
-std/jsonread.vyrn	enterJsonArray	yes	no, its effect set is alloc
-std/jsonread.vyrn	readJsonKey	yes	no, its effect set is alloc
-std/jsonread.vyrn	readJsonKeyIf	yes	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
-std/jsonread.vyrn	readJsonColon	yes	no, its effect set is alloc
-std/jsonread.vyrn	nextJsonMember	yes	no, its effect set is alloc
-std/jsonread.vyrn	nextJsonItem	yes	no, its effect set is alloc
-std/jsonread.vyrn	next	yes	no, its effect set is alloc
+std/jsonread.vyrn	enterJsonObject	no, it calls `enter`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	enterJsonArray	no, it calls `enter`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	readJsonKey	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	readJsonKeyIf	no, it keeps an index check	no, `p` is JsonReader, not an integer, Float32, Bool or a read array or record of them
+std/jsonread.vyrn	readJsonColon	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	nextJsonMember	no, it calls `next`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	nextJsonItem	no, it calls `next`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	next	no, it calls `peek`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	jsonKeySet	yes	no, its effect set is alloc
 std/jsonread.vyrn	ksFind	no, it keeps an index check	no, its effect set is alloc
 std/jsonread.vyrn	ksPlace	no, it keeps an index check	no, `s` is JsonKeySet, not an integer, Float32, Bool or a read array or record of them
 std/jsonread.vyrn	ksAdd	no, it calls `ksPlace`, which is not trap-free	no, its effect set is alloc
 std/jsonread.vyrn	admitJsonKey	no, it calls `ksFind`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	refuseJsonDuplicate	yes	no, its effect set is alloc
-std/jsonread.vyrn	parseValue	no, it calls `readJsonNumber`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	skipJsonValue	no, it calls `parseValue`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	parseArray	no, it calls `parseValue`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	parseObject	no, it calls `admitJsonKey`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
-std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	refuseJsonDuplicate	no, it calls `refuse`, which is not trap-free	no, its effect set is alloc
+std/jsonread.vyrn	parseValue	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	skipJsonValue	no, it calls `parseValue`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	parseArray	no, it calls `parseValue`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	fewFields	yes	yes, emulated Int64
+std/jsonread.vyrn	hasKey	yes	no, `fields` is Array<JsonField>, not an integer, Float32, Bool or a read array or record of them
+std/jsonread.vyrn	parseObject	no, it calls `readJsonKey`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	parseJson	no, it calls `parseValue`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
+std/jsonread.vyrn	num	no, it calls `panic`	no, its effect set is alloc, trap
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
 std/kernels.vyrn	turnsOf	no, it calls `panic`	no, the value of line 55 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	lost	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
@@ -4569,6 +4652,43 @@ std/kernels.vyrn	Turns.jobs	yes	yes, emulated Int64
 std/kernels.vyrn	Cpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 256 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	where$pTurns.count	yes	yes, emulated Int64
 std/kernels.vyrn	where$cTurns.count	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
+std/kerneltests.vyrn	hashAt	yes	yes, emulated Int64
+std/kerneltests.vyrn	mix8	yes	yes, packed Int8
+std/kerneltests.vyrn	mixU8	yes	yes, packed UInt8
+std/kerneltests.vyrn	mix16	yes	yes, packed Int16
+std/kerneltests.vyrn	mixU16	yes	yes, packed UInt16
+std/kerneltests.vyrn	mix32	yes	yes, native
+std/kerneltests.vyrn	mixU32	yes	yes, native
+std/kerneltests.vyrn	mix64	yes	yes, emulated Int64
+std/kerneltests.vyrn	mixU64	yes	yes, emulated UInt64
+std/kerneltests.vyrn	low	yes	yes, native
+std/kerneltests.vyrn	remainder	yes	yes, emulated Int64
+std/kerneltests.vyrn	quotient	yes	yes, emulated Int64
+std/kerneltests.vyrn	quotientU	yes	yes, native
+std/kerneltests.vyrn	quotient8	yes	yes, packed Int8
+std/kerneltests.vyrn	convert	yes	yes, emulated Int64
+std/kerneltests.vyrn	find	yes	yes, emulated Int64
+std/kerneltests.vyrn	sumOf	yes	yes, emulated Int64
+std/kerneltests.vyrn	differs	yes	yes, emulated Int64
+std/kerneltests.vyrn	holds	yes	yes, emulated Int64
+std/kerneltests.vyrn	above	yes	yes, packed UInt8
+std/kerneltests.vyrn	exchanged	yes	yes, emulated Int64
+std/kerneltests.vyrn	twice	yes	yes, native
+std/kerneltests.vyrn	guarded	no, it keeps an index check	yes, emulated Int64
+std/kerneltests.vyrn	weigh	yes	yes, emulated Float32
+std/kerneltests.vyrn	around	yes	yes, emulated Float32
+std/kerneltests.vyrn	pick	yes	yes, emulated Float32
+std/kerneltests.vyrn	unsigned	yes	yes, emulated Float32
+std/kerneltests.vyrn	ordered	yes	yes, emulated Float32
+std/kerneltests.vyrn	largest	yes	yes, emulated Float32
+std/kerneltests.vyrn	escape	yes	yes, emulated Float32
+std/kerneltests.vyrn	seen	no, it keeps an index check	yes, emulated Int64
+std/kerneltests.vyrn	runs	yes	yes, emulated Int64
+std/kerneltests.vyrn	input	no, it keeps a shift check	yes, emulated Int64
+std/kerneltests.vyrn	float	yes	yes, emulated Int64
+std/kerneltests.vyrn	small	yes	yes, emulated Int64
+std/kerneltests.vyrn	size	yes	yes, emulated Int64
+std/kerneltests.vyrn	bits	yes	yes, emulated Float32
 std/live.vyrn	sse	no, it calls `httpEvents`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	ws	no, it calls `httpSocket`, which is not trap-free	no, its effect set is alloc, module-state, trap
 std/live.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
@@ -4748,6 +4868,90 @@ std/metrics.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, F
 std/metrics.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/metrics.vyrn	where$pMetricName	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/metrics.vyrn	where$cMetricName	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	strange	yes	no, its effect set is alloc
+std/mysql.vyrn	putInt	yes	no, its effect set is alloc
+std/mysql.vyrn	putLength	yes	no, its effect set is alloc
+std/mysql.vyrn	putBytes	yes	no, its effect set is alloc
+std/mysql.vyrn	putText	yes	no, its effect set is alloc
+std/mysql.vyrn	packetLimit	yes	yes, emulated Int64
+std/mysql.vyrn	putPacket	no, it keeps a where clause check	no, its effect set is alloc
+std/mysql.vyrn	intAt	yes	no, the loop is no counter loop
+std/mysql.vyrn	next	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	length	yes	no, `m` is Message, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	span	yes	no, `m` is Message, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	textAt	no, it keeps an index check	no, its effect set is alloc
+std/mysql.vyrn	checkCodes	yes	no, its effect set is alloc
+std/mysql.vyrn	deadlock	yes	yes, emulated Int64
+std/mysql.vyrn	refusal	no, it calls `textOf`, which is not trap-free	no, its effect set is alloc
+std/mysql.vyrn	ending	yes	no, `line` is Line, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	columnAt	no, it calls `textOf`, which is not trap-free	no, its effect set is alloc
+std/mysql.vyrn	two	yes	no, its effect set is alloc
+std/mysql.vyrn	fraction	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	dateText	no, it calls `fraction`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	clock	yes	no, its effect set is alloc
+std/mysql.vyrn	timeText	no, it calls `fraction`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	integerSize	yes	yes, emulated Int64
+std/mysql.vyrn	signed	no, it keeps a shift check	yes, emulated Int64
+std/mysql.vyrn	unsignedText	yes	no, its effect set is alloc
+std/mysql.vyrn	integerValue	yes	no, its effect set is alloc
+std/mysql.vyrn	singleValue	yes	no, the value of line 322 is Float64, and WGSL has no 64-bit float
+std/mysql.vyrn	holdsBytes	yes	no, its effect set is alloc
+std/mysql.vyrn	valueOf	no, it keeps a where clause check	no, its effect set is alloc, trap
+std/mysql.vyrn	stringValue	yes	no, its effect set is alloc
+std/mysql.vyrn	textValue	no, it keeps a where clause check	no, its effect set is alloc
+std/mysql.vyrn	answer	no, it calls `next`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	readRow	no, it calls `textValue`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	mostKnown	yes	yes, emulated Int64
+std/mysql.vyrn	prepared	no, it calls `putPacket`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	putValue	yes	no, its effect set is alloc
+std/mysql.vyrn	executed	no, it calls `putPacket`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	hasCode	yes	no, `e` is SqlError, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	ran	no, it calls `SqlQuery.marked`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	asText	no, it calls `putPacket`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	abilities	yes	yes, emulated Int64
+std/mysql.vyrn	greeted	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	sha1	yes	no, its effect set is alloc
+std/mysql.vyrn	mixed	no, it keeps a division check	no, its effect set is alloc
+std/mysql.vyrn	joined	yes	no, its effect set is alloc
+std/mysql.vyrn	proof	no, it calls `mixed`, which is not trap-free	no, its effect set is alloc, module-state
+std/mysql.vyrn	isPrivate	yes	no, `line` is Line, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	say	no, it calls `putPacket`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	entered	no, it calls `Wire.open`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/mysql.vyrn	putHead	yes	no, its effect set is alloc
+std/mysql.vyrn	admitted	no, it keeps a where clause check	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/mysql.vyrn	derAt	yes	no, the value of line 832 is Span, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	keyOf	no, it keeps a where clause check	no, its effect set is alloc, trap
+std/mysql.vyrn	mask	no, it keeps a shift check	no, its effect set is alloc
+std/mysql.vyrn	sealed	no, it keeps an index check	no, its effect set is alloc
+std/mysql.vyrn	limbs	yes	no, its effect set is alloc
+std/mysql.vyrn	timesModulo	no, it keeps an index check	no, its effect set is alloc
+std/mysql.vyrn	addModulo	no, it keeps an index check	no, `r` is Array<Int64>, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	placed	no, it calls `parseAddress`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	MySql.at	no, it calls `placed`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/mysql.vyrn	MySql.query	no, it calls `queried`, which is not trap-free	no, its effect set is alloc, clock, random, socket, module-state, trap, waits
+std/mysql.vyrn	MySql.close	no, it calls `closePool`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/mysql.vyrn	place	no, it calls `placed`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	counted	yes	no, its effect set is alloc
+std/mysql.vyrn	shownValue	yes	no, its effect set is alloc
+std/mysql.vyrn	read	no, it calls `valueOf`, which is not trap-free	no, its effect set is alloc, trap
+std/mysql.vyrn	dripped	no, it keeps a where clause check	no, its effect set is alloc, socket, waits
+std/mysql.vyrn	packets	no, it calls `putPacket`, which is not trap-free	no, its effect set is alloc
+std/mysql.vyrn	columnOf	yes	no, its effect set is alloc
+std/mysql.vyrn	served	no, it calls `dripped`, which is not trap-free	no, its effect set is alloc, socket, module-state, waits
+std/mysql.vyrn	told	yes	no, its effect set is alloc
+std/mysql.vyrn	MySql.pool	yes	yes, emulated Int64
+std/mysql.vyrn	MySql.enter	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/mysql.vyrn	MySql.works	no, it calls `putPacket`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	MySql.seat	yes	no, the value of line 1029 is Seat, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	MySql.seated	yes	no, the value of line 1033 is MySql, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	MySql.ask	no, it calls `ran`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/mysql.vyrn	where$p"always"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	where$c"always"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	where$p"never"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	where$c"never"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	where$p"possible"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	where$c"possible"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/mysql.vyrn	online	yes	no, its effect set is alloc
 std/narrow.vyrn	f16	yes	no, the value of line 24 is Format, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	bf16	yes	no, the value of line 25 is Format, not an integer, Float32, Bool or a read array or record of them
 std/narrow.vyrn	e4m3	yes	no, the value of line 26 is Format, not an integer, Float32, Bool or a read array or record of them
@@ -4870,14 +5074,15 @@ std/num.vyrn	parseInt64	yes	no, `s` is String, not an integer, Float32, Bool or 
 std/num.vyrn	parseInt64Range	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/num.vyrn	parseUInt64	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/num.vyrn	parseUInt64Range	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
-std/num.vyrn	f64Str	no, it calls `shortest`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	f64Str	no, it calls `asciiStr`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	appendFloat64	no, it calls `shortest`, which is not trap-free	no, its effect set is alloc
 std/num.vyrn	f32Str	no, it calls `shortest`, which is not trap-free	no, its effect set is alloc, trap
-std/num.vyrn	shortest	no, it calls `layout`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	shortest	no, it keeps a shift check	no, its effect set is alloc
 std/num.vyrn	log2Pow10	yes	yes, emulated Int64
 std/num.vyrn	scaled	yes	no, `x` is U128, not an integer, Float32, Bool or a read array or record of them
 std/num.vyrn	pow10Bits	yes	no, `b` is U128, not an integer, Float32, Bool or a read array or record of them
-std/num.vyrn	pow10Row	yes	no, the value of line 761 is U128, not an integer, Float32, Bool or a read array or record of them
-std/num.vyrn	layout	no, it calls `asciiStr`, which is not trap-free	no, its effect set is alloc, trap
+std/num.vyrn	pow10Row	yes	no, the value of line 785 is U128, not an integer, Float32, Bool or a read array or record of them
+std/num.vyrn	layout	yes	no, its effect set is alloc
 std/num.vyrn	toFixed	no, it keeps an index check	no, its effect set is alloc, trap
 std/num.vyrn	asciiStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/openapi.vyrn	oaBaseName	yes	no, its effect set is alloc
@@ -4897,6 +5102,7 @@ std/packed.vyrn	noFields	yes	no, its effect set is alloc
 std/packed.vyrn	fieldCount	yes	no, `f` is Fields, not an integer, Float32, Bool or a read array or record of them
 std/packed.vyrn	fieldBytes	no, it keeps an index check	no, its effect set is alloc
 std/packed.vyrn	fieldText	no, it calls `fieldBytes`, which is not trap-free	no, its effect set is alloc
+std/packed.vyrn	zeros	no, it keeps a shift check	no, its effect set is alloc
 std/par.vyrn	setAside	no, it calls `copy`	no, its effect set is alloc, trap
 std/par.vyrn	putBack	no, it calls `load32`	no, it calls `load32`
 std/par.vyrn	blockEnd	no, it calls `load32`	no, it calls `load32`
@@ -4934,6 +5140,12 @@ std/password.vyrn	where$pHashMemory	yes	yes, emulated Int64
 std/password.vyrn	where$cHashMemory	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/password.vyrn	where$pHashPasses	yes	yes, emulated Int64
 std/password.vyrn	where$cHashPasses	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
+std/permit.vyrn	permits	yes	no, its effect set is alloc, module-state
+std/permit.vyrn	giveBack	no, it keeps an index check	no, its effect set is alloc, module-state
+std/permit.vyrn	Permits.take	no, it keeps an index check	no, its effect set is alloc, module-state, waits
+std/permit.vyrn	worked	no, it calls `Permits.take`, which is not trap-free	no, its effect set is alloc, module-state, waits
+std/permit.vyrn	Permit.release	no, it calls `giveBack`, which is not trap-free	no, its effect set is alloc, module-state
+std/permit.vyrn	Waiting.release	no, it keeps an index check	no, its effect set is alloc, module-state
 std/places.vyrn	units	yes	yes, emulated Int64
 std/places.vyrn	Bump.of	yes	no, the value of line 42 is Bump, not an integer, Float32, Bool or a read array or record of them
 std/places.vyrn	FreeLists.of	yes	no, its effect set is alloc
@@ -4959,6 +5171,57 @@ std/places.vyrn	FreeLists.room	yes	no, `self` is FreeLists, not an integer, Floa
 std/places.vyrn	FreeLists.place	no, it keeps an index check	no, `self` is FreeLists, not an integer, Float32, Bool or a read array or record of them
 std/places.vyrn	FreeLists.free	no, it keeps an index check	no, its effect set is alloc
 std/places.vyrn	FreeLists.reset	yes	no, its effect set is alloc
+std/postgres.vyrn	putInt32	yes	no, its effect set is alloc
+std/postgres.vyrn	putInt16	yes	no, its effect set is alloc
+std/postgres.vyrn	putText	yes	no, its effect set is alloc
+std/postgres.vyrn	started	yes	no, its effect set is alloc
+std/postgres.vyrn	ended	no, it keeps an index check	no, `out` is Array<UInt8>, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	int32At	no, it keeps an index check	yes, emulated Int64
+std/postgres.vyrn	int16At	no, it keeps an index check	yes, emulated Int64
+std/postgres.vyrn	textAt	no, it keeps an index check	no, its effect set is alloc
+std/postgres.vyrn	next	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
+std/postgres.vyrn	refusal	no, it keeps an index check	no, its effect set is alloc
+std/postgres.vyrn	integer	no, it keeps an index check	yes, emulated Int64
+std/postgres.vyrn	hexDigit	yes	yes, packed UInt8
+std/postgres.vyrn	valueAt	no, it keeps an index check	no, its effect set is alloc
+std/postgres.vyrn	mostKnown	yes	yes, emulated Int64
+std/postgres.vyrn	keyOf	yes	no, its effect set is alloc
+std/postgres.vyrn	putClose	no, it calls `ended`, which is not trap-free	no, its effect set is alloc
+std/postgres.vyrn	asked	no, it calls `ended`, which is not trap-free	no, its effect set is alloc
+std/postgres.vyrn	isBytes	yes	no, `v` is SqlValue, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	putValue	yes	no, its effect set is alloc
+std/postgres.vyrn	floatText	yes	no, its effect set is alloc
+std/postgres.vyrn	changedBy	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/postgres.vyrn	answer	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
+std/postgres.vyrn	ran	no, it calls `answer`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/postgres.vyrn	saltedOnce	no, it keeps an index check	no, its effect set is alloc, module-state
+std/postgres.vyrn	proof	no, it keeps an index check	no, its effect set is alloc, module-state, trap
+std/postgres.vyrn	signed	no, it calls `hmac`, which is not trap-free	no, its effect set is alloc, module-state
+std/postgres.vyrn	admitted	no, it keeps an index check	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/postgres.vyrn	entered	no, it calls `Wire.open`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/postgres.vyrn	secured	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/postgres.vyrn	placed	no, it calls `parseAddress`, which is not trap-free	no, its effect set is alloc, trap
+std/postgres.vyrn	Postgres.at	no, it calls `placed`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/postgres.vyrn	Postgres.query	no, it calls `queried`, which is not trap-free	no, its effect set is alloc, clock, random, socket, module-state, trap, waits
+std/postgres.vyrn	Postgres.close	no, it calls `closePool`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/postgres.vyrn	shown	no, it calls `placed`, which is not trap-free	no, its effect set is alloc, trap
+std/postgres.vyrn	read	no, it calls `valueAt`, which is not trap-free	no, its effect set is alloc
+std/postgres.vyrn	said	no, it keeps an index check	no, its effect set is alloc
+std/postgres.vyrn	put	no, it calls `ended`, which is not trap-free	no, its effect set is alloc
+std/postgres.vyrn	served	no, it calls `Held.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, waits
+std/postgres.vyrn	Postgres.pool	yes	yes, emulated Int64
+std/postgres.vyrn	Postgres.enter	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
+std/postgres.vyrn	Postgres.works	no, it calls `ended`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/postgres.vyrn	Postgres.seat	yes	no, the value of line 656 is Seat, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	Postgres.seated	yes	no, the value of line 660 is Postgres, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	Postgres.ask	no, it calls `ran`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/postgres.vyrn	where$p"always"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	where$c"always"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	where$p"never"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	where$c"never"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	where$p"possible"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	where$c"possible"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/postgres.vyrn	online	yes	no, its effect set is alloc
 std/process.vyrn	Command.of	yes	no, its effect set is alloc
 std/process.vyrn	CommandOutput.text	yes	no, its effect set is alloc
 std/process.vyrn	CommandOutput.errorText	yes	no, its effect set is alloc
@@ -4972,6 +5235,65 @@ std/random.vyrn	seededRng	yes	no, the value of line 29 is Rng, not an integer, F
 std/random.vyrn	nextInt	yes	no, the value of line 45 is Rng, not an integer, Float32, Bool or a read array or record of them
 std/random.vyrn	nextInRange	no, it keeps a division check	no, the value of line 56 is Draw, not an integer, Float32, Bool or a read array or record of them
 std/random.vyrn	int64Min	yes	yes, emulated UInt64
+std/redis.vyrn	decoded	yes	no, its effect set is alloc
+std/redis.vyrn	RedisReply.text	yes	no, its effect set is alloc
+std/redis.vyrn	putCount	yes	no, its effect set is alloc
+std/redis.vyrn	putPart	yes	no, its effect set is alloc
+std/redis.vyrn	putCommand	yes	no, its effect set is alloc
+std/redis.vyrn	strange	yes	no, its effect set is alloc
+std/redis.vyrn	endOfLine	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	mostDepth	yes	yes, emulated Int64
+std/redis.vyrn	reply	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	taken	no, it calls `reply`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	exchanged	no, it calls `taken`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	entered	no, it calls `Wire.open`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	placed	no, it keeps a where rule check	no, its effect set is alloc, trap
+std/redis.vyrn	sentApart	no, it calls `seatIn`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	takeReady	no, it keeps an index check	no, its effect set is alloc, module-state
+std/redis.vyrn	answer	no, it calls `ringBell`, which is not trap-free	no, its effect set is alloc, module-state
+std/redis.vyrn	served	no, it calls `seatIn`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	carried	no, it keeps an index check	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	mostShared	yes	yes, emulated Int64
+std/redis.vyrn	sent	no, it keeps an index check	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	mayWait	no, it keeps an index check	no, its effect set is alloc, module-state
+std/redis.vyrn	refusedPart	yes	no, its effect set is alloc, module-state
+std/redis.vyrn	only	no, it keeps an index check	no, its effect set is alloc
+std/redis.vyrn	unlike	yes	no, its effect set is alloc
+std/redis.vyrn	Redis.at	no, it calls `placed`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/redis.vyrn	Redis.command	no, it calls `mayWait`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.pipeline	no, it calls `mayWait`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.together	no, it keeps an index check	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.get	no, it calls `Redis.getBytes`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.getBytes	no, it calls `Redis.command`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.set	no, it calls `Redis.setBytes`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.setBytes	no, it calls `sent`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.delete	no, it calls `Redis.count`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.has	no, it calls `Redis.count`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.increment	no, it calls `Redis.count`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.expire	no, it calls `Redis.count`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.publish	no, it calls `Redis.count`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.count	no, it calls `Redis.command`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	Redis.subscribe	no, it calls `enterApart`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	Redis.close	no, it calls `closePool`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/redis.vyrn	RedisSubscription.next	no, it calls `taken`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	shown	yes	no, its effect set is alloc
+std/redis.vyrn	place	no, it calls `placed`, which is not trap-free	no, its effect set is alloc, trap
+std/redis.vyrn	serving	no, it keeps a where clause check	no, its effect set is alloc, socket, module-state, waits
+std/redis.vyrn	kept	no, it calls `Redis.command`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/redis.vyrn	echoes	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	RedisError.toString	yes	no, its effect set is alloc
+std/redis.vyrn	Redis.pool	yes	yes, emulated Int64
+std/redis.vyrn	Redis.enter	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	Redis.works	no, it calls `exchanged`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/redis.vyrn	Wait.release	no, it calls `takeReady`, which is not trap-free	no, its effect set is alloc, module-state
+std/redis.vyrn	where$p"always"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/redis.vyrn	where$c"always"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/redis.vyrn	where$p"never"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/redis.vyrn	where$c"never"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/redis.vyrn	where$p"possible"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/redis.vyrn	where$c"possible"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/redis.vyrn	held	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/redis.vyrn	online	yes	no, its effect set is alloc
 std/regex.vyrn	noBytes	yes	no, the value of line 149 is ByteSet, not an integer, Float32, Bool or a read array or record of them
 std/regex.vyrn	addByte	yes	no, `s` is ByteSet, not an integer, Float32, Bool or a read array or record of them
 std/regex.vyrn	hasByte	yes	yes, emulated UInt64
@@ -5132,9 +5454,9 @@ std/rpc.vyrn	rpcInProcess	no, it calls `validateContract`, which is not trap-fre
 std/rpc.vyrn	rpcInProcessModule	yes	no, its effect set is alloc, gen-only
 std/rpc.vyrn	rpcStem	yes	no, its effect set is alloc
 std/rpc.vyrn	rpcScan	no, it calls `panic`	no, its effect set is alloc, fs-list, trap
-std/rpc.vyrn	rpcReadJson	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read
+std/rpc.vyrn	rpcReadJson	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/rpc.vyrn	rpcApplyConfig	yes	no, its effect set is alloc
-std/rpc.vyrn	rpcConfig	no, it calls `rpcReadJson`, which is not trap-free	no, its effect set is alloc, fs-read
+std/rpc.vyrn	rpcConfig	no, it calls `rpcReadJson`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/rpc.vyrn	rpcTemplatePath	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/rpc.vyrn	rpcPathFor	no, it calls `rpcTemplatePath`, which is not trap-free	no, its effect set is alloc, trap
 std/rpc.vyrn	rpcRoutesOf	no, it calls `rpcPathFor`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -5160,6 +5482,7 @@ std/rpc.vyrn	rpcDirClient	no, it calls `rpcQualified`, which is not trap-free	no
 std/rpc.vyrn	clientInProcess	no, it calls `rpcScan`, which is not trap-free	no, its effect set is alloc, fs-list, trap, gen-only
 std/rpc.vyrn	rpcDirInProcess	no, it calls `rpcDirImports`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/runtime.vyrn	strLen	no, it calls `load8`	no, it calls `load8`
+std/runtime.vyrn	commonBytes	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	strCmp	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	starts	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	writeStr	no, it calls `load64`	no, it calls `load64`
@@ -5186,25 +5509,29 @@ std/runtime.vyrn	strNew	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	strConcat	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
-std/runtime.vyrn	mapHash	no, it calls `load8`	no, it calls `load8`
+std/runtime.vyrn	mapHash	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapMix	yes	yes, emulated UInt64
 std/runtime.vyrn	hashInt64V	yes	yes, emulated Int64
 std/runtime.vyrn	hashStringV	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
-std/runtime.vyrn	mapKeyStride	yes	yes, emulated Int64
-std/runtime.vyrn	mapProbe	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapBytesEq	no, it calls `load8`	no, it calls `load8`
-std/runtime.vyrn	mapKeyEq	no, it calls `load32`	no, it calls `load32`
-std/runtime.vyrn	mapSlotI64	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapSlotBytes	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapFind	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapPut	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapPutHashed	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapReindex	no, it calls `fill`	no, it calls `fill`
+std/runtime.vyrn	mapProbe	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapFind	no, it calls `mapFindI64`, which is not trap-free	no, it calls `mapFindI64`, which is not a kernel
+std/runtime.vyrn	mapFindI64	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapFindBytes	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapStored	yes	yes, emulated UInt64
+std/runtime.vyrn	mapPut	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapBucket	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapAppend	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	mapRemoveAt	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapRemoveAt	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapSeen	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapForget	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapNth	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapSettle	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapRun	no, it calls `load32`	no, it calls `load32`
 std/runtime.vyrn	mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrBlock	no, it calls `store64`	no, its effect set is alloc, trap
-std/runtime.vyrn	arrPush	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	saPush	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	arrGrow	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	boundedPush	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	arrReserve	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrCopyFrom	no, it calls `load64`	no, its effect set is alloc, trap
@@ -5276,6 +5603,48 @@ std/runtime.vyrn	printI64	no, it calls `store8`	no, it calls `store8`
 std/runtime.vyrn	boolStr	yes	yes, native
 std/runtime.vyrn	trapV	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	trapAt	no, it calls `load32`	no, it calls `load32`
+std/s3.vyrn	hex	no, it calls `sha256`, which is not trap-free	no, its effect set is alloc, module-state
+std/s3.vyrn	sealed	no, it calls `hmac`, which is not trap-free	no, its effect set is alloc, module-state
+std/s3.vyrn	pathOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	queryOf	yes	no, its effect set is alloc
+std/s3.vyrn	dayOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	stampOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	S3.at	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	S3.scope	no, it calls `dayOf`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	S3.signature	no, it calls `dayOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/s3.vyrn	S3.place	no, it calls `pathOf`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	S3.request	no, it calls `stampOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/s3.vyrn	S3.sent	no, it calls `now`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.get	no, it calls `S3.getBytes`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.getBytes	no, it calls `S3.place`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.put	no, it calls `S3.putBytes`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.putBytes	no, it calls `S3.place`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.info	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.delete	no, it calls `S3.place`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.list	no, it calls `listing`, which is not trap-free	no, its effect set is alloc, clock, socket, module-state, trap, waits
+std/s3.vyrn	S3.link	no, it calls `now`, which is not trap-free	no, its effect set is alloc, clock, module-state, trap
+std/s3.vyrn	S3.linkAt	no, it calls `stampOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/s3.vyrn	wanted	yes	no, its effect set is alloc
+std/s3.vyrn	addHeader	no, it calls `headerOf`, which is not trap-free	no, its effect set is alloc
+std/s3.vyrn	isBusy	yes	yes, emulated Int64
+std/s3.vyrn	headerIn	yes	no, its effect set is alloc
+std/s3.vyrn	inside	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	plain	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	regionIn	no, it calls `inside`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	refusal	no, it calls `inside`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	done	no, it calls `refusal`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	listing	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	example	yes	no, its effect set is alloc
+std/s3.vyrn	homeOf	no, it calls `S3.at`, which is not trap-free	no, its effect set is alloc, trap
+std/s3.vyrn	S3Error.toString	yes	no, its effect set is alloc
+std/s3.vyrn	where$p"badResponse"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$c"badResponse"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$p"badUrl"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$c"badUrl"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$p"unreachable"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$c"unreachable"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/s3.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/scan.vyrn	newScanner	yes	no, its effect set is alloc
 std/scan.vyrn	cssScanner	yes	no, its effect set is alloc
 std/scan.vyrn	scanner	yes	no, its effect set is alloc
@@ -5296,6 +5665,69 @@ std/scan.vyrn	skipUnit	no, it calls `quotedString`, which is not trap-free	no, i
 std/scan.vyrn	until	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	untilStr	no, it calls `panic`	no, its effect set is alloc, trap
 std/scan.vyrn	balanced	no, it calls `panic`	no, its effect set is alloc, trap
+std/screen.vyrn	showView	no, it calls `renderAgain`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	renderAgain	no, it calls a function value	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	screenHtml	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	findAll	no, it calls `stepsOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	findOne	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	countAll	no, it calls `findAll`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	textOf	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	textsOf	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	attributeOf	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	valueOf	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	isChecked	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	clickOn	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	typeInto	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	pressKey	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	sendForm	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	fireOn	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	one	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	part	yes	no, its effect set is alloc
+std/screen.vyrn	send	no, it calls `renderAgain`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	click	no, it calls `closest`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	turn	no, it calls `findAll`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	changed	no, it calls `send`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	fill	no, it calls `isOff`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	press	no, it calls `closest`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	submit	no, it calls `placeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	elementsIn	yes	no, its effect set is alloc
+std/screen.vyrn	gather	yes	no, its effect set is alloc
+std/screen.vyrn	below	yes	no, its effect set is alloc
+std/screen.vyrn	isUnder	yes	yes, emulated Int64
+std/screen.vyrn	closest	no, it keeps an index check	no, its effect set is alloc, module-state
+std/screen.vyrn	labelled	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	tagOf	yes	no, its effect set is alloc
+std/screen.vyrn	kidsOf	yes	no, its effect set is alloc
+std/screen.vyrn	said	yes	no, its effect set is alloc
+std/screen.vyrn	textIn	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	untagged	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	kindOf	yes	no, its effect set is alloc
+std/screen.vyrn	isOff	no, it calls `closest`, which is not trap-free	no, its effect set is alloc, module-state
+std/screen.vyrn	placeOf	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	nodeAt	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	spoken	yes	no, its effect set is alloc
+std/screen.vyrn	leave	no, it calls `placeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	leftIn	no, it calls `placeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	held	no, it calls `textIn`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	optionValue	no, it calls `textIn`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	optionsOf	no, it calls `optionValue`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	checked	no, it calls `leftIn`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	walk	no, it keeps an index check	no, its effect set is alloc, trap
+std/screen.vyrn	meets	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/screen.vyrn	stepsOf	no, it keeps an index check	no, its effect set is alloc, trap
+std/screen.vyrn	endList	yes	no, `out` is Array<Step>, not an integer, Float32, Bool or a read array or record of them
+std/screen.vyrn	noSelector	no, it calls `panic`	no, its effect set is alloc, trap
+std/screen.vyrn	word	no, it keeps an index check	no, its effect set is alloc, trap
+std/screen.vyrn	isNameByte	yes	yes, packed UInt8
+std/screen.vyrn	hear	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	at	no, it calls `panic`	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	texts	no, it calls `textsOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	sample	yes	no, its effect set is alloc
+std/screen.vyrn	sent	yes	no, its effect set is alloc, module-state
+std/screen.vyrn	retitle	no, it calls `String.trim`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	agree	yes	no, its effect set is module-state
+std/screen.vyrn	form	yes	no, its effect set is alloc, module-state, trap
+std/screen.vyrn	guarded	yes	no, its effect set is alloc, module-state
 std/seqmodel.vyrn	boolBefore	yes	yes, native
 std/serve.vyrn	usualLimits	yes	no, the value of line 66 is Limits, not an integer, Float32, Bool or a read array or record of them
 std/serve.vyrn	serverStats	yes	no, its effect set is alloc, module-state
@@ -5351,6 +5783,291 @@ std/set.vyrn	Cell.hash	yes	yes, emulated Int64
 std/set.vyrn	Cell.eq	yes	yes, emulated Int64
 std/set.vyrn	Cell.toString	yes	no, its effect set is alloc
 std/slots.vyrn	takeIdentity	yes	no, its effect set is module-state
+std/snapshot.vyrn	assertSnapshot	no, it calls `panic`	no, its effect set is alloc, fs-read, fs-write, env, module-state, trap
+std/snapshot.vyrn	refused	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, env, module-state, trap
+std/snapshot.vyrn	plainPath	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+std/snapshot.vyrn	changes	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/snapshot.vyrn	side	no, it keeps an index check	no, its effect set is alloc, module-state
+std/spirv.vyrn	GROUP	yes	yes, emulated Int64
+std/spirv.vyrn	ROW	yes	yes, emulated Int64
+std/spirv.vyrn	MOST_BUFFERS	yes	yes, emulated Int64
+std/spirv.vyrn	NATIVE	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	FLOATS	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	MAGIC	yes	yes, emulated Int64
+std/spirv.vyrn	VERSION_1_3	yes	yes, emulated Int64
+std/spirv.vyrn	EXTENSION	yes	yes, emulated Int64
+std/spirv.vyrn	MEMORY_MODEL	yes	yes, emulated Int64
+std/spirv.vyrn	ENTRY_POINT	yes	yes, emulated Int64
+std/spirv.vyrn	EXECUTION_MODE	yes	yes, emulated Int64
+std/spirv.vyrn	CAPABILITY	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_VOID	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_BOOL	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_INT	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_FLOAT	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_VECTOR	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_RUNTIME_ARRAY	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_STRUCT	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_POINTER	yes	yes, emulated Int64
+std/spirv.vyrn	TYPE_FUNCTION	yes	yes, emulated Int64
+std/spirv.vyrn	CONSTANT_TRUE	yes	yes, emulated Int64
+std/spirv.vyrn	CONSTANT_FALSE	yes	yes, emulated Int64
+std/spirv.vyrn	CONSTANT	yes	yes, emulated Int64
+std/spirv.vyrn	CONSTANT_NULL	yes	yes, emulated Int64
+std/spirv.vyrn	FUNCTION	yes	yes, emulated Int64
+std/spirv.vyrn	FUNCTION_PARAMETER	yes	yes, emulated Int64
+std/spirv.vyrn	FUNCTION_END	yes	yes, emulated Int64
+std/spirv.vyrn	FUNCTION_CALL	yes	yes, emulated Int64
+std/spirv.vyrn	VARIABLE	yes	yes, emulated Int64
+std/spirv.vyrn	LOAD	yes	yes, emulated Int64
+std/spirv.vyrn	STORE	yes	yes, emulated Int64
+std/spirv.vyrn	ACCESS_CHAIN	yes	yes, emulated Int64
+std/spirv.vyrn	DECORATE	yes	yes, emulated Int64
+std/spirv.vyrn	MEMBER_DECORATE	yes	yes, emulated Int64
+std/spirv.vyrn	COMPOSITE_EXTRACT	yes	yes, emulated Int64
+std/spirv.vyrn	S_TO_F	yes	yes, emulated Int64
+std/spirv.vyrn	U_TO_F	yes	yes, emulated Int64
+std/spirv.vyrn	U_CONVERT	yes	yes, emulated Int64
+std/spirv.vyrn	S_CONVERT	yes	yes, emulated Int64
+std/spirv.vyrn	BITCAST	yes	yes, emulated Int64
+std/spirv.vyrn	F_NEGATE	yes	yes, emulated Int64
+std/spirv.vyrn	I_ADD	yes	yes, emulated Int64
+std/spirv.vyrn	F_ADD	yes	yes, emulated Int64
+std/spirv.vyrn	I_SUB	yes	yes, emulated Int64
+std/spirv.vyrn	F_SUB	yes	yes, emulated Int64
+std/spirv.vyrn	I_MUL	yes	yes, emulated Int64
+std/spirv.vyrn	F_MUL	yes	yes, emulated Int64
+std/spirv.vyrn	U_DIV	yes	yes, emulated Int64
+std/spirv.vyrn	S_DIV	yes	yes, emulated Int64
+std/spirv.vyrn	U_MOD	yes	yes, emulated Int64
+std/spirv.vyrn	LOGICAL_EQUAL	yes	yes, emulated Int64
+std/spirv.vyrn	LOGICAL_NOT_EQUAL	yes	yes, emulated Int64
+std/spirv.vyrn	LOGICAL_OR	yes	yes, emulated Int64
+std/spirv.vyrn	LOGICAL_AND	yes	yes, emulated Int64
+std/spirv.vyrn	LOGICAL_NOT	yes	yes, emulated Int64
+std/spirv.vyrn	SELECT	yes	yes, emulated Int64
+std/spirv.vyrn	I_EQUAL	yes	yes, emulated Int64
+std/spirv.vyrn	I_NOT_EQUAL	yes	yes, emulated Int64
+std/spirv.vyrn	U_LESS	yes	yes, emulated Int64
+std/spirv.vyrn	S_LESS	yes	yes, emulated Int64
+std/spirv.vyrn	U_LESS_EQUAL	yes	yes, emulated Int64
+std/spirv.vyrn	S_LESS_EQUAL	yes	yes, emulated Int64
+std/spirv.vyrn	SHIFT_RIGHT_LOGICAL	yes	yes, emulated Int64
+std/spirv.vyrn	SHIFT_RIGHT_ARITHMETIC	yes	yes, emulated Int64
+std/spirv.vyrn	SHIFT_LEFT	yes	yes, emulated Int64
+std/spirv.vyrn	BIT_OR	yes	yes, emulated Int64
+std/spirv.vyrn	BIT_XOR	yes	yes, emulated Int64
+std/spirv.vyrn	BIT_AND	yes	yes, emulated Int64
+std/spirv.vyrn	BIT_NOT	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_LOAD	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_STORE	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_COMPARE_EXCHANGE	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_I_ADD	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_AND	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_OR	yes	yes, emulated Int64
+std/spirv.vyrn	ATOMIC_XOR	yes	yes, emulated Int64
+std/spirv.vyrn	LOOP_MERGE	yes	yes, emulated Int64
+std/spirv.vyrn	SELECTION_MERGE	yes	yes, emulated Int64
+std/spirv.vyrn	LABEL	yes	yes, emulated Int64
+std/spirv.vyrn	BRANCH	yes	yes, emulated Int64
+std/spirv.vyrn	BRANCH_CONDITIONAL	yes	yes, emulated Int64
+std/spirv.vyrn	RETURN	yes	yes, emulated Int64
+std/spirv.vyrn	RETURN_VALUE	yes	yes, emulated Int64
+std/spirv.vyrn	UNREACHABLE	yes	yes, emulated Int64
+std/spirv.vyrn	MODULE_PROCESSED	yes	yes, emulated Int64
+std/spirv.vyrn	LOGICAL	yes	yes, emulated Int64
+std/spirv.vyrn	GLSL450	yes	yes, emulated Int64
+std/spirv.vyrn	GL_COMPUTE	yes	yes, emulated Int64
+std/spirv.vyrn	LOCAL_SIZE	yes	yes, emulated Int64
+std/spirv.vyrn	SHADER	yes	yes, emulated Int64
+std/spirv.vyrn	INT64	yes	yes, emulated Int64
+std/spirv.vyrn	STORAGE_16	yes	yes, emulated Int64
+std/spirv.vyrn	STORAGE_8	yes	yes, emulated Int64
+std/spirv.vyrn	DENORM_PRESERVE	yes	yes, emulated Int64
+std/spirv.vyrn	SIGNED_ZERO_INF_NAN	yes	yes, emulated Int64
+std/spirv.vyrn	ROUND_TO_EVEN	yes	yes, emulated Int64
+std/spirv.vyrn	MODE_DENORM_PRESERVE	yes	yes, emulated Int64
+std/spirv.vyrn	MODE_SIGNED_ZERO_INF_NAN	yes	yes, emulated Int64
+std/spirv.vyrn	MODE_ROUND_TO_EVEN	yes	yes, emulated Int64
+std/spirv.vyrn	DEVICE_SCOPE	yes	yes, emulated Int64
+std/spirv.vyrn	INPUT	yes	yes, emulated Int64
+std/spirv.vyrn	PRIVATE	yes	yes, emulated Int64
+std/spirv.vyrn	LOCAL	yes	yes, emulated Int64
+std/spirv.vyrn	STORAGE_BUFFER	yes	yes, emulated Int64
+std/spirv.vyrn	BLOCK	yes	yes, emulated Int64
+std/spirv.vyrn	ARRAY_STRIDE	yes	yes, emulated Int64
+std/spirv.vyrn	BUILT_IN	yes	yes, emulated Int64
+std/spirv.vyrn	NON_WRITABLE	yes	yes, emulated Int64
+std/spirv.vyrn	BINDING	yes	yes, emulated Int64
+std/spirv.vyrn	DESCRIPTOR_SET	yes	yes, emulated Int64
+std/spirv.vyrn	OFFSET	yes	yes, emulated Int64
+std/spirv.vyrn	NO_CONTRACTION	yes	yes, emulated Int64
+std/spirv.vyrn	GLOBAL_INVOCATION_ID	yes	yes, emulated Int64
+std/spirv.vyrn	put	yes	no, its effect set is alloc
+std/spirv.vyrn	text	yes	no, its effect set is alloc
+std/spirv.vyrn	joined	yes	no, its effect set is alloc
+std/spirv.vyrn	unsigned	yes	no, the value of line 183 is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	int64	yes	no, the value of line 187 is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	bitsOf	yes	no, `kind` is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	heldBits	yes	no, `kind` is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	signed	yes	no, `kind` is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	isBool	yes	no, `kind` is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	isFloat	yes	no, `kind` is Kind, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	codes	yes	no, the value of line 234 is Codes, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	compares	yes	no, the value of line 238 is Codes, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	codesOf	yes	no, `op` is BinaryOp, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	Module.id	yes	no, `self` is Module, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	Module.refuse	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.shared	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.ty	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.int	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.stored	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.held	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.answers	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.bool	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.pointer	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.constant	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.index	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.buffer	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.block	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.array	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.failure	yes	no, its effect set is alloc
+std/spirv.vyrn	Module.close	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	frame	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.ins	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.value	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.slot	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.element	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.truth	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.narrowed	no, it keeps a shift check	no, its effect set is alloc
+std/spirv.vyrn	Frame.resized	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.converted	no, it calls `Frame.narrowed`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	Frame.local	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.variable	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	Frame.read	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	Frame.place	no, it calls `Frame.read`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	Frame.make	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	Frame.leave	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.failed	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.order	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.flipped	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.remainder	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.compared	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.binary	no, it calls `Frame.narrowed`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	Frame.unary	no, it calls `Frame.narrowed`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	Frame.load	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.store	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.word	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.join	no, it keeps a shift check	no, its effect set is alloc
+std/spirv.vyrn	Frame.call	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	Frame.meet	yes	no, its effect set is alloc
+std/spirv.vyrn	Frame.step	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	Frame.rows	no, it calls `Frame.step`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	written	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	madeBy	yes	no, `does` is Action, not an integer, Float32, Bool or a read array or record of them
+std/spirv.vyrn	refuseFloats	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	enter	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	findTotals	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	totalsOf	no, it calls `findTotals`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	module	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	spirv	no, it calls `module`, which is not trap-free	no, its effect set is alloc
+std/spirv.vyrn	floatSpirv	no, it calls `module`, which is not trap-free	no, its effect set is alloc
+std/sql.vyrn	valued	yes	no, its effect set is alloc
+std/sql.vyrn	sql	no, it keeps an index check	no, its effect set is alloc
+std/sql.vyrn	SqlQuery.add	yes	no, its effect set is alloc
+std/sql.vyrn	SqlQuery.marked	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/sql.vyrn	sqlName	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+std/sql.vyrn	kindOf	yes	no, `v` is SqlValue, not an integer, Float32, Bool or a read array or record of them
+std/sql.vyrn	unlike	yes	no, its effect set is alloc
+std/sql.vyrn	answered	yes	no, its effect set is alloc
+std/sql.vyrn	misplaced	yes	no, its effect set is alloc
+std/sql.vyrn	placeOf	yes	no, its effect set is alloc
+std/sql.vyrn	RowReader.refused	no, it keeps an index check	no, its effect set is alloc
+std/sql.vyrn	columnOf	no, it calls `derive$jsondec$jsonDecoders$tf5349a2583fc04b7`, which is not trap-free	no, its effect set is alloc, trap
+std/sql.vyrn	refinedOf	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/sql.vyrn	takeOf	no, it keeps an index check	no, its effect set is alloc, gen-only
+std/sql.vyrn	row	no, it calls `panic`	no, its effect set is alloc, trap, gen-only
+std/sql.vyrn	people	yes	no, its effect set is alloc
+std/sql.vyrn	SqlError.toString	yes	no, its effect set is alloc
+std/sql.vyrn	SqlQuery.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	SqlValue.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	Int64.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	Bool.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	Float64.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	String.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	Array.toSql	yes	no, its effect set is alloc
+std/sql.vyrn	SqlValue.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	Int64.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	Bool.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	Float64.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	String.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	Array.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	Rows.length	yes	no, `self` is Rows, not an integer, Float32, Bool or a read array or record of them
+std/sql.vyrn	Person.columns	yes	no, its effect set is alloc
+std/sql.vyrn	Person.fromRow	no, it calls `RowReader.take`, which is not trap-free	no, its effect set is alloc
+std/sql.vyrn	Option.fromSql	yes	no, its effect set is alloc
+std/sql.vyrn	RowReader.take	no, it keeps an index check	no, its effect set is alloc
+std/sqlite.vyrn	said	yes	no, its effect set is alloc
+std/sqlite.vyrn	failed	no, it calls `sqlite3_errmsg`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	opened	no, it calls `vyrn_sqlite_open`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	bound	no, it calls `sqlite3_bind_null`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	column	no, it calls `sqlite3_column_type`, which is not trap-free	no, its effect set is alloc, foreign
+std/sqlite.vyrn	prepared	no, it calls `vyrn_sqlite_prepare`, which is not trap-free	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	several	yes	no, its effect set is alloc
+std/sqlite.vyrn	single	no, it keeps a where clause check	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	ran	no, it calls `sqlite3_column_count`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	Sqlite.open	no, it calls `opened`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	Sqlite.openToRead	no, it calls `opened`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	Sqlite.query	no, it calls `single`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	made	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	roundTrip	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	refusal	yes	no, its effect set is alloc
+std/sqlite.vyrn	doubled	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	halves	no, it calls `Sqlite.transaction`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	refusedLate	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	strays	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, foreign, module-state, trap
+std/sqlite.vyrn	vyrn_sqlite_open	no, it calls the extern `vyrn_sqlite_open$c`	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	vyrn_sqlite_close	no, it calls the extern `vyrn_sqlite_close$c`	no, its effect set is foreign
+std/sqlite.vyrn	vyrn_sqlite_prepare	no, it calls the extern `vyrn_sqlite_prepare$c`	no, its effect set is alloc, foreign
+std/sqlite.vyrn	vyrn_sqlite_done	no, it calls the extern `vyrn_sqlite_done$c`	no, its effect set is foreign
+std/sqlite.vyrn	vyrn_sqlite_text	no, it calls the extern `vyrn_sqlite_text$c`	no, its effect set is foreign
+std/sqlite.vyrn	vyrn_sqlite_blob	no, it calls the extern `vyrn_sqlite_blob$c`	no, its effect set is foreign
+std/sqlite.vyrn	vyrn_sqlite_column	no, it calls the extern `vyrn_sqlite_column$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_busy_timeout	no, it calls the extern `sqlite3_busy_timeout$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_errmsg	no, it calls the extern `sqlite3_errmsg$c`	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	sqlite3_errstr	no, it calls the extern `sqlite3_errstr$c`	no, its effect set is alloc, foreign, trap
+std/sqlite.vyrn	sqlite3_total_changes	no, it calls the extern `sqlite3_total_changes$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_changes	no, it calls the extern `sqlite3_changes$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_bind_null	no, it calls the extern `sqlite3_bind_null$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_bind_int64	no, it calls the extern `sqlite3_bind_int64$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_bind_double	no, it calls the extern `sqlite3_bind_double$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_bind_parameter_count	no, it calls the extern `sqlite3_bind_parameter_count$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_step	no, it calls the extern `sqlite3_step$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_column_count	no, it calls the extern `sqlite3_column_count$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_column_name	no, it calls the extern `sqlite3_column_name$c`	no, its effect set is alloc, foreign
+std/sqlite.vyrn	sqlite3_column_type	no, it calls the extern `sqlite3_column_type$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_column_int64	no, it calls the extern `sqlite3_column_int64$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_column_double	no, it calls the extern `sqlite3_column_double$c`	no, its effect set is foreign
+std/sqlite.vyrn	sqlite3_column_bytes	no, it calls the extern `sqlite3_column_bytes$c`	no, its effect set is foreign
+std/sqlite.vyrn	Sqlite.release	no, it calls `vyrn_sqlite_close`, which is not trap-free	no, its effect set is foreign
+std/sqlite.vyrn	Running.release	no, it calls `vyrn_sqlite_done`, which is not trap-free	no, its effect set is foreign
+std/sqlite.vyrn	Item.columns	yes	no, its effect set is alloc
+std/sqlite.vyrn	Item.fromRow	no, it calls `RowReader.take`, which is not trap-free	no, its effect set is alloc
+std/sqlite.vyrn	Sqlite.transaction	no, it calls a function value	no, its effect set is alloc, foreign, module-state, trap
+std/sqlpool.vyrn	seatOf	yes	no, the value of line 15 is Seat, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	faultOf	yes	no, its effect set is alloc
+std/sqlpool.vyrn	errorOf	yes	no, its effect set is alloc
+std/sqlpool.vyrn	changeAt	no, it keeps an index check	no, its effect set is module-state
+std/sqlpool.vyrn	undone	yes	no, its effect set is alloc
+std/sqlpool.vyrn	savepoint	no, it calls `sql`, which is not trap-free	no, its effect set is alloc, trap
+std/sqlpool.vyrn	failedChange	no, it keeps an index check	no, its effect set is module-state
+std/sqlpool.vyrn	taken	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap
+std/sqlpool.vyrn	Change.release	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap
+std/sqlpool.vyrn	where$p"always"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$c"always"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$p"never"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$c"never"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$p"possible"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/sqlpool.vyrn	where$c"possible"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/static.vyrn	staticName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	staticHref	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	stemOf	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
@@ -5363,7 +6080,7 @@ std/static.vyrn	attrsOf	no, it keeps an index check	no, its effect set is alloc,
 std/static.vyrn	isUrlAttr	yes	no, its effect set is alloc
 std/static.vyrn	pathOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	isRooted	yes	no, `url` is String, not an integer, Float32, Bool or a read array or record of them
-std/static.vyrn	relativeTo	no, it calls `attrsOf`, which is not trap-free	no, its effect set is alloc, trap
+std/static.vyrn	relativeTo	no, it traps	no, its effect set is alloc, trap
 std/static.vyrn	factsOf	no, it calls `titleOf`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	titleOf	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	linkProblems	no, it keeps an index check	no, its effect set is alloc, trap
@@ -5372,13 +6089,15 @@ std/static.vyrn	sharedBy	yes	no, its effect set is alloc
 std/static.vyrn	sitemapOf	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	put	no, it calls `isFileName`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	textOf	yes	no, its effect set is alloc
-std/static.vyrn	outputOf	no, it calls a function value	no, its effect set is alloc, trap
+std/static.vyrn	bytesOf	yes	no, its effect set is alloc, fs-read
+std/static.vyrn	versioned	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+std/static.vyrn	outputOf	no, it calls a function value	no, its effect set is alloc, fs-read, module-state, trap
 std/static.vyrn	movedDocument	no, it calls `titleOf`, which is not trap-free	no, its effect set is alloc, trap
 std/static.vyrn	after	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	metaTags	no, it keeps an index check	no, its effect set is alloc, trap
 std/static.vyrn	servedFiles	no, it calls a function value	no, its effect set is alloc, trap
-std/static.vyrn	staticProblems	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, trap
-std/static.vyrn	writeStatic	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, trap
+std/static.vyrn	staticProblems	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+std/static.vyrn	writeStatic	no, it calls `outputOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-write, module-state, trap
 std/static.vyrn	writeFileOf	yes	no, its effect set is alloc, fs-read, fs-write
 std/static.vyrn	failure	yes	no, its effect set is alloc
 std/static.vyrn	demoPage	no, it keeps a where rule check	no, its effect set is alloc
@@ -5431,6 +6150,7 @@ std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Float32, Bool 
 std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	scalarAt	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
+std/strings.vyrn	spaceAt	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	spaceRun	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	caseOf	yes	no, `upperFull` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	caseMapped	yes	no, its effect set is alloc
@@ -5512,6 +6232,22 @@ std/task.vyrn	releaseHeld	no, it keeps an index check	no, its effect set is allo
 std/task.vyrn	regionSwap	no, it calls `arenaSwap`, which is not trap-free	no, it calls `arenaSwap`, which is not a kernel
 std/task.vyrn	regionClose	no, it calls `regionExit`, which is not trap-free	no, it calls `regionExit`, which is not a kernel
 std/task.vyrn	regionCarry	no, it calls `arenaSwap`, which is not trap-free	no, it calls `arenaSwap`, which is not a kernel
+std/test.vyrn	planning	yes	no, its effect set is module-state
+std/test.vyrn	planBegin	yes	no, its effect set is alloc, module-state
+std/test.vyrn	planText	no, it calls `emit`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/test.vyrn	phaseName	yes	no, `p` is TestPhase, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	BeforeAll.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	BeforeEach.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	AfterEach.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	AfterAll.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Skip.mark	yes	no, its effect set is alloc
+std/test.vyrn	SkipIf.mark	yes	no, its effect set is alloc
+std/test.vyrn	Todo.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Only.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Fails.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Retry.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Repeat.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
+std/test.vyrn	Timeout.mark	yes	no, `plan` is TestPlan, not an integer, Float32, Bool or a read array or record of them
 std/text.vyrn	decodeUtf8	yes	no, its effect set is alloc
 std/text.vyrn	utf8Width	yes	yes, emulated Int64
 std/text.vyrn	stringFault	yes	no, the loop is no counter loop
@@ -5587,7 +6323,7 @@ std/theme.vyrn	themeOpen	yes	no, its effect set is alloc
 std/theme.vyrn	themeUses	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 std/theme.vyrn	themeRule	yes	no, its effect set is alloc
 std/theme.vyrn	themeSheet	yes	no, its effect set is alloc
-std/theme.vyrn	themeOf	no, it calls `derive$jsondec$jsonDecoders$t4c85106df8f2e5b4`, which is not trap-free	no, its effect set is alloc
+std/theme.vyrn	themeOf	no, it calls `derive$jsondec$jsonDecoders$t4c85106df8f2e5b4`, which is not trap-free	no, its effect set is alloc, trap
 std/tile.vyrn	mmaInt8	no, it calls `mmaWith`, which is not trap-free	no, the value of line 36 is Array<Int32, 256>, not an integer, Float32, Bool or a read array or record of them
 std/tile.vyrn	mmaUInt8	no, it calls `mmaWith`, which is not trap-free	no, the value of line 42 is Array<Int32, 256>, not an integer, Float32, Bool or a read array or record of them
 std/tile.vyrn	probeInt8A	yes	no, the value of line 50 is Array<Int8, 512>, not an integer, Float32, Bool or a read array or record of them
@@ -5694,7 +6430,7 @@ std/tw.vyrn	twFlattenObj	yes	no, its effect set is alloc
 std/tw.vyrn	twFlatten	yes	no, its effect set is alloc
 std/tw.vyrn	twThemeFromObj	yes	no, its effect set is alloc
 std/tw.vyrn	twThemeFromJson	yes	no, its effect set is alloc
-std/tw.vyrn	twParseTheme	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc
+std/tw.vyrn	twParseTheme	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/tw.vyrn	twDropHead	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 std/tw.vyrn	twDashDots	yes	no, its effect set is alloc
 std/tw.vyrn	twAxisOf	no, it calls `twDropHead`, which is not trap-free	no, its effect set is alloc, trap
@@ -5981,10 +6717,11 @@ std/von.vyrn	joinNames	no, it calls `requireName`, which is not trap-free	no, it
 std/von.vyrn	isKeyword	yes	no, its effect set is alloc
 std/von.vyrn	isIdent	yes	no, its effect set is alloc
 std/von.vyrn	isFloatText	yes	no, its effect set is alloc
-std/von.vyrn	jsonValueToVon	yes	no, its effect set is alloc
-std/von.vyrn	jsonArrayToVon	yes	no, its effect set is alloc
-std/von.vyrn	jsonObjectToVon	yes	no, its effect set is alloc
-std/von.vyrn	jsonTopToVon	yes	no, its effect set is alloc
+std/von.vyrn	vonNumber	yes	no, its effect set is alloc
+std/von.vyrn	jsonValueToVon	no, it calls `JsonNumber.toString`, which is not trap-free	no, its effect set is alloc, trap
+std/von.vyrn	jsonArrayToVon	no, it calls `jsonValueToVon`, which is not trap-free	no, its effect set is alloc, trap
+std/von.vyrn	jsonObjectToVon	no, it calls `jsonValueToVon`, which is not trap-free	no, its effect set is alloc, trap
+std/von.vyrn	jsonTopToVon	no, it calls `jsonValueToVon`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	jsonToVon	no, it calls `jsonTopDoc`, which is not trap-free	no, its effect set is alloc, trap
 std/von.vyrn	notAnObject	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 std/von.vyrn	jsonTopDoc	no, it calls `toVon`, which is not trap-free	no, its effect set is alloc, trap
@@ -6349,6 +7086,33 @@ std/websocket.vyrn	where$p"unreachable"	yes	no, `value` is String, not an intege
 std/websocket.vyrn	where$c"unreachable"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/websocket.vyrn	where$p"untrusted"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/websocket.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	Wire.open	no, it keeps a where clause check	no, its effect set is alloc, socket, module-state, trap, waits
+std/wire.vyrn	Wire.encrypted	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap, waits
+std/wire.vyrn	Wire.isEncrypted	yes	no, `self` is Wire, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	Wire.write	no, it calls `TlsConnection.write`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/wire.vyrn	Wire.read	no, it calls `Connection.read`, which is not trap-free	no, its effect set is alloc, socket, waits
+std/wire.vyrn	Inbox.empty	yes	no, its effect set is alloc
+std/wire.vyrn	Inbox.need	no, it keeps a where clause check	no, its effect set is alloc, socket, waits
+std/wire.vyrn	textOf	no, it keeps a where clause check	no, its effect set is alloc
+std/wire.vyrn	isLocal	yes	no, `host` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	encryptedBy	no, it keeps a where rule check	no, its effect set is alloc, trap
+std/wire.vyrn	parseAddress	no, it keeps an index check	no, its effect set is alloc, trap
+std/wire.vyrn	unescaped	yes	no, its effect set is alloc
+std/wire.vyrn	newPool	no, it calls `Channel.release`, which is not trap-free	no, its effect set is alloc, socket, module-state, trap
+std/wire.vyrn	seatIn	no, it keeps an index check	no, its effect set is alloc, module-state, waits
+std/wire.vyrn	restLimit	yes	yes, emulated Int64
+std/wire.vyrn	placeOf	no, it keeps an index check	no, its effect set is alloc, module-state
+std/wire.vyrn	keep	no, it keeps an index check	no, its effect set is alloc, clock, socket, module-state, trap
+std/wire.vyrn	closePool	no, it keeps an index check	no, its effect set is alloc, socket, module-state, trap
+std/wire.vyrn	shown	no, it calls `parseAddress`, which is not trap-free	no, its effect set is alloc, trap
+std/wire.vyrn	where$p"always"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$c"always"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$p"never"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$c"never"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$p"possible"	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$c"possible"	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$pEncrypted	yes	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
+std/wire.vyrn	where$cEncrypted	no, it calls `panic`	no, `value` is String, not an integer, Float32, Bool or a read array or record of them
 std/wsaccept.vyrn	acceptOf	yes	no, its effect set is alloc
 std/wsclient.vyrn	connectWebSocket	no, it calls `opened`, which is not trap-free	no, its effect set is alloc, random, socket, module-state, trap, waits
 std/wsclient.vyrn	opened	no, it keeps a where rule check	no, its effect set is alloc, random, socket, module-state, trap, waits

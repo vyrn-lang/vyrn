@@ -6463,11 +6463,25 @@ fn cost_lenses(client: &mut LspClient, uri: &str) -> Vec<String> {
         .collect()
 }
 
+/// `text` with the document each `vyrn._showWhy` link opens named from the
+/// repository's root, which stands elsewhere on each machine.
+fn from_root(text: &str) -> String {
+    const ARGS: &str = "vyrn._showWhy?%5B%22";
+    let mut parts = text.split(ARGS);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let at = part.find("examples/").expect("a link to an example");
+        out += ARGS;
+        out += &part[at..];
+    }
+    out
+}
+
 /// Holds `rows` equal to `tests/cost/<name>.txt`; `VYRN_PIN=write` rewrites it.
 fn holds_pin(name: &str, rows: &[String]) {
     let pin =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/cost/{name}.txt"));
-    let got = rows.join("\n") + "\n";
+    let got = from_root(&rows.join("\n")) + "\n";
     if std::env::var("VYRN_PIN").is_ok_and(|v| v == "write") {
         std::fs::write(&pin, &got).expect("write the pin");
         return;
@@ -6530,10 +6544,7 @@ fn a_kept_check_hint_says_why_it_stays() {
 fn without_a_profile_no_function_has_a_runs_lens() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_for_cost(&path, &text);
-    assert_eq!(
-        cost_lenses(&mut client, &uri),
-        ["17 ensures result >= 0 (inferred); each return shows it"]
-    );
+    assert_eq!(cost_lenses(&mut client, &uri), ["17 always: result >= 0"]);
 }
 
 /// `word` renders a number into a String and concatenates: 3 blocks, 40 bytes per call.
@@ -6596,8 +6607,8 @@ fn word_file(tag: &str) -> std::path::PathBuf {
     plain(&path)
 }
 
-/// Each inferred contract a whole-body proof reads has a lens above its function: its entry
-/// facts, with the callers that show them, and its result facts, which its returns show.
+/// Each inferred contract a whole-body proof reads has a lens above its function, which says
+/// the facts its signature does not: `lead` states one of its two.
 #[test]
 fn each_inferred_contract_has_a_lens_on_its_item() {
     let dir = std::env::temp_dir().join(format!("vyrn-lsp-contracts-{}", std::process::id()));
@@ -6619,11 +6630,16 @@ fn below(xs: Array<Int64>, i: Int64) -> Int64 {
     return xs.length - 1
 }
 
+fn lead(xs: Array<Int64>, i: Int64) -> Int64 where value < xs.length {
+    return below(xs, i)
+}
+
 fn main() -> Int64 {
     let mut xs: Array<Int64> = []
     xs.push(3)
     xs.push(1)
     xs.push(4)
+    print(lead(xs, 1).toString())
     if xs.length == 3 {
         print(third(xs, 2).toString())
     }
@@ -6640,9 +6656,9 @@ fn main() -> Int64 {
     assert_eq!(
         cost_lenses(&mut client, &uri),
         [
-            "3 requires i < xs.length and i >= 1 and xs.length >= 1 (inferred); every caller \
-             shows it: `main`",
-            "8 ensures result < xs.length and result >= -1 (inferred); each return shows it",
+            "3 always: i < xs.length and i >= 1 and xs.length >= 1",
+            "8 always: result < xs.length and result >= -1",
+            "18 always: result >= -1",
         ]
     );
 }
@@ -6714,7 +6730,7 @@ fn a_backtracking_match_has_its_glyph() {
     assert!(
         line[0]
             .2
-            .contains("`=~` backtracks: its pattern has a backreference"),
+            .contains("this pattern's time can grow exponentially"),
         "{line:?}"
     );
 }
@@ -6729,10 +6745,11 @@ fn knucleotide_lines_carry_their_cost_as_glyphs() {
     holds_pin("knucleotide-compact", &rows);
 }
 
-/// A proof glyph's hover resolves on demand to the proofs of its line: each removed check's
-/// goal and premises, as `vyrn why --proofs` prints them.
+/// A proof glyph's hover resolves on demand to the facts its proofs rest on, each with a link to
+/// the line that makes it true, and `vyrn/whyLine` answers the proofs as `vyrn why --proofs`
+/// prints them. A hint without proofs resolves to itself.
 #[test]
-fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
+fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
     let (path, text) = knucleotide();
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     client.send(&serde_json::json!({
@@ -6747,27 +6764,48 @@ fn a_proof_glyph_resolves_to_the_proofs_of_its_line() {
         .collect();
     assert!(!proofs.is_empty(), "{hints:?}");
     let hint = proofs[0].clone();
+    let kept = (hints.iter())
+        .find(|h| h["label"] == "?")
+        .expect("the kept check");
     assert!(
         hint["label"].as_str().unwrap().contains('\u{21d2}'),
         "{hint}"
     );
-    assert_eq!(hint["data"]["line"], 73);
+    assert_eq!(hint["data"]["at"][0], 73);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 95, "method": "inlayHint/resolve", "params": hint
     }));
     let resolved = client.read_response(&serde_json::json!(95));
     let tip = resolved["result"]["tooltip"]["value"].as_str().unwrap();
-    assert!(tip.starts_with("```\n   73  division check: "), "{tip}");
-    let title = match tip.matches("\n   73  ").count() {
-        1 => " proved, 1 conjunct**".to_string(),
-        n => format!(" proved, {n} conjuncts**"),
-    };
-    assert!(tip.contains(&title), "{tip}");
+    let link = format!("`d >= 1`: [line 72]({uri}#L72)");
+    let paragraphs: Vec<&str> = tip.split("\n\n").collect();
+    assert_eq!(paragraphs[0], "**\u{21d2} Always safe, no check needed**");
+    assert_eq!(paragraphs[1], link);
+    assert!(paragraphs[2].starts_with("[Show full proof](command:vyrn._showWhy?"));
+    assert_eq!(paragraphs.len(), 3, "{tip}");
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 96, "method": "inlayHint/resolve", "params": kept
+    }));
+    assert_eq!(
+        &client.read_response(&serde_json::json!(96))["result"],
+        kept
+    );
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 97, "method": "vyrn/whyLine", "params": { "uri": uri, "line": 73 }
+    }));
+    let full = client.read_response(&serde_json::json!(97));
+    let full = full["result"].as_str().unwrap();
+    assert!(
+        full.contains("\n   73  division check: `d >= 1`\n"),
+        "{full}"
+    );
+    assert!(full.contains("test on line 72, true"), "{full}");
+    assert!(full.contains("index check: it needs"), "{full}");
 }
 
 /// Each expression a fact is about has its own hint after it, whose hover holds the facts that
-/// end there: a bold title with the count and a line per noun, then the loops and the fix,
-/// and the report's link at the end.
+/// end there: a bold title that says the result and the loops, a line per reason, the fix, and
+/// a link to all of it at the end.
 #[test]
 fn each_costly_expression_has_its_own_hint() {
     let (path, text) = knucleotide();
@@ -6782,19 +6820,23 @@ fn each_costly_expression_has_its_own_hint() {
     );
     assert!(line[0]
         .2
-        .starts_with("**\u{21d2} 2 checks proved**\n\n- 2\u{d7} division check proved"));
+        .starts_with("**\u{21d2} Always safe, no check needed**\n\n[Show full proof]"));
     let grow = &line[3].2;
     assert!(
-        grow.starts_with("**\u{2197} may grow 1**\n\n- `push(..)`"),
+        grow.starts_with(
+            "**\u{2197} Allocates when it runs out of room, in a loop**\n\n`push(..)`\n\nFix: `reserve`"
+        ),
         "{grow}"
     );
-    assert!(grow.contains("Fix: `reserve`"), "{grow}");
-    for (_, _, tip) in &line {
-        assert_eq!(tip.matches("In a loop.").count(), 1, "{tip}");
-        assert!(
-            tip.ends_with("[vyrn why --cost](command:vyrn.whyCost)"),
-            "{tip}"
-        );
+    let ends = [
+        "Show full proof",
+        "Show full proof",
+        "Show full reason",
+        "Show all costs",
+    ];
+    for ((_, _, tip), end) in line.iter().zip(ends) {
+        let last = tip.rsplit("\n\n").next().unwrap();
+        assert!(last.starts_with(&format!("[{end}](command:vyrn.")), "{tip}");
     }
 }
 
@@ -6841,14 +6883,20 @@ fn a_hover_on_a_costly_expression_answers_its_row_with_its_range() {
         .split_once("\n\n---\n\n")
         .expect("the name's hover, then the row's");
     assert!(name.contains("alphabet"), "{name}");
-    assert!(cost.starts_with("**? check kept 1**"), "{cost}");
     assert!(
-        cost.ends_with("[vyrn why --cost](command:vyrn.whyCost)"),
+        cost.starts_with("**? Checked when this runs, in a loop**"),
+        "{cost}"
+    );
+    assert!(
+        cost.contains("\n\n[Show full reason](command:vyrn._showWhy?"),
         "{cost}"
     );
     let (held, value) = answer("push");
     assert_eq!(held, "w.push(alphabet[(key / d) % 4])");
-    assert!(value.contains("**\u{2197} may grow 1**"), "{value}");
+    assert!(
+        value.contains("**\u{2197} Allocates when it runs out of room"),
+        "{value}"
+    );
 }
 
 /// `vyrn/costRows` of `uri`.
@@ -6908,7 +6956,7 @@ fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
         row["hover"]
             .as_str()
             .unwrap()
-            .ends_with("(command:vyrn.whyCost)"),
+            .contains("\n\n[Show full reason](command:vyrn._showWhy?"),
         "{row}"
     );
 }
@@ -6924,7 +6972,10 @@ fn a_fresh_profile_adds_a_last_run_glyph() {
     let glyphs: Vec<(u64, &str)> = hints.iter().map(|h| (h.0, h.1.as_str())).collect();
     assert_eq!(glyphs, [(2, "\u{229e}"), (2, "\u{229e}"), (2, "\u{d7}3")]);
     let run = &hints[2].2;
-    assert!(run.contains("3 blocks, 40 bytes"), "{run}");
+    assert!(
+        run.starts_with("**\u{d7} Allocated 3 times in the last run**\n\n40 bytes"),
+        "{run}"
+    );
 }
 
 /// Each publish names the version of the text it describes, so a client can drop one
@@ -7856,7 +7907,7 @@ fn prelude_row(
 
 /// A builtin call or method jumps to its row's declaration in the prelude document, a std
 /// function, `Int64.parse` or `readFile`, to its declaration in its std file, and `Int64`
-/// to its `intrinsic type` declaration, which its hover shows.
+/// to its `intrinsic type` declaration, whose doc its hover shows.
 #[test]
 fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     let (text, uri, mut client) = open_calc_editor("builtindef");
@@ -7894,7 +7945,10 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
         .find_map(|(i, l)| l.find("Int64.parse(x.amount").map(|c| (i as u32, c as u32)))
         .unwrap();
     let hover = hover_value(&mut client, &uri, line, col + 1).unwrap_or_default();
-    assert!(hover.contains("intrinsic type Int64"), "{hover}");
+    assert!(
+        hover.starts_with("```vyrn\ntype Int64\n```\n\nA whole number from "),
+        "{hover}"
+    );
     let read = definition_at(&mut client, &uri, &text, "readFile(path)", 1);
     let fs = std::fs::read_to_string(std.join("fs.vyrn")).unwrap();
     let declared = fs.lines().position(|l| l.contains("fn readFile(")).unwrap();
@@ -7911,7 +7965,10 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     );
     let (above, copy) = prelude_row(&mut client, &uri, &text, "copy()", 1);
     assert_eq!(copy, "fn @copy", "{copy}");
-    assert!(above.starts_with("/// x.copy() -> T"), "{above}");
+    assert!(
+        above.starts_with("/// A second value equal to this one."),
+        "{above}"
+    );
     let (_, render) = prelude_row(&mut client, &uri, &text, "toString()", 1);
     assert!(render.starts_with("fn @str<T"), "{render}");
 

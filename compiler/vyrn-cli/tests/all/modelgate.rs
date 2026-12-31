@@ -116,7 +116,12 @@ fn gate_root(rel: &str, t: &mut Tally) {
         program.functions[i].is_export_extern = true;
     }
     let world = vyrn_lower::analyze(&program);
-    let bytes = vyrn_codegen::direct::compile(&program, world.clone()).expect("the root compiles");
+    let bytes = vyrn_codegen::direct::compile(
+        &program,
+        world.clone(),
+        &vyrn_codegen::direct::no_translator,
+    )
+    .expect("the root compiles");
     let run = vyrn_cli::wasmrun::Run {
         argv: vec![rel.to_string()],
         capture_stdout: true,
@@ -299,7 +304,7 @@ fn count_up(step: i64) -> vyrn_frontend::core::Body {
 fn a_whole_body_proof_ends_the_run_at_a_panic() {
     const SRC: &str = "import { panic } from \"std/assert\"
 
-fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+fn pick(xs: Array<Int64>, i: Int64) -> Int64 {
     if i < 0 || i >= xs.length {
         panic(\"no such element\")
     }
@@ -324,11 +329,11 @@ fn main() -> Int64 {
     if summed(xs, 2) > 8.5 {
         return 1
     }
-    return at(xs, 0)
+    return pick(xs, 0)
 }
 ";
     let (program, world) = checked(SRC, "panics.vyrn");
-    for name in ["at", "summed"] {
+    for name in ["pick", "summed"] {
         let v = (vyrn_lower::verdict::table(&program, &world).into_iter())
             .find(|v| program.functions[v.id.index()].name == name)
             .expect("the function has a verdict");
@@ -415,7 +420,7 @@ fn a_whole_body_proof_reads_the_negation_of_a_test() {
     return true
 }
 
-fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+fn pick(xs: Array<Int64>, i: Int64) -> Int64 {
     if !within(xs, i) {
         return 0
     }
@@ -424,11 +429,11 @@ fn at(xs: Array<Int64>, i: Int64) -> Int64 {
 
 fn main() -> Int64 {
     let xs: Array<Int64> = [3, 5]
-    return at(xs, 1)
+    return pick(xs, 1)
 }
 ",
         "within.vyrn",
-        &[("at", 1)],
+        &[("pick", 1)],
     );
 }
 
@@ -472,7 +477,7 @@ fn a_returned_conjunction_states_its_parts() {
     return i >= 0 && i < xs.length
 }
 
-fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+fn pick(xs: Array<Int64>, i: Int64) -> Int64 {
     if within(xs, i) {
         return xs[i]
     }
@@ -481,11 +486,11 @@ fn at(xs: Array<Int64>, i: Int64) -> Int64 {
 
 fn main() -> Int64 {
     let xs: Array<Int64> = [3, 5]
-    return at(xs, 1)
+    return pick(xs, 1)
 }
 ",
         "conjunction.vyrn",
-        &[("at", 1)],
+        &[("pick", 1)],
     );
 }
 
@@ -797,7 +802,7 @@ fn within<T>(xs: Array<T>, i: Int64) -> Bool {
     return true
 }
 
-fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+fn pick(xs: Array<Int64>, i: Int64) -> Int64 {
     if within(xs, i) {
         return xs[i]
     }
@@ -820,11 +825,11 @@ fn seat(r: Rows<Int64>, i: Int64) -> Int64 {
 fn main() -> Int64 {
     let mut r: Rows<Int64> = Rows { items: [], seats: [] }
     join(r, 7)
-    return at(r.items, 0) + seat(r, 0)
+    return pick(r.items, 0) + seat(r, 0)
 }
 ",
         "generic.vyrn",
-        &[("at", 1), ("seat", 1)],
+        &[("pick", 1), ("seat", 1)],
     );
 }
 
@@ -1440,7 +1445,7 @@ fn removable_in(src: &str, name: &str) -> bool {
 fn left_of(src: &str) -> (Vec<usize>, Vec<usize>) {
     let (program, world) = checked(src, "at.vyrn");
     let types = vyrn_frontend::types::decl_map(&program);
-    let mut body = world.body_of("at").expect("a body").clone();
+    let mut body = world.body_of("pick").expect("a body").clone();
     removed_all(&mut body.stmts);
     let left = vyrn_lower::vcgen::removed(&body, &types, &Default::default(), false);
     let lines = |at: Vec<vyrn_frontend::core::check::Site>| at.iter().map(|s| s.line).collect();
@@ -1451,7 +1456,7 @@ fn left_of(src: &str) -> (Vec<usize>, Vec<usize>) {
 /// build asks no more of the body.
 #[test]
 fn one_proof_names_each_check_it_leaves_out() {
-    let src = "fn at(xs: Array<Int64>, i: Int64, j: Int64) -> Int64 {
+    let src = "fn pick(xs: Array<Int64>, i: Int64, j: Int64) -> Int64 {
     if i < 0 || i >= xs.length {
         return 0
     }
@@ -1470,7 +1475,7 @@ fn max(a: Int64, b: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    return at([1, 2, 3], 1, 0)
+    return pick([1, 2, 3], 1, 0)
 }
 ";
     assert_eq!(left_of(src), (vec![6, 8], vec![]));
@@ -1480,7 +1485,7 @@ fn main() -> Int64 {
 /// leaves out there is one of each.
 #[test]
 fn a_check_of_two_like_branches_is_left_out_of_both() {
-    let src = "fn at(xs: Array<Int64>, i: Int64, up: Bool) -> Int64 {
+    let src = "fn pick(xs: Array<Int64>, i: Int64, up: Bool) -> Int64 {
     let mut a = 0
     if up {
         a = xs[i]
@@ -1491,7 +1496,7 @@ fn a_check_of_two_like_branches_is_left_out_of_both() {
 }
 
 fn main() -> Int64 {
-    return at([1, 2, 3], 1, true)
+    return pick([1, 2, 3], 1, true)
 }
 ";
     assert_eq!(left_of(src), (vec![4, 6], vec![]));
@@ -1500,7 +1505,7 @@ fn main() -> Int64 {
 /// [`removable_in`] of a function `at` that holds `rows`.
 fn removable(rows: &str) -> bool {
     let src = format!(
-        "fn at(i: Int64, j: Int64, b: UInt8, u: UInt64, xs: Array<Int64>) -> Int64 {{
+        "fn pick(i: Int64, j: Int64, b: UInt8, u: UInt64, xs: Array<Int64>) -> Int64 {{
     let four: Array<Int64> = [2, 3, 5, 7]
 {rows}
     return 0
@@ -1508,11 +1513,11 @@ fn removable(rows: &str) -> bool {
 
 fn main() -> Int64 {{
     let xs: Array<Int64> = [1]
-    return at(1, 2, 3, 4, xs)
+    return pick(1, 2, 3, 4, xs)
 }}
 "
     );
-    removable_in(&src, "at")
+    removable_in(&src, "pick")
 }
 
 /// A record whose arrays hold words, records, strings and arrays, one of a
@@ -2376,14 +2381,14 @@ fn a_caller_shows_nothing_past_its_last_call() {
             )
         })
         .collect();
-    let src = "fn at(xs: Array<Int64>, i: Int64) -> Int64 {
+    let src = "fn pick(xs: Array<Int64>, i: Int64) -> Int64 {
     return xs[i]
 }
 
 fn first(xs: Array<Int64>, flags: Int64, n: Int64) -> Int64 {
     let mut x = 0
     if xs.length > 0 {
-        x = at(xs, 0)
+        x = pick(xs, 0)
     }
 TESTS    return x
 }
@@ -2393,7 +2398,7 @@ fn main() -> Int64 {
 }
 "
     .replace("TESTS", &tests);
-    proves_whole(&src, "calls.vyrn", &[("at", 1)]);
+    proves_whole(&src, "calls.vyrn", &[("pick", 1)]);
 }
 
 /// Each kind of check the walk removes is a goal the kernel proves: a shift's

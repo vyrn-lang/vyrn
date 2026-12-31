@@ -121,7 +121,7 @@ impl Native {
             key.extend((b.len() as u64).to_le_bytes());
             key.extend(b);
         };
-        part(b"vyrn native cache 1");
+        part(b"vyrn native cache 2");
         part(&version.stdout);
         part(w2c.version.as_bytes());
         part(&read(&simde.join("simde").join("simde-common.h"))?);
@@ -178,12 +178,15 @@ impl Native {
         built
     }
 
-    /// Returns the object of wabt's `<stem>.c`.
+    /// Returns the object of wabt's `<stem>.c`. Its asserts name the file by
+    /// `__FILE__`, so the map drops the tools' folder: a program holds no path
+    /// of the home it was built under.
     pub fn runtime(&self, stem: &str) -> Result<PathBuf, ()> {
+        let dir = show_path(&self.runtime);
         self.object(
             &format!("{stem}.o"),
-            &show_path(&self.runtime.join(format!("{stem}.c"))),
-            &[],
+            &format!("{dir}/{stem}.c"),
+            &[&format!("-fmacro-prefix-map={dir}/=")],
         )
     }
 
@@ -306,6 +309,8 @@ impl Native {
         let text = |name: &str| {
             let text = String::from_utf8(read(&tmp.join(name))?)
                 .map_err(|e| eprintln!("error: wasm2c wrote {name}: {e}"))?;
+            let text = vyrn_codegen::toolchain::free_reads(&text)
+                .map_err(|e| eprintln!("error: {e} ({name})"))?;
             Ok(if cfg!(all(windows, target_arch = "x86_64")) {
                 vyrn_codegen::toolchain::sysv_multi_returns(&text)
             } else {

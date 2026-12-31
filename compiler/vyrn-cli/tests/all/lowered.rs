@@ -88,7 +88,7 @@ enum Rule {
     /// immediately afterwards, so no program notices. The positions are ones the
     /// form's has-derivation does not settle: a `match` arm's, a wasm local's.
     DefaultedPosition,
-    /// A heap array against a fixed-size one, or a `SmallArray`: the literal's
+    /// A heap array against a fixed-size one, or a `BoundedArray`: the literal's
     /// own type against the type it is stored as.
     ArrayShape,
     /// One side is strictly less specific: it kept a type parameter, or dropped
@@ -203,6 +203,23 @@ enum InstRule {
     /// (`vyrn_lower::World::runs`), so the emitter lowers no body for it, or
     /// each call of this instance is in such a body.
     Unreached,
+    /// Each `x.length` or `for` states the member's arithmetic in place, so no
+    /// call of it is left ([`read_in_place`]).
+    ReadInPlace,
+}
+
+/// Whether `f` is a `size` or `length` member whose body returns one expression.
+fn read_in_place(f: &vyrn_frontend::ast::Function) -> bool {
+    let member = [("Iterate$", "$size"), ("Length$", "$length")]
+        .iter()
+        .any(|(of, m)| f.name.starts_with(of) && f.name.ends_with(m));
+    let one = |b: &vyrn_frontend::ast::Block| {
+        matches!(
+            &b.stmts[..],
+            [vyrn_frontend::ast::Stmt::Return { value: Some(_), .. }]
+        )
+    };
+    member && f.body.written().is_some_and(one)
 }
 
 /// Which rule, if any, explains `a` against `b`. `None` means the gate fails.
@@ -285,7 +302,7 @@ fn dropped_args(a: &Type, b: &Type) -> bool {
     matches!((a, b), (Type::App(Head::Decl(x), _), Type::Named(y)) | (Type::Named(y), Type::App(Head::Decl(x), _)) if x == y)
 }
 
-/// `Array<E>` against `Array<E, N>` or `SmallArray<E, N>`, at the top or under
+/// `Array<E>` against `Array<E, N>` or `BoundedArray<E, N>`, at the top or under
 /// one container.
 fn array_shape(a: &Type, b: &Type) -> bool {
     let elem = |t: &Type| t.elem().cloned();
@@ -320,7 +337,7 @@ fn defaulted(a: &Type, b: &Type) -> bool {
                         && x.payload.iter().zip(&y.payload).all(|(p, q)| walk(p, q))
                 })
             }
-            // `Array<T, N>` and `SmallArray<T, N>` compare their elements only.
+            // `Array<T, N>` and `BoundedArray<T, N>` compare their elements only.
             (Type::App(n1, a1), Type::App(n2, a2)) if n1 == n2 && a1.len() == a2.len() => {
                 a1.iter().zip(a2).all(|(x, y)| match (x, y) {
                     (Arg::Type(x), Arg::Type(y)) => walk(x, y),
@@ -405,7 +422,11 @@ fn walk(path: &std::path::Path) -> Seen {
     observe::start();
     let world = vyrn_lower::analyze(&program);
     let runs = |f: &str| world.runs(f);
-    let wasm = vyrn_codegen::direct::compile(&program, world.clone());
+    let wasm = vyrn_codegen::direct::compile(
+        &program,
+        world.clone(),
+        &vyrn_codegen::direct::no_translator,
+    );
     observe::stop();
     let insts = observe::take_insts();
     let crossings = observe::take_crossings();
@@ -518,6 +539,9 @@ fn walk(path: &std::path::Path) -> Seen {
         // so a shell that shows up here is a real difference.
         match by_name.get(f) {
             Some(f) if f.is_gen => *s.inst_rules.entry(InstRule::GenFn).or_insert(0) += 1,
+            Some(f) if read_in_place(f) => {
+                *s.inst_rules.entry(InstRule::ReadInPlace).or_insert(0) += 1
+            }
             Some(_) if idle.contains(k.as_str()) => {
                 *s.inst_rules.entry(InstRule::Unreached).or_insert(0) += 1
             }
@@ -682,7 +706,11 @@ note: the lowering is the worklist now. A body only a              backend knows
 fn a_program_past_the_instantiation_limit_emits_no_body() {
     let program = load(&repo_root().join("examples/polyrecursion.vyrn")).expect("it loads");
     observe::start();
-    let wasm = vyrn_codegen::direct::compile(&program, vyrn_lower::analyze(&program));
+    let wasm = vyrn_codegen::direct::compile(
+        &program,
+        vyrn_lower::analyze(&program),
+        &vyrn_codegen::direct::no_translator,
+    );
     observe::stop();
     let e = wasm.expect_err("past the limit");
     assert!(e.contains(vyrn_codegen::MONO_LIMIT_NEEDLE), "{e}");

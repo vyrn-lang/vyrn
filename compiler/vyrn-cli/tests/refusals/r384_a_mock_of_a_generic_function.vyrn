@@ -1,0 +1,9 @@
+import { calls, mock } from "std/test"
+
+fn same<T>(x: consume T) -> T {
+    return x
+}
+
+test "t" {
+    mock(same, x -> x)
+}

@@ -1,0 +1,7 @@
+fn main() -> Int64 {
+    let row: BoundedArray<Int64, 2> = [1, 2]
+    let mut grid: BoundedArray<BoundedArray<Int64, 2>, 2> = []
+    grid.push(row)
+    let got = grid[0]
+    let n = got[1]
+    return n }

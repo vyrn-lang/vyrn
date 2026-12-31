@@ -11,7 +11,7 @@ evaluated either way.
 fn Logger.trace(self: Logger, m: String) -> Unit
 ```
 
-Writes `m` at the trace level.
+Writes `m` to the log at the level `trace`.
 
 ## Logger.debug
 
@@ -19,7 +19,7 @@ Writes `m` at the trace level.
 fn Logger.debug(self: Logger, m: String) -> Unit
 ```
 
-Writes `m` at the debug level.
+Writes `m` to the log at the level `debug`.
 
 ## Logger.info
 
@@ -27,7 +27,7 @@ Writes `m` at the debug level.
 fn Logger.info(self: Logger, m: String) -> Unit
 ```
 
-Writes `m` at the info level.
+Writes `m` to the log at the level `info`.
 
 ## Logger.warn
 
@@ -35,7 +35,7 @@ Writes `m` at the info level.
 fn Logger.warn(self: Logger, m: String) -> Unit
 ```
 
-Writes `m` at the warn level.
+Writes `m` to the log at the level `warn`.
 
 ## Logger.error
 
@@ -43,7 +43,7 @@ Writes `m` at the warn level.
 fn Logger.error(self: Logger, m: String) -> Unit
 ```
 
-Writes `m` at the error level.
+Writes `m` to the log at the level `error`.
 
 ## Logger.with
 

@@ -40,12 +40,12 @@ fn help_prints_the_usage_screen_and_exits_zero() {
     }
 }
 
-/// `vyrn help test`, `vyrn test --help` and `vyrn test -h` print one command's
+/// `vyrn help fix`, `vyrn fix --help` and `vyrn fix -h` print one command's
 /// part of the usage screen.
 #[test]
 fn help_for_one_command_prints_its_row() {
-    for ask in [["help", "test"], ["test", "--help"], ["test", "-h"]] {
-        let out = vyrn().args(ask).output().expect("vyrn help test");
+    for ask in [["help", "fix"], ["fix", "--help"], ["fix", "-h"]] {
+        let out = vyrn().args(ask).output().expect("vyrn help fix");
         assert_eq!(
             out.status.code(),
             Some(0),
@@ -54,7 +54,7 @@ fn help_for_one_command_prints_its_row() {
         );
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "  vyrn test [file.vyrn] [--name <substring>]\n      runs the root file's `test` blocks\n",
+            "  vyrn fix [file.vyrn]\n      applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused\n",
         );
     }
 }
@@ -259,7 +259,7 @@ fn the_profile_counts_blocks_per_line() {
     let table = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(
         table.contains(
-            "1,143 blocks; 1,403,648 bytes; 1,143 freed; peak live bytes 337,960; live blocks at exit 0"
+            "1,141 blocks; 1,403,376 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0"
         ),
         "{table}"
     );

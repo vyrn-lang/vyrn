@@ -26,8 +26,8 @@ pub(super) struct Turns {
     core_key: String,
     owner: String,
     line: usize,
-    /// Where a device's lanes may run them, whether each such device computes `Float32`.
-    device: Option<bool>,
+    /// The translators that may write them as a kernel, each with the `most` that says so.
+    devices: Vec<(i64, String)>,
     /// The arrays they write.
     writes: Vec<Path>,
     /// Those of them whose elements are totals, with the operator that joins two.
@@ -172,16 +172,15 @@ impl<'p> Fn_<'_, 'p> {
             return Ok(false);
         }
         let body = self.body();
-        let world = &self.cx.world;
-        let devices = (self.cx.devices).get_or_init(|| vyrn_lower::lanes::Devices::of(world));
-        let device = devices.runs(world, body, lanes);
+        let devices = self.cx.devices().runs(&self.cx.world, body, lanes);
+        let device = !devices.is_empty();
         // The turns run here where a thread cannot run them; a device's have to be a kernel.
         let here = |why: &str| match device {
-            Some(_) => Err(format!(
-                "{}a GPU cannot run the `parallel` loop of line {line}: {why}",
+            true => Err(format!(
+                "{}a device cannot run the `parallel` loop of line {line}: {why}",
                 said_file(body)
             )),
-            None => Ok(false),
+            false => Ok(false),
         };
         if self.resume.is_some() {
             return here("the function it is in waits");
@@ -254,7 +253,7 @@ impl<'p> Fn_<'_, 'p> {
                     let small = ty.is_none_or(|t| {
                         matches!(
                             &*self.cx.resolved(&t),
-                            Type::App(Head::Intrinsic(Intrinsic::SmallArray), _)
+                            Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _)
                         )
                     });
                     // A thread's copy of a record that holds its totals has none of the
@@ -268,7 +267,7 @@ impl<'p> Fn_<'_, 'p> {
             }
         }
         if !copies {
-            if device.is_none() && (!place || self.cx.profile) {
+            if !device && (!place || self.cx.profile) {
                 return Ok(false);
             }
             out.parts.clear();
@@ -279,8 +278,8 @@ impl<'p> Fn_<'_, 'p> {
         }))
         .ins(&Instruction::I64Const(1))
         .ins(&match device {
-            Some(_) => Instruction::I64Ne,
-            None => Instruction::I64GtS,
+            true => Instruction::I64Ne,
+            false => Instruction::I64GtS,
         })
         .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
@@ -323,7 +322,7 @@ impl<'p> Fn_<'_, 'p> {
             core_key: self.core_key.clone(),
             owner: self.owner.clone(),
             line,
-            device,
+            devices,
             writes,
             totals,
             apart,
@@ -657,8 +656,8 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
     let end = (given.iter())
         .position(|g| matches!(g.from, From::End))
         .expect("a count") as u32;
-    if let Some(floats) = t.device {
-        f.on_device(m, &mut b, t, &given, floats, (end, most), run.index)?;
+    if !t.devices.is_empty() {
+        f.on_device(m, &mut b, t, &given, (end, most), run.index)?;
     }
     let shared = cx.turns_host(0).filter(|_| !cx.profile && t.place);
     if let Some(host) = shared {
@@ -733,7 +732,7 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         b.ins(&Instruction::Call(run.index));
     }
     if !t.copies {
-        for _ in 0..u32::from(shared.is_some()) + u32::from(t.device.is_some()) {
+        for _ in 0..u32::from(shared.is_some()) + u32::from(!t.devices.is_empty()) {
             b.ins(&Instruction::End);
         }
         return Ok(b);
@@ -954,7 +953,7 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
         f.depth -= 1;
         b.ins(&Instruction::End);
     }
-    if t.device.is_some() {
+    if !t.devices.is_empty() {
         f.depth -= 1;
         b.ins(&Instruction::End);
     }
@@ -979,11 +978,10 @@ impl Fn_<'_, '_> {
         b: &mut Frame,
         t: &Turns,
         given: &[Given],
-        floats: bool,
         (end, most): (u32, u32),
         run: u32,
     ) -> Result<(), String> {
-        use crate::spirv::Given as To;
+        use crate::fncode::Given as To;
         let cx = self.cx;
         let mut body = t.out.body.clone();
         for (n, p) in body.params.clone().iter().zip(&t.params) {
@@ -996,9 +994,26 @@ impl Fn_<'_, '_> {
                 _ => To::At(t.path(i).clone()),
             })
             .collect();
-        let (code, captures) = crate::spirv::turns(
-            cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, &t.totals, floats, t.line,
+        let (code, captures) = crate::fncode::turns(
+            cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, &t.totals, t.line,
         )?;
+        let kernels: Vec<(i64, Arc<_>)> = (t.devices.iter())
+            .map(|(jobs, with)| (*jobs, Arc::new((with.clone(), code.clone()))))
+            .collect();
+        let code = |m: &mut Log, b: &mut Frame| {
+            let made: [fn(_) -> Const; 2] = [Const::Translated, Const::TranslatedSize];
+            for part in made {
+                for (i, (jobs, of)) in kernels.iter().enumerate() {
+                    b.hole(m.hole(part(of.clone())).0);
+                    if i > 0 {
+                        b.ins(&Instruction::LocalGet(most))
+                            .ins(&Instruction::I64Const(*jobs))
+                            .ins(&Instruction::I64Ne)
+                            .ins(&Instruction::Select);
+                    }
+                }
+            }
+        };
         let types: Vec<Type> = captures.iter().map(|c| c.ty.clone()).collect();
         // The arrays are bound after the slots.
         let changed = (1..)
@@ -1024,7 +1039,7 @@ impl Fn_<'_, '_> {
             self.kernel(
                 m,
                 b,
-                code,
+                &code,
                 &types,
                 None,
                 end,

@@ -5,4 +5,17 @@ try{
   r.setAttribute("data-js","on")
 }catch(e){
   document.documentElement.setAttribute("data-js","on")
-}
+};
+(function(){
+  var asked=false;
+  function check(){
+    var at=/assets\/[0-9a-f]+\//.exec(document.head.innerHTML);
+    if(asked||!at)return;
+    asked=true;
+    fetch(location.href,{cache:"reload"}).then(function(r){return r.ok?r.text():""}).then(function(t){
+      if(t&&t.indexOf(at[0])<0)location.reload()
+    },function(){})
+  }
+  addEventListener("error",function(e){if(e.target!==window)check()},true);
+  addEventListener("vyrn:missing",check)
+})()

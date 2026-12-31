@@ -302,16 +302,20 @@ impl String {
     fn splitWhitespace(self) -> Array<String> {
         let mut out: Array<String> = []
         let n = self.byteLength
+        let mut start = 0
         let mut i = 0
         while i < n {
-            let start = spaceRun(self, i, n, false)
-            i = start
-            while i < n && spaceRun(self, i, n, false) == i {
-                i = i + scalarAt(self, i) % 8
-            }
-            if i > start {
+            let w = spaceAt(self, i)
+            if w > 0 && i > start {
                 out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by scalar starts"))
             }
+            i = i + if w > 0 { w } else { 1 }
+            if w > 0 {
+                start = i
+            }
+        }
+        if start < n {
+            out.push(self.slice(start, n) ?? panic("splitWhitespace: the run after the last space"))
         }
         return out
     }
@@ -655,6 +659,25 @@ fn scalarAt(s: String, i: Int64) -> Int64 {
     return c * 8 + w
 }
 
+/// The length of the White_Space scalar that starts at byte `i` of `s`, or 0
+/// where none does, as inside a scalar.
+fn spaceAt(s: String, i: Int64) -> Int64 {
+    let b = if i >= 0 && i < s.byteLength { Int64(s[i]) } else { 0 }
+    // PropList.txt's White_Space, unchanged since Unicode 6.3.
+    if b < 128 {
+        return if b == 32 || (b >= 9 && b <= 13) { 1 } else { 0 }
+    }
+    // The lead bytes of the others.
+    if b != 194 && (b < 225 || b > 227) {
+        return 0
+    }
+    let x = scalarAt(s, i)
+    let c = x / 8
+    let space = c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
+    c == 8287 || c == 12288
+    return if space { x % 8 } else { 0 }
+}
+
 /// The end of the White_Space run of `s` that starts at byte `a`, before
 /// `b`; with `back`, the start of the run that ends at byte `b`, after `a`.
 fn spaceRun(s: String, a: Int64, b: Int64, back: Bool) -> Int64 {
@@ -666,17 +689,14 @@ fn spaceRun(s: String, a: Int64, b: Int64, back: Bool) -> Int64 {
         while back && k > i && k < n && k >= 0 && (Int64(s[k]) & 192) == 128 {
             k = k - 1
         }
-        let x = scalarAt(s, k)
-        let c = x / 8
-        // PropList.txt's White_Space, unchanged since Unicode 6.3.
-        if !((c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) ||
-            c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288) {
+        let w = spaceAt(s, k)
+        if w == 0 {
             break
         }
         if back {
             j = k
         } else {
-            i = k + x % 8
+            i = k + w
         }
     }
     return if back { j } else { i }
@@ -1363,8 +1383,8 @@ test "stringOf cuts at character boundaries and answers None inside one" {
     assertEq(stringOf("caf\u{e9}", 2, 2) ?? "None", "")
     assertEq(stringOf("caf\u{e9}", 5, 5) ?? "None", "")
 }
-/// A sequence of UTF-8 bytes: an `Array<UInt8>` whose bytes are valid UTF-8.
-/// Every program names it without an import.
+/// Text, stored as UTF-8 bytes that are always valid. Every program can use it
+/// without an import.
 export type String = Array<UInt8> where validUtf8(value)
 
 /// A string literal is the `String` it spells: the member returns its
@@ -1432,6 +1452,11 @@ test "trim and split take every White_Space scalar and nothing else" {
     assertEq(parts[2], "\u{1f600}")
     assertEq("".splitWhitespace().length, 0)
     assertEq("\u{a0} ".splitWhitespace().length, 0)
+}
+
+test "a scalar beside White_Space splits nothing" {
+    assertEq("\u{84}\u{a1}\u{1681}\u{1fff}\u{200b}\u{2030}\u{2060}\u{3001}".splitWhitespace().length, 1)
+    assertEq("a\u{85}b\u{1680}c\u{200a}d\u{202f}e\u{205f}f\u{3000}g".splitWhitespace().length, 7)
 }
 
 test "the ASCII case and trim methods touch ASCII bytes only" {

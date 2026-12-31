@@ -563,15 +563,6 @@ pub struct Program {
     /// Module-state bindings, root module only. Initialized once, in declaration
     /// order, before `main`.
     pub globals: Vec<GlobalDecl>,
-    /// `(module, name)` for every module that can see its own or an imported
-    /// declaration of a [`SURFACE_BUILTINS`] name.
-    ///
-    /// The loader fills this and the checker reads it: the checker never sees
-    /// `imports`, and the loader does not resolve calls. Asking the linked
-    /// program instead lets one module's `fn name` disable the builtin in every
-    /// module (`examples/shadowbuiltin.vyrn`). `None` is the root module, as on
-    /// [`Function::module`].
-    pub surface_shadows: std::collections::HashSet<(Option<Name>, String)>,
     /// Whether a `Map` type or literal may be keyed by a type other than a
     /// built-in one. Such a key's implied `hash` ([`crate::implied`]) is
     /// found after the load has read the names a program spells, so the load
@@ -687,9 +678,8 @@ pub struct Host {
     /// functions are lifted `test` and `bench` bodies. It enables test-only
     /// names such as `assert`.
     pub test: bool,
-    /// `--native-float`: a kernel runs on a GPU whose driver does not promise
-    /// the CPU's `Float32` results.
-    pub native_float: bool,
+    /// Whether the module counts how often each line runs (`vyrn test --coverage`).
+    pub cover: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.
@@ -707,6 +697,9 @@ pub struct NamedBlock {
     pub body: Block,
     pub doc: Option<String>,
     pub line: usize,
+    /// Whether annotations mark it, so its body states its plan where
+    /// `std/test`'s `planning` asks for it.
+    pub marked: bool,
 }
 
 /// `theorem name<T>(params) where claim { tactics }`: a statement over the
@@ -829,36 +822,9 @@ pub fn is_gen_record(n: &str) -> bool {
     matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
 }
 
-/// The builtins spelled as ordinary identifiers rather than with an `@` prefix.
-///
-/// They are not reserved: a module that declares or imports one means its own.
-/// The question is asked of the calling module's scope, never of the linked
-/// program (see [`Program::surface_shadows`]).
-pub const SURFACE_BUILTINS: [&str; 12] = [
-    "render",
-    "lex",
-    "codeRuns",
-    "testImports",
-    "vyrnModule",
-    "vyrnType",
-    "syntaxParser",
-    "syntaxReporter",
-    "name",
-    "diag",
-    "codeAt",
-    "at",
-];
-
-pub fn is_surface_builtin(name: &str) -> bool {
-    SURFACE_BUILTINS.contains(&name)
-}
-
-/// The surface builtins spelled as words a program also uses for methods: `at`
-/// is `Index`'s, and `name` a common one. Each means the builtin only in a call
-/// that is no method call and passes the builtin's argument count.
-pub fn is_word_builtin(name: &str) -> bool {
-    matches!(name, "name" | "diag" | "codeAt" | "at")
-}
+/// The call a tagged template's hole desugars to: it boxes a scalar as a `Value`, and
+/// any other type as what its `Show` renders.
+pub const TAG_VALUE: &str = "@value";
 
 /// The one call a `vyrn"..."` quote desugars to:
 /// `@codeQuote(n, key, part_0, line_0, col_0, [hole, glued, indent, line, from, to,
@@ -1050,7 +1016,8 @@ pub fn owner_of(name: &str) -> Option<(&str, &str)> {
 }
 
 /// The function that a call of `f` with `n` arguments calls where `f` takes
-/// more: it takes those `n`, and its body passes the next parameter's default.
+/// more: it takes those `n`, and its body passes the next parameter's default. It
+/// waits for `f` where `f` waits.
 /// The parser declares one for each parameter with a default, beside `f`. No
 /// source spells an `@` in a name.
 pub fn short_name(f: &str, n: usize) -> String {
@@ -1208,6 +1175,7 @@ impl TypeDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntrinsicType {
     pub name: String,
+    pub type_params: Vec<TypeParam>,
     pub exported: bool,
     pub doc: Option<String>,
     pub line: usize,
@@ -1995,9 +1963,32 @@ impl Function {
         (self.body.written_mut()).unwrap_or_else(|| panic!("`{name}` is given and emitted"))
     }
 
+    /// Whether it has the form of a law: a proof, and a body of one step or
+    /// none, which a load keeps with the module's declarations.
+    pub fn is_law(&self) -> bool {
+        !self.proof.is_empty() && (self.body.written()).is_some_and(|b| b.stmts.len() <= 1)
+    }
+
     /// Whether [`short_name`] names the function, which no source declares.
     pub fn is_short(&self) -> bool {
         full_name(&self.name).is_some()
+    }
+
+    /// Whether the body writes `await` ([`Block::writes_await`]), so a call of
+    /// the function waits, unless all it waits for is a function it is given.
+    pub fn writes_await(&self) -> bool {
+        self.body.written().is_some_and(Block::writes_await)
+    }
+
+    /// Marks the call of a function [`short_name`] names, whose full one waits.
+    pub fn mark_short(&mut self) {
+        if let Some(Stmt::Return {
+            value: Some(Expr::Call { mark, .. }),
+            ..
+        }) = self.block_mut().stmts.first_mut()
+        {
+            *mark = Mark::Await;
+        }
     }
 
     /// Returns a function no source spells: line 0, column 0, in the root
@@ -2317,7 +2308,7 @@ pub enum Type {
     /// A type parameter: opaque in the body, substituted at each call site.
     Param(Name),
     /// A constructor applied to arguments, such as `Box<Int64>` or
-    /// `SmallArray<Int64, 8>`. The parser builds an intrinsic head with its
+    /// `BoundedArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
     App(Head, Args),
     /// An order of `std/order` in its normal form (`crate::order::name`). A
@@ -2367,10 +2358,9 @@ pub enum Head {
 pub enum Intrinsic {
     /// `Array<T, N>`: the value aggregate `[N x T]`, with no heap.
     ArrayN,
-    /// `SmallArray<T, N>`: the API of `Array<T>`, with the first `N` elements
-    /// inline. Lowers to `{ i64 len, i64 cap, ptr data, [N x T] inline }`;
-    /// `cap == N` means inline, `cap > N` spilled.
-    SmallArray,
+    /// `BoundedArray<T, N>`: up to `N` elements in the value itself, with no
+    /// heap. Lowers to `{ i64 len, [N x T] inline }`.
+    BoundedArray,
     /// `Array<T>`: a growable heap array, `{ ptr data, i64 len, i64 cap }`.
     Array,
     /// `Map<K, V>`: an insertion-ordered dictionary of key and value types.
@@ -2405,7 +2395,7 @@ pub enum Intrinsic {
 }
 
 /// An argument of a [`Type::App`]: a type, an integer constant such as the
-/// `8` in `SmallArray<Int64, 8>`, or a `Bool` or variant constant. Only an
+/// `8` in `BoundedArray<Int64, 8>`, or a `Bool` or variant constant. Only an
 /// integer is arithmetic, so only it is a [`Norm`]; a parameter of any const
 /// kind is referred to as `Const(Norm::param(..))`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -2817,7 +2807,7 @@ impl Intrinsic {
     /// result type.
     pub fn params(self) -> &'static [TypeParam] {
         match self {
-            Intrinsic::ArrayN | Intrinsic::SmallArray | Intrinsic::Simd => {}
+            Intrinsic::ArrayN | Intrinsic::BoundedArray | Intrinsic::Simd => {}
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
@@ -2871,7 +2861,7 @@ impl Intrinsic {
     pub fn name(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "Array",
-            Intrinsic::SmallArray => "SmallArray",
+            Intrinsic::BoundedArray => "BoundedArray",
             Intrinsic::Array => "Array",
             Intrinsic::Map => "Map",
             Intrinsic::Stream => "Stream",
@@ -2888,7 +2878,7 @@ impl Intrinsic {
     /// `Map`, a `Stream` or a `Task`, or an inline array under its own name.
     pub fn keys_impls(self) -> bool {
         use Intrinsic::*;
-        matches!(self, Array | ArrayN | SmallArray | Map | Stream | Task)
+        matches!(self, Array | ArrayN | BoundedArray | Map | Stream | Task)
     }
 }
 
@@ -2977,7 +2967,7 @@ impl Type {
         crate::sums::result().of([ok, err])
     }
 
-    /// Returns the element type of an `Array`, `Array<T, N>` or `SmallArray`,
+    /// Returns the element type of an `Array`, `Array<T, N>` or `BoundedArray`,
     /// the sequences an index reads. A `Stream` is pulled, never indexed, so
     /// it answers `None`; a pass that iterates one names it beside this.
     pub fn elem(&self) -> Option<&Type> {
@@ -3005,7 +2995,7 @@ impl Type {
         Type::inline(Intrinsic::Simd, lane, n)
     }
 
-    /// Returns `Array<T, N>`, `SmallArray<T, N>` or `Simd<T, N>`.
+    /// Returns `Array<T, N>`, `BoundedArray<T, N>` or `Simd<T, N>`.
     pub fn inline(k: Intrinsic, elem: Type, n: usize) -> Type {
         Type::App(
             Head::Intrinsic(k),
@@ -3022,7 +3012,7 @@ impl Type {
     }
 
     /// Returns the constructor, element and length of `Array<T, N>` or
-    /// `SmallArray<T, N>`, the length a literal or a const parameter.
+    /// `BoundedArray<T, N>`, the length a literal or a const parameter.
     pub fn as_intrinsic(&self) -> Option<(Intrinsic, &Type, &Norm)> {
         match self {
             Type::App(Head::Intrinsic(k), args) => match args.as_slice() {
@@ -5392,6 +5382,24 @@ impl AstVisit<'_> for Each<'_> {
     }
 }
 
+impl Block {
+    /// Whether the block writes `await` outside a lambda.
+    pub fn writes_await(&self) -> bool {
+        let mut found = false;
+        each_expr(self, &mut |e| {
+            found |= matches!(
+                e,
+                Expr::Call {
+                    mark: Mark::Await,
+                    ..
+                }
+            );
+            !matches!(e, Expr::Lambda { .. })
+        });
+        found
+    }
+}
+
 /// Calls `f` on every expression of `b` before its children, in source order.
 /// `f` returns `false` to skip the expression's children.
 pub fn each_expr(b: &Block, f: &mut dyn FnMut(&Expr) -> bool) {
@@ -5435,6 +5443,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 form: CallForm::Method,
                 ..
             } if args.first().is_some_and(|recv| (self.1)(name, recv)) => {}
+            // A hole of a tag may be what the tag's own type makes of it.
+            Expr::Call { name, .. } if name == TAG_VALUE => {
+                self.0.extend([TAG_VALUE, crate::ctor::HOLE]);
+            }
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } | Expr::Var { name, .. } => {
                 self.0.push(name)
             }

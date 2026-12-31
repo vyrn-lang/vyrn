@@ -195,8 +195,8 @@ pub fn shape_of(ty: &Type, types: &HashMap<String, TypeDecl>) -> Shape {
             Some((Intrinsic::ArrayN, inner, n)) => {
                 Shape::Array(n, Box::new(shape_of(inner, types)))
             }
-            Some((Intrinsic::SmallArray, inner, n)) => header(
-                layouts::small_array::PARTS,
+            Some((Intrinsic::BoundedArray, inner, n)) => header(
+                layouts::bounded_array::PARTS,
                 Shape::Array(n, Box::new(shape_of(inner, types))),
             ),
             _ => Shape::Void,
@@ -322,7 +322,7 @@ fn bound(ty: &Type, types: &HashMap<String, TypeDecl>, env: &Env<'_>, depth: u32
             };
             return bound(laid_out(decl), types, &env, d);
         }
-        Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::SmallArray), _) => {
+        Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::BoundedArray), _) => {
             let (_, inner, n) = ty.as_inline()?;
             (n as u64)
                 .saturating_mul(bound(inner, types, env, d)?)
@@ -453,7 +453,7 @@ pub enum Rung {
     Elementwise,
     /// A fixed array into the growable `{ptr,len,cap}` triple.
     Heapify,
-    /// A fixed array into a `SmallArray`'s inline buffer.
+    /// A fixed array into a `BoundedArray`'s inline buffer.
     Inline,
     /// An integer resize: truncate, extend, or renormalise.
     Resize,
@@ -528,7 +528,7 @@ pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) ->
         {
             return Rung::Heapify
         }
-        (Some((Intrinsic::ArrayN, fi, len)), Some((Intrinsic::SmallArray, ti, n)), _)
+        (Some((Intrinsic::ArrayN, fi, len)), Some((Intrinsic::BoundedArray, ti, n)), _)
             if shape_of(fi, types) == shape_of(ti, types) && len <= n =>
         {
             return Rung::Inline
@@ -634,7 +634,7 @@ mod tests {
                 Type::map(Type::string(), Type::Int),
                 32,
                 8,
-                &[0, 4, 8, 16, 24],
+                &[0, 4, 8, 16, 20, 24],
             ),
             (fn0(), 16, 8, &[0, 8]),
             (rec(&[]), 0, 1, &[]),
@@ -667,23 +667,23 @@ mod tests {
             (Type::inline(Intrinsic::ArrayN, Type::Int, 4), 32, 8, &[]),
             (Type::inline(Intrinsic::ArrayN, u8t.clone(), 3), 3, 1, &[]),
             (
-                Type::inline(Intrinsic::SmallArray, Type::Int, 4),
-                56,
+                Type::inline(Intrinsic::BoundedArray, Type::Int, 4),
+                40,
                 8,
-                &[0, 8, 16, 24],
+                &[0, 8],
             ),
-            // The inline buffer ends at 23, and the tail pads to 24.
+            // The slots end at 11, and the tail pads to 16.
             (
-                Type::inline(Intrinsic::SmallArray, u8t, 3),
-                24,
+                Type::inline(Intrinsic::BoundedArray, u8t, 3),
+                16,
                 8,
-                &[0, 8, 16, 20],
+                &[0, 8],
             ),
             (
-                Type::inline(Intrinsic::SmallArray, Type::string(), 2),
-                32,
+                Type::inline(Intrinsic::BoundedArray, Type::string(), 2),
+                16,
                 8,
-                &[0, 8, 16, 20],
+                &[0, 8],
             ),
         ];
         for (ty, size, align, fields) in cases {
@@ -803,7 +803,7 @@ mod tests {
             Type::app("Box", [Type::Int]),
             Type::array(Type::Int),
             Type::inline(Intrinsic::ArrayN, Type::Int, 4),
-            Type::inline(Intrinsic::SmallArray, Type::Int, 3),
+            Type::inline(Intrinsic::BoundedArray, Type::Int, 3),
             Type::map(Type::string(), Type::Int),
             Type::stream(Type::Int),
             Type::task(Type::Int),
@@ -860,8 +860,8 @@ mod tests {
                 Type::Lazy(b()),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 4),
                 Type::inline(Intrinsic::ArrayN, t.clone(), 8),
-                Type::inline(Intrinsic::SmallArray, t.clone(), 4),
-                Type::inline(Intrinsic::SmallArray, t.clone(), 8),
+                Type::inline(Intrinsic::BoundedArray, t.clone(), 4),
+                Type::inline(Intrinsic::BoundedArray, t.clone(), 8),
                 Type::app("P", [t.clone()]),
                 Type::app("Q", [t.clone()]),
                 Type::Fn(vec![], b()),

@@ -114,6 +114,30 @@ impl Skimmed {
         Some(((open.line, open.col), (close.line, close.col)))
     }
 
+    /// The line and column of the last `}` of `f`'s declaration: of its proof
+    /// block where one follows its body, otherwise of its body. `None` when
+    /// the parse did not skim the body.
+    pub fn end(&self, f: &Function) -> Option<(usize, usize)> {
+        let (_, _, body, _) = self.body(f)?;
+        let after = &self.tokens[body.end..];
+        let proof = matches!(after, [w, b, ..] if b.tok == Tok::LBrace
+            && matches!(&w.tok, Tok::Ident(w) if w == "proof"));
+        let mut depth = 0usize;
+        let close = after.iter().skip(1).find(|t| {
+            match t.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        let last = match proof {
+            true => close?,
+            false => self.tokens[body.clone()].last()?,
+        };
+        Some((last.line, last.col))
+    }
+
     /// The line and column of the first token of `f`'s declaration, its first
     /// doc line or its `export` included, or `None` when the parse did not
     /// skim its body.
@@ -259,6 +283,29 @@ fn parse_with(
     (program, errors, skimmed)
 }
 
+/// What a test at `line` marked with `marks` does before its body:
+/// `if planning() { planWith(mark) .. return }`, of `std/test`. A mark is an
+/// expression, so what it may be is the checker's rule for the argument.
+fn plan_of(marks: Vec<Annotation>, line: usize) -> Stmt {
+    let call = |name, args, line| Expr::call(name, args, line);
+    let mut stmts: Vec<Stmt> = marks
+        .into_iter()
+        .map(|m| Stmt::expr(call(crate::loader::PLAN_WITH, vec![m.expr], m.line)))
+        .collect();
+    stmts.push(Stmt::Return {
+        value: None,
+        line,
+        id: Id::NEW,
+    });
+    Stmt::If {
+        id: Id::NEW,
+        cond: call(crate::loader::PLANNING, Vec::new(), line),
+        then_block: Block { id: Id::NEW, stmts },
+        else_block: None,
+        line,
+    }
+}
+
 /// The line and column of each braced `import` of `tokens` whose names only
 /// top-level `test` and `bench` blocks spell. An import that nothing spells is
 /// not one. [`parse_imported`] drops these, because it drops the blocks.
@@ -271,12 +318,30 @@ pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
     let (mut tests, mut other) = (HashSet::new(), HashSet::new());
     let mut imports: Vec<((usize, usize), Vec<&str>)> = Vec::new();
     let (mut depth, mut in_test, mut i) = (0usize, false, 0);
+    // The names of the annotations before a declaration, which are the declaration's.
+    let mut marks: Option<HashSet<&str>> = None;
     while let Some(t) = tokens.get(i) {
         i += 1;
-        let out = if in_test && depth > 0 {
-            &mut tests
-        } else {
-            &mut other
+        if depth == 0 {
+            let of = match &t.tok {
+                Tok::At => {
+                    marks.get_or_insert_default();
+                    None
+                }
+                Tok::Ident(w) if w == "test" && matches!(tok(i), Some(Tok::Str(_))) => {
+                    Some(&mut tests)
+                }
+                Tok::Fn | Tok::Type => Some(&mut other),
+                _ => None,
+            };
+            if let Some(of) = of {
+                of.extend(marks.take().into_iter().flatten());
+            }
+        }
+        let out = match &mut marks {
+            Some(marks) => marks,
+            None if in_test && depth > 0 => &mut tests,
+            None => &mut other,
         };
         match &t.tok {
             Tok::Import if depth == 0 => {
@@ -932,8 +997,6 @@ fn build(
         instance_state: std::sync::Arc::default(),
         log_level: DEFAULT_LOG_LEVEL,
         log_sink: LogSink::Stderr,
-        // The loader fills this once every module is linked.
-        surface_shadows: std::collections::HashSet::new(),
         keyed: false,
         words: Vec::new(),
         host: Host::default(),
@@ -1582,7 +1645,7 @@ impl<'a> Build<'a> {
                 let line = self.line();
                 self.at += 2;
                 let name = self.ident();
-                self.type_param_binder(true);
+                let type_params = self.type_param_binder(true).0;
                 // The fields are read from source by `prelude::layouts`'s test, so
                 // a load allocates nothing for them.
                 if self.eat(&Tok::LBrace) {
@@ -1594,6 +1657,7 @@ impl<'a> Build<'a> {
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
                     name,
+                    type_params,
                     exported,
                     doc,
                     line,
@@ -1634,11 +1698,17 @@ impl<'a> Build<'a> {
                 self.at += 1;
                 let name = self.plain_str();
                 if !imported {
+                    let mut body = self.block();
+                    let marked = !annotations.is_empty();
+                    if marked {
+                        body.stmts.insert(0, plan_of(annotations, line));
+                    }
                     let block = NamedBlock {
                         name,
-                        body: self.block(),
+                        body,
                         doc,
                         line,
+                        marked,
                     };
                     match test {
                         true => program.tests.push(block),
@@ -3145,6 +3215,9 @@ impl<'a> Build<'a> {
             });
         }
         shorter.reverse();
+        if f.writes_await() {
+            shorter.iter_mut().for_each(Function::mark_short);
+        }
         shorter
     }
 
@@ -3539,9 +3612,8 @@ impl<'a> Build<'a> {
                     None => Type::array(inner),
                 }
             }
-            // `SmallArray<T, N>`: `N` inline elements, spilling to the heap
-            // past `N`. The checker enforces `1 <= N <= 64` and the kinds.
-            "SmallArray" | "Simd" => {
+            // `BoundedArray<T, N>`: up to `N` elements, in place.
+            "BoundedArray" | "Simd" => {
                 self.eat(&Tok::Lt);
                 let inner = self.type_();
                 self.eat(&Tok::Comma);
@@ -3549,7 +3621,7 @@ impl<'a> Build<'a> {
                 self.eat_close();
                 let k = match name {
                     "Simd" => Intrinsic::Simd,
-                    _ => Intrinsic::SmallArray,
+                    _ => Intrinsic::BoundedArray,
                 };
                 Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
             }
@@ -4276,6 +4348,7 @@ impl<'a> Build<'a> {
                     };
                 }
                 let name = self.ident();
+                let type_args = self.type_args();
                 if !self.eat(&Tok::LParen) {
                     return Expr::Field {
                         id,
@@ -4323,7 +4396,7 @@ impl<'a> Build<'a> {
                     mark: Mark::Plain,
                     name,
                     args,
-                    type_args: Vec::new(),
+                    type_args,
                     line,
                 }
             }
@@ -4466,8 +4539,10 @@ impl<'a> Build<'a> {
             Event::Open(Kind::Tagged, _) => {
                 self.at += 1;
                 let tag = self.ident();
-                let Tok::TemplateStr { parts, exprs } = self.advance() else {
-                    unreachable!("a plain string after a tag is TemplateNoHole")
+                let (parts, exprs) = match self.advance() {
+                    Tok::TemplateStr { parts, exprs } => (parts, exprs),
+                    Tok::Str(s) => (vec![s], Vec::new()),
+                    _ => unreachable!("`tagged` is a string"),
                 };
                 let e = self.tagged_template(tag, parts, &exprs, line);
                 self.at += 1;
@@ -4590,6 +4665,22 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// The type arguments written here, `<A, B>`; none where no `<` opens them.
+    fn type_args(&mut self) -> Vec<Arg> {
+        let mut type_args = Vec::new();
+        if self.at_rule(Kind::TypeArgs) {
+            self.at += 2;
+            loop {
+                type_args.push(self.type_arg());
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.at += 2;
+        }
+        type_args
+    }
+
     /// A name and what the grammar matched after it: a `?(`-path, type arguments,
     /// a call, or a struct literal.
     fn ident_expr(&mut self, mut name: String, line: usize, spelled: Id) -> Expr {
@@ -4604,17 +4695,7 @@ impl<'a> Build<'a> {
         if fallible {
             self.at += 3;
         }
-        let mut type_args = Vec::new();
-        if self.at_rule(Kind::TypeArgs) {
-            self.at += 2;
-            loop {
-                type_args.push(self.type_arg());
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
-            }
-            self.at += 2;
-        }
+        let type_args = self.type_args();
         // `Box<Int64, 4>.of(xs)`: the type is the receiver, as in `Box.of(xs)`,
         // and its arguments go first in the call's.
         let of = (!type_args.is_empty() && self.at_rule(Kind::Folded)).then(|| {
@@ -4766,7 +4847,8 @@ impl<'a> Build<'a> {
 
     /// Desugars a tagged template `tag"a\{e}b"` into
     /// `tag(list([parts..]), list([value(e)..]))`, each value boxed in the built-in
-    /// `Value`. Needs at least one hole.
+    /// `Value`, or in the tag's own type (`ctor::tag_holes`). With no hole the
+    /// second list is `[]`, which takes its type from the tag.
     fn tagged_template(
         &mut self,
         tag: String,
@@ -4782,7 +4864,7 @@ impl<'a> Build<'a> {
         let mut values = Vec::new();
         for _ in exprs {
             let e = self.hole();
-            values.push(Expr::call("value", vec![e], line));
+            values.push(Expr::call(crate::ast::TAG_VALUE, vec![e], line));
         }
         let values_lit = Expr::ArrayLit {
             id: Id::NEW,
@@ -4790,7 +4872,10 @@ impl<'a> Build<'a> {
             line,
         };
         // `@list` is unlexable, like `@str`.
-        let wrap = |e| Expr::call("@list", vec![e], line);
+        let wrap = |e: Expr| match &e {
+            Expr::ArrayLit { elems, .. } if elems.is_empty() => e,
+            _ => Expr::call("@list", vec![e], line),
+        };
         // The built-in `template` tag yields the `Template` record; any other tag is a
         // call `tag(parts, values)`.
         if tag == "template" {
@@ -5094,6 +5179,14 @@ mod tests {
     }
 
     #[test]
+    fn an_import_only_a_tests_mark_spells_is_the_tests() {
+        let src = "import { Retry } from \"std/test\"\nimport { cli } from \"std/cli\"\n\
+                   @Retry { times: 2 }\ntest \"a\" {}\n@cli type C = { a: Int64 }\n";
+        let only = test_only_imports(&lex(src).unwrap());
+        assert_eq!(only, HashSet::from([(1, 1)]));
+    }
+
+    #[test]
     fn a_quote_of_each_kind_parses() {
         let quotes: &[&[&str]] = &[
             &[""],
@@ -5257,17 +5350,17 @@ test \"t\" {{ assert(c(1) == 1) }}"
         (crate::prelude::METHODS.iter()).map(|m| (m.name, m.internal()))
     }
 
-    /// A member that a protocol of the module declares takes a method-form
-    /// builtin's name; a function or an import of that name takes nothing, since a dot
-    /// call never reaches it, nor does a type's own, which the check finds by its receiver.
+    /// A member that a protocol of the module declares takes the name of a builtin
+    /// that gives its receiver back, since the tree of `recv.m(..)` depends on it. No
+    /// other declaration takes a method-form builtin's name: the receiver's type picks
+    /// the callee in the check.
     #[test]
-    fn only_a_member_takes_a_method_builtin_name() {
-        let main =
-            |surface: &str| format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
+    fn only_a_member_takes_a_rebuilding_builtins_name() {
         for (surface, internal) in methods() {
-            if crate::checker::RESERVED.contains(&surface) {
-                continue;
-            }
+            let member = match crate::prelude::rebuilds(internal) {
+                true => surface,
+                false => internal,
+            };
             for (item, called) in [
                 (
                     format!("fn {surface}(x: Int64) -> Int64 {{ return x }}"),
@@ -5276,14 +5369,15 @@ test \"t\" {{ assert(c(1) == 1) }}"
                 (format!("import {{ {surface} }} from \"lib\""), internal),
                 (
                     format!("protocol P {{ fn {surface}(self) -> Int64 }}"),
-                    surface,
+                    member,
                 ),
                 (
                     format!("impl T {{ fn {surface}(self) -> Int64 {{ return 1 }} }}"),
                     internal,
                 ),
             ] {
-                let p = parse_src(&(item.clone() + &main(surface)));
+                let main = format!("\nfn main() -> Int64 {{ let y = 1\n return y.{surface}() }}");
+                let p = parse_src(&(item.clone() + &main));
                 assert_eq!(first_call(&p), called, "{item}");
             }
         }

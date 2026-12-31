@@ -9,7 +9,7 @@ impl Block for Aes {
     let SIZE: UInt32 = 16
 }
 
-fn pad<B: Block>() -> SmallArray<UInt8, B.SIZE> {
+fn pad<B: Block>() -> BoundedArray<UInt8, B.SIZE> {
     return []
 }
 

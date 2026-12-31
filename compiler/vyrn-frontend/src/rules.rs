@@ -439,6 +439,9 @@ rules! {
         access site does not own: a projection may only return a place \
         inside `self`, a parameter, or a prologue `let` that borrows \
         from one";
+    PickedAfterCall {}
+        "this call changes an element that an `if` picks, and an argument before it \
+        makes a call: bind that argument to a name first";
     DuplicateBlockName { noun, name, prev }
         "duplicate {noun} name {name:?} (already declared on line {prev})";
     MapKeyFloat { key }
@@ -535,7 +538,6 @@ rules! {
     MapKeyType { key }
         "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
-    FnTypeReturnsFn {} "a function type may not return another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
@@ -835,7 +837,7 @@ rules! {
     PanicArity { got } "`panic` takes 1 String argument, got {got}";
     PanicType { t } "`panic` needs a String, found {t}";
     GenOnly { name } "`{name}` is only available during generation";
-    GenOnlySurface { surface } "{surface} only available during generation";
+    GenOnlyQuote {} "`vyrn\"\u{2026}\"` code quotes are only available during generation";
     QuoteSplice { t }
         "cannot splice {t} into a code quote \
         (expected String, number, Bool, Name or Code)";
@@ -867,7 +869,6 @@ rules! {
     TakesNone { name } "`{name}` takes no arguments";
     SwapRemoveArity { got } "`swapRemove` takes 1 argument (an index), got {got}";
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
-    ToArrayReceiver { other } "`toArray` needs a SmallArray, found {other}";
     CopyOwned { owned }
         "this copies a value of `{owned}`, which has a release and no `impl Copy`, so \
         both copies would release it"
@@ -1461,9 +1462,9 @@ rules! {
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
     SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
-    SmallArrayNeedsCapacity {}
-        "`SmallArray<T, N>` needs an inline capacity, e.g. \
-        `SmallArray<Int64, 16>`";
+    BoundedArrayNeedsCapacity {}
+        "`BoundedArray<T, N>` needs an inline capacity, e.g. \
+        `BoundedArray<Int64, 16>`";
     NeedsField { name } "`{name}` needs at least one field, e.g. `{name}<T, field>`";
     NestingTooDeep { max } "nesting exceeds {max} levels";
     AwaitNotCall {} "`await` marks a call: write `await f(..)`";
@@ -1500,9 +1501,6 @@ rules! {
         record field or an array element of one (`r.xs.push(v)`, \
         `a[i].xs.push(v)`), not a temporary. \
         An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
-    TemplateNoHole { name }
-        "a tagged template `{name}\"..\"` needs at least one `\\{{ }}` \
-        interpolation; use a plain string otherwise";
     UnexpectedToken { found } "unexpected token in expression: {found}";
     InInterpolation { detail } "in interpolation: {detail}";
     InterpolationTrailing { src } "unexpected tokens after interpolation expression `{src}`";
@@ -1604,8 +1602,8 @@ rules! {
         "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
         declare it";
     AnnotationTarget {}
-        "an annotation sits on a `type` declaration, a field, a variant, a function \
-        or a parameter of one";
+        "an annotation sits on a `type` declaration, a field, a variant, a function, \
+        a parameter of one or a `test`";
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
         `intrinsic fn`, a protocol's member and an impl of one take every argument";
@@ -1682,6 +1680,21 @@ rules! {
     NotImportedList { what, name, list }
         "{what} `{name}` is defined in `{list}` but not imported here: add \
         it to an `import {{ .. }} from` list";
+    MockOutsideTest { verb, name }
+        "`{verb}` is only available inside a `test` block, and `{name}` calls it";
+    MockNoFunction { verb }
+        "`{verb}` takes the name of a declared function first";
+    MockGen { verb, name }
+        "`{verb}` cannot stand for `{name}`, a `gen fn`: it runs in the compiler, before \
+        any test";
+    MockManyBodies { verb, name }
+        "`{verb}` cannot stand for `{name}`: it is generic or takes a function, so the \
+        program holds a body of it for each use"
+        fix "`{verb}` a function that calls `{name}`";
+    MockTakesFn { verb, name, param }
+        "`{verb}` cannot stand for `{name}`: its `{param}` holds a function, and a \
+        function type may not take one"
+        fix "`{verb}` a function that calls `{name}`";
 
     // The ownership and typed judgments' rules, which `vyrn-lower` states.
     // A hole there is text the site renders: a type as its body speaks it,
@@ -1964,7 +1977,7 @@ rules! {
     InlineTooLarge { name, bytes, ty, max }
         "`{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}\n  \
         note: a value this big belongs on the heap, as an `Array<T>`";
-    SmallArrayOverflow { len, n } "this literal has {len} elements but the slot is SmallArray<_, {n}>";
+    BoundedArrayOverflow { len, n } "this literal has {len} elements but the slot is BoundedArray<_, {n}>";
     NegNeedsNumber { t } "unary `-` needs a numeric type, found {t}";
     NotNeedsBool { t } "unary `!` needs Bool, found {t}";
     BitNotNeedsInteger { t } "unary `~` needs an integer type, found {t}";

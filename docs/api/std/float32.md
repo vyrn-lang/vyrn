@@ -8,4 +8,4 @@ The home of `Float32`: its builtin methods, which the machine supplies.
 fn Float32.sqrt(self: Float32) -> Float32
 ```
 
-The correctly rounded square root; NaN below zero, and -0.0 at -0.0.
+The square root, rounded to the nearest value. It is NaN below zero.

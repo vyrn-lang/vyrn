@@ -1,26 +1,26 @@
 command	lines	sentences
+test	1313	2
 why	1061	15
 bench	496	11
 dev	456	16
-(dispatch)	415	4
-build	348	21
+(dispatch)	427	4
+build	317	18
 doc	299	9
 serve, dev	286	6
-run	278	5
-routes	226	1
+run	282	5
+test, bench	264	0
+routes	227	1
 deps	198	3
 update	194	5
-fmt	185	5
+fmt	186	5
+build, bench	144	0
 fix	142	1
-build, bench	141	0
 (global)	114	2
-test, bench	112	2
-test	75	0
 vendor	64	6
 add	62	3
 new	54	5
+emit-wat, emit-lean, emit-lowered	53	3
 check	48	0
-emit-wat, emit-lean, emit-lowered	48	3
 run, build	37	0
 emit-gen	33	3
 laws	33	2

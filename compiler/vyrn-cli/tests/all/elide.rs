@@ -158,30 +158,30 @@ fn past(w: Row, i: Int64 where value >= 0 && value <= 4) -> Int64 {
 #[test]
 fn a_parameter_clause_moves_the_check_to_the_call() {
     let src =
-        "export fn at(b: Array<Int64>, i: Int64 where value >= 0 && value < b.length) -> Int64 {
+        "export fn pick(b: Array<Int64>, i: Int64 where value >= 0 && value < b.length) -> Int64 {
     return b[i]
 }
 fn sum(b: Array<Int64>) -> Int64 {
     let mut s: Int64 = 0
     let mut i: Int64 = 0
     while i < b.length {
-        s = s + at(b, i)
+        s = s + pick(b, i)
         i = i + 1
     }
     return s
 }
 fn past(b: Array<Int64>) -> Int64 {
-    return at(b, b.length)
+    return pick(b, b.length)
 }
 ";
-    assert_eq!(verdicts(src, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "pick"), ["proved array-index"]);
     assert_eq!(verdicts(src, "sum"), ["proved where-arg"]);
     let calls = "    print(sum(xs).toString())\n    print(past(xs).toString())";
     let (err, rows) = oracle(src, calls, "past");
     assert_eq!(
         (err.as_str(), rows),
         (
-            "error: validation failed for parameter `i` of `at`\n",
+            "error: validation failed for parameter `i` of `pick`\n",
             vec!["14 0 where-arg kept 1".to_string()]
         )
     );
@@ -231,27 +231,27 @@ fn empty() -> Int64 {
 #[test]
 fn a_value_type_is_its_rule_as_the_clause_of_its_site() {
     let src = "type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
-fn at(xs: Array<Int64>, i: Index<xs>) -> Int64 {
+fn pick(xs: Array<Int64>, i: Index<xs>) -> Int64 {
     return xs[i]
 }
 fn last(xs: Array<Int64>) -> Index<xs> {
     return xs.length - 1
 }
 fn top(b: Array<Int64>) -> Int64 {
-    return at(b, last(b))
+    return pick(b, last(b))
 }
 fn past(b: Array<Int64>) -> Int64 {
-    return at(b, b.length)
+    return pick(b, b.length)
 }
 ";
-    assert_eq!(verdicts(src, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "pick"), ["proved array-index"]);
     assert_eq!(verdicts(src, "top"), ["proved where-arg"]);
     let calls = "    print(top(xs).toString())\n    print(past(xs).toString())";
     let (err, rows) = oracle(src, calls, "past");
     assert_eq!(
         (err.as_str(), rows),
         (
-            "error: validation failed for parameter `i` of `at`\n",
+            "error: validation failed for parameter `i` of `pick`\n",
             vec!["12 0 where-arg kept 1".to_string()]
         )
     );
@@ -259,11 +259,11 @@ fn past(b: Array<Int64>) -> Int64 {
 
 /// `Resizable` and `Store` state the clauses of `push`, `pop`, `swapRemove`
 /// and `replace` once, and each array's impl takes them: a push onto a
-/// `SmallArray` proves the read of its new last slot, while after a `pop` the
+/// `BoundedArray` proves the read of its new last slot, while after a `pop` the
 /// slot past the end stays a check.
 #[test]
 fn each_array_takes_its_protocols_clauses() {
-    let src = "fn grown(xs: consume SmallArray<Int64, 4>) -> Int64 {
+    let src = "fn grown(xs: consume BoundedArray<Int64, 4>) -> Int64 {
     let mut ys = xs
     ys.push(7)
     return ys[ys.length - 1]
@@ -273,7 +273,7 @@ fn appended(xs: consume Array<Int64>) -> Int64 {
     ys.push(7)
     return ys[ys.length - 1]
 }
-fn shrunk(xs: consume SmallArray<Int64, 4>) -> Int64 {
+fn shrunk(xs: consume BoundedArray<Int64, 4>) -> Int64 {
     let mut ys = xs
     let x = ys.pop()
     return ys[ys.length]
@@ -320,7 +320,7 @@ fn pick(b: Array<Int64>) -> Int64 {
 #[test]
 fn a_value_type_construction_states_its_rule() {
     let src = "type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
-fn at(b: Array<Int64>, k: Int64) -> Int64 {
+fn pick(b: Array<Int64>, k: Int64) -> Int64 {
     let i = Index<b>(k)
     return b[i]
 }
@@ -331,10 +331,10 @@ fn maybe(b: Array<Int64>, k: Int64) -> Int64 {
     }
 }
 ";
-    assert_eq!(verdicts(src, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "pick"), ["proved array-index"]);
     assert_eq!(verdicts(src, "maybe"), ["proved array-index"]);
-    let calls = "    print(maybe(xs, 7).toString())\n    print(at(xs, 5).toString())";
-    let (err, _) = oracle(src, calls, "at");
+    let calls = "    print(maybe(xs, 7).toString())\n    print(pick(xs, 5).toString())";
+    let (err, _) = oracle(src, calls, "pick");
     assert_eq!(err, "error: validation failed for `Index`\n");
 }
 
@@ -376,13 +376,13 @@ fn a_caller_assumes_its_callees_result_clause() {
     }
     return 0
 }
-fn at(xs: Array<Int64>, n: Int64) -> Int64 {
+fn reads(xs: Array<Int64>, n: Int64) -> Int64 {
     return xs[pick(n, xs.length)]
 }
 ";
-    assert_eq!(verdicts(callee, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(callee, "reads"), ["proved array-index"]);
     let bare = callee.replace(" where value >= 0 && value < hi", "");
-    assert_eq!(verdicts(&bare, "at"), ["check array-index"]);
+    assert_eq!(verdicts(&bare, "reads"), ["check array-index"]);
 }
 
 /// A clause on a `Unit` result that names only parameters is a lemma: the
@@ -889,11 +889,11 @@ fn a_condition_a_chain_implies_stays_a_premise() {
 #[test]
 fn a_validated_integer_parameter_proves_its_index() {
     let src = "type Idx = Int64 where value >= 0 && value < 3
-export fn at(xs: Array<Int64, 3>, i: Idx) -> Int64 {
+export fn pick(xs: Array<Int64, 3>, i: Idx) -> Int64 {
     return xs[i]
 }
 ";
-    assert_eq!(verdicts(src, "at"), ["proved array-index"]);
+    assert_eq!(verdicts(src, "pick"), ["proved array-index"]);
 }
 
 /// A construction from a name is a check row: proved behind a guard that
@@ -1874,7 +1874,7 @@ fn shortened() -> Int64 {
 #[test]
 fn a_negative_match_start_traps_at_the_call() {
     let src = "import { compile, find } from \"std/regex\"
-fn at(from: Int64) -> Int64 {
+fn pick(from: Int64) -> Int64 {
     let re = match compile(\"ab\") {
         Ok(r) => r,
         Err(w) => panic(\"compile: \\{w}\"),
@@ -1882,9 +1882,9 @@ fn at(from: Int64) -> Int64 {
     return match find(re, \"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
 }
 ";
-    let (err, _) = oracle(src, "    print(at(0).toString())", "at");
+    let (err, _) = oracle(src, "    print(pick(0).toString())", "pick");
     assert_eq!(err, "");
-    let (err, rows) = oracle(src, "    print(at(0 - 1).toString())", "find");
+    let (err, rows) = oracle(src, "    print(pick(0 - 1).toString())", "find");
     assert_eq!(
         err,
         "error: validation failed for parameter `from` of `nextMatch`\n"
@@ -8005,7 +8005,7 @@ fn a_pre_rests_on_the_pre_of_the_caller_walked_under_it() {
 fn fields(calls: &str) -> String {
     format!(
         "type Mesh = {{ xs: Array<Int64>, idx: Array<Int64> }}
-fn at(m: Mesh, k: Int64) -> Int64 {{
+fn pick(m: Mesh, k: Int64) -> Int64 {{
     if k < 0 || k >= m.idx.length {{
         return 0
     }}
@@ -8026,7 +8026,7 @@ fn main() -> Int64 {{
     add(m, 5)
     add(m, 6)
     print(w(m.idx, m.xs).toString())
-    print(at(m, 1).toString())
+    print(pick(m, 1).toString())
 {calls}
     return 0
 }}

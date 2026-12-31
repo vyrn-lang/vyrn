@@ -294,6 +294,12 @@ projection `{name}` returns a place rooted at `{root}`, which the access site do
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_may_not_yield_somebody_elses_place.vyrn)
 
+## PickedAfterCall
+
+this call changes an element that an `if` picks, and an argument before it makes a call: bind that argument to a name first
+
+[Example](../compiler/vyrn-cli/tests/check/a_call_before_a_picked_place_is_bound_first.vyrn)
+
 ## DuplicateBlockName
 
 duplicate {noun} name {name:?} (already declared on line {prev})
@@ -595,10 +601,6 @@ a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record
 a function type may not take another function value
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_1.vyrn)
-
-## FnTypeReturnsFn
-
-a function type may not return another function value
 
 ## DefaultMismatch
 
@@ -1393,11 +1395,11 @@ a vector load/store index must be an Int64, found {i}
 
 `{name}` is only available during generation
 
-## GenOnlySurface
-
-{surface} only available during generation
-
 [Example](../compiler/vyrn-cli/tests/check/syntax_parser_is_gen_only.vyrn)
+
+## GenOnlyQuote
+
+`vyrn"…"` code quotes are only available during generation
 
 ## QuoteSplice
 
@@ -1508,10 +1510,6 @@ indexing needs an Array or String, found {other}
 ## ArrayOpIndex
 
 `{op}` index must be an Int64, found {i}
-
-## ToArrayReceiver
-
-`toArray` needs a SmallArray, found {other}
 
 ## CopyOwned
 
@@ -2857,11 +2855,11 @@ an `extern fn` has no body
 
 [Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
 
-## SmallArrayNeedsCapacity
+## BoundedArrayNeedsCapacity
 
-`SmallArray<T, N>` needs an inline capacity, e.g. `SmallArray<Int64, 16>`
+`BoundedArray<T, N>` needs an inline capacity, e.g. `BoundedArray<Int64, 16>`
 
-[Example](../compiler/vyrn-cli/tests/check/row_small_array_needs_capacity.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_bounded_array_needs_capacity.vyrn)
 
 ## NeedsField
 
@@ -2940,12 +2938,6 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. An entry of a map takes a default: `(m[k] ?? []).push(v)`.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
-
-## TemplateNoHole
-
-a tagged template `{name}".."` needs at least one `\{{ }}` interpolation; use a plain string otherwise
-
-[Example](../compiler/vyrn-cli/tests/check/row_template_no_hole.vyrn)
 
 ## UnexpectedToken
 
@@ -3221,7 +3213,7 @@ no C library `{library}`: name it under `c` in vyrn.json, with the headers that 
 
 ## AnnotationTarget
 
-an annotation sits on a `type` declaration, a field, a variant, a function or a parameter of one
+an annotation sits on a `type` declaration, a field, a variant, a function, a parameter of one or a `test`
 
 [Example](../compiler/vyrn-cli/tests/check/row_annotation_target.vyrn)
 
@@ -3420,6 +3412,40 @@ namespace `{name}` is not a value
 {what} `{name}` is defined in `{list}` but not imported here: add it to an `import {{ .. }} from` list
 
 [Example](../compiler/vyrn-cli/tests/check/a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn)
+
+## MockOutsideTest
+
+`{verb}` is only available inside a `test` block, and `{name}` calls it
+
+[Example](../compiler/vyrn-cli/tests/refusals/r382_a_mock_outside_a_test.vyrn)
+
+## MockNoFunction
+
+`{verb}` takes the name of a declared function first
+
+[Example](../compiler/vyrn-cli/tests/refusals/r383_a_mock_of_a_value.vyrn)
+
+## MockGen
+
+`{verb}` cannot stand for `{name}`, a `gen fn`: it runs in the compiler, before any test
+
+[Example](../compiler/vyrn-cli/tests/refusals/r385_a_mock_of_a_generator.vyrn)
+
+## MockManyBodies
+
+`{verb}` cannot stand for `{name}`: it is generic or takes a function, so the program holds a body of it for each use
+
+- Fix: `{verb}` a function that calls `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r384_a_mock_of_a_generic_function.vyrn)
+
+## MockTakesFn
+
+`{verb}` cannot stand for `{name}`: its `{param}` holds a function, and a function type may not take one
+
+- Fix: `{verb}` a function that calls `{name}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r386_a_mock_of_a_function_that_takes_a_handler.vyrn)
 
 ## Consumed
 
@@ -4011,13 +4037,13 @@ this array literal has {len} elements, past the limit of {limit}
 `{name}` needs {bytes} bytes of stack for one `{ty}`, past the frame limit of {max}
   note: a value this big belongs on the heap, as an `Array<T>`
 
-[Example](../compiler/vyrn-cli/tests/check/smallarray_one_past_the_frame_is_rejected.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/boundedarray_one_past_the_frame_is_rejected.vyrn)
 
-## SmallArrayOverflow
+## BoundedArrayOverflow
 
-this literal has {len} elements but the slot is SmallArray<_, {n}>
+this literal has {len} elements but the slot is BoundedArray<_, {n}>
 
-[Example](../compiler/vyrn-cli/tests/check/literal_a_smallarray_slot.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/literal_a_boundedarray_slot.vyrn)
 
 ## NegNeedsNumber
 
@@ -4145,7 +4171,7 @@ a record built from its values takes no type arguments, and `{name}` has some
 
 `{shown}` declares no type parameters, so it takes no type arguments
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_method_call_writes_too_many_type_arguments.vyrn)
 
 ## ReceiverType
 
