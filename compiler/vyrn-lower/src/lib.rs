@@ -36,6 +36,7 @@ pub mod provenance;
 pub mod rules;
 pub mod sends;
 pub mod stdrows;
+mod swaps;
 pub mod theorem;
 pub mod totals;
 pub mod typed;
@@ -377,7 +378,7 @@ impl<'a> Lowered<'a> {
     /// The instances declared in the root module, which `vyrn emit-lowered`
     /// prints by default.
     pub fn root(&self) -> impl Iterator<Item = &Instance<'a>> {
-        self.instances.iter().filter(|i| i.func.module.is_none())
+        (self.instances.iter()).filter(|i| i.func.module.is_none() && !i.func.is_side())
     }
 
     pub fn exprs(&self) -> usize {
@@ -1485,6 +1486,9 @@ fn build<'a>(
     // thread would. `ahead` holds a walk for each of the first bodies in the
     // queue, so a body queued after the wave waits for the next one.
     let mut ahead: VecDeque<Walked> = VecDeque::new();
+    let swaps = swaps::Patterns::of(program, |f| {
+        walk_of(recorded, program, f, HashMap::new(), given).calls
+    });
     let subst_of = |func: &Function, type_args: &[Bound]| -> BTreeMap<String, Bound> {
         (func.type_params.iter().map(|tp| tp.name.clone()))
             .zip(type_args.iter().cloned())
@@ -1561,6 +1565,20 @@ fn build<'a>(
                 .into_iter()
                 .map(|(f, s)| (f.to_string(), s)),
         );
+        if !swaps.is_empty() && !swaps.states(func_id) {
+            // An instance of a theorem's sides the limits refuse is a theorem not used.
+            follow(
+                &func.name,
+                &swaps.met(&calls),
+                &by_name,
+                program,
+                recorded,
+                decls,
+                &mut seen,
+                &mut queue,
+                &mut Vec::new(),
+            );
+        }
         follow(
             &func.name,
             &calls,

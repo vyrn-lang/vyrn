@@ -574,6 +574,8 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
         ("theorems", program.theorems.len()),
         // A module's theorems are an importer's lemmas, written alike.
         ("lemmas", program.theorems.len()),
+        // A build may replace code by them.
+        ("swaps", program.theorems.len()),
         ("words", program.words.len()),
     ];
     for (field, n) in written {

@@ -458,7 +458,12 @@ pub fn backtracks(rhs: &Rhs) -> bool {
 /// row says so: at the constructor of a type over a string or an array, which
 /// no check row states, and at an argument that is a borrow, which no
 /// constructor takes.
-fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rhs) -> bool {
+pub(crate) fn unstated(
+    world: &World,
+    types: &HashMap<String, TypeDecl>,
+    b: &Body,
+    rhs: &Rhs,
+) -> bool {
     use vyrn_frontend::core::{check::integer_rule, Arg};
     let Rhs::Call {
         callee, kind, args, ..

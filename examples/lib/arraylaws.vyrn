@@ -1,0 +1,134 @@
+// Functions over arrays and theorems about them. A program that calls them the slow way
+// runs the fast way, as `examples/provedswaps.vyrn` shows.
+import { List, Nil, Cons, append } from "std/logic"
+
+/// Each item of `xs` through `f`.
+export fn mapped<A, B>(xs: Array<A>, f: fn(A) -> B) -> Array<B> {
+    let mut out: Array<B> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+/// Each item of `xs` through `f`, then `g`.
+export fn mappedBoth<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C) -> Array<C> {
+    let mut out: Array<C> = []
+    for x in xs {
+        out.push(g(f(x)))
+    }
+    return out
+}
+
+fn listed<A, B>(xs: List<A>, f: fn(A) -> B) -> List<B> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => Cons(f(h), listed(t, f)),
+    }
+}
+
+theorem listedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B) where listed(append(xs, Cons(v, Nil)), f) == append(listed(xs, f), Cons(f(v), Nil)) {
+    induction xs {
+        Nil => simp(append, listed),
+        Cons(h, t), ih => simp(append, listed, ih),
+    }
+}
+
+theorem listedTwice<A, B, C>(xs: List<A>, f: fn(A) -> B, g: fn(B) -> C) where listed(listed(xs, f), g) == listed(xs, x -> g(f(x))) {
+    induction xs {
+        Nil => simp(listed),
+        Cons(h, t), ih => simp(listed, ih),
+    }
+}
+
+theorem mappedIs<A, B>(xs: Array<A>, f: fn(A) -> B) where mapped(xs, f) == listed(xs, f) {
+    turns
+    simp(listed)
+    intro(before, x, rest, more, out, kept, next)
+    apply next
+    simp(listedNext, kept)
+}
+
+theorem bothIs<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C) where mappedBoth(xs, f, g) == listed(xs, x -> g(f(x))) {
+    turns
+    simp(listed)
+    intro(before, x, rest, more, out, kept, next)
+    apply next
+    simp(listedNext, kept)
+}
+
+export theorem mappedTwice<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C)
+where mapped(mapped(xs, f), g) == mappedBoth(xs, f, g) {
+    simp(mappedIs, bothIs, listedTwice)
+}
+
+/// The items of `xs` that `p` takes.
+export fn picked<A>(xs: Array<A>, p: fn(A) -> Bool) -> Array<A> {
+    let mut out: Array<A> = []
+    for x in xs {
+        if p(x) {
+            out.push(x.copy())
+        }
+    }
+    return out
+}
+
+/// Whether `p` takes an item of `xs`. It stops at the first.
+export fn anyOf<A>(xs: Array<A>, p: fn(A) -> Bool) -> Bool {
+    for x in xs {
+        if p(x) { return true }
+    }
+    return false
+}
+
+fn some<A>(xs: List<A>, p: fn(A) -> Bool) -> Bool {
+    return match xs {
+        Nil => false,
+        Cons(h, t) => if p(h) { true } else { some(t, p) },
+    }
+}
+
+theorem anyIs<A>(xs: Array<A>, p: fn(A) -> Bool) where anyOf(xs, p) == some(xs, p) {
+    rfl
+}
+
+fn someBoth<A, B>(xs: List<A>, f: fn(A) -> B, p: fn(B) -> Bool) -> Bool {
+    return match xs {
+        Nil => false,
+        Cons(h, t) => if p(f(h)) { true } else { someBoth(t, f, p) },
+    }
+}
+
+theorem someListed<A, B>(xs: List<A>, f: fn(A) -> B, p: fn(B) -> Bool) where some(listed(xs, f), p) == someBoth(xs, f, p) {
+    induction xs {
+        Nil => simp(some, listed, someBoth),
+        Cons(h, t), ih => simp(some, listed, someBoth) cases p(f(h)) == true { true, z => simp(z), false, n => exact ih },
+    }
+}
+
+export theorem anyMapped<A, B>(xs: Array<A>, f: fn(A) -> B, p: fn(B) -> Bool)
+where anyOf(mapped(xs, f), p) == anyOf(xs, x -> p(f(x))) {
+    simp(anyIs, mappedIs, someListed)
+}
+
+/// Each item of `xs` through `f`. `K: Eq` stands for what a real function would compare.
+export fn renamed<K: Eq>(xs: Array<K>, f: fn(K) -> K) -> Array<K> {
+    let mut out: Array<K> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+theorem renamedIs<K: Eq>(xs: Array<K>, f: fn(K) -> K) where renamed(xs, f) == listed(xs, f) {
+    turns
+    simp(listed)
+    intro(before, x, rest, more, out, kept, next)
+    apply next
+    simp(listedNext, kept)
+}
+
+export theorem renamedTwice<K: Eq>(xs: Array<K>, f: fn(K) -> K, g: fn(K) -> K)
+where renamed(renamed(xs, f), g) == renamed(xs, x -> g(f(x))) {
+    simp(renamedIs, listedTwice)
+}

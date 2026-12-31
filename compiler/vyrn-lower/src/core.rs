@@ -12376,7 +12376,7 @@ fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
 }
 
 /// How many arguments a call row lists for a `fn` argument bound to `t`.
-fn forwards(t: &Target) -> usize {
+pub(crate) fn forwards(t: &Target) -> usize {
     match t {
         Target::Lambda(_, captures, ..) => captures.len(),
         Target::Value(_) => 1,

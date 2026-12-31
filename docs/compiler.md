@@ -379,6 +379,46 @@ version line (`vyrn_lower::VERSION`) and promises no stability;
 `tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
 
+### Theorems that replace code
+
+A proved theorem `where slow(xs) == fast(xs)` lets a build run the cheaper side where the
+source has the other. It needs no mark. `vyrn_lower::swaps` takes the theorems of every
+module the program loads, if the claim is an equality of two values that can run, with no
+premise. It writes each side as a function over the theorem's parameters, named after the
+theorem with `@left` and `@right`, so the checker, the lowering and the ownership kernel
+treat a side as any other function. If one of them refuses a side, the theorem is not used.
+For a generic theorem, the lowering makes both sides at the types with which some body
+calls all that one side calls.
+
+A side replaces the other if no count of it is higher and it has fewer loops or fewer
+arrays. The counts are of loops, arrays and calls, each by how many loops it stands in, and
+they include what the called functions do. Calls alone never decide. So each replacement
+lowers a count, and no set of theorems can go in a circle. One body takes at most 64.
+Where several theorems fit, the cheapest side wins, and then the module's path and the line
+decide. Nothing is timed, so two builds of one source are the same.
+
+`vyrn_lower::join::swapped` runs on a decided body before the loops are joined. It looks for
+the rows of the dearer side, and leaves the code as written if
+
+- one of the two sides, with the functions given to it, prints, writes, reads what others
+  write, may fail or may not end,
+- another row reads what the replaced rows make,
+- a row between them changes what they read,
+- a function given to the call is not known, as a parameter of the caller.
+
+A theorem of an imported module is proved in the build of the program that may use it, once
+for all its uses. A proof takes some laws for granted: that `==` of a `K: Eq` is equality,
+and the theorems of a protocol. So a theorem with such a bound is used only for a type that
+is proved to keep those laws. An `intrinsic` theorem has no proof, and is never used.
+
+The logic kernel checks the theorem, and the ownership kernel checks the new body. No proof
+covers the step between them: that the rows found are the theorem's side.
+
+`vyrn why --cost` names each theorem that replaces code, with what the code then has fewer
+of, and says why one that fits is not used. `examples/provedswaps.vyrn` shows both.
+`vyrn debug` runs the code as written. Not covered yet: a theorem of std that the program
+does not cite, and a dearer side that holds a lambda.
+
 ### Joined loops
 
 `vyrn_lower::join` runs one loop where the source has a loop that pushes to an

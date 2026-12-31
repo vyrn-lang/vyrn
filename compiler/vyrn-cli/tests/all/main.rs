@@ -102,6 +102,7 @@ mod stdsyntax;
 mod stores;
 mod strpred;
 mod surface;
+mod swaps;
 mod symbolmap;
 mod syntaxgate;
 mod tacticdoc;

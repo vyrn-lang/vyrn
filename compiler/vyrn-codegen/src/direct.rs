@@ -13304,6 +13304,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// finds its signature ([`Cx::lambda_sig`]). [`lower_body`] calls it once, before either
     /// screen.
     fn core_lift_targets(&mut self, m: &mut Log, rows: &[St]) {
+        /// `t` after each function it holds, whose signature its own lifting reads.
+        fn held<'t>(t: &'t Target, out: &mut Vec<LambdaTarget<'t>>) {
+            if let Target::Lambda(key, caps, slot, fns) = t {
+                fns.iter().for_each(|(_, t)| held(t, out));
+                out.push((key, caps, slot, fns));
+            }
+        }
+        type LambdaTarget<'t> = (
+            &'t String,
+            &'t Vec<(String, Type)>,
+            &'t Type,
+            &'t Vec<(String, Target)>,
+        );
         let mut lambdas = Vec::new();
         for (x, _) in rows.iter().flat_map(St::rows) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = x else {
@@ -13315,10 +13328,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ..
             } = rhs
             {
-                lambdas.extend(targets.iter().filter_map(|t| match t {
-                    Target::Lambda(key, caps, slot, fns) => Some((key, caps, slot, fns)),
-                    _ => None,
-                }));
+                targets.iter().for_each(|t| held(t, &mut lambdas));
             }
         }
         for (key, caps, slot, fns) in lambdas {
@@ -13327,7 +13337,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             {
                 continue;
             }
-            let Some(line) = self.literal(key) else {
+            // A side of a theorem placed here brings its lambdas with it.
+            let placed = || vyrn_lower::core::lambda_at(key).map(|(line, _)| line);
+            let Some(line) = self.literal(key).or_else(placed) else {
                 continue;
             };
             let _ = self.lift_lambda(m, key, line, ptys, ret, Some(caps), fns);
