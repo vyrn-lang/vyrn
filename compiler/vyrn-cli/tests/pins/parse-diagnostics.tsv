@@ -670,6 +670,7 @@ compiler/vyrn-cli/tests/check/a_theorem_reads_a_loop_that_skips_or_stops_early.v
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	0	cbf29ce484222325	20	18	0adae560f6d09849
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_union_of_records.vyrn	0	cbf29ce484222325	20	16	aadf03b5a4917a67
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_wrapping_sum_as_a_function.vyrn	0	cbf29ce484222325	20	18	da26d52d2fca6daf
+compiler/vyrn-cli/tests/check/a_theorem_reads_no_type_that_holds_itself_through_another.vyrn	0	cbf29ce484222325	20	20	7843af85ecfb6123
 compiler/vyrn-cli/tests/check/a_theorem_reads_no_wrapping_sum_as_a_sum.vyrn	0	cbf29ce484222325	20	19	363f073ae29a7429
 compiler/vyrn-cli/tests/check/a_theorem_reads_the_copy_a_type_writes.vyrn	0	cbf29ce484222325	20	17	d3ab879137527f09
 compiler/vyrn-cli/tests/check/a_theorem_reads_the_laws_its_bound_states.vyrn	0	cbf29ce484222325	20	19	b35c42f2d04cc3d3

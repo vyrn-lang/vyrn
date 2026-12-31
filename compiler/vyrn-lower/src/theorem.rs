@@ -404,6 +404,8 @@ struct Elab<'a> {
     types: HashMap<Name, String>,
     /// Each declaration declared, by its address, and its inductive.
     declared: HashMap<*const ast::TypeDecl, Name>,
+    /// The declarations being declared, outermost first.
+    declaring: Vec<*const ast::TypeDecl>,
     /// Each module's path in kernel names, by its key.
     paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
     /// The types whose laws of `==` [`Elab::lawful`] is proving: a law
@@ -581,6 +583,7 @@ impl<'a> Elab<'a> {
             paths: Default::default(),
             deciding: Vec::new(),
             granted: HashMap::new(),
+            declaring: Vec::new(),
             stated: Default::default(),
             reading: Vec::new(),
             ruling: Vec::new(),

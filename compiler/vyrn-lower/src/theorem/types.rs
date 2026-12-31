@@ -304,9 +304,14 @@ impl<'a> Elab<'a> {
         if let Some(&n) = self.declared.get(&std::ptr::from_ref(d)) {
             return Ok(n);
         }
-        let n = self.declare_new(d)?;
-        self.declared.insert(std::ptr::from_ref(d), n);
-        Ok(n)
+        if self.declaring.contains(&std::ptr::from_ref(d)) {
+            return Err(held_through_another(d));
+        }
+        self.declaring.push(d);
+        let n = self.declare_new(d);
+        self.declaring.pop();
+        self.declared.insert(std::ptr::from_ref(d), n.clone()?);
+        n
     }
 
     fn declare_new(&mut self, d: &ast::TypeDecl) -> Res<Name> {
@@ -342,6 +347,9 @@ impl<'a> Elab<'a> {
             let ctor = self.case_name(ctor);
             let mut xs = Vec::new();
             for t in fields {
+                if inside_another(t, &d.name) {
+                    return Err(held_through_another(d));
+                }
                 let t = self.ty(t, &scope)?;
                 xs.push(self.local(t));
             }
@@ -541,4 +549,29 @@ fn unify(pattern: &Type, t: &Type, params: &[&str], args: &mut [Option<Type>]) -
         }
         _ => pattern == t,
     }
+}
+
+fn held_through_another(d: &ast::TypeDecl) -> String {
+    let name = &d.name;
+    format!("`{name}` holds itself through another type, which has no meaning in the logic")
+}
+
+/// Whether the type `name` stands inside another type that `t` holds: a field of
+/// the type itself, or of a function that takes or answers it, is not.
+fn inside_another(t: &Type, name: &str) -> bool {
+    let inner = |t: &Type| t.children().into_iter().any(|c| names(c, name));
+    match t {
+        Type::Fn(ps, ret) => ps.iter().chain([&**ret]).any(|t| inside_another(t, name)),
+        t if vyrn_frontend::types::decl_name(t) == Some(name) => inner(t),
+        t => names(t, name),
+    }
+}
+
+/// Whether `t` names the type `name`.
+fn names(t: &Type, name: &str) -> bool {
+    let mut hit = false;
+    vyrn_frontend::types::walk_type(t, &mut |t| {
+        hit |= vyrn_frontend::types::decl_name(t) == Some(name)
+    });
+    hit
 }
