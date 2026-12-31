@@ -1775,7 +1775,7 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// The paths of the file's `module to "a", "b"`; empty without one, and the cursor
+    /// The paths of the file's `export module to "a", "b"`; empty without one, and the cursor
     /// stays at the first item then.
     fn module_to(&mut self) -> (std::sync::Arc<[String]>, usize) {
         let start = self.at;
@@ -1783,7 +1783,7 @@ impl<'a> Build<'a> {
         while matches!(self.peek(), Tok::Doc(_)) {
             self.at += 1;
         }
-        if !self.at_word("module") {
+        if !self.eat(&Tok::Export) || !self.at_word("module") {
             self.at = start;
             return Default::default();
         }
@@ -5730,11 +5730,11 @@ test \"t\" {{ assert(c(1) == 1) }}"
             .any(|t| t.name == "to" && t.export_to.is_empty()));
     }
 
-    /// `module to` narrows each export that names no importers, and is a name elsewhere.
+    /// `export module to` narrows each export that names no importers, and is a name elsewhere.
     #[test]
     fn module_to_narrows_the_exports_of_the_file() {
         let p = parse_src(
-            "/// What the module is.\n\nmodule to \"./a\", \"std/b\"\n\
+            "/// What the module is.\n\nexport module to \"./a\", \"std/b\"\n\
              export fn f(module: Int64) -> Int64 { return module }\n\
              export to \"./c\" type T = Int64\n\
              fn own() {}",

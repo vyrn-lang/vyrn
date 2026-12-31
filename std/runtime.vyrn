@@ -1,5 +1,5 @@
 /// The runtime in Vyrn. The compiler links
-/// it into every program, and `module to` keeps it from a program's imports.
+/// it into every program, and `export module to` keeps it from a program's imports.
 ///
 /// A `String` arrives here as an `Int32` address of an `Array<UInt8>` block:
 /// `Array.len` and `Array.cap`, then the bytes 16 bytes in. Nothing outside
@@ -8,7 +8,7 @@
 /// carries a `V` (`readFileV` for `readFile`), because the builtin's name is
 /// reserved.
 
-module to "std/task", "std/par", "std/places", "std/turns"
+export module to "std/task", "std/par", "std/places", "std/turns"
 
 import {
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,

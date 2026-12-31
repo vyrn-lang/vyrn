@@ -2290,7 +2290,7 @@ fn why_audience(flags: GlobalFlags, file: &str) -> Outcome {
         (!named.is_empty()).then(|| named.join(", "))
     });
     match (&named, &map) {
-        (Some(who), _) => println!("  audience: {who}, named by its `module to`"),
+        (Some(who), _) => println!("  audience: {who}, named by its `export module to`"),
         (None, Some(map)) => {
             let v = vyrn_frontend::audience::audience_of(&path, map, &mut |p| map.real(p));
             println!(

@@ -590,9 +590,9 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
-    /// The paths of `module to "a", "b"`: the only modules that may import this one.
+    /// The paths of `export module to "a", "b"`: the only modules that may import this one.
     pub module_to: std::sync::Arc<[String]>,
-    /// The line of `module to`.
+    /// The line of `export module to`.
     pub module_to_line: usize,
     /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
     /// declaration's `module` spells them. Each instance keeps their module

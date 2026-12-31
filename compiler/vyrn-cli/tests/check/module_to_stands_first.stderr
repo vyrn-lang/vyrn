@@ -1,1 +1,1 @@
-module_to_stands_first.vyrn:5:1: `module to` names who may import the file, so it stands once, before the first declaration
+module_to_stands_first.vyrn:5:8: `export module to` names who may import the file, so it stands once, before the first declaration

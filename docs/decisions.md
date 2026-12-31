@@ -173,7 +173,7 @@ pull request.
 - The time and random host imports are provided on every target and are not the `extern` capability.
 - A module's audience (server, client, universal) comes from the nearest directory segment `vyrn.json` names. An import that widens the audience is a checker error.
 - Audience is a fence against accidental imports, not a secrecy guarantee. The compiler cannot know what a secret is; the capability floor sits under the fence.
-- A module that only some modules may import says so itself (`module to`), as `std/mem`, `std/runtime` and `std/c` do. The loader names no module it keeps from a program, and any program may use the form.
+- A module that only some modules may import says so itself (`export module to`), as `std/mem`, `std/runtime` and `std/c` do. The loader names no module it keeps from a program, and any program may use the form.
 - A module contract (`contract`, a contextual word) is an ordinary library declaration, checked by `std/contract` over `moduleInterface`. The compiler hardcodes no convention.
 - Contracts are closed by default: an export the contract does not name is an error with a did-you-mean. An open rule serves only where names carry no meaning.
 - The contract matching rules have one home, `std/contract`. `vyrn why --contract` runs it compiled; Rust states no matching rule. It reads a `.vyrn` module linked, as the generator does. The did-you-mean distance keeps one Rust twin (`contracts::edit_distance`), pinned to `std/strings:editDistance` by test, because the checker asks it and runs no compiled Vyrn.

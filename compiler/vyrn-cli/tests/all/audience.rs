@@ -572,7 +572,7 @@ fn why_says_so_when_the_project_declared_no_audience() {
     );
 }
 
-/// `std/mem` names who may import it (`module to`), whatever `vyrn.json` says.
+/// `std/mem` names who may import it (`export module to`), whatever `vyrn.json` says.
 #[test]
 fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
     for (tag, manifest) in [
@@ -637,7 +637,7 @@ fn why_names_the_modules_std_mem_admits() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains(
-            "audience: `std/runtime`, `std/par`, `std/places`, `std/turns`, named by its `module to`"
+            "audience: `std/runtime`, `std/par`, `std/places`, `std/turns`, named by its `export module to`"
         ),
         "{text}"
     );
@@ -650,7 +650,7 @@ fn a_module_of_a_program_names_its_importers() {
     write(
         &dir,
         "secret.vyrn",
-        "module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
+        "export module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
     );
     write(
         &dir,
@@ -686,7 +686,7 @@ fn a_module_of_a_program_names_its_importers() {
     write(
         &dir,
         "secret.vyrn",
-        "/// Kept.\n\nmodule to \"gone/x\"\n\nexport fn key() -> Int64 { return 7 }\n",
+        "/// Kept.\n\nexport module to \"gone/x\"\n\nexport fn key() -> Int64 { return 7 }\n",
     );
     let (ok, err) = check("import { key } from \"./secret\"\nfn main() -> Int64 { return 0 }\n");
     assert!(!ok && err.contains("secret.vyrn:3:"), "{err}");
@@ -697,7 +697,7 @@ fn a_module_of_a_program_names_its_importers() {
 #[test]
 fn an_exports_own_importers_win_over_its_modules() {
     let dir = scratch("moduletoown");
-    let source = "module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n\n\
+    let source = "export module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n\n\
                   export to \"./main\" fn door() -> Int64 { return key() }\n\n\
                   export to \"./near\" fn hatch() -> Int64 { return key() }\n";
     write(&dir, "secret.vyrn", source);
@@ -751,7 +751,7 @@ fn an_exports_own_importers_win_over_its_modules() {
     write(
         &dir,
         "secret.vyrn",
-        "module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
+        "export module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
     );
     let (ok, err) =
         check("import * as s from \"./secret\"\nfn main() -> Int64 { return s.key() }\n");

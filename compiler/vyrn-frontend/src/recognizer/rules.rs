@@ -128,11 +128,11 @@ impl Recognizer<'_> {
                 (me.look(|me| Ok(({
                     let p0 = me.save();
                     (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
-                        && (me._module_head()? || (me.committed(p0) && me.expected("\"module\"")?)))
+                        && (me._module_head()? || (me.committed(p0) && me.expected("Export")?)))
                     || { me.back(p0); false }
                 })))
                     && ({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
-                    && (me._module_to()? || (me.committed(p0) && me.expected("\"module\"")?)))
+                    && (me._module_to()? || (me.committed(p0) && me.expected("Export")?)))
                 || { me.back(p0); false }
             }); true })
                 && (me.many_recovering(
@@ -153,7 +153,8 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (me.word("module")
+            (me.eat(&Tok::Export)
+                && (me.word("module") || (me.committed(p0) && me.expected("\"module\"")?))
                 && (me.word("to") || (me.committed(p0) && me.expected("\"to\"")?))
                 && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?)))
             || { me.back(p0); false }
@@ -165,7 +166,8 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (me.word("module")
+            (me.eat(&Tok::Export)
+                && (me.word("module") || (me.committed(p0) && me.expected("\"module\"")?))
                 && (me.word("to") || (me.committed(p0) && me.expected("\"to\"")?))
                 && (me.eat_if(matches!(me.peek(), Tok::Str(_))) || (me.committed(p0) && me.expected("\"\\\"\"")?))
                 && ({ loop { let p = me.cur; if !({
@@ -248,7 +250,6 @@ impl Recognizer<'_> {
             })
             || me._contract_head()?
             || me._setting_head()?
-            || me._module_head()?
             || me.eat(&Tok::At);
         Ok(hit)
     }
@@ -487,6 +488,12 @@ impl Recognizer<'_> {
             })
             || ({
                 let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "module") && matches!(me.ahead(1), Tok::Ident(w) if w == "to") && matches!(me.ahead(2), Tok::Str(_)))
+                    && (me.refuse((me.here().0, me.here().1), |me| rule!(ModuleToFirst))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ModuleToFirst))?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
                 (matches!(me.peek(), Tok::Let)
                     && (me.refuse((me.here().0, me.here().1), |me| rule!(ModuleStateExport))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ModuleStateExport))?)))
                 || { me.back(p0); false }
@@ -522,12 +529,6 @@ impl Recognizer<'_> {
                 let p0 = me.save();
                 (me.look(|me| Ok(me._setting_head()?))
                     && (me.refuse((me.here().0, me.here().1), |me| rule!(SettingNotExported))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SettingNotExported))?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.look(|me| Ok(me._module_head()?))
-                    && (me.refuse((me.here().0, me.here().1), |me| rule!(ModuleToFirst))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ModuleToFirst))?)))
                 || { me.back(p0); false }
             })
             || me._extern()?

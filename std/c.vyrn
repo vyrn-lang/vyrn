@@ -3,7 +3,7 @@
 /// The compiler writes the calls of this module around a C declaration whose
 /// signature says String, bytes or a C type, so no module but this one may import it.
 
-module to "./c"
+export module to "./c"
 
 import { panic } from "std/assert"
 import { zeros } from "std/packed"

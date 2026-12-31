@@ -1568,7 +1568,7 @@ rules! {
         "a build sets a `setting` from outside its module, so it is exported: \
         `export setting name: Bool = false`";
     ModuleToFirst {}
-        "`module to` names who may import the file, so it stands once, before the first \
+        "`export module to` names who may import the file, so it stands once, before the first \
         declaration";
     ModuleStateExport {}
         "module state is not exportable: export accessor functions \
