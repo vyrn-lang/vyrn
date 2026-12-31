@@ -31,18 +31,17 @@ mod resizes;
 /// The declaration std states a `where` on its parameters with for the built-in
 /// type `k`, or `None` where it states none.
 pub fn stated(k: crate::ast::Intrinsic) -> Option<&'static TypeDecl> {
-    static READ: OnceLock<Vec<TypeDecl>> = OnceLock::new();
-    let read = || {
-        let src: String = limits::LIMITS
-            .iter()
-            .map(|(_, d)| format!("{d}\n"))
-            .collect();
-        let tokens = crate::lexer::lex(&src).expect("std's declarations lex");
-        let program = crate::parser::parse(tokens).expect("std's declarations parse");
-        program.type_decls
-    };
+    // Each is read at its first use, so a program pays for the types it names.
+    static READ: [OnceLock<TypeDecl>; limits::LIMITS.len()] =
+        [const { OnceLock::new() }; limits::LIMITS.len()];
     let at = limits::LIMITS.iter().position(|(n, _)| *n == k.name())?;
-    READ.get_or_init(read).get(at)
+    Some(READ[at].get_or_init(|| {
+        let tokens = crate::lexer::lex(limits::LIMITS[at].1).expect("std's declaration lexes");
+        let program = crate::parser::parse(tokens).expect("std's declaration parses");
+        // The types every program has come after the row's own.
+        let mut decls = program.type_decls.into_iter();
+        (decls.find(|d| d.name == k.name())).expect("a row declares its type")
+    }))
 }
 
 /// The declaration of the built-in type `name` with its `where`, as std writes it:

@@ -152,6 +152,10 @@ fn fits(bytes: u128, what: &str) -> Result<u32, String> {
 /// The bytes a value of `ty` takes in memory, or `None` past what one shape may occupy
 /// and for a type that holds itself.
 pub fn bytes_of(ty: &Type, types: &dyn Decls) -> Option<u32> {
+    // A number holds no other type, so nothing needs to be kept.
+    if ty.is_numeric() {
+        return Some(shape_of(ty, types).layout().ok()?.size);
+    }
     Some(measured(ty, types, &mut HashMap::new(), 0)?.size)
 }
 

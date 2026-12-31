@@ -111,8 +111,7 @@ pub fn mixed(d: &TypeDecl) -> Option<Rule> {
         let p = d.type_params.iter().find(|p| p.name == n);
         p.is_some_and(|p| !matches!(p.kind, Kind::Value(_))) && !field(n)
     };
-    let mut left = vec![d.predicate.as_ref()?];
-    while let Some(e) = left.pop() {
+    fn part<'e>(e: &'e Expr, limits: &dyn Fn(&str) -> bool) -> Option<&'e Expr> {
         if let Expr::Binary {
             op: BinOp::And,
             lhs,
@@ -120,19 +119,26 @@ pub fn mixed(d: &TypeDecl) -> Option<Rule> {
             ..
         } = e
         {
-            left.extend([&**rhs, &**lhs]);
-            continue;
+            return part(lhs, limits).or_else(|| part(rhs, limits));
         }
         let mut named = false;
         crate::ast::each_expr_in(e, &mut |e| {
             named |= sized(e).is_some() || matches!(e, Expr::Var { name, .. } if limits(name));
             true
         });
-        if named {
-            return Some(rule!(LimitMixed, part = pred_summary(e)));
-        }
+        named.then_some(e)
     }
-    None
+    // A type without parameters has none to name.
+    let rule = d.predicate.as_ref().filter(|_| !d.type_params.is_empty())?;
+    let part = part(rule, &limits)?;
+    Some(rule!(LimitMixed, part = pred_summary(part)))
+}
+
+/// Each of `params` with what `args` gives it.
+fn solved(params: &[TypeParam], args: &[Arg]) -> HashMap<String, types::Bound> {
+    (params.iter().zip(args))
+        .map(|(p, a)| (p.name.clone(), a.clone().into()))
+        .collect()
 }
 
 /// Why the limit of `d` cannot be decided at any use: a part of it is of the wrong
@@ -215,17 +221,35 @@ fn computed(op: BinOp, l: Val, r: Val) -> Option<Val> {
 
 /// The parameters of a use of a type, with what the use gives them.
 struct Use<'a> {
-    given: HashMap<String, Val>,
-    solved: HashMap<String, types::Bound>,
+    params: &'a [TypeParam],
+    args: &'a [Arg],
     types: &'a dyn Decls,
 }
 
 impl Use<'_> {
+    fn arg(&self, name: &str) -> Option<&Arg> {
+        self.args
+            .get(self.params.iter().position(|p| p.name == name)?)
+    }
+
+    /// The bytes of `t`, a type over the parameters.
+    fn bytes(&self, t: &Type) -> Option<u32> {
+        if let Type::Param(p) = t {
+            return crate::layout::bytes_of(self.arg(p)?.ty()?, self.types);
+        }
+        let t = types::substitute(t, &solved(self.params, self.args));
+        crate::layout::bytes_of(&t, self.types)
+    }
+
     fn value(&self, e: &Expr) -> Option<Val> {
         Some(match e {
             Expr::Int(n, _) => Val::Int((*n).into()),
             Expr::Bool(b, _) => Val::Bool(*b),
-            Expr::Var { name, .. } => *self.given.get(name)?,
+            Expr::Var { name, .. } => match self.arg(name)? {
+                Arg::Const(n) => Val::Int(n.constant()?),
+                Arg::Bool(b) => Val::Bool(*b),
+                _ => return None,
+            },
             Expr::Unary { op, expr, .. } => match (op, self.value(expr)?) {
                 (UnOp::Neg, Val::Int(n)) => Val::Int(n.checked_neg()?),
                 (UnOp::Not, Val::Bool(b)) => Val::Bool(!b),
@@ -237,10 +261,7 @@ impl Use<'_> {
                 (BinOp::And | BinOp::Or, _) => self.value(rhs)?,
                 (op, l) => computed(*op, l, self.value(rhs)?)?,
             },
-            e => {
-                let t = types::substitute(sized(e)?, &self.solved);
-                Val::Int(crate::layout::bytes_of(&t, self.types)?.into())
-            }
+            e => Val::Int(self.bytes(sized(e)?)?.into()),
         })
     }
 
@@ -323,23 +344,14 @@ pub fn fault(ty: &Type, decls: &dyn Decls) -> Option<Rule> {
         }
         Head::Param(_) => return None,
     };
-    let mut of = Use {
-        given: HashMap::new(),
-        solved: HashMap::new(),
+    if args.iter().any(open) {
+        return None;
+    }
+    let of = Use {
+        params,
+        args,
         types: decls,
     };
-    for (p, a) in params.iter().zip(args) {
-        if open(a) {
-            return None;
-        }
-        let value = match a {
-            Arg::Const(n) => n.constant().map(Val::Int),
-            Arg::Bool(b) => Some(Val::Bool(*b)),
-            _ => None,
-        };
-        of.given.extend(value.map(|v| (p.name.clone(), v)));
-        of.solved.insert(p.name.clone(), a.clone().into());
-    }
     let name = DeclName(name);
     match of.value(limit) {
         Some(Val::Bool(true)) => None,
@@ -393,10 +405,7 @@ fn held(ty: &Type, decls: &dyn Decls, seen: &mut HashSet<Type>, depth: u32) -> O
     {
         return None;
     }
-    let solved: HashMap<String, types::Bound> = (d.type_params.iter())
-        .zip(args)
-        .map(|(p, a)| (p.name.clone(), a.clone().into()))
-        .collect();
+    let solved = solved(&d.type_params, args);
     let mut fault = None;
     types::walk_type(&d.base, &mut |t| {
         if fault.is_none() && matches!(t, Type::App(..)) && types::mentions_param(t) {

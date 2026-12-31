@@ -2401,6 +2401,10 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
                     || (!seen.contains(&n.as_str())
                         && types.decl(n).is_some_and(|d| {
                             // Kept past the walk: a second way in has the same answer.
+                            // One allocation holds the declarations most types reach.
+                            if seen.capacity() == 0 {
+                                seen.reserve(32);
+                            }
                             seen.push(n);
                             go(&d.base, types, at, seen)
                         }))
