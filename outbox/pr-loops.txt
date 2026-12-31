@@ -1,0 +1,30 @@
+kind: pr
+head: loops-over-device-arrays
+base: main
+title: fix(lower): a loop sees the elements a device gave back
+
+## What changed
+
+A loop on the CPU over an array a GPU keeps stopped with "array index 0 out of bounds":
+
+```vyrn
+let a = gpu.keep(300, i -> i * 3)
+let mut sum = 0
+for k in 0..a.length {
+    sum += a[k]
+}
+```
+
+The compiler reads an array's header once, before the first turn of a loop. The first `a[k]` copies the elements back from the device and writes that header, so the loop went on with the old one. `arrayHome`, the operation that copies them back, now counts as a write where a header is moved out of a loop. It still ends no borrow.
+
+## Numbers
+
+- vyrn-lower/src/kernel.rs: +24 lines; no std and no lock
+- the parse pin moves by the new program
+
+## Gates
+
+- `tests/gpu/loops.vyrn` prints on two lavapipe devices and on their group what the CPU prints: the same array twice, one in a field, one in a list, one put in the place of the last, and one computed from an array that is written later.
+- `cargo nextest run --workspace --release`: 2,462 of 2,462 pass. The recorded wasm, verdicts, model and refusals do not move; the parse pin has one new row, for the new program.
+- A loop over 4,000,000 elements the CPU keeps takes the time it took: 0.27 to 0.31 s for 200 turns before and after.
+
