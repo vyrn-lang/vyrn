@@ -30,7 +30,7 @@ impl Gen<'_, '_> {
         if self.hint == Home::Float(b) && a != b {
             self.hint = Home::None;
         }
-        let to = self.to_float(Some(a));
+        let to = self.float_result(Some(a));
         if to != a {
             self.a.movaps(to, a);
             self.done_float(a, to);
@@ -81,7 +81,7 @@ impl Gen<'_, '_> {
     fn not(&mut self) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to_float(Some(x));
+        let to = self.float_result(Some(x));
         if to != x {
             self.a.movaps(to, x);
             self.done_float(x, to);
@@ -109,7 +109,7 @@ impl Gen<'_, '_> {
         self.a.packed(op, FLOAT_ROOM, b);
         self.a.packed(equal, FLOAT_ROOM, a);
         self.free_float(b);
-        let to = self.to_float(Some(a));
+        let to = self.float_result(Some(a));
         self.a.movaps(to, FLOAT_ROOM);
         self.done_float(a, to);
         self.push_float(to, V);
@@ -130,7 +130,7 @@ impl Gen<'_, '_> {
     fn one(&mut self, write: impl FnOnce(&mut Self, Xmm, Xmm)) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to_float(Some(x));
+        let to = self.float_result(Some(x));
         write(self, to, x);
         self.done_float(x, to);
         self.push_float(to, V);
@@ -208,7 +208,7 @@ impl Gen<'_, '_> {
             .shift_lanes(Shift::Shr, lane, r, if single { 10 } else { 13 });
         self.a.packed(Pandn, r, t);
         self.free_float(t);
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         self.a.movaps(to, r);
         self.push_float(to, V);
     }
@@ -253,7 +253,7 @@ impl Gen<'_, '_> {
         for x in [a, b, t] {
             self.free_float(x);
         }
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         self.a.movaps(to, r);
         self.push_float(to, V);
     }
@@ -287,7 +287,7 @@ impl Gen<'_, '_> {
         for x in [mask, a, b] {
             self.free_float(x);
         }
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         self.a.movaps(to, FLOAT_ROOM);
         self.push_float(to, V);
     }
@@ -323,7 +323,7 @@ impl Gen<'_, '_> {
         for x in [a, b, t, m] {
             self.free_float(x);
         }
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         self.a.movaps(to, FLOAT_ROOM);
         self.push_float(to, V);
     }
@@ -331,7 +331,7 @@ impl Gen<'_, '_> {
     fn splat(&mut self, lane: Lane) {
         let v = self.pop();
         let r = self.int(v);
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         let size = if lane == Lane::B8 { Size::B8 } else { Size::B4 };
         self.a.int_to_bits(size, to, r);
         match lane {
@@ -354,7 +354,7 @@ impl Gen<'_, '_> {
     fn pick(&mut self, by: u8, ty: ValType) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to_float(Some(x));
+        let to = self.float_result(Some(x));
         self.a.packed_by(Pshufd, to, x, by);
         self.done_float(x, to);
         self.push_float(to, ty);
@@ -363,7 +363,7 @@ impl Gen<'_, '_> {
     fn take(&mut self, lane: Lane, k: u8, signed: Option<Narrow>) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to(None);
+        let to = self.result(None);
         self.a.lane_to_int(lane, to, x, k);
         if let Some(n) = signed {
             self.a.extend(Some(Size::B4), n, to, to);

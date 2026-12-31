@@ -546,7 +546,7 @@ fn module() -> Cases {
     exports.export("__stack_pointer", ExportKind::Global, 0);
     exports.export("memory", ExportKind::Memory, 0);
     let mut data = DataSection::new();
-    let bytes: Vec<u8> = (0..4096u32).map(|k| (k * 151 >> 3) as u8).collect();
+    let bytes: Vec<u8> = (0..4096u32).map(|k| ((k * 151) >> 3) as u8).collect();
     data.active(0, &ConstExpr::i32_const(0), bytes);
     let mut m = Module::new();
     m.section(&types)

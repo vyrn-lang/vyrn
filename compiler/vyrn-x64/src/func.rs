@@ -634,7 +634,7 @@ impl Gen<'_, '_> {
 
     /// The register of a result: the home it goes to next, `reuse` if that is a
     /// temporary, or a new one.
-    pub(crate) fn to(&mut self, reuse: Option<Reg>) -> Reg {
+    pub(crate) fn result(&mut self, reuse: Option<Reg>) -> Reg {
         if let Home::Int(r) = self.hint {
             self.vacate(self.hint);
             return r;
@@ -645,7 +645,7 @@ impl Gen<'_, '_> {
         }
     }
 
-    pub(crate) fn to_float(&mut self, reuse: Option<Xmm>) -> Xmm {
+    pub(crate) fn float_result(&mut self, reuse: Option<Xmm>) -> Xmm {
         if let Home::Float(x) = self.hint {
             self.vacate(self.hint);
             return x;
@@ -963,7 +963,7 @@ impl Gen<'_, '_> {
     fn load(&mut self, arg: &MemArg, ty: ValType, narrow: Option<(Narrow, bool)>) {
         let v = self.pop();
         let (from, r) = self.address(v, arg);
-        let to = self.to(r);
+        let to = self.result(r);
         match narrow {
             None => self.a.load(size(ty), to, from),
             Some((n, signed)) => self.a.load_narrow(signed.then(|| size(ty)), n, to, from),
@@ -977,7 +977,7 @@ impl Gen<'_, '_> {
     fn load_float(&mut self, arg: &MemArg, ty: ValType) {
         let v = self.pop();
         let (from, r) = self.address(v, arg);
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         if ty == ValType::V128 {
             self.a.vload(to, from);
         } else {
@@ -1049,7 +1049,7 @@ impl Gen<'_, '_> {
         let s = size(ty);
         let mut a = self.int(x);
         if let Some(c) = Self::small(y) {
-            let to = self.to(Some(a));
+            let to = self.result(Some(a));
             let sum = match op {
                 Alu::Add => Some(c),
                 Alu::Sub => c.checked_neg(),
@@ -1075,7 +1075,7 @@ impl Gen<'_, '_> {
             // `b = a - b`: the result cannot go there before `b` is read.
             self.hint = Home::None;
         }
-        let to = self.to(Some(a));
+        let to = self.result(Some(a));
         if op == Alu::Add && to != a {
             self.a.lea(s, to, Mem::at(a, 0).plus(b, 0));
         } else {
@@ -1097,7 +1097,7 @@ impl Gen<'_, '_> {
         let s = size(ty);
         let mut a = self.int(x);
         if let Some(c) = Self::small(y) {
-            let to = self.to(Some(a));
+            let to = self.result(Some(a));
             if c > 0 && c & (c - 1) == 0 {
                 if to != a {
                     self.a.mov(s, to, a);
@@ -1116,7 +1116,7 @@ impl Gen<'_, '_> {
         if self.hint != Home::Int(a) && (!is_temp(a) || self.hint == Home::Int(b)) {
             std::mem::swap(&mut a, &mut b);
         }
-        let to = self.to(Some(a));
+        let to = self.result(Some(a));
         if to != a {
             self.a.mov(s, to, a);
         }
@@ -1132,7 +1132,7 @@ impl Gen<'_, '_> {
         if let At::Const(c) = by.at {
             let c = c as u8 & if ty == ValType::I32 { 31 } else { 63 };
             let a = self.int(v);
-            let to = self.to(Some(a));
+            let to = self.result(Some(a));
             if to != a {
                 self.a.mov(s, to, a);
             }
@@ -1158,7 +1158,7 @@ impl Gen<'_, '_> {
             }
         }
         let a = self.int(v);
-        let to = self.to(Some(a));
+        let to = self.result(Some(a));
         if to != a {
             self.a.mov(s, to, a);
         }
@@ -1178,7 +1178,7 @@ impl Gen<'_, '_> {
         };
         if let Some(c) = c.filter(|c| !signed && *c > 0 && c & (c - 1) == 0) {
             let a = self.int(v);
-            let to = self.to(Some(a));
+            let to = self.result(Some(a));
             if rest && i32::try_from(c - 1).is_err() {
                 self.a.mov_imm(ROOM, c - 1);
                 if to != a {
@@ -1310,7 +1310,7 @@ impl Gen<'_, '_> {
         if self.hint == Home::Float(b) && a != b {
             self.hint = Home::None;
         }
-        let to = self.to_float(Some(a));
+        let to = self.float_result(Some(a));
         if to != a {
             self.a.movaps(to, a);
         }
@@ -1324,7 +1324,7 @@ impl Gen<'_, '_> {
     fn float_unary(&mut self, ty: ValType, write: impl FnOnce(&mut Asm, Xmm, Xmm)) {
         let v = self.pop();
         let a = self.xmm(v);
-        let to = self.to_float(Some(a));
+        let to = self.float_result(Some(a));
         write(&mut self.a, to, a);
         self.done_float(a, to);
         self.push_float(to, ty);
@@ -1359,7 +1359,7 @@ impl Gen<'_, '_> {
     fn int_unary(&mut self, ty: ValType, write: impl FnOnce(&mut Asm, Reg, Reg)) {
         let v = self.pop();
         let a = self.int(v);
-        let to = self.to(Some(a));
+        let to = self.result(Some(a));
         write(&mut self.a, to, a);
         self.done(a, to);
         self.push(to, ty);
@@ -1380,10 +1380,10 @@ impl Gen<'_, '_> {
         });
     }
 
-    fn to_float_of(&mut self, from: ValType, ty: ValType, signed: bool) {
+    fn float_from_int(&mut self, from: ValType, ty: ValType, signed: bool) {
         let v = self.pop();
         let r = self.int(v);
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         self.a.fxor(to, to);
         let f = float(ty);
         if signed {
@@ -1419,7 +1419,7 @@ impl Gen<'_, '_> {
     fn cut(&mut self, from: ValType, ty: ValType) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to(None);
+        let to = self.result(None);
         let (f, s) = (float(from), size(ty));
         let past = self.a.label();
         let number = self.a.label();
@@ -1450,7 +1450,7 @@ impl Gen<'_, '_> {
     fn cut_unsigned(&mut self, from: ValType) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to(None);
+        let to = self.result(None);
         let f = float(from);
         let (some, large, past) = (self.a.label(), self.a.label(), self.a.label());
         self.a.fxor(FLOAT_ROOM, FLOAT_ROOM);
@@ -1497,7 +1497,7 @@ impl Gen<'_, '_> {
             if self.hint == Home::Float(b) && a != b {
                 self.hint = Home::None;
             }
-            let to = self.to_float(Some(a));
+            let to = self.float_result(Some(a));
             if to != a {
                 self.a.movaps(to, a);
             }
@@ -1514,7 +1514,7 @@ impl Gen<'_, '_> {
         if self.hint == Home::Int(b) && a != b {
             self.hint = Home::None;
         }
-        let to = self.to(Some(a));
+        let to = self.result(Some(a));
         if to != a {
             self.a.mov(Size::B8, to, a);
         }
@@ -1745,7 +1745,7 @@ impl Gen<'_, '_> {
                 if is_float(ty) {
                     return Err("a global float".into());
                 }
-                let to = self.to(None);
+                let to = self.result(None);
                 self.a.load(size(ty), to, global(*global_index));
                 self.push(to, ty);
             }
@@ -1788,7 +1788,7 @@ impl Gen<'_, '_> {
             O::V128Store { memarg } => self.save_float(memarg, ValType::V128),
             O::MemorySize { .. } => {
                 let ty = if self.m.wide { I64 } else { I32 };
-                let to = self.to(None);
+                let to = self.result(None);
                 self.a.load(size(ty), to, Mem::at(INSTANCE, PAGES));
                 self.push(to, ty);
             }
@@ -1950,14 +1950,14 @@ impl Gen<'_, '_> {
             O::F64PromoteF32 => {
                 self.float_unary(F64, |a, to, x| a.float_to_float(Float::F32, to, x));
             }
-            O::F32ConvertI32S => self.to_float_of(I32, F32, true),
-            O::F32ConvertI32U => self.to_float_of(I32, F32, false),
-            O::F32ConvertI64S => self.to_float_of(I64, F32, true),
-            O::F32ConvertI64U => self.to_float_of(I64, F32, false),
-            O::F64ConvertI32S => self.to_float_of(I32, F64, true),
-            O::F64ConvertI32U => self.to_float_of(I32, F64, false),
-            O::F64ConvertI64S => self.to_float_of(I64, F64, true),
-            O::F64ConvertI64U => self.to_float_of(I64, F64, false),
+            O::F32ConvertI32S => self.float_from_int(I32, F32, true),
+            O::F32ConvertI32U => self.float_from_int(I32, F32, false),
+            O::F32ConvertI64S => self.float_from_int(I64, F32, true),
+            O::F32ConvertI64U => self.float_from_int(I64, F32, false),
+            O::F64ConvertI32S => self.float_from_int(I32, F64, true),
+            O::F64ConvertI32U => self.float_from_int(I32, F64, false),
+            O::F64ConvertI64S => self.float_from_int(I64, F64, true),
+            O::F64ConvertI64U => self.float_from_int(I64, F64, false),
             O::I32TruncSatF32S => self.cut(F32, I32),
             O::I32TruncSatF64S => self.cut(F64, I32),
             O::I64TruncSatF32S => self.cut(F32, I64),
@@ -1980,7 +1980,7 @@ impl Gen<'_, '_> {
     fn bits_of(&mut self, ty: ValType) {
         let v = self.pop();
         let x = self.xmm(v);
-        let to = self.to(None);
+        let to = self.result(None);
         self.a.bits_to_int(size(ty), to, x);
         self.free_float(x);
         self.push(to, ty);
@@ -1992,7 +1992,7 @@ impl Gen<'_, '_> {
             return self.push_const(c, ty);
         }
         let r = self.int(v);
-        let to = self.to_float(None);
+        let to = self.float_result(None);
         self.a.int_to_bits(size(from), to, r);
         self.free(r);
         self.push_float(to, ty);
