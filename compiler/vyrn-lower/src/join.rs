@@ -672,10 +672,6 @@ impl Side {
             .any(|n| !whole || viewed(*n, lists, body).is_none_or(|of| o.stores.contains(&of)))
     }
 
-    fn outer(&self, n: Name) -> bool {
-        self.outer.contains(&n)
-    }
-
     fn names(&self, n: Name) -> bool {
         self.outer.contains(&n) || self.bound.contains(&n)
     }
