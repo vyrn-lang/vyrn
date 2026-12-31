@@ -133,11 +133,11 @@ save it; `run` and `test` also print its report to stderr:
 
 ```
 $ vyrn run --profile examples/knucleotide.vyrn < examples/knucleotide.stdin
-run: 16,268,104 operations; 197,786 calls; 1,141 blocks; 1,403,632 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
+run: 13,529,618 operations; 227,296 calls; 1,141 blocks; 1,403,376 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0
 
 operations   self  with callees          calls  blocks  bytes  function
- 6,080,526  37.4%     6,080,526  37.4%  68,741       0      0  runtime$mapSlotI64
- 3,205,599  19.7%    14,562,825  89.5%       7       0      0  countKmers
+ 2,683,899  19.8%    12,240,349  90.5%       7       0      0  countKmers
+ 2,553,516  18.9%     4,022,928  29.7%  34,986       0      0  runtime$mapFindI64
 ...
 
     bytes  blocks  freed  line
@@ -145,10 +145,10 @@ operations   self  with callees          calls  blocks  bytes  function
 ...
 
 operations          call tree
-16,268,104  100.0%  _start
-16,267,929  100.0%    main
-12,249,660   75.3%      countAll
-12,244,284   75.3%        countKmers
+13,529,618  100.0%  _start
+13,529,443  100.0%    main
+10,080,468   74.5%      countOf
+10,075,362   74.5%        countKmers
 ...
 ```
 

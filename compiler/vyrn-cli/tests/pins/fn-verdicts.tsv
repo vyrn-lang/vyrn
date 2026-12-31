@@ -1211,6 +1211,20 @@ examples/mapdemo.vyrn	main	no, it calls `derive$json$jsonEncoders$t8ebd75a2b4694
 examples/mapdemo.vyrn	where$pCount	yes	yes, emulated Int64
 examples/mapdemo.vyrn	where$cCount	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/mapfor.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/mapholes.vyrn	next	yes	yes, emulated Int64
+examples/mapholes.vyrn	all	no, it calls `run`, which is not trap-free	no, its effect set is alloc
+examples/mapholes.vyrn	astray	no, it keeps an index check	no, its effect set is alloc
+examples/mapholes.vyrn	reused	no, it calls `astray`, which is not trap-free	no, its effect set is alloc
+examples/mapholes.vyrn	letters	yes	no, its effect set is alloc
+examples/mapholes.vyrn	lengths	yes	no, its effect set is alloc
+examples/mapholes.vyrn	main	no, it calls `all`, which is not trap-free	no, its effect set is alloc, write-output
+examples/mapholes.vyrn	P.hash	yes	yes, emulated Int64
+examples/mapholes.vyrn	S.hash	yes	no, `self` is S, not an integer, Float32, Bool or a read array or record of them
+examples/mapholes.vyrn	P.eq	yes	yes, emulated Int64
+examples/mapholes.vyrn	Rec.eq	yes	yes, emulated Int64
+examples/mapholes.vyrn	S.eq	yes	no, `self` is S, not an integer, Float32, Bool or a read array or record of them
+examples/mapholes.vyrn	Option.eq	yes	no, `self` is Option<Int64>, not an integer, Float32, Bool or a read array or record of them
+examples/mapholes.vyrn	run	no, it keeps a division check	no, its effect set is alloc
 examples/mapkey.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkey.vyrn	Point.hash	yes	yes, emulated Int64
 examples/mapkey.vyrn	Suit.hash	yes	no, `self` is Suit, not an integer, Float32, Bool or a read array or record of them
@@ -5468,6 +5482,7 @@ std/rpc.vyrn	rpcDirClient	no, it calls `rpcQualified`, which is not trap-free	no
 std/rpc.vyrn	clientInProcess	no, it calls `rpcScan`, which is not trap-free	no, its effect set is alloc, fs-list, trap, gen-only
 std/rpc.vyrn	rpcDirInProcess	no, it calls `rpcDirImports`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 std/runtime.vyrn	strLen	no, it calls `load8`	no, it calls `load8`
+std/runtime.vyrn	commonBytes	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	strCmp	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	starts	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	writeStr	no, it calls `load64`	no, it calls `load64`
@@ -5494,21 +5509,25 @@ std/runtime.vyrn	strNew	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	strConcat	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strAppend	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	strFromBytes	no, it calls `copy`	no, its effect set is alloc, trap
-std/runtime.vyrn	mapHash	no, it calls `load8`	no, it calls `load8`
+std/runtime.vyrn	mapHash	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapMix	yes	yes, emulated UInt64
 std/runtime.vyrn	hashInt64V	yes	yes, emulated Int64
 std/runtime.vyrn	hashStringV	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
-std/runtime.vyrn	mapKeyStride	yes	yes, emulated Int64
-std/runtime.vyrn	mapProbe	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapBytesEq	no, it calls `load8`	no, it calls `load8`
-std/runtime.vyrn	mapKeyEq	no, it calls `load32`	no, it calls `load32`
-std/runtime.vyrn	mapSlotI64	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapSlotBytes	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapFind	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapPut	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapPutHashed	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	mapReindex	no, it calls `fill`	no, it calls `fill`
+std/runtime.vyrn	mapProbe	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapFind	no, it calls `mapFindI64`, which is not trap-free	no, it calls `mapFindI64`, which is not a kernel
+std/runtime.vyrn	mapFindI64	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapFindBytes	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapStored	yes	yes, emulated UInt64
+std/runtime.vyrn	mapPut	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapBucket	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapAppend	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	mapReserve	no, it calls `load64`	no, its effect set is alloc, trap
-std/runtime.vyrn	mapRemoveAt	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	mapRemoveAt	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapSeen	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapForget	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapNth	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapSettle	no, it calls `load32`	no, it calls `load32`
+std/runtime.vyrn	mapRun	no, it calls `load32`	no, it calls `load32`
 std/runtime.vyrn	mapKeysCopy	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrBlock	no, it calls `store64`	no, its effect set is alloc, trap
 std/runtime.vyrn	arrGrow	no, it calls `load64`	no, its effect set is alloc, trap
@@ -6131,6 +6150,7 @@ std/strings.vyrn	findPlain	yes	no, `s` is String, not an integer, Float32, Bool 
 std/strings.vyrn	worthPreparing	yes	no, `needle` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	findSkipping	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	scalarAt	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
+std/strings.vyrn	spaceAt	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	spaceRun	yes	no, `s` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	caseOf	yes	no, `upperFull` is String, not an integer, Float32, Bool or a read array or record of them
 std/strings.vyrn	caseMapped	yes	no, its effect set is alloc
