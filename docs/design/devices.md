@@ -243,6 +243,22 @@ of three runs of 7 turns, in milliseconds:
 
 The `Int32` kernel counts its steps in an `Int64`, which is what takes the time there.
 
+`matmul` runs on the matrix unit of that T4. The same product as a kernel of the program,
+kept on the device too, on 2026-12-31 at 1dd77154, the best of 5 turns in the second of two
+runs, in milliseconds, with the same results:
+
+| Rows, inner, columns | `matmul` | Kernel |
+|---|---|---|
+| 256, 256, 256 | 0.06 | 0.17 |
+| 512, 512, 512 | 0.18 | 0.94 |
+| 1,024, 1,024, 1,024 | 0.92 | 6.80 |
+| 2,048, 2,048, 2,048 | 7.0 | 65.0 |
+| 1,000, 1,000, 1,000 | 1.24 | 7.10 |
+| 64, 4,096, 512 | 0.22 | 1.22 |
+
+Sizes the tiles of the unit do not divide, as 1,000, are filled up with zeros first, by
+kernels whose time is in the table.
+
 `robustBufferAccess` is on: a module that reads past an array gets a value of the
 program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
 
