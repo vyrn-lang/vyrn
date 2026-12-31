@@ -10,8 +10,7 @@ from	0	0	0	0	0
 as	0	2	0	0	2
 extern	0	2	0	0	2
 lazy	0	1	0	0	1
-logging	0	1	0	0	1
 contract	0	1	0	0	1
 to	0	1	0	0	1
 await	0	1	0	0	1
-all	0	18	8	0	26
+all	0	17	8	0	25

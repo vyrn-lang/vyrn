@@ -1,0 +1,24 @@
+/// How many rows a page holds.
+export setting rows: Int64 = 10
+
+type Size = Small | Large
+
+type Small = {}
+
+type Large = { }
+
+export setting size: Size = Large
+
+type Page = { setting: Int64 }
+
+fn setting(setting: Page) -> Int64 {
+    return setting.setting
+}
+
+fn main() -> Int64 {
+    if rows > 10 { return 1 }
+    return match size {
+        Small => 1,
+        Large => setting(Page { setting: 0 }),
+    }
+}

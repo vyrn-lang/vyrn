@@ -1,0 +1,37 @@
+/* The Vulkan loader at REAL_VULKAN, but each device after the first that runs a kernel has room
+   for the first FULL_AFTER kernels only, as a GPU whose memory other programs take. */
+#define _GNU_SOURCE
+#include "../../../std/c/gpu_vk.h"
+#include <dlfcn.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* `gpu_vk.h` declares only what `gpu.c` reads. */
+static const VkResult OUT_OF_DEVICE_MEMORY = (VkResult)-2;
+
+static PFN_vkGetInstanceProcAddr real;
+static PFN_vkGetDeviceProcAddr device_function;
+static PFN_vkAllocateDescriptorSets allocate;
+
+static VkResult VKAPI_PTR allocate_until_full(VkDevice device, const VkDescriptorSetAllocateInfo* info, VkDescriptorSet* sets) {
+    static VkDevice first;
+    static int ran;
+    if (!first) first = device;
+    if (device != first && ran++ >= atoi(getenv("FULL_AFTER"))) return OUT_OF_DEVICE_MEMORY;
+    return allocate(device, info, sets);
+}
+
+static PFN_vkVoidFunction VKAPI_PTR of_device(VkDevice device, const char* name) {
+    PFN_vkVoidFunction f = device_function(device, name);
+    if (strcmp(name, "vkAllocateDescriptorSets")) return f;
+    allocate = (PFN_vkAllocateDescriptorSets)f;
+    return (PFN_vkVoidFunction)allocate_until_full;
+}
+
+PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char* name) {
+    if (!real) real = (PFN_vkGetInstanceProcAddr)dlsym(dlopen(getenv("REAL_VULKAN"), RTLD_NOW | RTLD_LOCAL), "vkGetInstanceProcAddr");
+    PFN_vkVoidFunction f = real(instance, name);
+    if (strcmp(name, "vkGetDeviceProcAddr")) return f;
+    device_function = (PFN_vkGetDeviceProcAddr)f;
+    return (PFN_vkVoidFunction)of_device;
+}

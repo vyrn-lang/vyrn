@@ -450,7 +450,8 @@ pub fn norm(bytes: &[u8]) -> String {
 
 /// The std functions [`with_imports`] imports, by module.
 const STD_IMPORTS: &[(&str, &[&str])] = &[
-    ("std/io", &["print"]),
+    ("std/io", &["print", "readLine", "writeStdout"]),
+    ("std/env", &["args"]),
     ("std/assert", &["panic", "assert", "assertEq"]),
     (
         "std/fs",

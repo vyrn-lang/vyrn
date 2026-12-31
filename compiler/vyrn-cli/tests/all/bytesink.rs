@@ -88,7 +88,7 @@ fn a_byte_write_does_not_change_what_print_does_after_it() {
          print(\"before\")\n    \
          writeStdout(mid)\n    \
          print(\"after\")\n    \
-         return 0\n}\nimport { print } from \"std/io\"\n",
+         return 0\n}\nimport { print, writeStdout } from \"std/io\"\n",
     )
     .unwrap();
 

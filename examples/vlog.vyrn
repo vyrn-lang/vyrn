@@ -3,11 +3,10 @@
 import { fromMillis, hour, minute, second, format, Instant } from "std/time"
 import { fnv1aStr } from "std/hash"
 import { cli, cliOf, flag, opt, positionals, Args } from "std/args"
-import { print } from "std/io"
+import { print, readLine } from "std/io"
+import { logger, setLogging, Warn as LogWarn, Stderr } from "std/log"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
-
-logging { level: warn, sink: stderr }
 
 type Millis = Int64 where value >= 0
 
@@ -302,6 +301,7 @@ fn loadLines(a: Args) -> Source {
 }
 
 fn main() -> Int64 {
+    setLogging(LogWarn, Stderr)
     let a = cli()
     let log = logger("vlog")
 

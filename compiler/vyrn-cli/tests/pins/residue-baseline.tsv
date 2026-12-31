@@ -180,6 +180,7 @@ simdmem2	clean
 simdoob	other
 simdoobstore	other
 simdround	clean
+simdstoredindex	other
 simdwide	clean
 sizedints	clean
 slots	other

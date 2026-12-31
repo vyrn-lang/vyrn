@@ -28,6 +28,26 @@ let weights = dev.fill(1000000, i -> weigh(xs, k, i))
   (`docs/compiler.md`), as `std/spirv` and `std/c/gpu.c` do for Vulkan.
 - `VYRN_GPU_LOG=1` says which device ran each call.
 
+## Several GPUs
+
+```vyrn
+let gpus = Gpu.all()                       // the best first
+print(gpus[0].name())
+let a = gpus[0].start(n, i -> weigh(xs, i))   // returns at once
+let b = gpus[1].start(n, i -> price(ys, i))
+let (weights, prices) = (a.finish(), b.finish())
+
+let both = Gpu.of(gpus)                    // one device, for one long kernel
+let all = both.fill(n, i -> weigh(xs, i))
+```
+
+- A group gives the results of one GPU. It hands out parts of the lanes, and a faster GPU
+  takes more of them.
+- Each GPU of a group gets a copy of every array the kernel reads. A `parallel` loop also
+  copies each array it writes to all of them and back.
+- A `DeviceArray` is on the GPU that made it, and `keep` and `send` on a group put it on
+  each. A kernel on another GPU gets it copied once, through the program's memory.
+
 ## What a kernel may run
 
 The effect judgment decides, with one rule for every device: no allocation, no
@@ -42,7 +62,7 @@ time holds a function to the rules of every device it may be.
 A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
-`--set native-float` gives that up for a build. A GPU may run integers exactly and
+`--set std/spirv.nativeFloat=true` gives that up for a build. A GPU may run integers exactly and
 not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `vyrn check`. `reduce` has one fixed order on every device: each run of 256
@@ -111,9 +131,9 @@ threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
 | collatz | 4,000 | 1,035 | 545 | 681 |
 | collatz | 16,000 | 1,163 | 1,683 | 2,940 |
 | collatz | 4,000,000 | 44,367 | 407,634 | 902,386 |
-| mandelbrot, `--set native-float` | 16,000 | 1,995 | 1,357 | 1,861 |
-| mandelbrot, `--set native-float` | 64,000 | 2,424 | 5,014 | 7,385 |
-| mandelbrot, `--set native-float` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 16,000 | 1,995 | 1,357 | 1,861 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 64,000 | 2,424 | 5,014 | 7,385 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
 | `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
 | `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
 
@@ -127,9 +147,9 @@ those of the RTX runs:
 | collatz | 16,000 | 553 | 1,677 | 392 | 1,221 |
 | collatz | 64,000 | 566 | 4,989 | 828 | 5,136 |
 | collatz | 4,000,000 | 4,028 | 293,844 | 49,435 | 371,431 |
-| mandelbrot, `--set native-float` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
-| mandelbrot, `--set native-float` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
-| mandelbrot, `--set native-float` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
 | `i * k + 1` | 1,000,000 | 1,495 | 1,904 | 2,359 | 1,245 |
 | `i * k + 1` | 4,000,000 | 4,302 | 5,109 | 10,706 | 5,085 |
 | `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
@@ -176,6 +196,30 @@ thread runs the same turns by `for`:
 A turn of a few operations belongs on the threads at every size, because they
 work in the program's memory and the arrays have to cross to the GPU and back.
 A long turn wins on the T4 from about 64,000 turns.
+
+Up to 200 steps of collatz per lane on one Tesla T4 and on a group of two (driver 580,
+Vulkan) on 2026-12-31 at 7c6c8674, the fastest of three runs of 11 turns, in
+microseconds:
+
+| Lanes | `fill`, one | `fill`, two | `map`, one | `map`, two | 256 counters, one | 256 counters, two |
+|---|---|---|---|---|---|---|
+| 1,000 | 305 | 622 | 366 | 726 | 334 | 610 |
+| 64,000 | 731 | 1,142 | 952 | 1,359 | 750 | 1,127 |
+| 1,000,000 | 3,749 | 3,395 | 4,707 | 4,875 | 3,672 | 3,286 |
+| 4,000,000 | 15,540 | 11,655 | 18,978 | 17,926 | 14,433 | 11,445 |
+| 16,000,000 | 75,727 | 42,254 | 95,292 | 82,483 | 64,884 | 32,035 |
+
+Two GPUs take longer below about 1,000,000 of these lanes. `map` gains less, because
+each GPU gets the whole array.
+
+A `parallel` loop's totals are in the GPU's own memory while it runs. Before, each update
+crossed to the program's memory. On the same T4, 4,000,000 updates of 256 counters and
+a sum took 39,183 microseconds before and 7,031 after, and 16,000,000 lanes of
+collatz with counters took 138 ms before, on one GPU or on two. The counters in the
+table of `parallel` loops above were measured before.
+
+`robustBufferAccess` is on: a module that reads past an array gets a value of the
+program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
 
 ## What the language has, and lacks
 

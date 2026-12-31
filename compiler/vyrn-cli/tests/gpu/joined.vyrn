@@ -1,0 +1,48 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+/// Totals each part of the lanes adds to, in elements of each width, with enough lanes that
+/// each GPU of a group gets some.
+fn totals<D: Kernels>(dev: D, n: Int64) {
+    let mut wide = [1, 2, 3]
+    let mut short: Array<Int16> = [7, 8, 9]
+    let mut bytes: Array<UInt8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    parallel i in dev.lanes(n) {
+        wide[i % 3] += i * i
+        short[i % 3] += Int16(i % 3) - 1
+        bytes[i % 11] += UInt8(i % 5)
+    }
+    print("\{wide} \{short} \{bytes}")
+}
+
+/// Totals that join bits: each lane clears, sets or turns its own.
+fn bits<D: Kernels>(dev: D, n: Int64) {
+    let mut ands = [-1, -1]
+    let mut ors: Array<UInt8> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let mut xors = [5, 6, 7]
+    parallel i in dev.lanes(n) {
+        ands[i % 2] = ands[i % 2] & ~(1 << i / (n / 60 + 1))
+        ors[i % 10] = ors[i % 10] | UInt8(1 << i / (n / 7 + 1))
+        xors[i % 3] = xors[i % 3] ^ i * 77
+    }
+    print("\{ands} \{ors} \{xors}")
+}
+
+/// Stores from the last element back, in elements of a byte, beside elements no lane writes.
+fn stores<D: Kernels>(dev: D, n: Int64) {
+    let mut out: Array<UInt8> = Cpu.threads().fill(n + 13, i -> UInt8(i % 251))
+    parallel i in dev.lanes(n) {
+        out[i] = UInt8(255 - i % 200)
+    }
+    print("\{Cpu.threads().map(out, x -> Int64(x)).length} \{Cpu.threads().reduce(Cpu.threads().map(out, x -> Int64(x)), 0, (a, b) -> (a * 31 + b) % 1000003)}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    totals(dev, 100000)
+    bits(dev, 100000)
+    stores(dev, 100000)
+    print("\{dev.fill(100000, i -> UInt8(i % 256))[99999]}")
+    return 0
+}

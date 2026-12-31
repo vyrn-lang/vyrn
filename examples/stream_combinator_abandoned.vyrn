@@ -1,5 +1,5 @@
 // Refused on purpose: a stream passed through a combinator and never disposed.
-import { take } from "std/stream"
+import { fromArray, take } from "std/stream"
 import { print } from "std/io"
 
 fn feed() -> Stream<Int64> {

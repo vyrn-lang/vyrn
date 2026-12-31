@@ -168,6 +168,8 @@ pub struct RemoteResolver {
     /// later stamp that differs is an edit the build did not see. `None`
     /// records nothing; `vyrn dev` arms it and watches what it records.
     pub seen: Option<Mutex<Stamps>>,
+    /// The values the build gives, in the text of each module that declares the setting.
+    pub settings: vyrn_frontend::settings::Settings,
 }
 
 /// A file's or a directory's modification time and length; `None` when it is
@@ -246,14 +248,18 @@ impl RemoteResolver {
 /// [`DiskResolver`] with `read` overridden for remote keys.
 impl vyrn_frontend::loader::ModuleResolver for RemoteResolver {
     fn read(&self, resolved: &str) -> Result<String, String> {
-        if vyrn_frontend::loader::is_remote(resolved) {
+        let text = if vyrn_frontend::loader::is_remote(resolved) {
             self.read_remote(resolved)
         } else {
             self.note(resolved);
             DiskResolver.read(resolved)
-        }
+        }?;
+        Ok(self.settings.apply(resolved, text))
     }
     fn read_bytes(&self, resolved: &str) -> Result<Vec<u8>, String> {
+        if self.settings.change(resolved) {
+            return self.read(resolved).map(String::into_bytes);
+        }
         if vyrn_frontend::loader::is_remote(resolved) {
             self.read_remote(resolved).map(String::into_bytes)
         } else {
@@ -272,7 +278,8 @@ impl vyrn_frontend::loader::ModuleResolver for RemoteResolver {
             return None;
         }
         self.note(resolved);
-        DiskResolver.stamp(resolved)
+        // The cache would take the stamp of the file for the text it serves.
+        (!self.settings.change(resolved)).then(|| DiskResolver.stamp(resolved))?
     }
     fn shared(&self) -> Option<&(dyn vyrn_frontend::loader::ModuleResolver + Sync)> {
         Some(self)
@@ -390,6 +397,7 @@ mod tests {
             project_dir: Some(project.clone()),
             offline: true,
             seen: None,
+            settings: Default::default(),
         };
         let got = r.read_remote("https://x.dev/one.vyrn").unwrap();
         assert_eq!(got.as_bytes(), text);
@@ -411,6 +419,7 @@ mod tests {
             project_dir: None,
             offline: true,
             seen: None,
+            settings: Default::default(),
         };
         let e = r.read_remote("https://x.dev/never-seen.vyrn").unwrap_err();
         assert!(e.contains("not in vyrn.lock"), "{e}");

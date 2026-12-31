@@ -24,6 +24,9 @@ export type Elem<O> = Never
 /// `Then` satisfy it, and nothing else does.
 export protocol Order {}
 
+/// `before`, as the reads and compares of the order's keys.
+intrinsic fn orderBefore<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool
+
 /// Whether `a` is strictly before `b` under `O`. Two values tie under `O`
 /// when neither is before the other.
 export fn before<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool {

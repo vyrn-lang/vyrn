@@ -731,7 +731,7 @@ fn call_guards(
         Arg::Val(Val::Lit(_)) => None,
     };
     let val = |a: &Arg| a.val().cloned();
-    let Some(indexes) = vyrn_frontend::prelude::builtin(callee).and_then(|b| b.indexes) else {
+    let Some(indexes) = vyrn_frontend::prelude::indexes(callee) else {
         return;
     };
     match (indexes, args) {
