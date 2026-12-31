@@ -1,0 +1,1 @@
+a_write_breaks_a_clause_over_a_constant.vyrn:3:0: `b` may break the promise of `at` on line 2, which is read later; prove it or end `at` first: it needs `at + 3 < b.length`, and `at` is a parameter, so the function cannot know what its callers pass

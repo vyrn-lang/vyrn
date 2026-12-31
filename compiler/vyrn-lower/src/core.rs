@@ -138,7 +138,7 @@ fn lit_ty(l: &Lit) -> Option<Type> {
         Lit::Float(_) => Type::Float,
         Lit::Bool(_) => Type::Bool,
         Lit::Str(_) => Type::string(),
-        Lit::Opaque(_) => return None,
+        Lit::Const(_) | Lit::Opaque(_) => return None,
     })
 }
 
@@ -1802,14 +1802,17 @@ fn seeded<'a>(
                 true => fc::opaques(f, types, orders).unwrap_or_default(),
                 false => Vec::new(),
             };
+            // A constant no name holds, `N / 8`, is a number in each instance, and those
+            // are judged: the open body goes without the comparison.
+            let open = |c: &str| b.lookup(c);
             let mut promises = Vec::new();
             for (k, p) in f.params.iter().enumerate() {
                 let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
                     Some((_, atoms)) => (atoms.into_iter())
                         .filter_map(|a| a.with(&param))
-                        .map(|mut a| {
+                        .filter_map(|mut a| {
                             a.instance(&subst);
-                            a
+                            a.opened(&open).then_some(a)
                         })
                         .collect(),
                     None => Vec::new(),

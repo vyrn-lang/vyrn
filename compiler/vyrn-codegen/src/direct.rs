@@ -17776,7 +17776,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let ty = &body.names[n.index()].ty;
                 self.core_framed(ty) || self.core_unit(ty)
             }
-            Val::Lit(l) => !matches!(l, Lit::Opaque(_)),
+            Val::Lit(l) => !matches!(l, Lit::Const(_) | Lit::Opaque(_)),
         }
     }
 
@@ -18967,7 +18967,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.hole(at.0);
                     Type::string()
                 }
-                Lit::Opaque(_) => return internal("a value the row does not name", line),
+                Lit::Const(_) | Lit::Opaque(_) => {
+                    return internal("a value the row does not name", line)
+                }
             },
         };
         self.coerce(m, b, &got, want, line)
@@ -19884,7 +19886,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let t = self.cx.resolve(&body.names[n.index()].ty);
                 core_scalar(&t) || t.lanes().is_some()
             }
-            Val::Lit(l) => !matches!(l, Lit::Opaque(_) | Lit::Str(_)),
+            Val::Lit(l) => !matches!(l, Lit::Const(_) | Lit::Opaque(_) | Lit::Str(_)),
         }
     }
 }

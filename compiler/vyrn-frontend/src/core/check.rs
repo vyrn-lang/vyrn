@@ -389,6 +389,10 @@ impl Side {
         std::iter::once(&self.first).chain(&self.rest)
     }
 
+    fn terms_mut(&mut self) -> impl Iterator<Item = &mut (i64, Operand)> {
+        std::iter::once(&mut self.first).chain(&mut self.rest)
+    }
+
     /// The sum of the terms `first` and `rest`.
     pub fn sum(first: (i64, Operand), rest: impl Into<Vec<(i64, Operand)>>) -> Side {
         Side {
@@ -1381,6 +1385,23 @@ impl Atom {
         if self.ty.open_int().is_some() {
             self.ty = crate::types::substitute(&self.ty, subst);
         }
+        for (_, o) in self.l.terms_mut().chain(self.r.terms_mut()) {
+            if let Val::Lit(l) = &mut o.of {
+                l.closed(subst);
+            }
+        }
+    }
+
+    /// Puts the name `by` gives in place of each const parameter an instance
+    /// leaves open. `false` where a constant over one is left, which has no name.
+    pub fn opened(&mut self, by: &dyn Fn(&str) -> Option<Name>) -> bool {
+        (self.l.terms_mut().chain(self.r.terms_mut())).all(|(_, o)| {
+            let Val::Lit(Lit::Const(n)) = &o.of else {
+                return true;
+            };
+            let named = n.as_param().and_then(|p| by(p));
+            named.map(|n| o.of = Val::Name(n)).is_some()
+        })
     }
 
     /// Whether an operand of the atom reads the name `n`.
@@ -3815,6 +3836,10 @@ fn side(
     ty: &mut Option<Type>,
 ) -> Result<(), crate::rules::Rule> {
     let times = |k: i64| factor.checked_mul(k).ok_or_else(|| of.form());
+    if let Some(n) = constant(of, e) {
+        Side::push(out, (factor, Operand::of(Val::Lit(Lit::Const(n)))));
+        return Ok(());
+    }
     match e {
         Expr::Binary { op, lhs, rhs, .. } => match op {
             BinOp::Add => {
@@ -3851,6 +3876,45 @@ fn side(
             Ok(())
         }
     }
+}
+
+/// The constant of the instance that `e` is in the clause `of` of a function: a
+/// const parameter of it, or arithmetic over one and other constants. `None`
+/// where `e` reads a value, or names no const parameter.
+fn constant(of: Of, e: &Expr) -> Option<crate::ast::Norm> {
+    use crate::ast::{Kind, Norm};
+    let (Of::Param(f, _) | Of::Result(f)) = of else {
+        return None;
+    };
+    let named = |n: &str| {
+        let tp = f.type_params.iter().find(|tp| tp.name == n);
+        tp.is_some_and(|tp| matches!(tp.kind, Kind::Const { .. }))
+            && f.params.iter().all(|p| p.name != n)
+    };
+    fn norm(e: &Expr, named: &dyn Fn(&str) -> bool) -> Option<Norm> {
+        match e {
+            Expr::Int(n, _) => Some(Norm::lit(i128::from(*n))),
+            Expr::Var { name, .. } if named(name) => Some(Norm::param(name.to_string())),
+            Expr::Binary { op, lhs, rhs, .. } => {
+                let step = match op {
+                    BinOp::Add => Norm::add,
+                    BinOp::Sub => Norm::sub,
+                    BinOp::Mul => Norm::mul,
+                    BinOp::Div => Norm::div,
+                    BinOp::Rem => Norm::rem,
+                    _ => return None,
+                };
+                Some(step(&norm(lhs, named)?, &norm(rhs, named)?))
+            }
+            _ => None,
+        }
+    }
+    (f.type_params
+        .iter()
+        .any(|tp| matches!(tp.kind, Kind::Const { .. })))
+    .then(|| norm(e, &named))
+    .flatten()
+    .filter(Norm::mentions_param)
 }
 
 /// The integer literal `e` is, negated or not.

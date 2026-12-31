@@ -400,8 +400,25 @@ pub enum Lit {
     /// A string literal, decoded. Where the bytes land is the emitter's
     /// question; the two compiled backends answer it differently.
     Str(String),
+    /// A constant of an open instance, `N / 8`, which a clause states over its
+    /// function's const parameters. [`Lit::closed`] of an instance is an
+    /// [`Lit::Int`], so no emitted body holds one.
+    Const(crate::ast::Norm),
     /// Not a value a reader wrote, and nothing an emitter loads.
     Opaque(Opaque),
+}
+
+impl Lit {
+    /// The literal with the constants of `subst` in place of its parameters.
+    pub fn closed(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        let Lit::Const(n) = self else { return };
+        let of = |p: &str| subst.get(p).and_then(|b| b.norm().cloned());
+        let n = n.substitute(&of);
+        *self = match n.constant().and_then(|n| i64::try_from(n).ok()) {
+            Some(n) => Lit::Int(n),
+            None => Lit::Const(n),
+        };
+    }
 }
 
 /// What a row stands on where it names no value; one producer per kind.
@@ -1804,6 +1821,7 @@ impl Body {
                 Lit::Float(v) => format!("lit {v:?}"),
                 Lit::Bool(v) => format!("lit {v}"),
                 Lit::Str(s) => format!("lit {s:?}"),
+                Lit::Const(n) => n.to_string(),
                 Lit::Opaque(_) => "lit".into(),
             },
         }

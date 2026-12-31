@@ -1313,7 +1313,7 @@ impl<'b> Walk<'_, '_, 'b> {
                 Lit::Float(f) => Node::Float(f.to_bits()),
                 Lit::Bool(b) => Node::Bool(*b),
                 Lit::Str(s) => Node::Str(s.clone()),
-                Lit::Opaque(_) => Node::Opaque,
+                Lit::Const(_) | Lit::Opaque(_) => Node::Opaque,
             }),
             Val::Name(n) => match env[n.index()] {
                 Some(id) => id,
