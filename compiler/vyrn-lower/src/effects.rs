@@ -285,7 +285,7 @@ impl Judged<'_> {
         foreign: &'s [bool],
     ) -> impl Iterator<Item = (usize, Rule)> + 's {
         let (calls, ks) = (&self.frames[i].calls, &self.resolved[i]);
-        let inside = move |f: usize| self.waits_inside(f).filter(|_| foreign[f]);
+        let inside = move |f: usize| foreign[f].then(|| self.waits_inside(f)).flatten();
         let copies_a_wait = move |line: usize| {
             let copies = |c: &Call| c.part.as_ref().is_some_and(|p| p.walk == Kind::Copy);
             let mut all = calls.iter().zip(ks);

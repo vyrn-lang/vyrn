@@ -8605,9 +8605,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The callee of `recv.name(..)` where the type of `recv` has its own
-    /// `name`, as `impl T { .. }` declares it; `None` where it has none.
-    /// Refused where that function takes no `self`, or where a protocol the
-    /// type implements declares `name` too.
+    /// `name`, as `impl T { .. }` declares it, or the type it narrows has; `None`
+    /// where neither has one. Refused where that function takes no `self`, or where
+    /// a protocol the type implements declares `name` too.
     fn owned_callee(
         &self,
         name: &str,
@@ -8632,30 +8632,40 @@ impl<'a> Checker<'a> {
             let (key, module) = self.home_of(&u)?;
             Some((self.owned_fn(&key, module, name)?, key.into_owned()))
         };
-        let (callee, key) = match self.owned_fn(&key, module, name) {
-            Some(f) => (f, key),
-            None => match of_union() {
-                Some((f, key)) => (f, std::borrow::Cow::Owned(key)),
+        // A type over another without its own answers with that type's.
+        let of_base = || {
+            let (_, d) = self.types.get(&*key)?;
+            if matches!(d.base, Type::Record(_) | Type::Enum(_)) {
+                return None;
+            }
+            let (key, module) = self.home_of(&self.base(&ty))?;
+            Some((self.owned_fn(&key, module, name)?, key.into_owned()))
+        };
+        let (callee, other) = match self.owned_fn(&key, module, name) {
+            Some(f) => (f, None),
+            None => match of_base().or_else(of_union) {
+                Some((f, of)) => (f, Some(of)),
                 None => return Ok(None),
             },
         };
-        self.owned_method(callee, &key, name, line)?;
-        let protocol = (self.protocol_methods.get(name))
-            .find(|(p, _)| self.implements(p, &key))
-            .filter(|_| {
-                let here = self.frame.borrow();
-                (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
-            });
+        let of = other.as_deref().unwrap_or(&key);
+        self.owned_method(callee, of, name, line)?;
+        let answers = |key: &str| {
+            (self.protocol_methods.get(name))
+                .find(|(p, _)| self.implements(p, key))
+                .filter(|_| {
+                    let here = self.frame.borrow();
+                    (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
+                })
+        };
+        let protocol = answers(of);
+        // An impl for the type itself is nearer than a function of its base.
+        if protocol.is_none() && other.is_some() && answers(&key).is_some() {
+            return Ok(None);
+        }
         if let Some((protocol, _)) = protocol {
             let recv = receiver_text(Some(recv));
-            return Err(cerr!(
-                line,
-                AmbiguousOwned,
-                recv,
-                name,
-                ty = &*key,
-                protocol
-            ));
+            return Err(cerr!(line, AmbiguousOwned, recv, name, ty = of, protocol));
         }
         Ok(Some(callee))
     }

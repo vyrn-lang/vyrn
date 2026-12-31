@@ -1,0 +1,49 @@
+// Theorems that a build must not use, or must take with care.
+// A line that starts with `//=` is as in `examples/provedswaps.vyrn`.
+import { print } from "std/io"
+import { List, Nil, Cons, append } from "std/logic"
+import { mapped, anyOf } from "./lib/unproved"
+
+fn first<A>(xs: Array<A>, ys: Array<A>) -> Array<A> { return xs.copy() }
+
+// Both sides cost the same, so neither is used.
+theorem flip<A, B>(xs: Array<A>, f: fn(A) -> B) where mapped(xs, f) == mapped(xs, x -> f(x)) {
+    rfl
+}
+// The dear side does not say what `ys` is.
+theorem loose<A>(xs: Array<A>, ys: Array<A>) where first(xs, ys) == first(xs, xs) {
+    rfl
+}
+// Copies `xs` one by one.
+fn keep(xs: Array<String>) -> Array<String> {
+    let mut out: Array<String> = []
+    for x in xs { out.push(x.copy()) }
+    return out
+}
+theorem listEnd<A>(xs: List<A>) where append(xs, Nil) == xs {
+    induction xs { Nil => simp(append), Cons(h, t), ih => simp(append, ih) }
+}
+// A side that is a parameter.
+theorem same(xs: Array<String>) where keep(xs) == xs {
+    turns
+    rfl
+    intro(before, x, rest, more, out, kept, next)
+    apply next
+    simp(kept)
+}
+// The kernel refuses the side `take(xs)`: it hands on what it only reads.
+fn take(xs: consume Array<String>) -> Array<String> { return xs }
+theorem taken(xs: Array<String>) where keep(xs) == take(xs) { simp(same, take) }
+
+//= `same` replaces this code: 1 loop and 1 array fewer
+fn kept(xs: Array<String>) -> Array<String> { return keep(xs) }
+// The library's theorem is wrong, and its proof fails.
+fn wrong(xs: Array<String>) -> Bool { return anyOf(mapped(xs, x -> x + "!"), y -> y.byteLength > 3) }
+fn main() -> Int64 {
+    let xs = ["a \{1}", "b \{2}"]
+    let ys = mapped(first(xs, xs), x -> x + "!")
+    for y in ys { print(y) }
+    for y in kept(ys) { print(y) }
+    print(wrong(xs))
+    return 0
+}

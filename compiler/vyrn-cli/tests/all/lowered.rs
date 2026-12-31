@@ -515,7 +515,11 @@ fn walk(path: &std::path::Path) -> Seen {
         }
     }
     let mut idle: BTreeSet<&str> = (lowering.iter())
-        .filter(|k| !runs(k.split('<').next().unwrap_or(k)))
+        .filter(|k| {
+            let f = k.split('<').next().unwrap_or(k);
+            // A side of a theorem is placed where it is used, and no call names it.
+            !runs(f) || by_name.get(f).is_some_and(|f| f.is_side())
+        })
         .map(String::as_str)
         .collect();
     // Measure: the instances not idle yet.

@@ -988,6 +988,7 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         lemmas: Vec::new(),
+        swaps: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
         module_to: Default::default(),
