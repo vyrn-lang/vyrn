@@ -407,6 +407,7 @@ static void push_ent(struct desc* d, const char* name, uint8_t kind) {
 /* The listing the wasm engine's host takes at the open: `.` and `..` first,
    then the entries in the operating system's order; the guest sorts. */
 static int list_dir(struct desc* d, const char* path) {
+    if (!*path) return E_NOENT;
     push_ent(d, ".", FILETYPE_DIRECTORY);
     push_ent(d, "..", FILETYPE_DIRECTORY);
 #ifdef _WIN32
