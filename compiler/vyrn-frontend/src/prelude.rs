@@ -234,6 +234,11 @@ pub enum Ty {
     /// A bare `Self`: the implementing type.
     Implementer,
     Array(&'static Ty),
+    /// A declared type at type arguments: `Validation<T>`.
+    Declared {
+        head: &'static str,
+        args: &'static [Ty],
+    },
     /// `Array<elem, len>`, where `len` is a constant of the member's binder.
     Inline {
         elem: &'static Ty,
@@ -256,6 +261,7 @@ impl Ty {
             }
             Ty::Implementer => Type::Named(crate::ast::SELF.into()),
             Ty::Array(e) => Type::array(e.ty()),
+            Ty::Declared { head, args } => Type::app(*head, args.iter().map(Ty::ty)),
             Ty::Inline { elem, len } => {
                 let len = crate::ast::Arg::Const(crate::ast::Norm::param(*len));
                 let elem = crate::ast::Arg::Type(elem.ty());
@@ -863,6 +869,8 @@ pub fn shape_map(callee: &str, args: &[(crate::core::Arg, Capability)]) -> Shape
 /// this row. `vyrn_codegen::direct` dispatches on the name itself.
 #[derive(Default)]
 pub struct Builtin {
+    /// A type parameter of its declaration and the bound on it that no source can spell.
+    needs: Option<(&'static str, &'static str)>,
     pub name: &'static str,
     /// The contract a call is checked against, as a user declaration would
     /// be. Its name is the call's, except `at`, which the call `@at` reaches.
@@ -1078,10 +1086,22 @@ impl Builtin {
         let params: Vec<_> = (f.params.iter())
             .map(|(n, c, t)| (*n, *c, t.ty()))
             .collect();
+        let sig = row(self.name, f.type_params, &params, f.ret.ty(), &[]);
         Builtin {
-            sig: Some(row(self.name, f.type_params, &params, f.ret.ty(), &[])),
+            sig: Some(match self.needs {
+                Some((param, bound)) => bounded(sig, param, bound),
+                None => sig,
+            }),
             effect: f.effect,
             says: Some(Says::Words(f.doc)),
+            ..self
+        }
+    }
+    /// Bounds the type parameter `param` of its declaration by `bound`, which no source
+    /// can spell.
+    fn needs(self, param: &'static str, bound: &'static str) -> Self {
+        Builtin {
+            needs: Some((param, bound)),
             ..self
         }
     }
@@ -1285,32 +1305,30 @@ fn table() -> Vec<Builtin> {
             .fresh()
             .says(Says::Member(Role::Copy, 0)),
         // Insert-or-add in one probe. The key is read: a miss copies it in.
-        b("@tally")
-            .sig(row(
-                "@tally",
-                &["K"],
-                &[
-                    ("m", Read, Type::map(k(), Int)),
-                    ("k", Read, k()),
-                    ("n", Read, Int),
-                ],
-                Type::map(k(), Int),
-                &[],
-            )),
+        b("@tally").sig(row(
+            "@tally",
+            &["K"],
+            &[
+                ("m", Read, Type::map(k(), Int)),
+                ("k", Read, k()),
+                ("n", Read, Int),
+            ],
+            Type::map(k(), Int),
+            &[],
+        )),
         // A hit compares the bytes in place; a miss builds the String key once
         // and traps on invalid UTF-8.
-        b("@tallyBytes")
-            .sig(row(
-                "@tallyBytes",
-                &[],
-                &[
-                    ("m", Read, Type::map(str_(), Int)),
-                    ("w", Read, arr(u8_())),
-                    ("n", Read, Int),
-                ],
-                Type::map(str_(), Int),
-                &[],
-            )),
+        b("@tallyBytes").sig(row(
+            "@tallyBytes",
+            &[],
+            &[
+                ("m", Read, Type::map(str_(), Int)),
+                ("w", Read, arr(u8_())),
+                ("n", Read, Int),
+            ],
+            Type::map(str_(), Int),
+            &[],
+        )),
         // Value methods, not `Simd.lane(v, k)`: a value-receiver method name is
         // a global default, and `min`/`max`/`abs` are `std/math` exports, so the
         // rest of the vector surface is on the type name. `anyTrue` and
@@ -1321,15 +1339,21 @@ fn table() -> Vec<Builtin> {
             .takes(&[2], |_, _, got| rule!(LaneArity, got)),
         b("@replaceLane")
             .indexes(Indexes::Lane)
-            .takes(&[3], |_, _, got| rule!(ReplaceLaneArity, got = got.saturating_sub(1))),
-        b("@anyTrue")
-            .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
-        b("@allTrue")
-            .takes(&[1], |n, _, got| rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))),
-        b("@total")
-            .takes(&[1], |_, _, got| rule!(TotalArity, got = got.saturating_sub(1))),
-        b("@select")
-            .takes(&[3], |_, _, got| rule!(SelectArity, got = got.saturating_sub(1))),
+            .takes(&[3], |_, _, got| {
+                rule!(ReplaceLaneArity, got = got.saturating_sub(1))
+            }),
+        b("@anyTrue").takes(&[1], |n, _, got| {
+            rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))
+        }),
+        b("@allTrue").takes(&[1], |n, _, got| {
+            rule!(MaskArity, what = &n[1..], got = got.saturating_sub(1))
+        }),
+        b("@total").takes(&[1], |_, _, got| {
+            rule!(TotalArity, got = got.saturating_sub(1))
+        }),
+        b("@select").takes(&[3], |_, _, got| {
+            rule!(SelectArity, got = got.saturating_sub(1))
+        }),
         vector("@simd_of"),
         vector("@simd_load").indexes(Indexes::Lanes),
         vector("@simd_store").indexes(Indexes::Lanes).changes(0),
@@ -1373,24 +1397,24 @@ fn table() -> Vec<Builtin> {
             .effect(Trap)
             .takes(&[1, 2], panic_arity)
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
-        b("blackBox").takes(&[1], takes_one)
-            .spec(Spec::Barrier),
+        b("blackBox").takes(&[1], takes_one).spec(Spec::Barrier),
         b("@pull").spec(Spec::Pulls),
         b("@strAppend").spec(Spec::Rebuilds),
         // The copy of a value that holds a type with an `impl Copy`, which the core
         // writes for `@copy`. It states no clause, because that `impl` answers what it
         // likes.
-        b("@copyParts").takes(&[1], takes_none).spec(Spec::OwnType).fresh(),
+        b("@copyParts")
+            .takes(&[1], takes_none)
+            .spec(Spec::OwnType)
+            .fresh(),
         // `@copyFrom` as `@copyParts` is `@copy`.
-        b("@copyFromParts")
-            .spec(Spec::Rebuilds)
-            .sig(row(
-                "@copyFromParts",
-                &["T"],
-                &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
-                arr(t()),
-                &[],
-            )),
+        b("@copyFromParts").spec(Spec::Rebuilds).sig(row(
+            "@copyFromParts",
+            &["T"],
+            &[("self", Read, arr(t())), ("xs", Read, arr(t()))],
+            arr(t()),
+            &[],
+        )),
         // String `a + b` keys its operands' releases at this row, and an
         // interpolation each of its pieces at `a`.
         b("@concat").fresh().spec(Spec::Joins).sig(row(
@@ -1400,44 +1424,16 @@ fn table() -> Vec<Builtin> {
             str_(),
             &[],
         )),
-        // Every allocating builtin needs a row, or an unannotated binding to its
-        // result has no type and leaks. `toJson`'s parameter is a union: inert.
-        b("toJson")
-            .says(Says::Words("`x` as JSON text, its fields in the order the type declares them."))
-            .takes(&[1], |_, _, got| rule!(ToJsonArity, got))
-            .sig(row("toJson", &[], &[("x", Read, Unit)], str_(), &[])),
-        // Both fold to literals, whose release is a no-op (`cap == 0`); the
-        // rows exist so the declared reading names the type at every site.
-        b("jsonSchema")
-            .says(Says::Words("The JSON Schema document of the type `T`.")).sig(row("jsonSchema", &["T"], &[], str_(), &[])),
-        b("schemaOf")
-            .says(Says::Words("What the declaration of the type `T` states: its name, its doc, its bounds and its pattern.")).sig(row(
-            "schemaOf",
-            &["T"],
-            &[],
-            Type::Named("Schema".into()),
-            &[],
-        )),
-        b("fromJson")
-            .says(Says::Words("The value that the JSON text `s` holds, checked against every `where` of `T`, or a list of all problems with their paths.")).sig(bounded(
-            row(
-                "fromJson",
-                &["T"],
-                &[("s", Read, str_())],
-                Type::app("Validation", [t()]),
-                &[],
-            ),
-            "T",
-            DECODABLE,
-        )),
+        b("toJson").takes(&[1], |_, _, got| rule!(ToJsonArity, got)),
+        // Both fold to literals, whose release is a no-op (`cap == 0`).
+        b("jsonSchema"),
+        b("schemaOf"),
+        b("fromJson").needs("T", DECODABLE),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
-        b("appPath")
-            .gen_route("runtime$appPathGenV"),
-        b("moduleInterface")
-            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE)),
-        b("moduleCode")
-            .spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE)),
+        b("appPath").gen_route("runtime$appPathGenV"),
+        b("moduleInterface").spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_INTERFACE)),
+        b("moduleCode").spec(Spec::Routes(crate::checker::GEN_ENTRY_MODULE_CODE)),
         // The argument is a contract name, not a value: inert. The checker
         // refuses anything but a declared contract name.
         b("contractOf"),
@@ -3030,6 +3026,13 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             Type::App(Head::Param(h), args) => {
                 let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
                 format!("Ty::App {{ head: {h:?}, args: &[{}] }}", list(&mut args))
+            }
+            Type::App(Head::Decl(h), args) => {
+                let mut args = args.iter().map(|a| a.ty().expect("a type argument"));
+                format!(
+                    "Ty::Declared {{ head: {h:?}, args: &[{}] }}",
+                    list(&mut args)
+                )
             }
             Type::Fn(ps, r) => {
                 format!(

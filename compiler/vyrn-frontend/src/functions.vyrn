@@ -9,6 +9,18 @@ intrinsic fn bytes(s: String) -> Array<UInt8>
 /// `x` itself. The optimizer cannot see through the call, so a benchmark keeps the work that makes `x`.
 intrinsic fn blackBox<T>(x: T) -> T
 
+/// `x` as JSON text, its fields in the order the type declares them.
+intrinsic fn toJson<T>(x: T) -> String
+
+/// The value that the JSON text `s` holds, checked against every `where` of `T`, or a list of all problems with their paths.
+intrinsic fn fromJson<T>(s: String) -> Validation<T>
+
+/// The JSON Schema document of the type `T`.
+intrinsic fn jsonSchema<T>() -> String
+
+/// What the declaration of the type `T` states: its name, its doc, its bounds and its pattern.
+intrinsic fn schemaOf<T>() -> Schema
+
 // What only a generator calls, while the program is built.
 
 /// The path `p` of an input as seen from the project's directory, the same for every file that names it.
