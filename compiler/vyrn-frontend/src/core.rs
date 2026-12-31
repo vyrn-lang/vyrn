@@ -528,6 +528,9 @@ pub struct Await {
     /// The `await`'s call, the plan's key for the edge's releases.
     pub site: NodeId,
     pub line: usize,
+    /// Whether the call is of a bound's member, so the type decides whether it
+    /// waits ([`crate::effects::Mark::AwaitBound`]).
+    pub bound: bool,
 }
 
 /// A `fn` parameter position that reads its argument. A pass-through

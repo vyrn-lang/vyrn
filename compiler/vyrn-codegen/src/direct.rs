@@ -3055,7 +3055,7 @@ impl<'a> Cx<'a> {
         };
         // In a program that does not wait, every awaited call finishes at its start, so no
         // frame waits.
-        let waits = self.waits.is_some() && self.world.body_of(key).is_some_and(|b| b.waits());
+        let waits = self.waits.is_some() && self.world.frame_waits(key);
         let in_place = (self.world.body_of(key))
             .filter(|_| ret.out().is_some() && !f.is_export_extern)
             .and_then(|body| {

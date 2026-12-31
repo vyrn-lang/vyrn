@@ -9340,7 +9340,7 @@ impl<'a> Builder<'a> {
                     }
                 ) =>
             {
-                match self.leave_cancel(e.id(), e.line(), held) {
+                match self.leave_cancel(e, held) {
                     Ok(c) => *awaits = Some(Box::new(c)),
                     Err(g) => r = Err(g),
                 }
@@ -9431,7 +9431,8 @@ impl<'a> Builder<'a> {
     /// over the temporaries held before the call (the first `held`), then the
     /// call's own read temporaries, which its binding would release, then the
     /// plan's releases.
-    fn leave_cancel(&mut self, site: NodeId, line: usize, held: usize) -> Result<Await, Gap> {
+    fn leave_cancel(&mut self, call: &Expr, held: usize) -> Result<Await, Gap> {
+        let site = call.id();
         let mut rows = Vec::new();
         self.leave_loops(&mut rows);
         for &t in &self.frame.held[..held] {
@@ -9443,7 +9444,24 @@ impl<'a> Builder<'a> {
             rows.push(St::Drop(t, Site::None, 0, None));
         }
         self.drops_at(Exit::Cancel, site, &mut rows)?;
-        Ok(Await { rows, site, line })
+        Ok(Await {
+            rows,
+            site,
+            line: call.line(),
+            bound: self.of_a_bound(call),
+        })
+    }
+
+    /// Whether `call` is of a member of a type parameter's bound: `x.f()` with
+    /// `x: T`, or `T.f()`.
+    fn of_a_bound(&self, call: &Expr) -> bool {
+        let Expr::Call { name, args, .. } = call else {
+            return false;
+        };
+        let member = |x: &Expr| self.protocol_member(name, x, None).is_some();
+        args.first().is_some_and(member)
+            || (name.split_once('.'))
+                .is_some_and(|(t, _)| self.bounds.is_some_and(|b| b.contains_key(t)))
     }
 
     /// Refuses the `await` on `e` where the core states the call as no call
@@ -9457,6 +9475,9 @@ impl<'a> Builder<'a> {
             ..
         } = e
         {
+            if self.of_a_bound(e) {
+                return;
+            }
             let callee = prelude::method_surface(name);
             (self.body.refused).push(Said::of(*line, e, rule!(AwaitNoWait, callee)));
         }
@@ -13347,6 +13368,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let mut waiting: Vec<Refusal> = Vec::new();
     let mut bounds: Vec<Refusal> = Vec::new();
     let mut waiting_values = Vec::new();
+    // Whether the program gives a std function a function that may not wait and does.
+    let mut inside = false;
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
     let ((mut state, read, answers, reached, allocating, impure), uses, ran) = judge_built(
@@ -13466,6 +13489,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
                         say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
@@ -13534,6 +13558,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let own_call = |r: &Refusal| (r.diagnostic.file.as_deref()).is_none_or(|f| !std.contains(f));
     if bounds.iter().any(own_call) {
         bounds.retain(own_call);
+    }
+    // Such a function shares its type with std's own, whose calls would be refused too.
+    if inside {
+        waiting.retain(own_call);
     }
     r.kernel.extend(waiting);
     r.kernel.extend(bounds);

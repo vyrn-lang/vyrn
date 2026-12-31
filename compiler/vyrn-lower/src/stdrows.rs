@@ -44,7 +44,7 @@ use vyrn_frontend::movecheck::{Judgment, JudgmentKey};
 use vyrn_frontend::session::Session;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows11";
+const TAG: &str = "stdrows12";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -537,11 +537,14 @@ impl Entry {
             }
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
             let key = (k.to_string(), hash.to_string(), f.name.to_string());
-            let (Some(judgment), Some(fenced)) = (judged.remove(&key), fenced.get(f.name.as_str()))
+            let (Some(mut judgment), Some(fenced)) = (judged.remove(&key), fenced.get(f.name.as_str()))
             else {
                 continue;
             };
             let written = program.spellings.written(&f.name).to_string();
+            // An instance is the program's own, so a stored call names its function alone.
+            let calls = judgment.frames.iter_mut().flat_map(|f| &mut f.calls);
+            calls.for_each(|c| c.instance = None);
             let stored = Stored {
                 judgment,
                 fenced: fenced.clone(),
@@ -762,6 +765,7 @@ fn mark_code(c: &Call) -> usize {
         Mark::None => 0,
         Mark::Await => 1,
         Mark::Fork => 2,
+        Mark::AwaitBound => 3,
     };
     mark * 4 + usize::from(c.passes) * 2 + usize::from(c.born)
 }
@@ -772,7 +776,8 @@ fn mark_of(code: usize) -> (Mark, bool, bool) {
     let mark = match code / 4 {
         0 => Mark::None,
         1 => Mark::Await,
-        _ => Mark::Fork,
+        2 => Mark::Fork,
+        _ => Mark::AwaitBound,
     };
     (mark, code & 2 != 0, code & 1 != 0)
 }
@@ -1254,6 +1259,7 @@ impl<'t> Dec<'t> {
         let (mark, passes, born) = mark_of(self.u()?);
         Some(Call {
             callee,
+            instance: None,
             through: self.opt(Dec::ty)?,
             most: self.opt(Dec::u)?.map(set_of),
             line,

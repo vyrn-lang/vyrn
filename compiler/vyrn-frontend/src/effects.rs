@@ -458,6 +458,9 @@ pub enum Given {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
     pub callee: crate::ast::Name,
+    /// The instance of a generic callee that an awaited call runs: whether it waits
+    /// is the instance's own. `None` for any other call.
+    pub instance: Option<crate::ast::Name>,
     /// The type of the function value the call runs through; `None` for a
     /// call by name.
     pub through: Option<crate::ast::Type>,
@@ -498,8 +501,18 @@ pub enum Mark {
     None,
     /// `await` before the call.
     Await,
+    /// `await` before a call that waits or not by the type a type parameter
+    /// stands for: a member of its bound.
+    AwaitBound,
     /// `fork` before the call: it starts a task and does not wait.
     Fork,
+}
+
+impl Mark {
+    /// Whether the source wrote `await`.
+    pub fn awaits(self) -> bool {
+        matches!(self, Mark::Await | Mark::AwaitBound)
+    }
 }
 
 #[cfg(test)]
