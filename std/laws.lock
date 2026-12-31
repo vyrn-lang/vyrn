@@ -419,6 +419,8 @@ kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
 kernels	reduceEnd
+kernels	reduceThere
+kernels	fullRun
 kerneltests	integerKernels
 kerneltests	floatKernels
 kerneltests	subnormalKernels
@@ -937,6 +939,8 @@ turns	runSend
 turns	runLand
 turns	runAnswer
 turns	runClose
+turns	textEnd
+turns	textOf
 turns	unrun
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw
@@ -1066,6 +1070,14 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+window	useGamepads
+window	rumble
+window	setMotion
+window	windowEvents
+window	setPointerShape
+window	isDark
+window	copyText
+window	pastedText
 wire	textOf
 wire	isLocal
 wire	encryptedBy

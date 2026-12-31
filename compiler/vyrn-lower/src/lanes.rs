@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
+use crate::fixpoint::closure;
 use crate::totals::{totals, Total};
 use crate::World;
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
@@ -446,9 +447,13 @@ impl Devices {
                 }
             }
         }
+        let calls = match seeds.is_empty() {
+            true => Vec::new(),
+            false => world.runners(),
+        };
         let of = seeds.into_iter();
         Devices {
-            of: of.map(|(n, at)| (n, world.callers_closure(at))).collect(),
+            of: (of.map(|(n, at)| (n, closure(calls.len(), at, |f| &calls[f.index()])))).collect(),
             by,
             hosts,
         }

@@ -106,7 +106,8 @@ impl Given {
                 };
                 let names: HashMap<String, Name> = (e.homes())
                     .filter_map(|(own, w, m)| {
-                        let to = linked_name(&linked, w, m);
+                        // A short function is linked under its full one's name.
+                        let to = short_or_full(w, |f| linked.get(&(f, m)).copied().unwrap_or(f));
                         (to != own).then(|| (own.to_string(), (&*to).into()))
                     })
                     .collect();
@@ -208,31 +209,17 @@ impl Given {
     }
 }
 
-/// The name the program links `w` of the module `m` under: a short function
-/// ([`vyrn_frontend::ast::short_name`]) follows its full one.
-fn linked_name<'n>(
-    linked: &HashMap<(&'n str, &'n str), &'n str>,
-    w: &'n str,
-    m: &'n str,
-) -> Cow<'n, str> {
-    match vyrn_frontend::ast::full_name(w) {
-        Some(full) => {
-            let to = *linked.get(&(full, m)).unwrap_or(&full);
-            Cow::Owned(to.to_string() + &w[full.len()..])
-        }
-        None => Cow::Borrowed(*linked.get(&(w, m)).unwrap_or(&w)),
-    }
-}
-
 /// The name an entry keeps the row of `f` under: as its module wrote it. A short function
 /// ([`vyrn_frontend::ast::short_name`]) has a row of its own beside its full one's.
 fn row_name<'a>(program: &'a Program, f: &'a str) -> Cow<'a, str> {
+    short_or_full(f, |f| program.spellings.written(f))
+}
+
+/// `to` of the function `f`, where a short one takes its full one's with its own ending.
+fn short_or_full<'a>(f: &'a str, to: impl Fn(&'a str) -> &'a str) -> Cow<'a, str> {
     match vyrn_frontend::ast::full_name(f) {
-        Some(full) => {
-            let written = program.spellings.written(full);
-            Cow::Owned(written.to_string() + &f[full.len()..])
-        }
-        None => Cow::Borrowed(program.spellings.written(f)),
+        Some(full) => Cow::Owned(to(full).to_string() + &f[full.len()..]),
+        None => Cow::Borrowed(to(f)),
     }
 }
 

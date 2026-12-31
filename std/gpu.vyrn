@@ -2,8 +2,9 @@
 
 import { panic } from "std/assert"
 import { translated, CheckedCode, Translation } from "std/fncode"
-import { Cpu, DeviceArray, Kernels, Started, deviceArray, reduceEnd, reduceRuns, reduceSize, started, turnsOf, Turns } from "std/kernels"
+import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
 import { floatSpirv, spirv } from "std/spirv"
+import { textEnd, textOf, unrun } from "std/turns"
 
 // `std/spirv` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. `gpu.c` runs a lane of it per element.
@@ -41,10 +42,10 @@ intrinsic fn arraySend<T>(xs: consume Array<T>, device: Int64, host: fn(Array<In
 /// `work`, a table of the library's own, with what `host` wrote into it.
 intrinsic fn askDevice(work: consume Array<Int32>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<Int32> effects device
 
-/// A GPU for kernels of integers and `Bool`, or a group of them that runs each kernel together.
+/// A GPU for kernels of integers and `Bool`.
 export type Gpu = { id: Int64 }
 
-/// A GPU, or a group of them, that also computes `Float32` as the CPU does: its driver promises to
+/// A GPU that also computes `Float32` as the CPU does: its driver promises to
 /// keep subnormals and signed zeros and to round to nearest even.
 export type FloatGpu = { id: Int64 }
 
@@ -63,62 +64,110 @@ fn asFloat(i: Int64) -> Float32 {
     return Float32(i)
 }
 
-// A device is the bit of its place in the host's list, and a group has one for each member.
+// A device is the bit of its place in the host's list.
 
 // The words of a table that asks about a device or for `VYRN_GPU`, and where the answer is
-// (`gpu.h`).
+// (`gpu.h`). A count of bytes takes two words, the low one first.
 let askedAt = 1
 let deviceAt = 2
-let knownAt = 3
-let kindAt = 4
-let lengthAt = 5
-let nameAt = 6
-let tellWords = 70
-let askTell: Int32 = 4
-let askNamed: Int32 = 5
+let whichAt = 3
+let kindAt = textEnd()
+let makerAt = textEnd() + 1
+let largestAt = textEnd() + 2
+let memoryAt = textEnd() + 4
+let freeAt = textEnd() + 6
+let tellWords = textEnd() + 8
+let askWhy: Int32 = 4
+let askTell: Int32 = 5
+let askNamed: Int32 = 6
+let textName: Int32 = 0
+let textDriver: Int32 = 1
+let textId: Int32 = 2
 let mostDevices = 16
 
-type Told = { kind: Int32, name: String }
-
-/// What the host says of device `i`, or of `VYRN_GPU`; `None` if there is no such.
-fn told(asked: Int32, i: Int64) -> Option<Told> {
+/// The host's answer to what `asked` asks of device `i`, with its text `which`.
+fn told(asked: Int32, i: Int64, which: Int32) -> Array<Int32> {
     let mut work: Array<Int32> = []
     for k in 0..tellWords {
         work.push(0)
     }
     work[askedAt] = asked
     work[deviceAt] = Int32(i)
-    let answer = askDevice(work, vulkan)
-    if answer[knownAt] == 0 {
-        return None
+    work[whichAt] = which
+    return askDevice(work, vulkan)
+}
+
+/// The count of bytes at word `k` of an answer.
+fn bytesAt(answer: Array<Int32>, k: Int64) -> Int64 {
+    return Int64(answer[k + 1]) << 32 | Int64(answer[k]) & 4294967295
+}
+
+/// The company of a PCI vendor number or of a number Khronos gave; `None` if it is not listed.
+fn makerOf(number: Int64) -> Option<String> {
+    return match number {
+        0x1002 => Some("AMD"),
+        0x1010 => Some("Imagination"),
+        0x106B => Some("Apple"),
+        0x10DE => Some("NVIDIA"),
+        0x13B5 => Some("Arm"),
+        0x144D => Some("Samsung"),
+        0x14E4 => Some("Broadcom"),
+        0x1AE0 => Some("Google"),
+        0x5143 => Some("Qualcomm"),
+        0x8086 => Some("Intel"),
+        0x10005 => Some("Mesa"),
+        _ => None,
     }
-    let mut name: Array<UInt8> = []
-    for k in 0..Int64(answer[lengthAt]) {
-        name.push(UInt8(answer[nameAt + k / 4] >> Int32(k % 4 * 8) & 255))
+}
+
+/// What the driver says of the device of `id`.
+fn infoOf(id: Int64) -> DeviceInfo {
+    let mut i = 0
+    for k in 0..mostDevices {
+        if id >> k & 1 != 0 {
+            i = k
+        }
     }
-    return Some(Told { kind: answer[kindAt], name: String.fromBytesOr(name, "?") })
+    let answer = told(askTell, i, textName)
+    let memory = bytesAt(answer, memoryAt)
+    let free = bytesAt(answer, freeAt)
+    let kind: DeviceKind = match answer[kindAt] {
+        1 => "integrated",
+        2 => "discrete",
+        3 => "virtual",
+        4 => "software",
+        _ => "other",
+    }
+    return DeviceInfo {
+        name: textOf(answer) ?? "?",
+        kind: kind,
+        largestArray: bytesAt(answer, largestAt),
+        maker: makerOf(Int64(answer[makerAt])),
+        driver: textOf(told(askTell, i, textDriver)),
+        id: textOf(told(askTell, i, textId)),
+        memory: if memory == 0 { None } else { Some(memory) },
+        freeMemory: if free < 0 { None } else { Some(free) },
+    }
 }
 
 /// The devices a program may use, the best first: each that `VYRN_GPU` names by a part of its
 /// name, or else each that is no CPU in disguise, a discrete GPU before any other.
 fn listed() -> Array<Int64> {
-    let named = match told(askNamed, 0) {
-        Some(t) => t.name,
-        None => "",
-    }
+    let named = textOf(told(askNamed, 0, textName)) ?? ""
     let mut discrete: Array<Int64> = []
     let mut rest: Array<Int64> = []
     if named == "off" {
         return discrete
     }
     for i in 0..mostDevices {
-        let Some(t) = told(askTell, i) else {
+        let answer = told(askTell, i, textName)
+        let Some(name) = textOf(answer) else {
             break
         }
-        if named != "" && !t.name.contains(named) || named == "" && t.kind == 0 {
+        if named != "" && !name.contains(named) || named == "" && answer[kindAt] == 4 {
             continue
         }
-        if t.kind == 2 {
+        if answer[kindAt] == 2 {
             discrete.push(1 << i)
         } else {
             rest.push(1 << i)
@@ -128,27 +177,6 @@ fn listed() -> Array<Int64> {
         discrete.push(id)
     }
     return discrete
-}
-
-/// The names of the devices of `id`.
-fn namesOf(id: Int64) -> String {
-    let mut out = ""
-    for i in 0..mostDevices {
-        if id >> i & 1 == 0 {
-            continue
-        }
-        if out != "" {
-            out += " and "
-        }
-        if let Some(t) = told(askTell, i) {
-            out += t.name
-        }
-    }
-    return out
-}
-
-fn isGroup(id: Int64) -> Bool {
-    return id & (id - 1) != 0
 }
 
 fn opens(id: Int64) -> Bool {
@@ -181,19 +209,9 @@ impl Gpu {
         return out
     }
 
-    /// The GPUs of `each` as one device. They share the lanes of each kernel, and a faster GPU
-    /// takes more of them. The results are those of one GPU.
-    fn of(each: Array<Gpu> where value.length > 0) -> Gpu {
-        let mut id = 0
-        for g in each {
-            id = id | g.id
-        }
-        return Gpu { id: id }
-    }
-
-    /// The name its driver gives it.
-    fn name(self) -> String {
-        return namesOf(self.id)
+    /// What its driver says of it.
+    fn info(self) -> DeviceInfo {
+        return infoOf(self.id)
     }
 }
 
@@ -220,18 +238,9 @@ impl FloatGpu {
         return out
     }
 
-    /// The GPUs of `each` as one device, as `Gpu.of` gives it.
-    fn of(each: Array<FloatGpu> where value.length > 0) -> FloatGpu {
-        let mut id = 0
-        for g in each {
-            id = id | g.id
-        }
-        return FloatGpu { id: id }
-    }
-
-    /// The name its driver gives it.
-    fn name(self) -> String {
-        return namesOf(self.id)
+    /// What its driver says of it.
+    fn info(self) -> DeviceInfo {
+        return infoOf(self.id)
     }
 }
 
@@ -251,48 +260,7 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
     for i in 0..n {
         let x = f(i)
     }
-    panic("the GPU did not run a kernel")
-}
-
-/// The run of at most `reduceSize()` elements of `xs` from `at` on folded by `f`; it
-/// has two or more.
-fn someRun<T>(xs: DeviceArray<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
-    let mut run = f(xs[at], xs[at + 1])
-    for i in 2..reduceSize() {
-        if at + i < xs.length {
-            run = f(run, xs[at + i])
-        }
-    }
-    return run
-}
-
-/// `xs` folded by `f` on `dev`, as `reduceRuns` and `reduceEnd` fold an array. No
-/// element of `xs` comes back: a last run of one element is folded there too.
-fn reduceThere<T, D: Kernels>(dev: D, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T {
-    let full = xs.length / reduceSize() * reduceSize()
-    let runs = dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
-    let out = reduceEnd(runs, zero, f)
-    let last: Array<T> = if xs.length - full == 0 {
-        []
-    } else if xs.length - full == 1 {
-        dev.fill(1, i -> f(out, xs[full]))
-    } else {
-        dev.fill(1, i -> f(out, someRun(xs, full, f)))
-    }
-    for x in consume last {
-        return x
-    }
-    return out
-}
-
-/// The run of `xs` from element `at` on folded by `f`, as `reduceRuns` folds it. A
-/// copy of a `T` may allocate, so the last run, which may hold one element, is the CPU's.
-fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
-    let mut run = f(xs[at], xs[at + 1])
-    for i in 2..reduceSize() {
-        run = f(run, xs[at + i])
-    }
-    return run
+    unrun(told(askWhy, 0, textName))
 }
 
 impl Kernels for Gpu {
@@ -315,9 +283,6 @@ impl Kernels for Gpu {
         if !sized(n) {
             return deviceArray([])
         }
-        if isGroup(self.id) {
-            return deviceArray(arraySend(self.fill(n, f), self.id, vulkan))
-        }
         let out = deviceArray(runLanes(n, self.id, stay, f, translated(f, spirv), vulkan))
         if out.length < n {
             rerun(n, f)
@@ -328,9 +293,6 @@ impl Kernels for Gpu {
     fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
         if !sized(n) {
             return started(deviceArray([]))
-        }
-        if isGroup(self.id) {
-            return started(deviceArray(self.fill(n, f)))
         }
         let out = deviceArray(runLanes(n, self.id, later, f, translated(f, spirv), vulkan))
         if out.length < n {
@@ -378,9 +340,6 @@ impl Kernels for FloatGpu {
         if !sized(n) {
             return deviceArray([])
         }
-        if isGroup(self.id) {
-            return deviceArray(arraySend(self.fill(n, f), self.id, vulkan))
-        }
         let out = deviceArray(runLanes(n, self.id, stay, f, translated(f, floatSpirv), vulkan))
         if out.length < n {
             rerun(n, f)
@@ -391,9 +350,6 @@ impl Kernels for FloatGpu {
     fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
         if !sized(n) {
             return started(deviceArray([]))
-        }
-        if isGroup(self.id) {
-            return started(deviceArray(self.fill(n, f)))
         }
         let out = deviceArray(runLanes(n, self.id, later, f, translated(f, floatSpirv), vulkan))
         if out.length < n {
@@ -418,6 +374,51 @@ impl Kernels for FloatGpu {
         let full = xs.length / reduceSize()
         let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
         return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
+    }
+}
+
+// The C shares a kernel among the devices whose bits are set.
+fn together(each: Array<Gpu>) -> Gpu {
+    let mut ids = 0
+    for gpu in each {
+        ids = ids | gpu.id
+    }
+    return Gpu { id: ids }
+}
+
+impl Shares for Gpu {
+    fn fillTogether<T>(each: Array<Gpu>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        return together(each).fill(n, f)
+    }
+
+    fn sendTogether<T>(each: Array<Gpu>, xs: consume Array<T>) -> DeviceArray<T> {
+        return together(each).send(xs)
+    }
+
+    fn lanesTogether(each: Array<Gpu>, n: Int64) -> Turns where value.count == n {
+        return together(each).lanes(n)
+    }
+}
+
+fn floatsTogether(each: Array<FloatGpu>) -> FloatGpu {
+    let mut ids = 0
+    for gpu in each {
+        ids = ids | gpu.id
+    }
+    return FloatGpu { id: ids }
+}
+
+impl Shares for FloatGpu {
+    fn fillTogether<T>(each: Array<FloatGpu>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        return floatsTogether(each).fill(n, f)
+    }
+
+    fn sendTogether<T>(each: Array<FloatGpu>, xs: consume Array<T>) -> DeviceArray<T> {
+        return floatsTogether(each).send(xs)
+    }
+
+    fn lanesTogether(each: Array<FloatGpu>, n: Int64) -> Turns where value.count == n {
+        return floatsTogether(each).lanes(n)
     }
 }
 

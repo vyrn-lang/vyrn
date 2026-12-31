@@ -1,0 +1,579 @@
+/// Windows of the desktop, and what a person does in them.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { Area, Canvas, Color } from "std/draw"
+/// import { Cpu } from "std/kernels"
+/// import { Closed, PointerDown, Window, windowEvents } from "std/window"
+///
+/// fn main() -> Int64 {
+///     let Ok(window) = Window.open("Hello", 320, 200) else {
+///         print("no window")
+///         return 1
+///     }
+///     let mut page = Canvas.of()
+///     let mut on = false
+///     let mut open = true
+///     while open {
+///         for event in windowEvents() {
+///             if let Closed = event.what { open = false }
+///             if let PointerDown(_, _, _) = event.what { on = !on }
+///         }
+///         let (wide, high) = window.size()
+///         page.begin(wide, high, window.scale(), Color.of(0xf3f4f8))
+///         let ink = Color.of(if on { 0x4f46e5 } else { 0xdfe2ea })
+///         page.fill(Area { x: 20.0, y: 20.0, wide: 80.0, high: 40.0 }, ink, 20.0)
+///         window.show(page.paint(Cpu.threads()), page.wide)
+///     }
+///     return 0
+/// }
+/// ```
+///
+/// A window shows an array of pixels, which `std/draw` makes of boxes and text. Each other length
+/// and place is in units, the same size to the eye on every screen, and `window.scale()` is how
+/// many pixels a unit takes.
+///
+/// The windows are SDL's, version 3.4 or later, which a program finds beside itself or among the
+/// system's libraries when it opens its first window. A native program and `vyrn run` open
+/// windows, a page and a wasm module do not.
+
+import { assertEq } from "std/assert"
+
+extern "window" fn vyrn_window_start() -> Int32
+extern "window" fn vyrn_window_error() -> Array<UInt8>
+extern "window" fn vyrn_window_open(title: String, w: Int32, h: Int32, resizable: Bool) -> Int64
+extern "window" fn vyrn_window_close(id: Int64)
+extern "window" fn vyrn_window_show(id: Int64, pixels: Array<UInt32>, w: Int32, h: Int32) -> Bool
+extern "window" fn vyrn_window_tell(id: Int64, what: Int32) -> Float64
+extern "window" fn vyrn_window_title(id: Int64, title: String) -> Bool
+extern "window" fn vyrn_window_full(id: Int64, on: Bool) -> Bool
+extern "window" fn vyrn_window_typing(id: Int64, on: Bool) -> Bool
+extern "window" fn vyrn_window_caret(id: Int64, x: Float64, y: Float64, w: Float64, h: Float64) -> Bool
+extern "window" fn vyrn_window_icon(id: Int64, pixels: Array<UInt32>, w: Int32, h: Int32) -> Bool
+extern "window" fn vyrn_window_next(wait: Int64, words: modify Array<Int64>, at: modify Array<Float64>) -> Int32
+extern "window" fn vyrn_window_text() -> Array<UInt8>
+extern "window" fn vyrn_window_path(i: Int64) -> Array<UInt8>
+extern "window" fn vyrn_window_pads() -> Bool
+extern "window" fn vyrn_window_rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool
+extern "window" fn vyrn_window_tilts(pad: Int64, on: Bool) -> Bool
+extern "window" fn vyrn_window_ask(id: Int64, what: Int32, kinds: String, at: String, many: Bool) -> Bool
+extern "window" fn vyrn_window_tray(pixels: Array<UInt32>, w: Int32, h: Int32, tip: String, entries: String) -> Bool
+extern "window" fn vyrn_window_tray_menu(entries: String) -> Bool
+extern "window" fn vyrn_window_tray_end()
+extern "window" fn vyrn_window_cursor(shape: Int32) -> Bool
+extern "window" fn vyrn_window_dark() -> Bool
+extern "window" fn vyrn_window_copy(text: String) -> Bool
+extern "window" fn vyrn_window_paste() -> Array<UInt8>
+
+/// The machine has no SDL 3.
+export type NoWindowLibrary = {}
+
+/// The machine has no screen the program may use, and why.
+export type NoScreen = { export why: String }
+
+/// The system refused the window, and why.
+export type WindowRefused = { export why: String }
+
+export type WindowError = NoWindowLibrary | NoScreen | WindowRefused
+
+impl Show for WindowError {
+    fn toString(self) -> String {
+        return match self {
+            NoWindowLibrary => "SDL 3 is not installed and not beside the program",
+            NoScreen(why) => "no screen: \{why}",
+            WindowRefused(why) => "the system refused it: \{why}",
+        }
+    }
+}
+
+/// A window. Its release closes it.
+export type Window = { at: Int64 }
+
+impl Owned for Window {
+    fn release(consume self) {
+        vyrn_window_close(self.at)
+    }
+}
+
+/// The user asks to close the window, or to end the program. The window stays until the program
+/// releases it.
+export type Closed = {}
+
+/// The window has a new size or scale, or its first.
+export type Resized = { export wide: Float64, export high: Float64, export scale: Float64 }
+
+/// The window's keys go to this program from now on, or no longer.
+export type Focused = { export on: Bool }
+
+/// The user turned the system dark or light.
+export type Themed = { export dark: Bool }
+
+/// The keys that change what others do. `system` is the Windows key, or Command on a Mac.
+export type Modifiers = { export shift: Bool, export control: Bool, export alt: Bool, export system: Bool }
+
+/// The place of a key, by what a US keyboard has there. These are the names of `KeyboardEvent.code`,
+/// and `"Unidentified"` is any other key. A comparison with a name that is not here does not compile.
+export type KeyPlace = String where value =~ "Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|(Control|Shift|Alt|Meta)(Left|Right)|Enter|Escape|Backspace|Tab|Space|Minus|Equal|Bracket(Left|Right)|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|CapsLock|PrintScreen|ScrollLock|Pause|Insert|Home|PageUp|Delete|End|PageDown|NumLock|Numpad([0-9]|Divide|Multiply|Subtract|Add|Enter|Decimal|Equal)|IntlBackslash|ContextMenu|Power|Unidentified"
+
+/// A key went down. `key` is what it means to this user, `"a"`, `"?"` or `"ArrowLeft"`, and `code` is
+/// its place. `again` is true for a key that is held.
+export type KeyDown = { export key: String, export code: KeyPlace, export with: Modifiers, export again: Bool }
+
+/// A key went up.
+export type KeyUp = { export key: String, export code: KeyPlace, export with: Modifiers }
+
+/// The user wrote `text`, by keys or an input method.
+export type Typed = { export text: String }
+
+/// An input method composes `text`, which is not written yet: the program shows it where the
+/// caret is. An empty one ends it.
+export type Composing = { export text: String }
+
+export type Mouse = {}
+export type Finger = {}
+export type Pen = {}
+
+/// What points at the window.
+export type PointerKind = Mouse | Finger | Pen
+
+/// A mouse, a finger or a pen at a place. Each finger has an `id` of its own while it is down.
+/// `pressure` is 0 to 1, and 0.5 for a pressed button.
+export type Pointer = { export kind: PointerKind, export id: Int64, export x: Float64, export y: Float64, export pressure: Float64 }
+
+export type PointerMoved = { export pointer: Pointer }
+
+/// `button` is 1 for the left one, 2 for the middle and 3 for the right. `clicks` is 2 for the
+/// second press of a double click.
+export type PointerDown = { export pointer: Pointer, export button: Int64, export clicks: Int64 }
+
+export type PointerUp = { export pointer: Pointer, export button: Int64, export clicks: Int64 }
+
+/// The pointer left the window, or the system took the touch away.
+export type PointerLeft = { export pointer: Pointer }
+
+/// The user scrolled at a place by lines to the right and down. A touchpad gives parts of a line.
+export type Scrolled = { export x: Float64, export y: Float64, export right: Float64, export down: Float64 }
+
+/// The user dropped the file of `path` on the window. A folder is one too.
+export type FileDropped = { export path: String, export x: Float64, export y: Float64 }
+
+export type TextDropped = { export text: String, export x: Float64, export y: Float64 }
+
+/// A gamepad was connected. `pad` is its number in every event of it.
+export type PadAdded = { export pad: Int64, export name: String }
+
+export type PadRemoved = { export pad: Int64 }
+
+/// A button of a gamepad, by its place on a pad of any maker. The four on the right are `"south"`,
+/// `"east"`, `"west"` and `"north"`, which are A, B, X and Y of an Xbox pad.
+export type PadButton = String where value =~ "south|east|west|north|back|guide|start|(left|right)-(stick|shoulder)|up|down|left|right|share|(left|right)-paddle-[12]|touchpad|other"
+
+/// A direction of a stick, or a trigger.
+export type PadAxis = String where value =~ "(left|right)-[xy]|(left|right)-trigger|other"
+
+/// A button went down or up.
+export type PadPressed = { export pad: Int64, export button: PadButton, export down: Bool }
+
+/// A stick or a trigger moved. `to` is -1 for left and up and 1 for right and down, and 0 to 1 for a
+/// trigger.
+export type PadMoved = { export pad: Int64, export axis: PadAxis, export to: Float64 }
+
+/// A finger on the touchpad of a gamepad, at parts of its width and height.
+export type PadTouched = { export pad: Int64, export finger: Int64, export down: Bool, export x: Float64, export y: Float64, export pressure: Float64 }
+
+/// How a gamepad turns, in radians a second around its three axes.
+export type PadTurned = { export pad: Int64, export x: Float64, export y: Float64, export z: Float64 }
+
+/// What pushes a gamepad along its three axes, in meters a second squared, gravity included.
+export type PadPushed = { export pad: Int64, export x: Float64, export y: Float64, export z: Float64 }
+
+/// The answer to `askFiles`, `askSave` or `askFolder`: an empty list if the user cancelled.
+export type FilesChosen = { export paths: Array<String> }
+
+/// The system could show no dialog for files.
+export type NoFileDialog = {}
+
+/// The user chose the entry at place `entry` of the tray's menu. `on` is whether it is checked now.
+export type TrayChosen = { export entry: Int64, export on: Bool }
+
+export type WindowInput = Closed | Resized | Focused | Themed | KeyDown | KeyUp | Typed | Composing | PointerMoved
+| PointerDown | PointerUp | PointerLeft | Scrolled | FileDropped | TextDropped | PadAdded | PadRemoved | PadPressed
+| PadMoved | PadTouched | PadTurned | PadPushed | FilesChosen | NoFileDialog | TrayChosen
+
+/// What happened, and in which window: its `id()`, or 0 for the whole program.
+export type WindowEvent = { export window: Int64, export what: WindowInput }
+
+/// What a dialog for files lists: a name for the user and the endings of such files, as in
+/// `FileKind { name: "Pictures", endings: ["png", "jpg"] }`. The ending `"*"` is every file.
+export type FileKind = { export name: String, export endings: Array<String> }
+
+/// An entry of the tray's menu. `checked` is `None` for one that is never checked. An empty
+/// `label` is a rule between entries.
+export type TrayEntry = { export label: String, export checked: Option<Bool>, export enabled: Bool }
+
+/// The names of `PadPressed` in SDL's order.
+let buttons: Array<PadButton> = [
+    "south", "east", "west", "north", "back", "guide", "start", "left-stick", "right-stick", "left-shoulder",
+    "right-shoulder", "up", "down", "left", "right", "share", "right-paddle-1", "left-paddle-1", "right-paddle-2",
+    "left-paddle-2", "touchpad",
+]
+
+/// The names of `PadMoved` in SDL's order.
+let axes: Array<PadAxis> = ["left-x", "left-y", "right-x", "right-y", "left-trigger", "right-trigger"]
+
+/// The values of `PointerShape` in SDL's order.
+let shapes: Array<String> = [
+    "default", "text", "wait", "crosshair", "progress", "nwse-resize", "nesw-resize", "ew-resize", "ns-resize",
+    "move", "not-allowed", "pointer",
+]
+
+fn why() -> String {
+    return String.fromBytesOr(vyrn_window_error(), "the system's reason is not UTF-8")
+}
+
+impl Window {
+    /// A window titled `title`, whose inside is `wide` by `high` units. The window appears with its first picture.
+    fn open(title: String, wide: Int64 where value > 0, high: Int64 where value > 0, resizable: Bool = true) -> Result<Window, WindowError> {
+        let ready = vyrn_window_start()
+        if ready == 0 {
+            return Err(NoWindowLibrary {})
+        }
+        if ready < 0 {
+            return Err(NoScreen { why: why() })
+        }
+        let id = vyrn_window_open(title, Int32(wide), Int32(high), resizable)
+        if id == 0 {
+            return Err(WindowRefused { why: why() })
+        }
+        return Ok(Window { at: id })
+    }
+
+    /// The number the window's events have.
+    fn id(self) -> Int64 { return self.at }
+
+    /// How many units its inside is wide and high.
+    fn size(self) -> (Float64, Float64) {
+        return (vyrn_window_tell(self.at, 0), vyrn_window_tell(self.at, 1))
+    }
+
+    /// How many pixels a unit takes on the screen the window is on: 1, or 1.5 or 2 on a dense one.
+    fn scale(self) -> Float64 { return vyrn_window_tell(self.at, 2) }
+
+    /// Shows `pixels`, each `0xRRGGBB`, in rows of `wide`. The picture stays until the next. It
+    /// is stretched if the window has another size. This waits for the screen, so a program that
+    /// draws without a pause draws once for each picture the screen shows.
+    fn show(self, pixels: Array<UInt32>, wide: Int64 where value > 0) -> Bool {
+        return vyrn_window_show(self.at, pixels, Int32(wide), Int32(pixels.length / wide))
+    }
+
+    fn setTitle(self, title: String) -> Bool { return vyrn_window_title(self.at, title) }
+
+    /// Gives the window the whole screen, or takes it back.
+    fn setFullScreen(self, on: Bool) -> Bool { return vyrn_window_full(self.at, on) }
+
+    /// The window's icon: pixels of `0xAARRGGBB`, in rows of `wide`.
+    fn setIcon(self, pixels: Array<UInt32>, wide: Int64 where value > 0) -> Bool {
+        return vyrn_window_icon(self.at, pixels, Int32(wide), Int32(pixels.length / wide))
+    }
+
+    /// Whether keys write text, as they do at first. A game turns it off, so that an input
+    /// method leaves its keys alone.
+    fn setTyping(self, on: Bool) -> Bool { return vyrn_window_typing(self.at, on) }
+
+    /// Says where the caret is, so that an input method opens its list beside it.
+    fn setCaret(self, x: Float64, y: Float64, wide: Float64, high: Float64) -> Bool {
+        return vyrn_window_caret(self.at, x, y, wide, high)
+    }
+
+    /// Asks the user for a file to open, or for several with `many`. The program goes on, and
+    /// the answer is the event `FilesChosen` of this window. `kinds` may be empty, and `from` is a
+    /// path the dialog begins at.
+    fn askFiles(self, kinds: Array<FileKind>, many: Bool = false, from: String = "") -> Bool {
+        return vyrn_window_ask(self.at, 0, listed(kinds), from, many)
+    }
+
+    /// Asks the user where to save a file. `from` may name it.
+    fn askSave(self, kinds: Array<FileKind>, from: String = "") -> Bool {
+        return vyrn_window_ask(self.at, 1, listed(kinds), from, false)
+    }
+
+    /// Asks the user for a folder.
+    fn askFolder(self, from: String = "") -> Bool {
+        return vyrn_window_ask(self.at, 2, "", from, false)
+    }
+}
+
+/// `text` on one line, as `window.h` lists it.
+fn flat(text: String) -> String { return text.replace("\n", " ").replace("\t", " ") }
+
+fn listed(kinds: Array<FileKind>) -> String {
+    let mut out = ""
+    for k in kinds {
+        out += "\{flat(k.name)}\t\{flat(String.join(k.endings, ";"))}\n"
+    }
+    return out
+}
+
+fn marked(entries: Array<TrayEntry>) -> String {
+    let mut out = ""
+    for e in entries {
+        let mut mark = " "
+        if let Some(on) = e.checked {
+            mark = if on { "x" } else { "o" }
+        }
+        if !e.enabled {
+            mark = "."
+        }
+        if e.label == "" {
+            mark = "-"
+        }
+        out += "\{mark}\{flat(e.label)}\n"
+    }
+    return out
+}
+
+/// The program's icon in the system's tray. A program has one, and it is there for as long as this value
+/// is: keep it in a name.
+export type Tray = { shown: Bool }
+
+impl Owned for Tray {
+    fn release(consume self) { vyrn_window_tray_end() }
+}
+
+impl Tray {
+    /// Shows an icon of `0xAARRGGBB` pixels in rows of `wide`, with `tip` for a pointer that rests on
+    /// it and a menu of `entries`. On Linux it needs GTK 3 and the library of app indicators.
+    fn open(pixels: Array<UInt32>, wide: Int64 where value > 0, tip: String, entries: Array<TrayEntry>) -> Result<Tray, WindowError> {
+        let ready = vyrn_window_start()
+        if ready == 0 {
+            return Err(NoWindowLibrary {})
+        }
+        if ready < 0 {
+            return Err(NoScreen { why: why() })
+        }
+        if !vyrn_window_tray(pixels, Int32(wide), Int32(pixels.length / wide), tip, marked(entries)) {
+            return Err(WindowRefused { why: why() })
+        }
+        return Ok(Tray { shown: true })
+    }
+
+    /// Gives the menu other entries.
+    fn setEntries(self, entries: Array<TrayEntry>) -> Bool { return vyrn_window_tray_menu(marked(entries)) }
+}
+
+/// Adds gamepads to `windowEvents` from here on, first a `PadAdded` for each connected one.
+export fn useGamepads() -> Bool { return vyrn_window_start() == 1 && vyrn_window_pads() }
+
+/// Shakes gamepad `pad` for `ms` milliseconds with its heavy and its light motor, each 0 to 1.
+export fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_rumble(pad, heavy, light, ms)
+}
+
+/// Turns the events `PadTurned` and `PadPushed` of gamepad `pad` on or off. It is false for a pad
+/// without motion sensors.
+export fn setMotion(pad: Int64, on: Bool) -> Bool { return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on) }
+
+/// What happened in the program's windows since the last call. If nothing did, it waits for up
+/// to `within` milliseconds, or without an end if `within` is below 0. Of moves and sizes that
+/// follow each other only the last is kept.
+export fn windowEvents(within: Int64 = -1) -> Array<WindowEvent> {
+    let mut out: Array<WindowEvent> = []
+    if vyrn_window_start() < 1 {
+        return out
+    }
+    let mut words = [0, 0, 0, 0, 0, 0]
+    let mut at = [0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut wait = within
+    while true {
+        let kind = vyrn_window_next(wait, words, at)
+        if kind == 0 {
+            break
+        }
+        let next = WindowEvent { window: words[0], what: inputOf(Int64(kind), words, at) }
+        if out.length > 0 && replaces(next, out[out.length - 1]) {
+            out.pop()
+        }
+        out.push(next)
+        wait = 0
+    }
+    return out
+}
+
+/// Whether `next` leaves nothing to know of `last`.
+fn replaces(next: WindowEvent, last: WindowEvent) -> Bool {
+    if next.window != last.window {
+        return false
+    }
+    if let PointerMoved(p) = next.what {
+        if let PointerMoved(q) = last.what {
+            return p.id == q.id && p.kind == q.kind
+        }
+    }
+    if let PadMoved(pad, axis, _) = next.what {
+        if let PadMoved(other, was, _) = last.what {
+            return pad == other && axis == was
+        }
+    }
+    if let Resized(_, _, _) = next.what {
+        if let Resized(_, _, _) = last.what {
+            return true
+        }
+    }
+    return false
+}
+
+/// The event of `kind` (`window.h`).
+fn inputOf(kind: Int64, words: Array<Int64>, at: Array<Float64>) -> WindowInput {
+    let text = if kind >= 5 && kind <= 8 || kind >= 14 && kind <= 16 { String.fromBytesOr(vyrn_window_text(), "") } else { "" }
+    let pointer = Pointer { kind: if words[2] == 0 { Mouse {} } else if words[2] == 1 { Finger {} } else { Pen {} }, id: words[1], x: at[0], y: at[1], pressure: at[2] }
+    let with = Modifiers { shift: words[3] & 1 != 0, control: words[3] & 2 != 0, alt: words[3] & 4 != 0, system: words[3] & 8 != 0 }
+    return match kind {
+        1 => Closed {},
+        2 => Resized { wide: at[0], high: at[1], scale: at[2] },
+        3 => Focused { on: words[1] != 0 },
+        4 => Themed { dark: words[1] != 0 },
+        5 => KeyDown { key: keyOf(words[1], text), code: codeOf(words[1]), with: with, again: words[4] != 0 },
+        6 => KeyUp { key: keyOf(words[1], text), code: codeOf(words[1]), with: with },
+        7 => Typed { text: text },
+        8 => Composing { text: text },
+        9 => PointerMoved { pointer: pointer },
+        10 => PointerDown { pointer: pointer, button: words[3], clicks: words[4] },
+        11 => PointerUp { pointer: pointer, button: words[3], clicks: words[4] },
+        12 => PointerLeft { pointer: pointer },
+        13 => Scrolled { x: at[0], y: at[1], right: at[2], down: at[3] },
+        14 => FileDropped { path: text, x: at[0], y: at[1] },
+        15 => TextDropped { text: text, x: at[0], y: at[1] },
+        16 => PadAdded { pad: words[1], name: text },
+        17 => PadRemoved { pad: words[1] },
+        18 => PadPressed { pad: words[1], button: named(buttons, words[2]) ?? "other", down: words[3] != 0 },
+        19 => PadMoved { pad: words[1], axis: named(axes, words[2]) ?? "other", to: at[0] },
+        20 => PadTouched { pad: words[1], finger: words[2], down: words[3] != 0, x: at[0], y: at[1], pressure: at[2] },
+        21 => tilted(words, at),
+        22 => if words[1] < 0 { NoFileDialog {} } else { FilesChosen { paths: chosen(words[1]) } },
+        _ => TrayChosen { entry: words[1], on: words[2] != 0 },
+    }
+}
+
+fn tilted(words: Array<Int64>, at: Array<Float64>) -> WindowInput {
+    if words[2] != 0 {
+        return PadTurned { pad: words[1], x: at[0], y: at[1], z: at[2] }
+    }
+    return PadPushed { pad: words[1], x: at[0], y: at[1], z: at[2] }
+}
+
+/// Name `i` of a list.
+fn named<T>(names: Array<T>, i: Int64) -> Option<T> {
+    return if i >= 0 && i < names.length { Some(names[i].copy()) } else { None }
+}
+
+/// The paths of the last answer of a dialog. One that is not UTF-8 is left out.
+fn chosen(count: Int64) -> Array<String> {
+    let mut out: Array<String> = []
+    for i in 0..count {
+        let path = String.fromBytesOr(vyrn_window_path(i), "")
+        if path != "" {
+            out.push(path)
+        }
+    }
+    return out
+}
+
+/// The places of the keys from USB usage 4 on.
+let places: Array<KeyPlace> = [
+    "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL",
+    "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX",
+    "KeyY", "KeyZ", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8",
+    "Digit9", "Digit0", "Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal", "BracketLeft",
+    "BracketRight", "Backslash", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period",
+    "Slash", "CapsLock", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "PrintScreen", "ScrollLock", "Pause", "Insert", "Home", "PageUp", "Delete", "End", "PageDown",
+    "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "NumLock", "NumpadDivide", "NumpadMultiply",
+    "NumpadSubtract", "NumpadAdd", "NumpadEnter", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5",
+    "Numpad6", "Numpad7", "Numpad8", "Numpad9", "Numpad0", "NumpadDecimal", "IntlBackslash",
+    "ContextMenu", "Power", "NumpadEqual", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
+    "F21", "F22", "F23", "F24",
+]
+
+/// The keys from usage 224 on.
+let sides: Array<KeyPlace> = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight"]
+
+/// The place of the key of USB usage `usage`.
+fn codeOf(usage: Int64) -> KeyPlace {
+    let name = if usage >= 224 { named(sides, usage - 224) } else { named(places, usage - 4) }
+    return name ?? "Unidentified"
+}
+
+/// What the key at `usage` means, which writes `text` or nothing.
+fn keyOf(usage: Int64, text: String) -> String {
+    if text != "" {
+        return text.copy()
+    }
+    let code: String = codeOf(usage)
+    if usage >= 224 {
+        return code.replace("Left", "").replace("Right", "")
+    }
+    if usage >= 84 && usage < 100 || usage == 103 {
+        return ["/", "*", "-", "+", "Enter", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", "", "", "", "="][usage - 84]
+    }
+    return code
+}
+
+/// The shape of a pointer, by its name in CSS.
+export type PointerShape = String where value =~ "default|text|wait|crosshair|progress|nwse-resize|nesw-resize|ew-resize|ns-resize|move|not-allowed|pointer"
+
+/// Gives the pointer the shape `shape`.
+export fn setPointerShape(shape: PointerShape) -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_cursor(Int32(shapes.indexOf(shape) ?? 0))
+}
+
+/// Whether the user's system is dark.
+export fn isDark() -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_dark()
+}
+
+/// Puts `text` on the clipboard.
+export fn copyText(text: String) -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_copy(text)
+}
+
+/// The text on the clipboard, empty if it holds none.
+export fn pastedText() -> String {
+    if vyrn_window_start() < 1 {
+        return ""
+    }
+    return String.fromBytesOr(vyrn_window_paste(), "")
+}
+
+test "a gamepad, a dialog and the tray arrive as events" {
+    let none = [0.0, 0.0, 0.0]
+    assertEq("\{inputOf(18, [0, 3, 9, 1], none)}", "PadPressed { pad: 3, button: left-shoulder, down: true }")
+    assertEq("\{inputOf(18, [0, 3, 25, 0], none)}", "PadPressed { pad: 3, button: other, down: false }")
+    assertEq("\{inputOf(19, [0, 3, 5, 0], [0.5, 0.0, 0.0])}", "PadMoved { pad: 3, axis: right-trigger, to: 0.5 }")
+    assertEq("\{inputOf(21, [0, 3, 1, 0], none)}", "PadTurned { pad: 3, x: 0.0, y: 0.0, z: 0.0 }")
+    assertEq("\{inputOf(22, [2, -1, 0, 0], none)}", "NoFileDialog")
+    assertEq("\{inputOf(23, [0, 3, 1, 0], none)}", "TrayChosen { entry: 3, on: true }")
+}
+
+test "names with a tab or an end of line stay one entry" {
+    assertEq(listed([FileKind { name: "All\tfiles", endings: ["png", "jpg"] }]), "All files\tpng;jpg\n")
+    let on = TrayEntry { label: "Sound\non", checked: Some(true), enabled: true }
+    let rule = TrayEntry { label: "", checked: None, enabled: true }
+    let grey = TrayEntry { label: "Quit", checked: None, enabled: false }
+    assertEq(marked([on, rule, grey]), "xSound on\n-\n.Quit\n")
+}
+
+test "a key has the names a page gives it" {
+    assertEq(codeOf(4), "KeyA")
+    assertEq(codeOf(39), "Digit0")
+    assertEq(codeOf(80), "ArrowLeft")
+    assertEq(codeOf(103), "NumpadEqual")
+    assertEq(codeOf(104), "F13")
+    assertEq(codeOf(229), "ShiftRight")
+    assertEq(codeOf(300), "Unidentified")
+    assertEq(keyOf(4, "q"), "q")
+    assertEq(keyOf(20, "й"), "й")
+    assertEq(keyOf(40, ""), "Enter")
+    assertEq(keyOf(80, ""), "ArrowLeft")
+    assertEq(keyOf(87, ""), "+")
+    assertEq(keyOf(225, ""), "Shift")
+}

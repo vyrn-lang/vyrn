@@ -799,7 +799,7 @@ fn refused<T>(d: Diagnostic) -> Result<T, Gap> {
 /// The emitter answers each from the row alone
 /// (`vyrn_codegen::direct::Fn_::core_call`), so a name added here needs an
 /// emission there. The codegen test `builtin_rows_all_emit` refuses a
-/// [`Spec::Typed`] row with no instruction.
+/// [`Spec::Bits`] row with no instruction.
 pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
     static ROWS: std::sync::OnceLock<Vec<(&'static str, Spec)>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
@@ -12589,7 +12589,7 @@ fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
 }
 
 /// How many arguments a call row lists for a `fn` argument bound to `t`.
-fn forwards(t: &Target) -> usize {
+pub(crate) fn forwards(t: &Target) -> usize {
     match t {
         Target::Lambda(_, captures, ..) => captures.len(),
         Target::Value(_) => 1,

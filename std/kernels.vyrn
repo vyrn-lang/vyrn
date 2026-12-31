@@ -37,6 +37,29 @@ export protocol Kernels {
     fn lanes(self, n: Int64) -> Turns where value.count == n
 }
 
+/// How a device is attached to the machine: `"other"` if its driver does not say.
+export type DeviceKind = "discrete" | "integrated" | "virtual" | "software" | "other"
+
+/// What a device says of itself. It says nothing about what a kernel may use: the device's type
+/// does.
+export type DeviceInfo = {
+    /// The name its driver gives it.
+    export name: String,
+    export kind: DeviceKind,
+    /// The bytes of the largest array a kernel can read or return.
+    export largestArray: Int64,
+    /// The company that made it; `None` if std does not know its number.
+    export maker: Option<String>,
+    /// The driver and its version, as the driver writes them.
+    export driver: Option<String>,
+    /// A name that is the same after a restart, unless the card moved to another slot.
+    export id: Option<String>,
+    /// The bytes of its largest memory. An integrated device shares it with the CPU.
+    export memory: Option<Int64>,
+    /// The bytes of it the program may still take. Other programs change it.
+    export freeMemory: Option<Int64>,
+}
+
 /// The turns of a loop that may run at once: at most 2^31, so that an index computed from a
 /// turn's number does not wrap.
 export type Turns = { export count: Int64 where value <= 2147483648, jobs: Int64 }
@@ -225,6 +248,106 @@ export fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc +
         out = f(out, x)
     }
     return out
+}
+
+/// The run of at most `reduceSize()` elements of `xs` from `at` on folded by `f`; it
+/// has two or more.
+fn someRun<T>(xs: DeviceArray<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = f(xs[at], xs[at + 1])
+    for i in 2..reduceSize() {
+        if at + i < xs.length {
+            run = f(run, xs[at + i])
+        }
+    }
+    return run
+}
+
+/// `xs` folded by `f` on `dev`, as `reduceRuns` and `reduceEnd` fold an array. No
+/// element of `xs` comes back: a last run of one element is folded there too.
+export to "std/gpu" fn reduceThere<T, D: Kernels>(dev: D, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T {
+    let full = xs.length / reduceSize() * reduceSize()
+    let runs = dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
+    let out = reduceEnd(runs, zero, f)
+    let last: Array<T> = if xs.length - full == 0 {
+        []
+    } else if xs.length - full == 1 {
+        dev.fill(1, i -> f(out, xs[full]))
+    } else {
+        dev.fill(1, i -> f(out, someRun(xs, full, f)))
+    }
+    for x in consume last {
+        return x
+    }
+    return out
+}
+
+/// The run of `xs` from element `at` on folded by `f`, as `reduceRuns` folds it. A
+/// copy of a `T` may allocate, so the last run, which may hold one element, is the CPU's.
+export to "std/gpu" fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = f(xs[at], xs[at + 1])
+    for i in 2..reduceSize() {
+        run = f(run, xs[at + i])
+    }
+    return run
+}
+
+/// A device that can share one kernel with others of its type. Each member is one of `Kernels`
+/// for all of `each` together, and gives what one of them would.
+export protocol Shares: Kernels {
+    fn fillTogether<T>(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>
+    fn sendTogether<T>(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>
+    fn lanesTogether(each: Array<Self>, n: Int64) -> Turns where value.count == n
+}
+
+/// Devices of one type that run each kernel together. A faster one takes more of the lanes, and
+/// the results are those of one device.
+export type DeviceGroup<D: Shares> = { each: Array<D> }
+
+impl<D: Shares> DeviceGroup<D> {
+    fn of(each: Array<D> where value.length > 0) -> DeviceGroup<D> {
+        return DeviceGroup { each: each.copy() }
+    }
+
+    /// The devices in it.
+    fn devices(read self) -> Array<D> {
+        return self.each.copy()
+    }
+}
+
+impl<D: Shares> Kernels for DeviceGroup<D> {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return D.lanesTogether(self.each, n)
+    }
+
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        return D.fillTogether(self.each, n, f)
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
+        return self.send(self.fill(n, f))
+    }
+
+    fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
+        return started(deviceArray(self.fill(n, f)))
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return D.sendTogether(self.each, xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
+        return reduceThere(self, xs, zero, f)
+    }
+
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
+        return self.fill(xs.length, i -> f(xs[i]))
+    }
+
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
+        let full = xs.length / reduceSize()
+        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
+    }
 }
 
 /// The CPU as a device.
