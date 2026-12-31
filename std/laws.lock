@@ -160,6 +160,7 @@ fetch	fetchText
 float32	Float32.sqrt
 float64	Float64.sqrt
 fncode	translated
+fncode	translates
 fncode	translation
 fncode	refused
 forms	formOf
@@ -186,6 +187,7 @@ gpu	runLanes
 gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
+gpu	sharedDevice
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -626,6 +628,8 @@ places	abandon
 places	close
 places	allocate
 places	release
+png	readPng	most: value >= 0
+png	png	across: value > 0
 process	hostProcess
 process	runCommand
 process	exit
@@ -739,6 +743,11 @@ scan	quotedString
 scan	until
 scan	untilStr
 scan	balanced
+scene	runLanes
+scene	ink
+scene	nothing
+scene	solid
+scene	flat
 screen	showView
 screen	renderAgain
 screen	screenHtml
@@ -803,7 +812,8 @@ slots	capacity
 slots	handles
 snapshot	assertSnapshot
 spirv	spirv
-spirv	floatSpirv
+spirv	shader
+spirv	shaders
 sql	sql
 sql	listed
 sql	sqlName
@@ -1002,6 +1012,9 @@ uikit	initials
 uint64	UIntN.clz
 uint64	UIntN.ctz
 uint64	UIntN.popcount
+vector	vec2
+vector	vec3
+vector	vec4
 viewstate	stateOf
 viewstate	shownState
 viewstate	keepState
@@ -1070,6 +1083,10 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+window	native
+window	pixelsOf
+window	lightOf
+window	windowReason
 window	useGamepads
 window	rumble
 window	setMotion

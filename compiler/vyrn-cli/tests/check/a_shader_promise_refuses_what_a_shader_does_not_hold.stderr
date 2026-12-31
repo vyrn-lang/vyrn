@@ -1,1 +1,2 @@
 a_shader_promise_refuses_what_a_shader_does_not_hold.vyrn:8:0: `fog` breaks its `where` clause: a device cannot run `fog`: it has a `Float64`, which no kernel holds, at line 9
+a_shader_promise_refuses_what_a_shader_does_not_hold.vyrn:17:0: `patched` breaks its `where` clause: a device cannot run `patched`: it has a slope, or a picture read by slopes, inside an `if` or after one that returns, where the pixels beside this one may be elsewhere. Take it before that `if`, or read the picture with `sharp`, at line 19
