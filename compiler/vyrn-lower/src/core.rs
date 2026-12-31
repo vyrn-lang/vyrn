@@ -7009,7 +7009,7 @@ impl<'a> Builder<'a> {
         if g.type_params.is_empty() {
             return Some(Vec::new());
         }
-        let mut subst = crate::member_args(g, args, ret, checked);
+        let mut subst = crate::member_args(g, args, ret, checked, self.proto.types());
         subst.extend(
             on.into_iter()
                 .flatten()
@@ -11114,7 +11114,13 @@ impl<'a> Builder<'a> {
             return gap("a `?` on a type with no `Fallible` impl", line);
         };
         let failure_ty = self.declared(&failure_name).map(|(_, g)| {
-            let solved = crate::member_args(g, [Some(Cow::Borrowed(&ity))], None, &[]);
+            let solved = crate::member_args(
+                g,
+                [Some(Cow::Borrowed(&ity))],
+                None,
+                &[],
+                self.proto.types(),
+            );
             vyrn_frontend::types::substitute(&g.ret, &solved)
         });
         let failure_ty = failure_ty.unwrap_or(Type::Unit);

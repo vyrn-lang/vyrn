@@ -1708,7 +1708,7 @@ examples/protocol.vyrn	Bool.pretty	yes	no, the result is String, no integer, Flo
 examples/protocol.vyrn	String.pretty	yes	no, its effect set is alloc
 examples/protocol.vyrn	Option.pretty	yes	no, its effect set is alloc
 examples/protocol.vyrn	describe	yes	no, its effect set is alloc
-examples/protocol_base.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output
+examples/protocol_base.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output, trap
 examples/protocol_base.vyrn	String.label	yes	no, its effect set is alloc
 examples/protocol_base.vyrn	Loud.label	yes	no, its effect set is alloc
 examples/protocol_base.vyrn	where$pFew	yes	yes, emulated Int64

@@ -664,10 +664,19 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the member of its role a builtin's call runs on its argument
     /// `a`, where the impl is generic: only that member has an instance.
     fn argument_member(&mut self, role: vyrn_frontend::prelude::Role, a: &Expr) {
+        let own = |t: &Type| {
+            vyrn_frontend::types::type_key(t).and_then(|k| self.impls.get(role.name(), &k))
+        };
+        // A type over another without the impl answers with that type's.
+        let base = |t: &Type| match t {
+            Type::Named(_) if own(t).is_none() => {
+                Some(vyrn_frontend::types::resolved(t, self.decls).into_owned())
+            }
+            _ => None,
+        };
         let generic = |t: &Type| {
-            vyrn_frontend::types::type_key(t)
-                .and_then(|k| self.impls.get(role.name(), &k))
-                .is_some_and(|i| !i.type_params.is_empty())
+            let over = base(t);
+            own(over.as_ref().unwrap_or(t)).is_some_and(|i| !i.type_params.is_empty())
         };
         // The written type answers without a copy unless a parameter heads it.
         let ty = match self.recorded.node_types.get(&a.id()) {
@@ -678,6 +687,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             _ => None,
         };
         if let Some(ty) = ty {
+            let ty = base(&ty).unwrap_or(ty);
             self.member_instance(role, 0, &ty);
         }
     }
@@ -724,9 +734,13 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let mut solved = HashMap::new();
-        vyrn_frontend::types::solve_param(&imp.ty, &l, &mut solved);
+        let mut solve = |p, a| {
+            let a = vyrn_frontend::types::taken_as(p, a, self.decls);
+            vyrn_frontend::types::solve_param(p, &a, &mut solved);
+        };
+        solve(&imp.ty, &l);
         for p in f.operands() {
-            vyrn_frontend::types::solve_param(&p.ty, &r, &mut solved);
+            solve(&p.ty, &r);
         }
         if let Some(callee) = imp.member(&f.name) {
             self.calls.push((callee, solved));
@@ -750,7 +764,8 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let mut solved = HashMap::new();
-        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+        let on = vyrn_frontend::types::taken_as(&imp.ty, &ty, self.decls);
+        vyrn_frontend::types::solve_param(&imp.ty, &on, &mut solved);
         if let Some(callee) = imp.member(&f.name) {
             self.calls.push((callee, solved));
         }
@@ -815,6 +830,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &checked,
+            self.decls,
         );
         self.calls.push((f, solved));
     }
@@ -843,6 +859,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &[],
+            self.decls,
         );
         solved.extend(on);
         self.calls.push((callee, solved));
@@ -1767,8 +1784,9 @@ pub(crate) fn member_args<'t>(
     args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
     ret: Option<&Type>,
     checked: &[(String, Bound)],
+    decls: &dyn vyrn_frontend::types::Decls,
 ) -> HashMap<String, Bound> {
-    use vyrn_frontend::types::solve_param;
+    use vyrn_frontend::types::{solve_param, taken_as};
     // No argument's type names a constructor parameter alone (`traverse`'s
     // `G` stands under a function's result), so each takes the checker's
     // solution of the protocol member's, the k-th for the k-th.
@@ -1784,7 +1802,9 @@ pub(crate) fn member_args<'t>(
         |t: &Type| (!ctors.is_empty()).then(|| vyrn_frontend::types::substitute(t, &ctors));
     for (p, a) in target.params.iter().zip(args) {
         if let Some(a) = a {
-            solve_param(applied(&p.ty).as_ref().unwrap_or(&p.ty), &a, &mut solved);
+            let bound = applied(&p.ty);
+            let p = bound.as_ref().unwrap_or(&p.ty);
+            solve_param(p, &taken_as(p, &a, decls), &mut solved);
         }
     }
     if let Some(r) = ret {
