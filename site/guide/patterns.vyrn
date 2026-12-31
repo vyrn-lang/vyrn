@@ -1,12 +1,12 @@
-import { compile, countMatches, replaceAll, captures, named } from "std/regex"
+import { Regex } from "std/regex"
 import { print } from "std/io"
 
 type Slug = String where value =~ "[a-z]+(-[a-z]+)*"
 
 fn yearOf(text: String) -> Result<String, String> {
-    let date = compile("(?<year>\\d{4})-(?<month>\\d{2})")?
-    if let Some(found) = captures(date, text, 0) {
-        if let Some(year) = named(date, found, "year") {
+    let date = Regex.compile("(?<year>\\d{4})-(?<month>\\d{2})")?
+    if let Some(found) = date.captures(text) {
+        if let Some(year) = found.named("year") {
             return Ok(text.substring(year.at, year.end))
         }
     }
@@ -14,8 +14,8 @@ fn yearOf(text: String) -> Result<String, String> {
 }
 
 fn squeeze(text: String) -> Result<String, String> {
-    let gaps = compile("\\s+")?
-    return Ok("\{countMatches(gaps, text)} gaps: " + replaceAll(gaps, text, " "))
+    let gaps = Regex.compile("\\s+")?
+    return Ok("\{gaps.count(text)} gaps: " + gaps.replaceAll(text, " "))
 }
 
 fn shown(r: consume Result<String, String>) -> String {

@@ -7,6 +7,10 @@
         "sqlite": {
             "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"],
             "on": { "windows": { "link": ["winsqlite3"] } }
+        },
+        "window": {
+            "headers": ["window.h"], "include": ["."], "sources": ["window.c"],
+            "on": { "linux": { "link": ["dl"] } }
         }
     }
 }

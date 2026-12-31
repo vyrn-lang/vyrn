@@ -1,7 +1,6 @@
 # API Reference
 
 - [std/answer](std/answer.md) — The stream a handler answers a request with: `serveStream` hands it over, and
-- [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
@@ -29,6 +28,8 @@
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
+- [std/draw](std/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
+- [std/duration](std/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
 - [std/env](std/env.md) — What a program is started with: its arguments, and the environment variables, the
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
@@ -117,7 +118,7 @@
 - [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
 - [std/sqlite](std/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
 - [std/sqlpool](std/sqlpool.md) — Queries and transactions over the pool of a database server. `std/postgres`
-- [std/static](std/static.md)
+- [std/static](std/static.md) — A router's pages as files, for a host that only serves files: documents, data, relative links, a sitemap, and a check of every link.
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
@@ -148,6 +149,7 @@
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
 - [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
 - [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`
 - [std/wsclient](std/wsclient.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the

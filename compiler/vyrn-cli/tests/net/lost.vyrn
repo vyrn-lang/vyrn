@@ -1,5 +1,6 @@
 // A cancelled operation loses no byte and no connection, and two writes on one
 // connection never mix.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { askSocket } from "std/net"
 import { Fields, field, fieldBytes, fieldText } from "std/packed"
@@ -30,7 +31,7 @@ fn main() -> Int64 {
     for i in 0..3 {
         near.push(fieldText(await ask(field("connect") + field("127.0.0.1"), bytes(fieldText(on, 2))), 1))
     }
-    await sleep(20)
+    await sleep(Duration.millis(20))
     // Both accepts are done before `race` cancels one of them.
     let mut far: Array<String> = []
     match await race(fork ask(field("accept"), bytes(l)), fork ask(field("accept"), bytes(l))) {
@@ -42,7 +43,7 @@ fn main() -> Int64 {
     for c in near {
         await ask(field("write") + field(c), bytes("whole"))
     }
-    await sleep(20)
+    await sleep(Duration.millis(20))
     await race(fork ask(field("read") + field(far[0]), bytes("2")), fork ask(field("read") + field(far[1]), bytes("5")))
     for c in far {
         print(String.fromBytesOr(await read(c), "?"))

@@ -1961,6 +1961,13 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
             println!("    {}", note.text());
         }
     }
+    for (id, notes) in insight::theorems(&program, &world) {
+        let name = program.functions[id.index()].name.clone();
+        let name = program.spellings.speech(None).name(&name);
+        for (line, note) in notes {
+            println!("  {name}: line {line}: {note}");
+        }
+    }
     for d in program.type_decls.iter().filter(|d| d.module.is_none()) {
         for note in world.invariant_notes(&d.name) {
             println!("  type {}: {}", d.name, note.text());

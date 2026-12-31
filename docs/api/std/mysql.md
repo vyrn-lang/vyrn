@@ -5,7 +5,7 @@ MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
 ```vyrn
 import { env } from "std/env"
 import { MySql } from "std/mysql"
-import { SqlError, row, sql } from "std/sql"
+import { Database, SqlError, row, sql } from "std/sql"
 
 let db: MySql = MySql.at(env("DATABASE_URL") ?? "mysql://app@localhost/app")
 
@@ -55,39 +55,6 @@ certificate has to name the host and lead to a public authority or to
 one of the PEM certificates `roots`. `?ssl-mode=disabled` sends
 everything in the open, and `?ssl-mode=preferred` does so if the
 server cannot encrypt. For a Unix socket, write `?socket=` and its path.
-
-## MySql.query
-
-```vyrn
-fn MySql.query(self: MySql, q: SqlQuery) -> Result<Rows, SqlError>
-```
-
-Runs one statement. Each value is a hole: a `?` that the text writes itself is
-refused.
-
-## MySql.transaction
-
-```vyrn
-fn MySql.transaction<T>(self: MySql, work: fn(MySql) -> Result<T, SqlError>) -> Result<T, SqlError>
-```
-
-Runs `work` as one change: every query it runs on the database it is
-given holds, or none does if it answers `Err`. A transaction in a
-transaction is a part of it that can fail alone. MySQL ends a
-transaction at a statement such as `CREATE TABLE`, and what ran before
-it holds then.
-
-```vyrn
-import { MySql } from "std/mysql"
-import { SqlError, sql } from "std/sql"
-
-fn move(db: MySql, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    return await db.transaction(tx -> {
-        await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-        return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
-    })
-}
-```
 
 ## MySql.close
 

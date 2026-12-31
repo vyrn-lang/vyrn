@@ -3,6 +3,6 @@ themes: 2 entries
   light.txt
 pages: 3 entries
   index.vyrn
-  items/
-  users/
-missing: cannot list `no-such-dir`
+  items, a directory
+  users, a directory
+missing: cannot find `no-such-dir`

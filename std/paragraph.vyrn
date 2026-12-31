@@ -37,10 +37,14 @@ impl Paragraph {
         for i in 0..chars.length {
             let c = Int64(chars[i])
             let g = if c == 9 { font.glyph(32) } else if c < 32 { -1 } else { font.glyph(c) }
-            if i > 0 && g >= 0 && last >= 0 { pen += font.kern(last, g) }
+            if i > 0 && g >= 0 && last >= 0 {
+                pen += font.kern(last, g)
+            }
             p.at.push(byte)
             p.starts.push(pen)
-            if g >= 0 { pen += font.advance(g) }
+            if g >= 0 {
+                pen += font.advance(g)
+            }
             p.ends.push(pen)
             p.joined.push(joins(c))
             last = g
@@ -52,7 +56,9 @@ impl Paragraph {
             let c = Int64(chars[i])
             let next = if i + 1 < chars.length { Int64(chars[i + 1]) } else { 10 }
             let before = if i > 0 { Int64(chars[i - 1]) } else { 32 }
-            if !blank(c) && c != 10 { shown = i + 1 }
+            if !blank(c) && c != 10 {
+                shown = i + 1
+            }
             if c == 10 {
                 p.breaks.push(Break { shown: shown, next: i + 1, must: true })
                 shown = i + 1
@@ -67,7 +73,9 @@ impl Paragraph {
     /// that is not above 0 gives none.
     fn lines(self, width: Float64, size: Float64) -> Array<Line> {
         let mut out: Array<Line> = []
-        if !(size > 0.0) { return out }
+        if !(size > 0.0) {
+            return out
+        }
         let scale = size / Float64(self.perEm)
         let units = width / scale
         let most = if !(units > 0.0) { 0 } else if units > 1e15 { 1000000000000000 } else { Int64(units) }
@@ -78,7 +86,9 @@ impl Paragraph {
             let mut open = true
             while open && k < self.breaks.length {
                 let b = self.breaks[k]
-                if b.shown > start && self.ends[b.shown - 1] - self.starts[start] > most { open = false } else {
+                if b.shown > start && self.ends[b.shown - 1] - self.starts[start] > most {
+                    open = false
+                } else {
                     k += 1
                     open = !b.must
                 }
@@ -90,7 +100,9 @@ impl Paragraph {
                 next = self.breaks[k - 1].next
             } else {
                 let end = self.breaks[k].shown
-                while to < end && (self.joined[to] || self.ends[to] - self.starts[start] <= most) { to += 1 }
+                while to < end && (self.joined[to] || self.ends[to] - self.starts[start] <= most) {
+                    to += 1
+                }
                 next = to
                 // The last piece of a cut word ends where the word may.
                 if to == end {
@@ -143,16 +155,24 @@ let CLOSES: Array<Int64> = [
 /// Whether a line may end between `c` and `next`, which is no space. `before` is the
 /// character before `c`.
 fn mayBreak(before: Int64, c: Int64, next: Int64) -> Bool {
-    if blank(c) || c == 0x200b { return true }
-    if c < 0x2d && next < 0x2d { return false }
-    if joins(next) || c == 0x200d || OPENS.includes(c) || CLOSES.includes(next) { return false }
+    if blank(c) || c == 0x200b {
+        return true
+    }
+    if c < 0x2d && next < 0x2d {
+        return false
+    }
+    if joins(next) || c == 0x200d || OPENS.includes(c) || CLOSES.includes(next) {
+        return false
+    }
     if c == 0x2d || c == 0x2010 {
         return !blank(before) && (letter(next) || (digit(next) && (letter(before) || digit(before))))
     }
     if c == 0x3f {
         return letter(next) || digit(next)
     }
-    if c == 0x2014 || next == 0x2014 { return c != next }
+    if c == 0x2014 || next == 0x2014 {
+        return c != next
+    }
     return stands(c) || stands(next)
 }
 

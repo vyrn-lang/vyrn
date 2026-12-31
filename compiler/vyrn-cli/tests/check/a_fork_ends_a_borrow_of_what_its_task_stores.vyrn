@@ -1,10 +1,11 @@
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut names: Array<String> = ["ada", "grace"]
 
 fn rename() {
     names = ["edsger"]
-    await sleep(1)
+    await sleep(Duration.millis(1))
 }
 
 export fn letters() -> Int64 {

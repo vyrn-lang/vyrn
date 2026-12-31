@@ -15,7 +15,7 @@
 /// ```
 
 import { assert, assertEq } from "std/assert"
-import { hexEncodeBytes } from "std/codecs"
+import { hexEncode } from "std/codecs"
 import { randomBytes } from "std/crypto"
 import { now } from "std/time"
 
@@ -76,7 +76,7 @@ fn stamped(b: consume Array<UInt8>, version: UInt8) -> Uuid {
     let mut out = b
     out[6] = (out[6] & 15) | (version << 4)
     out[8] = (out[8] & 63) | 128
-    let hex = hexEncodeBytes(out)
+    let hex = hexEncode(out)
     let front = "\{hex.substring(0, 8)}-\{hex.substring(8, 12)}-\{hex.substring(12, 16)}"
     return "\{front}-\{hex.substring(16, 20)}-\{hex.substring(20, 32)}"
 }

@@ -614,13 +614,14 @@ pub fn renders_written(impls: &Impls, written: &Type, base: &Type) -> bool {
 
 /// The `impl Show` method a value renders through, or `None` where the
 /// language renders it ([`renders_written`]) or nothing is declared. The impl
-/// is keyed by `written`.
+/// is keyed by `written`, else by `base`.
 pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<String> {
     if renders_written(impls, written, base) {
         return None;
     }
     use crate::prelude::Role::Show;
-    impls.method(Show.name(), written, Show.member(0))
+    let of = |t| impls.method(Show.name(), t, Show.member(0));
+    of(written).or_else(|| of(base))
 }
 
 /// Returns the `impl Iterate` of `ty`, its flattened `size` name and its
@@ -3990,6 +3991,16 @@ mod json_schema_tests {
             ),
             "{s}"
         );
+    }
+}
+
+/// The argument type `aty` as the parameter type `pty` reads it: a type over a
+/// container counts as that container where `pty` spells one, so
+/// [`solve_param`] binds from it.
+pub fn taken_as<'t>(pty: &Type, aty: &'t Type, decls: &'t dyn Decls) -> Cow<'t, Type> {
+    match (pty, aty) {
+        (Type::App(..), Type::Named(_)) => resolved(aty, decls),
+        _ => Cow::Borrowed(aty),
     }
 }
 

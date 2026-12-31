@@ -32,7 +32,34 @@ pub(super) fn placed(
     body: &mut Body,
     world: &World,
 ) -> Option<Placed> {
-    let Called { of, args, out, .. } = &called(rhs, body, world)?;
+    put(&called(rhs, body, world)?, to, gone, body)
+}
+
+/// The rows of `of`, whose parameters are bound to `args`, with its answer in `to`.
+/// `targets` names the function each `fn` parameter is.
+pub(super) fn side(
+    of: &Body,
+    targets: &[(Name, Target)],
+    args: Vec<(Arg, Capability)>,
+    to: Name,
+    body: &mut Body,
+) -> Option<Placed> {
+    let of = crate::core::specialize(of, targets)?;
+    let (out, made) = answers(&of)?;
+    if args.len() != of.params.len() {
+        return None;
+    }
+    let called = Called {
+        of: Cow::Owned(of),
+        args: Cow::Owned(args),
+        made,
+        out,
+    };
+    put(&called, to, None, body)
+}
+
+fn put(called: &Called, to: Name, gone: Option<Name>, body: &mut Body) -> Option<Placed> {
+    let Called { of, args, out, .. } = called;
     let mut stmts = falls(whole(of), *out)?;
     let heap = |a: &Arg| match a {
         Arg::Val(Val::Name(n)) => Some(body.names[n.index()].heap),
@@ -189,7 +216,7 @@ fn answers(of: &Body) -> Option<(Name, Option<usize>)> {
 }
 
 /// The rows of `of`, without the blocks around all of them.
-fn whole(of: &Body) -> &[St] {
+pub(super) fn whole(of: &Body) -> &[St] {
     let mut whole = &of.stmts[..];
     while let [St::Block {
         body,

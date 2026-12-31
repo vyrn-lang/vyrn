@@ -229,6 +229,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("balls.vyrn", 0, 3, ""),
         ("shrinks.vyrn", 232, 0, ""),
         ("kept.vyrn", 58, 0, "error: division by zero"),
+        ("loops.vyrn", 13, 0, ""),
         ("lanes.vyrn", 44, 0, "error: division by zero"),
         ("totals.vyrn", 50, 0, "error: array index 9 out of bounds"),
         (

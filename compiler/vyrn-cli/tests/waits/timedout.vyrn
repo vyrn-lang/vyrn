@@ -1,20 +1,21 @@
+import { Duration } from "std/duration"
 import { sleep, timeout, cancel } from "std/task"
 
 fn slow() -> String {
-    await sleep(20)
+    await sleep(Duration.millis(20))
     print("never printed")
     return "slow"
 }
 
 fn guarded() -> String {
-    return await timeout(1000, fork slow()) ?? "timed out"
+    return await timeout(Duration.seconds(1), fork slow()) ?? "timed out"
 }
 
 fn main() -> Int64 {
     let t = fork guarded()
-    await sleep(5)
+    await sleep(Duration.millis(5))
     cancel(t)
-    await sleep(50)
+    await sleep(Duration.millis(50))
     print("the branch printed nothing")
     return 0
 }

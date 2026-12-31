@@ -137,7 +137,7 @@ the playground serves an embedded `std/`. The loader:
   cache. Under `vyrn
   check` (`loader::std_given`) each non-generic function's body is
   `ast::Body::Given`, unparsed and untyped, and its module's stored row stands
-  for it (below). A body that names its module's mutable state is given only
+  for it (below). So is a generic function's that only given bodies reach. A body that names its module's mutable state is given only
   where its module's closed entry lists it (`loader::read_closed`): the own
   load's effect judgment found that none of its calls opens, so no callback a
   program supplies can decide where a call ends a borrow of that state. Else
@@ -382,6 +382,46 @@ version line (`vyrn_lower::VERSION`) and promises no stability;
 `tests/all/lowered_dump.rs` pins a few snapshots. `tests/all/verdicts.rs` holds its
 check verdicts equal to those of every example's oracle build.
 
+### Theorems that replace code
+
+A proved theorem `where slow(xs) == fast(xs)` lets a build run the cheaper side where the
+source has the other. It needs no mark. `vyrn_lower::swaps` takes the theorems of every
+module the program loads, if the claim is an equality of two values that can run, with no
+premise. It writes each side as a function over the theorem's parameters, named after the
+theorem with `@left` and `@right`, so the checker, the lowering and the ownership kernel
+treat a side as any other function. If one of them refuses a side, the theorem is not used.
+For a generic theorem, the lowering makes both sides at the types with which some body
+calls all that one side calls.
+
+A side replaces the other if no count of it is higher and it has fewer loops or fewer
+arrays. The counts are of loops, arrays and calls, each by how many loops it stands in, and
+they include what the called functions do. Calls alone never decide. So each replacement
+lowers a count, and no set of theorems can go in a circle. One body takes at most 64.
+Where several theorems fit, the cheapest side wins, and then the module's path and the line
+decide. Nothing is timed, so two builds of one source are the same.
+
+`vyrn_lower::join::swapped` runs on a decided body before the loops are joined. It looks for
+the rows of the dearer side, and leaves the code as written if
+
+- one of the two sides, with the functions given to it, prints, writes, reads what others
+  write, may fail or may not end,
+- another row reads what the replaced rows make,
+- a row between them changes what they read,
+- a function given to the call is not known, as a parameter of the caller.
+
+A theorem of an imported module is proved in the build of the program that may use it, once
+for all its uses. A proof takes some laws for granted: that `==` of a `K: Eq` is equality,
+and the theorems of a protocol. So a theorem with such a bound is used only for a type that
+is proved to keep those laws. An `intrinsic` theorem has no proof, and is never used.
+
+The logic kernel checks the theorem, and the ownership kernel checks the new body. No proof
+covers the step between them: that the rows found are the theorem's side.
+
+`vyrn why --cost` names each theorem that replaces code, with what the code then has fewer
+of, and says why one that fits is not used. `examples/provedswaps.vyrn` shows both.
+`vyrn debug` runs the code as written. Not covered yet: a theorem of std that the program
+does not cite, and a dearer side that holds a lambda.
+
 ### Joined loops
 
 `vyrn_lower::join` runs one loop where the source has a loop that pushes to an
@@ -557,7 +597,10 @@ as an importer's does (`loader::rows_writer`), so a row judges the body an
 importer runs. A row holds the judgment the memo keeps of a body, the calls the
 worklist follows out of it, and what the generation fence reads of it
 (`checker::Fenced`); each module adds the function values its bodies store and
-pass. `stdrows::Given::read` reads them before the check: it indexes each
+pass. It also adds a row for each instance of a generic function that its rows
+reach by their calls, from any std module, so `listDir` brings its `sortBy`. A
+body of the program that reaches the generic takes it written, for every
+instance. `stdrows::Given::read` reads them before the check: it indexes each
 entry's rows and decodes only the row of a function the program links, once.
 It names each declaration by its written name and module, so a program that
 renames one apart reads it under the program's name. The fence reads `Program::fenced`,

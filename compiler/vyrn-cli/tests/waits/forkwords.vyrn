@@ -1,5 +1,6 @@
 // A fork of a call whose result crosses in its words, or in the parameter it
 // returns, lands the result in the task's block.
+import { Duration } from "std/duration"
 import { sleep, join } from "std/task"
 
 type P = { a: Int64, b: Int64, s: String }
@@ -7,17 +8,17 @@ type P = { a: Int64, b: Int64, s: String }
 type Q = { a: Int64, b: Int64 }
 
 fn keep(p: consume P) -> P {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return p
 }
 
 fn pair(ms: Int64) -> Q {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Q { a: ms, b: ms + 1 }
 }
 
 fn maybe(ms: Int64) -> Option<Int64> {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Some(ms * 2)
 }
 

@@ -132,7 +132,8 @@ enum Own {
     /// Consumed, or not yet bound: nothing to release.
     Gone,
     /// Bound to a literal, or an owing name bound to a value made from no
-    /// parts: nothing to release until a store replaces it.
+    /// parts: nothing to release until a store replaces it, or a call that
+    /// takes it by `modify` may have.
     Static,
 }
 
@@ -2501,6 +2502,10 @@ impl<'b> Kernel<'b> {
                             let r = self.write(st, n);
                             self.takes.set(takes);
                             r?;
+                            // The callee may store a value of its own there.
+                            if st.own(n) == Own::Static {
+                                st.set_own(n, Own::Held);
+                            }
                         }
                     }
                 }

@@ -172,6 +172,16 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     (diags, goals)
 }
 
+/// Whether the logic kernel accepts the proof of each of `ts`, theorems of imported
+/// modules, which [`check`] proves only where a theorem of the root cites one.
+pub(crate) fn proves(program: &Program, ts: &[&ast::Theorem]) -> Vec<bool> {
+    let decls = summed(program);
+    let mut e = Elab::new(program, &decls, PROVE);
+    (ts.iter())
+        .map(|t| e.judge(t, false, &mut Vec::new()).is_none())
+        .collect()
+}
+
 /// How [`check`] left each theorem of `program`, where `refused` is what it
 /// answered.
 pub fn notes(program: &Program, refused: &[Diagnostic]) -> Vec<TheoremNote> {

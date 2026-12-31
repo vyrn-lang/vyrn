@@ -1,13 +1,12 @@
 import { print } from "std/io"
 import {
-    appendFile, appendFileBytes, copyFile, createDir, exists, fileInfo, listDirKinds, readFile, removeDir,
-    removeFile, writeFile,
+    appendFile, copyFile, createDir, exists, FileError, fileInfo, readFile, removeDir, removeFile, writeFile,
 } from "std/fs"
 
 // Creating, appending to, copying, inspecting and removing files and
 // directories. Each answer that can fail names the path it failed on.
 
-fn show(what: String, r: Result<Bool, String>) {
+fn show(what: String, r: Result<Bool, FileError>) {
     print(match r {
         Ok(b) => "\{what}: \{b}",
         Err(why) => "\{what}: \{why}",
@@ -24,16 +23,16 @@ fn main() -> Int64 {
     show("create", createDir("data/ops/deep"))
     show("create again", createDir("data/ops/deep"))
     show("append", appendFile("data/ops/deep/log.txt", "one\n"))
-    show("append", appendFileBytes("data/ops/deep/log.txt", "two\n".bytes()))
+    show("append", appendFile("data/ops/deep/log.txt", "two\n".bytes()))
     show("copy", copyFile("data/ops/deep/log.txt", "data/ops/deep/copy.txt"))
     show("append", appendFile("data/ops/deep/log.txt", "three\n"))
-    print(match readFile("data/ops/deep/log.txt") { Ok(s) => s, Err(why) => why })
-    print(match readFile("data/ops/deep/copy.txt") { Ok(s) => s, Err(why) => why })
+    print(match readFile("data/ops/deep/log.txt") { Ok(s) => s, Err(why) => "\{why}" })
+    print(match readFile("data/ops/deep/copy.txt") { Ok(s) => s, Err(why) => "\{why}" })
     for p in ["data/ops/deep/log.txt", "data/ops", "data/ops/none"] {
         print(match fileInfo(p) {
             // A directory's size is the file system's own.
             Ok(i) => if i.isDir { "\{p}: a directory, \{i.modifiedMs > 0}" } else { "\{p}: \{i.size} bytes, \{i.modifiedMs > 0}" },
-            Err(why) => why,
+            Err(why) => "\{why}",
         })
     }
     show("a directory under a file", createDir("data/ops/deep/log.txt/x"))

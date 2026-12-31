@@ -44,11 +44,11 @@ The current wall-clock instant.
 ## monotonic
 
 ```vyrn
-fn monotonic() -> Int64
+fn monotonic() -> Duration
 ```
 
-Monotonic nanoseconds, for durations: `now()` jumps when the wall clock is
-set.
+The time since some fixed moment, to measure how long a thing takes:
+`monotonic() - start`. `now()` jumps when the wall clock is set.
 
 ## toMillis
 

@@ -42,8 +42,11 @@ fn mixed(hs: Array<Float16>, i: Int64) -> Float16 {
     return if a == b { -a } else { a * b + a - b }
 }
 
+/// The product of a normal number. A GPU may take a subnormal as 0 where it computes, but not
+/// where it converts.
 fn brain(h: BFloat16) -> BFloat16 {
-    return toBFloat16(h.toFloat32() * 1.5)
+    let x = h.toFloat32()
+    return toBFloat16(if float32Bits(x) & 0x7f800000 == 0 { x } else { x * 1.5 })
 }
 
 fn eight(i: Int64) -> Float8E4M3 {
