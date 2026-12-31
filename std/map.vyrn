@@ -1,12 +1,12 @@
 /// The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 /// values and entries, and `tally`, which counts.
 
-// Two parallel columns sharing one length and capacity; `idx` is `cap * 2`
-// `Int64` hash buckets.
+// Two parallel columns sharing one capacity, of which `used` positions are taken,
+// and the hash index; std/runtime states the layout.
 
 /// Values of type `V`, each found by its key of type `K`. A loop goes over
 /// the keys in the order they were added.
-export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int64, idx: Int32 }
+export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int32, idx: Int32, used: Int32 }
 
 import { Key } from "std/keys"
 import { panic } from "std/assert"

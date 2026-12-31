@@ -1963,6 +1963,7 @@ compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	fe769f5f497a
 compiler/vyrn-cli/tests/workers/lane_claims.vyrn	0	cbf29ce484222325	20	17	b4402e1b9b92c6c0
 compiler/vyrn-cli/tests/workers/lane_long.vyrn	0	cbf29ce484222325	20	18	8f0ed65ef7f4338e
 compiler/vyrn-cli/tests/workers/lane_long_trap.vyrn	0	cbf29ce484222325	20	17	c94996c06bb261a1
+compiler/vyrn-cli/tests/workers/lane_maps.vyrn	0	cbf29ce484222325	20	15	a227fd2aa2289d6e
 compiler/vyrn-cli/tests/workers/lane_nested.vyrn	0	cbf29ce484222325	20	20	0575777c9b946108
 compiler/vyrn-cli/tests/workers/lane_shapes.vyrn	0	cbf29ce484222325	20	15	90748fd11da368a9
 compiler/vyrn-cli/tests/workers/lane_totals.vyrn	0	cbf29ce484222325	20	15	ea33c0dda2015012
@@ -2229,6 +2230,7 @@ examples/mandelbrot.vyrn	0	cbf29ce484222325	20	17	eda9ae4cd7c5dc40
 examples/map.vyrn	0	cbf29ce484222325	20	17	eb8737712baa22c7
 examples/mapdemo.vyrn	0	cbf29ce484222325	20	18	e3de5ce1a9cfc2c4
 examples/mapfor.vyrn	0	cbf29ce484222325	20	15	70b71e46b47536e8
+examples/mapholes.vyrn	0	cbf29ce484222325	20	17	94ec9e181376d118
 examples/mapkey.vyrn	0	cbf29ce484222325	20	18	eac02812c0957950
 examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeycopies.vyrn	0	cbf29ce484222325	20	18	9dff2c974f8496c5
@@ -2728,7 +2730,7 @@ std/lawful.vyrn	0	cbf29ce484222325	20	20	1090b0d4d2f8cf9b
 std/live.vyrn	0	cbf29ce484222325	20	17	6ba74c3062ff30e7
 std/log.vyrn	0	cbf29ce484222325	20	15	54b4c3e9787c0b19
 std/logic.vyrn	0	cbf29ce484222325	20	20	63621e013d6e504d
-std/map.vyrn	0	cbf29ce484222325	20	19	d058f161d9e99051
+std/map.vyrn	0	cbf29ce484222325	19	15	36ef0abb2bdf0979
 std/mapmodel.vyrn	0	cbf29ce484222325	20	18	632280a25dceed0b
 std/markdown.vyrn	0	cbf29ce484222325	20	17	496f018c04ac481d
 std/math.vyrn	0	cbf29ce484222325	20	17	2c5833a24fd1fa88
@@ -2756,7 +2758,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	18	46c1addfa6cda363
 std/result.vyrn	0	cbf29ce484222325	20	19	94aa01e3c4f6977e
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	18	24e6818cc063eca2
-std/runtime.vyrn	0	cbf29ce484222325	20	14	31d2c40f3bc1d65d
+std/runtime.vyrn	0	cbf29ce484222325	20	19	979747cde079503d
 std/s3.vyrn	0	cbf29ce484222325	20	17	3258b5c635c75bb8
 std/scan.vyrn	0	cbf29ce484222325	20	19	fdd11ec78ffffffc
 std/screen.vyrn	0	cbf29ce484222325	20	17	e915037bbfece122
@@ -2774,7 +2776,7 @@ std/sqlpool.vyrn	0	cbf29ce484222325	20	19	76b2d218b681a094
 std/static.vyrn	0	cbf29ce484222325	20	20	3a6531394dd83d86
 std/storage.vyrn	0	cbf29ce484222325	20	17	f79b7c8a82bd0d22
 std/stream.vyrn	0	cbf29ce484222325	20	17	ef279f0f784ae5e2
-std/strings.vyrn	0	cbf29ce484222325	20	18	049a6e15d02b3d02
+std/strings.vyrn	0	cbf29ce484222325	20	17	a28e09ce2c71e348
 std/sum.vyrn	0	cbf29ce484222325	20	18	c6aca395322cad1d
 std/symbolmap.vyrn	0	cbf29ce484222325	20	18	6b50c714fc0226b1
 std/syntax.vyrn	0	cbf29ce484222325	20	13	d1490dfbc2f9feac
