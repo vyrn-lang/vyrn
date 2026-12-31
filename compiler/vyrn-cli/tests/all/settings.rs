@@ -214,3 +214,64 @@ fn main() -> Int64 {
     std::fs::write(dir.join("app.vyrn"), src).unwrap();
     assert_eq!(vyrn(&dir, &["run", "app.vyrn"]).1, "right\n");
 }
+
+/// A condition is decided by what the checker resolved: the value a local holds, a type's
+/// own `Eq` and `Ord`, and the check of a parameter's rule.
+#[test]
+fn a_condition_is_decided_by_what_its_names_resolve_to() {
+    let dir = scratch("settings-resolved");
+    let head = "import { print } from \"std/io\"\n\nexport setting level: Int64 = 3\n\n";
+    let run = |src: &str| {
+        std::fs::write(dir.join("app.vyrn"), format!("{head}{src}")).unwrap();
+        vyrn(&dir, &["run", "app.vyrn"])
+    };
+    let (ok, out, err) = run(r#"
+fn rank(n: Int64) -> Bool { return false }
+
+fn go(rank: fn(Int64) -> Bool) {
+    if rank(level) { print("passed") }
+}
+
+type R = Int64 where value > 0
+
+impl Eq for R {
+    fn eq(self, other: R) -> Bool { return false }
+}
+
+impl Ord for R {
+    fn less(self, other: R) -> Bool { return true }
+}
+
+let a: R = 3
+
+fn main() -> Int64 {
+    go(n -> n == 3)
+    if a == a { print("wrong: its own Eq") }
+    if a < a { print("its own Ord") }
+    let mut n = level
+    let mut turns = 0
+    while turns < 2 {
+        if n == 3 { print("first") }
+        n = 4
+        turns = turns + 1
+    }
+    if n == 3 { print("wrong: the loop changed it") }
+    if level == 3 && turns == 2 { print("both") }
+    return 0
+}
+"#);
+    assert!(ok, "{err}");
+    assert_eq!(out, "passed\nits own Ord\nfirst\nboth\n");
+    let (ok, _, err) = run(r#"
+type P = Int64 where value > 10
+
+fn yes(n: P) -> Bool { return true }
+
+fn main() -> Int64 {
+    let n = level
+    if yes(n) { print("wrong: no check") }
+    return 0
+}
+"#);
+    assert!(!ok && err.contains("validation failed for `P`"), "{err}");
+}

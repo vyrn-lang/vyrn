@@ -61,6 +61,8 @@ pub struct World {
     /// found them: no trap, no output and no module state. What [`crate::idle`] may
     /// leave out where nothing reads the result.
     pub(crate) quiet: HashSet<FnId>,
+    /// The module state that holds one constant for the whole run ([`crate::decide`]).
+    pub(crate) constants: HashMap<String, crate::decide::Const>,
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
     pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
@@ -605,6 +607,14 @@ impl World {
             }
             body
         }))
+    }
+
+    /// What reads the program's constants.
+    pub(crate) fn decider(&self) -> crate::decide::Decide<'_> {
+        crate::decide::Decide {
+            world: self,
+            state: &self.constants,
+        }
     }
 
     /// Keeps each check the walk removed from `body` that the logic kernel

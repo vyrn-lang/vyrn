@@ -1,125 +1,351 @@
 //! What a condition is where constants alone decide it, as `rank(lowest) <= 1` is for the
 //! build setting `lowest`.
 //!
-//! No arithmetic and no float is folded: a node here has no type, and a sum wraps at the
-//! width of its own.
+//! It reads the core, where the checker's answers are rows: the callee of each call, the
+//! impl an operator calls, and each check a crossing makes. A row it does not know decides
+//! nothing. No arithmetic is folded, because a sum wraps at the width of its type.
 
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{BinOp, Expr, Function, Pattern, Program, Stmt, Type, TypeDecl, UnOp};
-use vyrn_frontend::settings::settable;
+use vyrn_frontend::ast::{BinOp, Capability, FnId, NodeId, Program, Type, UnOp};
+use vyrn_frontend::core::{rows, Arg, Arm, Body, Callee, Lit, Name, Op, Place, Rhs, St, Test, Val};
+use vyrn_frontend::types::{resolved, Decls};
+
+use crate::World;
 
 /// How many calls deep a constant is looked for.
 const DEPTH: u8 = 8;
 
 #[derive(Debug, Clone, PartialEq)]
-enum Const {
+pub(crate) enum Const {
     Int(i64),
     Bool(bool),
-    /// A union member with no fields, by its declaration's name.
+    /// A member with no fields of a union, by its name.
     Member(String),
 }
 
-/// The declarations a condition may name.
-pub(crate) struct Decide<'a> {
-    pub program: &'a Program,
-    pub types: &'a HashMap<String, TypeDecl>,
+/// The names of a frame that hold a constant at the row a walk is at.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Known(HashMap<Name, Const>);
+
+/// Whether the constant `c` is a value of `ty` as it stands: a crossing into `ty` checks
+/// nothing and changes nothing.
+fn fits(c: &Const, ty: &Type, decls: &dyn Decls) -> bool {
+    match c {
+        Const::Bool(_) => *ty == Type::Bool,
+        // A literal past `Int64`'s range is stored as a negative number.
+        Const::Int(n) => match ty {
+            Type::Int => true,
+            Type::IntN { signed, .. } => *signed || *n >= 0,
+            _ => false,
+        },
+        Const::Member(m) => tag(ty, m, decls).is_some(),
+    }
 }
 
-type Names<'n> = &'n dyn Fn(&str) -> Option<Const>;
+/// The tag of the member `m` in `ty`, a union with no rule whose member `m` has no fields.
+fn tag(ty: &Type, m: &str, decls: &dyn Decls) -> Option<u64> {
+    let ruled = |t: &Type| {
+        let d = vyrn_frontend::types::decl_name(t).and_then(|n| decls.decl(n));
+        d.is_some_and(|d| d.predicate.is_some())
+    };
+    let Type::Enum(vs) = &*resolved(ty, decls) else {
+        return None;
+    };
+    let at = vs.iter().position(|v| v.name == m)?;
+    let plain = !ruled(ty) && !ruled(&Type::Named(m.into())) && vs[at].payload.is_empty();
+    plain.then_some(at as u64)
+}
+
+/// Calls `f` with each name the row `s`, or a row under it, may give another value.
+fn assigned(s: &St, f: &mut impl FnMut(Name)) {
+    for (s, _) in s.rows() {
+        let rhs = match s {
+            St::Let(n, rhs) => {
+                f(*n);
+                rhs
+            }
+            St::Do { rhs, .. } => rhs,
+            St::Store { place, .. } => {
+                if let Some(n) = Arg::Place(place.clone()).root() {
+                    f(n);
+                }
+                continue;
+            }
+            St::Switch { arms, .. } => {
+                arms.iter().flat_map(|a| &a.binds).for_each(|n| f(*n));
+                continue;
+            }
+            _ => continue,
+        };
+        if let Rhs::Call { args, .. } = rhs {
+            let written = args.iter().filter(|(_, c)| *c != Capability::Read);
+            written.filter_map(|(a, _)| a.root()).for_each(&mut *f);
+        }
+    }
+}
+
+impl Known {
+    fn forget(&mut self, s: &St) {
+        if !self.0.is_empty() {
+            assigned(s, &mut |n| _ = self.0.remove(&n));
+        }
+    }
+
+    /// The constant `v` is.
+    pub(crate) fn val(&self, v: &Val) -> Option<Const> {
+        match v {
+            Val::Name(n) => self.0.get(n).cloned(),
+            Val::Lit(Lit::Int(n)) => Some(Const::Int(*n)),
+            Val::Lit(Lit::Bool(b)) => Some(Const::Bool(*b)),
+            Val::Lit(_) => None,
+        }
+    }
+
+    /// Whether the condition `v` holds.
+    pub(crate) fn holds(&self, v: &Val) -> Option<bool> {
+        match self.val(v)? {
+            Const::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+}
+
+/// How a walked list of rows ended.
+enum End {
+    Falls,
+    Returns(Const),
+}
+
+/// What reads the constants of a program.
+pub(crate) struct Decide<'w> {
+    pub world: &'w World,
+    /// The constants of module state.
+    pub state: &'w HashMap<String, Const>,
+}
 
 impl Decide<'_> {
-    /// The value of `e`, whose names are module state unless `local` holds them.
-    pub fn condition(&self, e: &Expr, local: &dyn Fn(&str) -> bool) -> Option<bool> {
-        let var = |n: &str| (!local(n)).then(|| self.global(n))?;
-        match self.eval(e, &var, 0)? {
-            Const::Bool(b) => Some(b),
-            _ => None,
+    fn decls(&self) -> &HashMap<String, vyrn_frontend::ast::TypeDecl> {
+        self.world.ownership.proto.types()
+    }
+
+    /// Reads the row `s` of `body` into `known`, but an `if`'s and a loop's own rows, whose
+    /// names it forgets.
+    pub(crate) fn row(&self, body: &Body, s: &St, known: &mut Known) {
+        self.step(body, s, known, 0);
+    }
+
+    fn step(&self, body: &Body, s: &St, known: &mut Known, depth: u8) {
+        let (n, c) = match s {
+            St::Let(n, rhs) => (*n, self.rhs(body, rhs, known, depth)),
+            St::Store {
+                place: Place::Name(n),
+                value,
+                ..
+            } => (*n, known.val(value)),
+            _ => return known.forget(s),
+        };
+        known.forget(s);
+        if let Some(c) = c.filter(|c| fits(c, &body.names[n.index()].ty, self.decls())) {
+            known.0.insert(n, c);
         }
     }
 
-    /// The value of the module `let` named `name`, if it is a constant.
-    fn global(&self, name: &str) -> Option<Const> {
-        let mut lets = self.program.globals.iter();
-        let g = lets.find(|g| g.name == name && !g.mutable && g.held.is_none())?;
-        // An initializer reads only bindings before its own.
-        self.eval(&g.init, &|n| self.global(n), 0)
-    }
-
-    fn eval(&self, e: &Expr, var: Names, depth: u8) -> Option<Const> {
-        let eval = |e: &Expr| self.eval(e, var, depth);
-        let bool_of = |e: &Expr| match eval(e)? {
-            Const::Bool(b) => Some(b),
-            _ => None,
-        };
-        match e {
-            // A literal over `Int64`'s range is stored as a negative number.
-            Expr::Int(n, _) if *n >= 0 => Some(Const::Int(*n)),
-            Expr::Bool(b, _) => Some(Const::Bool(*b)),
-            Expr::Var { name, .. } => var(name),
-            Expr::Unary { op, expr, .. } => match (op, &**expr) {
-                (UnOp::Neg, Expr::Int(n, _)) if *n >= 0 => Some(Const::Int(-n)),
-                (UnOp::Not, e) => Some(Const::Bool(!bool_of(e)?)),
+    fn rhs(&self, body: &Body, rhs: &Rhs, known: &Known, depth: u8) -> Option<Const> {
+        let signed = |v: &Val| match v {
+            Val::Name(n) => match body.names[n.index()].ty {
+                Type::Int => Some(true),
+                Type::IntN { signed, .. } => Some(signed),
                 _ => None,
             },
-            Expr::Binary { op, lhs, rhs, .. } => match op {
-                BinOp::And => Some(Const::Bool(bool_of(lhs)? && bool_of(rhs)?)),
-                BinOp::Or => Some(Const::Bool(bool_of(lhs)? || bool_of(rhs)?)),
-                _ => {
-                    let holds = op.row().cmp?;
-                    let (Const::Int(l), Const::Int(r)) = (eval(lhs)?, eval(rhs)?) else {
-                        return None;
-                    };
-                    Some(Const::Bool(holds.holds(Some(l.cmp(&r)))))
-                }
+            Val::Lit(_) => None,
+        };
+        match rhs {
+            Rhs::Val(v) => known.val(v),
+            Rhs::Read(Place::Name(n)) => known.val(&Val::Name(*n)),
+            Rhs::Read(Place::Global(g)) => self.state.get(g).cloned(),
+            Rhs::Prim(Op::Un(UnOp::Not), vs, _) => Some(Const::Bool(!known.holds(vs.first()?)?)),
+            Rhs::Prim(Op::Un(UnOp::Neg), vs, _) => match vs.as_slice() {
+                [Val::Lit(Lit::Int(n))] if *n >= 0 => Some(Const::Int(-n)),
+                _ => None,
             },
-            Expr::Call { name, args, .. } => {
-                let args: Option<Vec<Const>> = args.iter().map(eval).collect();
-                self.call(name, &args?, depth)
-            }
-            Expr::StructLit { name, fields, .. } if fields.is_empty() => {
-                self.call(name, &[], depth)
-            }
-            Expr::Match {
-                scrutinee, arms, ..
-            } => {
-                let Const::Member(m) = eval(scrutinee)? else {
-                    return None;
-                };
-                let arm = arms.iter().find(|a| match &a.pattern {
-                    Pattern::Variant(n, binders, _) => binders.is_empty() && *n == m,
-                    Pattern::Wild(_) | Pattern::Other => true,
-                    _ => false,
-                })?;
-                eval(arm.body.as_expr()?)
+            Rhs::Prim(Op::Bin(op), vs, _) => compared(*op, vs, known, signed),
+            Rhs::Call {
+                callee,
+                args,
+                kind: Callee::Ctor,
+                ..
+            } if args.is_empty() => Some(Const::Member(callee.clone())),
+            Rhs::Call {
+                args,
+                write_back: false,
+                kind: Callee::Fn(id),
+                ret: Some(ret),
+                targets,
+                awaits: None,
+                ..
+            } if targets.is_empty() => {
+                let args: Option<Vec<Const>> = (args.iter())
+                    .map(|(a, c)| match a {
+                        _ if *c != Capability::Read => None,
+                        Arg::Val(v) => known.val(v),
+                        Arg::Place(p) => self.rhs(body, &Rhs::Read(p.clone()), known, depth),
+                    })
+                    .collect();
+                let c = self.call(*id, args?, depth)?;
+                fits(&c, ret, self.decls()).then_some(c)
             }
             _ => None,
         }
     }
 
-    /// The value of the member `name`, or of a call of the function `name`.
-    fn call(&self, name: &str, args: &[Const], depth: u8) -> Option<Const> {
-        if let (Some(d), []) = (self.types.get(name), args) {
-            let empty = matches!(&d.base, Type::Record(fs) if fs.is_empty());
-            return (empty && d.predicate.is_none()).then(|| Const::Member(name.to_string()));
-        }
-        if depth == DEPTH {
+    /// What the function `id` returns for `args`, where running it does nothing else.
+    fn call(&self, id: FnId, args: Vec<Const>, depth: u8) -> Option<Const> {
+        let body = &self.world.bodies.get(&id)?.as_ref()?.body;
+        if depth == DEPTH || body.params.len() != args.len() {
             return None;
         }
-        let named = |f: &&Function| f.name == name && f.params.len() == args.len();
-        let f = self.program.functions.iter().find(named)?;
-        // A clause may stop the program, and an instance would be built for no caller.
-        let plain = f.type_params.is_empty()
-            && f.ret_clause.is_none()
-            && f.params.iter().all(|p| p.clause.is_none())
-            && settable(&f.ret, &|n| self.types.get(n).map(|d| d.base.clone()));
-        let [Stmt::Return { value: Some(e), .. }] = f.body.written()?.stmts.as_slice() else {
-            return None;
-        };
-        let held = |n: &str| {
-            let at = f.params.iter().position(|p| p.name.as_str() == n)?;
-            Some(args[at].clone())
-        };
-        plain.then(|| self.eval(e, &held, depth + 1))?
+        let mut known = Known::default();
+        for (n, c) in body.params.iter().zip(args) {
+            if !fits(&c, &body.names[n.index()].ty, self.decls()) {
+                return None;
+            }
+            known.0.insert(*n, c);
+        }
+        match self.run(body, &body.stmts, &mut known, depth + 1)? {
+            End::Returns(c) => Some(c),
+            End::Falls => None,
+        }
     }
+
+    /// Runs `ss`, or `None` at the first row that is no constant's.
+    fn run(&self, body: &Body, ss: &[St], known: &mut Known, depth: u8) -> Option<End> {
+        for s in ss {
+            let inner = match s {
+                St::Let(n, _)
+                | St::Store {
+                    place: Place::Name(n),
+                    ..
+                } => {
+                    self.step(body, s, known, depth);
+                    known.0.get(n)?;
+                    continue;
+                }
+                St::Return { value, .. } => return known.val(value.as_ref()?).map(End::Returns),
+                St::If {
+                    cond, then, els, ..
+                } => match known.holds(cond)? {
+                    true => then,
+                    false => els,
+                },
+                St::Block { body, .. } => body,
+                St::Switch { on, arms, .. } => &self.arm(body, on, arms, known)?.body,
+                _ => return None,
+            };
+            if let End::Returns(c) = self.run(body, inner, known, depth)? {
+                return Some(End::Returns(c));
+            }
+        }
+        Some(End::Falls)
+    }
+
+    /// The arm that a switch on the constant `on` takes.
+    fn arm<'a>(&self, body: &Body, on: &Val, arms: &'a [Arm], known: &Known) -> Option<&'a Arm> {
+        let (Val::Name(n), Const::Member(m)) = (on, known.val(on)?) else {
+            return None;
+        };
+        let tag = tag(&body.names[n.index()].ty, &m, self.decls())?;
+        for a in arms {
+            match a.test {
+                Test::Tag(t) if t != tag => {}
+                Test::Tag(_) | Test::Else => return a.binds.is_empty().then_some(a),
+                Test::Holds(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+/// The comparison `op` of two integers. A negative number beside no name of a signed type
+/// may be one past `Int64`'s range.
+fn compared(
+    op: BinOp,
+    vs: &[Val],
+    known: &Known,
+    signed: impl Fn(&Val) -> Option<bool>,
+) -> Option<Const> {
+    let holds = op.row().cmp?;
+    let [l, r] = vs else { return None };
+    let (Const::Int(a), Const::Int(b)) = (known.val(l)?, known.val(r)?) else {
+        return None;
+    };
+    let ordered = (a >= 0 && b >= 0) || signed(l).or(signed(r)) == Some(true);
+    ordered.then(|| Const::Bool(holds.holds(Some(a.cmp(&b)))))
+}
+
+/// The constants `init`, the body that fills module state, stores into a `let` nothing
+/// changes later.
+pub(crate) fn module_state(
+    program: &Program,
+    world: &World,
+    init: &Body,
+) -> HashMap<String, Const> {
+    let mut state = HashMap::new();
+    fill(
+        program,
+        world,
+        init,
+        &init.stmts,
+        &mut Known::default(),
+        &mut state,
+    );
+    state
+}
+
+/// [`module_state`] over the rows `ss` of `init`.
+fn fill(
+    program: &Program,
+    world: &World,
+    init: &Body,
+    ss: &[St],
+    known: &mut Known,
+    state: &mut HashMap<String, Const>,
+) {
+    for s in ss {
+        let taken = match s {
+            St::If {
+                cond, then, els, ..
+            } => known.holds(cond).map(|b| if b { then } else { els }),
+            St::Block { body, .. } => Some(body),
+            _ => None,
+        };
+        if let Some(ss) = taken {
+            fill(program, world, init, ss, known, state);
+            continue;
+        }
+        Decide { world, state }.row(init, s, known);
+        let St::Store {
+            place: Place::Global(g),
+            value,
+            ..
+        } = s
+        else {
+            continue;
+        };
+        let fixed = (program.globals.iter()).any(|d| d.name == *g && !d.mutable);
+        if let Some(c) = known.val(value).filter(|_| fixed) {
+            state.insert(g.clone(), c);
+        }
+    }
+}
+
+/// Whether `s` is an `if` the program wrote. A `while`'s own exit has no site and stays,
+/// since an emitter reads a loop by it.
+pub(crate) fn written_if(s: &St) -> bool {
+    matches!(s, St::If { site, .. } if *site != NodeId::NONE)
+}
+
+/// Whether a row of `ss` branches on what a constant could decide.
+pub(crate) fn branches(ss: &[St]) -> bool {
+    rows(ss).any(|(s, _)| written_if(s))
 }
