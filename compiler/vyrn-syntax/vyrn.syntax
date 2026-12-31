@@ -99,6 +99,7 @@ row UnicodeEscapeScalar
 row ContractOpenRuleTwice
 row ContractMemberFormChange
 row ContractMemberTwice
+row RedefinesBuiltinType
 row ImplAssocTypeClash
 row ProjectionReceiver
 row InlineWhereBase

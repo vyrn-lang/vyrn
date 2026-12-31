@@ -694,7 +694,13 @@ impl<'t> Recognizer<'t> {
         let open = open as usize;
         match hook {
             Hook::TName => {
-                self.bind(name(start.at));
+                let name = name(start.at);
+                // The name would mean the parameter alone and the built-in type before `<`.
+                if crate::spelled::is_built_in(name) {
+                    let at = (first.line, first.col);
+                    self.refuse(at, |_| rule!(RedefinesBuiltinType, name))?;
+                }
+                self.bind(name);
                 self.params = self.scope.len();
             }
             Hook::IHead => {
