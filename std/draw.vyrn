@@ -54,6 +54,10 @@ export type Area = { export x: Float64, export y: Float64, export wide: Float64,
 /// A font of a canvas, as `font` gives it.
 export type Face = { n: Int64 }
 
+impl Show for Face {
+    fn toString(self) -> String { return "font \{self.n}" }
+}
+
 // Places are in sixteenths of a pixel from here on.
 
 /// The sides of a rectangle.
@@ -213,6 +217,20 @@ impl Canvas {
         for v in d.ink { self.ink.push(v) }
         self.glyphs[key] = new
         return new
+    }
+
+    /// How far `text` moves the pen, its last spaces included.
+    fn span(self, face: Face, text: String, size: Float64) -> Float64 {
+        let mut pen = 0
+        let mut last = -1
+        for c in decodeUtf8(text.bytes()) ?? [] {
+            if c < 32 { continue }
+            let g = self.fonts[face.n].glyph(Int64(c))
+            if last >= 0 { pen += self.fonts[face.n].kern(last, g) }
+            pen += self.fonts[face.n].advance(g)
+            last = g
+        }
+        return Float64(pen) * size / Float64(self.fonts[face.n].perEm)
     }
 
     /// `text` measured in a font, to break it into lines.

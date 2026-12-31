@@ -179,6 +179,14 @@ fn Canvas.glyph(modify self: Canvas, face: Face, g: Int64, sixteenths: Int64, qu
 
 Glyph `g`, moved right by `quarter` of a pixel.
 
+## Canvas.span
+
+```vyrn
+fn Canvas.span(self: Canvas, face: Face, text: String, size: Float64) -> Float64
+```
+
+How far `text` moves the pen, its last spaces included.
+
 ## Canvas.measured
 
 ```vyrn

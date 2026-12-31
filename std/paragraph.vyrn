@@ -62,6 +62,18 @@ impl Paragraph {
         return p
     }
 
+    /// How wide the widest piece is that a narrower line would cut inside, in pixels where `size`
+    /// are an em.
+    fn widest(self, size: Float64) -> Float64 {
+        let mut start = 0
+        let mut most = 0
+        for b in self.breaks {
+            if b.shown > start && self.ends[b.shown - 1] - self.starts[start] > most { most = self.ends[b.shown - 1] - self.starts[start] }
+            start = b.next
+        }
+        return Float64(most) * size / Float64(self.perEm)
+    }
+
     /// The lines of the text where each is at most `width` pixels wide and `size` pixels are
     /// an em. A text has at least one, and an empty one after a line end that ends it. A size
     /// that is not above 0 gives none.
