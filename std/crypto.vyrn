@@ -20,6 +20,7 @@
 /// too fast.
 
 import { assert, assertEq } from "std/assert"
+import { readUIntBig } from "std/bytes"
 import { hexEncodeBytes } from "std/codecs"
 import { bigEndian, sha1, shaPadding } from "std/hash"
 
@@ -138,8 +139,7 @@ let SHA256_K: Array<UInt32, 64> = [
 fn loaded(data: Array<UInt8>, at: Int64 where value >= 0 && value <= data.length - 64) -> Schedule {
     let mut w: Schedule = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for t in 0..16 {
-        let p = at + t * 4
-        w[t] = (UInt32(data[p]) << 24) | (UInt32(data[p + 1]) << 16) | (UInt32(data[p + 2]) << 8) | UInt32(data[p + 3])
+        w[t] = readUIntBig(data, at + t * 4)
     }
     return w
 }

@@ -25,6 +25,7 @@
 /// in `SELECT \{5}`, write it: `SELECT \{5}::int8`.
 
 import { assert, assertEq } from "std/assert"
+import { readUIntBig } from "std/bytes"
 import { base64DecodeBytes, base64EncodeBytes } from "std/codecs"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/net"
@@ -87,7 +88,7 @@ fn int32At(b: Array<UInt8>, i: Int64) -> Int64 {
     if i < 0 || i + 4 > b.length {
         return 0
     }
-    let n = Int64(b[i]) << 24 | Int64(b[i + 1]) << 16 | Int64(b[i + 2]) << 8 | Int64(b[i + 3])
+    let n = Int64(readUIntBig<32>(b, i))
     return if n >= 2147483648 { n - 4294967296 } else { n }
 }
 
@@ -95,7 +96,7 @@ fn int16At(b: Array<UInt8>, i: Int64) -> Int64 {
     if i < 0 || i + 2 > b.length {
         return 0
     }
-    return Int64(b[i]) << 8 | Int64(b[i + 1])
+    return Int64(readUIntBig<16>(b, i))
 }
 
 /// The text of `b` from `from` up to the next zero.

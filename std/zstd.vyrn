@@ -12,6 +12,7 @@
 /// ```
 
 import { assert, assertEq } from "std/assert"
+import { readUInt } from "std/bytes"
 import { BitReader, BitWriter, Damaged, InflateError, Matches, TooLarge, lengthsOf } from "std/deflate"
 import { abs } from "std/math"
 import { isNone, isSome } from "std/option"
@@ -1136,10 +1137,10 @@ export fn xxh64(data: Array<UInt8>, from: Int64) -> UInt64 {
         let mut c: UInt64 = 0
         let mut d: UInt64 = 0 - prime1
         while data.length - at >= 32 {
-            a = mixed(a, word(data, at, 8))
-            b = mixed(b, word(data, at + 8, 8))
-            c = mixed(c, word(data, at + 16, 8))
-            d = mixed(d, word(data, at + 24, 8))
+            a = mixed(a, readUInt(data, at))
+            b = mixed(b, readUInt(data, at + 8))
+            c = mixed(c, readUInt(data, at + 16))
+            d = mixed(d, readUInt(data, at + 24))
             at = at + 32
         }
         h = turned(a, 1) + turned(b, 7) + turned(c, 12) + turned(d, 18)
@@ -1149,11 +1150,11 @@ export fn xxh64(data: Array<UInt8>, from: Int64) -> UInt64 {
     }
     h = h + UInt64(n)
     while data.length - at >= 8 {
-        h = turned(h ^ mixed(0, word(data, at, 8)), 27) * prime1 + prime4
+        h = turned(h ^ mixed(0, readUInt(data, at)), 27) * prime1 + prime4
         at = at + 8
     }
     if data.length - at >= 4 {
-        h = turned(h ^ word(data, at, 4) * prime1, 23) * prime2 + prime3
+        h = turned(h ^ UInt64(readUInt<32>(data, at)) * prime1, 23) * prime2 + prime3
         at = at + 4
     }
     while at < data.length {
@@ -1171,17 +1172,6 @@ fn mixed(sum: UInt64, v: UInt64) -> UInt64 {
 
 fn turned(v: UInt64, n: UInt64) -> UInt64 {
     return v << n | v >> 64 - n
-}
-
-/// The `n` bytes at `at` as a number, the first one lowest.
-fn word(data: Array<UInt8>, at: Int64, n: Int64) -> UInt64 {
-    let mut v: UInt64 = 0
-    let mut k = n - 1
-    while k >= 0 {
-        v = v << 8 | UInt64(data[at + k])
-        k = k - 1
-    }
-    return v
 }
 
 /// What `data` decompresses to, `None` if that fails.
