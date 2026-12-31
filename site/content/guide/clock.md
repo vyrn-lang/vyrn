@@ -45,14 +45,14 @@ The table of zones adds about 120 KB to a program that imports [std/zone](/docs/
 
 [dice](../../guide/dice.vyrn)
 
-1. `seededRng(42)` The same seed produces the same numbers on every machine, which makes tests repeatable.
-2. `nextInRange(rng, 1, 6)` A number together with the next generator.
-3. `rng = roll.rng` The next turn draws from the new generator.
+1. `Rng.seeded(42)` The same seed produces the same numbers on every machine, which makes tests repeatable.
+2. `rng.between(1, 6)` A number from 1 to 6, both included.
+3. `rng.shuffle(cards)` Puts the elements in a random order.
 
 | For | Use |
 | --- | --- |
-| the same numbers in each run | `seededRng(42)` |
-| different numbers in each run | `seededRng(randomSeed())` |
+| the same numbers in each run | `Rng.seeded(42)` |
+| different numbers in each run | `Rng.seeded(randomSeed())` |
 | tokens and keys, which nobody may predict | `randomBytes` from [std/crypto](/docs/std/crypto.html) |
 
 ## Environment variables {#env}
