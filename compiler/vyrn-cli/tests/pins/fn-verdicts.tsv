@@ -530,6 +530,16 @@ examples/dotsize.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/dotsize.vyrn	Ring.size	yes	yes, emulated Int64
 examples/drawing.vyrn	main	no, it keeps a where clause check	no, its effect set is alloc, write-output, fs-read, module-state, trap
 examples/drawing.vyrn	show	no, it keeps an index check	no, its effect set is alloc, write-output
+examples/drawing.vyrn	where$p"discrete"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$c"discrete"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$p"integrated"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$c"integrated"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$p"other"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$c"other"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$p"software"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+examples/drawing.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 examples/dropparam.vyrn		does not check	does not check
 examples/dsl/calc.editor.vyrn	placeOf	no, it keeps an index check	no, `text` is String, no integer, Float32, Bool, record of them or read array of either
 examples/dsl/calc.editor.vyrn	vyrnCheckCalc	no, it calls `parseLedger`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
@@ -4078,34 +4088,45 @@ std/draw.vyrn	pictured	yes	yes, native
 std/draw.vyrn	tile	yes	yes, emulated Int64
 std/draw.vyrn	held	yes	no, `x` is Float64, and WGSL has no 64-bit float
 std/draw.vyrn	placed	yes	no, its effect set is module-state
+std/draw.vyrn	widest	yes	yes, native
 std/draw.vyrn	less	yes	yes, native
 std/draw.vyrn	more	yes	yes, native
 std/draw.vyrn	Canvas.of	yes	no, its effect set is alloc
 std/draw.vyrn	Canvas.begin	yes	no, its effect set is alloc, module-state
 std/draw.vyrn	Canvas.font	yes	no, its effect set is alloc
 std/draw.vyrn	Canvas.sides	yes	no, its effect set is module-state
-std/draw.vyrn	Canvas.put	no, it keeps an index check	no, its effect set is alloc
-std/draw.vyrn	Canvas.fill	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
-std/draw.vyrn	Canvas.outline	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
-std/draw.vyrn	Canvas.shadow	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
-std/draw.vyrn	Canvas.picture	no, it calls `Canvas.put`, which is not trap-free	no, its effect set is alloc, module-state
-std/draw.vyrn	Canvas.clip	no, it keeps an index check	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.put	yes	no, its effect set is alloc
+std/draw.vyrn	Canvas.fill	yes	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.outline	yes	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.shadow	yes	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.picture	yes	no, its effect set is alloc, module-state
+std/draw.vyrn	Canvas.clip	yes	no, its effect set is alloc, module-state
 std/draw.vyrn	Canvas.unclip	yes	no, its effect set is alloc
 std/draw.vyrn	Canvas.text	no, it keeps an index check	no, its effect set is alloc
 std/draw.vyrn	Canvas.glyph	no, it keeps an index check	no, its effect set is alloc
 std/draw.vyrn	Canvas.measured	no, it keeps an index check	no, its effect set is alloc, module-state
 std/draw.vyrn	Canvas.reach	no, it keeps an index check	no, `self` is Canvas, no integer, Float32, Bool, record of them or read array of either
-std/draw.vyrn	reached	yes	no, the value of line 243 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	reached	yes	no, the value of line 266 is Unit, no integer, Float32, Bool, record of them or read array of either
 std/draw.vyrn	tiled	no, it keeps an index check	no, its effect set is alloc
 std/draw.vyrn	overlap	yes	yes, emulated Int64
 std/draw.vyrn	root	yes	yes, emulated Int64
 std/draw.vyrn	beyond	yes	yes, emulated Int64
-std/draw.vyrn	covered	yes	no, the value of line 298 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	covered	yes	no, the value of line 333 is Unit, no integer, Float32, Bool, record of them or read array of either
 std/draw.vyrn	shade	no, it keeps a division check	yes, emulated Int64
 std/draw.vyrn	between	yes	yes, emulated Int64
-std/draw.vyrn	sampled	no, it keeps an index check	no, the value of line 334 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	sampled	no, it keeps an index check	no, the value of line 369 is Unit, no integer, Float32, Bool, record of them or read array of either
 std/draw.vyrn	mixed	no, it keeps a shift check	yes, emulated Int64
-std/draw.vyrn	pixel	no, it keeps a division check	no, the value of line 354 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	pixel	no, it keeps a division check	no, the value of line 389 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$p"discrete"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$c"discrete"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$p"integrated"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$c"integrated"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$p"other"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$c"other"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$p"software"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/draw.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/embed.vyrn	embedFile	no, it calls `reportHere`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 std/event.vyrn	onPlain	yes	no, its effect set is alloc
 std/event.vyrn	onMouse	yes	no, its effect set is alloc, trap
@@ -4157,7 +4178,7 @@ std/font.vyrn	Tables.named	yes	no, its effect set is alloc
 std/font.vyrn	Tables.table	yes	no, its effect set is alloc
 std/font.vyrn	Tables.entry	yes	yes, emulated Int64
 std/font.vyrn	Tables.sized	yes	yes, emulated Int64
-std/font.vyrn	Tables.past	yes	no, the value of line 155 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/font.vyrn	Tables.past	yes	no, the value of line 173 is Unit, no integer, Float32, Bool, record of them or read array of either
 std/font.vyrn	Tables.operand	yes	no, its effect set is alloc
 std/font.vyrn	Tables.subroutines	yes	no, its effect set is alloc
 std/font.vyrn	Tables.glyph	yes	no, the loop is no counter loop
@@ -4165,7 +4186,7 @@ std/font.vyrn	Tables.advance	yes	yes, emulated Int64
 std/font.vyrn	Tables.trace	no, it keeps a division check	no, its effect set is alloc
 std/font.vyrn	Tables.deltas	no, it keeps an index check	no, its effect set is alloc
 std/font.vyrn	Tables.parts	no, it calls `Tables.trace`, which is not trap-free	no, its effect set is alloc
-std/font.vyrn	Tables.part	yes	no, the value of line 347 is Float64, and WGSL has no 64-bit float
+std/font.vyrn	Tables.part	yes	no, the value of line 397 is Float64, and WGSL has no 64-bit float
 std/font.vyrn	Tables.run	yes	no, its effect set is alloc
 std/font.vyrn	Tables.outline	no, it keeps an index check	no, its effect set is alloc
 std/font.vyrn	Tables.localOf	yes	no, its effect set is alloc
@@ -4173,7 +4194,7 @@ std/font.vyrn	Tables.readPairs	yes	no, its effect set is alloc
 std/font.vyrn	Tables.covered	yes	no, the loop is no counter loop
 std/font.vyrn	Tables.classOf	yes	no, the loop is no counter loop
 std/font.vyrn	Tables.row	yes	no, the loop is no counter loop
-std/font.vyrn	Tables.kern	yes	no, the value of line 491 is Unit, no integer, Float32, Bool, record of them or read array of either
+std/font.vyrn	Tables.kern	yes	no, the value of line 577 is Unit, no integer, Float32, Bool, record of them or read array of either
 std/font.vyrn	Path.move	yes	no, its effect set is alloc
 std/font.vyrn	Path.close	yes	no, its effect set is alloc
 std/font.vyrn	Path.line	yes	no, its effect set is alloc

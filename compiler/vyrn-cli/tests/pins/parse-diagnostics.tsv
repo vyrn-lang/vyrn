@@ -2110,7 +2110,7 @@ examples/domdemo.vyrn	0	cbf29ce484222325	20	17	4f9e32df331af24d
 examples/dot_call_through_a_local_fn_value.vyrn	0	cbf29ce484222325	20	19	24efc11f49c1ea4e
 examples/dotenv.vyrn	0	cbf29ce484222325	20	18	bb5e8095b31d10ed
 examples/dotsize.vyrn	0	cbf29ce484222325	20	17	c86ad2ab7a287be5
-examples/drawing.vyrn	0	cbf29ce484222325	20	17	41ef3e1b16c2e0a7
+examples/drawing.vyrn	0	cbf29ce484222325	20	17	826fba02d939a8f5
 examples/dropparam.vyrn	0	cbf29ce484222325	20	19	fca501c0beac815e
 examples/dsl/calc.editor.vyrn	0	cbf29ce484222325	20	19	06d9f371fdb6fb78
 examples/dsl/calc.vyrn	0	cbf29ce484222325	20	16	36a4d2905886bef2
@@ -2731,7 +2731,7 @@ std/deque.vyrn	0	cbf29ce484222325	20	16	4e3a52cbb4b8870f
 std/diag.vyrn	0	cbf29ce484222325	20	18	8c303c7fb2eb158d
 std/dom.vyrn	0	cbf29ce484222325	20	18	9fec5f6ba316e37b
 std/dotenv.vyrn	0	cbf29ce484222325	20	16	3de7e2f1f9e99298
-std/draw.vyrn	0	cbf29ce484222325	20	18	23a9c1e31d33b805
+std/draw.vyrn	0	cbf29ce484222325	20	17	8498d263138ca16c
 std/embed.vyrn	0	cbf29ce484222325	20	15	bc2614ccf16afe1f
 std/env.vyrn	0	cbf29ce484222325	20	14	595a7dd7e02aa26e
 std/event.vyrn	0	cbf29ce484222325	20	17	8e71f7c82e4596fe
@@ -2739,7 +2739,7 @@ std/fetch.vyrn	0	cbf29ce484222325	20	15	68404bde424fa71c
 std/float32.vyrn	0	cbf29ce484222325	20	15	17f428d680a8be5b
 std/float64.vyrn	0	cbf29ce484222325	20	15	e2d8d06c75c354d7
 std/fncode.vyrn	0	cbf29ce484222325	20	18	5798ce6d9ae14371
-std/font.vyrn	0	cbf29ce484222325	20	17	3b70ac82e6131659
+std/font.vyrn	0	cbf29ce484222325	20	17	b993df99a006fe0f
 std/forms.vyrn	0	cbf29ce484222325	20	15	d00cd6b3ca7f0e93
 std/fs.vyrn	0	cbf29ce484222325	20	20	eec1921ef2b266f9
 std/gpu.vyrn	0	cbf29ce484222325	20	18	5a194428b2453a02
@@ -2794,7 +2794,7 @@ std/option.vyrn	0	cbf29ce484222325	20	17	7b5293f9a9a7ae63
 std/order.vyrn	0	cbf29ce484222325	20	16	2cdced03cbbb825e
 std/packed.vyrn	0	cbf29ce484222325	20	17	786bda6a6236716f
 std/par.vyrn	0	cbf29ce484222325	20	18	c670b56562bb93ca
-std/paragraph.vyrn	0	cbf29ce484222325	20	18	19f18a1b58263440
+std/paragraph.vyrn	0	cbf29ce484222325	20	18	cc384d53fd5e5d65
 std/parse.vyrn	0	cbf29ce484222325	20	15	730e4bddef4759a1
 std/password.vyrn	0	cbf29ce484222325	20	16	9fb8963e1b010a14
 std/perm.vyrn	0	cbf29ce484222325	20	19	fefa4e1fd833e74f
@@ -2854,7 +2854,7 @@ std/vyx-hints.vyrn	0	cbf29ce484222325	20	16	3c2d50da16416cf7
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	19	56348d1e13832d89
 std/vyx.vyrn	0	cbf29ce484222325	20	16	d2221a6f94d93388
 std/websocket.vyrn	0	cbf29ce484222325	20	17	58e0b258eb15ce5e
-std/window.vyrn	0	cbf29ce484222325	20	19	3d763ac6f1be1eb7
+std/window.vyrn	0	cbf29ce484222325	20	19	db5670bee46c20c5
 std/wire.vyrn	0	cbf29ce484222325	20	17	f723222d69379b95
 std/wsaccept.vyrn	0	cbf29ce484222325	20	16	285331b4a7c72bb0
 std/wsclient.vyrn	0	cbf29ce484222325	20	18	d983becdfe8831b9
