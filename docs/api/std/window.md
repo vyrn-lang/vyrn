@@ -118,20 +118,28 @@ type Modifiers = { shift: Bool, control: Bool, alt: Bool, system: Bool }
 
 The keys that change what others do. `system` is the Windows key, or Command on a Mac.
 
+## KeyPlace
+
+```vyrn
+type KeyPlace = String where value =~ "Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|(Control|Shift|Alt|Meta)(Left|Right)|Enter|Escape|Backspace|Tab|Space|Minus|Equal|Bracket(Left|Right)|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|CapsLock|PrintScreen|ScrollLock|Pause|Insert|Home|PageUp|Delete|End|PageDown|NumLock|Numpad([0-9]|Divide|Multiply|Subtract|Add|Enter|Decimal|Equal)|IntlBackslash|ContextMenu|Power|Unidentified"
+```
+
+The place of a key, by what a US keyboard has there. These are the names of `KeyboardEvent.code`,
+and `"Unidentified"` is any other key. A comparison with a name that is not here does not compile.
+
 ## KeyDown
 
 ```vyrn
-type KeyDown = { key: String, code: String, with: Modifiers, again: Bool }
+type KeyDown = { key: String, code: KeyPlace, with: Modifiers, again: Bool }
 ```
 
 A key went down. `key` is what it means to this user, `"a"`, `"?"` or `"ArrowLeft"`, and `code` is
-its place on a US keyboard, `"KeyA"`. Both have the names of a page's `KeyboardEvent`.
-`again` says that the key is held.
+its place. `again` is true for a key that is held.
 
 ## KeyUp
 
 ```vyrn
-type KeyUp = { key: String, code: String, with: Modifiers }
+type KeyUp = { key: String, code: KeyPlace, with: Modifiers }
 ```
 
 A key went up.
@@ -253,27 +261,39 @@ A gamepad was connected. `pad` is its number in every event of it.
 type PadRemoved = { pad: Int64 }
 ```
 
+## PadButton
+
+```vyrn
+type PadButton = String where value =~ "south|east|west|north|back|guide|start|(left|right)-(stick|shoulder)|up|down|left|right|share|(left|right)-paddle-[12]|touchpad|other"
+```
+
+A button of a gamepad, by its place on a pad of any maker. The four on the right are `"south"`,
+`"east"`, `"west"` and `"north"`, which are A, B, X and Y of an Xbox pad.
+
+## PadAxis
+
+```vyrn
+type PadAxis = String where value =~ "(left|right)-[xy]|(left|right)-trigger|other"
+```
+
+A direction of a stick, or a trigger.
+
 ## PadPressed
 
 ```vyrn
-type PadPressed = { pad: Int64, button: String, down: Bool }
+type PadPressed = { pad: Int64, button: PadButton, down: Bool }
 ```
 
-A button went down or up. Its name is its place, for a pad of any maker: `"south"`, `"east"`,
-`"west"` and `"north"` are the four on the right (A, B, X and Y of an Xbox pad), then there are
-`"back"`, `"guide"`, `"start"`, `"left-stick"`, `"right-stick"`, `"left-shoulder"`,
-`"right-shoulder"`, `"up"`, `"down"`, `"left"`, `"right"`, `"share"`, `"right-paddle-1"`,
-`"left-paddle-1"`, `"right-paddle-2"`, `"left-paddle-2"`, `"touchpad"` and `"other"`.
+A button went down or up.
 
 ## PadMoved
 
 ```vyrn
-type PadMoved = { pad: Int64, axis: String, to: Float64 }
+type PadMoved = { pad: Int64, axis: PadAxis, to: Float64 }
 ```
 
-A stick or a trigger moved. `axis` is `"left-x"`, `"left-y"`, `"right-x"` or `"right-y"`, where
-`to` is -1 for left and up and 1 for right and down, or `"left-trigger"` or
-`"right-trigger"`, where it is 0 to 1.
+A stick or a trigger moved. `to` is -1 for left and up and 1 for right and down, and 0 to 1 for a
+trigger.
 
 ## PadTouched
 

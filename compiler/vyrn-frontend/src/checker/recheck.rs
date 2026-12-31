@@ -21,19 +21,19 @@
 //! check.
 //!
 //! What no read row records, [`world`] fingerprints, and an entry answers
-//! only under the same fingerprint: the other modules' texts, which also
-//! decide how the linker rewrites their bodies, the names of their protocols
-//! and contracts, the root's protocols and contracts, every union of records
-//! and `impl` head, the
-//! root's projection bodies and the host. The root's
-//! parts are written without their positions and docs ([`unplaced`]): each
+//! only under the same fingerprint: every protocol and contract, every union
+//! of records and `impl` head, every projection body and the host. Another
+//! module's text is no part of it: its bodies are keyed by what the linker
+//! made of them, as the root's are, so an edit of one module checks the bodies
+//! it changed and those that read a declaration it changed. The parts are
+//! written without their positions and docs ([`unplaced`]): each
 //! is checked on its own, so no body's result holds one of its lines, and no
 //! check reads a doc. A rename apart of another module's declaration changes
 //! a name its readers read, so their reads answer differently. A body whose
 //! record rows name a node of another unit (an inlined projection's
 //! expansion, numbered in [`crate::ast::NodeId::expansion_unit`]) is checked
 //! on every check, for two reasons: a replay moves rows into the body's own
-//! unit alone ([`in_unit`]), and the world writes a root projection without
+//! unit alone ([`in_unit`]), and the world writes a projection without
 //! the lines its expansion keeps. No read row names a protocol
 //! (`Checker::read` records functions, types and module state), so
 //! what a body reads of a protocol or an `impl` is in the world.
@@ -56,7 +56,8 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
 
 use crate::ast::{
-    unplaced, DeclId, DeclKind, Function, Key, NamedBlock, Program, ScopeId, Unplaced,
+    unplaced, DeclId, DeclKind, Expr, Function, GlobalDecl, Key, NamedBlock, Param, Program,
+    ScopeId, TypeDecl, Unplaced,
 };
 use crate::ast::{Name, SourceBody};
 use crate::diagnostics::Diagnostic;
@@ -83,10 +84,22 @@ pub(crate) struct Cache {
     sessions: u64,
     /// Per [`world`], the session that last opened it and how many did.
     worlds: HashMap<u64, (u64, u64)>,
+    /// Per [`world`], the [`Linked`] keys of the last program checked under it.
+    linked: HashMap<u64, Linked>,
     entries: HashMap<u64, Entry>,
     /// `(checked, replayed)` bodies since
     /// [`crate::session::Session::recheck_tally`] last read it.
     pub(crate) tally: (u64, u64),
+}
+
+/// The keys of the bodies of the modules with a content hash, by module, name and
+/// position, under the hash of all those modules' texts. The linker made the
+/// bodies of these texts, so a program of the same texts under the same world has
+/// them as they were: an edit of the root writes only the root's.
+#[derive(Default)]
+struct Linked {
+    texts: u64,
+    keys: HashMap<u64, u64>,
 }
 
 /// What one check of a body's text read and gave.
@@ -153,6 +166,8 @@ pub(super) struct Session<'a> {
     cache: &'a Mutex<Cache>,
     /// [`world`] of the program.
     world: u64,
+    /// The key of each of the program's functions, by its index.
+    fns: Vec<u64>,
     /// Each answer by [`Read::id`], fingerprinted once per check.
     answers: RefCell<HashMap<u64, Option<u64>>>,
     /// Each read's row in this check by [`Read::id`].
@@ -170,50 +185,28 @@ impl<'a> Session<'a> {
             *last = c.sessions;
             *opens += 1;
         }
+        let fns = keys(program, world, cache);
         Session {
             program,
             cache,
             world,
+            fns,
             answers: RefCell::default(),
             keys: RefCell::default(),
         }
     }
 
-    /// The key of `body`: its kind and its text under this [`world`]. A body
-    /// of a module with a content hash is keyed by that hash and its name
-    /// and position; a body of the root, or one synthesis wrote, by its
-    /// whole text, its lines counted from its first ([`Unplaced`]).
+    /// The [`key`] of `body`, whose text is `text`.
     fn key(&self, body: SourceBody, text: Text<'_>) -> u64 {
-        let mut h = Sip::default();
         let tag = match body {
-            SourceBody::Fn(_) => 'f',
+            SourceBody::Fn(i) => return self.fns[i as usize],
             SourceBody::Place(_) => 'p',
             SourceBody::Test(_) => 't',
             SourceBody::Bench(_) => 'b',
             SourceBody::Global(_) => 'g',
             SourceBody::TypeDecl(_) => 'd',
         };
-        let hashed = |m: &Option<Name>| {
-            m.as_ref()
-                .and_then(|m| self.program.module_hashes.get(m.as_str()))
-        };
-        let _ = write!(h, "{}|{tag}|", self.world);
-        let _ = match text {
-            Text::Fn(f) => match hashed(&f.module) {
-                Some(mh) => write!(h, "{:?}|{mh}|{}|{}|{}", f.module, f.name, f.line, f.col),
-                None => {
-                    head(&mut h, f);
-                    let _ = write!(h, "{}|", f.col);
-                    let mut w = Unplaced::new(&mut h, Some(f.line));
-                    write!(w, "{:?}|{:?}", f.params, f.body)
-                }
-            },
-            Text::Block(b) => {
-                let _ = write!(h, "{:?}|", b.name);
-                write!(Unplaced::new(&mut h, Some(b.line)), "{:?}", b.body)
-            }
-        };
-        h.0.finish()
+        key(self.world, tag, text)
     }
 
     /// The fingerprint of what looking up `looked`, whose hash is `id`,
@@ -236,21 +229,28 @@ impl<'a> Session<'a> {
             }
             Looked::Decl(DeclKind::Type, n) => {
                 let (_, t) = c.types.get(n.as_str())?;
-                let (name, module) = (&t.name, &t.module);
-                let (params, base, predicate) = (&t.type_params, &t.base, &t.predicate);
-                let (exported, predicate) = (t.exported, unplaced(predicate));
-                let (measure, bounds) = (&t.measure, &t.type_bounds);
-                write!(
-                    h,
-                    "{name}|{exported}|{module:?}|{params:?}|{bounds:?}|{base:?}|{predicate}|{measure:?}"
-                )
+                type_head(&mut h, t);
+                Ok(())
             }
             Looked::Decl(DeclKind::Global, n) => {
                 let (d, b) = c.globals.borrow().get(n).cloned()?;
                 let g = &self.program.globals[d.index()];
-                let (name, mutable, ty, module) = (&g.name, g.mutable, &g.ty, &g.module);
+                let GlobalDecl {
+                    name,
+                    mutable,
+                    ty,
+                    module,
+                    held,
+                    setting,
+                    init: _,
+                    doc: _,
+                    line: _,
+                } = g;
                 let bound = (&b.ty, b.mutable);
-                write!(h, "{name}|{mutable}|{ty:?}|{module:?}|{bound:?}")
+                write!(
+                    h,
+                    "{name}|{mutable}|{ty:?}|{module:?}|{held:?}|{setting}|{bound:?}"
+                )
             }
             Looked::Decl(DeclKind::Protocol, _) => return None,
             // A miss names no table, so a declaration of the name in any of
@@ -333,6 +333,7 @@ impl Drop for Session<'_> {
         let now = c.sessions;
         c.worlds.retain(|_, (last, _)| *last + KEEP >= now);
         let worlds = &c.worlds;
+        c.linked.retain(|w, _| worlds.contains_key(w));
         (c.entries).retain(|_, e| worlds.get(&e.world).is_some_and(|w| w.1 <= e.seen + STALE));
     }
 }
@@ -499,22 +500,68 @@ fn moved(t: &mut Typed, by: isize) {
     }
 }
 
+/// The [`key`] of each function of `program`, by its index. Writing a body's text
+/// is the most of it, so every thread does a part, and [`Linked`] answers where no
+/// module but the root moved.
+fn keys(program: &Program, world: u64, cache: &Mutex<Cache>) -> Vec<u64> {
+    let mut h = Sip::default();
+    let _ = write!(h, "{:?}", program.module_hashes);
+    let texts = h.0.finish();
+    let held = (locked(cache).linked.remove(&world)).filter(|l| l.texts == texts);
+    let found = crate::par::in_parallel(
+        &program.functions,
+        |_| 1,
+        || (),
+        |(), f| {
+            let of = (f.module.as_ref()).filter(|m| program.module_hashes.contains_key(m.as_str()));
+            let id = of.map(|m| {
+                let mut h = Sip::default();
+                let _ = write!(h, "{m:?}|{}|{}|{}", f.name, f.line, f.col);
+                h.0.finish()
+            });
+            let known = id.and_then(|id| held.as_ref()?.keys.get(&id).copied());
+            (id, known.unwrap_or_else(|| key(world, 'f', Text::Fn(f))))
+        },
+    );
+    let linked = held.unwrap_or_else(|| Linked {
+        texts,
+        keys: (found.iter())
+            .filter_map(|(id, key)| Some(((*id)?, *key)))
+            .collect(),
+    });
+    locked(cache).linked.insert(world, linked);
+    found.into_iter().map(|(_, key)| key).collect()
+}
+
+/// The key of a body of kind `tag` under `world`: its whole text as linked, its
+/// lines counted from its first ([`Unplaced`]).
+fn key(world: u64, tag: char, text: Text<'_>) -> u64 {
+    let mut h = Sip::default();
+    let _ = write!(h, "{world}|{tag}|");
+    let _ = match text {
+        Text::Fn(f) => {
+            head(&mut h, f);
+            let _ = write!(h, "{}|", f.col);
+            let own = (&f.params, &f.ret_clause, &f.proof, &f.rules, &f.body);
+            write!(Unplaced::new(&mut h, Some(f.line)), "{own:?}")
+        }
+        Text::Block(b) => {
+            let _ = write!(h, "{:?}|", b.name);
+            write!(Unplaced::new(&mut h, Some(b.line)), "{:?}", b.body)
+        }
+    };
+    h.0.finish()
+}
+
 /// The fingerprint of what a body reads that no read row records.
 fn world(p: &Program) -> u64 {
     let mut h = Sip::default();
-    let (hashes, host) = (&p.module_hashes, p.host);
-    let _ = write!(h, "{hashes:?}|{host:?}|{:?}|", p.islands);
+    let _ = write!(h, "{:?}|{:?}|", p.host, p.islands);
     for x in &p.protocols {
-        let _ = match x.module {
-            Some(_) => write!(h, "{}|", x.name),
-            None => write!(h, "{}|", unplaced(x)),
-        };
+        let _ = write!(h, "{}|", unplaced(x));
     }
     for x in &p.contracts {
-        let _ = match x.module {
-            Some(_) => write!(h, "{}|", x.name),
-            None => write!(h, "{}|", unplaced(x)),
-        };
+        let _ = write!(h, "{}|", unplaced(x));
     }
     // A join reads which unions declare its members, and names none it missed.
     let union = |d: &&crate::ast::TypeDecl| matches!(d.base, crate::ast::Type::Union(_));
@@ -522,14 +569,13 @@ fn world(p: &Program) -> u64 {
         let _ = write!(h, "{}|{:?}|{:?}|", d.name, d.type_params, d.base);
     }
     for i in &p.impls {
-        let mut bounds: Vec<_> = i.type_bounds.iter().collect();
-        bounds.sort_by_key(|(tp, _)| *tp);
+        let bounds = &i.type_bounds;
         let (protocol, params, ty, assoc) = (&i.protocol, &i.type_params, &i.ty, &i.assoc);
         let _ = write!(h, "{protocol}|{params:?}|{bounds:?}|{ty:?}|{assoc:?}|");
         for f in &i.methods {
             head(&mut h, f);
         }
-        for f in i.places.iter().filter(|f| f.module.is_none()) {
+        for f in &i.places {
             head(&mut h, f);
             let _ = write!(h, "{}|{}", unplaced(&f.params), unplaced(&f.body));
         }
@@ -537,26 +583,116 @@ fn world(p: &Program) -> u64 {
     h.0.finish()
 }
 
-/// Writes what a reader of `f` reads: all of it but its body, its doc and
-/// its positions.
+/// Writes what a reader of `f` reads: all of it but its body, its proof, its
+/// docs and its positions. The pattern names every field, so a new one does not
+/// compile until it is written here, or in [`key`] for the function's own check.
 pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
-    let mut bounds: Vec<_> = f.type_bounds.iter().collect();
-    bounds.sort_by_key(|(tp, _)| *tp);
-    let params: Vec<_> = (f.params.iter())
-        .map(|p| (&p.name, p.capability, &p.ty, &p.effects))
-        .collect();
+    let Function {
+        name,
+        exported,
+        export_to,
+        module,
+        type_params,
+        type_bounds,
+        params,
+        ret,
+        ret_clause,
+        clause_bounds,
+        is_extern,
+        foreign,
+        is_export_extern,
+        is_gen,
+        is_mut,
+        caller_line,
+        is_intrinsic,
+        effects,
+        rules,
+        annotations: _,
+        proof: _,
+        body: _,
+        doc: _,
+        line: _,
+        col: _,
+    } = f;
     let flags = [
-        f.exported,
-        f.is_extern,
-        f.is_export_extern,
-        f.is_gen,
-        f.is_mut,
+        *exported,
+        *is_extern,
+        *is_export_extern,
+        *is_gen,
+        *is_mut,
+        *caller_line,
+        *is_intrinsic,
     ];
-    let (module, name, tps, ret) = (&f.module, &f.name, &f.type_params, &f.ret);
     let _ = write!(
         h,
-        "{module:?}|{name}|{tps:?}|{bounds:?}|{params:?}|{ret:?}|{flags:?}|"
+        "{module:?}|{name}|{type_params:?}|{type_bounds:?}|{ret:?}|{clause_bounds:?}|{flags:?}|\
+         {export_to:?}|{foreign:?}|{effects:?}|"
     );
+    for p in params {
+        let Param {
+            name,
+            capability,
+            ty,
+            clause,
+            effects,
+            default,
+            line: _,
+            col: _,
+            id: _,
+        } = p;
+        let _ = write!(h, "{name}|{capability:?}|{ty:?}|{effects:?}|{default:?}|");
+        clause_text(h, clause);
+    }
+    clause_text(h, ret_clause);
+    for r in rules.iter().flatten() {
+        let _ = write!(h, "{}|", r.name);
+    }
+}
+
+/// Writes what a reader of `t` reads: all of it but its docs, its positions and
+/// its `sum`, which its `base` and the declarations of its members give. The
+/// pattern names every field, as [`head`]'s does.
+fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
+    let TypeDecl {
+        name,
+        exported,
+        export_to,
+        module,
+        type_params,
+        type_bounds,
+        base,
+        predicate,
+        limit,
+        members,
+        annotations,
+        private_fields,
+        measure,
+        proved,
+        written,
+        released,
+        sum: _,
+        doc: _,
+        member_docs: _,
+        line: _,
+    } = t;
+    let _ = write!(
+        h,
+        "{name}|{exported}|{export_to:?}|{module:?}|{type_params:?}|{type_bounds:?}|{base:?}|\
+         {members:?}|{private_fields:?}|{measure:?}|{proved}|{written:?}|{released}|"
+    );
+    clause_text(h, predicate);
+    clause_text(h, limit);
+    if !annotations.is_empty() {
+        let _ = h.write_str(&unplaced(annotations));
+    }
+}
+
+/// Writes a clause without its positions, or `-` for none.
+fn clause_text(h: &mut impl std::fmt::Write, clause: &Option<Expr>) {
+    let _ = match clause {
+        Some(e) => write!(h, "{}|", unplaced(e)),
+        None => h.write_str("-|"),
+    };
 }
 
 /// A hasher that text is written into, so no fingerprint allocates its text.
