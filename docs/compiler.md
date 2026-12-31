@@ -419,6 +419,38 @@ prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
 and `examples/joinedmaps.vyrn` say of each function what stays.
 
+### Copies read in place
+
+`vyrn_lower::join::copies` runs before the loops are joined, and again after. Where a
+body only reads a copy, the copy is not made: its name becomes a borrow of the original,
+and its releases go. Two clauses in std say that a builtin's answer is such a copy:
+
+- `value == self`, as `Copy.copy` states it: the answer is the argument.
+- `value.length == self.length && all(i in 0..value.length, value[i] == self.nth(i))`,
+  as `Map.keys` states it: the answer holds the items that a walk of the argument meets.
+  A read of item `i` of the copy is then a read of item `i` of the original.
+
+The pass reads the clause and names no type. It leaves a copy as written if
+
+- a row hands the copy on, stores it, returns it, changes it or captures it,
+- a row before the last read of the copy may change or release the original, or waits,
+- the original is module state,
+- the copy or its release runs a function that the program declares,
+- the clause has a bound, as `where K: LawfulHash`, that the types do not meet. Among the
+  keys std has, the integers of each size and `String` meet it, and `Bool` does not.
+
+No row moves, so a loop that ends early, prints or fails does the same as before. `for k
+in m` over a map takes its keys as `m.keys()` does, so a loop that stores into `m` keeps
+its copy and any other walks the map. `examples/readinplace.vyrn` says of each function
+what stays.
+
+A map from which a key was removed has a hole at that key's place, and a read of its item
+`i` finds the item past the holes. The emitter asks before the loop whether the map has
+any (`Fn_::core_loops`). If the loop only moves and computes values of one wasm local, it
+is written twice, and the one for a map without holes asks nothing in its turns, so clang
+can vectorize it. A loop that calls a function, holds a loop, runs a check or releases a
+value is written once and asks at each turn. `examples/holedwalks.vyrn` runs both forms.
+
 ## The kernel: three judgments over the core
 
 The kernel knows no surface syntax. It judges core bodies.

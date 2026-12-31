@@ -2170,6 +2170,7 @@ examples/heapfieldkey.vyrn	0	cbf29ce484222325	20	19	17e63d9e536da80f
 examples/heapkey.vyrn	0	cbf29ce484222325	20	16	eabbd2881994847f
 examples/herofield.vyrn	0	cbf29ce484222325	20	18	9417cd0015b0aa85
 examples/highlight.vyrn	0	cbf29ce484222325	20	17	ffd69e8f39900e42
+examples/holedwalks.vyrn	0	cbf29ce484222325	20	16	a6d49712e72a6ae8
 examples/htmlrefuse.vyrn	0	cbf29ce484222325	20	17	efc7e9477a79ff7a
 examples/htmltree.vyrn	0	cbf29ce484222325	20	16	026a7f1037d6c260
 examples/huffman.vyrn	0	cbf29ce484222325	20	19	b0eded2e720f72af
@@ -2342,6 +2343,7 @@ examples/queues.vyrn	0	cbf29ce484222325	20	18	00471c5f3955722b
 examples/quotient.vyrn	0	cbf29ce484222325	20	15	cdc518088d96a95f
 examples/range_refined_fail.vyrn	0	cbf29ce484222325	20	16	47127784cde79bcc
 examples/ranges.vyrn	0	cbf29ce484222325	20	15	a8b724a1a2d6d013
+examples/readinplace.vyrn	0	cbf29ce484222325	20	19	37bbd6010f06d08e
 examples/recdepth.vyrn	0	cbf29ce484222325	20	14	af8efc4f8485e321
 examples/record.vyrn	0	cbf29ce484222325	20	16	d2c855c759c1f36e
 examples/record_literal_parameter_apart_from_the_callers.vyrn	0	cbf29ce484222325	20	16	49de1c2386ef4123
@@ -2761,12 +2763,12 @@ std/jsonread.vyrn	0	cbf29ce484222325	20	20	2334819dc890b23a
 std/kernels.vyrn	0	cbf29ce484222325	20	19	1762088af0a5d07c
 std/kerneltests.vyrn	0	cbf29ce484222325	20	16	b92a14502d2d0b50
 std/keys.vyrn	0	cbf29ce484222325	20	11	9187e83c1d37b3f4
-std/lawful.vyrn	0	cbf29ce484222325	20	20	1090b0d4d2f8cf9b
+std/lawful.vyrn	0	cbf29ce484222325	20	17	3bda846e998678b7
 std/live.vyrn	0	cbf29ce484222325	20	17	70dfd5c2691c1be4
 std/log.vyrn	0	cbf29ce484222325	20	15	8d70b5bd316fc6d5
 std/logic.vyrn	0	cbf29ce484222325	20	17	4f42be8e94e3b22c
-std/map.vyrn	0	cbf29ce484222325	19	15	6dbcea2435010460
-std/mapmodel.vyrn	0	cbf29ce484222325	20	18	632280a25dceed0b
+std/map.vyrn	0	cbf29ce484222325	20	20	476b35a64305c0cd
+std/mapmodel.vyrn	0	cbf29ce484222325	20	18	386f960bfa378f84
 std/markdown.vyrn	0	cbf29ce484222325	20	17	d219ec2924beaa6c
 std/math.vyrn	0	cbf29ce484222325	20	17	2fa48329398d0061
 std/mem.vyrn	0	cbf29ce484222325	20	19	c8e0fb87672b7de0

@@ -258,8 +258,22 @@ impl LawfulEq for UInt64 {
     }
 }
 
-/// `Int64` is the one run-time integer with a `hash`.
+/// Equal integers of one size hash alike.
+impl LawfulHash for Int8 {}
+
+impl LawfulHash for Int16 {}
+
+impl LawfulHash for Int32 {}
+
 impl LawfulHash for Int64 {}
+
+impl LawfulHash for UInt8 {}
+
+impl LawfulHash for UInt16 {}
+
+impl LawfulHash for UInt32 {}
+
+impl LawfulHash for UInt64 {}
 
 /// A `String` is the list of its bytes, and its `==` the list's.
 impl LawfulEq for String {
