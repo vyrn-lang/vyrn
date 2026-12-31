@@ -1,5 +1,5 @@
 /// `Float16` on a GPU opened for it, which computes it by instructions of its own.
-import { FloatGpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { print } from "std/io"
 import { float32Bits, float32FromBits } from "std/num"
@@ -37,7 +37,7 @@ fn show(name: String, xs: Array<Float16>) {
 }
 
 fn main() -> Int64 {
-    let dev = FloatGpu.open<Float16>() ?? Cpu.threads()
+    let dev = Gpu.open<Float16>() ?? Cpu.threads()
     let hs = Cpu.threads().fill(65536, i -> toFloat16(float32FromBits(UInt32(i * 65537))))
     show("mixed", mixes(dev, hs, 200000))
     show("chain", dev.map(hs, chain))

@@ -1,5 +1,5 @@
 /// The narrow numbers of `std/narrow`, and what they count bits by.
-import { FloatGpu, Gpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { print } from "std/io"
 import { float32Bits, float32FromBits } from "std/num"
@@ -69,7 +69,7 @@ fn show(name: String, xs: Array<Int64>) {
 
 fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
-    let floating = FloatGpu.open<Float32>() ?? Cpu.threads()
+    let floating = Gpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
     show("counts", gpu.fill(n, counts))
     show("countsSmall", gpu.fill(n, countsSmall))

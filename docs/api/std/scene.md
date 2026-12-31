@@ -258,7 +258,7 @@ Draws on a GPU, into a window or into a picture of its own.
 ## Renderer.of
 
 ```vyrn
-fn Renderer.of<F>(gpu: FloatGpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
+fn Renderer.of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
 ```
 
 A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
@@ -268,7 +268,7 @@ has HDR. Otherwise it is as bright as 1.
 ## Renderer.hidden
 
 ```vyrn
-fn Renderer.hidden<F>(gpu: FloatGpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused>
+fn Renderer.hidden<F>(gpu: Gpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused>
 ```
 
 A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.

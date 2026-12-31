@@ -160,7 +160,7 @@ fn sections() -> Vec<Section> {
         sec("const LIT", Runtime, Neither),
         sec("fn runtime", Runtime, Neither),
         sec("fn length_ty", Shared, Neither),
-        sec("fn builtin_spec", Mapping, Core),
+        sec("fn bits_ins", Mapping, Core),
         sec("#[cfg(test)]", Tests, Neither),
     ]
 }

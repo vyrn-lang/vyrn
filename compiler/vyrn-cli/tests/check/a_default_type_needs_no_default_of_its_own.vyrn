@@ -1,0 +1,5 @@
+type Node<T = Node> = { t: Array<T> }
+
+fn main() -> Int64 {
+    return 0
+}

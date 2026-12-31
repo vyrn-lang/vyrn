@@ -5,7 +5,7 @@
 
 import { assert, assertEq, panic } from "std/assert"
 import { translated } from "std/fncode"
-import { FloatGpu, sharedDevice } from "std/gpu"
+import { Gpu, sharedDevice } from "std/gpu"
 import { abs, tan } from "std/math"
 import { shaders } from "std/spirv"
 import { Vec3, Vec4, vec3, vec4 } from "std/vector"
@@ -236,7 +236,7 @@ impl Owned for Renderer {
     fn release(consume self) { vyrn_scene_close(self.at) }
 }
 
-fn opened<F>(gpu: FloatGpu<F>, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, bright: Bool, window: Int64) -> Result<Renderer, SceneRefused> {
+fn opened<F>(gpu: Gpu<F>, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, bright: Bool, window: Int64) -> Result<Renderer, SceneRefused> {
     let how: Int32 = match sync {
         "on" => 0,
         "latest" => 1,
@@ -257,7 +257,7 @@ impl Renderer {
     /// A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
     /// With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
     /// has HDR. Otherwise it is as bright as 1.
-    fn of<F>(gpu: FloatGpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused> {
+    fn of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused> {
         let (system, display, handle) = native(window)
         if system == 0 {
             return Err(SceneRefused { why: windowReason() })
@@ -267,7 +267,7 @@ impl Renderer {
     }
 
     /// A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
-    fn hidden<F>(gpu: FloatGpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused> {
+    fn hidden<F>(gpu: Gpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused> {
         return opened(gpu, 0, 0, 0, wide, high, samples, "on", false, 0)
     }
 

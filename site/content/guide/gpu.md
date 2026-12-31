@@ -98,7 +98,7 @@ An index out of bounds inside the function stops the program with the usual inde
 
 Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a GPU opened for it:
 
-- `FloatGpu.open<Float32>()` returns `None` if the driver does not guarantee the CPU's rounding.
+- `Gpu.open<Float32>()` returns `None` if the driver does not guarantee the CPU's rounding.
 - `vyrn build --set std/spirv.nativeFloat=true` skips that check. Use it when a different last digit is acceptable.
 
 ## Pick a GPU {#device}
