@@ -1066,6 +1066,14 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+window	useGamepads
+window	rumble
+window	setMotion
+window	windowEvents
+window	setPointerShape
+window	isDark
+window	copyText
+window	pastedText
 wire	textOf
 wire	isLocal
 wire	encryptedBy

@@ -34,7 +34,9 @@ fn show(pixels: Array<UInt32>, wide: Int64 where value > 0) {
     let marks = ["@", "#", "+", ".", " "]
     for y in 0..pixels.length / wide {
         let mut row = ""
-        for x in 0..wide { row += marks[Int64(pixels[y * wide + x] & 255) * 4 / 255] }
+        for x in 0..wide {
+            row += marks[Int64(pixels[y * wide + x] & 255) * 4 / 255]
+        }
         print("|\{row}|")
     }
 }

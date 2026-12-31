@@ -332,7 +332,9 @@ fn flat(text: String) -> String { return text.replace("\n", " ").replace("\t", "
 
 fn listed(kinds: Array<FileKind>) -> String {
     let mut out = ""
-    for k in kinds { out += "\{flat(k.name)}\t\{flat(String.join(k.endings, ";"))}\n" }
+    for k in kinds {
+        out += "\{flat(k.name)}\t\{flat(String.join(k.endings, ";"))}\n"
+    }
     return out
 }
 
@@ -340,9 +342,15 @@ fn marked(entries: Array<TrayEntry>) -> String {
     let mut out = ""
     for e in entries {
         let mut mark = " "
-        if let Some(on) = e.checked { mark = if on { "x" } else { "o" } }
-        if !e.enabled { mark = "." }
-        if e.label == "" { mark = "-" }
+        if let Some(on) = e.checked {
+            mark = if on { "x" } else { "o" }
+        }
+        if !e.enabled {
+            mark = "."
+        }
+        if e.label == "" {
+            mark = "-"
+        }
         out += "\{mark}\{flat(e.label)}\n"
     }
     return out
@@ -361,8 +369,12 @@ impl Tray {
     /// it and a menu of `entries`. On Linux it needs GTK 3 and the library of app indicators.
     fn open(pixels: Array<UInt32>, wide: Int64 where value > 0, tip: String, entries: Array<TrayEntry>) -> Result<Tray, WindowError> {
         let ready = vyrn_window_start()
-        if ready == 0 { return Err(NoWindowLibrary {}) }
-        if ready < 0 { return Err(NoScreen { why: why() }) }
+        if ready == 0 {
+            return Err(NoWindowLibrary {})
+        }
+        if ready < 0 {
+            return Err(NoScreen { why: why() })
+        }
         if !vyrn_window_tray(pixels, Int32(wide), Int32(pixels.length / wide), tip, marked(entries)) {
             return Err(WindowRefused { why: why() })
         }
@@ -422,7 +434,9 @@ fn replaces(next: WindowEvent, last: WindowEvent) -> Bool {
         }
     }
     if let PadMoved(pad, axis, _) = next.what {
-        if let PadMoved(other, was, _) = last.what { return pad == other && axis == was }
+        if let PadMoved(other, was, _) = last.what {
+            return pad == other && axis == was
+        }
     }
     if let Resized(_, _, _) = next.what {
         if let Resized(_, _, _) = last.what {
@@ -465,7 +479,9 @@ fn inputOf(kind: Int64, words: Array<Int64>, at: Array<Float64>) -> WindowInput 
 }
 
 fn tilted(words: Array<Int64>, at: Array<Float64>) -> WindowInput {
-    if words[2] != 0 { return PadTurned { pad: words[1], x: at[0], y: at[1], z: at[2] } }
+    if words[2] != 0 {
+        return PadTurned { pad: words[1], x: at[0], y: at[1], z: at[2] }
+    }
     return PadPushed { pad: words[1], x: at[0], y: at[1], z: at[2] }
 }
 
@@ -479,7 +495,9 @@ fn chosen(count: Int64) -> Array<String> {
     let mut out: Array<String> = []
     for i in 0..count {
         let path = String.fromBytesOr(vyrn_window_path(i), "")
-        if path != "" { out.push(path) }
+        if path != "" {
+            out.push(path)
+        }
     }
     return out
 }

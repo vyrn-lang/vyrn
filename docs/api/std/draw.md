@@ -72,10 +72,11 @@ A font of a canvas, as `font` gives it.
 ## Canvas
 
 ```vyrn
-type Canvas = { wide: Int64, high: Int64, scale: Float64, back: UInt32, clips: Array<Sides>, shapes: Array<Shape>, ink: Array<UInt8>, texels: Array<UInt32>, fonts: Array<Font>, glyphs: Map<Int64, Glyph> }
+type Canvas = { wide: Int64, high: Int64, scale: Float64, back: UInt32, inside: Sides, outer: Array<Sides>, shapes: Array<Shape>, ink: Array<UInt8>, texels: Array<UInt32>, fonts: Array<Font>, glyphs: Map<Int64, Glyph> }
 ```
 
-A page to draw on. It keeps its fonts and the glyphs it drew from one `begin` to the next.
+A page to draw on. It keeps its fonts and the glyphs it drew from one `begin` to the next, and
+has no pixels before the first. `outer` holds the clips that hold again after `inside`.
 
 ## Canvas.of
 
