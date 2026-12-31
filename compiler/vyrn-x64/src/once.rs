@@ -300,7 +300,7 @@ struct Scan<'a> {
     /// The number of a key and where it was made, or for a condition whether it holds.
     known: HashMap<Key, (u32, u32), BuildHasherDefault<Mix>>,
     entries: Vec<Key>,
-    /// For each number a local that held it last.
+    /// For each number the local that has held it longest.
     holder: Vec<u32>,
     /// For each number the whole constant that it is, and whether that has 64 bits.
     fixed: Vec<Option<(bool, i64)>>,
@@ -418,7 +418,10 @@ impl<'a> Scan<'a> {
         let old = std::mem::replace(&mut self.now[l as usize], n);
         self.changes.push((l, old));
         if (l as usize) < self.now.len() - 1 {
-            self.holder[n as usize] = l;
+            let h = self.holder[n as usize];
+            if h == NONE || self.now[h as usize] != n {
+                self.holder[n as usize] = l;
+            }
         }
     }
 
@@ -632,7 +635,10 @@ pub fn once<'a>(
             } else {
                 a.from
             };
-            let work = work + a.work + b.work;
+            // A product by 2, 4 or 8 takes one step, and may be part of an address.
+            let scaled = matches!(kind, Kind::I32Mul | Kind::I64Mul)
+                && matches!(s.fixed.get(b.n as usize), Some(Some((_, 2 | 4 | 8))));
+            let work = if scaled { 1 } else { work } + a.work + b.work;
             let (x, y) = if commutes(kind) && a.n > b.n {
                 (b.n, a.n)
             } else {
@@ -718,6 +724,12 @@ pub fn once<'a>(
                 // A constant takes no register.
                 if let Some(c) = s.fixed[n as usize] {
                     s.edit(here, here, Edit::Op(constant(c)));
+                } else {
+                    // Of the copies of a value, the first is read.
+                    let h = s.holder[n as usize];
+                    if h != NONE && h != *local_index && s.now[h as usize] == n {
+                        s.edit(here, here, Edit::Local(h));
+                    }
                 }
                 s.stack.push(Value {
                     n,
@@ -745,7 +757,13 @@ pub fn once<'a>(
                 s.stack.push(Value { from: None, ..v });
             }
             Operator::Nop => continue,
-            Operator::Drop => drop(s.pop()),
+            Operator::Drop => {
+                let v = s.pop();
+                // What only made the value goes too, unless it may end the program.
+                if let Some(from) = s.pure(&v).filter(|f| *f > s.leave) {
+                    s.edit(from, here, Edit::Cut);
+                }
+            }
             Operator::Block { .. } | Operator::Loop { .. } => {
                 s.stack.clear();
                 let loops = matches!(op, Operator::Loop { .. });

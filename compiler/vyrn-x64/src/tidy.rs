@@ -147,6 +147,15 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
                 }
             }
             Operator::LocalTee { local_index } if reads[local_index as usize] == 0 => {}
+            Operator::Drop => match out.last_mut() {
+                Some(tee @ Operator::LocalTee { .. }) => {
+                    let Operator::LocalTee { local_index } = *tee else {
+                        continue;
+                    };
+                    *tee = Operator::LocalSet { local_index };
+                }
+                _ => out.push(op),
+            },
             Operator::LocalGet { local_index } => {
                 let l = local_index as usize;
                 match out.last() {

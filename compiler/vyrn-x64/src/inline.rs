@@ -12,7 +12,7 @@ use wasmparser::{BlockType, FunctionBody, Operator, ValType};
 /// and [`tidy`] took out what it does not need.
 const MOST: usize = 40;
 /// The same for a function that calls no other, unless to end the program.
-const LAST: usize = 60;
+const LAST: usize = 56;
 /// The most operations it is read with.
 const READ: usize = 3 * MOST;
 /// How deep small functions stand in one another.

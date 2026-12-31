@@ -251,6 +251,9 @@ pub struct Asm {
     relocs: Vec<Reloc>,
     /// Cells of jump tables: where, the start of the table, and the label.
     cells: Vec<(u32, u32, Label)>,
+    /// A register that an `and`, `or` or `xor` just wrote, and where the code was then: the
+    /// flags are as `test` would leave them.
+    tested: Option<(Reg, Size, u32)>,
 }
 
 impl Asm {
@@ -466,6 +469,20 @@ impl Asm {
 
     pub fn alu(&mut self, op: Alu, size: Size, to: Reg, from: Reg) {
         self.int(size, &[(op as u8) << 3 | 3], to as u8, Rm::R(from as u8));
+        self.logic(op, size, to);
+    }
+
+    fn logic(&mut self, op: Alu, size: Size, to: Reg) {
+        if matches!(op, Alu::And | Alu::Or | Alu::Xor) {
+            self.tested = Some((to, size, self.here()));
+        }
+    }
+
+    /// Compares `r` with 0, unless the flags already say how it compares.
+    pub fn test_zero(&mut self, size: Size, r: Reg) {
+        if self.tested != Some((r, size, self.here())) {
+            self.test(size, r, r);
+        }
     }
 
     pub fn alu_mem(&mut self, op: Alu, size: Size, to: Reg, from: Mem) {
@@ -474,6 +491,7 @@ impl Asm {
 
     pub fn alu_imm(&mut self, op: Alu, size: Size, to: Reg, value: i32) {
         self.alu_imm_rm(op, size, Rm::R(to as u8), value);
+        self.logic(op, size, to);
     }
 
     pub fn alu_mem_imm(&mut self, op: Alu, size: Size, to: Mem, value: i32) {
@@ -754,6 +772,7 @@ impl Asm {
     /// Puts `l` here.
     pub fn bind(&mut self, l: Label) {
         let here = self.here();
+        self.tested = None;
         let at = &mut self.labels[l.0 as usize];
         assert!(*at == UNBOUND, "a label with two places");
         *at = here;

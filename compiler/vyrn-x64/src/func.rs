@@ -1346,7 +1346,7 @@ impl Gen<'_, '_> {
             return t;
         }
         let r = self.int(v);
-        self.a.test(Size::B4, r, r);
+        self.a.test_zero(Size::B4, r);
         self.free(r);
         Test::Is(Cond::Ne)
     }
@@ -1553,6 +1553,19 @@ impl Gen<'_, '_> {
             std::mem::swap(&mut x, &mut y);
         }
         let s = size(ty);
+        if let (Alu::Sub, Some(c), At::Reg(_) | At::Local(_)) = (op, Self::small(x), y.at) {
+            let b = self.int(y);
+            let to = self.result(Some(b));
+            if to != b {
+                self.a.mov(s, to, b);
+            }
+            self.a.unary(Unary::Neg, s, to);
+            if c != 0 {
+                self.a.alu_imm(Alu::Add, s, to, c);
+            }
+            self.done(b, to);
+            return self.push(to, ty);
+        }
         let a = self.int(x);
         if let Some(c) = Self::small(y) {
             let to = self.result(Some(a));
@@ -1900,7 +1913,7 @@ impl Gen<'_, '_> {
         let s = size(ty);
         let a = self.int(x);
         match Self::small(y) {
-            Some(0) => self.a.test(s, a, a),
+            Some(0) => self.a.test_zero(s, a),
             Some(c) => self.a.alu_imm(Alu::Cmp, s, a, c),
             None => match self.in_memory(y) {
                 Some(b) => self.a.alu_mem(Alu::Cmp, s, a, b),
