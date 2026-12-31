@@ -930,12 +930,12 @@ impl Frame {
         return self.value(m, I_SUB(), ty, [self.value(m, BIT_XOR(), ty, [v, by]), by])
     }
 
-    /// `a % b` with the sign of `a`, over the magnitudes: Vulkan leaves a remainder undefined
+    /// `a % b` of integers of 32 bits, with the sign of `a`, over the magnitudes: Vulkan leaves a remainder undefined
     /// where an operand is negative.
     fn remainder(modify self, m: modify Module, a: Int64, b: Int64, kind: Kind) -> Int64 {
         let ty = m.held(kind)
-        let plain = m.int(heldBits(kind), false)
-        let top = m.index(heldBits(kind) - 1)
+        let plain = m.int(32, false)
+        let top = m.index(31)
         let of = self.value(m, SHIFT_RIGHT_ARITHMETIC(), ty, [a, top])
         let by = self.value(m, SHIFT_RIGHT_ARITHMETIC(), ty, [b, top])
         let x = self.value(m, BITCAST(), plain, [self.flipped(m, ty, a, of)])
@@ -980,6 +980,9 @@ impl Frame {
             let v = self.value(m, op.float, ty, [a, b])
             put(m.decorations, DECORATE(), [v, NO_CONTRACTION()])
             return v
+        }
+        if heldBits(kind) == 64 && (op.plain == U_DIV() || op.plain == U_MOD()) {
+            return self.divided(m, op.plain == U_DIV(), kind, a, b)
         }
         if signed(kind) && op.sign == 0 {
             return self.remainder(m, a, b, kind)
