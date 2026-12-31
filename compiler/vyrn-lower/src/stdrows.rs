@@ -51,7 +51,7 @@ use vyrn_frontend::session::Session;
 use crate::Instance;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows14";
+const TAG: &str = "stdrows15";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -111,6 +111,11 @@ impl Given {
         let linked: HashMap<(&str, &str), &str> = (program.spellings.decls.iter())
             .map(|(l, (w, m))| ((w.as_str(), m.as_str()), l.as_str()))
             .collect();
+        // A short function is linked under its full one's name.
+        let link = |w: &str, m: &str| -> String {
+            let full = vyrn_frontend::ast::full_name(w).unwrap_or(w);
+            linked.get(&(full, m)).unwrap_or(&full).to_string() + &w[full.len()..]
+        };
         let mut entries: BTreeMap<&str, (Arc<Entry>, HashMap<String, Name>)> = BTreeMap::new();
         for f in &given {
             let m = f.module.as_deref().expect("a given function is imported");
@@ -122,8 +127,8 @@ impl Given {
                 };
                 let names: HashMap<String, Name> = (e.homes())
                     .filter_map(|(own, w, m)| {
-                        let to = *linked.get(&(w, m)).unwrap_or(&w);
-                        (to != own).then(|| (own.to_string(), to.into()))
+                        let to = link(w, m);
+                        (to != own).then(|| (own.to_string(), to.as_str().into()))
                     })
                     .collect();
                 for s in &e.sources {
@@ -145,7 +150,7 @@ impl Given {
                 continue;
             };
             if !f.type_params.is_empty() && f.body.written().is_none() {
-                let written = program.spellings.written(&f.name);
+                let written = &row_name(program, &f.name);
                 let mut rows: Vec<(Vec<Bound>, Stored)> = Vec::new();
                 for (e, names) in entries.values() {
                     for (mut args, mut s) in e.instances(m, written) {
@@ -166,7 +171,7 @@ impl Given {
             let Some((e, names)) = entries.get(owner) else {
                 continue;
             };
-            match e.row(m, program.spellings.written(&f.name), Some(&f.name)) {
+            match e.row(m, &row_name(program, &f.name), Some(&f.name)) {
                 Some(mut s) => {
                     each_name(&mut s, &mut |n| rename(names, n));
                     out.rows.insert(f.name.clone(), s);
@@ -267,6 +272,13 @@ impl Given {
 
 /// The calls out of a body, each callee with its solved type parameters.
 type Calls = Vec<(String, HashMap<String, Bound>)>;
+
+/// The name an entry keeps the row of `f` under: as its module wrote it. A short function
+/// ([`vyrn_frontend::ast::short_name`]) has a row of its own beside its full one's.
+fn row_name(program: &Program, f: &str) -> String {
+    let full = vyrn_frontend::ast::full_name(f).unwrap_or(f);
+    program.spellings.written(full).to_string() + &f[full.len()..]
+}
 
 /// Renames `n` to the name `names` gives it, if any.
 fn rename(names: &HashMap<String, Name>, n: &mut dyn Spelt) {
@@ -600,10 +612,7 @@ impl Entry {
             };
             let at = program.source_id(vyrn_frontend::ast::SourceBody::Fn(i));
             if !held && world.state_use(at).is_some_and(|u| !u.opens) {
-                closed.push((
-                    k.to_string(),
-                    program.spellings.written(&f.name).to_string(),
-                ));
+                closed.push((k.to_string(), row_name(&program, &f.name)));
             }
             let hash = program.module_hashes.get(k).map_or("", String::as_str);
             let key = (k.to_string(), hash.to_string(), f.name.to_string());
@@ -611,7 +620,7 @@ impl Entry {
             else {
                 continue;
             };
-            let written = program.spellings.written(&f.name).to_string();
+            let written = row_name(&program, &f.name);
             rows.entry(k.to_string())
                 .or_insert_with(BTreeMap::new)
                 .insert(written, stored(judgment, fenced));
@@ -626,7 +635,7 @@ impl Entry {
             let Some((_, f)) = by_name.get(callee.as_str()).copied() else {
                 continue;
             };
-            if !loader::is_given_generic(f, program.spellings.written(&f.name)) {
+            if !loader::is_given_generic(f, &row_name(&program, &f.name)) {
                 continue;
             }
             let k = f.module.as_deref().unwrap_or(root);
@@ -660,8 +669,9 @@ impl Entry {
         let mut entered = world.ownership.record.entered.clone();
         // Every name the rows and sources hold that a declaration answers to.
         let decl = |n: &str| -> Option<(String, String)> {
-            if let Some(d) = program.spellings.decls.get(n) {
-                return Some(d.clone());
+            let full = vyrn_frontend::ast::full_name(n).unwrap_or(n);
+            if let Some((w, m)) = program.spellings.decls.get(full) {
+                return Some((w.clone() + &n[full.len()..], m.clone()));
             }
             let module = (program
                 .functions

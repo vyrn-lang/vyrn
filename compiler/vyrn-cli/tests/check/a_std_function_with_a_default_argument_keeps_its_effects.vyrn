@@ -1,0 +1,12 @@
+// `join` and `substring` have a default for their last argument.
+fn joined(parts: Array<String>) -> String effects alloc + trap {
+    return String.join(parts)
+}
+
+fn cut(s: String) -> String effects alloc + trap {
+    return s.substring(1)
+}
+
+fn part(s: String) -> String effects alloc + trap {
+    return s.substring(1, 3)
+}
