@@ -2,13 +2,13 @@
 /// GPU and SDL 3.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Frame, Ink, Pixel, Placed, Renderer, View, ink, solid } from "std/scene"
+import { Ink, Picture, Pixel, Placed, Renderer, View, ink, solid } from "std/scene"
 import { Vec3, Vec4, vec3 } from "std/vector"
 import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/window"
 import { Game, Rock, newGame, step } from "./game"
 
-/// What one frame hands the shaders.
-type Sky = { view: View, rocks: Array<Rock>, hull: Array<Vec3>, ship: Float32, over: Bool, flown: Float32 }
+/// What one frame hands the shaders. `view` is the sun's while its shadows are drawn, and the player's after.
+type Sky = { view: View, sun: View, shadows: Picture, rocks: Array<Rock>, hull: Array<Vec3>, ship: Float32, over: Bool, flown: Float32 }
 
 /// What a corner hands the pixels.
 type Corner = { at: Vec4, world: Vec3, tint: Vec3 }
@@ -62,12 +62,36 @@ fn flameCorner(sky: Sky, i: Int64) -> Corner {
     return seen(sky, vec3(sky.ship + x, heat * 1.15 - 1.6, 0.05), vec3(1.0, 0.3 + heat * 0.4, 0.1) * heat)
 }
 
+/// The way to the sun.
+fn sunward() -> Vec3 { return vec3(-0.4, -0.3, 0.866) }
+
+/// How near to the sun the pixel is, for the picture of shadows.
+fn nearness(sky: Sky, c: Corner, pixel: Pixel) -> Ink {
+    let near = sky.sun.place(c.world).z
+    return ink(vec3(near, near, near))
+}
+
+/// How much of the sun reaches `p`: none if the picture of shadows has something nearer there. The
+/// mean of four places makes the edge of a shadow soft.
+fn sunlight(sky: Sky, p: Vec3) -> Float32 {
+    let q = sky.sun.place(p)
+    let x = q.x * 0.5 + 0.5
+    let y = 0.5 - q.y * 0.5
+    if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { return 1.0 }
+    let mut sum: Float32 = 0.0
+    for i in 0..4 {
+        let first = sky.shadows.sharp(x + (Float32(i % 2) - 0.5) * 0.001, y + (Float32(i / 2) - 0.5) * 0.001).x
+        if first < q.z + 0.004 { sum += 0.25 }
+    }
+    return sum
+}
+
 /// Lit by the sun. The slopes of the surface give its direction, so a corner needs none.
 fn stone(sky: Sky, c: Corner, pixel: Pixel) -> Ink {
     let right = vec3(pixel.dx(c.world.x), pixel.dx(c.world.y), pixel.dx(c.world.z))
     let down = vec3(pixel.dy(c.world.x), pixel.dy(c.world.y), pixel.dy(c.world.z))
-    let sun = down.cross(right).unit().dot(vec3(-0.4, -0.3, 0.866))
-    let lit: Float32 = if sun > 0.0 { sun } else { 0.0 }
+    let sun = down.cross(right).unit().dot(sunward())
+    let lit = if sun > 0.0 { sun * sunlight(sky, c.world) } else { 0.0 }
     return ink(c.tint * (0.22 + lit * 1.5))
 }
 
@@ -89,7 +113,8 @@ fn grid(sky: Sky, c: Corner, pixel: Pixel) -> Ink {
     let a = line(c.world.x, wide)
     let b = line(c.world.y + sky.flown, deep)
     let fade = 1.0 / (1.0 + c.world.y * c.world.y * 0.002)
-    return ink((c.tint + vec3(0.02, 0.10, 0.16) * (if a > b { a } else { b })) * fade)
+    let lit = 0.4 + sunlight(sky, c.world) * 0.6
+    return ink((c.tint + vec3(0.02, 0.10, 0.16) * (if a > b { a } else { b })) * (fade * lit))
 }
 
 fn flame(sky: Sky, c: Corner, pixel: Pixel) -> Ink { return ink(c.tint) }
@@ -124,6 +149,9 @@ fn main() -> Int64 {
     let made = Renderer.of(gpu, window)
     if let Err(why) = made { print(why.why) }
     let Ok(renderer) = made else { return 1 }
+    let Ok(shadows) = renderer.target(2048, 2048) else { return 1 }
+    let Ok(rockShadows) = renderer.pipeline(rockCorner, nearness) else { return 1 }
+    let Ok(shipShadow) = renderer.pipeline(shipCorner, nearness, solid().bothSides()) else { return 1 }
     let Ok(rocks) = renderer.pipeline(rockCorner, stone) else { return 1 }
     let Ok(ship) = renderer.pipeline(shipCorner, stone) else { return 1 }
     let Ok(ground) = renderer.pipeline(groundCorner, grid) else { return 1 }
@@ -140,8 +168,13 @@ fn main() -> Int64 {
         if closed { return 0 }
         step(game, frame.step)
         if !game.over { flown += frame.step * 6.0 }
+        let sun = View.flat(vec3(0.0, 4.0, 0.0) + sunward() * 20.0, vec3(0.0, 4.0, 0.0), vec3(0.0, 1.0, 0.0), 22.0, 26.0, 40.0)
         let view = View.from(vec3(0.0, -7.0, 4.5), vec3(0.0, 3.0, 0.0), vec3(0.0, 0.0, 1.0), 50.0, frame.ratio())
-        let sky = Sky { view: view, rocks: game.rocks.copy(), hull: hull(), ship: game.ship, over: game.over, flown: flown }
+        let mut sky = Sky { view: sun, sun: sun, shadows: shadows, rocks: game.rocks.copy(), hull: hull(), ship: game.ship, over: game.over, flown: flown }
+        frame.into(shadows, vec3(0.0, 0.0, 0.0))
+        frame.draw(rockShadows, game.rocks.length * perRock(), sky)
+        frame.draw(shipShadow, 9, sky)
+        sky.view = view
         frame.background(vec3(0.002, 0.003, 0.010))
         frame.draw(ground, 6, sky)
         frame.draw(rocks, game.rocks.length * perRock(), sky)

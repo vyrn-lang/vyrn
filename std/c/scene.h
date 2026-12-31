@@ -22,7 +22,10 @@ double vyrn_scene_tell(int64_t scene, int32_t what);
 /* The number of a pipeline of the module `code`, or -1. */
 int32_t vyrn_scene_pipeline(int64_t scene, const uint8_t* code, int64_t n, int32_t style);
 /* The number of a picture to draw into, or -1. */
-int32_t vyrn_scene_picture(int64_t scene, int32_t wide, int32_t high);
+int32_t vyrn_scene_picture(int64_t scene, int64_t wide, int64_t high);
+/* The number of a picture of the `n` pixels `0xAARRGGBB`, in rows of `wide`, or -1. They are colors
+   in sRGB, or numbers where `colors` is false. */
+int32_t vyrn_scene_filled(int64_t scene, const uint32_t* pixels, int64_t n, int64_t wide, bool colors);
 /* Begins a frame for a window of `wide` by `high` pixels; false where none can be drawn. */
 bool vyrn_scene_next(int64_t scene, int32_t wide, int32_t high);
 /* The next draws go into `picture`, or on the screen where it is -1, over the color given. */

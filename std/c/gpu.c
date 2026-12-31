@@ -295,13 +295,17 @@ static VkResult make_device(struct gpu* g, int draws) {
     struct vyrn_gpu_shared* shared = &g->shared;
     shared->shows = shared->meshes = 0;
     shared->draws = draws && offers(g->physical, "VK_KHR_dynamic_rendering");
+    const int mesh = shared->draws && offers(g->physical, "VK_EXT_mesh_shader");
+    if (shared->draws) {
+        if (mesh) has12.pNext = &meshes;
+        vkGetPhysicalDeviceFeatures2(g->physical, &has);
+        /* The pixels of one draw read any picture. */
+        shared->draws = has12.shaderSampledImageArrayNonUniformIndexing;
+    }
     if (shared->draws) {
         with[extensions++] = "VK_KHR_dynamic_rendering";
         shared->shows = g_windows && offers(g->physical, "VK_KHR_swapchain");
         if (shared->shows) with[extensions++] = "VK_KHR_swapchain";
-        const int mesh = offers(g->physical, "VK_EXT_mesh_shader");
-        if (mesh) has12.pNext = &meshes;
-        vkGetPhysicalDeviceFeatures2(g->physical, &has);
         shared->meshes = mesh && meshes.meshShader;
         if (shared->meshes) with[extensions++] = "VK_EXT_mesh_shader";
         meshes = (VkPhysicalDeviceMeshShaderFeaturesEXT){0};
@@ -311,7 +315,7 @@ static VkResult make_device(struct gpu* g, int draws) {
         rendering.pNext = shared->meshes ? &meshes : NULL;
         v12.pNext = &rendering;
         v12.descriptorIndexing = has12.descriptorIndexing;
-        v12.shaderSampledImageArrayNonUniformIndexing = has12.shaderSampledImageArrayNonUniformIndexing;
+        v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
         base.fragmentStoresAndAtomics = has.features.fragmentStoresAndAtomics;
         base.vertexPipelineStoresAndAtomics = has.features.vertexPipelineStoresAndAtomics;
     }

@@ -36,7 +36,8 @@
     X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkCreateFence) X(vkDestroyFence) \
     X(vkResetFences) X(vkWaitForFences) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkQueueSubmit) X(vkDeviceWaitIdle) \
     X(vkCmdBeginRenderingKHR) X(vkCmdEndRenderingKHR) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdDraw) X(vkCmdPipelineBarrier) X(vkCmdBlitImage) X(vkCmdCopyImageToBuffer)
+    X(vkCmdBindDescriptorSets) X(vkCmdDraw) X(vkCmdPipelineBarrier) X(vkCmdBlitImage) X(vkCmdCopyImageToBuffer) \
+    X(vkCmdCopyBufferToImage) X(vkQueueWaitIdle)
 #define WINDOW_FUNCTIONS \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
 
@@ -51,12 +52,13 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 /* The frames the program is ahead of the device. */
 #define AHEAD 2
 #define MOST_SHOWN 16
-/* The bindings a shader has: the slots and arrays, and then the list of pictures (`std/spirv`). */
+/* The bindings a shader has (`std/spirv`): in set 0 the slots and arrays, and in set 1 the list of
+   pictures and the ways to read one. A `Picture` is 4 times its place in the list and its way. */
 #define MOST_ARRAYS 15
-#define PICTURES 16
-#define MOST_PICTURES 8
+#define MOST_PICTURES 64
 #define MOST_PIPELINES 1024
 #define SETS 256
+#define LISTS 16
 /* The least room for the values of a frame's draws. */
 #define ROOM ((VkDeviceSize)4 << 20)
 
@@ -70,6 +72,7 @@ struct image {
 struct picture {
     struct image color, many, depth;
     uint32_t wide, high;
+    /* Whether it has something to read. */
     bool drawn;
 };
 
@@ -94,7 +97,7 @@ struct frame {
     VkFence done;
     VkSemaphore taken;
     struct room* rooms;
-    struct sets* sets;
+    struct sets *sets, *lists;
 };
 
 struct scene {
@@ -103,15 +106,19 @@ struct scene {
     uint32_t samples;
     int32_t sync, got_sync;
     VkPhysicalDeviceMemoryProperties memory;
-    VkDescriptorSetLayout layout_of_set;
+    VkDescriptorSetLayout layout_of_set, layout_of_list;
     VkPipelineLayout layout;
-    VkSampler sampler;
+    VkSampler samplers[4];
     VkPipeline pipelines[MOST_PIPELINES];
     int32_t styles[MOST_PIPELINES];
     int32_t pipeline_count;
     /* The pictures a program draws into, and the one that is shown. */
     struct picture pictures[MOST_PICTURES], screen;
     int32_t picture_count;
+    /* One black pixel, in the place of a picture with nothing in it yet and of the one being drawn. */
+    struct picture blank;
+    /* The set of the pictures, NULL where one of them changed since. */
+    VkDescriptorSet list;
     struct frame frames[AHEAD];
     uint32_t turn;
     /* The window's own pictures, where there is a window. */
@@ -261,13 +268,14 @@ static void drop_image(struct image* i) {
     memset(i, 0, sizeof *i);
 }
 
-static bool new_image(const struct scene* s, struct image* i, uint32_t wide, uint32_t high, uint32_t samples, VkFormat format, VkImageUsageFlags use) {
+static bool new_image(const struct scene* s, struct image* i, uint32_t wide, uint32_t high, uint32_t samples, uint32_t levels, VkFormat format, VkImageUsageFlags use) {
     const VkImageAspectFlags of = format == DEPTH ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = format;
     info.extent = (VkExtent3D){wide, high, 1};
-    info.mipLevels = info.arrayLayers = 1;
+    info.mipLevels = levels;
+    info.arrayLayers = 1;
     info.samples = (VkSampleCountFlagBits)samples;
     info.usage = use;
     if (!good(vkCreateImage(g_device, &info, NULL, &i->image), "vkCreateImage")) return false;
@@ -277,7 +285,7 @@ static bool new_image(const struct scene* s, struct image* i, uint32_t wide, uin
     view.image = i->image;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
     view.format = format;
-    view.subresourceRange = (VkImageSubresourceRange){of, 0, 1, 0, 1};
+    view.subresourceRange = (VkImageSubresourceRange){of, 0, levels, 0, 1};
     /* Memory of the device's own: a driver may list the system's first, which was 60 times slower. */
     return allocate(s, &needs, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &i->memory) &&
            good(vkBindImageMemory(g_device, i->image, i->memory, 0), "vkBindImageMemory") &&
@@ -295,19 +303,72 @@ static bool new_picture(const struct scene* s, struct picture* p, uint32_t wide,
     const VkImageUsageFlags use = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     p->wide = wide;
     p->high = high;
-    if (new_image(s, &p->color, wide, high, 1, COLOR, use | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
-        (s->samples == 1 || new_image(s, &p->many, wide, high, s->samples, COLOR, use)) &&
-        new_image(s, &p->depth, wide, high, s->samples, DEPTH, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+    if (new_image(s, &p->color, wide, high, 1, 1, COLOR, use | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
+        (s->samples == 1 || new_image(s, &p->many, wide, high, s->samples, 1, COLOR, use)) &&
+        new_image(s, &p->depth, wide, high, s->samples, 1, DEPTH, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
         return true;
     drop_picture(p);
     return false;
 }
 
-static void turn_image(VkCommandBuffer to, VkImage image, VkImageAspectFlags of, VkImageLayout from, VkImageLayout into) {
+static void turn_level(VkCommandBuffer to, VkImage image, VkImageAspectFlags of, uint32_t level, uint32_t levels, VkImageLayout from, VkImageLayout into) {
     const VkImageMemoryBarrier b = {
         VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-        from, into, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {of, 0, 1, 0, 1}};
+        from, into, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {of, level, levels, 0, 1}};
     vkCmdPipelineBarrier(to, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+}
+
+static void turn_image(VkCommandBuffer to, VkImage image, VkImageAspectFlags of, VkImageLayout from, VkImageLayout into) {
+    turn_level(to, image, of, 0, 1, from, into);
+}
+
+/* A picture of the program's pixels `0xAARRGGBB`, each level of which has half the sides of the one
+   before. It waits for the GPU, as a program does before its first frame. */
+static bool filled_picture(const struct scene* s, struct picture* p, const uint32_t* pixels, uint32_t wide, uint32_t high, bool colors) {
+    const VkImageAspectFlags color = VK_IMAGE_ASPECT_COLOR_BIT;
+    const VkImageLayout from = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    uint32_t levels = 1;
+    while ((wide | high) >> levels) levels++;
+    p->wide = wide;
+    p->high = high;
+    const VkDeviceSize size = (VkDeviceSize)wide * high * 4;
+    struct room* r = new_room(s, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 0);
+    if (!r) return false;
+    memcpy(r->at, pixels, size);
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer c;
+    const VkCommandPoolCreateInfo pools = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, 0, g_gpu.family};
+    const VkCommandBufferBeginInfo once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
+    bool made = new_image(s, &p->color, wide, high, 1, levels, colors ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM,
+                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) &&
+                good(vkCreateCommandPool(g_device, &pools, NULL, &pool), "vkCreateCommandPool");
+    const VkCommandBufferAllocateInfo commands = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    made = made && good(vkAllocateCommandBuffers(g_device, &commands, &c), "vkAllocateCommandBuffers") && good(vkBeginCommandBuffer(c, &once), "vkBeginCommandBuffer");
+    if (made) {
+        turn_level(c, p->color.image, color, 0, levels, VK_IMAGE_LAYOUT_UNDEFINED, to);
+        VkBufferImageCopy all = {0};
+        all.imageSubresource = (VkImageSubresourceLayers){color, 0, 0, 1};
+        all.imageExtent = (VkExtent3D){wide, high, 1};
+        vkCmdCopyBufferToImage(c, r->buffer, p->color.image, to, 1, &all);
+        for (uint32_t i = 1; i < levels; i++) {
+            turn_level(c, p->color.image, color, i - 1, 1, to, from);
+            const int32_t w = (int32_t)wide >> (i - 1), h = (int32_t)high >> (i - 1);
+            const VkImageBlit half = {{color, i - 1, 0, 1}, {{0, 0, 0}, {w ? w : 1, h ? h : 1, 1}}, {color, i, 0, 1}, {{0, 0, 0}, {w > 1 ? w / 2 : 1, h > 1 ? h / 2 : 1, 1}}};
+            vkCmdBlitImage(c, p->color.image, from, p->color.image, to, 1, &half, VK_FILTER_LINEAR);
+        }
+        if (levels > 1) turn_level(c, p->color.image, color, 0, levels - 1, from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        turn_level(c, p->color.image, color, levels - 1, 1, to, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        info.commandBufferCount = 1;
+        info.pCommandBuffers = &c;
+        made = good(vkEndCommandBuffer(c), "vkEndCommandBuffer") && good(vkQueueSubmit(g_queue, 1, &info, VK_NULL_HANDLE), "vkQueueSubmit");
+        vkQueueWaitIdle(g_queue);
+    }
+    if (pool) vkDestroyCommandPool(g_device, pool, NULL);
+    drop_room(r);
+    p->drawn = made;
+    if (!made) drop_picture(p);
+    return made;
 }
 
 /* The window. */
@@ -425,6 +486,15 @@ static bool new_chain(struct scene* s, uint32_t wide, uint32_t high) {
 
 /* The renderer. */
 
+static void drop_sets(struct sets* d) {
+    while (d) {
+        struct sets* next = d->next;
+        vkDestroyDescriptorPool(g_device, d->pool, NULL);
+        free(d);
+        d = next;
+    }
+}
+
 static void close_scene(struct scene* s) {
     vkDeviceWaitIdle(g_device);
     for (int i = 0; i < AHEAD; i++) {
@@ -434,12 +504,8 @@ static void close_scene(struct scene* s) {
             drop_room(f->rooms);
             f->rooms = next;
         }
-        while (f->sets) {
-            struct sets* next = f->sets->next;
-            vkDestroyDescriptorPool(g_device, f->sets->pool, NULL);
-            free(f->sets);
-            f->sets = next;
-        }
+        drop_sets(f->sets);
+        drop_sets(f->lists);
         if (f->taken) vkDestroySemaphore(g_device, f->taken, NULL);
         if (f->done) vkDestroyFence(g_device, f->done, NULL);
         if (f->pool) vkDestroyCommandPool(g_device, f->pool, NULL);
@@ -447,10 +513,13 @@ static void close_scene(struct scene* s) {
     for (int32_t i = 0; i < s->pipeline_count; i++) vkDestroyPipeline(g_device, s->pipelines[i], NULL);
     for (int32_t i = 0; i < s->picture_count; i++) drop_picture(&s->pictures[i]);
     drop_picture(&s->screen);
+    drop_picture(&s->blank);
     if (s->back) drop_room(s->back);
-    if (s->sampler) vkDestroySampler(g_device, s->sampler, NULL);
+    for (int i = 0; i < 4; i++)
+        if (s->samplers[i]) vkDestroySampler(g_device, s->samplers[i], NULL);
     if (s->layout) vkDestroyPipelineLayout(g_device, s->layout, NULL);
     if (s->layout_of_set) vkDestroyDescriptorSetLayout(g_device, s->layout_of_set, NULL);
+    if (s->layout_of_list) vkDestroyDescriptorSetLayout(g_device, s->layout_of_list, NULL);
     if (s->surface) {
         drop_chain(s);
         vkDestroySurfaceKHR(g_instance, s->surface, NULL);
@@ -470,22 +539,34 @@ static bool new_frame(struct frame* f) {
 }
 
 static bool new_layout(struct scene* s) {
-    VkDescriptorSetLayoutBinding some[MOST_ARRAYS + 1] = {0};
+    VkDescriptorSetLayoutBinding some[MOST_ARRAYS] = {0};
     for (uint32_t i = 0; i < MOST_ARRAYS; i++)
         some[i] = (VkDescriptorSetLayoutBinding){i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_ALL, NULL};
-    some[MOST_ARRAYS] = (VkDescriptorSetLayoutBinding){PICTURES, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, MOST_PICTURES, VK_SHADER_STAGE_ALL, NULL};
     VkDescriptorSetLayoutCreateInfo set = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    set.bindingCount = MOST_ARRAYS + 1;
+    set.bindingCount = MOST_ARRAYS;
     set.pBindings = some;
     if (!good(vkCreateDescriptorSetLayout(g_device, &set, NULL, &s->layout_of_set), "vkCreateDescriptorSetLayout")) return false;
+    /* Bit 0 of a way: the nearest pixel and no mean of four. Bit 1: the picture repeats. */
+    for (int i = 0; i < 4; i++) {
+        VkSamplerCreateInfo way = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        way.magFilter = i & 1 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        way.minFilter = VK_FILTER_LINEAR;
+        way.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        way.maxLod = VK_LOD_CLAMP_NONE;
+        way.addressModeU = way.addressModeV = way.addressModeW = i & 2 ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if (!good(vkCreateSampler(g_device, &way, NULL, &s->samplers[i]), "vkCreateSampler")) return false;
+    }
+    const VkDescriptorSetLayoutBinding lists[2] = {
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, MOST_PICTURES, VK_SHADER_STAGE_ALL, NULL},
+        {1, VK_DESCRIPTOR_TYPE_SAMPLER, 4, VK_SHADER_STAGE_ALL, s->samplers}};
+    set.bindingCount = 2;
+    set.pBindings = lists;
+    if (!good(vkCreateDescriptorSetLayout(g_device, &set, NULL, &s->layout_of_list), "vkCreateDescriptorSetLayout")) return false;
+    const VkDescriptorSetLayout both[2] = {s->layout_of_set, s->layout_of_list};
     VkPipelineLayoutCreateInfo layout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    layout.setLayoutCount = 1;
-    layout.pSetLayouts = &s->layout_of_set;
-    VkSamplerCreateInfo sampler = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
-    sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout") &&
-           good(vkCreateSampler(g_device, &sampler, NULL, &s->sampler), "vkCreateSampler");
+    layout.setLayoutCount = 2;
+    layout.pSetLayouts = both;
+    return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout");
 }
 
 int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync) {
@@ -498,10 +579,16 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     vkGetPhysicalDeviceMemoryProperties(g_physical, &s->memory);
     /* The device's own most, where the program asks for more. */
     const VkSampleCountFlags can = of.limits.framebufferColorSampleCounts & of.limits.framebufferDepthSampleCounts;
+    if (of.limits.maxPerStageDescriptorSampledImages < MOST_PICTURES) {
+        because("a shader of the GPU reads fewer than %d pictures", MOST_PICTURES);
+        free(s);
+        return 0;
+    }
     for (s->samples = (uint32_t)samples; s->samples > 1 && !(can & s->samples);) s->samples >>= 1;
     s->sync = sync;
     s->into = -2;
-    bool made = new_layout(s);
+    static const uint32_t black = 0xff000000;
+    bool made = new_layout(s) && filled_picture(s, &s->blank, &black, 1, 1, true);
     for (int i = 0; made && i < AHEAD; i++) made = new_frame(&s->frames[i]);
     if (made && system && !g_gpu.shows) {
         made = because("the GPU's driver shows nothing in a window");
@@ -626,15 +713,39 @@ int32_t vyrn_scene_pipeline(int64_t id, const uint8_t* code, int64_t n, int32_t 
     return s->pipeline_count++;
 }
 
-int32_t vyrn_scene_picture(int64_t id, int32_t wide, int32_t high) {
+/* Room for one picture more, of `wide` by `high` pixels. */
+static struct picture* next_picture(struct scene* s, int64_t wide, int64_t high) {
+    if (!s) return NULL;
+    VkPhysicalDeviceProperties of;
+    vkGetPhysicalDeviceProperties(g_physical, &of);
+    const int64_t most = of.limits.maxImageDimension2D;
+    if (s->picture_count == MOST_PICTURES) return because("a renderer has at most %d pictures", MOST_PICTURES), NULL;
+    if (wide < 1 || high < 1 || wide > most || high > most) return because("a picture on this GPU has sides of 1 to %d pixels", (int)most), NULL;
+    s->list = VK_NULL_HANDLE;
+    return &s->pictures[s->picture_count];
+}
+
+int32_t vyrn_scene_picture(int64_t id, int64_t wide, int64_t high) {
     struct scene* s = find(id);
-    if (!s) return -1;
-    if (s->picture_count == MOST_PICTURES) return because("a renderer has at most %d pictures", MOST_PICTURES) - 1;
-    if (!new_picture(s, &s->pictures[s->picture_count], (uint32_t)wide, (uint32_t)high)) return -1;
-    return s->picture_count++;
+    struct picture* p = next_picture(s, wide, high);
+    return p && new_picture(s, p, (uint32_t)wide, (uint32_t)high) ? s->picture_count++ : -1;
+}
+
+int32_t vyrn_scene_filled(int64_t id, const uint32_t* pixels, int64_t n, int64_t wide, bool colors) {
+    struct scene* s = find(id);
+    if (wide < 1 || n % wide) return because("a picture whose last row is short") - 1;
+    struct picture* p = next_picture(s, wide, n / wide);
+    return p && filled_picture(s, p, pixels, (uint32_t)wide, (uint32_t)(n / wide), colors) ? s->picture_count++ : -1;
 }
 
 /* A frame. */
+
+static void empty(struct sets* d) {
+    for (; d; d = d->next) {
+        vkResetDescriptorPool(g_device, d->pool, 0);
+        d->used = 0;
+    }
+}
 
 bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
     struct scene* s = find(id);
@@ -662,10 +773,9 @@ bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
         if (!s->chain && !s->screen.wide && !new_picture(s, &s->screen, 1, 1)) return false;
     }
     for (struct room* r = f->rooms; r; r = r->next) r->used = 0;
-    for (struct sets* d = f->sets; d; d = d->next) {
-        vkResetDescriptorPool(g_device, d->pool, 0);
-        d->used = 0;
-    }
+    empty(f->sets);
+    empty(f->lists);
+    s->list = VK_NULL_HANDLE;
     vkResetCommandPool(g_device, f->pool, 0);
     const VkCommandBufferBeginInfo once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
     if (!good(vkBeginCommandBuffer(f->commands, &once), "vkBeginCommandBuffer")) return false;
@@ -730,11 +840,12 @@ static void enter(VkCommandBuffer to, struct picture* p, const float* rgb) {
 
 bool vyrn_scene_into(int64_t id, int32_t picture, double red, double green, double blue) {
     struct scene* s = find(id);
-    if (!s || !s->open || picture < -1 || picture >= s->picture_count) return because("there is no open frame");
+    if (!s || !s->open || picture < -1 || picture >= s->picture_count || (picture >= 0 && !s->pictures[picture].depth.image)) return because("there is no open frame");
     const float rgb[3] = {(float)red, (float)green, (float)blue};
     leave(s);
     enter(s->frames[s->turn % AHEAD].commands, picture_of(s, picture), rgb);
     s->into = picture;
+    s->list = VK_NULL_HANDLE;
     return true;
 }
 
@@ -761,32 +872,48 @@ static struct room* room_for(struct scene* s, struct frame* f, VkDeviceSize len)
     return f->rooms = r;
 }
 
-static VkDescriptorSet new_set(struct scene* s, struct frame* f) {
-    if (!f->sets || f->sets->used == SETS) {
+/* A set of `layout` out of `*from`, which holds `each` descriptors of the kind `kind`. */
+static VkDescriptorSet new_set(struct sets** from, VkDescriptorSetLayout layout, uint32_t room, VkDescriptorType kind, uint32_t each) {
+    if (!*from || (*from)->used == room) {
         /* One with room is behind the first where an earlier frame drew more. */
-        struct sets** at = &f->sets;
-        while (*at && (*at)->used == SETS) at = &(*at)->next;
+        struct sets** at = from;
+        while (*at && (*at)->used == room) at = &(*at)->next;
         struct sets* d = *at;
         if (d) {
             *at = d->next;
         } else {
             d = calloc(1, sizeof *d);
             if (!d) return VK_NULL_HANDLE;
-            const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, SETS * MOST_ARRAYS}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, SETS * MOST_PICTURES}};
-            const VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, SETS, 2, sizes};
+            const VkDescriptorPoolSize sizes[2] = {{kind, room * each}, {VK_DESCRIPTOR_TYPE_SAMPLER, room * 4}};
+            const VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, room, 2, sizes};
             if (!good(vkCreateDescriptorPool(g_device, &info, NULL, &d->pool), "vkCreateDescriptorPool")) {
                 free(d);
                 return VK_NULL_HANDLE;
             }
         }
-        d->next = f->sets;
-        f->sets = d;
+        d->next = *from;
+        *from = d;
     }
     VkDescriptorSet set;
-    const VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, f->sets->pool, 1, &s->layout_of_set};
+    const VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, (*from)->pool, 1, &layout};
     if (!good(vkAllocateDescriptorSets(g_device, &info, &set), "vkAllocateDescriptorSets")) return VK_NULL_HANDLE;
-    f->sets->used++;
+    (*from)->used++;
     return set;
+}
+
+/* The pictures a shader reads while `s->into` is drawn. */
+static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
+    if (s->list) return s->list;
+    const VkDescriptorSet set = new_set(&f->lists, s->layout_of_list, LISTS, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, MOST_PICTURES);
+    if (!set) return set;
+    VkDescriptorImageInfo pictures[MOST_PICTURES];
+    for (int32_t i = 0; i < MOST_PICTURES; i++) {
+        const bool reads = i < s->picture_count && s->pictures[i].drawn && i != s->into;
+        pictures[i] = (VkDescriptorImageInfo){VK_NULL_HANDLE, reads ? s->pictures[i].color.view : s->blank.color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    }
+    const VkWriteDescriptorSet all = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, MOST_PICTURES, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, pictures, NULL, NULL};
+    vkUpdateDescriptorSets(g_device, 1, &all, 0, NULL);
+    return s->list = set;
 }
 
 int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
@@ -794,8 +921,8 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     if (!s || s->into == -2) return 0;
     struct frame* f = &s->frames[s->turn % AHEAD];
     const uint8_t* memory = (const uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
-    const VkDescriptorSet set = new_set(s, f);
-    if (!set) return 0;
+    const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS), list_of(s, f)};
+    if (!sets[0] || !sets[1]) return 0;
     VkDescriptorBufferInfo arrays[MOST_ARRAYS];
     uint32_t n = 0;
     for (int64_t at = VYRN_WORK_SPANS; at + 3 <= words; at += 3) {
@@ -810,24 +937,14 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
         r->used += (len + 4 + 255) & ~(VkDeviceSize)255;
         if (r->used > r->size) r->used = r->size;
     }
-    VkWriteDescriptorSet writes[MOST_ARRAYS + 1];
+    VkWriteDescriptorSet writes[MOST_ARRAYS];
     for (uint32_t i = 0; i < MOST_ARRAYS; i++) {
         if (i >= n) arrays[i] = arrays[0];
-        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &arrays[i], NULL};
+        writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, sets[0], i, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &arrays[i], NULL};
     }
-    /* A place with no picture holds the first that has one. */
-    VkDescriptorImageInfo pictures[MOST_PICTURES];
-    const struct picture* any = NULL;
-    for (int32_t i = 0; i < s->picture_count && !any; i++)
-        if (s->pictures[i].drawn && i != s->into) any = &s->pictures[i];
-    for (int32_t i = 0; any && i < MOST_PICTURES; i++) {
-        const struct picture* p = i < s->picture_count && s->pictures[i].drawn && i != s->into ? &s->pictures[i] : any;
-        pictures[i] = (VkDescriptorImageInfo){s->sampler, p->color.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    }
-    writes[MOST_ARRAYS] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, PICTURES, 0, MOST_PICTURES, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, pictures, NULL, NULL};
-    vkUpdateDescriptorSets(g_device, MOST_ARRAYS + (any != NULL), writes, 0, NULL);
+    vkUpdateDescriptorSets(g_device, MOST_ARRAYS, writes, 0, NULL);
     vkCmdBindPipeline(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipelines[s->pipeline]);
-    vkCmdBindDescriptorSets(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->layout, 0, 1, &set, 0, NULL);
+    vkCmdBindDescriptorSets(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->layout, 0, 2, sets, 0, NULL);
     if (s->styles[s->pipeline] & VYRN_STYLE_MESH) vkCmdDrawMeshTasksEXT(f->commands, (uint32_t)s->count, 1, 1);
     else vkCmdDraw(f->commands, (uint32_t)s->count, 1, 0, 0);
     return 1;

@@ -96,6 +96,7 @@
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
 - [std/places](std/places.md) — Memory allocators written in Vyrn, and the regions that use them.
+- [std/png](std/png.md) — PNG pictures, read into pixels and written from them.
 - [std/postgres](std/postgres.md) — PostgreSQL databases, over TCP, TLS or a Unix socket.
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.

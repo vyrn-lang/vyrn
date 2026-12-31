@@ -157,6 +157,18 @@ fn F_UNEQUAL() -> Int64 { return 183 }
 fn F_LESS() -> Int64 { return 184 }
 fn F_LESS_EQUAL() -> Int64 { return 188 }
 fn SLOPE_X() -> Int64 { return 207 }
+fn TYPE_IMAGE() -> Int64 { return 25 }
+fn TYPE_SAMPLER() -> Int64 { return 26 }
+fn TYPE_SAMPLED_IMAGE() -> Int64 { return 27 }
+fn TYPE_FIXED_ARRAY() -> Int64 { return 28 }
+fn SAMPLED_IMAGE() -> Int64 { return 86 }
+fn SAMPLE_BY_SLOPES() -> Int64 { return 87 }
+fn SAMPLE_LEVEL() -> Int64 { return 88 }
+fn LEVEL() -> Int64 { return 2 }
+fn UNIFORM_CONSTANT() -> Int64 { return 0 }
+fn NON_UNIFORM() -> Int64 { return 5300 }
+fn ANY_INDEX() -> Int64 { return 5301 }
+fn ANY_PICTURE() -> Int64 { return 5307 }
 fn SLOPE_Y() -> Int64 { return 208 }
 fn KILL() -> Int64 { return 252 }
 fn SQRT() -> Int64 { return 31 }
@@ -184,13 +196,14 @@ type Module = {
 }
 
 /// What only a shader has, 0 where the module has none of it: the ids of its inputs, where the pixel
-/// is and whether it shows the front. `inside` is how many branches
+/// is and whether it shows the front, and those of the lists of pictures and of ways to read one.
+/// `inside` is how many branches
 /// the row being written is in, which the pixels beside may not take, and `slopes` whether the
 /// function being written compares pixels. `sloped` holds the written functions that do.
-type Stage = { coord: Int64, front: Int64, inside: Int64, slopes: Bool, sloped: Map<Int64, Bool> }
+type Stage = { coord: Int64, front: Int64, pictures: Int64, ways: Int64, inside: Int64, slopes: Bool, sloped: Map<Int64, Bool> }
 
 fn noStage() -> Stage {
-    return Stage { coord: 0, front: 0, inside: 0, slopes: false, sloped: [:] }
+    return Stage { coord: 0, front: 0, pictures: 0, ways: 0, inside: 0, slopes: false, sloped: [:] }
 }
 
 type Open = { again: Int64, end: Int64, goes: Bool }
@@ -546,6 +559,17 @@ impl Module {
             self.extended = self.id()
         }
         return self.extended
+    }
+
+    /// The list of `most` of `ty` at `binding` of set 1.
+    fn list(modify self, ty: Int64, most: Int64, binding: Int64) -> Int64 {
+        let all = self.ty(TYPE_FIXED_ARRAY(), [ty, self.index(most)])
+        let to = self.pointer(UNIFORM_CONSTANT(), all)
+        let id = self.id()
+        put(self.globals, VARIABLE(), [to, id, UNIFORM_CONSTANT()])
+        put(self.decorations, DECORATE(), [id, DESCRIPTOR_SET(), 1])
+        put(self.decorations, DECORATE(), [id, BINDING(), binding])
+        return id
     }
 
     /// An input or an output of a shader.
@@ -1341,7 +1365,7 @@ impl Frame {
     fn compares(modify self, m: modify Module) {
         m.stage.slopes = true
         if m.stage.inside > 0 {
-            m.refuse(refused(self.at, self.line, "a slope inside an `if`, or after one that returns, where the pixels beside this one may be elsewhere. Take it before that `if`"))
+            m.refuse(refused(self.at, self.line, "a slope, or a picture read by slopes, inside an `if` or after one that returns, where the pixels beside this one may be elsewhere. Take it before that `if`, or read the picture with `sharp`"))
         }
     }
 
@@ -1362,7 +1386,57 @@ impl Frame {
             let front = self.value(m, LOAD(), m.bool(), [m.stage.front])
             return Some(self.value(m, COMPOSITE_CONSTRUCT(), m.answers(code.fns[callee].results), [x, y, front]))
         }
+        if isScene(code, callee, "sampled") {
+            self.compares(m)
+            return Some(self.sampled(m, code, callee, given, true))
+        }
+        if isScene(code, callee, "sampledSharp") {
+            return Some(self.sampled(m, code, callee, given, false))
+        }
         return None
+    }
+
+    /// The color at the place `given[1]`, `given[2]` of the picture `given[0]`: 4 times its place in the
+    /// list of `scene.c`, and the way to read it. The level is that of the slopes, or the first.
+    fn sampled(modify self, m: modify Module, code: CheckedCode, callee: Int64, given: Array<Int64>, slopes: Bool) -> Int64 {
+        let float = m.held(Float32Kind {})
+        let image = m.ty(TYPE_IMAGE(), [float, 1, 0, 0, 0, 1, 0])
+        let way = m.ty(TYPE_SAMPLER(), [])
+        if m.stage.pictures == 0 {
+            m.stage.pictures = m.list(image, MOST_PICTURES(), 0)
+            m.stage.ways = m.list(way, 4, 1)
+            m.capabilities[ANY_INDEX()] = true
+            m.capabilities[ANY_PICTURE()] = true
+        }
+        let n = self.read(m, given[0])
+        let which = self.word32(m, SHIFT_RIGHT_LOGICAL(), n, m.index(2))
+        let how = self.word32(m, BIT_AND(), n, m.index(3))
+        let picture = self.listed(m, m.stage.pictures, image, which)
+        let sampler = self.listed(m, m.stage.ways, way, how)
+        let both = self.value(m, SAMPLED_IMAGE(), m.ty(TYPE_SAMPLED_IMAGE(), [image]), [picture, sampler])
+        put(m.decorations, DECORATE(), [both, NON_UNIFORM()])
+        let place = self.value(m, COMPOSITE_CONSTRUCT(), m.ty(TYPE_VECTOR(), [float, 2]), [self.read(m, given[1]), self.read(m, given[2])])
+        let four = m.ty(TYPE_VECTOR(), [float, 4])
+        let got = if slopes {
+            self.value(m, SAMPLE_BY_SLOPES(), four, [both, place])
+        } else {
+            self.value(m, SAMPLE_LEVEL(), four, [both, place, LEVEL(), m.constant(Float32Kind {}, 0)])
+        }
+        // The fields of a `Vec4` go by name: w, x, y, z.
+        let mut parts: Array<Int64> = []
+        for i in [3, 0, 1, 2] {
+            parts.push(self.value(m, COMPOSITE_EXTRACT(), float, [got, i]))
+        }
+        return self.value(m, COMPOSITE_CONSTRUCT(), m.answers(code.fns[callee].results), parts)
+    }
+
+    /// The value at `i` of the list `list` of `ty`. Pixels of one triangle may each read another.
+    fn listed(modify self, m: modify Module, list: Int64, ty: Int64, i: Int64) -> Int64 {
+        let at = self.value(m, ACCESS_CHAIN(), m.pointer(UNIFORM_CONSTANT(), ty), [list, i])
+        let v = self.value(m, LOAD(), ty, [at])
+        put(m.decorations, DECORATE(), [at, NON_UNIFORM()])
+        put(m.decorations, DECORATE(), [v, NON_UNIFORM()])
+        return v
     }
 
     /// Calls the function `callee` of `code` with `given`, a value or an array per parameter.
@@ -1958,6 +2032,9 @@ export gen fn floatSpirv(code: CheckedCode) -> Translation {
 /// The arrays a shader reads beside its slots (`MOST_ARRAYS` of `scene.c`).
 fn MOST_READ() -> Int64 { return 14 }
 
+/// The length of the list of pictures (`MOST_PICTURES` of `scene.c`).
+fn MOST_PICTURES() -> Int64 { return 64 }
+
 /// Whether function `at` of `code` is `name` of `std/scene`, for any type it is generic over.
 fn isScene(code: CheckedCode, at: Int64, name: String) -> Bool {
     let has = code.fns[at].name.copy()
@@ -2142,6 +2219,9 @@ fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Tra
     }
     if m.capabilities.has(STORAGE_8()) {
         put(words, EXTENSION(), text("SPV_KHR_8bit_storage"))
+    }
+    if m.capabilities.has(ANY_INDEX()) {
+        put(words, EXTENSION(), text("SPV_EXT_descriptor_indexing"))
     }
     if m.extended > 0 {
         put(words, EXTENDED_IMPORT(), joined([m.extended], text("GLSL.std.450")))

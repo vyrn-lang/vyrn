@@ -44,6 +44,58 @@ fn Pixel.dy(self: Pixel, v: Float32) -> Float32
 
 How much `v` grows from this pixel to the next below.
 
+## Picture
+
+```vyrn
+type Picture = { n: UInt32 }
+```
+
+A picture on the GPU, for a shader to read: a field of the record a draw hands over. It lives as
+long as its renderer. A place in it goes from 0 to 1, `x` from the left and `y` from the top. What is
+outside has the color of the nearest edge. On the CPU every picture is black.
+
+## Picture.at
+
+```vyrn
+fn Picture.at(self: Picture, x: Float32, y: Float32, pixel: Pixel) -> Vec4
+```
+
+The color at a place, in linear light and with its alpha as `w`. It is the mean of what a pixel of
+the screen covers, which the GPU finds as `pixel.dx` does, so the same rule holds for an `if`.
+
+## Picture.sharp
+
+```vyrn
+fn Picture.sharp(self: Picture, x: Float32, y: Float32) -> Vec4
+```
+
+The color at a place in the picture's full size. Any shader may read it, also inside an `if`.
+
+## Picture.crisp
+
+```vyrn
+fn Picture.crisp(self: Picture) -> Picture
+```
+
+The same picture, whose pixels stay squares from near. Else a place has the mean of the four around it.
+
+## Picture.tiled
+
+```vyrn
+fn Picture.tiled(self: Picture) -> Picture
+```
+
+The same picture, which starts again outside 0 to 1, as tiles do.
+
+## Parts
+
+```vyrn
+type Parts = "colors" | "numbers"
+```
+
+What the parts of a pixel are: a color in sRGB, as in a file, or numbers from 0 to 1 that a
+shader reads as they are, such as the directions of a normal map.
+
 ## Ink
 
 ```vyrn
@@ -183,6 +235,23 @@ fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(
 
 Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
 
+## Renderer.picture
+
+```vyrn
+fn Renderer.picture(self: Renderer, pixels: Array<UInt32>, across: Int64, parts: Parts = "colors") -> Result<Picture, SceneRefused>
+```
+
+A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
+it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
+
+## Renderer.target
+
+```vyrn
+fn Renderer.target(self: Renderer, wide: Int64, high: Int64) -> Result<Picture, SceneRefused>
+```
+
+A picture to draw into, with `frame.into`. It is black until then.
+
 ## Renderer.next
 
 ```vyrn
@@ -232,13 +301,24 @@ type Frame = { scene: Int64, wide: Int64, high: Int64, seconds: Float64, step: F
 
 One picture being drawn. `step` is the seconds since the frame before, and `seconds` those since the first.
 
+## Frame.into
+
+```vyrn
+fn Frame.into(self: Frame, target: Picture, color: Vec3) -> Unit
+```
+
+Turns to `target`, a picture `renderer.target` made, and fills it with `color`. The next draws go
+into it, up to `background` or the next `into`, and later draws read it. A shader that reads the
+picture it draws into gets black. The top of a [`View`](#view) is the picture's top.
+
 ## Frame.background
 
 ```vyrn
 fn Frame.background(self: Frame, color: Vec3) -> Unit
 ```
 
-Fills the frame with `color`, over what was drawn. It is black otherwise.
+Fills the frame with `color`, over what was drawn. It is black otherwise. After `into` the draws
+go into the frame again.
 
 ## Frame.draw
 
