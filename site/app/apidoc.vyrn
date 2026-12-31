@@ -116,10 +116,24 @@ gen fn implOwner(toks: Array<Token>, i: Int64) -> String {
     return toks[j].text.copy()
 }
 
+/// The types a module declares and does not export.
+gen fn privateTypes(toks: Array<Token>) -> Array<String> {
+    let mut out: Array<String> = []
+    let mut i = 0
+    while i + 1 < toks.length {
+        if toks[i].text == "type" && toks[i].col == 1 {
+            out.push(toks[i + 1].text.copy())
+        }
+        i = i + 1
+    }
+    return out
+}
+
 /// An export at column 1, and each member of an inherent impl block, named
-/// `T.f` as `vyrn doc` names it.
+/// `T.f` as `vyrn doc` names it. A type the module keeps to itself shows no member.
 gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
     let starts = lineStarts(src)
+    let hidden = privateTypes(toks)
     let mut out: Array<Entry> = []
     let mut docBuf: Array<String> = []
     let mut docEnd = 0 - 2
@@ -136,6 +150,9 @@ gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
         } else {
             if t.col == 1 && t.kind == "keyword" && t.text == "impl" {
                 owner = implOwner(toks, i)
+                if hidden.includes(owner) {
+                    owner = ""
+                }
             } else if t.col == 1 && t.text == "}" {
                 owner = ""
             }
