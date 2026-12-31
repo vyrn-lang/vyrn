@@ -66,10 +66,7 @@ impl Mem {
 
     /// Adds `index * 2^shift`.
     pub fn plus(self, index: Reg, shift: u8) -> Mem {
-        assert!(
-            index != Reg::Rsp && shift < 4,
-            "no index {index:?} << {shift}"
-        );
+        assert!(shift < 4, "no index shifted by {shift}");
         Mem {
             index: Some((index, shift)),
             ..self
@@ -200,6 +197,7 @@ pub struct Reloc {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arch {
     X64,
+    A64,
 }
 
 impl Arch {
@@ -209,6 +207,8 @@ impl Arch {
         target_arch = "x86_64"
     )) {
         Some(Arch::X64)
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Some(Arch::A64)
     } else {
         None
     };

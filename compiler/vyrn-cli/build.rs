@@ -164,7 +164,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let compiler = match (target("OS").as_str(), target("ARCH").as_str()) {
-        ("linux", "x86_64") => {
+        ("linux", "x86_64" | "aarch64") => {
             let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
             Some((
                 cc.to_command(),

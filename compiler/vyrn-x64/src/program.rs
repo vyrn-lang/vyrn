@@ -7,6 +7,7 @@
 //! host goes straight to the function, whose place the host's symbols give. [`elf`] and
 //! [`pe`] are the two forms of the file.
 
+use crate::a64::asm::Asm as A64;
 use crate::func::{Code, Helper};
 use crate::module::Module;
 use crate::target::{helper, Abi, Target};
@@ -76,6 +77,7 @@ pub fn finish(
     }
     match host.cpu {
         cpu if cpu == X64::ELF.0 => finish_for::<X64>(&host, &m, threads, stack, missing),
+        cpu if cpu == A64::ELF.0 => finish_for::<A64>(&host, &m, threads, stack, missing),
         _ => Err("this machine".into()),
     }
 }

@@ -5,6 +5,7 @@
 //! know which of the two wrote the program. An instance is the memory's description,
 //! the module's globals of 8 bytes each, and a pointer for each namespace it imports.
 
+use crate::a64::asm::Asm as A64;
 use crate::func::{self, Code, Helper, GLOBALS, PAGES};
 use crate::module::Module;
 use crate::target::{helper, Abi, Arch, Target};
@@ -30,6 +31,7 @@ const START: &str = "vyrn_x64_start";
 pub fn compile(arch: Arch, wasm: &[u8], threads: usize) -> Result<Object, String> {
     match arch {
         Arch::X64 => compile_for::<X64>(wasm, threads),
+        Arch::A64 => compile_for::<A64>(wasm, threads),
     }
 }
 

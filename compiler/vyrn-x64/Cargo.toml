@@ -3,7 +3,7 @@ name = "vyrn-x64"
 version = "0.0.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "x86-64 machine code: the encoder of the native generator."
+description = "x86-64 and AArch64 machine code for native programs."
 
 [dependencies]
 # Reads the finished module. `wasmtime` brings the same version, so the lock file gains nothing.

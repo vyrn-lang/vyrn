@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use vyrn_x64::target::Arch;
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, DataSection, ExportKind, ExportSection, Function,
     FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction as I, MemArg,
@@ -1066,15 +1067,30 @@ fn wabt_include() -> PathBuf {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[ignore = "needs clang and wabt"]
 fn each_instruction_gives_what_wasmtime_gives() {
+    let clang = std::env::var_os("CLANG").unwrap_or("clang".into());
+    compare(Arch::X64, Path::new(&clang), &[]);
+}
+
+/// Needs `aarch64-linux-gnu-gcc` and `qemu-aarch64`, and wabt's headers.
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "needs a compiler for AArch64, qemu and wabt"]
+fn each_instruction_gives_what_wasmtime_gives_on_aarch64() {
+    let run = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"];
+    compare(Arch::A64, Path::new("aarch64-linux-gnu-gcc"), &run);
+}
+
+/// Builds the module's program for `arch` with `cc`, runs it behind `run`, and compares.
+#[cfg(target_os = "linux")]
+fn compare(arch: Arch, cc: &Path, run: &[&str]) {
     let c = module();
-    let made = vyrn_x64::object::compile(vyrn_x64::target::Arch::X64, &c.wasm, 4).unwrap();
-    let dir = std::env::temp_dir().join(format!("vyrn-x64-{}", std::process::id()));
+    let made = vyrn_x64::object::compile(arch, &c.wasm, 4).unwrap();
+    let dir = std::env::temp_dir().join(format!("vyrn-{arch:?}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let at = |n: &str| dir.join(n);
     std::fs::write(at("p.o"), &made.elf).unwrap();
     std::fs::write(at("main.c"), caller(&c, &made.header)).unwrap();
-    let clang = std::env::var_os("CLANG").unwrap_or("clang".into());
-    let built = Command::new(clang)
+    let built = Command::new(cc)
         .args(["-O1", "-w", "-I"])
         .arg(wabt_include())
         .args([at("main.c"), at("p.o")])
@@ -1083,10 +1099,11 @@ fn each_instruction_gives_what_wasmtime_gives() {
         .arg(at("p"))
         .status()
         .unwrap();
-    assert!(built.success(), "clang built {}", dir.display());
+    assert!(built.success(), "built {}", dir.display());
     let (want, got) = std::thread::scope(|s| {
         let want = s.spawn(|| expected(&c));
-        let got = Command::new(at("p")).output().unwrap();
+        let line: Vec<PathBuf> = run.iter().map(PathBuf::from).chain([at("p")]).collect();
+        let got = Command::new(&line[0]).args(&line[1..]).output().unwrap();
         (want.join().unwrap(), got)
     });
     let got = String::from_utf8(got.stdout).unwrap();
