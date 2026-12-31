@@ -3261,8 +3261,11 @@ site/guide/firstfn.vyrn	area	yes	yes, emulated Int64
 site/guide/firstfn.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/gentiny.vyrn	squares	yes	no, its effect set is alloc, gen-only
 site/guide/genuse.vyrn	main	yes	no, its effect set is write-output
+site/guide/gpuall.vyrn	everyGpu	no, it calls `Gpu.all`, which is not trap-free	no, its effect set is alloc, module-state, device
+site/guide/gpuall.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap, device
 site/guide/gpufill.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap, device
 site/guide/gpumap.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap, device
+site/guide/gpustart.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap, device
 site/guide/greetcli.vyrn	main	no, it calls `parseGreet`, which is not trap-free	no, its effect set is alloc, write-output, args, trap
 site/guide/greetcli.vyrn	where$pTimes	yes	yes, emulated Int64
 site/guide/greetcli.vyrn	where$cTimes	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
@@ -4052,12 +4055,24 @@ std/fs.vyrn	exists	no, it calls `fileInfo`, which is not trap-free	no, its effec
 std/gpu.vyrn	vulkan	no, it calls `vyrn_gpu_work`, which is not trap-free	no, its effect set is foreign
 std/gpu.vyrn	same	yes	yes, emulated Int64
 std/gpu.vyrn	asFloat	yes	yes, emulated Int64
-std/gpu.vyrn	Gpu.open	yes	no, its effect set is alloc, device
-std/gpu.vyrn	FloatGpu.open	yes	no, its effect set is alloc, device
+std/gpu.vyrn	told	no, it keeps an index check	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	listed	no, it keeps a shift check	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	namesOf	no, it keeps a shift check	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	isGroup	yes	yes, emulated Int64
+std/gpu.vyrn	opens	yes	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	opensFloat	yes	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	Gpu.open	no, it calls `listed`, which is not trap-free	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	Gpu.all	no, it calls `listed`, which is not trap-free	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	Gpu.of	yes	no, `each` is Array<Gpu>, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	Gpu.name	no, it calls `namesOf`, which is not trap-free	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	FloatGpu.open	no, it calls `listed`, which is not trap-free	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	FloatGpu.all	no, it calls `listed`, which is not trap-free	no, its effect set is alloc, module-state, device
+std/gpu.vyrn	FloatGpu.of	yes	no, `each` is Array<FloatGpu>, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	FloatGpu.name	no, it calls `namesOf`, which is not trap-free	no, its effect set is alloc, module-state, device
 std/gpu.vyrn	sized	no, it calls `panic`	no, its effect set is module-state, trap
 std/gpu.vyrn	vyrn_gpu_work	no, it calls the extern `vyrn_gpu_work$c`	no, its effect set is foreign
-std/gpu.vyrn	Gpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 133 is Turns, not an integer, Float32, Bool or a read array or record of them
-std/gpu.vyrn	FloatGpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 179 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	Gpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 300 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/gpu.vyrn	FloatGpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 363 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/grammar.editor.vyrn	grammarLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/grammar.editor.vyrn	grammarItem	yes	no, its effect set is alloc
 std/grammar.editor.vyrn	vyrnCheckGrammar	yes	no, its effect set is gen-only
@@ -4797,13 +4812,13 @@ std/jsonread.vyrn	parseOr	no, it calls `parseJson`, which is not trap-free	no, i
 std/jsonread.vyrn	parseErr	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, trap
 std/jsonread.vyrn	num	no, it calls `panic`	no, its effect set is alloc, trap
 std/jsonread.vyrn	nest	yes	no, its effect set is alloc
-std/kernels.vyrn	turnsOf	no, it calls `panic`	no, the value of line 55 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/kernels.vyrn	turnsOf	no, it calls `panic`	no, the value of line 59 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	lost	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	reduceSize	yes	yes, emulated Int64
-std/kernels.vyrn	Cpu.threads	yes	no, the value of line 213 is Cpu, not an integer, Float32, Bool or a read array or record of them
+std/kernels.vyrn	Cpu.threads	yes	no, the value of line 238 is Cpu, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	Turns.turns	yes	yes, emulated Int64
 std/kernels.vyrn	Turns.jobs	yes	yes, emulated Int64
-std/kernels.vyrn	Cpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 248 is Turns, not an integer, Float32, Bool or a read array or record of them
+std/kernels.vyrn	Cpu.lanes	no, it calls `turnsOf`, which is not trap-free	no, the value of line 273 is Turns, not an integer, Float32, Bool or a read array or record of them
 std/kernels.vyrn	where$pTurns.count	yes	yes, emulated Int64
 std/kernels.vyrn	where$cTurns.count	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 std/kerneltests.vyrn	hashAt	yes	yes, emulated Int64
