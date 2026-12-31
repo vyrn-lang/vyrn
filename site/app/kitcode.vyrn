@@ -73,8 +73,8 @@ export gen fn demoCode(dir: String, kit: String) -> Code {
     let srcFn = lookup("demoSource", "id", vyrn"String", srcs, vyrn"\"\"")
     return vyrn"""
         import { Html } from "std/html"
-        import { componentsWith } from "std/vyx"
-        import * as shown from componentsWith(\{dir}, \{kit})
+        import { components } from "std/vyx"
+        import * as shown from components(\{dir}, \{kit})
 
         /// Every example's name.
         export fn demoIds() -> Array<String> { return \{quotedList(ids)} }
