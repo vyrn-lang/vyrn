@@ -26,6 +26,7 @@ use vyrn_frontend::effects::{Effect, Effects};
 
 use crate::World;
 
+mod copies;
 mod placed;
 
 /// The most rows the copies of one reader's turn add.
@@ -38,6 +39,17 @@ const PLACED: usize = 512;
 /// `body` with every pair of loops joined that may be; `None` where there is
 /// none.
 pub(crate) fn joined(body: &Body, world: &World) -> Option<Body> {
+    let viewed = copies::in_place(body, world);
+    let loops = one_loop(viewed.as_ref().unwrap_or(body), world);
+    match loops {
+        // An element pushed as a copy may now be one the reader's turn only reads.
+        Some(new) => Some(copies::in_place(&new, world).unwrap_or(new)),
+        None => viewed,
+    }
+}
+
+/// `body` with every pair of loops joined that may be.
+fn one_loop(body: &Body, world: &World) -> Option<Body> {
     // Most bodies read no array in a loop that they made or were handed.
     let made = |ss: &[St]| (0..ss.len()).any(|a| candidate(ss, a, body, world).is_some());
     let nested = |s: &St| s.lists().any(|l| made(l));

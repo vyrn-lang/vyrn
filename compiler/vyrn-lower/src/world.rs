@@ -87,6 +87,8 @@ pub struct World {
     declared: OnceLock<crate::elide::Summaries>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     proved: std::collections::BTreeSet<Option<Name>>,
+    /// Which builtins' copies of a container's items the join pass may read in place.
+    pub(crate) walks: vyrn_frontend::proved::Walks,
     /// Whether a body's checks are decided. A generator's program keeps every
     /// one: it runs once, and proving them costs more than running them.
     decides: bool,
@@ -530,6 +532,7 @@ impl World {
             private,
             records,
             proved: program.proved.clone(),
+            walks: vyrn_frontend::proved::Walks::of(program),
             stated_effects: Arc::new(
                 (program.functions.iter().chain(program.intrinsics()))
                     .filter_map(|f| Some((f.name.clone(), crate::effects::declared(f)?)))

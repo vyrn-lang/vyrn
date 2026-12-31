@@ -824,6 +824,13 @@ examples/herofield.vyrn	main	no, it calls `parityReport`, which is not trap-free
 examples/highlight.vyrn	byLine	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, module-state, trap
 examples/highlight.vyrn	show	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/highlight.vyrn	main	no, it calls `show`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/holedwalks.vyrn	total	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	upTo	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	both	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	pairs	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	filled	yes	no, its effect set is alloc
+examples/holedwalks.vyrn	show	yes	no, its effect set is alloc, write-output
+examples/holedwalks.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/htmlrefuse.vyrn	untrusted	yes	no, the result is String, not an integer, Float32, Bool or a read array or record of them
 examples/htmlrefuse.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/htmltree.vyrn	removeItem	yes	no, its effect set is alloc, write-output
@@ -1684,7 +1691,7 @@ examples/placeorder.vyrn	g	yes	no, its effect set is write-output
 examples/placeorder.vyrn	peek	no, it keeps an index check	no, its effect set is module-state
 examples/placeorder.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/polyrecursion.vyrn	main	no, it calls `f`, which is not trap-free	no, its effect set is alloc, write-output
-examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, its effect set is alloc
+examples/polyrecursion.vyrn	f	no, it calls `f`, which is not trap-free	no, the value of line 14 is P<E>, not an integer, Float32, Bool or a read array or record of them
 examples/polyrecursion.vyrn	mk	yes	no, the value of line 7 is E, not an integer, Float32, Bool or a read array or record of them
 examples/processes.vyrn	version	no, it calls `runCommand`, which is not trap-free	no, its effect set is alloc, waits, process
 examples/processes.vyrn	main	no, it calls `exit`	no, its effect set is alloc, write-output, trap, waits, process
@@ -1764,6 +1771,33 @@ examples/ranges.vyrn	end	yes	no, its effect set is alloc, write-output
 examples/ranges.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
 examples/ranges.vyrn	where$pIndex	yes	yes, emulated Int64
 examples/ranges.vyrn	where$cIndex	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
+examples/readinplace.vyrn	total	yes	no, its effect set is alloc
+examples/readinplace.vyrn	placeOf	yes	no, its effect set is alloc
+examples/readinplace.vyrn	untilLong	yes	no, its effect set is alloc
+examples/readinplace.vyrn	atPlace	no, it keeps an index check	no, its effect set is alloc
+examples/readinplace.vyrn	sum	yes	no, its effect set is alloc
+examples/readinplace.vyrn	sumSmall	yes	no, its effect set is alloc
+examples/readinplace.vyrn	spread	yes	no, its effect set is alloc
+examples/readinplace.vyrn	both	yes	no, its effect set is alloc
+examples/readinplace.vyrn	sumRuled	yes	no, its effect set is alloc
+examples/readinplace.vyrn	lengths	yes	no, its effect set is alloc
+examples/readinplace.vyrn	about	yes	no, its effect set is alloc
+examples/readinplace.vyrn	handed	yes	no, its effect set is alloc
+examples/readinplace.vyrn	counted	yes	no, its effect set is alloc
+examples/readinplace.vyrn	doubled	yes	no, its effect set is alloc
+examples/readinplace.vyrn	emptied	yes	no, its effect set is alloc
+examples/readinplace.vyrn	before	yes	no, its effect set is alloc
+examples/readinplace.vyrn	filled	no, it keeps an index check	no, its effect set is alloc
+examples/readinplace.vyrn	twice	no, it calls a function value	no, its effect set is alloc
+examples/readinplace.vyrn	keysOf	yes	no, its effect set is alloc
+examples/readinplace.vyrn	withLast	yes	no, its effect set is alloc
+examples/readinplace.vyrn	kept	yes	no, its effect set is alloc
+examples/readinplace.vyrn	made	yes	no, its effect set is alloc
+examples/readinplace.vyrn	returned	yes	no, its effect set is alloc
+examples/readinplace.vyrn	taken	yes	no, its effect set is alloc
+examples/readinplace.vyrn	main	no, it calls `atPlace`, which is not trap-free	no, its effect set is alloc, write-output
+examples/readinplace.vyrn	where$pPercent	yes	yes, emulated Int64
+examples/readinplace.vyrn	where$cPercent	no, it calls `panic`	no, the result is Unit, not an integer, Float32, Bool or a read array or record of them
 examples/recdepth.vyrn	down	yes	no, it is recursive
 examples/recdepth.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/record.vyrn	greet	yes	yes, emulated Int64

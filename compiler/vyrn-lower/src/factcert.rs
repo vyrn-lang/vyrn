@@ -2126,7 +2126,11 @@ pub const MODELED: &[Modeled] = &[
         member: "keys",
         model: "std.mapmodel.keyList",
         of: Of::Whole,
-        theorems: &["std.mapmodel.hasEachKey", "std.mapmodel.eachKeyIsListed"],
+        theorems: &[
+            "std.mapmodel.keyCount",
+            "std.mapmodel.hasEachKey",
+            "std.mapmodel.eachKeyIsListed",
+        ],
     },
 ];
 
@@ -2134,6 +2138,10 @@ pub const MODELED: &[Modeled] = &[
 /// member name its builtin row or link spells.
 #[cfg(test)]
 const MODEL_ATOMS: &[(&str, &str)] = &[("has", "std.mapmodel.has")];
+
+/// The model of the items a walk of a map meets, `m.nth(i)` for each `i`.
+#[cfg(test)]
+const MODEL_ITEMS: &str = "std.mapmodel.keyList";
 
 #[cfg(test)]
 impl Certifier {
@@ -2146,7 +2154,7 @@ impl Certifier {
     /// is `inList(value, j)`.
     pub fn models(&mut self, f: &vyrn_frontend::ast::Function, m: &Modeled) -> Result<(), String> {
         use vyrn_frontend::core::check::{
-            carries, frames, implications, opaques, Ensures, Head, Implied, Keyed, Opaque,
+            carries, frames, implications, opaques, Ensures, Flow, Head, Implied, Keyed, Opaque,
             Term as Element, To,
         };
         let decls: HashMap<String, vyrn_frontend::ast::TypeDecl> = HashMap::new();
@@ -2238,8 +2246,23 @@ impl Certifier {
             let rhs = ob.boolean(!o.neg);
             Ok::<_, String>(ob.eq(bool_ty, lhs, rhs))
         };
+        if let Some(e) = Ensures::of(f, &decls, &orders, m.member).map_err(|(_, r)| r.render())? {
+            let len = Some(vyrn_frontend::prelude::LENGTH);
+            if e.grows(0, len, len, &|_| true) != Some((0, Some(0))) {
+                return Err("a length the model does not read".into());
+            }
+            let of = ob.at("std.seqmodel.lengthOf");
+            let (kept, held) = (ob.app(of, &[key, answer]), ob.app(of, &[entry, before]));
+            let nat = ob.at("std.logic.Nat");
+            parts.push(ob.eq(nat, kept, held));
+        }
+        // The answer is the walk's items where the two are one function of the map.
+        let walks = Flow::Items { from: 0 }.atoms(params);
         for (_, s) in &atoms {
-            parts.push(atom(&s.atom, None, &mut ob)?);
+            match walks.contains(&s.atom) && m.model == MODEL_ITEMS {
+                true => {}
+                false => parts.push(atom(&s.atom, None, &mut ob)?),
+            }
         }
         for fr in &frames {
             let def = model(&fr.atom.head).ok_or("a frame the model does not define")?;
