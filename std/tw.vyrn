@@ -20,7 +20,7 @@
 /// but get no CSS rule. An unknown top-level key, a non-string leaf, an unsafe
 /// class name or an unsafe CSS value fails generation, naming the offender.
 
-import { Scanner, cssScanner, skipWs, peek, atEnd, advance, looksAt } from "std/scan"
+import { Scanner } from "std/scan"
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 
@@ -109,28 +109,28 @@ fn twValueSafe(v: String) -> Bool {
 /// by the `std/scan` CSS cursor. This makes "no comment, no second token" hold
 /// apart from the character grammar in `twValueSafe`.
 fn twCssSingleToken(v: String) -> Bool {
-    let mut sc = cssScanner(v)
-    skipWs(sc)
+    let mut sc = Scanner.css(v)
+    sc.skipWs()
     if sc.pos != 0 {
         return false
     }
-    while atEnd(sc) == false {
-        let b = peek(sc)
+    while sc.atEnd() == false {
+        let b = sc.peek()
         if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
             return twCssNothingAfter(sc)
         }
-        if looksAt(sc, "/*") {
+        if sc.looksAt("/*") {
             return false
         }
-        advance(sc)
+        sc.advance()
     }
     return true
 }
 
 fn twCssNothingAfter(sc: Scanner) -> Bool {
     let mut s = sc.copy()
-    skipWs(s)
-    return atEnd(s)
+    s.skipWs()
+    return s.atEnd()
 }
 
 /// Every value that reaches a rule body or a `@media` query passes here.
