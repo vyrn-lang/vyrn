@@ -1708,11 +1708,10 @@ pub fn prelude_document(
     for b in crate::prelude::builtins() {
         lines.push(String::new());
         lines.extend((b.hover.iter()).flat_map(|h| h.lines().map(|l| format!("/// {l}"))));
-        for (route, verb) in [(b.route, "Runs"), (b.gen_route, "A generator runs")] {
-            let Some(route) = route else { continue };
+        if let Some(route) = b.gen_route {
             let at = route_site(route, std_root, resolver).and_then(|(f, l)| link(&f, l));
             let at = at.map(|l| format!(" at {l}")).unwrap_or_default();
-            lines.push(format!("/// {verb} `{route}`{at}"));
+            lines.push(format!("/// A generator runs `{route}`{at}"));
         }
         let decl = row_declaration(b, &sp);
         let col = decl
@@ -1839,7 +1838,7 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             doc: d.doc.clone(),
         }));
     }
-    // A builtin a call names bare (`toJson`, `args`), by the contract hover
+    // A builtin a call names bare (`toJson`, `appPath`), by the contract hover
     // shows.
     for b in crate::prelude::builtins() {
         if let (Some(f), false) = (&b.sig, b.name.starts_with('@')) {

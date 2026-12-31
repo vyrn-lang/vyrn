@@ -805,12 +805,9 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
     ROWS.get_or_init(|| {
         let all = prelude::builtins();
         let specs = all.iter().filter_map(|b| Some((b.name, b.spec.clone()?)));
-        let routes = all.iter().flat_map(|b| {
-            b.route
-                .iter()
-                .chain(&b.gen_route)
-                .map(|f| (b.name, Spec::Routes(*f)))
-        });
+        let routes = all
+            .iter()
+            .flat_map(|b| (b.gen_route.iter()).map(|f| (b.name, Spec::Routes(*f))));
         let ops = prelude::intrinsic_ops().iter().flat_map(|o| {
             let gen = o.gen_route.map(|g| (o.name, Spec::Routes(g)));
             std::iter::once((o.name, o.spec.clone())).chain(gen)
@@ -10773,7 +10770,7 @@ impl<'a> Builder<'a> {
             // so a program cannot break the assumption.
             debug_assert!(
                 prelude::builtin(name).is_none_or(|b| {
-                    (b.route.iter().chain(&b.gen_route)).all(|r| {
+                    b.gen_route.iter().all(|r| {
                         let target = self.program.functions.iter().filter(|f| f.name == *r);
                         target.flat_map(|f| &f.params).all(|p| p.clause.is_none())
                     })

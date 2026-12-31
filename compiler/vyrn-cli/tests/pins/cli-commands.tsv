@@ -1,5 +1,5 @@
 command	lines	sentences
-test	1313	2
+test	1315	2
 why	1061	15
 bench	496	11
 dev	456	16
@@ -12,7 +12,7 @@ test, bench	264	0
 routes	227	1
 deps	198	3
 update	194	5
-fmt	186	5
+fmt	187	5
 fix	142	1
 build, bench	141	0
 (global)	114	2

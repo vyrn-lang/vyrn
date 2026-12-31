@@ -141,6 +141,7 @@ dotenv	parseEnvFile
 dotenv	readEnvFile
 embed	embedFile
 env	env
+env	args
 event	onPlain
 event	onMouse
 event	onWheel
@@ -321,6 +322,8 @@ int64	IntN.ctz
 int64	IntN.popcount
 io	print
 io	printError
+io	writeStdout
+io	readLine
 json	sortKeys
 json	emit
 json	emitPretty

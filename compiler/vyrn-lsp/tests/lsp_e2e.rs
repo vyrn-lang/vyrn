@@ -6132,7 +6132,7 @@ fn the_editor_shows_a_typed_refusal_beside_a_type_error() {
 fn the_editor_makes_the_floor_decision() {
     let manifest = "{ \"name\": \"p\", \"artifacts\": { \"app\": \
                     { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n";
-    let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { print } from \"std/io\"\n";
+    let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { args } from \"std/env\"\nimport { print } from \"std/io\"\n";
     let said = project_diagnostics(
         "floor",
         &[("vyrn.json", manifest), ("client/boot.vyrn", boot)],

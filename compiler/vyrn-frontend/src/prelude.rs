@@ -827,10 +827,8 @@ pub struct Builtin {
     /// What the core states about a call's operands and result.
     pub spec: Option<Spec>,
     pub effect: Option<Effect>,
-    /// The reserved spelling of the `std` function a call becomes, with its
-    /// module's prefix (`loader::RT_MODULES`), and the one a generator host
-    /// calls instead.
-    pub route: Option<&'static str>,
+    /// The reserved spelling of the `std` function a call becomes on a generator host,
+    /// with its module's prefix (`loader::RT_MODULES`).
     pub gen_route: Option<&'static str>,
     /// Hover and completion text, under the method's spelling.
     pub hover: Option<String>,
@@ -957,12 +955,6 @@ impl Builtin {
             ..self
         }
     }
-    fn route(self, r: &'static str) -> Self {
-        Builtin {
-            route: Some(r),
-            ..self
-        }
-    }
     fn gen_route(self, r: &'static str) -> Self {
         Builtin {
             gen_route: Some(r),
@@ -1024,7 +1016,7 @@ impl Builtin {
 
 /// The rows. Completion offers a shape's methods in this order.
 fn table() -> Vec<Builtin> {
-    use crate::effects::Effect::{Args, GenOnly, ReadInput, Trap, WriteOutput};
+    use crate::effects::Effect::{GenOnly, Trap};
     use Capability::{Consume, Modify, Read};
     use Shape::*;
     use Type::{Bool, Int, Unit};
@@ -1339,21 +1331,6 @@ fn table() -> Vec<Builtin> {
             "T",
             DECODABLE,
         )),
-        // I/O: every result, error half included, is the caller's. Each routes
-        // to a typed function over `std/runtime`'s untyped bodies; a generator
-        // host reads a resource through the loader's resolver instead of WASI.
-        b("args")
-            .sig(row("args", &[], &[], arr(str_()), &[]))
-            .route("runtime$argsV")
-            .effect(Args),
-        b("readLine")
-            .sig(row("readLine", &[], &[], opt(str_()), &[]))
-            .route("runtime$readLineV")
-            .effect(ReadInput),
-        b("writeStdout")
-            .sig(row("writeStdout", &[], &[("b", Read, arr(u8_()))], Unit, &[]))
-            .route("runtime$writeStdoutV")
-            .effect(WriteOutput),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath")
@@ -1912,6 +1889,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("Hashable$String$hash", "runtime$hashStringV", None),
             routed("env$env", "runtime$envV", None),
             routed("crypto$randomBytes", "runtime$randomBytesV", None),
+            routed("env$args", "runtime$argsV", None),
+            routed("readLine", "runtime$readLineV", None),
+            routed("writeStdout", "runtime$writeStdoutV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeFile", "runtime$writeFileV", None),
             routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
@@ -3179,9 +3159,6 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
             ("toJson", "String"),
             ("jsonSchema", "String"),
             ("schemaOf", "Schema"),
-            ("args", "Array<String>"),
-            ("readLine", "Option<String>"),
-            ("writeStdout", "Unit"),
             ("moduleInterface", "ModuleInterface"),
             ("moduleCode", "ModuleCode"),
             ("contractOf", "ContractInfo"),

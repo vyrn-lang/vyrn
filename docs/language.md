@@ -1466,15 +1466,15 @@ The declaration is what the program trusts, so it is never exported: one module 
 
 ## Input and output
 
-`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. The file calls are `std/fs`'s and a module imports them; the other calls below are builtins and need no import. Paths are relative to the working directory.
+`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. A module imports each call below; the file calls are `std/fs`'s. Paths are relative to the working directory.
 
 | Call | Result |
 |---|---|
-| `writeStdout(bytes)` | Writes raw bytes. |
-| `args()` | `Array<String>`: the arguments after the program name. |
+| `writeStdout(bytes)`, from `std/io` | Writes raw bytes. |
+| `args()`, from `std/env` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
 | `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
-| `readLine()` | `Option<String>`: the next line of standard input, `None` at the end. |
+| `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
 | `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
 | `appendFile(p, s)`, `appendFileBytes(p, b)` | `Result<Bool, String>`. Writes at the end; a missing file is created. |

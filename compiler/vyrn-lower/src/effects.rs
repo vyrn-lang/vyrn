@@ -24,8 +24,7 @@ use vyrn_frontend::rules::{rule, DeclName, Hole, IntoHole, Rule};
 /// The lattice's table lives in `vyrn_frontend::effects` because the
 /// generation fence reads it mid-check and cannot see this crate.
 pub use vyrn_frontend::effects::{
-    atom, atoms, declared, gen_allows, gen_refusal, Bounded, Call, Effect, Effects, Given, Mark,
-    Part, Rows, Walked,
+    atom, atoms, declared, Bounded, Call, Effect, Effects, Given, Mark, Part, Rows, Walked,
 };
 
 /// An instance that carries a capability of the floor's: its function, the

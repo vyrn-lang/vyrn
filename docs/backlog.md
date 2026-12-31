@@ -150,10 +150,10 @@ Tracks T1 to T4 landed. The fifth track the user added on 2026-11-27 did not.
 
 ## Builtins into Vyrn (`docs/design/builtins.md`)
 
-S1 and the gaps G1 and G9 landed: `charCount`, `parse`, `lineAt` and `colAt` left the table, `old(e)` reads a value at a call's start, and `assert` takes its caller's line (`std/assert.vyrn`). `grep -cE '^\s+(b|ctor|mem|splat|op|view|unary)\("' compiler/vyrn-frontend/src/prelude.rs` counts 102 rows, against the design's 123, plus the five `ast::LOG_LEVELS`. Each open item names its rows in `prelude::table`.
+S1 and the gaps G1 and G9 landed: `charCount`, `parse`, `lineAt` and `colAt` left the table, `old(e)` reads a value at a call's start, and `assert` takes its caller's line (`std/assert.vyrn`). `grep -cE '^\s+(b|ctor|mem|splat|op|view|unary)\("' compiler/vyrn-frontend/src/prelude.rs` counts 91 rows, against the design's 123, plus the five `ast::LOG_LEVELS`. Each open item names its rows in `prelude::table`.
 
 - S2: `@str` written in std, and `Spec::Renders` deleted. Open: rows `@str` and `print` hold `Spec::Renders`.
-- S3: the I/O rows become declarations with their effects, and `effects::RUNTIME_ATOMS` folds into them. Types-ns Q5 spells them `Stdin.readLine()`, `Stdout.write(b)` and `Process.args()`. Open: rows `args`, `readLine`, `writeStdout` and `logger`, and `RUNTIME_ATOMS` in `compiler/vyrn-frontend/src/effects.rs`.
+- S3: `effects::RUNTIME_ATOMS` folds into the declarations. Open: `RUNTIME_ATOMS` in `compiler/vyrn-frontend/src/effects.rs`.
 - S4: generator imports, entries and the reflection rows as declarations. Open: rows `toJson`, `moduleInterface`, `moduleCode` and `lex`.
 - S5: the single instructions as bodiless declarations in `std/simd` and `std/bits`. Open: the `mem("@f32x4Load", ..)` rows and the `unary` rows `@clz` and `@sqrt`.
 - S6: G2, strict order from `<=` and `!=` with a certificate kind, and G3, a capacity term. Open: `git grep -n -i 'strict\|Cap(' compiler/vyrn-lower/src/facts.rs` prints nothing.
@@ -169,7 +169,6 @@ S1 and the gaps G1 and G9 landed: `charCount`, `parse`, `lineAt` and `colAt` lef
 The rule landed: `T.f` and the receiver fallback through `prelude::TYPE_HOMES`, `TypeLacksFunction`, `DeclaredByBothLinked`, one std module per scalar, `print` from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`.
 
 - `Map`, `Option`, `Result`, `Stream` and `Task` are imported like any other type, and the slice that moves them counts and rewrites their call sites (decided 2026-11-27). Open: `docs/decisions.md` keeps "ambient use stays legal" for `Option` and `Result`, and `vyrn check` accepts a file that names `Option`, `Result` and `Map` with no import.
-- `readLine`, `writeStdout` and `args` move to `std/io` and `std/process` (Q5). Open: the S3 item above.
 
 ## Proofs are ordinary code (`docs/design/proofs-r.md`)
 

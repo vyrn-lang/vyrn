@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn every_route_is_spelled_with_its_modules_prefix() {
         for b in vyrn_frontend::prelude::builtins() {
-            for reserved in b.route.iter().chain(&b.gen_route) {
+            for reserved in &b.gen_route {
                 let owners = RT_MODULES
                     .iter()
                     .filter(|rt| reserved.starts_with(rt.prefix))
@@ -68,7 +68,7 @@ mod tests {
                     b.name
                 );
             }
-            assert_eq!(routed_builtin(b.name, false), b.route);
+            assert_eq!(routed_builtin(b.name, false), None);
         }
         for o in intrinsic_ops() {
             for reserved in o.route(false).iter().chain(&o.gen_route) {

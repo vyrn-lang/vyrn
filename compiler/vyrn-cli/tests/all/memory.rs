@@ -777,6 +777,7 @@ fn shapes_fixture() -> String {
     format!(
         r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
+import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
 import {{ stringFromBytes }} from "std/text"
 

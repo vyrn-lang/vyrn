@@ -11646,8 +11646,8 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 }
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,
-/// through any call chain, an `extern`, module state, or an atom
-/// [`crate::effects::gen_refusal`] refuses, naming the effect and the chain.
+/// through any call chain, module state or a declaration
+/// [`crate::effects::decl_gen_refusal`] refuses, naming the effect and the chain.
 /// Every `gen fn` is checked, even one called only at run time, because any
 /// may be an import target.
 fn check_comptime_purity<'a>(
@@ -11824,10 +11824,7 @@ impl<'p, 'm> FenceCx<'p, 'm> {
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
-            false => (calls.iter()).find_map(|c| {
-                let why = self.extern_refusals.get(c.as_str()).cloned();
-                why.or_else(|| crate::effects::gen_refusal(c))
-            }),
+            false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
         };
         // A method call edge reaches the impl the check dispatched it to.
         calls.extend(
@@ -12403,16 +12400,6 @@ mod tests {
         ))
         .unwrap_err();
         assert!(e.contains("`Age`"), "{e}");
-    }
-
-    #[test]
-    fn io_builtins_have_their_signatures() {
-        // Types flow: args() -> Array<String>, readLine() -> Option<String>.
-        let src = "fn main() -> Int64 { \
-                       let a: Array<String> = args() \
-                       let l: Option<String> = readLine() \
-                       return a.length }";
-        assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }
 
     /// A file with exports is a library and needs no `main`; a file with

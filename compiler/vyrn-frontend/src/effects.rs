@@ -327,21 +327,9 @@ impl Effect {
     }
 }
 
-/// Returns whether the atom `name` may run at generation time: its row's
-/// cell. A name that is no atom is allowed.
-pub fn gen_allows(name: &str) -> bool {
-    atom(name).is_none_or(Effect::gen)
-}
-
-/// Returns why the fence refuses `name`, for the diagnostic's "it ..." clause;
-/// the reason follows the row, not the spelling.
-pub fn gen_refusal(name: &str) -> Option<String> {
-    (!gen_allows(name)).then(|| refusal(atom(name), name))
-}
-
-/// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
-/// `f`: refused where one of its [`declared`] effects cannot run at generation
-/// time, naming it as `written`. `None` for a function with a body.
+/// Returns why the fence refuses a call to the declared `extern fn` or `intrinsic fn`
+/// `f`, for the diagnostic's "it ..." clause: one of its [`declared`] effects cannot
+/// run at generation time. It names `f` as `written`. `None` for a function with a body.
 pub fn decl_gen_refusal(f: &crate::ast::Function, written: &str) -> Option<String> {
     let e = declared(f)?.iter().find(|e| !e.gen())?;
     Some(refusal(Some(e), written))
@@ -527,20 +515,10 @@ mod tests {
         );
     }
 
-    /// The fence reads the `gen` column, by row and by override.
+    /// The fence reads declarations alone, so no builtin may have an effect it refuses.
     #[test]
-    fn the_gen_column_answers_by_row_and_by_override() {
-        // One effect, one cell: `writeStdout` is refused with the rest.
-        for n in ["writeStdout"] {
-            assert_eq!(gen_refusal(n).as_deref(), Some(&*format!("calls `{n}`")));
-        }
-        // A host-boundary spelling is no atom: its declaration decides.
-        assert!(gen_allows("hostRandomSeed"));
-        // An allocation and a generation-only call are allowed.
-        for n in ["runtime$malloc", "moduleInterface"] {
-            assert!(gen_allows(n), "`{n}`");
-        }
-        // Not an atom: allowed.
-        assert!(gen_allows("main"));
+    fn a_generator_may_call_every_atom() {
+        let refused: Vec<_> = atoms().filter(|(_, e)| !e.gen()).collect();
+        assert!(refused.is_empty(), "{refused:?}");
     }
 }

@@ -1,5 +1,6 @@
 // The refusal half of `clidemo`.
 
+import { args } from "std/env"
 import { wantsHelp } from "std/cli"
 import { parseServe, helpServe } from "./lib/serve"
 import { print } from "std/io"

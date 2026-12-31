@@ -1,3 +1,4 @@
+import { args } from "std/env"
 import { Request, Response } from "std/message"
 import { pagesStaticWith } from "std/ui"
 import { examplesJson } from "./app/play"

@@ -82,11 +82,11 @@ For one or two options, [std/args](/docs/std/args.html) is shorter:
 3. `opt(args` The value of an option, or `None`.
 4. `positionals(args)` The arguments that are not options.
 
-`args()` returns the arguments as they were typed, without the name of the program.
+`args()`, from `std/env`, returns the arguments as they were typed, without the name of the program.
 
 ## Standard input {#stdin}
 
-`readLine()` returns the next line, and `None` at the end of the input:
+`readLine()`, from `std/io`, returns the next line, and `None` at the end of the input:
 
 [countlines](../../guide/countlines.vyrn)
 

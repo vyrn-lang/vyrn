@@ -332,9 +332,9 @@ fn the_shim_implemented_externs_are_not_a_capability() {
 fn a_moved_row_refuses_in_the_words_the_pass_used() {
     const STDIN: &str = "fn main() -> Int64 {\n    \
          let line = match readLine() { Some(s) => s, None => \"\", }\n    \
-         print(line)\n    return 0\n}\nimport { print } from \"std/io\"\n";
+         print(line)\n    return 0\n}\nimport { print, readLine } from \"std/io\"\n";
     const ARGS: &str =
-        "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { print } from \"std/io\"\n";
+        "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { args } from \"std/env\"\nimport { print } from \"std/io\"\n";
     const READ: &str = "fn main() -> Int64 {\n    \
          let t = match readFile(\"a.txt\") { Ok(s) => s, Err(e) => e, }\n    \
          print(t)\n    return 0\n}\nimport { print } from \"std/io\"\nimport { readFile } from \"std/fs\"\n";
@@ -532,7 +532,7 @@ fn a_lambda_in_a_test_is_no_capability_of_the_artifact() {
              let g: fn(Int64) -> Int64 = y -> y + args().length
     assertEq(twice(g, 1), 1)
 }
-import { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
+import { args } from \"std/env\"\nimport { print } from \"std/io\"\nimport { assertEq } from \"std/assert\"\n";
 
     let dir = scratch("testlambda");
     write(&dir, "vyrn.json", MANIFEST);
@@ -579,7 +579,7 @@ fn main() -> Int64 {
     print((o.k + o.p.n).toString())
     return 0
 }
-import { print } from \"std/io\"\n";
+import { args } from \"std/env\"\nimport { print } from \"std/io\"\n";
 
     let dir = scratch("lateinstance");
     write(&dir, "vyrn.json", MANIFEST);

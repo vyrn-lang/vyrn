@@ -191,16 +191,13 @@ pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String,
 }
 
 /// Returns the capability a call to `name` carries: the one reading of a call
-/// site, shared by [`carried`] and `vyrn_lower::effects::reaches`. A builtin
-/// carries its lattice row, and a declaration what `declared` gives it:
-/// [`declared_carriers`] of the program the call is in.
+/// site, shared by [`carried`] and `vyrn_lower::effects::reaches`. A declaration
+/// carries what `declared` gives it: [`declared_carriers`] of the program the call
+/// is in. No builtin carries one.
 pub fn call_carrier(
     name: &str,
     declared: &std::collections::HashMap<String, Capability>,
 ) -> Option<Capability> {
-    if let Some(c) = crate::effects::atom(name).and_then(Capability::of) {
-        return Some(c);
-    }
     declared.get(name).copied()
 }
 
@@ -512,19 +509,16 @@ mod tests {
 
     #[test]
     fn every_carrier_in_the_vocabulary() {
-        assert_eq!(
-            caps(
-                "intrinsic fn readFile(p: String) -> Result<String, String> effects fsRead\n\
-                 fn f() -> Int64 {\n    match readFile(\"a\") { Ok(s) => 0, Err(e) => 1 }\n}"
-            ),
-            vec![(Capability::Fs, "readFile".into())]
-        );
-        for (src, want) in [
-            ("readLine()", Capability::Stdin),
-            ("args()", Capability::Args),
+        for (effect, want) in [
+            ("fsRead", Capability::Fs),
+            ("readInput", Capability::Stdin),
+            ("args", Capability::Args),
         ] {
-            let src = format!("fn f() -> Int64 {{\n    let x = {src}\n    return 0\n}}");
-            assert_eq!(caps(&src).first().map(|c| c.0), Some(want), "{src}");
+            let src = format!(
+                "intrinsic fn probe() -> Int64 effects {effect}\n\
+                 fn f() -> Int64 {{\n    return probe()\n}}"
+            );
+            assert_eq!(caps(&src), vec![(want, "probe".into())], "{src}");
         }
     }
 
@@ -560,6 +554,7 @@ mod tests {
         .is_empty());
         assert!(caps(
             "fn main() -> Int64 {\n    return 0\n}\n\
+             intrinsic fn readLine() -> Option<String> effects readInput\n\
              test \"reads\" {\n    let x = readLine()\n}"
         )
         .is_empty());

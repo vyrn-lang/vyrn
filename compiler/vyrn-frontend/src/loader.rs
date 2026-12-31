@@ -1373,7 +1373,7 @@ pub struct GenHost {
 
 /// The one [`GenHost`].
 pub const GEN_HOST: GenHost = GenHost {
-    args: "args",
+    args: "runtime$argsV",
     at: "@at",
     print: ("std/io", "print"),
     push: "@push",
@@ -1826,19 +1826,6 @@ pub const RT_MODULES: &[RtModule] = &[
     },
 ];
 
-impl RtModule {
-    /// Builtins that are one of the module's exported functions:
-    /// `(builtin, reserved spelling of the function)`, the rows whose
-    /// [`crate::prelude::Builtin::route`] carries the module's prefix. The
-    /// call is the whole implementation.
-    pub fn routes(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        crate::prelude::builtins()
-            .iter()
-            .filter_map(|b| Some((b.name, b.route?)))
-            .filter(|(_, f)| f.starts_with(self.prefix))
-    }
-}
-
 /// The reserved spellings of the functions of `std/test` that a marked `test`
 /// block and `vyrn test` call.
 pub const PLANNING: &str = "test$planning";
@@ -1864,7 +1851,7 @@ pub const F32_STR: &str = "num$f32Str";
 pub const STRING_FAULT: &str = "text$stringFault";
 
 /// The functions a call of the builtin `name` may run, in their reserved
-/// spellings: its route and its generation twin ([`routed_builtin`]). An
+/// spellings: the one a generator host calls ([`routed_builtin`]). An
 /// intrinsic answers to its linked name and to the spelling its module
 /// declares, which is what a call reads before the link renames it.
 fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
@@ -1874,7 +1861,7 @@ fn routes_of(name: &str) -> impl Iterator<Item = &'static str> + use<'_> {
             || unprefixed(o.name) == name
             || crate::types::impl_method_member(o.name) == Some(name)
     });
-    (row.flat_map(|b| b.route.into_iter().chain(b.gen_route)))
+    (row.filter_map(|b| b.gen_route))
         .chain(op.flat_map(|o| o.route(false).into_iter().chain(o.gen_route)))
 }
 
@@ -1891,8 +1878,9 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
     if let Some(o) = crate::prelude::intrinsic_op(name) {
         return o.route(gen_host);
     }
-    let b = crate::prelude::builtin(name)?;
-    b.gen_route.filter(|_| gen_host).or(b.route)
+    crate::prelude::builtin(name)?
+        .gen_route
+        .filter(|_| gen_host)
 }
 
 /// Returns the function a builtin call calls where its argument's type or name
@@ -2687,11 +2675,7 @@ fn load_modules(
     let mentions = |m: &Module, b: &str| m.refs.contains(b) && (gens || !m.gen_refs.contains(b));
     for rt in RT_MODULES {
         let wanted = rt.always
-            || rt
-                .desugared
-                .iter()
-                .copied()
-                .chain(rt.routes().map(|(b, _)| b))
+            || (rt.desugared.iter())
                 .any(|b| w.modules[..mentioning].iter().any(|m| mentions(m, b)));
         // A missing std root is not an error here: whoever needs the runtime
         // refuses at the call.
@@ -9030,13 +9014,7 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
     static NAMES: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
     let names = NAMES.get_or_init(|| {
         let linking = RT_MODULES.iter().filter(|rt| !rt.always);
-        (linking.flat_map(|rt| {
-            rt.desugared
-                .iter()
-                .copied()
-                .chain(rt.routes().map(|(b, _)| b))
-        }))
-        .collect()
+        linking.flat_map(|rt| rt.desugared).copied().collect()
     });
     let quote = |at: usize| match (at.checked_sub(1)).map(|i| &tokens[i]) {
         Some(t) => t.tok == lexer::Tok::Ident("vyrn".into()) && t.line == tokens[at].line,

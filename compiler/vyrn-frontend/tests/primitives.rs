@@ -304,19 +304,19 @@ fn the_backends_dispatch_on_nothing_the_census_omits() {
     );
 }
 
-/// No builtin has two definitions.
+/// No intrinsic has two definitions.
 ///
 /// The failure is silent: `routed_builtin` runs before the dispatch, so the
 /// censused arm stops being reached.
 #[test]
 fn nothing_is_both_censused_and_routed() {
-    for b in vyrn_frontend::prelude::builtins() {
-        if let Some(reserved) = b.route {
+    for o in vyrn_frontend::prelude::intrinsic_ops() {
+        if let Some(reserved) = o.route(false) {
             assert!(
-                !CENSUS.iter().any(|(n, ..)| *n == b.name),
+                !CENSUS.iter().any(|(n, ..)| *n == o.name),
                 "`{}` is routed to `{reserved}` AND censused as a Rust \
                  primitive — one of the two is now dead code",
-                b.name
+                o.name
             );
         }
     }

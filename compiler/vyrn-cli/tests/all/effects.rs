@@ -509,41 +509,37 @@ fn run_corpus() {
     let _ = &rows[0].module;
 }
 
-/// The effect lattice, one row per atom: its effect, and whether a generator
-/// may call it. A second statement of `effects::atoms` and `gen_allows` on
+/// The effect lattice, one row per atom. A second statement of `effects::atoms` on
 /// purpose: an edit to either is a changed refusal, and fails here until this
 /// table moves with it.
-const LATTICE: &[(&str, &str, bool)] = &[
-    ("runtime$malloc", "alloc", true),
-    ("readLine", "read-input", false),
-    ("writeStdout", "write-output", false),
-    ("args", "args", false),
-    ("@panicAt", "trap", true),
-    ("runtime$trap", "trap", true),
-    ("appPath", "gen-only", true),
-    ("moduleInterface", "gen-only", true),
-    ("moduleCode", "gen-only", true),
-    ("contractOf", "gen-only", true),
-    ("lex", "gen-only", true),
-    ("codeRuns", "gen-only", true),
-    ("testImports", "gen-only", true),
-    ("vyrnModule", "gen-only", true),
-    ("vyrnType", "gen-only", true),
-    ("syntaxParser", "gen-only", true),
-    ("syntaxReporter", "gen-only", true),
-    ("render", "gen-only", true),
-    ("name", "gen-only", true),
-    ("diag", "gen-only", true),
-    ("codeAt", "gen-only", true),
-    ("at", "gen-only", true),
-    ("@codeQuote", "gen-only", true),
+const LATTICE: &[(&str, &str)] = &[
+    ("runtime$malloc", "alloc"),
+    ("@panicAt", "trap"),
+    ("runtime$trap", "trap"),
+    ("appPath", "gen-only"),
+    ("moduleInterface", "gen-only"),
+    ("moduleCode", "gen-only"),
+    ("contractOf", "gen-only"),
+    ("lex", "gen-only"),
+    ("codeRuns", "gen-only"),
+    ("testImports", "gen-only"),
+    ("vyrnModule", "gen-only"),
+    ("vyrnType", "gen-only"),
+    ("syntaxParser", "gen-only"),
+    ("syntaxReporter", "gen-only"),
+    ("render", "gen-only"),
+    ("name", "gen-only"),
+    ("diag", "gen-only"),
+    ("codeAt", "gen-only"),
+    ("at", "gen-only"),
+    ("@codeQuote", "gen-only"),
 ];
 
 #[test]
 fn the_lattice_is_the_table() {
     let from_table: BTreeSet<(String, Effect)> = LATTICE
         .iter()
-        .map(|(n, e, _)| {
+        .map(|(n, e)| {
             let effect = Effect::parse(e).unwrap_or_else(|| panic!("`{e}` is not an effect"));
             (n.to_string(), effect)
         })
@@ -555,16 +551,5 @@ fn the_lattice_is_the_table() {
     assert!(
         only_table.is_empty() && only_code.is_empty(),
         "LATTICE and effects::atoms() differ; in the table only: {only_table:?}; in the code only: {only_code:?}"
-    );
-    // The generation fence asks `gen_allows` alone, so an edited row is a changed refusal.
-    let wrong: Vec<String> = LATTICE
-        .iter()
-        .filter(|(n, _, allowed)| effects::gen_allows(n) != *allowed)
-        .map(|(n, _, allowed)| format!("`{n}`: the table says {allowed}"))
-        .collect();
-    assert!(
-        wrong.is_empty(),
-        "the table's `gen` column and the code differ: {}",
-        wrong.join("; ")
     );
 }
