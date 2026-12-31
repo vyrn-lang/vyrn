@@ -32,6 +32,16 @@ Without `setLogging`, messages from `Info` up go to standard error.
 
 The setting can change while the program runs, and the last call wins. A library should leave the call to the program that uses it.
 
+## Leave levels out of a build {#lowest}
+
+`setLogging` filters lines while the program runs, so the program still contains all of them. The [build setting](/tooling/projects.html#settings) `lowest` removes the calls below a level when the program is built:
+
+```sh
+vyrn build app.vyrn --set std/log.lowest=Warn
+```
+
+The text of a removed call is not built either. A function called inside the text still runs if it does more than return a value, for example if it prints.
+
 ## Add fields {#fields}
 
 `with` returns a logger that ends each line with a name and a value:

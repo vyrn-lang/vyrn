@@ -1,7 +1,7 @@
 /// Log lines with a name and a level: `logger("api").info("ready")` writes
 /// `[INFO] api: ready` to standard error. `setLogging` chooses the lowest
-/// level that is written and the sink it goes to. The text of a line is built
-/// either way.
+/// level that is written and the sink it goes to. The build setting `lowest`
+/// leaves the calls below a level out of the program.
 
 import { print, printError } from "std/io"
 import { appendFile } from "std/fs"
@@ -187,9 +187,15 @@ impl LogSink for LogFile {
 /// What `setLogging` sets.
 export type Logging = { export lowest: Level, export sink: any LogSink }
 
-let mut lowest: Level = Info
-/// The rank of `lowest`, which each call compares: 0 for `Trace`, 4 for `Error`.
-let mut lowestRank = 2
+/// The lowest level the program holds: a build leaves out each call below it, and
+/// `setLogging` chooses among the rest. `vyrn build app.vyrn --set std/log.lowest=Warn`
+/// sets it. The text of such a call is not built, unless building it does something else,
+/// as a call that prints does.
+export setting lowest: Level = Trace
+
+let mut current: Level = Info
+/// The rank of `current`, which each call compares: 0 for `Trace`, 4 for `Error`.
+let mut currentRank = 2
 /// The one sink, in an array because `replace` gives the old one back.
 let mut sinks: Array<any LogSink> = [Stderr]
 
@@ -197,9 +203,9 @@ let mut sinks: Array<any LogSink> = [Stderr]
 /// program, and returns what was set before. The last call wins, so the
 /// program makes it and a library does not.
 export fn setLogging(level: Level, to: consume any LogSink) -> Logging {
-    let before = Logging { lowest: lowest, sink: sinks.replace(0, to) }
-    lowest = level
-    lowestRank = rank(level)
+    let before = Logging { lowest: current, sink: sinks.replace(0, to) }
+    current = level
+    currentRank = rank(level)
     return before
 }
 
@@ -214,35 +220,35 @@ export fn logger(name: consume String) -> Logger {
 impl Logger {
     /// Writes `m` at the trace level.
     fn trace(self, m: String) {
-        if lowestRank <= 0 {
+        if rank(lowest) <= 0 && currentRank <= 0 {
             line(self, Trace, m)
         }
     }
 
     /// Writes `m` at the debug level.
     fn debug(self, m: String) {
-        if lowestRank <= 1 {
+        if rank(lowest) <= 1 && currentRank <= 1 {
             line(self, Debug, m)
         }
     }
 
     /// Writes `m` at the info level.
     fn info(self, m: String) {
-        if lowestRank <= 2 {
+        if rank(lowest) <= 2 && currentRank <= 2 {
             line(self, Info, m)
         }
     }
 
     /// Writes `m` at the warn level.
     fn warn(self, m: String) {
-        if lowestRank <= 3 {
+        if rank(lowest) <= 3 && currentRank <= 3 {
             line(self, Warn, m)
         }
     }
 
     /// Writes `m` at the error level.
     fn error(self, m: String) {
-        if lowestRank <= 4 {
+        if rank(lowest) <= 4 && currentRank <= 4 {
             line(self, Error, m)
         }
     }
