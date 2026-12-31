@@ -1,0 +1,282 @@
+/// PNG pictures, read into pixels and written from them.
+///
+/// A pixel is `0xAARRGGBB`, as `std/draw` and `std/scene` take it. Every PNG is read: gray, colors
+/// and palettes of 1 to 16 bits, with and without alpha, in one pass or seven. Of 16 bits the upper
+/// 8 stay. Profiles of color, times and texts are skipped.
+
+import { assert, assertEq } from "std/assert"
+import { Damaged, InflateError, TooLarge, crc32, deflate, inflate } from "std/deflate"
+
+/// A picture: `high` rows of `wide` pixels `0xAARRGGBB`, from the top.
+export type Png = { export wide: Int64, export high: Int64, export pixels: Array<UInt32> }
+
+fn signature() -> Array<UInt8> { return [137, 80, 78, 71, 13, 10, 26, 10] }
+
+/// The number in the four bytes at `at`, which the caller checked are there.
+fn wordAt(data: Array<UInt8>, at: Int64) -> Int64 {
+    return Int64(data[at]) << 24 | Int64(data[at + 1]) << 16 | Int64(data[at + 2]) << 8 | Int64(data[at + 3])
+}
+
+/// What the first chunk states.
+type Head = { wide: Int64, high: Int64, depth: Int64, color: Int64, passes: Bool }
+
+fn headOf(data: Array<UInt8>) -> Option<Head> {
+    if data.length != 13 { return None }
+    let head = Head { wide: wordAt(data, 0), high: wordAt(data, 4), depth: Int64(data[8]), color: Int64(data[9]), passes: data[12] == 1 }
+    let small = head.depth == 1 || head.depth == 2 || head.depth == 4
+    let deep = head.depth == 8 || head.depth == 16
+    let fits = match head.color {
+        0 => small || deep,
+        3 => small || head.depth == 8,
+        2 => deep,
+        4 => deep,
+        6 => deep,
+        _ => false,
+    }
+    let known = data[10] == 0 && data[11] == 0 && data[12] <= 1
+    let sized = head.wide > 0 && head.high > 0 && head.wide < 1 << 31 && head.high < 1 << 31
+    return if fits && known && sized { Some(head) } else { None }
+}
+
+impl Head {
+    /// The parts of a pixel.
+    fn parts(self) -> Int64 {
+        return match self.color {
+            2 => 3,
+            4 => 2,
+            6 => 4,
+            _ => 1,
+        }
+    }
+
+    /// The bytes of a row of `wide` pixels.
+    fn row(self, wide: Int64) -> Int64 { return (wide * self.parts() * self.depth + 7) / 8 }
+}
+
+/// A pass over the picture: every `right`th pixel of every `down`th row, from `x` and `y` on.
+type Pass = { x: Int64, y: Int64, right: Int64, down: Int64 }
+
+fn passesOf(head: Head) -> Array<Pass> {
+    if !head.passes { return [Pass { x: 0, y: 0, right: 1, down: 1 }] }
+    return [
+        Pass { x: 0, y: 0, right: 8, down: 8 }, Pass { x: 4, y: 0, right: 8, down: 8 },
+        Pass { x: 0, y: 4, right: 4, down: 8 }, Pass { x: 2, y: 0, right: 4, down: 4 },
+        Pass { x: 0, y: 2, right: 2, down: 4 }, Pass { x: 1, y: 0, right: 2, down: 2 },
+        Pass { x: 0, y: 1, right: 1, down: 2 },
+    ]
+}
+
+/// How many steps of `by` from `from` stay below `size`.
+fn steps(size: Int64, from: Int64, by: Int64) -> Int64 {
+    return if size <= from { 0 } else { (size - from + by - 1) / by }
+}
+
+/// The one of left, above and above left that is nearest to `a + b - c`.
+fn guess(a: Int64, b: Int64, c: Int64) -> Int64 {
+    let p = a + b - c
+    let (da, db, dc) = (far(p, a), far(p, b), far(p, c))
+    return if da <= db && da <= dc { a } else if db <= dc { b } else { c }
+}
+
+fn far(a: Int64, b: Int64) -> Int64 { return if a > b { a - b } else { b - a } }
+
+/// Undoes the filter of the row of `len` bytes after `at`, whose first byte names it. `back` is the
+/// bytes of a pixel. `false` for a filter that PNG has not.
+fn unfilter(raw: modify Array<UInt8>, at: Int64, len: Int64, back: Int64, first: Bool) -> Bool {
+    let kind = raw[at]
+    if kind > 4 { return false }
+    if kind == 0 { return true }
+    for i in at + 1..at + 1 + len {
+        let left = if i - back > at { Int64(raw[i - back]) } else { 0 }
+        let up = if first { 0 } else { Int64(raw[i - len - 1]) }
+        let corner = if first || i - back <= at { 0 } else { Int64(raw[i - back - len - 1]) }
+        let add = match kind {
+            1 => left,
+            2 => up,
+            3 => (left + up) / 2,
+            _ => guess(left, up, corner),
+        }
+        raw[i] = UInt8(Int64(raw[i]) + add & 255)
+    }
+    return true
+}
+
+/// The part `n` of the row after `at`, as it stands, of 16 bits the upper 8.
+fn partAt(raw: Array<UInt8>, at: Int64, n: Int64, depth: Int64) -> Int64 {
+    if depth == 8 { return Int64(raw[at + n]) }
+    if depth == 16 { return Int64(raw[at + 2 * n]) }
+    let shift = 8 - depth - n * depth % 8
+    return Int64(raw[at + n * depth / 8]) >> shift & (1 << depth) - 1
+}
+
+/// The colors beside the pixels: the palette with its alphas, or the one color that is not there.
+type Side = { palette: Array<UInt32>, clear: Array<UInt8> }
+
+/// The color of the pixel `x` of the row after `at`. `None` if the palette has no such color.
+fn pixelAt(raw: Array<UInt8>, at: Int64, x: Int64, head: Head, side: Side) -> Option<UInt32> {
+    let n = x * head.parts()
+    let v = partAt(raw, at, n, head.depth)
+    if head.color == 3 { return if v < side.palette.length { Some(side.palette[v]) } else { None } }
+    let most = if head.depth < 8 { (1 << head.depth) - 1 } else { 255 }
+    let gray = v * 255 / most
+    let colored = head.color & 2 != 0
+    let green = if colored { partAt(raw, at, n + 1, head.depth) } else { gray }
+    let blue = if colored { partAt(raw, at, n + 2, head.depth) } else { gray }
+    let alpha = if head.color >= 4 { partAt(raw, at, n + head.parts() - 1, head.depth) } else if cleared(raw, at, n, head, side) { 0 } else { 255 }
+    return Some(UInt32(alpha << 24 | gray << 16 | green << 8 | blue))
+}
+
+/// Whether the parts from `n` on are the color that the file calls clear.
+fn cleared(raw: Array<UInt8>, at: Int64, n: Int64, head: Head, side: Side) -> Bool {
+    if side.clear.length != 2 * head.parts() { return false }
+    for k in 0..head.parts() {
+        let want = Int64(side.clear[2 * k]) << 8 | Int64(side.clear[2 * k + 1])
+        let got = if head.depth == 16 { Int64(raw[at + 2 * (n + k)]) << 8 | Int64(raw[at + 2 * (n + k) + 1]) } else { partAt(raw, at, n + k, head.depth) }
+        if got != want { return false }
+    }
+    return true
+}
+
+/// Reads a PNG of at most `most` pixels. A small file can hold a large picture, so choose `most` for
+/// files from outside.
+export fn readPng(data: Array<UInt8>, most: Int64 where value >= 0 = 67108864) -> Result<Png, InflateError> {
+    let start = signature()
+    if data.length < 8 || data.slice(0, 8) != start { return Err(Damaged) }
+    let mut head: Option<Head> = None
+    let mut packed: Array<UInt8> = []
+    let mut side = Side { palette: [], clear: [] }
+    let mut at = 8
+    let mut open = true
+    while open {
+        if at + 12 > data.length { return Err(Damaged) }
+        let len = wordAt(data, at)
+        if len > data.length - at - 12 { return Err(Damaged) }
+        let body = data.slice(at + 8, at + 8 + len)
+        if Int64(crc32(data.slice(at + 4, at + 8 + len))) != wordAt(data, at + 8 + len) { return Err(Damaged) }
+        let name = wordAt(data, at + 4)
+        if name == 0x4948_4452 { head = headOf(body) }
+        if name == 0x504c_5445 {
+            for i in 0..len / 3 {
+                side.palette.push(0xff00_0000 | UInt32(body[3 * i]) << 16 | UInt32(body[3 * i + 1]) << 8 | UInt32(body[3 * i + 2]))
+            }
+        }
+        if name == 0x7452_4e53 { side.clear = body.copy() }
+        if name == 0x4944_4154 { packed.append(body) }
+        if name == 0x4945_4e44 { open = false }
+        at += 12 + len
+    }
+    let Some(of) = head else { return Err(Damaged) }
+    if of.wide > most / of.high { return Err(TooLarge) }
+    if of.color == 3 {
+        for i in 0..side.palette.length {
+            if i < side.clear.length { side.palette[i] = side.palette[i] & 0xff_ffff | UInt32(side.clear[i]) << 24 }
+        }
+    }
+    return unpacked(of, packed, side)
+}
+
+fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Png, InflateError> {
+    let mut size = 0
+    for p in passesOf(head) {
+        let wide = steps(head.wide, p.x, p.right)
+        if wide > 0 { size += (head.row(wide) + 1) * steps(head.high, p.y, p.down) }
+    }
+    // Two bytes of zlib's come before the data, and its checksum after.
+    if packed.length < 2 || packed[0] & 15 != 8 { return Err(Damaged) }
+    let mut raw = inflate(packed.slice(2, packed.length), size)?
+    if raw.length != size { return Err(Damaged) }
+    let mut pixels: Array<UInt32> = []
+    for _ in 0..head.wide * head.high {
+        pixels.push(0)
+    }
+    let back = if head.row(1) > 1 { head.row(1) } else { 1 }
+    let mut at = 0
+    for p in passesOf(head) {
+        let wide = steps(head.wide, p.x, p.right)
+        let len = head.row(wide)
+        for y in 0..if wide > 0 { steps(head.high, p.y, p.down) } else { 0 } {
+            if !unfilter(raw, at, len, back, y == 0) { return Err(Damaged) }
+            for x in 0..wide {
+                let Some(color) = pixelAt(raw, at + 1, x, head, side) else { return Err(Damaged) }
+                pixels[(p.y + y * p.down) * head.wide + p.x + x * p.right] = color
+            }
+            at += len + 1
+        }
+    }
+    return Ok(Png { wide: head.wide, high: head.high, pixels: pixels })
+}
+
+/// Adds the four bytes of `n` to `out`.
+fn putWord(out: modify Array<UInt8>, n: Int64) {
+    for shift in [24, 16, 8, 0] {
+        out.push(UInt8(n >> shift & 255))
+    }
+}
+
+fn putChunk(out: modify Array<UInt8>, name: Int64, body: consume Array<UInt8>) {
+    putWord(out, body.length)
+    let mut named: Array<UInt8> = []
+    putWord(named, name)
+    named.append(body)
+    let sum = Int64(crc32(named))
+    out.append(named)
+    putWord(out, sum)
+}
+
+/// The bytes of a PNG file of the pixels `0xAARRGGBB` in rows of `across`. What is left after the
+/// last whole row is not in it.
+export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UInt8> {
+    let high = pixels.length / across
+    let mut head: Array<UInt8> = []
+    putWord(head, across)
+    putWord(head, high)
+    head.append([8, 6, 0, 0, 0])
+    // Each part as its difference to the pixel on the left, which packs well.
+    let mut raw: Array<UInt8> = []
+    let mut a = 1
+    let mut b = 0
+    for y in 0..high {
+        raw.push(1)
+        let mut left: UInt32 = 0
+        for x in 0..across {
+            let v = pixels[y * across + x]
+            for shift in [16, 8, 0, 24] {
+                raw.push(UInt8(Int64(v >> UInt32(shift) & 255) - Int64(left >> UInt32(shift) & 255) & 255))
+            }
+            left = v
+        }
+    }
+    for v in raw {
+        a = (a + Int64(v)) % 65521
+        b = (b + a) % 65521
+    }
+    let mut packed: Array<UInt8> = [0x78, 0x01]
+    packed.append(deflate(raw))
+    putWord(packed, b << 16 | a)
+    let mut out = signature()
+    putChunk(out, 0x4948_4452, head)
+    putChunk(out, 0x4944_4154, packed)
+    putChunk(out, 0x4945_4e44, [])
+    return out
+}
+
+test "a picture comes back as it was written" {
+    let mut pixels: Array<UInt32> = []
+    for i in 0..35 {
+        pixels.push(UInt32(i) * 123456789)
+    }
+    let Ok(back) = readPng(png(pixels, 7)) else {
+        assert(false)
+        return
+    }
+    assertEq((back.wide, back.high), (7, 5))
+    assertEq(back.pixels, pixels)
+}
+
+test "a damaged or a large picture is refused" {
+    let mut file = png([1, 2, 3, 4], 2)
+    if let Err(why) = readPng(file, 3) { assertEq(why.reason(), "the data is larger than allowed") } else { assert(false) }
+    file[20] = 9
+    if let Err(why) = readPng(file) { assertEq(why.reason(), "the compressed data is damaged") } else { assert(false) }
+    if let Ok(_) = readPng([]) { assert(false) }
+}
