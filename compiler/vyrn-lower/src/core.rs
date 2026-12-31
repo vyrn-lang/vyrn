@@ -13672,7 +13672,7 @@ pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
 fn typed(
     program: &Program,
     own: &Ownership,
-    r: &mut Refused,
+    r: &mut Refused<'_>,
     top: &Body,
     file: &Option<vyrn_frontend::ast::Name>,
     as_written: bool,
@@ -14008,7 +14008,7 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 
 /// The kernel's refusals and the typed judgment's, as `augment` gathers them.
 #[derive(Default)]
-struct Refused {
+struct Refused<'p> {
     kernel: Vec<Refusal>,
     /// What [`World::passed`] holds.
     passed: HashMap<FnId, Vec<String>>,
@@ -14016,9 +14016,9 @@ struct Refused {
     /// The statements the typed judgment refused.
     seen: std::collections::HashSet<NodeId>,
     /// The declared types only a proof holds a value of.
-    logic: vyrn_frontend::ast::LogicTypes,
+    logic: vyrn_frontend::ast::LogicTypes<'p>,
     /// [`std_keys`].
-    std: HashSet<String>,
+    std: HashSet<&'p str>,
 }
 
 /// Places the releases the plan did not place. For every body the core can
@@ -14038,7 +14038,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let own = &mut w.ownership;
     let mut r = Refused {
         logic: program.logic_types(),
-        std: std_modules(program).map(String::from).collect(),
+        std: std_keys(program),
         ..Refused::default()
     };
     let _p = vyrn_frontend::prof::phase("placer");
