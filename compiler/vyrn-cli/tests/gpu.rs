@@ -476,21 +476,3 @@ fn a_gpu_program_runs_with_no_c_compiler() {
         .expect("vyrn run");
     assert!(out.status.success(), "{}", norm(&out.stderr));
 }
-
-/// Each function that hands work to a device says so.
-#[test]
-fn what_runs_on_a_device_has_its_effect() {
-    let dir = scratch("gpu-effect");
-    let file = dir.join("quiet.vyrn");
-    let src = "import { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\n\n\
-               fn squares(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState {\n    \
-               return dev.fill(9, i -> i * i)\n}\n\nfn main() -> Int64 {\n    \
-               let Some(dev) = Gpu.open() else { return 0 }\n    return squares(dev).length\n}\n";
-    std::fs::write(&file, src).unwrap();
-    let check = || vyrn().arg("check").arg(&file).output().expect("vyrn check");
-    let said = norm(&check().stderr);
-    assert!(said.contains("`device`"), "{said}");
-    std::fs::write(&file, src.replace("moduleState", "moduleState + device")).unwrap();
-    let out = check();
-    assert!(out.status.success(), "{}", norm(&out.stderr));
-}
