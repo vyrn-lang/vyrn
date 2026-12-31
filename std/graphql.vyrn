@@ -35,7 +35,7 @@
 /// a `null` propagates.
 
 import { importBlock, procImports } from "std/imports"
-import { Json, JsonField, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { syntax } from "std/syntax"
 import { catalogue } from "std/i18n"
@@ -838,7 +838,7 @@ fn gqlProjectEach(
     let mut failed = false
     let mut i = 0
     for it in items {
-        let r = gqlProject(it, sels, elem, gqlStep(path, JNum(i.toString())), schema)
+        let r = gqlProject(it, sels, elem, gqlStep(path, JNum(JsonNumber.of(i))), schema)
         for e in r.errs {
             errs.push(e.copy())
         }
@@ -1406,7 +1406,7 @@ test "gqlDescBlock keeps a trailing backslash away from the closing delimiter" {
 /// `toJson` writes a `None`.
 fn gqlTestValue() -> Json {
     let book: Array<JsonField> = [
-        JsonField { key: "id", value: JNum("0") },
+        JsonField { key: "id", value: JNum(JsonNumber.of(0)) },
         JsonField { key: "title", value: JStr("SICP") },
         JsonField { key: "url", value: JStr("https://example.com") },
     ]

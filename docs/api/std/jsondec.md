@@ -40,7 +40,7 @@ An array's items, or `[]` for anything else.
 fn numText(v: Json) -> String
 ```
 
-A number's raw source text, or `""` for anything else.
+A number's text as it was written, or `""` for anything else.
 
 ## hasField
 
