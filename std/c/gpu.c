@@ -204,7 +204,7 @@ static int among(const VkExtensionProperties* some, uint32_t n, const char* name
 /* The extensions that show a picture in a window, of those the loader has; the first is what the
    others build on. */
 static uint32_t window_extensions(PFN_vkGetInstanceProcAddr get, const char** out) {
-    static const char* const names[] = {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface", "VK_EXT_metal_surface"};
+    static const char* const names[] = {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface", "VK_EXT_metal_surface", "VK_EXT_swapchain_colorspace"};
     static VkExtensionProperties some[256];
     uint32_t n = 256, kept = 0;
     PFN_vkEnumerateInstanceExtensionProperties all = (PFN_vkEnumerateInstanceExtensionProperties)get(NULL, "vkEnumerateInstanceExtensionProperties");
@@ -238,7 +238,7 @@ static void find(void) {
     if (create(&info, NULL, &instance) != VK_SUCCESS) return;
     g_get = get;
     g_instance = instance;
-    g_windows = info.enabledExtensionCount > 1;
+    g_windows = info.enabledExtensionCount > 0;
 #define X(f) if (!(f = (PFN_##f)get(instance, #f))) return;
     INSTANCE_FUNCTIONS
 #undef X

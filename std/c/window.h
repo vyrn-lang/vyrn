@@ -18,7 +18,9 @@ void vyrn_window_close(int64_t id);
 bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t w, int32_t h);
 
 /* What the window is asked. */
-enum { VYRN_WINDOW_WIDE, VYRN_WINDOW_HIGH, VYRN_WINDOW_SCALE };
+/* The last two are of the screen it is on: how bright white is, where 1 is that of a screen
+   without HDR, and how many times brighter than white it can be. */
+enum { VYRN_WINDOW_WIDE, VYRN_WINDOW_HIGH, VYRN_WINDOW_SCALE, VYRN_WINDOW_WHITE, VYRN_WINDOW_HEADROOM };
 double vyrn_window_tell(int64_t id, int32_t what);
 /* The window as its system names it, for a library that shows its own pictures there (`scene.c`).
    Answers the kind of the system, and puts its numbers into `at`: the display or, on macOS, the

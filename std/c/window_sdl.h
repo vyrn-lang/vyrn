@@ -198,6 +198,7 @@ typedef union SDL_Event {
     X(uint32_t, SDL_GetWindowProperties, (SDL_Window*)) \
     X(void*, SDL_GetPointerProperty, (uint32_t, const char*, void*)) \
     X(int64_t, SDL_GetNumberProperty, (uint32_t, const char*, int64_t)) \
+    X(float, SDL_GetFloatProperty, (uint32_t, const char*, float)) \
     X(void*, SDL_Metal_CreateView, (SDL_Window*)) \
     X(void*, SDL_Metal_GetLayer, (void*)) \
     X(void, SDL_Metal_DestroyView, (void*))

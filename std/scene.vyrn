@@ -9,16 +9,16 @@ import { Gpu, sharedDevice } from "std/gpu"
 import { abs, tan } from "std/math"
 import { shaders } from "std/spirv"
 import { Vec3, Vec4, vec3, vec4 } from "std/vector"
-import { Window, native, pixelsOf, windowReason } from "std/window"
+import { Window, lightOf, native, pixelsOf, windowReason } from "std/window"
 
 extern "scene" fn vyrn_scene_error() -> Array<UInt8>
-extern "scene" fn vyrn_scene_open(shared: Int64, system: Int32, display: Int64, window: Int64, wide: Int32, high: Int32, samples: Int32, sync: Int32) -> Int64
+extern "scene" fn vyrn_scene_open(shared: Int64, system: Int32, display: Int64, window: Int64, wide: Int32, high: Int32, samples: Int32, sync: Int32, bright: Bool) -> Int64
 extern "scene" fn vyrn_scene_close(scene: Int64)
 extern "scene" fn vyrn_scene_tell(scene: Int64, what: Int32) -> Float64
 extern "scene" fn vyrn_scene_pipeline(scene: Int64, code: Array<UInt8>, style: Int32) -> Int32
 extern "scene" fn vyrn_scene_picture(scene: Int64, wide: Int64, high: Int64) -> Int32
 extern "scene" fn vyrn_scene_filled(scene: Int64, pixels: Array<UInt32>, wide: Int64, colors: Bool) -> Int32
-extern "scene" fn vyrn_scene_next(scene: Int64, wide: Int32, high: Int32) -> Bool
+extern "scene" fn vyrn_scene_next(scene: Int64, wide: Int32, high: Int32, white: Float64) -> Bool
 extern "scene" fn vyrn_scene_into(scene: Int64, pictures: Array<Int32>, red: Float64, green: Float64, blue: Float64) -> Bool
 extern "scene" fn vyrn_scene_draw(scene: Int64, pipeline: Int32, count: Int64) -> Bool
 extern "scene" fn vyrn_scene_work(work: Array<Int32>) -> Int32
@@ -232,13 +232,13 @@ impl Owned for Renderer {
     fn release(consume self) { vyrn_scene_close(self.at) }
 }
 
-fn opened(gpu: Gpu, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, window: Int64) -> Result<Renderer, SceneRefused> {
+fn opened(gpu: Gpu, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, bright: Bool, window: Int64) -> Result<Renderer, SceneRefused> {
     let how: Int32 = match sync {
         "on" => 0,
         "latest" => 1,
         "off" => 2,
     }
-    let at = vyrn_scene_open(sharedDevice(gpu), system, display, handle, Int32(wide), Int32(high), Int32(samples), how)
+    let at = vyrn_scene_open(sharedDevice(gpu), system, display, handle, Int32(wide), Int32(high), Int32(samples), how, bright)
     if at == 0 {
         return Err(reason())
     }
@@ -251,18 +251,20 @@ fn pictured(n: Int32) -> Result<Picture, SceneRefused> {
 
 impl Renderer {
     /// A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
-    fn of(gpu: Gpu, window: Window, samples: Samples = 4, sync: Sync = "on") -> Result<Renderer, SceneRefused> {
+    /// With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
+    /// has HDR. Otherwise it is as bright as 1.
+    fn of(gpu: Gpu, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused> {
         let (system, display, handle) = native(window)
         if system == 0 {
             return Err(SceneRefused { why: windowReason() })
         }
         let (wide, high) = pixelsOf(window.id())
-        return opened(gpu, system, display, handle, wide, high, samples, sync, window.id())
+        return opened(gpu, system, display, handle, wide, high, samples, sync, bright, window.id())
     }
 
     /// A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
     fn hidden(gpu: Gpu, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused> {
-        return opened(gpu, 0, 0, 0, wide, high, samples, "on", 0)
+        return opened(gpu, 0, 0, 0, wide, high, samples, "on", false, 0)
     }
 
     /// Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
@@ -310,7 +312,7 @@ impl Renderer {
     /// two frames behind. `None` if the GPU failed: `failure` says why.
     fn next(self) -> Option<Frame> {
         let (wide, high) = if self.window == 0 { (0, 0) } else { pixelsOf(self.window) }
-        if !vyrn_scene_next(self.at, Int32(wide), Int32(high)) {
+        if !vyrn_scene_next(self.at, Int32(wide), Int32(high), self.light().0) {
             self.stop()
             return None
         }
@@ -322,6 +324,14 @@ impl Renderer {
             step: Float32(vyrn_scene_tell(self.at, 3)),
         })
     }
+
+    fn light(self) -> (Float64, Float64) {
+        return if vyrn_scene_tell(self.at, 8) != 0.0 { lightOf(self.window) } else { (1.0, 1.0) }
+    }
+
+    /// How many times brighter than white the screen can be now. It is 1 without HDR or `bright`, and it
+    /// changes when the window moves to another screen.
+    fn headroom(self) -> Float32 { return Float32(self.light().1) }
 
     /// Stops the program if a check of a shader failed, as it stops where a check of the CPU does.
     fn stop(self) {

@@ -243,6 +243,8 @@ double vyrn_window_tell(int64_t id, int32_t what) {
     int wide = 0, high = 0;
     if (!w) return 0;
     if (what == VYRN_WINDOW_SCALE) return SDL_GetWindowDisplayScale(w->on);
+    if (what == VYRN_WINDOW_WHITE) return SDL_GetFloatProperty(SDL_GetWindowProperties(w->on), "SDL.window.SDR_white_level", 1);
+    if (what == VYRN_WINDOW_HEADROOM) return SDL_GetFloatProperty(SDL_GetWindowProperties(w->on), "SDL.window.HDR_headroom", 1);
     SDL_GetWindowSizeInPixels(w->on, &wide, &high);
     return (what == VYRN_WINDOW_WIDE ? wide : high) / SDL_GetWindowDisplayScale(w->on);
 }

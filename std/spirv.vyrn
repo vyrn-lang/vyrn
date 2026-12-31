@@ -2217,11 +2217,12 @@ fn corners(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: A
     return Shader { model: VERTEX(), name: "corner", main: m.close(f, m.answers([]), [], []), ports: joined([index, place], outs) }
 }
 
-/// The number `nth` that a command hands its shaders: the first patch, and how many there are.
+/// The number `nth` that a command hands its shaders: the first patch, how many there are, and the
+/// bits of a `Float32`, how bright the first picture is drawn.
 fn pushed(m: modify Module, f: modify Frame, nth: Int64) -> Int64 {
     let int = m.held(unsigned(32))
     if m.stage.pushed == 0 {
-        let block = m.block([int, int])
+        let block = m.block([int, int, int])
         m.stage.pushed = m.id()
         put(m.globals, VARIABLE(), [m.pointer(PUSH_CONSTANT(), block), m.stage.pushed, PUSH_CONSTANT()])
     }
@@ -2414,9 +2415,15 @@ fn halves(m: modify Module, code: CheckedCode, at: Int64, over: Int64, given: Ar
     g.ins(LABEL(), [keep])
     let mut names = joined([m.stage.coord, m.stage.front], ins)
     let parts = [[1, 2, 3, 0], [9, 10, 11, 8], [13, 14, 15, 12], [5, 6, 7, 4]]
+    let bright = g.value(m, BITCAST(), float, [pushed(m, g, 2)])
     for i in 0..parts.length {
         let to = m.port(OUTPUT(), four, LOCATION(), i)
-        let rgba = [g.read(m, ink[parts[i][0]]), g.read(m, ink[parts[i][1]]), g.read(m, ink[parts[i][2]]), g.read(m, ink[parts[i][3]])]
+        let mut rgba = [g.read(m, ink[parts[i][0]]), g.read(m, ink[parts[i][1]]), g.read(m, ink[parts[i][2]]), g.read(m, ink[parts[i][3]])]
+        if i == 0 {
+            for k in 0..3 {
+                rgba[k] = g.value(m, F_MUL(), float, [rgba[k], bright])
+            }
+        }
         g.ins(STORE(), [to, g.value(m, COMPOSITE_CONSTRUCT(), four, rgba)])
         names.push(to)
     }

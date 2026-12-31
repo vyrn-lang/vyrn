@@ -241,6 +241,12 @@ export to "std/scene" fn pixelsOf(id: Int64) -> (Int64, Int64) {
     return (Int64(vyrn_window_tell(id, 0) * scale + 0.5), Int64(vyrn_window_tell(id, 1) * scale + 0.5))
 }
 
+/// How bright white is on the screen of the window `id`, and how many times brighter it can be. Both
+/// are 1 without HDR.
+export to "std/scene" fn lightOf(id: Int64) -> (Float64, Float64) {
+    return (vyrn_window_tell(id, 3), vyrn_window_tell(id, 4))
+}
+
 /// Why the last call failed.
 export to "std/scene" fn windowReason() -> String { return why() }
 

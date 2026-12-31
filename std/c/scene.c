@@ -138,6 +138,10 @@ struct scene {
     VkSemaphore finished[MOST_SHOWN];
     uint32_t shown_count, at, wide, high;
     bool stale, open, broken, failed;
+    /* Whether the program asks for a picture brighter than white, whether the window takes one, and how
+       bright white is in it. */
+    bool bright, got_bright;
+    float white;
     /* Where the last frame of a renderer with no window is copied to. */
     struct room* back;
     /* When it opened, the frame before began, and the one now. */
@@ -437,11 +441,18 @@ static VkPresentModeKHR mode_of(struct scene* s) {
     return s->got_sync == VYRN_SYNC_OFF ? VK_PRESENT_MODE_IMMEDIATE_KHR : s->got_sync == VYRN_SYNC_LATEST ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
 }
 
-/* A format that turns linear light into the screen's as it is written. */
-static bool format_of(const struct scene* s, VkSurfaceFormatKHR* out) {
+/* A format that turns linear light into the screen's as it is written, or one of linear light that
+   goes on above white. */
+static bool format_of(struct scene* s, VkSurfaceFormatKHR* out) {
     VkSurfaceFormatKHR some[256];
     uint32_t n = 256;
     vkGetPhysicalDeviceSurfaceFormatsKHR(g_physical, s->surface, &n, some);
+    s->got_bright = false;
+    for (uint32_t i = 0; s->bright && i < n; i++)
+        if (some[i].format == COLOR && some[i].colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT) {
+            *out = some[i];
+            return s->got_bright = true;
+        }
     for (uint32_t i = 0; i < n; i++) {
         VkFormatProperties of;
         if (some[i].format != VK_FORMAT_B8G8R8A8_SRGB && some[i].format != VK_FORMAT_R8G8B8A8_SRGB) continue;
@@ -563,12 +574,15 @@ static bool new_frame(const struct scene* s, struct frame* f) {
            good(vkCreateSemaphore(g_device, &semaphore, NULL, &f->taken), "vkCreateSemaphore");
 }
 
-/* What a command hands its shaders (`std/spirv`): the first patch, and how many there are. */
+/* What a command hands its shaders (`std/spirv`): the first patch, how many there are, and how bright
+   the first picture is drawn. */
 struct pushed {
     uint64_t from, count;
+    float bright;
+    uint32_t rest;
 };
 
-static VkShaderStageFlags pushes(void) { return g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_TASK_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT; }
+static VkShaderStageFlags pushes(void) { return VK_SHADER_STAGE_FRAGMENT_BIT | (g_gpu->meshes ? VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_TASK_BIT_EXT : 0); }
 
 static bool new_layout(struct scene* s) {
     VkDescriptorSetLayoutBinding some[MOST_ARRAYS + 1] = {0};
@@ -604,7 +618,7 @@ static bool new_layout(struct scene* s) {
     return good(vkCreatePipelineLayout(g_device, &layout, NULL, &s->layout), "vkCreatePipelineLayout");
 }
 
-int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync) {
+int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t window, int32_t wide, int32_t high, int32_t samples, int32_t sync, bool bright) {
     static int64_t last;
     if (!shared || wide < 0 || high < 0 || !take((struct vyrn_gpu_shared*)(intptr_t)shared)) return 0;
     struct scene* s = calloc(1, sizeof *s);
@@ -621,6 +635,8 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     }
     for (s->samples = (uint32_t)samples; s->samples > 1 && !(can & s->samples);) s->samples >>= 1;
     s->sync = sync;
+    s->bright = bright;
+    s->white = 1;
     static const uint32_t black = 0xff000000;
     g_gpu->renderers++;
     bool made = new_layout(s) && filled_picture(s, &s->blank, &black, 1, 1, true);
@@ -670,6 +686,7 @@ double vyrn_scene_tell(int64_t id, int32_t what) {
     case VYRN_SCENE_SYNC: return s->got_sync;
     case VYRN_SCENE_SAMPLES: return s->samples;
     case VYRN_SCENE_FAILED: return s->failed;
+    case VYRN_SCENE_BRIGHT: return s->got_bright;
     case VYRN_SCENE_MESH: return g_gpu->meshes && vkCmdDrawMeshTasksEXT != NULL;
     }
     return 0;
@@ -825,7 +842,7 @@ static bool passed(struct scene* s, struct frame* f) {
     return true;
 }
 
-bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
+bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high, double white) {
     struct scene* s = find(id);
     if (!s) return false;
     if (s->broken) return false;
@@ -858,6 +875,7 @@ bool vyrn_scene_next(int64_t id, int32_t wide, int32_t high) {
     const VkCommandBufferBeginInfo once = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
     if (!good(vkBeginCommandBuffer(f->commands, &once), "vkBeginCommandBuffer")) return false;
     order(f->commands, 0);
+    s->white = s->got_bright ? (float)white : 1;
     s->screen.drawn = false;
     s->layers = 0;
     s->open = true;
@@ -900,7 +918,8 @@ static void enter(struct scene* s, const int32_t* into, int32_t n, const float* 
         color->imageLayout = colors;
         color->loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color->storeOp = one->many.image ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE;
-        if (!i) color->clearValue.color = (VkClearColorValue){{rgb[0], rgb[1], rgb[2], 1}};
+        const float bright = into[i] < 0 ? s->white : 1;
+        if (!i) color->clearValue.color = (VkClearColorValue){{rgb[0] * bright, rgb[1] * bright, rgb[2] * bright, 1}};
         if (one->many.image) {
             color->resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
             color->resolveImageView = one->color.view;
@@ -1060,7 +1079,7 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
     vkUpdateDescriptorSets(g_device, MOST_ARRAYS + 1, writes, 0, NULL);
     vkCmdBindPipeline(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->pipelines[s->pipeline]);
     vkCmdBindDescriptorSets(f->commands, VK_PIPELINE_BIND_POINT_GRAPHICS, s->layout, 0, 2, sets, 0, NULL);
-    struct pushed some = {0, (uint64_t)s->count};
+    struct pushed some = {0, (uint64_t)s->count, s->into[0] < 0 ? s->white : 1, 0};
     if (s->styles[s->pipeline] & VYRN_STYLE_MESH) {
         /* The patches of one group. */
         const uint32_t each = s->styles[s->pipeline] & VYRN_STYLE_SPARSE ? 64 : 1;
@@ -1074,6 +1093,7 @@ int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
             left -= n;
         }
     } else {
+        vkCmdPushConstants(f->commands, s->layout, pushes(), 0, sizeof some, &some);
         vkCmdDraw(f->commands, (uint32_t)s->count, 1, 0, 0);
     }
     return 1;
