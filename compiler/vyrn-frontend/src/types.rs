@@ -2128,25 +2128,30 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
 pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
     let mut fault = None;
     walk_type(ty, &mut |t| {
-        let Type::App(head, args) = t else { return };
-        let params: &[crate::ast::TypeParam] = match head {
-            Head::Intrinsic(k) => k.params(),
-            Head::Decl(name) => match types.decl(name) {
-                Some(d) => &d.type_params,
-                None => return,
-            },
-            Head::Param(_) => return,
-        };
-        for (tp, a) in params.iter().zip(args) {
-            if let (None, Arg::Const(n)) = (&fault, a) {
-                fault = const_fault(n, tp, types);
-            }
-        }
         fault = (fault.take())
-            .or_else(|| crate::vector::fault(t, types))
-            .or_else(|| crate::limits::fault(t, types));
+            .or_else(|| use_fault(t, types))
+            .or_else(|| crate::limits::within(t, types));
     });
     fault
+}
+
+/// Why the application `t` is no type, its arguments read alone.
+pub fn use_fault(t: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
+    let Type::App(head, args) = t else {
+        return None;
+    };
+    let params: &[crate::ast::TypeParam] = match head {
+        Head::Intrinsic(k) => k.params(),
+        Head::Decl(name) => &types.decl(name)?.type_params,
+        Head::Param(_) => return None,
+    };
+    (params.iter().zip(args))
+        .find_map(|(tp, a)| match a {
+            Arg::Const(n) => const_fault(n, tp, types),
+            _ => None,
+        })
+        .or_else(|| crate::vector::fault(t, types))
+        .or_else(|| crate::limits::fault(t, types))
 }
 
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name

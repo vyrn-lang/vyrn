@@ -5,12 +5,11 @@
 //!
 //! A use whose arguments still name a parameter is decided in each instance.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Arg, BinOp, Expr, Head, Id, Kind, Type, TypeDecl, TypeParam, UnOp};
 use crate::checker::pred_summary;
-use crate::consteval::{self, ConstVal};
-use crate::rules::{rule, Rule};
+use crate::rules::{rule, DeclName, Rule};
 use crate::types::{self, Decls};
 
 /// The name of the size of a type in a limit.
@@ -101,6 +100,41 @@ fn names(e: &Expr, params: &[TypeParam], read: &mut bool, other: &mut bool) {
     }
 }
 
+/// The part of the rule of `d` that also names a parameter, such as `v < 5 || N < 3`.
+/// A value parameter is part of a rule, and a field hides a parameter of its name.
+pub fn mixed(d: &TypeDecl) -> Option<Rule> {
+    let field = |n: &str| match &d.base {
+        Type::Record(fs) => fs.iter().any(|f| f.name == n),
+        _ => false,
+    };
+    let limits = |n: &str| {
+        let p = d.type_params.iter().find(|p| p.name == n);
+        p.is_some_and(|p| !matches!(p.kind, Kind::Value(_))) && !field(n)
+    };
+    let mut left = vec![d.predicate.as_ref()?];
+    while let Some(e) = left.pop() {
+        if let Expr::Binary {
+            op: BinOp::And,
+            lhs,
+            rhs,
+            ..
+        } = e
+        {
+            left.extend([&**rhs, &**lhs]);
+            continue;
+        }
+        let mut named = false;
+        crate::ast::each_expr_in(e, &mut |e| {
+            named |= sized(e).is_some() || matches!(e, Expr::Var { name, .. } if limits(name));
+            true
+        });
+        if named {
+            return Some(rule!(LimitMixed, part = pred_summary(e)));
+        }
+    }
+    None
+}
+
 /// Why the limit of `d` cannot be decided at any use: a part of it is of the wrong
 /// kind, such as `N && 1`.
 pub fn unread(d: &TypeDecl) -> Option<Rule> {
@@ -144,47 +178,81 @@ fn kind<'e>(e: &'e Expr, params: &[TypeParam]) -> Result<bool, &'e Expr> {
     }
 }
 
+/// What a part of a limit is. Its numbers are exact: a limit says nothing of a number
+/// that wrapped.
+#[derive(Clone, Copy, PartialEq)]
+enum Val {
+    Int(i128),
+    Bool(bool),
+}
+
+/// `l op r`, or `None` where it has no value: a division by zero, or a number past
+/// what the compiler counts to.
+fn computed(op: BinOp, l: Val, r: Val) -> Option<Val> {
+    let row = op.row();
+    if let Some(c) = row.cmp {
+        let order = match (l, r) {
+            (Val::Int(a), Val::Int(b)) => a.cmp(&b),
+            (Val::Bool(a), Val::Bool(b)) => a.cmp(&b),
+            _ => return None,
+        };
+        return Some(Val::Bool(c.holds(Some(order))));
+    }
+    let (Val::Int(a), Val::Int(b)) = (l, r) else {
+        return None;
+    };
+    Some(Val::Int(match op {
+        BinOp::Add => a.checked_add(b)?,
+        BinOp::Sub => a.checked_sub(b)?,
+        BinOp::Mul => a.checked_mul(b)?,
+        BinOp::Div => a.checked_div(b)?,
+        BinOp::Rem => a.checked_rem(b)?,
+        BinOp::Shl => a.checked_mul(1i128.checked_shl(u32::try_from(b).ok()?)?)?,
+        // No other operator leaves the range of its operands.
+        _ => (row.int)(i64::try_from(a).ok()?, i64::try_from(b).ok()?)?.into(),
+    }))
+}
+
 /// The parameters of a use of a type, with what the use gives them.
 struct Use<'a> {
-    given: HashMap<String, ConstVal>,
+    given: HashMap<String, Val>,
     solved: HashMap<String, types::Bound>,
     types: &'a dyn Decls,
 }
 
 impl Use<'_> {
-    /// `e` with each `sizeOf<T>()` as its number.
-    fn closed(&self, e: &Expr) -> Option<Expr> {
+    fn value(&self, e: &Expr) -> Option<Val> {
         Some(match e {
-            Expr::Unary { op, expr, .. } => Expr::Unary {
-                op: *op,
-                expr: Box::new(self.closed(expr)?),
-                line: 0,
-                id: Id::NEW,
+            Expr::Int(n, _) => Val::Int((*n).into()),
+            Expr::Bool(b, _) => Val::Bool(*b),
+            Expr::Var { name, .. } => *self.given.get(name)?,
+            Expr::Unary { op, expr, .. } => match (op, self.value(expr)?) {
+                (UnOp::Neg, Val::Int(n)) => Val::Int(n.checked_neg()?),
+                (UnOp::Not, Val::Bool(b)) => Val::Bool(!b),
+                _ => return None,
             },
-            Expr::Binary { op, lhs, rhs, .. } => {
-                binary(*op, self.closed(lhs)?, self.closed(rhs)?, 0)
+            Expr::Binary { op, lhs, rhs, .. } => match (op, self.value(lhs)?) {
+                (BinOp::And, Val::Bool(false)) => Val::Bool(false),
+                (BinOp::Or, Val::Bool(true)) => Val::Bool(true),
+                (BinOp::And | BinOp::Or, _) => self.value(rhs)?,
+                (op, l) => computed(*op, l, self.value(rhs)?)?,
+            },
+            e => {
+                let t = types::substitute(sized(e)?, &self.solved);
+                Val::Int(crate::layout::bytes_of(&t, self.types)?.into())
             }
-            e => match sized(e) {
-                Some(t) => {
-                    let t = types::substitute(t, &self.solved);
-                    Expr::int(i64::from(crate::layout::bytes_of(&t, self.types)?))
-                }
-                None => e.clone(),
-            },
         })
     }
 
-    fn value(&self, e: &Expr) -> Option<ConstVal> {
-        consteval::eval(&self.closed(e)?, &self.given)
-    }
-
     /// The numbers the comparisons of `e` read, each part once with its value.
-    fn read(&self, e: &Expr, out: &mut Vec<(String, ConstVal)>) {
+    fn read(&self, e: &Expr, out: &mut Vec<(String, i128)>) {
         match e {
             Expr::Binary { op, lhs, rhs, .. } if op.row().cmp.is_some() => {
                 for side in [lhs, rhs] {
                     let shown = (pred_summary(side), self.value(side));
-                    if let ((s, Some(v)), false) = (shown, matches!(**side, Expr::Int(..))) {
+                    if let ((s, Some(Val::Int(v))), false) =
+                        (shown, matches!(**side, Expr::Int(..)))
+                    {
                         if out.iter().all(|(o, _)| *o != s) {
                             out.push((s, v));
                         }
@@ -265,21 +333,21 @@ pub fn fault(ty: &Type, decls: &dyn Decls) -> Option<Rule> {
             return None;
         }
         let value = match a {
-            Arg::Const(n) => n
-                .constant()
-                .and_then(|c| i64::try_from(c).ok())
-                .map(ConstVal::Int),
-            Arg::Bool(b) => Some(ConstVal::Bool(*b)),
+            Arg::Const(n) => n.constant().map(Val::Int),
+            Arg::Bool(b) => Some(Val::Bool(*b)),
             _ => None,
         };
         of.given.extend(value.map(|v| (p.name.clone(), v)));
         of.solved.insert(p.name.clone(), a.clone().into());
     }
-    match of.value(limit).and_then(ConstVal::as_bool) {
-        Some(true) => None,
-        Some(false) => {
+    let name = DeclName(name);
+    match of.value(limit) {
+        Some(Val::Bool(true)) => None,
+        Some(Val::Bool(false)) => {
             if let Some((part, ns)) = choices(limit) {
-                let is = of.value(limit_part(limit))?;
+                let Some(Val::Int(is)) = of.value(limit_part(limit)) else {
+                    return None;
+                };
                 return Some(rule!(LimitChoice, ty, name, part, is, want = listed(&ns)));
             }
             let mut read = Vec::new();
@@ -296,13 +364,62 @@ pub fn fault(ty: &Type, decls: &dyn Decls) -> Option<Rule> {
                 read = read.join(" and ")
             ))
         }
-        None => Some(rule!(
+        _ => Some(rule!(
             LimitUndecided,
             ty,
             name,
             clause = pred_summary(limit)
         )),
     }
+}
+
+/// Why a type that `ty` holds is no type at the arguments of `ty`: the field
+/// `p: Array<P<Int64, N>>` of `Outer<9>` is held to the limit of `P`. The declaration
+/// of `ty` was decided where its fields name no parameter.
+pub fn within(ty: &Type, decls: &dyn Decls) -> Option<Rule> {
+    let why = held(ty, decls, &mut HashSet::new(), 0)?;
+    Some(rule!(LimitWithin, ty, why))
+}
+
+/// A type that holds itself at new arguments without end is refused where it is declared,
+/// so the walk stops there.
+fn held(ty: &Type, decls: &dyn Decls, seen: &mut HashSet<Type>, depth: u32) -> Option<Rule> {
+    let Type::App(Head::Decl(name), args) = ty else {
+        return None;
+    };
+    let d = decls.decl(name)?;
+    let fixed = !args.is_empty() && !args.iter().any(open);
+    if !fixed || !limited(&d.base, decls, &mut Vec::new()) || depth > 64 || !seen.insert(ty.clone())
+    {
+        return None;
+    }
+    let solved: HashMap<String, types::Bound> = (d.type_params.iter())
+        .zip(args)
+        .map(|(p, a)| (p.name.clone(), a.clone().into()))
+        .collect();
+    let mut fault = None;
+    types::walk_type(&d.base, &mut |t| {
+        if fault.is_none() && matches!(t, Type::App(..)) && types::mentions_param(t) {
+            let t = types::substitute(t, &solved);
+            fault = types::use_fault(&t, decls).or_else(|| held(&t, decls, seen, depth + 1));
+        }
+    });
+    fault
+}
+
+/// Whether `ty` holds a type with a limit, itself or through a
+/// declaration it applies, so that a use of it can be refused. `seen` are the
+/// declarations on the way.
+fn limited<'a>(ty: &'a Type, decls: &'a dyn Decls, seen: &mut Vec<&'a str>) -> bool {
+    let here = match ty {
+        Type::App(Head::Intrinsic(k), _) => crate::prelude::stated(*k).is_some(),
+        Type::App(Head::Decl(n), _) if !seen.contains(&n.as_str()) => {
+            seen.push(n);
+            (decls.decl(n)).is_some_and(|d| d.limit.is_some() || limited(&d.base, decls, seen))
+        }
+        _ => false,
+    };
+    here || ty.children().any(|t| limited(t, decls, seen))
 }
 
 /// Whether `a` names a parameter, or a type the checker already refused.

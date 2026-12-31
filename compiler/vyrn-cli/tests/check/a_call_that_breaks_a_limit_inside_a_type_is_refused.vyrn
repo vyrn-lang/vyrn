@@ -1,0 +1,20 @@
+type P<T, N: UInt32> = { items: Array<T, N> }
+where sizeOf<T>() * N <= 16
+
+type Outer<N: UInt32> = { p: Array<P<Int64, N>> }
+type Deep<N: UInt32> = { o: Option<Outer<N + 1>> }
+type U<N: UInt32> = { v: UInt<N> }
+type V<N: UInt32> = { v: Array<Simd<Int32, N>> }
+type Short<N: UInt32> = P<Int8, N>
+type Q<N: UInt32> = { q: Array<Q<N>>, p: P<Int8, N> }
+
+fn ok(x: Outer<2>, y: Deep<1>, z: U<16>, w: V<4>, s: Short<16>, q: Q<16>) -> Int64 { return 0 }
+
+fn make<N: UInt32>() -> Int64 {
+    let xs: Array<Outer<N>> = []
+    return xs.length
+}
+
+fn main() -> Int64 {
+    return make<2>() + make<9>()
+}

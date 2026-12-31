@@ -101,6 +101,8 @@ pub enum Hole {
     Type(Type),
     Decl(String),
     Parts(Vec<Hole>),
+    /// A sentence inside a sentence.
+    Rule(Box<Rule>),
 }
 
 /// A declaration's linked name, to fill a rule hole ([`Hole::Decl`]).
@@ -110,7 +112,7 @@ impl Hole {
     fn sentence<'a>(speech: &Speech<'a>, holes: &[&Hole]) -> Speech<'a> {
         fn collect<'h>(h: &'h Hole, types: &mut Vec<&'h Type>, names: &mut Vec<&'h str>) {
             match h {
-                Hole::Text(_) => {}
+                Hole::Text(_) | Hole::Rule(_) => {}
                 Hole::Type(t) => types.push(t),
                 Hole::Decl(n) => names.push(n.as_str()),
                 Hole::Parts(ps) => ps.iter().for_each(|p| collect(p, types, names)),
@@ -129,6 +131,7 @@ impl Hole {
             Hole::Type(t) => speech.ty(t).to_string(),
             Hole::Decl(n) => speech.name(n),
             Hole::Parts(ps) => ps.iter().map(|p| p.said(speech)).collect(),
+            Hole::Rule(r) => r.render_in(speech),
         }
     }
 }
@@ -179,6 +182,12 @@ impl<T: IntoHole + ?Sized> IntoHole for Box<T> {
 impl IntoHole for Type {
     fn hole(&self) -> Hole {
         Hole::Type(self.clone())
+    }
+}
+
+impl IntoHole for Rule {
+    fn hole(&self) -> Hole {
+        Hole::Rule(Box::new(self.clone()))
     }
 }
 
@@ -780,6 +789,10 @@ rules! {
         "`{ty}` breaks the `where` of `{name}`, `{clause}`: {read}";
     LimitUndecided { ty, name, clause }
         "the compiler cannot decide the `where` of `{name}` for `{ty}`: `{clause}`";
+    LimitWithin { ty, why } "in `{ty}`, {why}";
+    LimitMixed { part }
+        "`{part}` names a parameter of the type and something else: a part of the `where` \
+        limits the parameters or states a rule of the fields, never both";
     LimitNotBool { part }
         "`{part}` is no condition on the type's parameters: it compares numbers, the \
         parameters that are numbers and `sizeOf<T>()`";

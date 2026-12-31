@@ -3532,7 +3532,8 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                if let Some(rule) = crate::limits::fault(ty, self) {
+                let fault = crate::limits::fault(ty, self);
+                if let Some(rule) = fault.or_else(|| crate::limits::within(ty, self)) {
                     return Err(cerr!(line; rule));
                 }
             }
@@ -4099,7 +4100,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_type_decl_body(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
-        if let Some(rule) = crate::limits::unread(t) {
+        if let Some(rule) = crate::limits::unread(t).or_else(|| crate::limits::mixed(t)) {
             return Err(cerr!(t.line; rule));
         }
         if t.limit.is_some() && !matches!(t.base, Type::Record(_) | Type::Enum(_)) {

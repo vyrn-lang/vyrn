@@ -152,26 +152,54 @@ fn fits(bytes: u128, what: &str) -> Result<u32, String> {
 /// The bytes a value of `ty` takes in memory, or `None` past what one shape may occupy
 /// and for a type that holds itself.
 pub fn bytes_of(ty: &Type, types: &dyn Decls) -> Option<u32> {
-    ends(ty, types, 0).then_some(())?;
-    Some(shape_of(ty, types).layout().ok()?.size)
+    Some(measured(ty, types, &mut HashMap::new(), 0)?.size)
 }
 
-/// Whether the walk [`shape_of`] makes ends: no value holds another of its own type in
-/// place. The first path past 64 types answers, so a type that does costs one path.
-fn ends(ty: &Type, types: &dyn Decls, depth: u32) -> bool {
-    let inner = |t: &Type| ends(t, types, depth + 1);
-    depth < 64
-        && match &*crate::types::represented(ty, types) {
-            Type::Record(fields) => fields.iter().all(|f| inner(&f.ty)),
-            Type::Enum(vs) => vs.iter().flat_map(|v| &v.payload).all(inner),
-            t => t.as_inline().is_none_or(|(_, elem, _)| inner(elem)),
-        }
+/// The size and alignment of `ty`, each type inside it measured once: `known` is what
+/// the walk has met, `None` where it is still inside that type.
+fn measured(
+    ty: &Type,
+    types: &dyn Decls,
+    known: &mut HashMap<Type, Option<Layout>>,
+    depth: u32,
+) -> Option<Layout> {
+    if let Some(l) = known.get(ty) {
+        return l.clone();
+    }
+    // A type that holds itself at another argument never repeats.
+    if depth > 64 {
+        return None;
+    }
+    known.insert(ty.clone(), None);
+    let mut whole = true;
+    let shape = shape_with(ty, types, &mut |t| {
+        let l = measured(t, types, known, depth + 1);
+        whole &= l.is_some();
+        l.map_or(Shape::Void, |l| stand_in(&l))
+    });
+    let l = shape.layout().ok().filter(|_| whole);
+    known.insert(ty.clone(), l.clone());
+    l
+}
+
+/// A shape of the size and alignment of `l`.
+fn stand_in(l: &Layout) -> Shape {
+    let leaf = [Leaf::I8, Leaf::I16, Leaf::I32, Leaf::I64, Leaf::V128]
+        .into_iter()
+        .find(|f| f.align() == l.align)
+        .expect("an alignment is a leaf's");
+    Shape::Array((l.size / l.align) as usize, Box::new(Shape::Leaf(leaf)))
 }
 
 /// The shape of a Vyrn type: the one match from a type to a memory layout.
 /// `ty` is resolved here but not substituted; a caller inside a monomorphized
 /// body substitutes first.
 pub fn shape_of(ty: &Type, types: &dyn Decls) -> Shape {
+    shape_with(ty, types, &mut |t| shape_of(t, types))
+}
+
+/// [`shape_of`], with `inner` giving the shape of each type `ty` holds in place.
+fn shape_with(ty: &Type, types: &dyn Decls, inner: &mut dyn FnMut(&Type) -> Shape) -> Shape {
     let leaf = Shape::Leaf;
     let words = |n: usize| vec![leaf(Leaf::I64); n];
     let st = Shape::Struct;
@@ -211,16 +239,14 @@ pub fn shape_of(ty: &Type, types: &dyn Decls) -> Shape {
         }
         Type::App(Head::Intrinsic(Intrinsic::Map), _) => header(layouts::map::PARTS, Shape::Void),
         t @ Type::App(Head::Intrinsic(_), _) => match t.as_inline() {
-            Some((Intrinsic::ArrayN, inner, n)) => {
-                Shape::Array(n, Box::new(shape_of(inner, types)))
-            }
-            Some((Intrinsic::BoundedArray, inner, n)) => header(
+            Some((Intrinsic::ArrayN, elem, n)) => Shape::Array(n, Box::new(inner(elem))),
+            Some((Intrinsic::BoundedArray, elem, n)) => header(
                 layouts::bounded_array::PARTS,
-                Shape::Array(n, Box::new(shape_of(inner, types))),
+                Shape::Array(n, Box::new(inner(elem))),
             ),
             _ => Shape::Void,
         },
-        Type::Record(fields) => st(in_layout_order(fields, types)
+        Type::Record(fields) => st(in_order(fields, inner)
             .into_iter()
             .map(|(_, s)| s)
             .collect()),
@@ -401,7 +427,14 @@ pub fn array_block() -> &'static Layout {
 /// one layout whatever order each declares, and a value crosses between them with no
 /// instruction (`language.md`: they are interchangeable). No member pads before another.
 pub fn in_layout_order<'a>(fields: &'a [Field], types: &dyn Decls) -> Vec<(&'a Field, Shape)> {
-    let mut members: Vec<_> = fields.iter().map(|f| (f, shape_of(&f.ty, types))).collect();
+    in_order(fields, &mut |t| shape_of(t, types))
+}
+
+fn in_order<'a>(
+    fields: &'a [Field],
+    inner: &mut dyn FnMut(&Type) -> Shape,
+) -> Vec<(&'a Field, Shape)> {
+    let mut members: Vec<_> = fields.iter().map(|f| (f, inner(&f.ty))).collect();
     members.sort_by(|(f, s), (g, t)| t.align().cmp(&s.align()).then_with(|| f.name.cmp(&g.name)));
     members
 }

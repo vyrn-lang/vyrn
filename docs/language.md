@@ -1093,9 +1093,9 @@ type Packet<T, N: UInt32> = { items: Array<T, N>, count: Int64 }
     where sizeOf<T>() * N <= 1024 && count >= 0
 ```
 
-- `Packet<Float64, 200>` is refused where it is written: `sizeOf<T>() * N` is 1600. In a generic function the call that gives the size is refused.
+- `Packet<Float64, 200>` is refused where it is written: `sizeOf<T>() * N` is 1600. In a generic function the call that gives the size is refused. A limit also holds inside another type: with a field `p: Packet<Float64, N>`, `Outer<200>` is refused.
 - `sizeOf<T>()` is the number of bytes one `T` takes in an array or a record: 4 for `Float32`, 1 for `Bool`, and 4 for a `String`, whose text is elsewhere. It stands only in such a `where`.
-- A part of the `where` that names only parameters limits them, and is decided when the program is compiled. A part that names a field, as `count >= 0`, is a rule of the value. `&&` joins the parts.
+- A part of the `where` that names only parameters limits them, and is decided when the program is compiled. A part that names a field, as `count >= 0`, is a rule of the value. `&&` joins the parts, and one part cannot name both. The numbers of a limit do not wrap.
 - `Simd`, `Int` and `UInt` state their sizes this way in std. An alias takes no such `where`; the type it names does.
 
 A literal outside the bound's range is refused, a type where a constant belongs is refused and so is a constant where a type belongs, and each instance a constant builds is checked as if written: `make<1100>()` of a `SmallArray<Int64, N>` is refused as a local `SmallArray<Int64, 1100>` is, because no frame holds it. A body reads `N` as an `Int64` value, `while i < N`. Where no type of the function names `N`, one body serves every constant and the call passes `N` as a hidden argument; otherwise each instance reads its constant.
