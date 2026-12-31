@@ -612,14 +612,25 @@ const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
 
 /// The program of `module` as a finished executable, with no C and no linker, or why it
 /// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
-/// calls, which a linker has to add.
+/// calls: a linker has to add those of a project's own libraries.
 pub fn ready(module: &[u8], foreign: &[vyrn_codegen::cglue::Row]) -> Result<Vec<u8>, String> {
-    const HOSTS: [&[u8]; 2] = [
-        include_bytes!(env!("VYRN_HOST_32")),
-        include_bytes!(env!("VYRN_HOST_64")),
+    const HOSTS: [[&[u8]; 2]; 2] = [
+        [
+            include_bytes!(env!("VYRN_HOST_32")),
+            include_bytes!(env!("VYRN_HOST_64")),
+        ],
+        [
+            include_bytes!(env!("VYRN_FULL_32")),
+            include_bytes!(env!("VYRN_FULL_64")),
+        ],
     ];
-    if let Some(row) = foreign.first() {
+    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::clib::is_built_in(r)) {
         return Err(format!("the C library `{}`", row.library));
+    }
+    // The host holds the Mozilla roots alone. A name in the module follows its length.
+    let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");
+    if std::env::var_os("VYRN_TEST_TLS_ROOT").is_some() && sends() {
+        return Err("a TLS root of its own".into());
     }
     let threads = vyrn_frontend::par::threads();
     let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;

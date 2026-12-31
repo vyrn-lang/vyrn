@@ -106,7 +106,12 @@ void vyrn_x64_missing(u32 at) {
 /* What `toolchain::wasi_host_c` defines for a program that uses all of it. */
 #define VYRN_INSTANTIATE(inst) instantiate(inst)
 #define VYRN_WAKE 1
+#ifdef VYRN_FULL
+#define VYRN_OPS(OP) OP(socket) OP(process) OP(tls)
+#define VYRN_C 1
+#else
 #define VYRN_OPS(OP) OP(socket) OP(process)
+#endif
 #define VYRN_SOCKET 1
 #define VYRN_PAR 1
 #define VYRN_TURNS 1

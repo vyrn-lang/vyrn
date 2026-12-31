@@ -1,6 +1,12 @@
 /* Where each function of the host is, by its name, for `src/pe.rs`: a Windows linker keeps
    no names in the file it writes. It stands behind `wasi_host.c`, which defines most. */
+#ifdef VYRN_FULL
+#define FULL(X) X(vyrn_x64_c_vyrn_gpu_work) X(w2c_vyrn__wait_tls)
+#else
+#define FULL(X)
+#endif
 #define HOST(X)                                         \
+    FULL(X)                                             \
     X(vyrn_x64_program)                                 \
     X(vyrn_x64_missing)                                 \
     X(vyrn_x64_grow)                                    \

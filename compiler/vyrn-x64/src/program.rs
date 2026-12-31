@@ -34,26 +34,48 @@ const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len();
 /// The namespace whose functions only a browser page has.
 const PAGE: &str = "vyrn";
 
+/// The namespace of C functions. A host has the function `f` as `vyrn_x64_c_f`.
+const FOREIGN: &str = "vyrn_c";
+
+/// The end of a C function's name in the module (`vyrn_frontend::foreign`).
+const RAW: &str = "$c";
+
+/// The host's name of an import.
+fn symbol(space: &str, name: &str) -> String {
+    if space == FOREIGN {
+        format!("vyrn_x64_c_{}", name.strip_suffix(RAW).unwrap_or(name))
+    } else {
+        object::import_name(space, name)
+    }
+}
+
 /// What a loader maps at once.
 pub(crate) const PAGE_BYTES: u64 = 4096;
 
 /// Returns the program of the module `wasm` as an executable: a host with the module's
-/// code behind it, the first of `hosts` for addresses of 32 bits and the second for 64, made on up to `threads` threads. The bytes do not depend on that
-/// number. `stack` is what a worker's stack holds, and `missing` words the end of a
+/// code behind it, made on up to `threads` threads. The bytes do not depend on that number.
+/// Of each pair in `hosts`, the first is for addresses of 32 bits and the second for 64. The
+/// first pair serves most programs, and the second those that call what it lacks. `stack` is what a worker's stack holds, and `missing` words the end of a
 /// program that calls a function only a browser page has.
 ///
 /// # Errors
 ///
 /// What in the module the generator, or this host, does not take.
 pub fn finish(
-    hosts: [&[u8]; 2],
+    hosts: [[&[u8]; 2]; 2],
     wasm: &[u8],
     threads: usize,
     stack: u64,
     missing: impl Fn(&str) -> String,
 ) -> Result<Vec<u8>, String> {
     let m = Module::read(wasm)?;
-    let host = Host::read(hosts[usize::from(m.wide)])?;
+    let mut host = Host::read(hosts[0][usize::from(m.wide)])?;
+    let lacks = |i: &crate::module::Import| {
+        i.space != PAGE && !host.symbols.contains_key(symbol(i.space, i.name).as_str())
+    };
+    if m.imports.iter().any(lacks) {
+        host = Host::read(hosts[1][usize::from(m.wide)])?;
+    }
     let abi = host.abi();
     if m.globals.len() > WORDS {
         return Err(format!("{} globals", m.globals.len()));
@@ -80,7 +102,7 @@ pub fn finish(
             data.push(0);
             runtime::missing(place, find("vyrn_x64_missing")?, abi)
         } else {
-            let symbol = find(&object::import_name(i.space, i.name))?;
+            let symbol = find(&symbol(i.space, i.name))?;
             // The host's functions do not read their first argument.
             let stub = runtime::to_c(m.func_type(k as u32), symbol, None, abi);
             stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?

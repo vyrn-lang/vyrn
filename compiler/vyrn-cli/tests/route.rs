@@ -343,7 +343,8 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
     }
 }
 
-/// `build --quick` finds no clang, no wabt and no simde, and needs none. Its bytes depend
+/// `build --quick` finds no clang, no wabt and no simde, and needs none, for a program that
+/// opens TLS sessions and one that calls the library of `std/gpu` too. Its bytes depend
 /// neither on the folder nor on the number of threads.
 #[test]
 fn a_quick_build_needs_no_tools() {
@@ -351,13 +352,19 @@ fn a_quick_build_needs_no_tools() {
         eprintln!("SKIP: vyrn-x64 writes no program for this machine");
         return;
     }
-    let path = examples_dir().join("nbody.vyrn");
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    quick_build_is_whole(&examples_dir().join("nbody.vyrn"));
+    quick_build_is_whole(&here.join("tests/fetch/tls.vyrn"));
+    quick_build_is_whole(&here.join("../../site/guide/gpumap.vyrn"));
+}
+
+fn quick_build_is_whole(path: &Path) {
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {
         let exe = dir.join("built.exe");
         let built = vyrn()
             .args(["build", "--quick"])
-            .arg(&path)
+            .arg(path)
             .arg("-o")
             .arg(&exe)
             .env("HOME", dir)
@@ -374,7 +381,7 @@ fn a_quick_build_needs_no_tools() {
     };
     let (one, four) = (build(&dirs[0], "1"), build(&dirs[1], "4"));
     assert!(std::fs::read(&one).unwrap() == std::fs::read(&four).unwrap());
-    let run = vyrn().arg("run").arg(&path).output().expect("vyrn run");
+    let run = vyrn().arg("run").arg(path).output().expect("vyrn run");
     let own = Command::new(&one).output().expect("run the program");
     assert_eq!(norm(&own.stdout), norm(&run.stdout));
     assert_eq!(own.status.code(), run.status.code());

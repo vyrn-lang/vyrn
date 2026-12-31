@@ -377,12 +377,13 @@ with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 With `--quick`, the build takes a fraction of the time and the program runs slower.
 Every runtime check stays, so no time goes into proving that one can go, and
 `vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
-carries ready-made. That needs no clang, no `wasm2c` and no linker. A program that calls
-a C library or speaks TLS still goes through clang to compile and link the C. On Linux
-its own code comes from `vyrn-x64` even then. The program prints what a build without
-`--quick` prints. This works on x86-64 Linux and Windows. On any other machine, and for a
-program that uses something `vyrn-x64` does not know yet, clang compiles the program's
-code too, and the build says why. Theorems and contracts are proved or refused as in every build.
+carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
+that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
+and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
+program prints what a build without `--quick` prints. This works on x86-64 Linux and
+Windows. On any other machine, and for a program that uses something `vyrn-x64` does not
+know yet, clang compiles the program's code too, and the build says why. Theorems and
+contracts are proved or refused as in every build.
 
 A repeat build compiles only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
