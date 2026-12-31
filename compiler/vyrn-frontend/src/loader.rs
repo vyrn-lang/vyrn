@@ -11101,7 +11101,12 @@ fn tactics_mut<V: TheoremRefs>(
                 arms_mut(arms, &locals, v);
             }
             Tactic::Induction(_, arms) => arms_mut(arms, &locals, v),
-            Tactic::Ring | Tactic::Rfl | Tactic::Omega | Tactic::Bounds | Tactic::Decide => {}
+            Tactic::Ring
+            | Tactic::Rfl
+            | Tactic::Omega
+            | Tactic::Bounds
+            | Tactic::Decide
+            | Tactic::Turns => {}
         }
     }
 }

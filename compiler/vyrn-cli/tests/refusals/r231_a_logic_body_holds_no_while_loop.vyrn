@@ -1,4 +1,4 @@
-// A loop has no meaning in the logic.
+// A `while` loop has no meaning in the logic.
 import { Nat } from "std/logic"
 
 fn spin(a: Nat) -> Nat {

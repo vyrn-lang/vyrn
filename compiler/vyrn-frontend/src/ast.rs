@@ -785,6 +785,9 @@ pub enum Tactic {
     /// Closes a body's goal from its premises and their products.
     Bounds,
     Decide,
+    /// `turns`: reads a loop over an array by what holds at the head of each
+    /// turn.
+    Turns,
     Induction(String, Vec<TacticArm>),
     /// Splits on a hypothesis by its name, or on a proposition.
     Cases(Expr, Vec<TacticArm>),

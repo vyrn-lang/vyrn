@@ -334,7 +334,10 @@ compiler/vyrn-cli/tests/check/a_loop_rule_no_proof_shows_ends_the_search.vyrn	0	
 compiler/vyrn-cli/tests/check/a_loop_states_at_most_one_measure.vyrn	0	cbf29ce484222325	20	16	345d34728c3d5886
 compiler/vyrn-cli/tests/check/a_loop_that_loses_a_value_breaks_its_rule.vyrn	0	cbf29ce484222325	20	15	f82aab35bd264330
 compiler/vyrn-cli/tests/check/a_loop_that_pops_breaks_a_live_value_type.vyrn	0	cbf29ce484222325	20	20	804a85645f54fc30
+compiler/vyrn-cli/tests/check/a_loop_that_pushes_to_an_inner_array_is_no_map.vyrn	0	cbf29ce484222325	20	19	b39aef25d1008639
+compiler/vyrn-cli/tests/check/a_loop_that_pushes_twice_is_no_map.vyrn	0	cbf29ce484222325	20	16	82d572ed8465aa29
 compiler/vyrn-cli/tests/check/a_loop_that_skips_an_element_states_nothing_of_it_is_refused.vyrn	0	cbf29ce484222325	20	19	8b4e49ac6c93d0e4
+compiler/vyrn-cli/tests/check/a_loop_that_stops_early_is_no_map.vyrn	0	cbf29ce484222325	20	19	0754857e8ba6578f
 compiler/vyrn-cli/tests/check/a_looser_let_drops_the_promise_not_the_facts.vyrn	0	cbf29ce484222325	20	20	4668ba392fe66fbf
 compiler/vyrn-cli/tests/check/a_map_get_takes_a_key_the_map_holds.vyrn	0	cbf29ce484222325	20	17	554a49a9917bdf17
 compiler/vyrn-cli/tests/check/a_map_key_passes_through_a_call.vyrn	0	cbf29ce484222325	20	19	18fb1079bffb1478
@@ -399,6 +402,7 @@ compiler/vyrn-cli/tests/check/a_module_with_globals_a_root_also_names.vyrn	0	cbf
 compiler/vyrn-cli/tests/check/a_move_renames_the_name_a_value_type_reads.vyrn	0	cbf29ce484222325	20	15	046e345385e0a364
 compiler/vyrn-cli/tests/check/a_moved_builtin_names_the_module_it_moved_to_4.vyrn	0	cbf29ce484222325	20	14	35a24197cd0e197d
 compiler/vyrn-cli/tests/check/a_moved_name_is_declarable_again.vyrn	0	cbf29ce484222325	20	15	4c5f0bcba4dc5228
+compiler/vyrn-cli/tests/check/a_name_a_logic_body_writes_again_stands_for_its_new_value.vyrn	0	cbf29ce484222325	20	17	dae2c3fbcfc5e227
 compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_does_not_leak_into_a_theorem.vyrn	0	cbf29ce484222325	20	16	ccf9f410b0742c79
 compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_ends_with_it_in_a_theorem.vyrn	0	cbf29ce484222325	20	20	de4056cb09cfbf7b
 compiler/vyrn-cli/tests/check/a_name_two_forks_take_is_refused.vyrn	0	cbf29ce484222325	20	18	f6663401ceb48e22
@@ -524,6 +528,8 @@ compiler/vyrn-cli/tests/check/a_quantifier_reads_what_the_variant_holds.vyrn	0	c
 compiler/vyrn-cli/tests/check/a_quantifier_s_own_name_hides_a_held_value_is_refused.vyrn	0	cbf29ce484222325	20	18	047538b883418747
 compiler/vyrn-cli/tests/check/a_quantifier_states_what_no_element_is.vyrn	0	cbf29ce484222325	20	20	5b7ee80c6029db8a
 compiler/vyrn-cli/tests/check/a_read_after_a_pop_breaks_a_parameter_index.vyrn	0	cbf29ce484222325	20	18	af9265a10c2e7103
+compiler/vyrn-cli/tests/check/a_reader_of_a_mapped_array_reads_its_source.vyrn	0	cbf29ce484222325	20	17	9a6889f4338d9a99
+compiler/vyrn-cli/tests/check/a_reader_that_skips_a_push_is_not_proved.vyrn	0	cbf29ce484222325	20	17	15f17f2dc6169b96
 compiler/vyrn-cli/tests/check/a_rebuilt_receiver_keeps_its_alias.vyrn	0	cbf29ce484222325	20	17	d33dde3d55c9fd79
 compiler/vyrn-cli/tests/check/a_record_built_from_values_takes_no_type_arguments.vyrn	0	cbf29ce484222325	20	17	064c8bac512be36b
 compiler/vyrn-cli/tests/check/a_record_by_position_takes_each_open_field.vyrn	0	cbf29ce484222325	20	20	0fd6bafb4dea2d93
@@ -659,6 +665,7 @@ compiler/vyrn-cli/tests/check/a_theorem_of_another_module_relates_no_array.vyrn	
 compiler/vyrn-cli/tests/check/a_theorem_over_a_decided_type_applies_at_a_type_of_its_own_equality.vyrn	0	cbf29ce484222325	20	19	07566ebdc882739e
 compiler/vyrn-cli/tests/check/a_theorem_quantifies_over_a_fixed_width_integer.vyrn	0	cbf29ce484222325	20	20	6ff9540b7eb6c660
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_function_parameter_a_lambda_and_a_forall.vyrn	0	cbf29ce484222325	20	19	00fd6c639b8b5c91
+compiler/vyrn-cli/tests/check/a_theorem_reads_a_loop_that_skips_or_stops_early.vyrn	0	cbf29ce484222325	20	20	4face6da042fb239
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_record_and_an_option_of_the_program.vyrn	0	cbf29ce484222325	20	18	0adae560f6d09849
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_union_of_records.vyrn	0	cbf29ce484222325	20	16	aadf03b5a4917a67
 compiler/vyrn-cli/tests/check/a_theorem_reads_a_wrapping_sum_as_a_function.vyrn	0	cbf29ce484222325	20	18	da26d52d2fca6daf
@@ -983,6 +990,7 @@ compiler/vyrn-cli/tests/check/char_count_is_int_1.vyrn	0	cbf29ce484222325	20	17	
 compiler/vyrn-cli/tests/check/char_count_is_int_2.vyrn	0	cbf29ce484222325	20	18	fa610f1cee755955
 compiler/vyrn-cli/tests/check/clauses_some_value_passes_are_not_warned_of.vyrn	0	cbf29ce484222325	20	19	9b9e1f845d35a301
 compiler/vyrn-cli/tests/check/clauses_that_contradict_each_other_are_warned_of.vyrn	0	cbf29ce484222325	20	18	7b38dbda95f8cc66
+compiler/vyrn-cli/tests/check/code_that_pushes_holds_what_is_read_of_the_array.vyrn	0	cbf29ce484222325	20	19	bde4fb6b6b030a01
 compiler/vyrn-cli/tests/check/coexisting_boundedarray_monomorphizations_type_check.vyrn	0	cbf29ce484222325	20	14	f50f4266041858a5
 compiler/vyrn-cli/tests/check/comptime_purity_sees_an_effect_inside_a_lambda.vyrn	0	cbf29ce484222325	20	12	e41289a5498c4d42
 compiler/vyrn-cli/tests/check/constant_violations_are_compile_errors_at_every_boundary_1.vyrn	0	cbf29ce484222325	20	15	4dd1b29a7b451cb2
@@ -1617,8 +1625,8 @@ compiler/vyrn-cli/tests/refusals/r228_decide_refuses_a_proposition_the_kernel_ev
 compiler/vyrn-cli/tests/refusals/r229_omega_refuses_an_order_with_no_linear_proof.vyrn	0	cbf29ce484222325	20	19	33b47fbca1d76c02
 compiler/vyrn-cli/tests/refusals/r22_drop_with_a_hole.vyrn	0	cbf29ce484222325	20	17	802edad5ede77a5e
 compiler/vyrn-cli/tests/refusals/r230_cases_reads_only_the_theorems_parameters.vyrn	0	cbf29ce484222325	20	17	485368eae2ebf954
-compiler/vyrn-cli/tests/refusals/r231_a_logic_body_reads_only_let_if_and_return.vyrn	0	cbf29ce484222325	20	17	8d2248b11f1241b2
-compiler/vyrn-cli/tests/refusals/r232_a_logic_body_binds_each_name_once.vyrn	0	cbf29ce484222325	20	17	dae2c3fbcfc5e227
+compiler/vyrn-cli/tests/refusals/r231_a_logic_body_holds_no_while_loop.vyrn	0	cbf29ce484222325	20	17	8d2248b11f1241b2
+compiler/vyrn-cli/tests/refusals/r232_a_theorem_reads_no_call_that_changes_its_argument.vyrn	0	cbf29ce484222325	20	19	4c86aa82a5997997
 compiler/vyrn-cli/tests/refusals/r233_a_logic_function_recurses_on_a_field_of_its_matched_parameter.vyrn	0	cbf29ce484222325	20	20	827e19d914cbc0b4
 compiler/vyrn-cli/tests/refusals/r234_a_logic_function_recurses_only_in_its_whole_body_match.vyrn	0	cbf29ce484222325	20	19	9bddd0d6ebd199b5
 compiler/vyrn-cli/tests/refusals/r23_modify_is_exclusive.vyrn	0	cbf29ce484222325	20	16	890e092184c4aef9
@@ -2236,6 +2244,7 @@ examples/mapkeyborrowed.vyrn	0	cbf29ce484222325	20	17	34c44f455557c221
 examples/mapkeycopies.vyrn	0	cbf29ce484222325	20	18	9dff2c974f8496c5
 examples/mapkeyowned.vyrn	0	cbf29ce484222325	20	16	7381f9860a0cb7d6
 examples/mapkeys.vyrn	0	cbf29ce484222325	20	18	047f28e553b3a11c
+examples/mappedloop.vyrn	0	cbf29ce484222325	20	17	c0fac2ad5e14b75a
 examples/markdown.vyrn	0	cbf29ce484222325	20	16	1f62e507ed3c213e
 examples/match_in_each_branch.vyrn	0	cbf29ce484222325	20	18	b7a89720c96c214f
 examples/matchown.vyrn	0	cbf29ce484222325	20	17	560f8ffe1760cb49
@@ -2729,7 +2738,7 @@ std/keys.vyrn	0	cbf29ce484222325	20	11	f8ff82c42a320bcc
 std/lawful.vyrn	0	cbf29ce484222325	20	20	1090b0d4d2f8cf9b
 std/live.vyrn	0	cbf29ce484222325	20	17	6ba74c3062ff30e7
 std/log.vyrn	0	cbf29ce484222325	20	15	54b4c3e9787c0b19
-std/logic.vyrn	0	cbf29ce484222325	20	20	63621e013d6e504d
+std/logic.vyrn	0	cbf29ce484222325	20	17	4f42be8e94e3b22c
 std/map.vyrn	0	cbf29ce484222325	20	19	d058f161d9e99051
 std/mapmodel.vyrn	0	cbf29ce484222325	20	18	632280a25dceed0b
 std/markdown.vyrn	0	cbf29ce484222325	20	17	496f018c04ac481d

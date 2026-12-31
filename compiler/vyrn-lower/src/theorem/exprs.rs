@@ -355,6 +355,17 @@ impl<'a> Elab<'a> {
                         return Ok(self.env.store.apps(f, &xs));
                     }
                 }
+                // A push answers its receiver with the value after its elements.
+                let grows = vyrn_frontend::core::check::Flow::Extend { from: 0, elem: 1 };
+                if vyrn_frontend::prelude::flows(name).contains(&grows) {
+                    let xs = self.expr(&args[0], None, scope)?;
+                    return self.push(xs, &args[1], scope);
+                }
+                // A copy of a value is the value.
+                let same = vyrn_frontend::core::check::Flow::Same { from: 0 };
+                if vyrn_frontend::prelude::flows(name).contains(&same) {
+                    return self.expr(&args[0], want, scope);
+                }
                 let sig = self.method(name, &args[0], scope)?;
                 self.instance(name, sig.c, sig.types, args, want, scope)
             }
@@ -497,6 +508,19 @@ impl<'a> Elab<'a> {
                 }
                 let v = self.expr(body, Some(t), &inner)?;
                 Ok(self.s().bind(false, &xs, v))
+            }
+            Expr::ArrayLit { elems, .. } => {
+                let known = want.map(|t| self.elem(t)).transpose()?;
+                let mut of = known.map(|k| k.0);
+                let mut vs = Vec::new();
+                for e in elems {
+                    let v = self.expr(e, of, scope)?;
+                    of = of.or(Some(self.type_of(v)?));
+                    vs.push(v);
+                }
+                let elem = of.ok_or("an empty array needs a type the context gives")?;
+                let u = self.universe(elem)?;
+                Ok(self.listed(elem, u, &vs))
             }
             // The logic has no ownership: a moved value is the value.
             Expr::Consume { place, .. } => self.expr(place, want, scope),

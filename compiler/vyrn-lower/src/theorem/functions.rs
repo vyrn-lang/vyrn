@@ -51,6 +51,12 @@ impl<'a> Elab<'a> {
                 "`{shown}` calls itself outside a `match` on a parameter that is its whole body"
             ));
         }
+        if let Some(p) = (f.params.iter()).find(|p| p.capability == ast::Capability::Modify) {
+            return Err(format!(
+                "`{shown}` changes its argument `{}`, and a call in the logic only answers a value",
+                p.name
+            ));
+        }
         let stmts = f.body.written().map(|b| &b.stmts[..]).unwrap_or_default();
         let mut scope = Scope::default();
         let Opened {
@@ -77,8 +83,8 @@ impl<'a> Elab<'a> {
                     scrutinee, arms, ..
                 }),
                 ..
-            }] => self.matched(f, scrutinee, arms, ret, &scope, true),
-            _ => self.block(f, stmts, None, ret, &scope),
+            }] => self.matched(f, scrutinee, arms, ret, &scope, true, &Next::End),
+            _ => self.block(f, stmts, &Next::End, ret, &scope),
         };
         self.open.pop();
         // A body the logic has no meaning for makes the function opaque, as
@@ -273,7 +279,7 @@ impl<'a> Elab<'a> {
         match e {
             Expr::Match {
                 scrutinee, arms, ..
-            } => self.matched(f, scrutinee, arms, ret, scope, false),
+            } => self.matched(f, scrutinee, arms, ret, scope, false, &Next::End),
             // A `Prop` function's value is a claim, a `Bool` one included.
             _ if self.is_prop(ret) => self.prop(e, scope),
             _ => self.expr(e, Some(ret), scope),
@@ -295,6 +301,7 @@ impl<'a> Elab<'a> {
         ret: ExprId,
         scope: &Scope,
         recursive: bool,
+        next: &Next,
     ) -> Res<ExprId> {
         let Expr::Var { name: x, .. } = scrutinee else {
             return Err("a `match` in the logic is on a local".into());
@@ -457,8 +464,14 @@ impl<'a> Elab<'a> {
                 inner.rec = Some(&r);
             }
             let v = match &arm.body {
-                ast::ArmBody::Expr(e) => self.body(f, e, ret, &inner)?,
-                ast::ArmBody::Block(b) => self.block(f, &b.stmts, None, ret, &inner)?,
+                ast::ArmBody::Expr(e) if matches!(next, Next::End) => {
+                    self.body(f, e, ret, &inner)?
+                }
+                ast::ArmBody::Expr(e) => {
+                    let s = Stmt::Expr(e.clone(), Default::default());
+                    self.block(f, &[s], next, ret, &inner)?
+                }
+                ast::ArmBody::Block(b) => self.block(f, &b.stmts, next, ret, &inner)?,
             };
             let bound: Vec<ExprId> = (fields.iter().copied())
                 .chain(ihs.iter().map(|p| p.1))
@@ -474,56 +487,62 @@ impl<'a> Elab<'a> {
         Ok(self.env.store.apps(rec, &args))
     }
 
-    /// The value of `f`'s statements `stmts`, of type `ret`: `return e`
-    /// ends it, `let` puts its value in place of its name in the statements
-    /// after it, and `if` is std/logic's `choose`, each branch followed by
-    /// `then`, the statements after the `if`.
+    /// The value of `f`'s statements `stmts`, of type `ret`, where `next`
+    /// runs after them: `return e` ends it, `let` puts its value in place of
+    /// its name in the statements after it, a write of a `let mut` name puts
+    /// its new value there, `if` is std/logic's `choose` with what follows in
+    /// each branch, and `for` is [`Self::turns`].
     fn block(
         &mut self,
         f: &Function,
         stmts: &[Stmt],
-        then: Option<&Rest>,
+        next: &Next,
         ret: ExprId,
         scope: &Scope,
     ) -> Res<ExprId> {
-        match stmts {
-            [] if then.is_some() => {
-                let a = then.expect("the statements after the block");
-                self.block(f, a.stmts, a.then, ret, a.scope)
-            }
-            [Stmt::Return { value: Some(e), .. }, ..] => self.body(f, e, ret, scope),
-            // A `match` that ends the body: each arm's block returns.
-            [Stmt::Expr(
+        let Some((s, rest)) = stmts.split_first() else {
+            return self.after(f, next, ret, scope);
+        };
+        let then = Next::Then {
+            stmts: rest,
+            within: scope.locals.len(),
+            next,
+        };
+        match s {
+            Stmt::Return { value: Some(e), .. } => self.body(f, e, ret, scope),
+            Stmt::Expr(
                 Expr::Match {
                     scrutinee, arms, ..
                 },
                 _,
-            )] if then.is_none() => self.matched(f, scrutinee, arms, ret, scope, false),
-            [Stmt::If {
+            ) => {
+                let next = match (rest, next) {
+                    ([], Next::End) => next,
+                    _ => &then,
+                };
+                self.matched(f, scrutinee, arms, ret, scope, false, next)
+            }
+            Stmt::If {
                 cond,
                 then_block,
                 else_block,
                 ..
-            }, rest @ ..] => {
-                let next = Rest {
-                    stmts: rest,
-                    scope,
-                    then,
-                };
-                let next = if rest.is_empty() { then } else { Some(&next) };
+            } => {
                 let other = else_block.as_ref().map_or(&[][..], |b| &b.stmts);
-                let x = self.block(f, &then_block.stmts, next, ret, scope)?;
-                let y = self.block(f, other, next, ret, scope)?;
+                let x = self.block(f, &then_block.stmts, &then, ret, scope)?;
+                let y = self.block(f, other, &then, ret, scope)?;
                 self.ite(cond, x, y, ret, scope)
             }
-            [Stmt::Let {
-                name,
-                mutable: false,
-                ty,
-                value,
-                ..
-            }, rest @ ..] => {
-                let want = ty.as_ref().map(|t| self.ty(t, scope)).transpose()?;
+            Stmt::Let {
+                name, ty, value, ..
+            } => {
+                // An integer literal with no type written is the checker's
+                // default.
+                let ty = match (ty, value) {
+                    (None, Expr::Int(..)) => Some(&Type::Int),
+                    _ => ty.as_ref(),
+                };
+                let want = ty.map(|t| self.ty(t, scope)).transpose()?;
                 let x = self.expr(value, want, scope)?;
                 let mut inner = scope.clone();
                 // A value whose own type is not the declared one, a literal
@@ -532,24 +551,175 @@ impl<'a> Elab<'a> {
                 if let Some(w) = want.filter(|w| self.type_of(x).is_ok_and(|t| t != *w)) {
                     let y = self.local(w);
                     inner.locals.push((name.clone(), y));
-                    let body = self.block(f, rest, then, ret, &inner)?;
+                    let body = self.block(f, rest, next, ret, &inner)?;
                     let lam = self.s().bind(false, &[y], body);
                     return Ok(self.env.store.app(lam, x));
                 }
                 inner.locals.push((name.clone(), x));
-                self.block(f, rest, then, ret, &inner)
+                self.block(f, rest, next, ret, &inner)
             }
-            [Stmt::Let { name, line, .. }, ..] => Err(format!(
-                "`{}` binds `{name}` with `let mut` at line {line}, and the logic binds each name once",
-                f.name.as_str()
-            )),
-            [s, ..] => Err(format!(
-                "`{}`'s body holds a statement at line {} the logic has no meaning for: it reads `let`, `if` and `return`",
+            Stmt::Assign { name, value, .. } => {
+                let i = scope.place(name)?;
+                let want = self.type_of(scope.locals[i].1)?;
+                let x = self.expr(value, Some(want), scope)?;
+                let mut inner = scope.clone();
+                inner.locals[i].1 = x;
+                self.block(f, rest, next, ret, &inner)
+            }
+            Stmt::ForIn {
+                var,
+                iter,
+                body,
+                turns: ast::Turns::Borrow | ast::Turns::Consume,
+                ..
+            } => self.turns(f, (var, iter, &body.stmts), &then, ret, scope),
+            Stmt::Break { .. } | Stmt::Continue { .. } => {
+                let mut up = next;
+                let (turn, out) = loop {
+                    match up {
+                        Next::Then { next, .. } => up = next,
+                        Next::Turn { out, .. } => break (up, *out),
+                        Next::End => return Err("a `break` outside a loop".into()),
+                    }
+                };
+                let to = if matches!(s, Stmt::Break { .. }) { out } else { turn };
+                self.after(f, to, ret, scope)
+            }
+            s => Err(format!(
+                "`{}`'s body holds a statement at line {} the logic has no meaning for: it reads `let`, `if`, `return`, `for` over an array and the write of a whole name",
                 f.name.as_str(),
                 s.line()
             )),
-            [] => Err(format!("`{}`'s body ends in no `return`", f.name.as_str())),
         }
+    }
+
+    /// What runs where a block of `f` ends with the names of `scope`: a name
+    /// the block bound is gone, and one it wrote holds what it wrote.
+    fn after(&mut self, f: &Function, next: &Next, ret: ExprId, scope: &Scope) -> Res<ExprId> {
+        match *next {
+            Next::End => Err(format!("`{}`'s body ends in no `return`", f.name.as_str())),
+            Next::Then {
+                stmts,
+                within,
+                next,
+            } => {
+                let mut outer = scope.clone();
+                outer.locals.truncate(within);
+                self.block(f, stmts, next, ret, &outer)
+            }
+            Next::Turn { ih, state, .. } => {
+                let now: Vec<ExprId> = state.iter().map(|&i| scope.locals[i].1).collect();
+                Ok(self.env.store.apps(ih, &now))
+            }
+        }
+    }
+
+    /// `for var in iter { body }` with `out` after it: `List`'s recursor over
+    /// the elements, which answers for each value of the names the body
+    /// writes. At no element it is `out`, and at each it is the body, whose
+    /// end and `continue` are the elements after it and whose `break` is
+    /// `out`.
+    fn turns(
+        &mut self,
+        f: &Function,
+        (var, iter, body): (&str, &Expr, &[Stmt]),
+        out: &Next,
+        ret: ExprId,
+        scope: &Scope,
+    ) -> Res<ExprId> {
+        let xs = self.expr(iter, None, scope)?;
+        let t = self.type_of(xs)?;
+        let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
+        let (head, args) = self.env.store.spine(t);
+        let list = self.env.store.name(vyrn_logic::LIST);
+        let ls = match self.env.store.head_const(head) {
+            Some((n, ls)) if n == list => self.env.store.levels(ls).to_vec(),
+            _ => return Err("the logic reads a `for` over an array".into()),
+        };
+        let mut state = Vec::new();
+        written(body, &mut |name| {
+            if let Ok(i) = scope.place(name) {
+                if !state.contains(&i) {
+                    state.push(i);
+                }
+            }
+        });
+        state.sort_unstable();
+        let mut tys = Vec::new();
+        for &i in &state {
+            tys.push(self.type_of(scope.locals[i].1)?);
+        }
+        // Each state name's local in `scope`, and what binds them.
+        let opened = |e: &mut Self| {
+            let mut inner = scope.clone();
+            let ys: Vec<ExprId> = tys.iter().map(|t| e.local(*t)).collect();
+            state
+                .iter()
+                .zip(&ys)
+                .for_each(|(&i, y)| inner.locals[i].1 = *y);
+            (inner, ys)
+        };
+        let (inner, ys) = opened(self);
+        let target = self.s().bind(true, &ys, ret);
+        let done = self.after(f, out, ret, &inner)?;
+        let nil = self.s().bind(false, &ys, done);
+        let (mut inner, ys) = opened(self);
+        let (h, rest, ih) = (self.local(args[0]), self.local(t), self.local(target));
+        inner.locals.push((var.to_string(), h));
+        let turn = Next::Turn {
+            ih,
+            state: &state,
+            out,
+        };
+        let step = self.block(f, body, &turn, ret, &inner)?;
+        let cons = self
+            .s()
+            .bind(false, &[&[h, rest, ih][..], &ys].concat(), step);
+        let level = self.sort_level(target)?;
+        let st = &mut self.env.store;
+        let motive = st.lam(t, target);
+        let rec = st.name_str(list, "rec");
+        let rec = st.cnst(rec, &[&[level][..], &ls].concat());
+        let now: Vec<ExprId> = state.iter().map(|&i| scope.locals[i].1).collect();
+        let args = [&args[..], &[motive, nil, cons, xs], &now].concat();
+        Ok(self.env.store.apps(rec, &args))
+    }
+
+    /// The array `xs` with `v` pushed: std/logic's `append` of the list of
+    /// `v` alone.
+    pub(super) fn push(&mut self, xs: ExprId, v: &Expr, scope: &Scope) -> Res<ExprId> {
+        let t = self.type_of(xs)?;
+        let (elem, u) = self.elem(t)?;
+        let v = self.expr(v, Some(elem), scope)?;
+        let one = self.listed(elem, u, &[v]);
+        let f = self.logic_fn(vyrn_logic::APPEND)?;
+        self.func(f)?;
+        let st = &mut self.env.store;
+        let append = st.name(vyrn_logic::APPEND);
+        let append = st.cnst(append, &[u]);
+        Ok(st.apps(append, &[elem, xs, one]))
+    }
+
+    /// The type of the elements of the array or list type `t`, and its
+    /// universe.
+    pub(super) fn elem(&mut self, t: ExprId) -> Res<(ExprId, LevelId)> {
+        let t = self.s().whnf(t).map_err(|e| format!("{e:?}"))?;
+        let (head, args) = self.env.store.spine(t);
+        let list = self.env.store.name(vyrn_logic::LIST);
+        match (self.env.store.head_const(head), &args[..]) {
+            (Some((n, ls)), [a]) if n == list => Ok((*a, self.env.store.levels(ls)[0])),
+            _ => Err("an array's member on a value that is none".into()),
+        }
+    }
+
+    /// The list of `vs`, each of type `elem`.
+    pub(super) fn listed(&mut self, elem: ExprId, u: LevelId, vs: &[ExprId]) -> ExprId {
+        let st = &mut self.env.store;
+        let list = st.name(vyrn_logic::LIST);
+        let [nil, cons] = ["Nil", "Cons"].map(|c| st.name_str(list, c));
+        let (nil, cons) = (st.cnst(nil, &[u]), st.cnst(cons, &[u]));
+        let nil = st.app(nil, elem);
+        (vs.iter().rev()).fold(nil, |t, v| st.apps(cons, &[elem, *v, t]))
     }
 
     /// `if cond { x } else { y }` of type `ty`: std/logic's `choose`, whose
@@ -567,6 +737,12 @@ impl<'a> Elab<'a> {
     }
 
     fn choose(&mut self, c: ExprId, x: ExprId, y: ExprId, ty: ExprId) -> Res<ExprId> {
+        // `==` compares two arrays as the lists they are, so an `if` between
+        // two is one between lists.
+        let ty = match self.elem(ty) {
+            Ok(_) => self.s().whnf(ty).map_err(|e| format!("{e:?}"))?,
+            Err(_) => ty,
+        };
         let level = self.sort_level(ty)?;
         let choose = self.env.store.name(vyrn_prove::CHOOSE);
         if self.env.get(choose).is_none() {

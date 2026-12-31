@@ -366,7 +366,12 @@ impl<'a> Elab<'a> {
             let known = m.subst(&mut self.env.store, d);
             let want = (solved || lambda(&args[i])).then_some(known);
             let x = self.expr(&args[i], want, scope)?;
-            let xt = self.type_of(x)?;
+            let mut xt = self.type_of(x)?;
+            // An array given for a list is the list it is defined as.
+            let head = |st: &vyrn_logic::Store, t| st.head_const(t).map(|h| h.0);
+            if !solved && head(&self.env.store, xt) != head(&self.env.store, d) {
+                xt = self.s().whnf(xt).map_err(kernel)?;
+            }
             if !m.matches(&self.env.store, d, xt)
                 && !(solved && self.s().is_def_eq(known, xt).map_err(kernel)?)
             {
@@ -375,7 +380,11 @@ impl<'a> Elab<'a> {
             // A type argument's universe is the one its value's type is in.
             for &v in &vars {
                 if let Some(val) = m.get(v) {
-                    let (vt, at) = (self.s().local_type(v), self.type_of(val)?);
+                    let u = self.universe(val)?;
+                    let st = &mut self.env.store;
+                    let up = st.succ(u);
+                    let at = st.sort(up);
+                    let vt = self.s().local_type(v);
                     m.matches(&self.env.store, vt, at);
                 }
             }
@@ -386,7 +395,12 @@ impl<'a> Elab<'a> {
         ty = (self.env.store).replace(ty, &mut |_, y, _| {
             filled.iter().find(|(h, _)| *h == y).map(|p| p.1)
         });
-        if let Some(w) = want {
+        if let Some(mut w) = want {
+            // As an argument: a list wanted as an array is the array's own.
+            let head = |t| self.env.store.head_const(t).map(|h| h.0);
+            if head(w) != head(ty) {
+                w = self.s().whnf(w).map_err(kernel)?;
+            }
             m.matches(&self.env.store, ty, w);
         }
         if !m.solved() {

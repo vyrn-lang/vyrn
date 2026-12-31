@@ -329,6 +329,9 @@ pub const ARITH: &str = "std.arith";
 /// std/logic's `List`, a run-time `String`'s model: its bytes in order.
 pub const LIST: &str = "std.logic.List";
 
+/// std/logic's `append`, which an array's `push` is.
+pub const APPEND: &str = "std.logic.append";
+
 /// std/logic's `Int` and its two constructors, which Lean's `Int` links to
 /// ([`LEAN_LINKS`]).
 pub const INT: [&str; 3] = [

@@ -404,6 +404,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "omega",
     "bounds",
     "decide",
+    "turns",
     "induction",
     "cases",
     "level",

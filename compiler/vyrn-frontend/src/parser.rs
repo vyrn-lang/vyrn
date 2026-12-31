@@ -2502,6 +2502,7 @@ impl<'a> Build<'a> {
             "omega" => Tactic::Omega,
             "bounds" => Tactic::Bounds,
             "decide" => Tactic::Decide,
+            "turns" => Tactic::Turns,
             "induction" => {
                 let on = self.ident();
                 Tactic::Induction(on, self.tactic_arms())

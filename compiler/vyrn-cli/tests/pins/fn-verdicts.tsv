@@ -1229,6 +1229,7 @@ examples/mapkeys.vyrn	nameOf	yes	no, `names` is Map<Int64, String>, not an integ
 examples/mapkeys.vyrn	slotOf	yes	yes, emulated Int64
 examples/mapkeys.vyrn	main	yes	no, its effect set is alloc, write-output
 examples/mapkeys.vyrn	Shelf.has	yes	yes, emulated Int64
+examples/mappedloop.vyrn	main	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, write-output
 examples/markdown.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
 examples/match_in_each_branch.vyrn	shown	yes	no, its effect set is alloc
 examples/match_in_each_branch.vyrn	first	yes	no, `n` is Name, not an integer, Float32, Bool or a read array or record of them

@@ -41,6 +41,16 @@ impl<'a> Elab<'a> {
             }
             Type::Named(k) | Type::Param(k) => (k, &[]),
             Type::App(ast::Head::Decl(k) | ast::Head::Param(k), args) => (k, args),
+            Type::App(ast::Head::Intrinsic(ast::Intrinsic::Array), args) => {
+                let [ast::Arg::Type(elem)] = &args[..] else {
+                    return Err(format!("`{t}` has no meaning in the logic"));
+                };
+                let a = self.ty(elem, scope)?;
+                let u = self.universe(a)?;
+                let n = self.array_name(t)?;
+                let c = self.env.store.cnst(n, &[u]);
+                return Ok(self.env.store.app(c, a));
+            }
             Type::Fn(params, ret) => {
                 let mut xs = Vec::new();
                 for t in params {
@@ -82,6 +92,43 @@ impl<'a> Elab<'a> {
         Ok(self.env.store.apps(c, &targs))
     }
 
+    /// The definition of the array type `t`'s constructor: at each element
+    /// type, the `List` of the elements in order.
+    fn array_name(&mut self, t: &Type) -> Res<Name> {
+        let key = vyrn_frontend::types::built_in_key(t).ok_or("an array of no name")?;
+        let own = format!("{}.{key}", vyrn_logic::BUILTINS);
+        let n = self.env.store.name(&own);
+        if self.env.get(n).is_none() {
+            let d = self.list(key)?;
+            let list = self.declare(d)?;
+            let st = &mut self.env.store;
+            let u = st.name("u");
+            let level = st.param(u);
+            let up = st.succ(level);
+            let sort = st.sort(up);
+            let decl = Decl::Def {
+                name: n,
+                params: vec![u],
+                ty: st.pi(sort, sort),
+                value: st.cnst(list, &[level]),
+                hint: Hint::Abbrev,
+            };
+            (self.env.add(decl)).map_err(|e| format!("the logic kernel refuses `{key}`: {e:?}"))?;
+            self.types.insert(n, key.to_string());
+        }
+        Ok(n)
+    }
+
+    /// std/logic's `List`, the model of the run-time type keyed `of`.
+    fn list(&self, of: &str) -> Res<&'a ast::TypeDecl> {
+        (self.decls())
+            .find(|d| self.kernel_name(d) == vyrn_logic::LIST)
+            .ok_or_else(|| {
+                let logic = vyrn_frontend::loader::LOGIC_SPEC;
+                format!("a value of `{of}` is a list of the logic where {logic} is imported")
+            })
+    }
+
     /// Every type the program declares. An ambient sum, `Option` or
     /// `Result`, whose home's copy the link drops, is reached only by its
     /// name ([`Elab::named`]), a variant ([`Elab::with_variant`]) or its
@@ -104,12 +151,7 @@ impl<'a> Elab<'a> {
         if !t.is_string() {
             return self.int();
         }
-        let d = (self.decls())
-            .find(|d| self.kernel_name(d) == vyrn_logic::LIST)
-            .ok_or_else(|| {
-                let logic = vyrn_frontend::loader::LOGIC_SPEC;
-                format!("a `String` is a list of the logic where {logic} is imported")
-            })?;
+        let d = self.list(ast::STRING)?;
         let byte = Type::IntN {
             bits: 8,
             signed: false,
