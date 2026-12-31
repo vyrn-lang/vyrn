@@ -1763,7 +1763,7 @@ this lambda takes {got} parameter(s), but the expected function type `{exp}` tak
 
 `{name}` is generic and cannot be used as a function value in v1
 
-[Example](../compiler/vyrn-cli/tests/check/a_generic_function_promises_nothing_of_itself.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn)
 
 ## ExternFnValue
 
@@ -2266,6 +2266,14 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 - Fix: join the two parts with `&&`
 
 [Example](../compiler/vyrn-cli/tests/check/a_promise_about_a_function_names_no_value.vyrn)
+
+## ClaimGeneric
+
+`{name}` is generic, so its `where` clause cannot be about `{name}` itself: the compiler settles such a part once, and each type of a call makes another function
+
+- Fix: promise it of a function that calls `{name}` with its types
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_promises_nothing_of_itself.vyrn)
 
 ## LaneApart
 

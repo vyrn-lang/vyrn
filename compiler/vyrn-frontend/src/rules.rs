@@ -1219,6 +1219,10 @@ rules! {
         "`{value}` stands in a part of the `where` clause of `{name}` that is about `{name}` \
         itself: the compiler settles that part, and no call gives it a value"
         fix "join the two parts with `&&`";
+    ClaimGeneric { name }
+        "`{name}` is generic, so its `where` clause cannot be about `{name}` itself: the compiler \
+        settles such a part once, and each type of a call makes another function"
+        fix "promise it of a function that calls `{name}` with its types";
     LaneApart { window, why }
         "two turns of this loop may meet at one element: a turn has {window} to itself, and \
         this index may be outside it: {why}"

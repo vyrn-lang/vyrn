@@ -10823,6 +10823,9 @@ impl<'a> Checker<'a> {
     /// Refuses a generic, `extern` or `gen` function used as a value.
     fn storable_named_fn(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
         if self.type_params(name).is_some() {
+            if crate::ast::claimed(&self.frame.borrow().name).is_some_and(|f| *f == *name) {
+                return Err(cerr!(line, ClaimGeneric, name = DeclName(name)));
+            }
             return Err(cerr!(line, GenericFnValue, name));
         }
         if self.extern_fns.contains(name) {
