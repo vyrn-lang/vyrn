@@ -1,0 +1,34 @@
+{
+  "sr": {
+    "plural": {"one": "v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11", "few": "v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14"},
+    "list": {"end": "{0} и {1}", "2": "{0} и {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"BAM": "КМ", "JPY": "¥", "AUD": null, "KRW": null, "NZD": null, "PHP": null, "VND": null},
+    "narrow": {"BYN": "р.", "GEL": "ლ", "KRW": "₩", "PHP": "₱", "VND": "₫", "JPY": null, "TWD": null},
+    "date": {"weekday long": "EEEE", "weekday medium": "E", "weekday short": "EEEEE", "day-weekday long": "EEEE d.", "day-weekday medium": "E dd.", "day-weekday short": "E d.", "month-day long": "d. MMMM", "month-day medium": "d.M.", "month-day short": "d. M.", "month-day-weekday long": "EEEE d. MMMM", "month-day-weekday medium": "E dd. MM.", "month-day-weekday short": "E d. M.", "year-month-day long": "d. MMMM y.", "year-month-day medium": "d. M. y.", "year-month-day short": "d. M. y.", "year-month-day-weekday long": "EEEE, d. MMMM y.", "year-month-day-weekday medium": "E, dd. MM. y.", "year-month-day-weekday short": "E, d. M. yy."},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "names": {"E": ["нед", "пон", "уто", "сре", "чет", "пет", "суб"], "EEEE": ["недеља", "понедељак", "уторак", "среда", "четвртак", "петак", "субота"], "EEEEE": ["н", "п", "у", "с", "ч", "п", "с"], "MMMM": ["јануар", "фебруар", "март", "април", "мај", "јун", "јул", "август", "септембар", "октобар", "новембар", "децембар"], "MMM": null, "ccc": null, "cccc": null, "ccccc": null}
+  },
+  "sr-Cyrl-BA": {
+    "names": {"E": ["нед", "пон", "уто", "сри", "чет", "пет", "суб"], "EEEE": ["недјеља", "понедјељак", "уторак", "сриједа", "четвртак", "петак", "субота"], "a": ["прије подне", "по подне"]}
+  },
+  "sr-Cyrl-ME": {
+    "names": {"EEEE": ["недјеља", "понедељак", "уторак", "сриједа", "четвртак", "петак", "субота"], "a": ["прије подне", "по подне"]}
+  },
+  "sr-Latn": {
+    "plural": {"one": "v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11", "few": "v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14"},
+    "list": {"end": "{0} i {1}", "2": "{0} i {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"BAM": "KM", "JPY": "¥", "AUD": null, "KRW": null, "NZD": null, "PHP": null, "VND": null},
+    "narrow": {"BYN": "r.", "GEL": "ლ", "KRW": "₩", "PHP": "₱", "VND": "₫", "BAM": null, "JPY": null, "TWD": null},
+    "date": {"weekday long": "EEEE", "weekday medium": "E", "weekday short": "EEEEE", "day-weekday long": "EEEE d.", "day-weekday medium": "E dd.", "day-weekday short": "E d.", "month-day long": "d. MMMM", "month-day medium": "d.M.", "month-day short": "d. M.", "month-day-weekday long": "EEEE d. MMMM", "month-day-weekday medium": "E dd. MM.", "month-day-weekday short": "E d. M.", "year-month-day long": "d. MMMM y.", "year-month-day medium": "d. M. y.", "year-month-day short": "d. M. y.", "year-month-day-weekday long": "EEEE, d. MMMM y.", "year-month-day-weekday medium": "E, dd. MM. y.", "year-month-day-weekday short": "E, d. M. yy."},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "names": {"E": ["ned", "pon", "uto", "sre", "čet", "pet", "sub"], "EEEE": ["nedelja", "ponedeljak", "utorak", "sreda", "četvrtak", "petak", "subota"], "EEEEE": ["n", "p", "u", "s", "č", "p", "s"], "MMMM": ["januar", "februar", "mart", "april", "maj", "jun", "jul", "avgust", "septembar", "oktobar", "novembar", "decembar"], "MMM": null, "ccc": null, "cccc": null, "ccccc": null}
+  },
+  "sr-Latn-BA": {
+    "names": {"E": ["ned", "pon", "uto", "sri", "čet", "pet", "sub"], "EEEE": ["nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota"], "a": ["prije podne", "po podne"]}
+  },
+  "sr-Latn-ME": {
+    "names": {"EEEE": ["nedjelja", "ponedeljak", "utorak", "srijeda", "četvrtak", "petak", "subota"], "a": ["prije podne", "po podne"]}
+  }
+}

@@ -1,10 +1,11 @@
 // A message of a locale file in Unicode MessageFormat 2, as std/i18n reads it: text,
-// placeholders, `.input` and `.local` declarations, a quoted pattern, and `.match` on
-// variants. The grammar has no `trivia` rule, so a syntactic rule reads bytes and each
+// placeholders, tags, `.input` and `.local` declarations, a quoted pattern, and `.match`
+// on variants. The grammar has no `trivia` rule, so a syntactic rule reads bytes and each
 // rule names the whitespace it passes: a pattern's whitespace is text. It states shape
-// only: which function a name is, what a variable holds and which variant a key picks
-// are std/i18n's. Markup, a literal or a function alone in a placeholder, an option and
-// an attribute are refused until a message asks for one.
+// only: which function a name is, which options it has, what a variable holds, which tag
+// a tag closes and which variant a key picks are std/i18n's. A literal or a function
+// alone in a placeholder is refused until a message asks for one. An attribute, as
+// `@translate=no`, is a note to tools, and std/i18n passes it by.
 syntax I18n
 
 expect ^MessageExpected(token=token)
@@ -13,6 +14,7 @@ expect ^MessageExpected(token=token)
 // as a number.
 row ArgName(name)
 row BadNumberKey(key)
+row BadOption(func, name, value, wants)
 row DuplicateDeclaration(name)
 row DuplicateVariant
 row KindClash(name)
@@ -21,7 +23,11 @@ row ManySelectors
 row MissingAnnotation(name)
 row MissingFallback
 row SelectorFunction(name)
+row TagCloses(name)
+row TagCrosses(name, open)
+row TagOpen(name)
 row UnknownFunction(name)
+row UnknownOption(func, name, has)
 
 I18nMessage = &(i18nOws ('.' / '{{')) complex:I18nComplex (eof / ^MessageTrailing)
               / simple:I18nPattern (eof / ^MessageBrace)
@@ -40,16 +46,23 @@ I18nKey = i18nStar / i18nLiteral / i18nUnquoted
 
 I18nQuoted = ('{{' / ^QuotedOpen) pattern:I18nPattern ('}}' / ^QuotedUnclosed)
 I18nPattern = parts:I18nPart*
-I18nPart = I18nExpression / i18nText
+I18nPart = I18nTag / I18nExpression / i18nText
+I18nTag = &i18nTagStart '{' i18nOws (opens:'#' / '/') (name:i18nIdent / ^TagName)
+          (&(i18nSpace i18nName) ^TagOption)? i18nAttributes i18nOws alone:'/'?
+          ('}' / ^TagUnclosed)
 
 I18nExpression = '{' i18nOws
-                 (&('#' / '/') ^MarkupPlaceholder / &':' ^FunctionAlone / &'$' / &i18nKeyStart ^LiteralAlone / ^ExpressionForm)
+                 (&':' ^FunctionAlone / &'$' / &i18nKeyStart ^LiteralAlone / ^ExpressionForm)
                  var:I18nVariable (&(i18nSpace ':') i18nSpace func:I18nFunction)?
-                 (&(i18nOws '@') ^Attribute)? i18nOws ('}' / ^ExpressionUnclosed)
+                 i18nAttributes i18nOws ('}' / ^ExpressionUnclosed)
 I18nVariable = '$' name:i18nName
-I18nFunction = ':' name:i18nIdent (&(i18nSpace i18nName) ^FunctionOption)?
+I18nFunction = ':' name:i18nIdent (&(i18nSpace i18nName) i18nSpace options:I18nOption)*
+I18nOption = name:i18nIdent i18nOws ('=' / ^OptionValue) i18nOws
+             (&'$' ^OptionVariable / value:I18nOptionValue / ^OptionValue)
+I18nOptionValue = i18nLiteral / i18nUnquoted
 
 i18nText = ([^\\{}] / '\\' ([\\{|}] / ^Escape))+
+i18nTagStart = '{' i18nOws [#/]
 i18nStar = '*'
 i18nLiteral = '|' ([^\\|] / '\\' ([\\{|}] / ^Escape))* ('|' / ^QuotedLiteral)
 i18nUnquoted = [A-Za-z0-9_.+-]+
@@ -58,3 +71,4 @@ i18nIdent = i18nName (':' i18nName)?
 i18nName = [A-Za-z_+] [A-Za-z0-9_.+-]*
 i18nSpace = [ \t\r\n]+
 i18nOws = [ \t\r\n]*
+i18nAttributes = (i18nOws '@' i18nIdent (i18nOws '=' i18nOws (i18nLiteral / i18nUnquoted))?)*

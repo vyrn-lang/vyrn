@@ -1,0 +1,14 @@
+{
+  "cy": {
+    "plural": {"zero": "n = 0", "one": "n = 1", "two": "n = 2", "few": "n = 3", "many": "n = 6"},
+    "ordinal": {"zero": "n = 0,7,8,9", "one": "n = 1", "two": "n = 2", "few": "n = 3,4", "many": "n = 5,6"},
+    "list": {"end": "{0}, a(c) {1}", "2": "{0} a(c) {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"THB": "฿", "KRW": null, "PHP": null, "XXX": null},
+    "narrow": {"BDT": "TK", "BYN": "р.", "KRW": "₩", "PHP": "₱", "BWP": null, "HKD": null, "THB": null, "TWD": null, "ZAR": null, "ZMW": null},
+    "date": {"month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd/MM/yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'am' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Sul", "Llun", "Maw", "Mer", "Iau", "Gwen", "Sad"], "EEEE": ["Dydd Sul", "Dydd Llun", "Dydd Mawrth", "Dydd Mercher", "Dydd Iau", "Dydd Gwener", "Dydd Sadwrn"], "MMM": ["Ion", "Chwef", "Maw", "Ebr", "Mai", "Meh", "Gorff", "Awst", "Medi", "Hyd", "Tach", "Rhag"], "MMMM": ["Ionawr", "Chwefror", "Mawrth", "Ebrill", "Mai", "Mehefin", "Gorffennaf", "Awst", "Medi", "Hydref", "Tachwedd", "Rhagfyr"], "ccc": ["Sul", "Llun", "Maw", "Mer", "Iau", "Gwe", "Sad"], "cccc": ["Dydd Sul", "Dydd Llun", "Dydd Mawrth", "Dydd Mercher", "Dydd Iau", "Dydd Gwener", "Dydd Sadwrn"], "ccccc": ["Su", "Ll", "Ma", "Me", "I", "G", "Sa"]}
+  }
+}

@@ -10099,25 +10099,49 @@ impl<'a> Checker<'a> {
             }
             self.solve_bounds(d.bounds, &pairs, &mut subst, line);
             // Pass 2: each `fn`-typed argument, against its parameter type with
-            // pass 1's solution substituted; its return type binds `U`.
-            for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
-                if let Type::Fn(..) = pty {
-                    let expected_fn = crate::types::substitute(pty, &subst);
-                    if !self.check_fn_arg(
-                        shown,
-                        i,
-                        arg,
-                        &expected_fn,
-                        scope,
-                        fn_ret,
-                        &mut subst,
-                        line,
-                    )? {
-                        if self.recording() {
-                            self.note_subst(d.key, &subst, &pairs);
-                        }
-                        return self.judged();
+            // pass 1's solution substituted; its return type binds `U`. A lambda
+            // waits if it writes no type for a parameter that is still open.
+            let open = |arg: &Expr, pty: &Type, subst: &HashMap<String, Bound>| {
+                let (Expr::Lambda { params: ps, .. }, Type::Fn(ptys, _)) = (arg, pty) else {
+                    return None;
+                };
+                let in_lambda = |n: &str| {
+                    (ps.iter().zip(ptys))
+                        .any(|(p, t)| p.ty.is_none() && mentions_param(t, |m| m == n))
+                };
+                (pairs.iter())
+                    .find(|(_, f)| !subst.contains_key(f) && in_lambda(f))
+                    .map(|(tp, _)| tp.name.clone())
+            };
+            let fns = || {
+                (args.iter().zip(params).enumerate())
+                    .filter(|(_, (_, p))| matches!(p, Type::Fn(..)))
+            };
+            let waits: Vec<usize> = (fns())
+                .filter(|(_, (arg, pty))| open(arg, pty, &subst).is_some())
+                .map(|(i, _)| i)
+                .collect();
+            let first = fns().map(|(i, _)| i).filter(|i| !waits.contains(i));
+            for i in first.chain(waits.iter().copied()) {
+                let (arg, pty) = (&args[i], &params[i]);
+                // Such a lambda reads the parameter from what the call is for:
+                // `let hs: Array<Html> = made(kids -> p(kids))`.
+                if let (Some(_), Some(want)) = (open(arg, pty, &subst), expected) {
+                    let mut from: HashMap<String, Bound> = HashMap::new();
+                    if self.unify(ret, want, &mut from, line).is_ok() {
+                        from.retain(|f, t| !still_open(t) && !subst.contains_key(f));
+                        subst.extend(from);
                     }
+                }
+                if let Some(tp) = open(arg, pty, &subst) {
+                    return Err(cerr!(line, InferParam, tp = &tp, name = DeclName(shown)));
+                }
+                let want = crate::types::substitute(pty, &subst);
+                if !self.check_fn_arg(shown, i, arg, &want, scope, fn_ret, &mut subst, line)? {
+                    if self.recording() {
+                        self.note_subst(d.key, &subst, &pairs);
+                    }
+                    return self.judged();
                 }
             }
             for (i, (arg, pty)) in args.iter().zip(params).enumerate() {

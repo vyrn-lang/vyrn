@@ -1,0 +1,55 @@
+/// What a number or a price is to the message that shows it: the protocols behind a
+/// `:number` and a `:currency` of `std/i18n`.
+///
+/// The number types of the language implement `Figures`, and so do `Decimal` and
+/// `BigInt`. `Money` (`std/money`) implements `Priced`.
+
+/// A number a message can show.
+///
+/// ```vyrn
+/// import { Figures } from "std/figures"
+///
+/// type Cents = { value: Int64 }
+///
+/// impl Figures for Cents {
+///     fn figures(self) -> String {
+///         return (Float64(self.value) / 100.0).toString()
+///     }
+/// }
+/// ```
+export protocol Figures {
+    /// The number in digits, `-1234.5`, with an exponent or without.
+    fn figures(self) -> String
+}
+
+impl<N: UInt32> Figures for Int<N> {
+    fn figures(self) -> String {
+        return self.toString()
+    }
+}
+
+impl<N: UInt32> Figures for UInt<N> {
+    fn figures(self) -> String {
+        return self.toString()
+    }
+}
+
+impl Figures for Float32 {
+    fn figures(self) -> String {
+        return self.toString()
+    }
+}
+
+impl Figures for Float64 {
+    fn figures(self) -> String {
+        return self.toString()
+    }
+}
+
+/// An amount of money a message can show: `Money` (`std/money`), or a program's own.
+export protocol Priced {
+    /// How much, as `Figures` writes a number.
+    fn amount(self) -> String
+    /// The currency's three letters: `UAH`.
+    fn currency(self) -> String
+}

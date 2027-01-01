@@ -1,0 +1,19 @@
+{
+  "ps": {
+    "plural": {"one": "n = 1"},
+    "list": {"start": "{0}، {1}", "middle": "{0}، {1}", "end": "{0}، او {1}", "2": "{0} او {1}"},
+    "number": {"digits": "۰۱۲۳۴۵۶۷۸۹", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "‎-‎", "plus": "‎+‎", "percent sign": "٪", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AFN": "؋", "USD": "$"},
+    "narrow": {"BYN": "р.", "AFN": null, "USD": null},
+    "date": {"day-weekday short": "d, E", "month-day short": "MM/dd", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, MMM d", "month-day-weekday short": "MM/dd, E", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "y/M/d", "year-month-day-weekday long": "EEEE d, MMMM, y", "year-month-day-weekday short": "y/MM/dd, E"},
+    "time": {"minute": "H:mm", "second": "H:mm:ss"},
+    "joined": {"long": "{1} په {0}"},
+    "names": {"E": ["یکشنبه", "دوشنبه", "سه شنبه", "چهارشنبه", "پنج شنبه", "جمعه", "شنبه"], "EEEE": ["یکشنبه", "دوشنبه", "سه شنبه", "چهارشنبه", "پنج شنبه", "جمعه", "اونۍ"], "MMM": ["جنوري", "فبروري", "مارچ", "اپریل", "مۍ", "جون", "جولای", "اګست", "سېپتمبر", "اکتوبر", "نومبر", "دسمبر"], "MMMM": ["جنوري", "فبروري", "مارچ", "اپریل", "مۍ", "جون", "جولای", "اګست", "سېپتمبر", "اکتوبر", "نومبر", "دسمبر"], "a": ["غ.م", "غ.و."], "ccc": ["یکشنبه", "دوشنبه", "سه شنبه", "چهارشنبه", "پنج شنبه", "جمعه", "شنبه"], "cccc": ["یکشنبه", "دوشنبه", "سه شنبه", "چهارشنبه", "پنج شنبه", "جمعه", "شنبه"], "ccccc": ["ی", "د", "س", "چ", "پ", "ج", "ش"]}
+  },
+  "ps-PK": {
+    "symbol": {"PKR": "Rs"},
+    "narrow": {"PKR": null},
+    "clock": {"hours": "12"},
+    "time": {"minute": "HH:mm", "second": "HH:mm:ss"}
+  }
+}

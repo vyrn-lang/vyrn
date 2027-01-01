@@ -1,0 +1,18 @@
+{
+  "ur": {
+    "plural": {"one": "i = 1 and v = 0"},
+    "list": {"start": "{0}، {1}", "middle": "{0}، {1}", "end": "{0}، اور {1}", "2": "{0} اور {1}"},
+    "number": {"minus": "‎-", "plus": "‎+", "percent sign": "٪", "currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"PKR": "Rs", "THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "PKR": null, "THB": null, "TWD": null, "USD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d/M", "month-day-weekday long": "EEEE، d MMMM", "month-day-weekday medium": "E، d MMM", "month-day-weekday short": "E، d/M", "year-month-day long": "d MMMM، y", "year-month-day medium": "d MMM، y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE، d MMMM، y", "year-month-day-weekday medium": "E، d MMM، y", "year-month-day-weekday short": "E، d/M/yy"},
+    "joined": {"medium": "{1}، {0}", "short": "{1}، {0}"},
+    "names": {"E": ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"], "EEEE": ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"], "MMM": ["جنوری", "فروری", "مارچ", "اپریل", "مئی", "جون", "جولائی", "اگست", "ستمبر", "اکتوبر", "نومبر", "دسمبر"], "MMMM": ["جنوری", "فروری", "مارچ", "اپریل", "مئی", "جون", "جولائی", "اگست", "ستمبر", "اکتوبر", "نومبر", "دسمبر"], "ccc": ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"], "cccc": ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"], "ccccc": ["ا", "پ", "م", "ب", "ج", "ج", "ہ"]}
+  },
+  "ur-IN": {
+    "number": {"digits": "۰۱۲۳۴۵۶۷۸۹", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "‎-‎", "plus": "‎+‎"},
+    "symbol": {"PKR": null},
+    "narrow": {"PKR": "Rs"}
+  }
+}
