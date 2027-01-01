@@ -69,7 +69,7 @@ let second = await join(b)
   state while the kernel runs. An array of `let mut` state is therefore copied for the device.
 - Any other array is lent: nothing writes or frees it until the kernel ends, so a device may
   read it where it is. A GPU with memory of its own gets a copy. One that uses the program's memory
-  reads an array of 64 KiB or more in place, and writes its results there
+  reads an array of 8 MiB or more in place, and writes its results there
   (`VK_EXT_external_memory_host`). `VYRN_GPU_SHARE=0` copies every array, and `1` shares
   each that the device can read, on any GPU.
 - `start` does not wait, so all its arrays are copied.
@@ -80,7 +80,22 @@ let second = await join(b)
 - While a group shares the lanes of a kernel, the program stands still, in C.
 
 128 MB read and 128 MB written by one kernel on Mesa's lavapipe with 4 cores, a GPU in
-software, took 53 ms shared and 73 to 81 ms copied on 2027-01-01. No integrated GPU was measured.
+software, took 53 ms shared and 73 to 81 ms copied on 2027-01-01.
+
+The integrated GPU of a Ryzen 5 9600X (Windows 11, AMD driver 25.10.30.02) was measured the
+same day. One kernel read an array of each size and wrote another, 9 times a run, in five runs
+with each setting. These are medians in ms:
+
+| Array | First call, shared | First call, copied | Later calls, shared | Later calls, copied |
+| --- | --- | --- | --- | --- |
+| 160 KB | 2.9 | 2.3 | 0.95 | 0.24 |
+| 1.6 MB | 3.2 | 2.6 | 1.06 | 0.54 |
+| 16 MB | 6.9 | 9.6 | 3.1 | 4.3 |
+| 128 MB | 35.6 | 54.8 | 26.8 | 27.3 |
+
+At 160 KB a call with lent arrays took 0.7 ms longer, and with each MB a call with copies lost
+0.12 ms more. So both take as long near 6 MB, and `gpu.c` copies an array of less than 8 MiB. No size
+between 1.6 and 16 MB was measured.
 
 ## What a kernel may run
 
