@@ -38,13 +38,13 @@ fn ofList(list: Array<DeviceArray<Int64>>) -> Int64 {
 
 /// Each round reads the last array, and then puts a new one in its place.
 fn replaced<D: Kernels>(dev: D, n: Int64) -> Int64 {
-    let mut a = dev.keep(n, i -> i)
+    let mut a = await dev.keep(n, i -> i)
     let mut sum = 0
     for round in 0..4 {
         for k in 0..a.length {
             sum += a[k]
         }
-        a = dev.keep(n + round, i -> i * (round + 2))
+        a = await dev.keep(n + round, i -> i * (round + 2))
         sum = sum * 3 + a[n - 1]
     }
     return sum
@@ -53,16 +53,16 @@ fn replaced<D: Kernels>(dev: D, n: Int64) -> Int64 {
 /// The elements of an array of the program's, before and after it is written.
 fn written<D: Kernels>(dev: D, n: Int64) -> Int64 {
     let mut xs = [1, 2, 3, 4]
-    let before = dev.keep(n, i -> xs[i % 4])
+    let before = await dev.keep(n, i -> xs[i % 4])
     for k in 0..4 {
         xs[k] = xs[k] * 100
     }
-    let after = dev.keep(n, i -> xs[i % 4] + before[i])
+    let after = await dev.keep(n, i -> xs[i % 4] + before[i])
     let mut sum = 0
     for k in 0..n {
         sum = sum * 7 + before[k] + after[k]
     }
-    let mut own = after.copy().toArray()
+    let mut own = await after.copy().toArray()
     for k in 0..own.length {
         own[k] = own[k] + after[k] + before[k]
     }
@@ -70,12 +70,12 @@ fn written<D: Kernels>(dev: D, n: Int64) -> Int64 {
 }
 
 fn shown<D: Kernels>(dev: D) {
-    let a = dev.keep(300, i -> i * 3)
+    let a = await dev.keep(300, i -> i * 3)
     print("\{summed(a)} \{summed(a)}")
-    print("\{ofField(Pair { a: dev.keep(300, i -> i * 5), n: 7 })}")
-    print("\{ofList([dev.keep(10, i -> i), dev.keep(300, i -> i + 1)])}")
-    print("\{replaced(dev, 300)} \{written(dev, 20)}")
-    let b = dev.keep(300, i -> i * 7)
+    print("\{ofField(Pair { a: await dev.keep(300, i -> i * 5), n: 7 })}")
+    print("\{ofList([await dev.keep(10, i -> i), await dev.keep(300, i -> i + 1)])}")
+    print("\{await replaced(dev, 300)} \{await written(dev, 20)}")
+    let b = await dev.keep(300, i -> i * 7)
     let mut sum = 0
     let mut k = 0
     while k < b.length {
@@ -86,6 +86,6 @@ fn shown<D: Kernels>(dev: D) {
 }
 
 fn main() -> Int64 {
-    shown(Gpu.open() ?? Cpu.threads())
+    await shown(Gpu.open() ?? Cpu.threads())
     return 0
 }

@@ -261,7 +261,11 @@ unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
 /// Calls the function of a C library that `request` holds the address of, with the two arguments
 /// after it, and returns once it did, as `wasi_foreign.c` does for a native program.
 pub fn wait(request: &[u8]) {
-    let word = |k: usize| request.get(8 * k..8 * k + 8).map(|b| b.try_into().expect("8 bytes"));
+    let word = |k: usize| {
+        request
+            .get(8 * k..8 * k + 8)
+            .map(|b| b.try_into().expect("8 bytes"))
+    };
     let (Some(f), Some(of), Some(number)) = (word(0), word(1), word(2)) else {
         return;
     };

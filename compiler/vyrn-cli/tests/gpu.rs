@@ -248,6 +248,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("checks.vyrn", 3, 0, "error: "),
         ("jobs.vyrn", 5, 0, ""),
         ("started.vyrn", 8, 0, ""),
+        ("waits.vyrn", 12, 0, "error: division by zero"),
         ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
         ("wide.vyrn", 5, 3, ""),
@@ -669,9 +670,9 @@ fn a_gpu_tells_its_limits_and_names_the_one_a_kernel_passes() {
     }
     let takes = largest / 8 * 8 + 8;
     for work in [
-        "print(\"\\{gpu.fill(n, i -> i).length}\")",
-        "let mut xs = Cpu.threads().fill(n, i -> i)\n    parallel i in gpu.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
-        "let mut xs = Cpu.threads().fill(n, i -> i)\n    let all = DeviceGroup.of([gpu])\n    \
+        "print(\"\\{(await gpu.fill(n, i -> i)).length}\")",
+        "let mut xs = await Cpu.threads().fill(n, i -> i)\n    parallel i in gpu.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+        "let mut xs = await Cpu.threads().fill(n, i -> i)\n    let all = DeviceGroup.of([gpu])\n    \
          parallel i in all.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
     ] {
         let (printed, errors) = run(work);
@@ -680,6 +681,46 @@ fn a_gpu_tells_its_limits_and_names_the_one_a_kernel_passes() {
             "error: the GPU did not run a kernel: an array takes {takes} bytes, and {name} allows {largest} in one array"
         );
         assert!(errors.starts_with(&says), "{work}: {errors}");
+    }
+}
+
+/// A program prints the same whether a device reads the program's memory where it is or a copy,
+/// and only the first takes fewer bytes.
+#[test]
+#[ignore = "needs a Vulkan driver (scripts/ci/gpu.sh)"]
+fn a_device_that_shares_memory_gives_what_one_with_copies_gives() {
+    let run = |name: &str, share: &str| {
+        let out = (vyrn().arg("run").arg(program(name)))
+            .envs([
+                ("VYRN_GPU", gpu::devices()[0].0.as_str()),
+                ("VYRN_GPU_LOG", "1"),
+            ])
+            .env("VYRN_GPU_SHARE", share)
+            .output()
+            .expect("vyrn run");
+        let log = norm(&out.stderr);
+        let words: Vec<&str> = log.split(|c| c == ' ' || c == '\n').collect();
+        let bytes = words
+            .windows(3)
+            .filter(|w| w[0] == "copied" && w[2] == "bytes");
+        let copied: u64 = bytes.map(|w| w[1].parse::<u64>().unwrap()).sum();
+        let said: Vec<&str> = log.lines().filter(|l| !l.starts_with("gpu: ")).collect();
+        (
+            (norm(&out.stdout), said.join("\n"), out.status.code()),
+            copied,
+        )
+    };
+    for name in [
+        "waits.vyrn",
+        "arrays.vyrn",
+        "shrinks.vyrn",
+        "kept.vyrn",
+        "started.vyrn",
+    ] {
+        let (copies, all) = run(name, "0");
+        let (shares, few) = run(name, "1");
+        assert_eq!(shares, copies, "{name}");
+        assert!(few <= all, "{name}: {few} of {all} bytes");
     }
 }
 
@@ -694,7 +735,7 @@ fn a_started_kernel_that_fails_a_check_stops_at_finish() {
                import { Kernels } from \"std/kernels\"\n\nfn main() -> Int64 {\n    \
                let Some(dev) = Gpu.open() else { return 9 }\n    let xs = [5, 2, 0]\n    \
                let last = dev.start(3, i -> 10 / xs[i])\n    print(\"started\")\n    \
-               return last.finish()[0]\n}\n";
+               return (await last.finish())[0]\n}\n";
     std::fs::write(&file, src).unwrap();
     let out = (vyrn().arg("run").arg(&file))
         .env("VYRN_GPU", &gpu::devices()[0].0)
@@ -704,10 +745,7 @@ fn a_started_kernel_that_fails_a_check_stops_at_finish() {
     assert_eq!(norm(&out.stdout), "started\n");
     assert_eq!(out.status.code(), Some(1));
     let said = norm(&out.stderr);
-    assert!(
-        said.starts_with("error: a kernel that `start` ran failed a check"),
-        "{said}"
-    );
+    assert!(said.starts_with("error: division by zero"), "{said}");
 }
 
 #[test]
@@ -731,7 +769,7 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
         let src = format!(
             "import {{ {open} }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
              fn main() -> Int64 {{\n    let Some(dev) = {open}.open{given}() else {{ return 1 }}\n    \
-             return dev.fill(9, i -> {of}(i) + {of}(i)).length\n}}\n"
+             return (await dev.fill(9, i -> {of}(i) + {of}(i))).length\n}}\n"
         );
         let file = dir.join("twice.vyrn");
         std::fs::write(&file, src).unwrap();
@@ -775,7 +813,7 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
         "import { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\n\
          import { toFloat16 } from \"std/narrow\"\nfn main() -> Int64 {\n    \
          let Some(dev) = Gpu.open<Float16>() else { return 1 }\n    \
-         return dev.fill(9, i -> toFloat16(0.5) + toFloat16(0.25)).length\n}\n",
+         return (await dev.fill(9, i -> toFloat16(0.5) + toFloat16(0.25))).length\n}\n",
     )
     .unwrap();
     let taken: Vec<bool> = (modules(&dir, &file, &[]).iter())
@@ -804,7 +842,7 @@ fn a_page_has_no_gpu_and_builds() {
             "import {{ Gpu }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
              {import}\nexport extern fn go() -> Int64 {{\n    \
              let Some(dev) = Gpu.open() else {{ return 7 }}\n{more}    \
-             return dev.fill(9, i -> i)[8]\n}}\n"
+             return (await dev.fill(9, i -> i))[8]\n}}\n"
         );
         let file = dir.join(name);
         std::fs::write(&file, src).unwrap();
@@ -861,7 +899,7 @@ fn a_gpu_keeps_the_operators_of_a_file_with_the_name_of_one_of_std() {
         .output()
         .expect("the program runs");
     let log = norm(&out.stderr);
-    assert_eq!(log.matches(" ran 3 lanes").count(), 2, "{log}");
+    assert_eq!(log.matches(" started 3 lanes").count(), 2, "{log}");
     assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
 }
 
@@ -894,8 +932,10 @@ fn own_narrow() -> Scratch {
          fn tripled(i: Int64) -> UInt32 {\n    \
          return (Float16 { v: UInt32(i) } + Float16 { v: 5 }).v\n}\n\n\
          fn main() -> Int64 {\n    \
-         let halves = (Gpu.open<Half>() ?? Cpu.threads()).fill(3, tripled)\n    \
-         let plain = (Gpu.open() ?? Cpu.threads()).fill(3, tripled)\n    \
+         let half = Gpu.open<Half>() ?? Cpu.threads()\n    \
+         let whole = Gpu.open() ?? Cpu.threads()\n    \
+         let halves = await half.fill(3, tripled)\n    \
+         let plain = await whole.fill(3, tripled)\n    \
          print(\"\\{halves} \\{plain}\")\n    return 0\n}\n",
     )
     .unwrap();

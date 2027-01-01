@@ -71,12 +71,12 @@ fn compare<D: Kernels, R: Eq>(dev: D, name: String, n: Int64, f: fn(Int64) -> R 
     let mut threads: Array<Int64> = []
     let mut one: Array<Int64> = []
     let start = monotonic().toNanos()
-    let ready = dev.fill(n, f)
+    let ready = await dev.fill(n, f)
     let first = (monotonic().toNanos() - start) / 1000
     let mut same = true
     for turn in 0..11 {
         let a = monotonic().toNanos()
-        let x = dev.fill(n, f)
+        let x = await dev.fill(n, f)
         let b = monotonic().toNanos()
         let y = cpu.fill(n, f)
         let c = monotonic().toNanos()
@@ -101,7 +101,7 @@ fn sums<D: Kernels>(dev: D, n: Int64) {
     let mut same = true
     for turn in 0..11 {
         let a = monotonic().toNanos()
-        let x = dev.reduce(xs, turn, (a, b) -> a + b)
+        let x = await dev.reduce(xs, turn, (a, b) -> a + b)
         let b = monotonic().toNanos()
         let y = cpu.reduce(xs, turn, (a, b) -> a + b)
         let c = monotonic().toNanos()
@@ -128,17 +128,17 @@ fn chain<D: Kernels>(dev: D, n: Int64) {
     let mut same = true
     for turn in 0..11 {
         let t0 = monotonic().toNanos()
-        let mut a = dev.fill(n, i -> i * 7919 % 100003)
+        let mut a = await dev.fill(n, i -> i * 7919 % 100003)
         for step in 0..10 {
-            a = dev.fill(n, i -> mixed(a[(i + n - 1) % n], a[i], a[(i + 1) % n]))
+            a = await dev.fill(n, i -> mixed(a[(i + n - 1) % n], a[i], a[(i + 1) % n]))
         }
-        let x = dev.reduce(a, turn, (a, b) -> a + b)
+        let x = await dev.reduce(a, turn, (a, b) -> a + b)
         let t1 = monotonic().toNanos()
-        let mut b = dev.keep(n, i -> i * 7919 % 100003)
+        let mut b = await dev.keep(n, i -> i * 7919 % 100003)
         for step in 0..10 {
-            b = dev.keep(n, i -> mixed(b[(i + n - 1) % n], b[i], b[(i + 1) % n]))
+            b = await dev.keep(n, i -> mixed(b[(i + n - 1) % n], b[i], b[(i + 1) % n]))
         }
-        let y = dev.reduceKept(b, turn, (a, b) -> a + b)
+        let y = await dev.reduceKept(b, turn, (a, b) -> a + b)
         let t2 = monotonic().toNanos()
         copied.push(t1 - t0)
         kept.push(t2 - t1)
@@ -168,12 +168,12 @@ fn colours<D: Kernels>(dev: D, n: Int64) {
     let mut same = true
     for turn in 0..11 {
         let a = monotonic().toNanos()
-        let all = dev.fill(n, colour)
+        let all = await dev.fill(n, colour)
         let b = monotonic().toNanos()
-        let red = dev.fill(n, i -> colour(i).red)
-        let green = dev.fill(n, i -> colour(i).green)
-        let blue = dev.fill(n, i -> colour(i).blue)
-        let alpha = dev.fill(n, i -> colour(i).alpha)
+        let red = await dev.fill(n, i -> colour(i).red)
+        let green = await dev.fill(n, i -> colour(i).green)
+        let blue = await dev.fill(n, i -> colour(i).blue)
+        let alpha = await dev.fill(n, i -> colour(i).alpha)
         let c = monotonic().toNanos()
         whole.push(b - a)
         parts.push(c - b)
@@ -273,9 +273,9 @@ fn loops<D: Kernels>(dev: D, n: Int64) {
 /// One turn of the work, with its times under `who`.
 fn worked<D: Kernels>(dev: D, xs: Array<Int64>, n: Int64, who: Int64, times: modify Array<Array<Int64>>) -> Int64 {
     let start = monotonic().toNanos()
-    let a = dev.fill(n, collatz)
+    let a = await dev.fill(n, collatz)
     let filled = monotonic().toNanos()
-    let b = dev.map(xs, x -> collatz(x))
+    let b = await dev.map(xs, x -> collatz(x))
     let mapped = monotonic().toNanos()
     let mut counts = oneFill(256, i -> 0)
     parallel i in dev.lanes(n) {
@@ -299,7 +299,7 @@ fn shared(one: Gpu, all: DeviceGroup<Gpu>, n: Int64) {
     for k in 0..6 { times.push([]) }
     let mut same = true
     for turn in 0..11 {
-        if worked(one, xs, n, 0, times) != worked(all, xs, n, 1, times) { same = false }
+        if await worked(one, xs, n, 0, times) != await worked(all, xs, n, 1, times) { same = false }
     }
     let names = ["fill", "map", "parallel"]
     for k in 0..3 {
@@ -313,10 +313,10 @@ fn main() -> Int64 {
     let sizes: Array<Int64> = [1000, 4000, 16000, 64000, 256000, 1000000, 4000000]
     if let Some(dev) = Gpu.open() {
         for n in sizes {
-            compare(dev, "cheap", n, i -> i * k + 1)
-            compare(dev, "collatz", n, collatz)
-            sums(dev, n)
-            chain(dev, n)
+            await compare(dev, "cheap", n, i -> i * k + 1)
+            await compare(dev, "collatz", n, collatz)
+            await sums(dev, n)
+            await chain(dev, n)
             loops(dev, n)
         }
     } else {
@@ -326,13 +326,13 @@ fn main() -> Int64 {
     if gpus.length > 1 {
         print("\{gpus.length} GPUs")
         let all = DeviceGroup.of(gpus)
-        for n in sizes { shared(gpus[0], all, n) }
-        shared(gpus[0], all, 16000000)
+        for n in sizes { await shared(gpus[0], all, n) }
+        await shared(gpus[0], all, 16000000)
     }
     if let Some(dev) = Gpu.open<Float32>() {
         for n in sizes {
-            compare(dev, "mandelbrot", n, mandel)
-            colours(dev, n)
+            await compare(dev, "mandelbrot", n, mandel)
+            await colours(dev, n)
         }
     } else {
         print("no GPU that computes Float32 exactly")

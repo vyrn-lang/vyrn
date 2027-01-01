@@ -454,7 +454,8 @@ fn compile_linked(
     let serves = reaches(vyrn_frontend::effects::Effect::Socket);
     let replied = serves
         || reaches(vyrn_frontend::effects::Effect::Net)
-        || reaches(vyrn_frontend::effects::Effect::Process);
+        || reaches(vyrn_frontend::effects::Effect::Process)
+        || waits.is_some() && reaches(vyrn_frontend::effects::Effect::Device);
 
     let module = match link {
         Some(l) => Module::in_memory((session::IMPORTS, "memory"), l.base, imports),
@@ -536,6 +537,7 @@ fn compile_linked(
         sigs: HashMap::new(),
         turns_run: None,
         devices: Default::default(),
+        device_state: Default::default(),
         device_code: !program.host.gen && !program.host.no_c,
         rt,
         gen,
@@ -2239,6 +2241,8 @@ struct Base<'a> {
     /// Which loops a device's lanes may run.
     /// Found for the first `parallel` loop, because it reads the body of every function.
     devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
+    /// [`vyrn_lower::World::device_state`].
+    device_state: std::sync::OnceLock<std::collections::BTreeSet<vyrn_frontend::ast::Name>>,
     /// Whether the module may call the C of a device's host. Where it may not, no device runs a
     /// lane ([`vyrn_frontend::ast::Host`]).
     device_code: bool,
@@ -2375,6 +2379,8 @@ const SPAN_RESULTS: i32 = 1;
 const SPAN_CHANGED: i32 = 2;
 /// Added to either where an element has several parts, which a kernel stores one by one.
 const SPAN_PARTS: i32 = 1 << 16;
+/// The bit of the role of an array that other code may write while the kernel runs.
+const SPAN_LOOSE: u32 = 17;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -15203,6 +15209,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::LocalGet(xs));
                     ty
                 }
+                Away::About => self.core_arg(m, b, "a device's hold", args, 1, None, line)?,
                 Away::Forget => Type::Unit,
             });
         }
@@ -15272,8 +15279,93 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::End);
                 Type::Bool
             }
+            Away::About => {
+                let table = self.core_arg(m, b, "a device's hold", args, 1, None, line)?;
+                let (work, words) = (b.local(ValType::I32), b.local(ValType::I32));
+                b.ins(&Instruction::LocalSet(work));
+                arr_data(b, work);
+                b.ins(&Instruction::LocalSet(words));
+                let number = b.local(ValType::I32);
+                b.ins(&Instruction::I32Const(
+                    (STATICS_LIMIT + MEMORY_NUMBER) as i32,
+                ))
+                .ins(&Instruction::LocalSet(number));
+                for (k, l) in [
+                    (0, words),
+                    (WORK_HEAD - 1, number),
+                    (WORK_HEAD, from),
+                    (WORK_HEAD + 1, bytes),
+                ] {
+                    b.ins(&Instruction::LocalGet(words))
+                        .ins(&Instruction::LocalGet(l))
+                        .ins(&Instruction::I32Store(word_at(4 * k)));
+                }
+                // The first host that answers is the last one asked.
+                b.ins(&Instruction::Block(BlockType::Empty));
+                for host in &hosts {
+                    b.ins(&Instruction::LocalGet(work))
+                        .ins(&Instruction::Call(*host))
+                        .ins(&Instruction::BrIf(0));
+                }
+                b.ins(&Instruction::End).ins(&Instruction::LocalGet(work));
+                table
+            }
             Away::Ask => unreachable!(),
         })
+    }
+
+    /// Pushes whether the array at the local `xs`, whose elements are `elem`, may be module state
+    /// that other code writes while the program waits. One inside an element of the state counts
+    /// wherever it is; one that the state holds by itself or in a record is found by its address.
+    fn is_state(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        xs: u32,
+        elem: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        use vyrn_frontend::core::Place as At;
+        let cx = self.cx;
+        let elem = cx.resolve(elem);
+        let (mut alone, mut inside) = (Vec::new(), Vec::new());
+        let read = (cx.device_state).get_or_init(|| cx.world.device_state());
+        for g in (cx.program.globals.iter()).filter(|g| g.mutable && read.contains(g.name.as_str()))
+        {
+            let Some((_, ty)) = cx.globals.get(&g.name) else {
+                continue;
+            };
+            for (path, leaf) in vyrn_lower::verdict::leaves(ty, cx.types) {
+                let leaf = cx.resolve(&leaf);
+                match leaf.array_of() {
+                    Some(of) => {
+                        alone.push((g.name.clone(), path));
+                        inside.push(of.clone());
+                    }
+                    None => inside.push(leaf),
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        while let Some(t) = inside.pop() {
+            let t = cx.resolve(&t);
+            if t.array_of().is_some_and(|of| cx.resolve(of) == elem) {
+                b.ins(&Instruction::I32Const(1));
+                return Ok(());
+            }
+            if seen.insert(t.clone()) {
+                inside.extend(t.children().cloned());
+            }
+        }
+        b.ins(&Instruction::I32Const(0));
+        for (name, path) in alone {
+            let at = (path.iter()).fold(At::Global(name), |p, f| At::Field(Box::new(p), f.clone()));
+            self.core_read(m, b, &at, line)?;
+            b.ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::I32Eq)
+                .ins(&Instruction::I32Or);
+        }
+        Ok(())
     }
 
     /// The index of the library's function `t` that hosts a device.
@@ -15577,8 +15669,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return Ok(());
         }
         // The spans: the slots, the results, then each array. The first lane is 0, and no lane
-        // has failed.
-        let slots = b.alloc(8 * (types.len() as u32 + 3), 8);
+        // has failed: the last two slots are for the text a failed check prints and its number.
+        let slots = b.alloc(8 * (types.len() as u32 + 4), 8);
         let arrays = types.iter().filter(|t| self.cx.resolve(t).is_seq()).count() as u32;
         let (work, words) = self.work(b, Asked::Run, 1 + u32::from(results.is_some()) + arrays);
         let spans = words + 4 * WORK_HEAD;
@@ -15622,7 +15714,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     0 => 0,
                     is => is | self.span_parts(&w.elem),
                 };
-                word(b, span + 8, &|b| _ = b.ins(&Instruction::I32Const(is)));
+                let loose = b.local(ValType::I32);
+                // A loop is done before the program goes on.
+                match (results.is_some(), self.cx.resolve(t).array_of()) {
+                    (true, Some(of)) => self.is_state(m, b, w.data, &of.clone(), line)?,
+                    (lent, _) => _ = b.ins(&Instruction::I32Const(lent.into())),
+                }
+                b.ins(&Instruction::LocalSet(loose));
+                word(b, span + 8, &|b| {
+                    b.ins(&Instruction::LocalGet(loose))
+                        .ins(&Instruction::I32Const(SPAN_LOOSE as i32))
+                        .ins(&Instruction::I32Shl)
+                        .ins(&Instruction::I32Const(is))
+                        .ins(&Instruction::I32Or);
+                });
                 bound += 1;
                 continue;
             }
@@ -15640,9 +15745,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         long(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
         long(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
         long(b, lane + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
+        long(b, lane + 24, &|b| _ = b.ins(&Instruction::I64Const(0)));
         word(b, spans, &|b| _ = b.slot(slots));
         word(b, spans + 4, &|b| {
-            b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 3)));
+            b.ins(&Instruction::I32Const(8 * (types.len() as i32 + 4)));
         });
         word(b, spans + 8, &|b| _ = b.ins(&Instruction::I32Const(0)));
         if let Some((out, size, is)) = results {
@@ -20682,6 +20788,7 @@ mod tests {
             sigs: HashMap::new(),
             turns_run: None,
             devices: Default::default(),
+            device_state: Default::default(),
             device_code: true,
             gen: None,
             generics: HashMap::new(),

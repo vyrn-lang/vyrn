@@ -1961,6 +1961,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("arrayHome", Spec::Away(Away::Home)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
+            op("arrayAsk", Spec::Away(Away::About)),
             routed(
                 "fs$textAt",
                 "runtime$readFileV",
@@ -2165,6 +2166,9 @@ pub enum Away {
     Count,
     /// Ends the device's hold.
     Forget,
+    /// A table of words about the array, which each device's host reads and may change until one
+    /// answers.
+    About,
     /// The array itself, a table of words the library's host has read and may have changed. It
     /// names no array a device holds.
     Ask,

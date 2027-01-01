@@ -103,7 +103,7 @@ fn bumped(dev: Device, n: Int64) -> Int64 {
 
 /// Arrays of a length in their type, and one the device holds.
 fn held(dev: Device, n: Int64) -> Int64 {
-    let far = dev.keep(n + 6, i -> i * i)
+    let far = await dev.keep(n + 6, i -> i * i)
     let mut four: Array<Int64, 4> = [1, 2, 3, 4]
     parallel i in dev.lanes(4) { four[i] = four[i] * n + far[i + 2] + far.length }
     return four[0] * 1000003 + four[3]
@@ -111,13 +111,13 @@ fn held(dev: Device, n: Int64) -> Int64 {
 
 fn all(dev: Device) {
     for n in [0, 1, 5, 64, 1000] {
-        print("\{n} \{stencil(dev, n)} \{picture(dev, n % 60)} \{small(dev, n)} \{bodies(dev, n)} \{pairs(dev, n)} \{bumped(dev, n)} \{held(dev, n)}")
+        print("\{n} \{stencil(dev, n)} \{picture(dev, n % 60)} \{small(dev, n)} \{bodies(dev, n)} \{pairs(dev, n)} \{bumped(dev, n)} \{await held(dev, n)}")
     }
 }
 
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
-    all(dev)
+    await all(dev)
     // Lane 3 divides by zero, so the arrays are what the turns before it leave.
     let by = [1, 2, 3, 0, 5]
     let mut out = nums(5)

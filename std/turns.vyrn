@@ -1,7 +1,7 @@
 /// Runs of a loop's turns on several CPU threads.
 
 import { panic } from "std/assert"
-import { malloc } from "std/runtime"
+import { malloc, stop } from "std/runtime"
 import { load32, store32 } from "std/mem"
 import { blockEnd, landing, sendImage, setAside, putBack, waitFor, hands } from "std/par"
 
@@ -72,7 +72,7 @@ let textKnown = 4
 let textLength = 5
 let textAt = 6
 
-export to "std/gpu" fn textEnd() -> Int64 {
+export to "std/kernels", "std/gpu" fn textEnd() -> Int64 {
     return 70
 }
 
@@ -88,9 +88,12 @@ export to "std/gpu" fn textOf(table: Array<Int32>) -> Option<String> {
     return Some(String.fromBytesOr(bytes, "?"))
 }
 
-/// Ends a program whose device ran no lane of a kernel no lane of which failed. The host wrote
-/// why into `table`.
+/// Ends a program whose kernel gave no result. The host wrote why into `table`: what a failed
+/// check prints, or why the device did not run it.
 export to "std/kernels", "std/gpu" fn unrun(table: Array<Int32>) {
     let why = textOf(table) ?? "its library does not say why"
+    if table[textKnown] == 2 {
+        stop(why)
+    }
     panic("the GPU did not run a kernel: \{why}")
 }

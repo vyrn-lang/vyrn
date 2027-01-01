@@ -43,6 +43,6 @@ fn main() -> Int64 {
     totals(dev, 100000)
     bits(dev, 100000)
     stores(dev, 100000)
-    print("\{dev.fill(100000, i -> UInt8(i % 256))[99999]}")
+    print("\{(await dev.fill(100000, i -> UInt8(i % 256)))[99999]}")
     return 0
 }

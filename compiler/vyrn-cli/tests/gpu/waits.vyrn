@@ -1,0 +1,85 @@
+// Other code changes module state, and drops a kept array, while a kernel that reads it runs.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels, Started } from "std/kernels"
+import { join } from "std/task"
+
+type World = { heights: Array<Int64>, widths: Array<Int64> }
+
+let mut flat: Array<Int64> = []
+let mut world: World = World { heights: [], widths: [5] }
+let mut rows: Array<Array<Int64>> = []
+
+fn heavy(x: Int64) -> Int64 {
+    let mut y = x
+    for i in 0..200 {
+        y = (y * 31 + 7) % 1000003
+    }
+    return y
+}
+
+fn spoil() {
+    for i in 0..flat.length {
+        flat[i] = -1
+        world.heights[i] = -1
+        rows[0][i] = -1
+    }
+    flat = [1]
+    world.heights = [1]
+    rows = []
+}
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s += x
+    }
+    return s
+}
+
+fn one(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    return sum(await dev.fill(n, i -> heavy(flat[i])))
+}
+
+fn two(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    return sum(await dev.fill(n, i -> heavy(world.heights[i])))
+}
+
+fn three(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    return sum(await dev.map(rows[0], x -> heavy(x)))
+}
+
+/// The kept array ends with this function, and a lane divides by its one zero.
+fn begin<D: Kernels>(dev: D, n: Int64) -> Started<Int64> {
+    let kept = await dev.keep(n, i -> if i == 70001 { 0 } else { i + 1 })
+    return dev.start(n, i -> 100 / kept[i] + kept[(i * 7) % n])
+}
+
+fn main() -> Int64 {
+    let n = 200000
+    for i in 0..n {
+        flat.push(i)
+        world.heights.push(i + 1)
+    }
+    rows.push(flat.copy())
+    let a = fork one(n)
+    let b = fork two(n)
+    let c = fork three(n)
+    spoil()
+    print("\{await join(a)}")
+    print("\{await join(b)}")
+    print("\{await join(c)}")
+    let dev = Gpu.open() ?? Cpu.threads()
+    let started = await begin(dev, n)
+    for k in 0..3 {
+        let over = await dev.keep(n, i -> i + 5)
+        if over[0] != 5 {
+            print("wrong")
+        }
+    }
+    print("\{(await started.finish()).length}")
+    return 0
+}

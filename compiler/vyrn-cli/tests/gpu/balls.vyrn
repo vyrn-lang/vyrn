@@ -16,13 +16,13 @@ fn step(b: modify Ball) {
 
 fn main() -> Int64 {
     let dev = Gpu.open<Float32>() ?? Cpu.threads()
-    let mut balls = dev.fill(70, i -> Ball { x: Float32(i) * 0.25, v: 1.5, hits: 0 })
+    let mut balls = await dev.fill(70, i -> Ball { x: Float32(i) * 0.25, v: 1.5, hits: 0 })
     parallel i in dev.lanes(balls.length) {
         for turn in 0..9 { step(balls[i]) }
         if i % 5 == 0 { balls[i] = Ball { x: 1.0, v: balls[i].x, hits: 9 } }
     }
     for b in balls { print("\{b.x} \{b.v} \{b.hits}") }
-    let far = dev.reduce(balls, Ball { x: 0.0, v: 0.0, hits: 0 }, (a, b) -> if b.x > a.x { b } else { a })
+    let far = await dev.reduce(balls, Ball { x: 0.0, v: 0.0, hits: 0 }, (a, b) -> if b.x > a.x { b } else { a })
     print("\{far.x} \{far.v} \{far.hits}")
     return 0
 }

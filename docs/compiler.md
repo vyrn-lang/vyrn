@@ -1129,8 +1129,9 @@ It calls `host` with a table of words in its frame (`Fn_::work`), which says whe
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
 size, where the memory's number is, and then for each binding its address, its length and
 its role: read, results, or changed in place (`std/c/gpu.h`), with a bit for elements a
-kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies. `how` is 0 where the results
-come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
+kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies, and a bit
+for an array that other code may write while the kernel runs. `how` is 0 where the program stands
+still until the results are back, 1 for `keep`, 2 for `start` and 3 for `fill`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
 `Gpu.open<Float32>()` run a kernel of one lane and answer `None` on it, so a program
@@ -1152,10 +1153,26 @@ element. The results reach the program's memory after the last part, or not at a
 if a lane failed.
 
 A lane that fails a check leaves every function it is in, writes no result and
-sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
-the lanes in order on the CPU, so the first that fails prints its message there.
-Where none fails, no device ran the kernel. `fill` then asks the host why (`Asked::Why`) and
-panics with the text it writes into the table. The emitter asks the same for a `parallel` loop.
+sets the last slots: that it failed, the text of the check and the number the text shows. The
+text stands in the module (`Fail` of `std/fncode`, `OpString`). To name the first lane that
+failed, `gpu.c` runs halves of the lanes again over the arrays the kernel read (`name_check`). `fill` then
+asks the host why there is no result (`Asked::Why`) and ends with the text it writes into the
+table: what the check prints, or why no device ran the kernel. The CPU runs no lane again,
+because module state may have changed since. A failed `parallel` loop runs in order on the CPU.
+
+With `how` 1 to 3 the intrinsic answers at once, and `came` of `std/kernels` waits. Its
+`arrayAsk(xs, work)` passes the host a table with the block of `xs` in it, and the host goes
+one step towards the elements (`VYRN_ASKED_NEXT`). It answers with a function of C to wait for, and
+`hostForeign` calls that on a thread of the host. `gpu.c` has one timeline semaphore per device,
+whose value counts the jobs that ended, and the function waits for a value of it. Before that
+`gpu.c` waits up to 100 microseconds itself (`is_slow`), since a thread costs more than a short kernel.
+
+A device may read and write an array where it is (`lend` in `gpu.c`) only if nothing else
+writes it until the kernel ends. Whether an array is module state is known at run time alone,
+as a function gets it as an argument: `Fn_::is_state` compares its address with those of the arrays
+in the program's `let mut` state (`World::device_state`). `malloc` starts the elements of an array of 64 KiB or
+more at a multiple of 64. Vulkan allows a driver to ask for up to 256 (`minStorageBufferOffsetAlignment`),
+and an array that starts elsewhere is copied.
 
 `std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
 compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
@@ -1177,7 +1194,7 @@ elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. With `how` 2 the array is away too, and the host
+kernel still copies nothing. With `how` 2 and 3 the array is away too, and the host
 waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
 number asks nothing. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
@@ -1284,7 +1301,7 @@ calls it through `dlopen`, one call at a time.
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/httpclient.page`),
-`hostSocket` (`std/net`), `hostTls` (`std/tls`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/net`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is

@@ -13,7 +13,7 @@ protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
 protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
 
 let dev = Gpu.open() ?? Cpu.threads()
-let weights = dev.fill(1000000, i -> weigh(xs, k, i))
+let weights = await dev.fill(1000000, i -> weigh(xs, k, i))
 ```
 
 - Code asks for the protocol it needs: `fn infer<D: Tensors>(dev: D, ..)`. A
@@ -35,10 +35,10 @@ let gpus = Gpu.all()                       // the best first
 print(gpus[0].info().name)
 let a = gpus[0].start(n, i -> weigh(xs, i))   // returns at once
 let b = gpus[1].start(n, i -> price(ys, i))
-let (weights, prices) = (a.finish(), b.finish())
+let (weights, prices) = (await a.finish(), await b.finish())
 
 let both = DeviceGroup.of(gpus)            // a device of its own, for one long kernel
-let all = both.fill(n, i -> weigh(xs, i))
+let all = await both.fill(n, i -> weigh(xs, i))
 ```
 
 - `info()` is what the driver says of one GPU: its name, kind, maker, driver, memory and
@@ -52,6 +52,33 @@ let all = both.fill(n, i -> weigh(xs, i))
   copies each array it writes to all of them and back.
 - A `DeviceArray` is on the GPU that made it, and `keep` and `send` on a group put it on
   each. A kernel on another GPU gets it copied once, through the program's memory.
+
+## A call waits, and the program goes on
+
+Each call that waits for a kernel is marked `await`, on the CPU too, so one program has one
+text for every device. Other tasks run while the kernel does:
+
+```vyrn
+let a = fork part(gpus[0], 0, half)        // `part` awaits a `fill` of its own
+let b = fork part(gpus[1], half, half)
+let first = await join(a)
+let second = await join(b)
+```
+
+- A kernel sees each array as it was at the call, although another task may change module
+  state while the kernel runs. An array of `let mut` state is therefore copied for the device.
+- Any other array is lent: nothing writes or frees it until the kernel ends, so a device may
+  read it where it is. A GPU with memory of its own gets a copy. One that uses the program's memory
+  reads an array of 64 KiB or more in place, and writes its results there
+  (`VK_EXT_external_memory_host`). `VYRN_GPU_SHARE=0` copies every array, and `1` shares
+  each that the device can read, on any GPU.
+- `start` does not wait, so all its arrays are copied.
+- A cancelled task waits for its kernel before it frees what the kernel uses.
+- A `parallel` loop, and the first read of a kept array, do not wait: the program stands still. So
+  it does in C while a group shares the lanes of a kernel.
+
+128 MB read and 128 MB written by one kernel on Mesa's lavapipe with 4 cores, a GPU in
+software, took 53 ms shared and 73 to 81 ms copied on 2027-01-01. No integrated GPU was measured.
 
 ## What a kernel may run
 
@@ -86,9 +113,9 @@ chain of kernels nothing in between is read by the program, so `keep` leaves the
 result there:
 
 ```vyrn
-let a = dev.keep(n, i -> i * i)
-let b = dev.keep(n, i -> a[i] + a[(i + 1) % n])  // reads `a` where it is
-let sum = dev.reduceKept(b, 0, (x, y) -> x + y)
+let a = await dev.keep(n, i -> i * i)
+let b = await dev.keep(n, i -> a[i] + a[(i + 1) % n])  // reads `a` where it is
+let sum = await dev.reduceKept(b, 0, (x, y) -> x + y)
 print("\{sum} \{b[0]}")                          // `b` comes back here, once
 ```
 

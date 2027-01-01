@@ -15203,7 +15203,10 @@ fn copied_types(top: &Body) -> Vec<Type> {
         out.extend((held.filter(|i| !i.copies.is_empty())).map(|i| i.ty.clone()));
         if b.names.iter().any(|i| !i.copies.is_empty()) {
             for (s, _) in rows(&b.stmts) {
-                let St::Loop { lanes: Some(at), .. } = s else {
+                let St::Loop {
+                    lanes: Some(at), ..
+                } = s
+                else {
                     continue;
                 };
                 let outline = crate::lanes::outline(b, *at);

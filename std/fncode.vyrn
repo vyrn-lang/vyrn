@@ -140,8 +140,9 @@ export type Again = {}
 /// Leaves the function with a value for each of its results.
 export type Return = { export values: Array<Int64> }
 
-/// Ends this run of the entry: a check failed. The program finds out which.
-export type Fail = {}
+/// Ends this run of the entry: a check failed. The program prints `text`, then the value `number`,
+/// if there is one, in decimal, and then `rest`.
+export type Fail = { export text: String, export number: Option<Int64>, export rest: String }
 
 export type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
 

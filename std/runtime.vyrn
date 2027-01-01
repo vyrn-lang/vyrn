@@ -2212,6 +2212,11 @@ export fn trapV(msg: Int32) {
     trap(msg + 16, Int32(load64At(msg, "Array.len")))
 }
 
+// Ends the program with what a check that failed on a device prints, its site included.
+export fn stop(says: String) {
+    panic(says)
+}
+
 /// `trapAt(rule, v, table)`: the trap table's row `rule`, with `v` between the
 /// halves of a row that has one. `table` is eight rows
 /// of two addresses laid out from `vyrn_frontend::trap::Rule`: the wording

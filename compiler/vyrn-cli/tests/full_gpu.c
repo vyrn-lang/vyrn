@@ -15,7 +15,7 @@ static const VkResult OUT_OF_DEVICE_MEMORY = (VkResult)-2;
 static PFN_vkGetInstanceProcAddr real;
 static PFN_vkGetDeviceProcAddr device_function;
 static PFN_vkAllocateDescriptorSets allocate;
-static PFN_vkGetFenceStatus fence_status;
+static PFN_vkGetSemaphoreCounterValue jobs_done;
 static VkDevice first;
 static int refused;
 
@@ -30,15 +30,16 @@ static VkResult VKAPI_PTR allocate_until_full(VkDevice device, const VkDescripto
 }
 
 /* `gpu.c` asks this only where two devices run. */
-static VkResult VKAPI_PTR status_after_a_refusal(VkDevice device, VkFence fence) {
-    return device == first && !refused ? VK_NOT_READY : fence_status(device, fence);
+static VkResult VKAPI_PTR done_after_a_refusal(VkDevice device, VkSemaphore semaphore, uint64_t* count) {
+    *count = 0;
+    return device == first && !refused ? VK_SUCCESS : jobs_done(device, semaphore, count);
 }
 
 static PFN_vkVoidFunction VKAPI_PTR of_device(VkDevice device, const char* name) {
     PFN_vkVoidFunction f = device_function(device, name);
-    if (!strcmp(name, "vkGetFenceStatus")) {
-        fence_status = (PFN_vkGetFenceStatus)f;
-        return (PFN_vkVoidFunction)status_after_a_refusal;
+    if (!strcmp(name, "vkGetSemaphoreCounterValue")) {
+        jobs_done = (PFN_vkGetSemaphoreCounterValue)f;
+        return (PFN_vkVoidFunction)done_after_a_refusal;
     }
     if (strcmp(name, "vkAllocateDescriptorSets")) return f;
     allocate = (PFN_vkAllocateDescriptorSets)f;

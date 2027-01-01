@@ -238,7 +238,7 @@ type Module = {
     ids: Int64, floats: Bool, halves: Bool, plain: Bool, refusal: Option<Translation>,
     capabilities: Map<Int64, Bool>, known: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>,
     decorations: Array<Int64>, globals: Array<Int64>, functions: Array<Int64>,
-    buffers: Array<Buffer>, slots: Int64, failed: Int64, extended: Int64, draws: Bool, stage: Stage
+    buffers: Array<Buffer>, slots: Int64, number: Int64, failed: Int64, extended: Int64, draws: Bool, stage: Stage
 }
 
 /// What only a shader has, 0 where the module has none of it: the ids of its inputs, where the pixel
@@ -594,16 +594,28 @@ impl Module {
         return self.block([array])
     }
 
-    /// The `Bool` of an invocation that a failed check makes true.
+    /// The word of an invocation that holds the number of a failed check's text, otherwise 0.
     fn failure(modify self) -> Int64 {
         if self.failed == 0 {
-            let no = self.constant(BoolKind {}, 0)
-            let bool = self.bool()
-            let ty = self.pointer(PRIVATE(), bool)
+            let no = self.index(0)
+            let ty = self.pointer(PRIVATE(), self.held(unsigned(32)))
             self.failed = self.id()
             put(self.globals, VARIABLE(), [ty, self.failed, PRIVATE(), no])
         }
         return self.failed
+    }
+
+    /// The number of the text `says`.
+    fn said(modify self, says: String) -> Int64 {
+        let key = "text \{says}"
+        let known = self.known[key] ?? 0
+        if known > 0 {
+            return known
+        }
+        let id = self.id()
+        put(self.stage.texts, STRING(), joined([id], text(says)))
+        self.known[key] = id
+        return id
     }
 
     /// The extended instructions `GLSL.std.450`.
@@ -1132,6 +1144,23 @@ impl Frame {
         self.ins(STORE(), [to, m.index(says)])
     }
 
+    /// Leaves what a failed check prints for `gpu.c`, which runs one lane alone to read it.
+    fn stop(modify self, m: modify Module, before: String, number: Option<Int64>, rest: String) {
+        let mut says = before.copy()
+        match number {
+            Some(v) => {
+                let to = self.value(m, ACCESS_CHAIN(), m.pointer(STORAGE_BUFFER(), m.stored(int64(), 64)), [m.slots, m.index(m.number)])
+                let kind = self.values[v].kind.copy()
+                let n = self.read(m, v)
+                self.ins(STORE(), [to, self.converted(m, n, kind, int64())])
+                // `gpu.c` puts the number where the 1 is.
+                says = "\{before}\u{1}\{rest}"
+            }
+            None => {}
+        }
+        self.ins(STORE(), [m.failure(), m.index(m.said(says))])
+    }
+
     /// Leaves the function after a failed check.
     fn leave(modify self, m: modify Module) {
         self.fails = true
@@ -1142,15 +1171,17 @@ impl Frame {
         }
     }
 
-    /// Opens a block that only an invocation whose check failed runs, and answers the one after it.
-    fn failed(modify self, m: modify Module) -> Int64 {
-        let failed = self.value(m, LOAD(), m.bool(), [m.failure()])
+    /// Opens a block that only an invocation whose check failed runs. Answers the one after it, and
+    /// the number of the check's text.
+    fn failed(modify self, m: modify Module) -> (Int64, Int64) {
+        let says = self.value(m, LOAD(), m.held(unsigned(32)), [m.failure()])
+        let failed = self.truth(m, says)
         let fail = m.id()
         let pass = m.id()
         self.ins(SELECTION_MERGE(), [pass, 0])
         self.ins(BRANCH_CONDITIONAL(), [failed, fail, pass])
         self.ins(LABEL(), [fail])
-        return pass
+        return (pass, says)
     }
 
     /// `v` as an integer that orders as the float does, and whether it is a number: a device may
@@ -1583,7 +1614,7 @@ impl Frame {
         }
         let v = self.value(m, FUNCTION_CALL(), m.answers(code.fns[callee].results), joined([f], args))
         if m.failing[f] ?? false {
-            let pass = self.failed(m)
+            let (pass, _) = self.failed(m)
             self.leave(m)
             self.ins(LABEL(), [pass])
         }
@@ -1714,11 +1745,13 @@ impl Frame {
                 self.ins(if parts.length == 0 { RETURN() } else { RETURN_VALUE() }, parts)
                 return false
             }
-            Fail => {
+            Fail(before, number, rest) => {
                 if m.draws {
                     self.report(m, code)
+                    self.ins(STORE(), [m.failure(), m.index(1)])
+                } else {
+                    self.stop(m, before, number, rest)
                 }
-                self.ins(STORE(), [m.failure(), m.constant(BoolKind {}, 1)])
                 self.leave(m)
                 return false
             }
@@ -1858,7 +1891,7 @@ fn madeBy(does: Action) -> Array<Int64> {
         Leave => [],
         Again => [],
         Return(_) => [],
-        Fail => [],
+        Fail(_, _, _) => [],
     }
 }
 
@@ -1914,7 +1947,7 @@ fn meet(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>, met: m
             Leave => {}
             Again => {}
             Return(_) => {}
-            Fail => {}
+            Fail(_, _, _) => {}
         }
     }
 }
@@ -1951,7 +1984,7 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
             Leave => {}
             Again => {}
             Return(_) => {}
-            Fail => {}
+            Fail(_, _, _) => {}
         }
     }
 }
@@ -1972,9 +2005,11 @@ fn enter(m: modify Module, code: CheckedCode) -> (Int64, Int64) {
         members.push(m.stored(kind, heldBits(kind)))
         kinds.push(kind)
     }
-    // How many lanes run, and whether one failed.
+    // How many lanes run, the text of a check that failed, and the number in it.
     members.push(int)
     members.push(int)
+    m.number = members.length
+    members.push(m.stored(int64(), 64))
     m.slots = m.buffer(m.block(members), 0, true)
     let mut bound = 1
     let mut results = 0
@@ -2038,9 +2073,9 @@ fn enter(m: modify Module, code: CheckedCode) -> (Int64, Int64) {
     }
     let v = f.value(m, FUNCTION_CALL(), m.answers(code.fns[0].results), args)
     if m.failing[callee] ?? false {
-        let pass = f.failed(m)
+        let (pass, says) = f.failed(m)
         let to = f.value(m, ACCESS_CHAIN(), m.pointer(STORAGE_BUFFER(), int), [m.slots, m.index(count + 2)])
-        f.ins(ATOMIC_STORE(), [to, m.index(DEVICE_SCOPE()), m.index(0), m.index(1)])
+        f.ins(ATOMIC_STORE(), [to, m.index(DEVICE_SCOPE()), m.index(0), says])
         f.ins(RETURN(), [])
         f.ins(LABEL(), [pass])
     }
@@ -2092,7 +2127,7 @@ fn findTotals(code: CheckedCode, at: Int64, arrays: Array<Int64>, rows: Array<Ro
             Leave => {}
             Again => {}
             Return(_) => {}
-            Fail => {}
+            Fail(_, _, _) => {}
         }
     }
 }
@@ -2117,7 +2152,7 @@ fn module(floats: Bool, halves: Bool, plain: Bool) -> Module {
         ids: 0, floats: floats, halves: halves, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
-        buffers: [], slots: 0, failed: 0, extended: 0, draws: false, stage: noStage()
+        buffers: [], slots: 0, number: 0, failed: 0, extended: 0, draws: false, stage: noStage()
     }
 }
 
@@ -2172,9 +2207,6 @@ fn finish(out: modify Array<Int64>, m: modify Module, main: Int64, inputs: Array
                 }
             }
         }
-        if nativeFloat {
-            put(modes, MODULE_PROCESSED(), text("native-float"))
-        }
     }
     put(words, CAPABILITY(), [SHADER()])
     for c in m.capabilities {
@@ -2196,6 +2228,10 @@ fn finish(out: modify Array<Int64>, m: modify Module, main: Int64, inputs: Array
     put(words, MEMORY_MODEL(), [LOGICAL(), if matrices { VULKAN() } else { GLSL450() }])
     put(words, ENTRY_POINT(), joined(joined([GL_COMPUTE(), main], text("main")), inputs))
     words.append(modes)
+    words.append(m.stage.texts.copy())
+    if nativeFloat && (m.floats || m.halves) {
+        put(words, MODULE_PROCESSED(), text("native-float"))
+    }
     words.append(m.decorations.copy())
     words.append(m.globals.copy())
     words.append(m.functions.copy())
@@ -2745,7 +2781,7 @@ fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Tra
         ids: 0, floats: true, halves: false, plain: plain, refusal: None,
         capabilities: [:], known: [:], made: [:], failing: [:],
         decorations: [], globals: [], functions: [],
-        buffers: [], slots: 0, failed: 0, extended: 0, draws: true, stage: noStage()
+        buffers: [], slots: 0, number: 0, failed: 0, extended: 0, draws: true, stage: noStage()
     }
     let mut all: Array<Shader> = []
     for at in 0..code.fns.length {

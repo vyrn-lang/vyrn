@@ -677,6 +677,7 @@ impl Judged<'_> {
             u.effects = u.effects.join(*e);
             u.opens |= opens;
             u.writes.append(&mut writes);
+            u.names.extend(f.state.iter().map(|(g, _)| g.clone()));
             u.via = u.via.or(step.and_then(|j| refs.get(j)?.id));
             u.awaits_at = u.awaits_at.or(f
                 .calls
@@ -735,6 +736,8 @@ pub struct StateUse {
     pub effects: Effects,
     /// The globals it may store into.
     pub writes: BTreeSet<vyrn_frontend::ast::Name>,
+    /// The globals its own statements name.
+    pub names: BTreeSet<vyrn_frontend::ast::Name>,
     /// The frame a call into it reaches module state through, one step on a
     /// shortest call path ([`crate::World::state_path`]). `None` where its own
     /// statements touch module state, and where it touches none.
