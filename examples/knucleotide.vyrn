@@ -15,7 +15,7 @@ fn namedFragments() -> Array<String> {
 type Entry = { key: Int64, count: Int64 }
 
 fn code(b: UInt8) -> Int64 {
-    return if b == 'A' { 0 } else if b == 'C' { 1 } else if b == 'G' { 2 } else { 3 }
+    return match b { 'A' => 0, 'C' => 1, 'G' => 2, _ => 3 }
 }
 
 fn modulusOf(k: Int64) -> Int64 {

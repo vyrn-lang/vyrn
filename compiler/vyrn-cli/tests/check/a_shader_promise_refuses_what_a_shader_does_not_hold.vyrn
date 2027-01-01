@@ -1,0 +1,22 @@
+import { Ink, Picture, Pixel, Shader, ink } from "std/scene"
+import { Vec3, Vec4, vec4 } from "std/vector"
+
+fn half(x: Float32) -> Float32 where Shader.runs(half) {
+    return x / 2.0
+}
+
+fn fog(color: Vec3, depth: Float32) -> Ink where Shader.runs(fog) {
+    return ink(color, Float32(Float64(depth) * 0.5))
+}
+
+fn painted(p: Picture, x: Float32, pixel: Pixel) -> Vec4 where Shader.runs(painted) {
+    let seen = p.at(x, x, pixel)
+    return if x > 0.0 { seen } else { vec4(x, x, x, x) }
+}
+
+fn patched(p: Picture, x: Float32, pixel: Pixel) -> Vec4 where Shader.runs(patched) {
+    if x > 0.0 {
+        return p.at(x, x, pixel)
+    }
+    return vec4(x, x, x, x)
+}

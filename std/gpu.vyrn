@@ -2,7 +2,7 @@
 
 import { panic } from "std/assert"
 import { textEnd, textOf } from "std/devicetable"
-import { translated, CheckedCode, Translation } from "std/fncode"
+import { translated, translates, CheckedCode, Translation } from "std/fncode"
 import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, finished, stayed, turnsOf, Turns } from "std/kernels"
 import { matrixProduct, spirv } from "std/spirv"
 import { unrun } from "std/turns"
@@ -185,7 +185,7 @@ fn listed() -> Array<Int64> {
 }
 
 /// Whether `gpu` runs a kernel written for `F`.
-fn runs<F>(gpu: Gpu<F>) -> Bool {
+fn opens<F>(gpu: Gpu<F>) -> Bool {
     return runLanes(1, gpu.id, back, same, translated<F>(same, spirv), vulkan).length == 1
 }
 
@@ -196,12 +196,18 @@ export to "std/scene" fn sharedDevice<F>(gpu: Gpu<F>) -> Int64 {
 }
 
 impl<F> Gpu<F> {
+    /// Whether such a GPU can run `f`, alone or called by a kernel: `where Gpu.runs(f)` after the
+    /// result type of `f` says so to its readers, and the compiler refuses a change that breaks it.
+    fn runs<A>(f: A effects trap) -> Bool {
+        return translates<F>(f, spirv)
+    }
+
     /// The machine's best GPU that computes `F` exactly, or its best GPU if the program was built
     /// with `--set std/spirv.nativeFloat=true`; `None` if there is no such GPU.
     fn open() -> Option<Gpu<F>> {
         for id in listed() {
             let gpu: Gpu<F> = Gpu { id: id }
-            if runs(gpu) {
+            if opens(gpu) {
                 return Some(gpu)
             }
         }
@@ -213,7 +219,7 @@ impl<F> Gpu<F> {
         let mut out: Array<Gpu<F>> = []
         for id in listed() {
             let gpu: Gpu<F> = Gpu { id: id }
-            if runs(gpu) {
+            if opens(gpu) {
                 out.push(gpu)
             }
         }

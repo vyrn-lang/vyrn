@@ -1,0 +1,9 @@
+// The elements of a `DeviceArray` may be on the device alone, so no load reads them: `toArray`
+// brings them back first.
+import { readUInt } from "std/bytes"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let xs = Cpu.threads().keep(64, i -> UInt8(i))
+    return Int64(readUInt<32>(xs, 0))
+}

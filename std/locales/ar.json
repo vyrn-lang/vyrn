@@ -1,0 +1,112 @@
+{
+  "ar": {
+    "plural": {"zero": "n = 0", "one": "n = 1", "two": "n = 2", "few": "n % 100 = 3..10", "many": "n % 100 = 11..99"},
+    "list": {"start": "{0} و{1}", "middle": "{0} و{1}", "end": "{0} و{1}", "2": "{0} و{1}"},
+    "number": {"minus": "‎-", "plus": "‎+", "percent sign": "‎%‎", "currency": "‏#,##0.00 ¤;‏-#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤;‏-#,##0.00 ¤", "accounting": "؜#,##0.00¤;(؜#,##0.00¤)", "accounting by letters": "؜#,##0.00 ¤;(؜#,##0.00 ¤)"},
+    "symbol": {"AED": "د.إ.‏", "AUD": "AU$", "BHD": "د.ب.‏", "DZD": "د.ج.‏", "EGP": "ج.م.‏", "GBP": "UK£", "IQD": "د.ع.‏", "IRR": "ر.إ.", "JOD": "د.أ.‏", "KWD": "د.ك.‏", "LBP": "ل.ل.‏", "LYD": "د.ل.‏", "MAD": "د.م.‏", "MRU": "أ.م.", "OMR": "ر.ع.‏", "QAR": "ر.ق.‏", "SAR": "ر.س.‏", "SDD": "د.س.‏", "SDG": "ج.س.", "SYP": "ل.س.‏", "THB": "฿", "TND": "د.ت.‏", "YER": "ر.ي.‏", "PHP": null},
+    "narrow": {"ARS": "AR$", "BBD": "BB$", "BMD": "BM$", "BND": "BN$", "BSD": "BS$", "BYN": "р.", "BZD": "BZ$", "CHF": "Fr", "CLP": "CL$", "COP": "CO$", "CUP": "CU$", "DOP": "DO$", "FJD": "FJ$", "GYD": "GY$", "JMD": "JM$", "KYD": "KY$", "LRD": "$LR", "PHP": "₱", "SBD": "SB$", "SRD": "SR$", "TTD": "TT$", "UYU": "UY$", "AUD": null, "CAD": null, "CNY": null, "HKD": null, "JPY": null, "MXN": null, "NZD": null, "THB": null, "TWD": null, "USD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "EEEE، d", "day-weekday medium": "E، dd", "day-weekday short": "E، d", "month-day long": "d MMMM", "month-day medium": "dd‏/MM", "month-day short": "d‏/M", "month-day-weekday long": "EEEE، d MMMM", "month-day-weekday medium": "E، dd‏/MM", "month-day-weekday short": "E، d‏/M", "year-month-day long": "d MMMM y", "year-month-day medium": "dd‏/MM‏/y", "year-month-day short": "d‏/M‏/y", "year-month-day-weekday long": "EEEE، d MMMM y", "year-month-day-weekday medium": "E، dd‏/MM‏/y", "year-month-day-weekday short": "E، d‏/M‏/y"},
+    "joined": {"long": "{1} في {0}", "medium": "{1}، {0}", "short": "{1}، {0}"},
+    "names": {"E": ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], "EEEE": ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], "MMMM": ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"], "a": ["ص", "م"], "ccc": ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], "cccc": ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], "ccccc": ["ح", "ن", "ث", "ر", "خ", "ج", "س"], "MMM": null}
+  },
+  "ar-AE": {
+    "narrow": {"BND": "$"}
+  },
+  "ar-BH": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-DJ": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "symbol": {"DJF": "Fdj"}
+  },
+  "ar-DZ": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "names": {"MMMM": ["جانفي", "فيفري", "مارس", "أفريل", "ماي", "جوان", "جويلية", "أوت", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]}
+  },
+  "ar-EG": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-ER": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "symbol": {"ERN": "Nfk"}
+  },
+  "ar-IL": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "clock": {"hours": ""},
+    "time": {"minute": "H:mm", "second": "H:mm:ss"}
+  },
+  "ar-IQ": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "names": {"MMMM": ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]}
+  },
+  "ar-JO": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "names": {"MMMM": ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]}
+  },
+  "ar-KM": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "symbol": {"KMF": "CF"},
+    "narrow": {"KMF": null},
+    "clock": {"hours": ""}
+  },
+  "ar-KW": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-LB": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "symbol": {"SDG": null},
+    "names": {"MMMM": ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]}
+  },
+  "ar-LY": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."}
+  },
+  "ar-MA": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "clock": {"hours": ""},
+    "names": {"MMMM": ["يناير", "فبراير", "مارس", "أبريل", "ماي", "يونيو", "يوليوز", "غشت", "شتنبر", "أكتوبر", "نونبر", "دجنبر"]}
+  },
+  "ar-MR": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "names": {"MMMM": ["يناير", "فبراير", "مارس", "إبريل", "مايو", "يونيو", "يوليو", "أغشت", "شتمبر", "أكتوبر", "نوفمبر", "دجمبر"]}
+  },
+  "ar-OM": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-PS": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "names": {"MMMM": ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]}
+  },
+  "ar-QA": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-SA": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-SD": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-SO": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "symbol": {"SOS": "S"}
+  },
+  "ar-SS": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "symbol": {"GBP": "GB£", "SSP": "£"},
+    "narrow": {"GBP": "UK£", "SSP": null}
+  },
+  "ar-SY": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"},
+    "names": {"MMMM": ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]}
+  },
+  "ar-TD": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  },
+  "ar-TN": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "names": {"MMMM": ["جانفي", "فيفري", "مارس", "أفريل", "ماي", "جوان", "جويلية", "أوت", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]}
+  },
+  "ar-YE": {
+    "number": {"digits": "٠١٢٣٤٥٦٧٨٩", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "؜-", "plus": "؜+", "percent sign": "٪؜", "currency": "‏#,##0.00 ¤", "currency by letters": "‏#,##0.00 ¤", "accounting": "‏#,##0.00 ¤", "accounting by letters": "‏#,##0.00 ¤"}
+  }
+}

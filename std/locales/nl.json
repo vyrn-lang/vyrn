@@ -1,0 +1,32 @@
+{
+  "nl": {
+    "plural": {"one": "i = 1 and v = 0"},
+    "list": {"end": "{0} en {1}", "2": "{0} en {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00;¤ -#,##0.00", "currency by letters": "¤ #,##0.00;¤ -#,##0.00", "accounting": "¤ #,##0.00;(¤ #,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "CAD": "C$", "FJD": "FJ$", "SBD": "SI$", "THB": "฿", "ZWG": "ZiG", "PHP": null, "XPF": null, "XXX": null},
+    "narrow": {"BYN": "Br", "PHP": "₱", "RUR": "р.", "XCG": "Cg", "THB": null, "TWD": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd-MM", "month-day-weekday long": "EEEE d MMMM", "month-day-weekday medium": "E d MMM", "month-day-weekday short": "E dd-MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd-MM-y", "year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E d MMM y", "year-month-day-weekday short": "E dd-MM-y"},
+    "joined": {"long": "{1} 'om' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["zo", "ma", "di", "wo", "do", "vr", "za"], "EEEE": ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"], "MMM": ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"], "MMMM": ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"], "a": ["a.m.", "p.m."], "ccc": ["zo", "ma", "di", "wo", "do", "vr", "za"], "cccc": ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"], "ccccc": ["Z", "M", "D", "W", "D", "V", "Z"]}
+  },
+  "nl-AW": {
+    "symbol": {"AWG": "Afl."}
+  },
+  "nl-BE": {
+    "date": {"day-weekday short": "E d", "month-day short": "d/MM", "month-day-weekday short": "E d/MM", "year-month-day short": "d/MM/y", "year-month-day-weekday short": "E d/MM/y"}
+  },
+  "nl-BQ": {
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null}
+  },
+  "nl-CW": {
+    "symbol": {"ANG": "NAf."}
+  },
+  "nl-SR": {
+    "symbol": {"SRD": "$"},
+    "narrow": {"SRD": null}
+  },
+  "nl-SX": {
+    "symbol": {"ANG": "NAf."}
+  }
+}

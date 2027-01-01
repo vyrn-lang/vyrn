@@ -28,6 +28,15 @@ type Device<F = NoFloats> = Gpu<F> | Cpu
 
 A GPU if the machine has one, otherwise the CPU's threads.
 
+## Gpu.runs
+
+```vyrn
+fn Gpu.runs<F, A>(f: A effects trap) -> Bool
+```
+
+Whether such a GPU can run `f`, alone or called by a kernel: `where Gpu.runs(f)` after the
+result type of `f` says so to its readers, and the compiler refuses a change that breaks it.
+
 ## Gpu.open
 
 ```vyrn

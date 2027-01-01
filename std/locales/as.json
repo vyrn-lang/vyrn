@@ -1,0 +1,15 @@
+{
+  "as": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "ordinal": {"one": "n = 1,5,7,8,9,10", "two": "n = 2,3", "few": "n = 4", "many": "n = 6"},
+    "list": {"end": "{0} আৰু {1}", "2": "{0} আৰু {1}"},
+    "number": {"digits": "০১২৩৪৫৬৭৮৯", "plain": "#,##,##0.###", "percent": "#,##,##0%", "currency": "¤ #,##,##0.00", "currency by letters": "¤ #,##,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱"},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E dd", "day-weekday short": "E d", "month-day long": "d MMMM", "month-day medium": "dd-MM", "month-day short": "dd-MM", "month-day-weekday long": "d MMMM, EEEE", "month-day-weekday medium": "MM-dd, E", "year-month-day long": "d MMMM, y", "year-month-day short": "d-M-y", "year-month-day-weekday medium": "E, dd-MM-y", "year-month-day-weekday short": "E, dd-MM-y"},
+    "time": {"hour 12": "a h", "minute 12": "a h.mm", "second 12": "a h.mm.ss"},
+    "joined": {"medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["দেও", "সোম", "মঙ্গল", "বুধ", "বৃহ", "শুক্ৰ", "শনি"], "EEEE": ["দেওবাৰ", "সোমবাৰ", "মঙ্গলবাৰ", "বুধবাৰ", "বৃহস্পতিবাৰ", "শুক্ৰবাৰ", "শনিবাৰ"], "MMM": ["জানু", "ফেব্ৰু", "মাৰ্চ", "এপ্ৰিল", "মে’", "জুন", "জুলাই", "আগ", "ছেপ্তে", "অক্টো", "নৱে", "ডিচে"], "MMMM": ["জানুৱাৰী", "ফেব্ৰুৱাৰী", "মাৰ্চ", "এপ্ৰিল", "মে’", "জুন", "জুলাই", "আগষ্ট", "ছেপ্তেম্বৰ", "অক্টোবৰ", "নৱেম্বৰ", "ডিচেম্বৰ"], "a": ["পূৰ্বাহ্ন", "অপৰাহ্ন"], "ccc": ["দেও", "সোম", "মঙ্গল", "বুধ", "বৃহ", "শুক্ৰ", "শনি"], "cccc": ["দেওবাৰ", "সোমবাৰ", "মঙ্গলবাৰ", "বুধবাৰ", "বৃহস্পতিবাৰ", "শুক্ৰবাৰ", "শনিবাৰ"], "ccccc": ["দে", "সো", "ম", "বু", "বৃ", "শু", "শ"]}
+  }
+}

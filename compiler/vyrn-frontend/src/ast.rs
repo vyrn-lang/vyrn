@@ -1020,10 +1020,25 @@ pub fn short_name(f: &str, n: usize) -> String {
     format!("{f}@{n}")
 }
 
-/// The function whose defaults `name` passes, where [`short_name`] made it.
+/// The function that answers what the `where` clause of `f` claims of `f` itself. The parser
+/// declares it beside `f`, and nothing calls it: a build settles it.
+pub fn claim_name(f: &str) -> String {
+    format!("{f}@{CLAIM}")
+}
+
+const CLAIM: &str = "where";
+
+/// The function whose clause `name` answers, where [`claim_name`] made it.
+pub fn claimed(name: &str) -> Option<&str> {
+    let (f, of) = name.rsplit_once('@')?;
+    (!f.is_empty() && of == CLAIM).then_some(f)
+}
+
+/// The function whose defaults `name` passes or whose clause it answers, where [`short_name`]
+/// or [`claim_name`] made it.
 pub fn full_name(name: &str) -> Option<&str> {
     let (f, n) = name.rsplit_once('@')?;
-    (!f.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(f)
+    (!f.is_empty() && (n == CLAIM || n.bytes().all(|b| b.is_ascii_digit()))).then_some(f)
 }
 
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.
@@ -1808,6 +1823,9 @@ pub struct Function {
     /// and the `read` parameters, which a check at every return states and
     /// every direct caller assumes ([`crate::core::check::ensures`]).
     pub ret_clause: Option<Expr>,
+    /// The parts of that clause about the function itself, as a signature shows them. The
+    /// function [`claim_name`] names answers them.
+    pub claim: Option<Box<str>>,
     /// The bounds `where K: LawfulHash => ..` puts on the clause: it holds,
     /// and a caller assumes it, only where each parameter meets its bounds.
     /// Empty for a clause that holds at every call.
@@ -1947,8 +1965,27 @@ impl Body {
 }
 
 impl Function {
-    /// Whether the type parameter `p` is fixed by no call: no parameter or
-    /// result type names it, nor a type a bound fixes, so only a clause may.
+    /// Whether a clause of the function writes the type parameter `p`.
+    pub fn ranges(&self, p: &str) -> bool {
+        let mut named = false;
+        let clauses = self.params.iter().filter_map(|q| q.clause.as_ref());
+        for c in clauses.chain(&self.ret_clause) {
+            each_expr_in(c, &mut |e| {
+                if let Expr::Call { type_args, .. } = e {
+                    for t in type_args.iter().filter_map(Arg::ty) {
+                        crate::types::walk_type(t, &mut |x| {
+                            named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
+                        });
+                    }
+                }
+                true
+            });
+        }
+        named
+    }
+
+    /// Whether the type parameter `p` is fixed by no call: a clause names it, and no parameter or
+    /// result type, nor a type a bound fixes, so only a clause may.
     pub fn unfixed(&self, p: &str) -> bool {
         let mut named = false;
         let written = self.params.iter().map(|q| &q.ty).chain([&self.ret]);
@@ -1957,7 +1994,7 @@ impl Function {
                 named |= matches!(x, Type::Param(n) | Type::Named(n) | Type::App(Head::Param(n), _) if n == p);
             });
         }
-        self.type_params.iter().any(|q| q.name == p) && !named
+        self.type_params.iter().any(|q| q.name == p) && !named && self.ranges(p)
     }
 
     /// The written body of a function a host emits or runs.
@@ -2032,6 +2069,7 @@ impl Function {
             params,
             ret,
             ret_clause: None,
+            claim: None,
             clause_bounds: Bounds::default(),
             body: Body::Written(Block { id: Id::NEW, stmts }),
             line: 0,
@@ -3838,7 +3876,7 @@ pub enum CallForm {
     Method,
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
-    Protocol(String),
+    Protocol(Name),
     /// `F.name(args)`: the static member `name` of the constructor
     /// parameter `F`'s bound. `args` are the written arguments.
     Static(String),

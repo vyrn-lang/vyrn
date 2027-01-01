@@ -1,0 +1,19 @@
+// A lambda that writes no type for its parameter reads it from what the call is for, also
+// inside another call.
+import { Html, el, toHtmlString, text } from "std/html"
+import { print } from "std/io"
+
+fn made<T>(label: String, f: fn(Array<T>) -> T, leaf: fn(String) -> T) -> Array<T> {
+    return [f([leaf(label)])]
+}
+
+fn page() -> Html {
+    return el("main", [], made("terms", kids -> el("p", [], kids.copy()), s -> text(s.copy())))
+}
+
+fn main() -> Int64 {
+    let hs: Array<Html> = made("privacy", kids -> el("b", [], kids.copy()), s -> text(s.copy()))
+    print(toHtmlString(hs[0]))
+    print(toHtmlString(page()))
+    return 0
+}

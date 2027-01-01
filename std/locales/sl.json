@@ -1,0 +1,13 @@
+{
+  "sl": {
+    "plural": {"one": "v = 0 and i % 100 = 1", "two": "v = 0 and i % 100 = 2", "few": "v = 0 and i % 100 = 3..4 or v != 0"},
+    "list": {"end": "{0} in {1}", "2": "{0} in {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "minus": "−", "grouped from": "2", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"JPY": "¥", "USD": "$", "AUD": null, "BRL": null, "CAD": null, "GBP": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "XCD": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "GBP": "£", "PHP": "₱", "TWD": "NT$", "JPY": null, "USD": null},
+    "date": {"day-weekday long": "EEEE, d.", "day-weekday medium": "E, d.", "day-weekday short": "E, d.", "month-day long": "d. MMMM", "month-day medium": "d. MMM", "month-day short": "d. MM.", "month-day-weekday long": "EEEE, d. MMMM", "month-day-weekday medium": "E, d. MMM", "month-day-weekday short": "E, d. MM.", "year-month-day long": "d. MMMM y", "year-month-day medium": "d. MMM y", "year-month-day short": "d. M. y", "year-month-day-weekday long": "EEEE, d. MMMM y", "year-month-day-weekday medium": "E, d. MMM y", "year-month-day-weekday short": "E, d. MM. yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'ob' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["ned.", "pon.", "tor.", "sre.", "čet.", "pet.", "sob."], "EEEE": ["nedelja", "ponedeljek", "torek", "sreda", "četrtek", "petek", "sobota"], "MMM": ["jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "avg.", "sep.", "okt.", "nov.", "dec."], "MMMM": ["januar", "februar", "marec", "april", "maj", "junij", "julij", "avgust", "september", "oktober", "november", "december"], "a": ["dop.", "pop."], "ccc": ["ned.", "pon.", "tor.", "sre.", "čet.", "pet.", "sob."], "cccc": ["nedelja", "ponedeljek", "torek", "sreda", "četrtek", "petek", "sobota"], "ccccc": ["n", "p", "t", "s", "č", "p", "s"]}
+  }
+}

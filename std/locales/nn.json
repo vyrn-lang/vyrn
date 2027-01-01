@@ -1,0 +1,7 @@
+{
+  "nn": {
+    "symbol": {"GBP": null},
+    "narrow": {"GBP": "£", "RON": "lei", "TWD": "$"},
+    "names": {"E": ["sø.", "må.", "ty.", "on.", "to.", "fr.", "la."], "EEEE": ["søndag", "måndag", "tysdag", "onsdag", "torsdag", "fredag", "laurdag"], "a": ["f.m.", "e.m."], "cccc": ["søndag", "måndag", "tysdag", "onsdag", "torsdag", "fredag", "laurdag"], "cccccc": ["sø.", "må.", "ty.", "on.", "to.", "fr.", "la."]}
+  }
+}

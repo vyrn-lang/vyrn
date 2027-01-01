@@ -122,6 +122,10 @@ const PUSHED = 'fn main() -> Int64 {\n    print("hello")\n    let xs: Array<Int6
 
 test("the hover box shows each name of the buffer that resolves, a builtin function included", async () => {
   assert.match(await hoverHtml(play, PUSHED, {}, 1, 4, []), /<pre class="sig">.*main/);
+  // What a lens knows of the function declared there stands under the signature.
+  const more = (at) => (String(at) === "1,4" ? "Runs on the GPU." : undefined);
+  assert.match(await hoverHtml(play, PUSHED, {}, 1, 4, [], undefined, more), /<pre class="sig">.*main.*<div class="doc">.*Runs on the GPU\./s);
+  assert.doesNotMatch(await hoverHtml(play, PUSHED, {}, 2, 6, [], undefined, more), /Runs on/);
   assert.match(await hoverHtml(play, PUSHED, {}, 2, 6, []), /<pre class="sig">.*print/);
   assert.match(await hoverHtml(play, PUSHED, {}, 3, 9, []), /<pre class="sig">.*xs/);
   assert.equal(await hoverHtml(play, PUSHED, {}, 1, 21, []), "");

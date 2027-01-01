@@ -67,6 +67,14 @@ export fn text(s: consume String) -> Html {
     return Text(s)
 }
 
+/// A string literal where content is expected is its text, and so is the text between
+/// the tags of a message of `std/i18n`.
+impl FromString for Html {
+    fn fromString(s: consume String) -> Html {
+        return Text { value: s }
+    }
+}
+
 export fn empty() -> Html {
     return Empty
 }

@@ -20,7 +20,7 @@ mod fact_flow;
 mod factcert;
 pub use factcert::{Modeled, MODELED};
 pub mod attempts;
-mod decide;
+pub mod decide;
 pub mod facts;
 mod fixpoint;
 mod held;
@@ -35,6 +35,7 @@ mod pipeline;
 pub mod profile;
 pub mod provenance;
 pub mod rules;
+pub mod runs_on;
 pub mod sends;
 pub mod stdrows;
 mod swaps;
@@ -166,7 +167,8 @@ pub fn spell(name: &str, type_args: &[Bound]) -> String {
 /// type of its signature or body names one, so the body reads it as a hidden
 /// `Int64` argument after the written ones. Every other const parameter
 /// sets a layout or a callee's type argument, and has an instance per
-/// constant. A function that takes a `fn` value shares none, because its
+/// constant, and so does one a `where` clause of `f` names: the clause holds
+/// its number, and a check of it runs in the caller. A function that takes a `fn` value shares none, because its
 /// specializations are keyed by the solution too. A parameter passed bare to
 /// a callee's shared one stays shared: the call passes it on.
 pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
@@ -186,7 +188,7 @@ fn shared_in<'a>(
     let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
     let sig = || (f.params.iter().map(|p| &p.ty)).chain([&f.ret]);
     let mut shared: Vec<String> = consts
-        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)))
+        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)) && !in_clause(f, &tp.name))
         .map(|tp| tp.name.clone())
         .collect();
     let Some(body) = f.body.written() else {
@@ -218,6 +220,19 @@ fn shared_in<'a>(
     });
     open.pop();
     shared
+}
+
+/// Whether a `where` clause of a parameter or of the result of `f` reads `n`.
+fn in_clause(f: &Function, n: &str) -> bool {
+    let mut clauses = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
+    clauses.any(|e| {
+        let mut found = false;
+        vyrn_frontend::ast::each_expr_in(e, &mut |x| {
+            found |= matches!(x, Expr::Var { name, .. } if name.as_str() == n);
+            !found
+        });
+        found
+    })
 }
 
 /// Whether a constant argument in `ty` names the const parameter `n`.
@@ -1035,7 +1050,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
             // `schemaOf<T>()` lowers through the literal the checker expanded
             // for it, and has no arguments of its own to walk.
-            Expr::Call { name, .. } if name == "schemaOf" => {
+            Expr::Call {
+                name,
+                form: CallForm::Plain,
+                ..
+            } if name == "schemaOf" => {
                 if let Some(lit) = self.expansions.schema_at(e) {
                     facts_expr(lit, locals, self);
                 }
@@ -1101,7 +1120,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         } = e
         {
             self.dispatched(e, name, args, form);
-            if let Some((role, a)) = argument_role(name).zip(args.first()) {
+            let row = match form {
+                CallForm::Protocol(p) => vyrn_frontend::prelude::named_row(p, name),
+                _ => None,
+            };
+            if let Some((role, a)) = argument_role(row.unwrap_or(name)).zip(args.first()) {
                 self.argument_member(role, a);
             }
             // A named projection is the same site as `x[i]` under

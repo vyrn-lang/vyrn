@@ -1,0 +1,13 @@
+{
+  "te": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} మరియు {1}", "2": "{0} మరియు {1}"},
+    "number": {"plain": "#,##,##0.###", "currency": "¤#,##,##0.00", "currency by letters": "¤ #,##,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "THB": null, "TWD": null, "USD": null},
+    "clock": {"hours": "12"},
+    "date": {"month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd-MM", "month-day-weekday medium": "d MMM, E", "month-day-weekday short": "dd/MM, E", "year-month-day long": "d MMMM, y", "year-month-day medium": "d MMM, y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "d, MMMM y, EEEE", "year-month-day-weekday medium": "d MMM, y, E", "year-month-day-weekday short": "dd/MM/yy, E"},
+    "joined": {"long": "{1} {0}కి"},
+    "names": {"E": ["ఆది", "సోమ", "మంగళ", "బుధ", "గురు", "శుక్ర", "శని"], "EEEE": ["ఆదివారం", "సోమవారం", "మంగళవారం", "బుధవారం", "గురువారం", "శుక్రవారం", "శనివారం"], "MMM": ["జన", "ఫిబ్ర", "మార్చి", "ఏప్రి", "మే", "జూన్", "జులై", "ఆగ", "సెప్టెం", "అక్టో", "నవం", "డిసెం"], "MMMM": ["జనవరి", "ఫిబ్రవరి", "మార్చి", "ఏప్రిల్", "మే", "జూన్", "జులై", "ఆగస్టు", "సెప్టెంబర్", "అక్టోబర్", "నవంబర్", "డిసెంబర్"], "ccc": ["ఆది", "సోమ", "మంగళ", "బుధ", "గురు", "శుక్ర", "శని"], "cccc": ["ఆదివారం", "సోమవారం", "మంగళవారం", "బుధవారం", "గురువారం", "శుక్రవారం", "శనివారం"], "ccccc": ["ఆ", "సో", "మ", "బు", "గు", "శు", "శ"]}
+  }
+}

@@ -879,6 +879,138 @@ import { print } from \"std/io\"\n";
     assert!(hover.contains("fn print"), "{hover}");
 }
 
+/// What a clause says of its own function is refused in the editor as `vyrn check` refuses it,
+/// and the hover tells the parts of a clause apart.
+#[test]
+fn a_clause_about_its_function_is_settled_and_explained() {
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    let init_id = serde_json::json!(1);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": init_id, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    let _ = client.read_response(&init_id);
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    // A clause is settled only in a document with a path, which Windows gives no text without a drive.
+    let uri = "file:///C:/hover/promise.vyrn";
+    let src = "\
+import { Gpu } from \"std/gpu\"
+fn mix(a: Int64) -> Int64 where Gpu.runs(mix) && value >= 0 { return if a > 0 { a } else { 0 } }
+fn wide(a: Int64) -> Int64 where Gpu.runs(wide) { return Int64(Float64(a)) }
+";
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    let said = client
+        .read_notification("textDocument/publishDiagnostics")
+        .to_string();
+    assert!(said.contains("`wide` breaks its `where` clause"), "{said}");
+    assert!(
+        said.contains("a `Float64`, which no kernel holds"),
+        "{said}"
+    );
+    assert!(!said.contains("`mix` breaks"), "{said}");
+    let hover = hover_value(&mut client, uri, 1, 4).expect("a hover on the function");
+    assert!(
+        hover.contains("where Gpu.runs(mix) && value >= 0"),
+        "{hover}"
+    );
+    assert!(
+        hover.contains("`Gpu.runs(mix)` is about `mix` itself."),
+        "{hover}"
+    );
+    assert!(
+        hover.contains("`value >= 0` is about the result."),
+        "{hover}"
+    );
+}
+
+/// A lens says where a function runs in the file that hands it to a device, and in a module whose
+/// importer does. A translator that names no machine is named itself.
+#[test]
+fn a_lens_says_where_a_function_runs() {
+    let dir = std::env::temp_dir().join(format!("vyrn-lsp-places-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    let kernels = "\
+fn half(x: Float32) -> Float32 { return x * 0.5 }
+export fn weigh(i: Int64) -> Float32 { return half(Float32(i)) }
+export fn both(i: Int64) -> Int64 { return i + 1 }
+export fn turned(i: Int64) -> Int64 { return i * 3 }
+export fn plain(i: Int64) -> Int64 { return i }
+";
+    let main = "\
+import { print } from \"std/io\"
+import { Gpu } from \"std/gpu\"
+import { Kernels } from \"std/kernels\"
+import { weigh, both, turned, plain } from \"./kernels\"
+fn square(i: Int64) -> Int64 { return i * i }
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open<Float32>() else { return 1 }
+    let k = both(plain(2))
+    let a = gpu.fill(4, weigh)
+    let b = gpu.fill(4, both)
+    let c = gpu.fill(4, i -> square(i) + k)
+    let mut out: Array<Int64> = [0, 0, 0, 0]
+    parallel i in gpu.lanes(4) {
+        out[i] = turned(i)
+    }
+    print(\"\\{a[0]} \\{b[0]} \\{c[0]} \\{out[0]}\")
+    return 0
+}
+";
+    let own = "\
+import { CheckedCode, Translation, translated, translation } from \"std/fncode\"
+import { print } from \"std/io\"
+fn work(n: Int64) -> Int64 { return n + n }
+export gen fn machine(code: CheckedCode) -> Translation { return translation([]) }
+fn main() -> Int64 {
+    print(\"\\{translated(work, machine).length}\")
+    return 0
+}
+";
+    for (name, text) in [("kernels", kernels), ("main", main), ("own", own)] {
+        std::fs::write(dir.join(format!("{name}.vyrn")), text).unwrap();
+    }
+    let lenses = |name: &str, text: &str| {
+        let (mut client, uri) = open_for_cost(&dir.join(format!("{name}.vyrn")), text);
+        let at = serde_json::json!({ "textDocument": { "uri": uri } });
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 92, "method": "vyrn/costLenses", "params": at
+        }));
+        let found = client.read_response(&serde_json::json!(92));
+        let said = (found["result"].as_array().expect("lenses").iter()).filter_map(|l| {
+            let (line, col) = (l["line"].as_u64()? as u32, l["col"].as_u64()? as u32);
+            let why = l["tooltip"].as_str()?;
+            // The hover of the name the lens points at says the same.
+            let hover = hover_value(&mut client, &uri, line, col).unwrap_or_default();
+            assert!(hover.ends_with(why), "{hover}");
+            Some(format!("{} {} | {why}", line + 1, l["title"].as_str()?))
+        });
+        said.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        lenses("kernels", kernels),
+        [
+            "1 GPU | Runs on the GPU: called by `weigh`. Needs `Float32`.",
+            "2 GPU | Runs on the GPU: as `f` of `Gpu.fill`. Needs `Float32`.",
+            "3 GPU, CPU | Runs on the GPU and the CPU: as `f` of `Gpu.fill`, called by `main`.",
+            "4 GPU | Runs on the GPU: called by a loop of `main`.",
+        ]
+    );
+    assert_eq!(
+        lenses("main", main),
+        ["5 GPU | Runs on the GPU: called by a lambda of `main`."]
+    );
+    assert_eq!(
+        lenses("own", own),
+        ["3 machine | Runs on the target of `machine`."]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A type's own function is offered and shown where it is called on the type
 /// with its arguments, in a file and in a document that has none yet.
 #[test]

@@ -67,7 +67,7 @@ pub fn split(clause: Option<Expr>, params: &[TypeParam]) -> (Option<Expr>, Optio
 }
 
 /// `a && b`, or the one of them there is.
-fn clause_of(a: Option<Expr>, b: Option<Expr>) -> Option<Expr> {
+pub(crate) fn clause_of(a: Option<Expr>, b: Option<Expr>) -> Option<Expr> {
     match (a, b) {
         (Some(a), Some(b)) => Some(binary(BinOp::And, a, b, 0)),
         (a, b) => a.or(b),

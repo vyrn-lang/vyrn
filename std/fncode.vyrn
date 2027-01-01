@@ -167,11 +167,21 @@ export type CheckedCode = { export fns: Array<Func>, export answer: Option<Layou
 /// What a translator answers.
 export type Translation = { export text: String }
 
+/// What a translator writes for: `@Machine { name: "GPU" }` above its `gen fn`. The editor
+/// says the name above each function that a program hands to the translator, and above what such
+/// a function calls.
+export type Machine = { export name: String }
+
 /// The bytes the translator `with` makes of `f`'s checked code while the program compiles.
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 /// `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
 /// `CheckedCode.given`, such as what a device was opened for.
 export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap + lane, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+
+/// Whether the translator `with` takes `f`, a function of any parameters. Only a `where` clause asks
+/// it, through a function of the library that has `with`, and the compiler answers while the
+/// program compiles.
+export intrinsic fn translates<T, A>(f: A effects trap, with: fn(CheckedCode) -> Translation) -> Bool
 
 fn digit(n: UInt8) -> UInt8 {
     return if n > 9 { n + 87 } else { n + '0' }

@@ -1,0 +1,59 @@
+// A protocol's member does not silently take the place of one the language gives the type.
+import { print } from "std/io"
+
+protocol Counted {
+    fn bytes(self) -> Int64
+    fn byteLength(self) -> Int64
+    fn toString(self) -> Int64
+    fn hash(self) -> Int64
+    fn trim(self) -> Int64
+}
+
+impl Counted for String {
+    fn bytes(self) -> Int64 {
+        return 1
+    }
+    fn byteLength(self) -> Int64 {
+        return 2
+    }
+    fn toString(self) -> Int64 {
+        return 3
+    }
+    fn hash(self) -> Int64 {
+        return 4
+    }
+    fn trim(self) -> Int64 {
+        return 5
+    }
+}
+
+fn a(s: String) -> Int64 {
+    return s.bytes()
+}
+
+fn b(s: String) -> Int64 {
+    return s.byteLength()
+}
+
+fn c(s: String) -> Int64 {
+    return s.toString()
+}
+
+fn d(s: String) -> Int64 {
+    return s.hash()
+}
+
+fn e(s: String) -> Int64 {
+    return s.trim()
+}
+
+type Word = String where value =~ "[a-z]+"
+
+fn f(w: Word) -> Int64 {
+    return w.bytes()
+}
+
+fn main() -> Int64 {
+    print(a("x") + b("x") + c("x") + d("x") + e("x") + f("x"))
+    return 0
+}

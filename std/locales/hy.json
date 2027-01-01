@@ -1,0 +1,14 @@
+{
+  "hy": {
+    "plural": {"one": "i = 0,1"},
+    "ordinal": {"one": "n = 1"},
+    "list": {"end": "{0} և {1}", "2": "{0} և {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AMD": "֏", "THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "AMD": null, "THB": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "d, cccc", "day-weekday medium": "d, ccc", "day-weekday short": "dd, ccc", "month-day medium": "d MMM", "month-day short": "dd.MM", "month-day-weekday short": "dd.MM, E", "year-month-day long": "y թ. MMMM d", "year-month-day medium": "y թ. MMM d", "year-month-day short": "dd.MM.yy", "year-month-day-weekday long": "y թ. MMMM d, EEEE", "year-month-day-weekday medium": "y թ. MMM d, E", "year-month-day-weekday short": "dd.MM.yy, E"},
+    "time": {"hour": "H"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["կիր", "երկ", "երք", "չրք", "հնգ", "ուր", "շբթ"], "EEEE": ["կիրակի", "երկուշաբթի", "երեքշաբթի", "չորեքշաբթի", "հինգշաբթի", "ուրբաթ", "շաբաթ"], "MMM": ["հնվ", "փտվ", "մրտ", "ապր", "մյս", "հնս", "հլս", "օգս", "սեպ", "հոկ", "նոյ", "դեկ"], "MMMM": ["հունվարի", "փետրվարի", "մարտի", "ապրիլի", "մայիսի", "հունիսի", "հուլիսի", "օգոստոսի", "սեպտեմբերի", "հոկտեմբերի", "նոյեմբերի", "դեկտեմբերի"], "ccc": ["կիր", "երկ", "երք", "չրք", "հնգ", "ուր", "շբթ"], "cccc": ["կիրակի", "երկուշաբթի", "երեքշաբթի", "չորեքշաբթի", "հինգշաբթի", "ուրբաթ", "շաբաթ"], "ccccc": ["Կ", "Ե", "Ե", "Չ", "Հ", "Ո", "Շ"]}
+  }
+}

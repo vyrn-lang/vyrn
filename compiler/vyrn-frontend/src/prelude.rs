@@ -410,8 +410,17 @@ pub enum LayoutPart {
 /// Whether the language gives `ty` a method `name`: a protocol that declares
 /// one has a built-in impl for it.
 pub fn gives(ty: &Type, name: &str) -> bool {
+    given_by(&[], ty, name).is_some()
+}
+
+/// The protocol by which the language gives `ty` a method `name` ([`gives`]), of those
+/// `declared`, a program's protocols, does not replace by name.
+pub fn given_by(declared: &[ProtocolDecl], ty: &Type, name: &str) -> Option<&'static str> {
     let method = |m: &Member| m.name == name && m.result_cap.is_none();
-    (PROTOCOLS.iter()).any(|p| p.members.iter().any(method) && built_in(p.name, ty))
+    (PROTOCOLS.iter())
+        .find(|p| p.members.iter().any(method) && built_in(p.name, ty))
+        .filter(|p| !declared.iter().any(|d| d.name == p.name))
+        .map(|p| p.name)
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
@@ -1911,6 +1920,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
+            op("numberAt", Spec::Loads),
             op("num$float32Bits", Spec::Bits(Float32, uint(32))),
             op("num$float32FromBits", Spec::Bits(uint(32), Float32)),
             op("num$float64Bits", Spec::Bits(Float, uint(64))),
@@ -1954,6 +1964,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
             op("translated", Spec::Translated),
+            op("translates", Spec::Translates),
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
@@ -2034,6 +2045,12 @@ pub fn intrinsic_op(name: &str) -> Option<&'static IntrinsicOp> {
 pub fn builtins() -> &'static [Builtin] {
     static ROWS: OnceLock<Vec<Builtin>> = OnceLock::new();
     ROWS.get_or_init(table)
+}
+
+/// Whether `name` is a built-in or one of the program's `intrinsics`, called by that name,
+/// `name(x)`: a method's row has an internal spelling (`@push`), which no member shares.
+pub fn plain_row(name: &str, intrinsics: &[Function]) -> bool {
+    !name.starts_with('@') && (builtin(name).is_some() || intrinsics.iter().any(|f| f.name == name))
 }
 
 /// The row a call site's name keys, in constant time: every call expression
@@ -2125,6 +2142,12 @@ pub fn surface_of(internal: &str) -> Option<&'static str> {
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
     declared.or_else(|| row_role(internal).map(|role| role.member(0)))
+}
+
+/// The row that answers `x::protocol.name(..)` for a type with no impl of its own.
+pub fn named_row(protocol: &str, name: &str) -> Option<&'static str> {
+    let is = |role: Role| role.name() == protocol && role.member(0) == name;
+    (ROLE_ROWS.iter().find(|&&(role, _)| is(role))).map(|&(_, row)| row)
 }
 
 /// The row the role member whose linked name is `f` answers: the impl
@@ -2264,9 +2287,16 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
+    /// `std/bytes`'s `numberAt(b, at)`: the little-endian number at byte `at` of `b`, in one
+    /// load of the result type's size. It checks nothing: the clause of `readUInt`, its one
+    /// caller, holds the bytes inside `b`.
+    Loads,
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
+    /// `std/fncode`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
+    /// a claim of a `where` clause asks.
+    Translates,
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
     /// which `code` computes, or an empty array with room for them where none ran it. `host` is
     /// the library's function that passes the work to the device.

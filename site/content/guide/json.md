@@ -62,6 +62,7 @@ import type { User, Port } from "./user.schema.json"
 | In the schema | In the type |
 | --- | --- |
 | `minimum`, `maxLength`, `pattern` | a rule |
+| `minItems` equal to `maxItems` | the length of an `Array<T, N>` |
 | a field that is not required | an `Option` |
 | a keyword with no Vyrn equivalent | a compile error |
 

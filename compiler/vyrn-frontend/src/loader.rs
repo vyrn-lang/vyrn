@@ -8359,6 +8359,9 @@ impl BodyVisitMut for NsResolver<'_> {
                             || alias.is_some_and(|a| a.contains(written))
                         {
                             *form = CallForm::Static(head.clone());
+                            if member != name {
+                                *name = member.to_string();
+                            }
                             args.remove(0);
                             return true;
                         }
@@ -10501,7 +10504,8 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     if callees.is_empty() {
         return;
     }
-    let short = p.functions.iter().filter(|f| f.is_short());
+    let short =
+        (p.functions.iter()).filter(|f| f.is_short() && crate::ast::claimed(&f.name).is_none());
     let defaults: HashMap<Name, Expr> = short
         .filter_map(|f| match f.body.written()?.stmts.first()? {
             Stmt::Return {
@@ -10993,7 +10997,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
                 id: _,
             } => {
                 if let CallForm::Protocol(p) = form {
-                    self.out.push((p.into(), *line, "protocol"));
+                    self.out.push((p.as_str().into(), *line, "protocol"));
                 }
                 let mut sugar = false;
                 if let Some(Expr::Var { name: recv, .. }) = args.first() {
@@ -11375,11 +11379,11 @@ impl BodyVisitMut for Renamer<'_> {
 
 impl Renamer<'_> {
     /// Renames a name that stands where only a protocol may.
-    fn protocol(&self, p: &mut String) {
-        let linked = self.map.get(p.as_str());
+    fn protocol<N: AsRef<str> + From<String>>(&self, p: &mut N) {
+        let linked = self.map.get(p.as_ref());
         let hidden = |r: &&String| self.arms.is_some_and(|a| a.no_protocols.contains(*r));
         if let Some(r) = linked.filter(|r| !hidden(r)) {
-            p.clone_from(r);
+            *p = r.clone().into();
         }
     }
 

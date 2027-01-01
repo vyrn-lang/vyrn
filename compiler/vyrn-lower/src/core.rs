@@ -138,7 +138,7 @@ fn lit_ty(l: &Lit) -> Option<Type> {
         Lit::Float(_) => Type::Float,
         Lit::Bool(_) => Type::Bool,
         Lit::Str(_) => Type::string(),
-        Lit::Opaque(_) => return None,
+        Lit::Const(_) | Lit::Opaque(_) => return None,
     })
 }
 
@@ -1799,14 +1799,17 @@ fn seeded<'a>(
                 true => fc::opaques(f, types, orders).unwrap_or_default(),
                 false => Vec::new(),
             };
+            // A constant no name holds, `N / 8`, is a number in each instance, and those
+            // are judged: the open body goes without the comparison.
+            let open = |c: &str| b.lookup(c);
             let mut promises = Vec::new();
             for (k, p) in f.params.iter().enumerate() {
                 let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
                     Some((_, atoms)) => (atoms.into_iter())
                         .filter_map(|a| a.with(&param))
-                        .map(|mut a| {
+                        .filter_map(|mut a| {
                             a.instance(&subst);
-                            a
+                            a.opened(&open).then_some(a)
                         })
                         .collect(),
                     None => Vec::new(),
@@ -2887,8 +2890,9 @@ impl<'a> Builder<'a> {
                     // An unnamed receiver hands back a copy.
                     return (is_place_read(recv) && !self.forces(recv)) || self.lends(recv);
                 }
-                (self.lends_name(name) && !self.copies_a_part(e))
-                    || self.hands_back_a_borrow(name, args)
+                !self.by_dot(name, args, e)
+                    && (self.lends_name(name) && !self.copies_a_part(e)
+                        || self.hands_back_a_borrow(name, args))
             }
             _ => false,
         }
@@ -9873,6 +9877,16 @@ impl<'a> Builder<'a> {
         )))
     }
 
+    /// The row `x.toString()` is, where `x::Show.toString()` names the call: the checker
+    /// types both by it.
+    fn row_named(&self, form: &CallForm, name: &str) -> Option<String> {
+        let CallForm::Protocol(p) = form else {
+            return None;
+        };
+        prelude::protocol_named(&self.program.protocols, p)?;
+        prelude::named_row(p, name).map(str::to_string)
+    }
+
     /// The `impl Show` function a `print`, `@str` or `value` of one argument
     /// calls, where the program declares it.
     fn render_callee(&self, name: &str, args: &[Expr]) -> Option<String> {
@@ -10589,7 +10603,7 @@ impl<'a> Builder<'a> {
             // `xs[i]` of a heapless element, a String's byte and a map entry
             // are reads, not calls.
             Expr::Call {
-                form: _,
+                form,
                 mark: _,
                 name,
                 args,
@@ -10597,6 +10611,8 @@ impl<'a> Builder<'a> {
                 type_args,
                 id: _,
             } => {
+                let row = self.row_named(form, name);
+                let name = row.as_ref().unwrap_or(name);
                 // A refused call types no call over it: its own rows hold the
                 // refusal, and no finished program holds this value. A refused
                 // name ends its statement instead ([`Builder::stmt_list`]).
@@ -10619,7 +10635,7 @@ impl<'a> Builder<'a> {
                     vyrn_frontend::loader::routed_callee(name, type_args, args, |a| {
                         self.ty_of(a).ok().map(Cow::into_owned)
                     })
-                    .filter(|(f, _)| self.declared(f).is_some())
+                    .filter(|(f, _)| self.declared(f).is_some() && !self.by_dot(name, args, e))
                 {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
@@ -10630,7 +10646,8 @@ impl<'a> Builder<'a> {
                 }
                 // A render of a type the language does not render calls its
                 // `impl Show`. `print` releases the String after.
-                if let Some(f) = self.render_callee(name, args) {
+                let rendered = self.render_callee(name, args);
+                if let Some(f) = rendered.filter(|_| !self.by_dot(name, args, e)) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
                     if name == "@str" {
                         return Ok(r);
@@ -11476,6 +11493,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether the call `e` of `name`, which a built-in has too, is one of a protocol's
+    /// member: a dot call on a receiver whose type answers it.
+    fn by_dot(&self, name: &str, args: &[Expr], e: &Expr) -> bool {
+        matches!(e, Expr::Call { form, .. } if form.has_receiver())
+            && prelude::plain_row(name, self.program.intrinsics())
+            && (self.program.protocols.iter()).any(|p| p.methods.iter().any(|m| m.name == name))
+            && self.by_receiver(name, args, e)
+    }
+
     /// Whether the call `e` of `name` is one of a method: `recv.name(..)` is the method and
     /// `name(..)` the function, where the module reaches both and the receiver's type answers
     /// the method (`Checker::calls_method`).
@@ -11612,6 +11638,8 @@ impl<'a> Builder<'a> {
         // buffer back through the result, so the receiver is taken by the
         // call.
         let rebuilds = prelude::rebuilds(name);
+        // `x.name(..)` never means the built-in that `name(x)` calls.
+        let called_by_dot = dest.is_some_and(|d| self.by_dot(name, args, d));
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
         let mut member = None;
@@ -11643,6 +11671,20 @@ impl<'a> Builder<'a> {
             // The receiver's type declares it, so it comes before a built-in of the name.
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
+        } else if let Some((id, ..)) = method.as_ref().filter(|_| called_by_dot) {
+            // So does a member an impl of that type writes.
+            kind = Callee::Method;
+            let m = &self.program.functions[id.index()];
+            m.params.iter().map(|p| p.capability).collect()
+        } else if let Some((id, sig)) = (args.first().filter(|_| called_by_dot))
+            .filter(|r| !self.given(name, r))
+            .and_then(|r| self.protocol_member(name, r, via))
+        {
+            // And one a bound of its parameter names, in a generic read as written. In an
+            // instance whose type has it from the language, it is the built-in.
+            kind = Callee::Method;
+            member = Some(id);
+            sig.caps()
         } else if prelude::signature(name).is_some()
             && !(method.is_some() && dest.is_some_and(|d| self.by_receiver(name, args, d)))
         {
@@ -11814,9 +11856,6 @@ impl<'a> Builder<'a> {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.
             return self.call("@str", args, line, ret, dest, out);
-        } else if name == Role::Copy.member(0) {
-            // `x::Copy.copy()` of a type with no impl is the language's copy.
-            return self.call(COPY, args, line, ret, dest, out);
         } else {
             return gap_d("a call this slice cannot attribute", name, line);
         };
@@ -11857,8 +11896,10 @@ impl<'a> Builder<'a> {
         // A call drains its arguments' temporaries after it runs, unless its
         // result points into one of them: a lending call leaves them to the
         // call or operator above (both backends' `call` drain).
-        let lends_here = self.lends_name(name) || self.hands_back_a_borrow(name, args);
+        let lends_here =
+            !called_by_dot && (self.lends_name(name) || self.hands_back_a_borrow(name, args));
         if vyrn_frontend::movecheck::hands_back(name)
+            && !called_by_dot
             && !lends_here
             && !caps.is_empty()
             && args
@@ -12242,6 +12283,13 @@ impl<'a> Builder<'a> {
         ))
     }
 
+    /// Whether the language gives the type `recv` has in this instance the member `name`.
+    fn given(&self, name: &str, recv: &Expr) -> bool {
+        let types = self.proto.types();
+        (self.ty_of(recv))
+            .is_ok_and(|t| prelude::gives(&vyrn_frontend::types::resolved(&t, types), name))
+    }
+
     /// The impl function the method `name` dispatches to on `recv`'s type,
     /// and its type arguments ([`Builder::impl_args`]): the one function the
     /// program declares under a name some protocol with that method mangles.
@@ -12262,6 +12310,9 @@ impl<'a> Builder<'a> {
             .or(via);
         let (impls, types) = (&self.program.impls, self.proto.types());
         let on = impls.read_as(&rty, types, name, bound)?;
+        // The checker refused a program's own member beside one the language gives the type,
+        // so a call that names no protocol is the language's.
+        let bound = bound.or_else(|| prelude::given_by(&self.program.protocols, &on, name));
         let operand = || Some(self.ty_of(args.get(1)?).ok()?.into_owned());
         let f = (impls.answering(&on, name, bound, operand, types)?).member(name)?;
         let rest = args[1..].iter().map(|a| self.ty_of(a).ok());

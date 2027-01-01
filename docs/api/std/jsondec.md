@@ -84,6 +84,14 @@ fn pushType(iss: modify Array<Issue>, path: String, expected: String, found: Str
 
 `json.type`: `expected <what>, found <kind>`.
 
+## pushLength
+
+```vyrn
+fn pushLength(iss: modify Array<Issue>, path: String, size: Int64, found: Int64) -> Unit
+```
+
+``json.type`` for an array of `found` elements where the type has `size`.
+
 ## pushMissing
 
 ```vyrn

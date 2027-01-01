@@ -631,6 +631,12 @@ fn config(gauge: Gauge) -> wasmtime::Config {
     cfg.consume_fuel(gauge == Gauge::Fuel);
     cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop | Gauge::Limit));
     cfg.guest_debug(gauge == Gauge::Debug);
+    // Cranelift writes no unwind data for a breakpoint's call on Windows on ARM
+    // (wasmtime issue 14939), so wasmtime's interpreter runs the program there.
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    if gauge == Gauge::Debug {
+        cfg.target("pulley64").expect("the interpreter is built in");
+    }
     if gauge == Gauge::Time {
         Sampler::engine(&mut cfg);
     }

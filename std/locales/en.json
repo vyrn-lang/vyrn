@@ -1,0 +1,468 @@
+{
+  "en": {
+    "plural": {"one": "i = 1 and v = 0"},
+    "ordinal": {"one": "n % 10 = 1 and n % 100 != 11", "two": "n % 10 = 2 and n % 100 != 12", "few": "n % 10 = 3 and n % 100 != 13"},
+    "list": {"end": "{0}, and {1}", "2": "{0} and {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"JPY": "¥", "USD": "$"},
+    "narrow": {"JPY": null, "USD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day short": "M/d", "month-day-weekday long": "EEEE, MMMM d", "month-day-weekday medium": "E, MMM d", "month-day-weekday short": "E, M/d", "year-month-day long": "MMMM d, y", "year-month-day medium": "MMM d, y", "year-month-day short": "M/d/yy", "year-month-day-weekday long": "EEEE, MMMM d, y", "year-month-day-weekday medium": "E, MMM d, y", "year-month-day-weekday short": "E, M/d/yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'at' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"EEEE": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], "MMM": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], "MMMM": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], "cccc": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]}
+  },
+  "en-001": {
+    "list": {"end": "{0} and {1}"},
+    "symbol": {"JPY": "JP¥", "USD": "US$"},
+    "narrow": {"JPY": "¥", "USD": "$"},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd/MM/y", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd/MM/y"},
+    "names": {"MMM": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"], "a": ["am", "pm"]}
+  },
+  "en-150": {
+    "number": {"currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "clock": {"hours": ""}
+  },
+  "en-AE": {
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd/MM/y", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd/MM/y"}
+  },
+  "en-AG": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null}
+  },
+  "en-AI": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null},
+    "clock": {"hours": ""}
+  },
+  "en-AT": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %", "currency": "¤ #,##0.00", "currency by letters": "¤ #,##0.00", "accounting": "¤ #,##0.00", "accounting by letters": "¤ #,##0.00"}
+  },
+  "en-AU": {
+    "symbol": {"AUD": "$", "SCR": "Rs", "XPF": "CFP", "BRL": null, "CAD": null, "CNY": null, "EUR": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XAF": null, "XCD": null, "XOF": null},
+    "narrow": {"BDT": "Tk", "BRL": "R$", "CUP": "₱", "EGP": "£", "EUR": "€", "GBP": "£", "ILS": "₪", "INR": "₹", "ISK": "Kr", "KRW": "₩", "PHP": "₱", "PYG": "Gs", "SEK": "Kr", "UYU": "$U", "VND": "₫", "AUD": null},
+    "date": {"day-weekday short": "E d", "month-day short": "d/M", "month-day-weekday medium": "E d MMM", "month-day-weekday short": "E dd/MM", "year-month-day short": "d/M/yy", "year-month-day-weekday medium": "E d MMM y", "year-month-day-weekday short": "E dd/MM/yy"}
+  },
+  "en-BB": {
+    "symbol": {"BBD": "$"},
+    "narrow": {"BBD": null}
+  },
+  "en-BE": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "date": {"year-month-day medium": "dd MMM y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday short": "E, dd/MM/yy"}
+  },
+  "en-BI": {
+    "symbol": {"BIF": "FBu"},
+    "clock": {"hours": ""}
+  },
+  "en-BM": {
+    "symbol": {"BMD": "$"},
+    "narrow": {"BMD": null}
+  },
+  "en-BS": {
+    "symbol": {"BSD": "$"},
+    "narrow": {"BSD": null}
+  },
+  "en-BW": {
+    "symbol": {"BWP": "P"},
+    "narrow": {"BWP": null},
+    "clock": {"hours": ""},
+    "date": {"month-day medium": "dd MMM", "month-day-weekday medium": "E, dd MMM", "year-month-day long": "dd MMMM y", "year-month-day medium": "dd MMM y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday long": "EEEE, dd MMMM y", "year-month-day-weekday medium": "E, dd MMM y", "year-month-day-weekday short": "E, dd/MM/yy"}
+  },
+  "en-BZ": {
+    "symbol": {"BZD": "$"},
+    "narrow": {"BZD": null},
+    "clock": {"hours": ""},
+    "date": {"month-day medium": "dd MMM", "month-day-weekday medium": "E, dd MMM", "year-month-day long": "dd MMMM y", "year-month-day medium": "dd-MMM-y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday long": "EEEE, dd MMMM y", "year-month-day-weekday medium": "E, dd MMM y", "year-month-day-weekday short": "E, dd/MM/yy"}
+  },
+  "en-CA": {
+    "list": {"end": "{0} and {1}"},
+    "symbol": {"CAD": "$", "JPY": "JP¥", "USD": "US$", "XCG": "Cg"},
+    "narrow": {"JPY": "¥", "USD": "$", "CAD": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E d", "month-day short": "MM-dd", "month-day-weekday short": "E, MM-dd", "year-month-day short": "y-MM-dd", "year-month-day-weekday short": "E, yy-MM-dd"},
+    "names": {"a": ["a.m.", "p.m."]}
+  },
+  "en-CC": {
+    "symbol": {"AUD": "$"},
+    "narrow": {"AUD": null},
+    "clock": {"hours": ""}
+  },
+  "en-CH": {
+    "number": {"group": "'", "currency group": "'", "currency": "¤ #,##0.00;¤-#,##0.00", "currency by letters": "¤ #,##0.00;¤-#,##0.00", "accounting": "¤ #,##0.00;¤-#,##0.00", "accounting by letters": "¤ #,##0.00;¤-#,##0.00"},
+    "date": {"month-day short": "dd.MM", "month-day-weekday short": "E, dd.MM", "year-month-day short": "dd.MM.y", "year-month-day-weekday short": "E, dd.MM.y"}
+  },
+  "en-CK": {
+    "symbol": {"NZD": "$"},
+    "narrow": {"NZD": null},
+    "clock": {"hours": ""}
+  },
+  "en-CM": {
+    "clock": {"hours": ""}
+  },
+  "en-CX": {
+    "symbol": {"AUD": "$"},
+    "narrow": {"AUD": null},
+    "clock": {"hours": ""}
+  },
+  "en-CZ": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-DE": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %"}
+  },
+  "en-DG": {
+    "clock": {"hours": ""}
+  },
+  "en-DK": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %"},
+    "symbol": {"DKK": "kr."},
+    "time": {"minute": "HH.mm", "minute 12": "h.mm a", "second": "HH.mm.ss", "second 12": "h.mm.ss a"}
+  },
+  "en-DM": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null}
+  },
+  "en-EE": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-ER": {
+    "symbol": {"ERN": "Nfk"}
+  },
+  "en-ES": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."}
+  },
+  "en-FI": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "percent": "#,##0 %"},
+    "time": {"minute": "H.mm", "minute 12": "h.mm a", "second": "H.mm.ss", "second 12": "h.mm.ss a"}
+  },
+  "en-FJ": {
+    "symbol": {"FJD": "$"},
+    "narrow": {"FJD": null}
+  },
+  "en-FK": {
+    "symbol": {"FKP": "£", "GBP": "GB£"},
+    "narrow": {"GBP": "£", "FKP": null},
+    "clock": {"hours": ""}
+  },
+  "en-FR": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-GB": {
+    "clock": {"hours": ""},
+    "date": {"month-day-weekday medium": "E d MMM", "month-day-weekday short": "E dd/MM"}
+  },
+  "en-GD": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null}
+  },
+  "en-GE": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "},
+    "symbol": {"GEL": "₾"},
+    "narrow": {"GEL": null}
+  },
+  "en-GG": {
+    "clock": {"hours": ""}
+  },
+  "en-GH": {
+    "symbol": {"GHS": "GH₵"},
+    "narrow": {"GHS": null}
+  },
+  "en-GI": {
+    "symbol": {"GBP": "GB£", "GIP": "£"},
+    "narrow": {"GBP": "£", "GIP": null},
+    "clock": {"hours": ""}
+  },
+  "en-GM": {
+    "symbol": {"GMD": "D"}
+  },
+  "en-GS": {
+    "clock": {"hours": ""}
+  },
+  "en-GY": {
+    "symbol": {"GYD": "$"},
+    "narrow": {"GYD": null}
+  },
+  "en-HK": {
+    "date": {"day-weekday short": "E d", "year-month-day short": "d/M/y"}
+  },
+  "en-HU": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-ID": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "symbol": {"IDR": "Rp"},
+    "narrow": {"IDR": null},
+    "clock": {"hours": ""},
+    "time": {"minute": "HH.mm", "minute 12": "h.mm a", "second": "HH.mm.ss", "second 12": "h.mm.ss a"}
+  },
+  "en-IE": {
+    "clock": {"hours": ""},
+    "date": {"year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E d MMM y"}
+  },
+  "en-IL": {
+    "clock": {"hours": ""},
+    "time": {"hour": "H", "minute": "H:mm", "second": "H:mm:ss"}
+  },
+  "en-IM": {
+    "clock": {"hours": ""}
+  },
+  "en-IN": {
+    "number": {"plain": "#,##,##0.###", "percent": "#,##,##0%", "currency": "¤#,##,##0.00"},
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null},
+    "date": {"month-day-weekday long": "EEEE, d MMMM", "year-month-day short": "dd/MM/yy", "year-month-day-weekday short": "E, dd/MM/yy"},
+    "names": {"a": ["AM", "PM"]}
+  },
+  "en-IO": {
+    "clock": {"hours": ""}
+  },
+  "en-IT": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."}
+  },
+  "en-JE": {
+    "clock": {"hours": ""}
+  },
+  "en-JM": {
+    "symbol": {"JMD": "$"},
+    "narrow": {"JMD": null}
+  },
+  "en-JP": {
+    "clock": {"hours": ""},
+    "date": {"year-month-day short": "y/MM/dd", "year-month-day-weekday short": "E, y/MM/dd"},
+    "time": {"hour": "H", "minute": "H:mm", "second": "H:mm:ss"}
+  },
+  "en-KE": {
+    "symbol": {"KES": "Ksh"},
+    "clock": {"hours": ""}
+  },
+  "en-KI": {
+    "symbol": {"AUD": "$"},
+    "narrow": {"AUD": null}
+  },
+  "en-KN": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null}
+  },
+  "en-KY": {
+    "symbol": {"KYD": "$"},
+    "narrow": {"KYD": null}
+  },
+  "en-LC": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null}
+  },
+  "en-LR": {
+    "symbol": {"LRD": "$"},
+    "narrow": {"LRD": null}
+  },
+  "en-LS": {
+    "symbol": {"ZAR": "R"},
+    "narrow": {"ZAR": null}
+  },
+  "en-LT": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-LV": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-MG": {
+    "symbol": {"MGA": "Ar"},
+    "narrow": {"MGA": null},
+    "clock": {"hours": ""}
+  },
+  "en-MO": {
+    "symbol": {"MOP": "MOP$"}
+  },
+  "en-MS": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null},
+    "clock": {"hours": ""}
+  },
+  "en-MT": {
+    "symbol": {"GBP": "GB£"},
+    "narrow": {"GBP": "£"},
+    "clock": {"hours": ""},
+    "date": {"month-day medium": "dd MMM", "year-month-day long": "dd MMMM y", "year-month-day medium": "dd MMM y", "year-month-day-weekday medium": "E, dd MMM y"}
+  },
+  "en-MU": {
+    "symbol": {"MUR": "Rs"},
+    "narrow": {"MUR": null},
+    "clock": {"hours": ""}
+  },
+  "en-MV": {
+    "number": {"currency": "¤ #,##0.00", "accounting": "¤ #,##0.00", "accounting by letters": "¤ #,##0.00"},
+    "symbol": {"MVR": "Rf"},
+    "clock": {"hours": ""},
+    "date": {"day-weekday medium": "E dd", "day-weekday short": "E d", "month-day medium": "dd/MM", "month-day-weekday medium": "E, dd/MM", "year-month-day medium": "dd-MM-y", "year-month-day short": "d-M-yy", "year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E, dd/MM/y", "year-month-day-weekday short": "E, dd/MM/yy"},
+    "names": {"MMM": null}
+  },
+  "en-MW": {
+    "symbol": {"MWK": "MK"}
+  },
+  "en-MY": {
+    "symbol": {"MYR": "RM"},
+    "narrow": {"MYR": null}
+  },
+  "en-NA": {
+    "symbol": {"NAD": "$"},
+    "narrow": {"NAD": null}
+  },
+  "en-NF": {
+    "symbol": {"AUD": "$"},
+    "narrow": {"AUD": null},
+    "clock": {"hours": ""}
+  },
+  "en-NG": {
+    "symbol": {"NGN": "₦"},
+    "narrow": {"NGN": null},
+    "clock": {"hours": ""}
+  },
+  "en-NL": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00;¤ -#,##0.00", "currency by letters": "¤ #,##0.00;¤ -#,##0.00", "accounting": "¤ #,##0.00;(¤ #,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"}
+  },
+  "en-NO": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "percent": "#,##0 %"},
+    "symbol": {"NOK": "kr"},
+    "narrow": {"NOK": null}
+  },
+  "en-NR": {
+    "symbol": {"AUD": "$"},
+    "narrow": {"AUD": null},
+    "clock": {"hours": ""}
+  },
+  "en-NU": {
+    "symbol": {"NZD": "$"},
+    "narrow": {"NZD": null},
+    "clock": {"hours": ""}
+  },
+  "en-NZ": {
+    "symbol": {"NZD": "$"},
+    "narrow": {"NZD": null},
+    "date": {"day-weekday short": "E d", "month-day medium": "d/MM", "month-day short": "d/MM", "month-day-weekday medium": "E, dd/MM", "year-month-day-weekday medium": "E, dd/MM/y", "year-month-day-weekday short": "E, dd/MM/yy"}
+  },
+  "en-PG": {
+    "symbol": {"PGK": "K"}
+  },
+  "en-PK": {
+    "symbol": {"PKR": "Rs"},
+    "narrow": {"PKR": null},
+    "date": {"year-month-day medium": "dd-MMM-y"}
+  },
+  "en-PL": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"}
+  },
+  "en-PN": {
+    "symbol": {"NZD": "$"},
+    "narrow": {"NZD": null},
+    "clock": {"hours": ""}
+  },
+  "en-PT": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"}
+  },
+  "en-RO": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"}
+  },
+  "en-RW": {
+    "symbol": {"RWF": "RF"},
+    "narrow": {"RWF": null},
+    "clock": {"hours": ""}
+  },
+  "en-SB": {
+    "symbol": {"SBD": "$"},
+    "narrow": {"SBD": null}
+  },
+  "en-SC": {
+    "symbol": {"SCR": "SR"},
+    "clock": {"hours": ""}
+  },
+  "en-SE": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "percent": "#,##0 %"},
+    "symbol": {"SEK": "kr"},
+    "narrow": {"SEK": null},
+    "date": {"year-month-day short": "y-MM-dd", "year-month-day-weekday short": "E, y-MM-dd"}
+  },
+  "en-SG": {
+    "symbol": {"SGD": "$"},
+    "narrow": {"SGD": null},
+    "date": {"day-weekday short": "E d", "year-month-day short": "d/M/yy", "year-month-day-weekday short": "E, dd/MM/yy"}
+  },
+  "en-SH": {
+    "symbol": {"GBP": "GB£", "SHP": "£"},
+    "narrow": {"GBP": "£", "SHP": null},
+    "clock": {"hours": ""}
+  },
+  "en-SI": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"}
+  },
+  "en-SK": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"}
+  },
+  "en-SL": {
+    "symbol": {"SLE": "Le"}
+  },
+  "en-SS": {
+    "symbol": {"GBP": "GB£", "SSP": "£"},
+    "narrow": {"GBP": "£", "SSP": null}
+  },
+  "en-SX": {
+    "symbol": {"ANG": "NAf."},
+    "clock": {"hours": ""}
+  },
+  "en-SZ": {
+    "symbol": {"SZL": "E"}
+  },
+  "en-TK": {
+    "symbol": {"NZD": "$"},
+    "narrow": {"NZD": null},
+    "clock": {"hours": ""}
+  },
+  "en-TO": {
+    "symbol": {"TOP": "T$"},
+    "narrow": {"TOP": null}
+  },
+  "en-TT": {
+    "symbol": {"TTD": "$"},
+    "narrow": {"TTD": null}
+  },
+  "en-TV": {
+    "symbol": {"AUD": "$"},
+    "narrow": {"AUD": null},
+    "clock": {"hours": ""}
+  },
+  "en-TZ": {
+    "symbol": {"TZS": "TSh"},
+    "clock": {"hours": ""}
+  },
+  "en-UA": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "}
+  },
+  "en-UG": {
+    "symbol": {"UGX": "USh"},
+    "clock": {"hours": ""}
+  },
+  "en-VC": {
+    "symbol": {"XCD": "$"},
+    "narrow": {"XCD": null}
+  },
+  "en-VU": {
+    "symbol": {"VUV": "VT"}
+  },
+  "en-WS": {
+    "symbol": {"WST": "WS$"}
+  },
+  "en-ZA": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "currency by letters": "¤#,##0.00"},
+    "symbol": {"ZAR": "R"},
+    "narrow": {"ZAR": null},
+    "clock": {"hours": ""},
+    "date": {"month-day medium": "dd MMM", "month-day-weekday medium": "E, dd MMM", "month-day-weekday short": "E, MM/dd", "year-month-day long": "dd MMMM y", "year-month-day medium": "dd MMM y", "year-month-day short": "y/MM/dd", "year-month-day-weekday long": "EEEE, dd MMMM y", "year-month-day-weekday medium": "E, dd MMM y", "year-month-day-weekday short": "E, y/MM/dd"}
+  },
+  "en-ZM": {
+    "symbol": {"ZMW": "K"},
+    "clock": {"hours": ""}
+  },
+  "en-ZW": {
+    "clock": {"hours": ""},
+    "date": {"day-weekday short": "E d", "month-day medium": "dd MMM", "month-day short": "d/M", "month-day-weekday medium": "E, dd MMM", "month-day-weekday short": "E, d/M", "year-month-day long": "dd MMMM y", "year-month-day medium": "dd MMM,y", "year-month-day short": "d/M/y", "year-month-day-weekday long": "EEEE, dd MMMM y", "year-month-day-weekday medium": "E, dd MMM, y", "year-month-day-weekday short": "E, d/M/y"}
+  }
+}

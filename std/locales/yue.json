@@ -1,0 +1,26 @@
+{
+  "yue": {
+    "list": {"start": "{0}、{1}", "middle": "{0}、{1}", "end": "{0}同{1}", "2": "{0}同{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "JPY": "¥", "KRW": "￦", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "KRW": "₩", "PHP": "₱", "RUR": "р.", "JPY": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "M月d日", "month-day medium": "M月d日", "month-day short": "M/d", "month-day-weekday long": "M月d日 EEEE", "month-day-weekday medium": "M月d日 E", "month-day-weekday short": "M/d（E）", "year-month-day long": "y年M月d日", "year-month-day medium": "y年M月d日", "year-month-day short": "y/M/d", "year-month-day-weekday long": "y年M月d日 EEEE", "year-month-day-weekday medium": "y年M月d日 E", "year-month-day-weekday short": "y/M/d（E）"},
+    "time": {"hour": "H點", "hour 12": "ah時", "minute 12": "ah:mm", "second 12": "ah:mm:ss"},
+    "joined": {"short": "{1} {0}"},
+    "names": {"E": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "EEEE": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "a": ["上晝", "下晝"], "ccc": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "cccc": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "ccccc": ["日", "一", "二", "三", "四", "五", "六"], "MMM": null, "MMMM": null}
+  },
+  "yue-Hans": {
+    "list": {"start": "{0}、{1}", "middle": "{0}、{1}", "end": "{0}同{1}", "2": "{0}同{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "JPY": "¥", "KRW": "￦", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "KRW": "₩", "PHP": "₱", "RUR": "р.", "JPY": null},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "M月d日", "month-day medium": "M月d日", "month-day short": "M/d", "month-day-weekday long": "M月d日 EEEE", "month-day-weekday medium": "M月d日 E", "month-day-weekday short": "M/d（E）", "year-month-day long": "y年M月d日", "year-month-day medium": "y年M月d日", "year-month-day short": "y/M/d", "year-month-day-weekday long": "y年M月d日 EEEE", "year-month-day-weekday medium": "y年M月d日 E", "year-month-day-weekday short": "y/M/d（E）"},
+    "time": {"hour": "H点", "hour 12": "ah时", "minute 12": "ah:mm", "second 12": "ah:mm:ss"},
+    "names": {"E": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "EEEE": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "a": ["上昼", "下昼"], "ccc": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "cccc": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "ccccc": ["日", "一", "二", "三", "四", "五", "六"], "MMM": null, "MMMM": null}
+  },
+  "yue-Hant-CN": {
+    "clock": {"hours": ""},
+    "names": {"a": ["上午", "下午"]}
+  }
+}

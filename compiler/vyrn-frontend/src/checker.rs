@@ -846,6 +846,30 @@ fn check_accum_inner(
                 .in_file(f.module.clone()),
         );
     }
+    // What a clause says of its function names no value of a call.
+    for f in &program.functions {
+        let Some(of) = crate::ast::claimed(&f.name) else {
+            continue;
+        };
+        let full = program.functions.iter().find(|g| g.name == *of);
+        let value =
+            |n: &str| n == "value" || full.is_some_and(|g| g.params.iter().any(|p| p.name == *n));
+        let mut met = None;
+        if let Some(b) = f.body.written() {
+            crate::ast::each_expr(b, &mut |e| {
+                if let Expr::Var { name, line, .. } = e {
+                    met = met
+                        .take()
+                        .or_else(|| value(name).then(|| (name.clone(), *line)));
+                }
+                met.is_none()
+            });
+        }
+        if let Some((value, line)) = met {
+            let rule = rule!(ClaimOfValue, name = DeclName(of), value);
+            out.push(cerr!(line; rule).in_file(f.module.clone()));
+        }
+    }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
     let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
@@ -2936,6 +2960,16 @@ impl<'a> Checker<'a> {
         (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
     }
 
+    /// Whether the module being checked is the home of the protocol `name`, or imports it.
+    fn reaches_protocol(&self, name: &str) -> bool {
+        let here = self.frame.borrow();
+        let root = &self.spellings.root;
+        (self.protocols.iter().find(|d| d.name == name)).is_some_and(|d| {
+            let home = d.module.as_deref().unwrap_or(root);
+            (self.spellings).reaches(here.here.as_deref().unwrap_or(root), home)
+        })
+    }
+
     /// Whether `ty` implements `protocol`, an implied impl included, which the
     /// record then asks for ([`crate::implied`]).
     fn has_impl(&self, protocol: &str, ty: &Type) -> bool {
@@ -4274,7 +4308,17 @@ impl<'a> Checker<'a> {
                 let of = |u: &&TypeDecl| reads(u) && crate::types::names_type(u, &t.name, self);
                 reads(t) || program.type_decls.iter().any(|u| of(&u))
             }
-            Annotated::Fn(_) => false,
+            // The editor reads one on a translator, a `gen fn` that takes a type of `home`
+            // (`vyrn_lower::runs_on`).
+            Annotated::Fn(f) => {
+                f.is_gen
+                    && f.params.first().is_some_and(|p| match &p.ty {
+                        Type::Named(n) => self
+                            .decl(n)
+                            .is_some_and(|t| t.module.as_ref() == Some(home)),
+                        _ => false,
+                    })
+            }
         };
         let reflected = program.reflectors.contains(home);
         match (beside || reflected && on.exported(), reflected) {
@@ -4804,7 +4848,10 @@ impl<'a> Checker<'a> {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
                 if p.effects.is_some()
-                    && !matches!(*crate::types::resolved(&p.ty, self), Type::Fn(..))
+                    && !matches!(
+                        *crate::types::resolved(&p.ty, self),
+                        Type::Fn(..) | Type::Param(_)
+                    )
                 {
                     return Err(cerr_at!(
                         f.line,
@@ -8393,11 +8440,21 @@ impl<'a> Checker<'a> {
         // `recv::P.name(..)` names its callee: no binding, builtin or
         // function answers for it.
         if let CallForm::Protocol(p) = form {
-            let ty = Type::Named(p.clone().into());
-            let owned =
-                (self.home_of(&ty)).and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
+            let owned = (self.owned.by.contains_key(name))
+                .then(|| self.home_of(&Type::Named(p.clone())))
+                .flatten()
+                .and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
             let Some((callee, key)) = owned else {
-                return self.method_call(name, Some(p), args, scope, expected, fn_ret, line);
+                // `x::Show.toString()` is typed as `x.toString()` is.
+                let ours = crate::prelude::protocol_named(self.protocols, p).is_some();
+                let row = crate::prelude::named_row(p, name).filter(|_| ours && !args.is_empty());
+                return match row {
+                    Some(row) => {
+                        let call = (args, true);
+                        self.call_declared(row, call, written, line, scope, expected, fn_ret)
+                    }
+                    None => self.method_call(name, Some(p), args, scope, expected, fn_ret, line),
+                };
             };
             self.owned_method(callee, &key, name, line)?;
             let short = self.shorter(callee, args.len());
@@ -8543,6 +8600,21 @@ impl<'a> Checker<'a> {
             self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
+        // A built-in function of the same name is no candidate for a dot call that a
+        // protocol's member answers.
+        if *form == CallForm::Method
+            && written.is_empty()
+            && self.protocol_methods.contains(name)
+            && crate::prelude::plain_row(name, self.intrinsics)
+        {
+            let recv = self.receiver(&args[0], scope, fn_ret)?;
+            // The language's own member of the type is the built-in: `"x".bytes()`.
+            let own = crate::prelude::gives(&crate::types::resolved(&recv, self), name)
+                && self.protocol_methods.get(name).nth(1).is_none();
+            if !own && self.calls_method(name, dot, Some(&recv)) {
+                return self.method_call(name, None, args, scope, expected, fn_ret, line);
+            }
+        }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
     }
 
@@ -8674,6 +8746,13 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let ty = self.receiver(recv, scope, fn_ret)?;
+        // A parameter has the members of its bounds alone.
+        if let Some(t) = param_head(&ty) {
+            let bound = |p: &str| Some(p) != role && self.param_has_bound(t, p);
+            if !self.protocol_methods.get(member).any(|(p, _)| bound(p)) {
+                return Ok(None);
+            }
+        }
         let here = self.frame.borrow();
         let answers = self.impls.answers_dot(&ty, member, self)
             && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);
@@ -8845,7 +8924,7 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Type, Diagnostic> {
         let mut candidates: Vec<_> = self.protocol_methods.get(name).collect();
-        let written = receiver_text(args.first());
+        let written = || receiver_text(args.first());
         if let Some(p) = via {
             candidates.retain(|(q, _)| *q == p);
             if candidates.is_empty() {
@@ -8857,7 +8936,7 @@ impl<'a> Checker<'a> {
                     false => cerr!(
                         line,
                         ProtocolCallUnknown,
-                        recv = written,
+                        recv = written(),
                         protocol = p,
                         name
                     ),
@@ -8890,6 +8969,31 @@ impl<'a> Checker<'a> {
             Some(base) => (base, Some(recv)),
             None => (recv, None),
         };
+        // The language's own member of a type is the member, and a protocol this module
+        // reaches may not take its name silently. A narrowed type's own impl may: it comes
+        // before its base's members.
+        if via.is_none() && candidates.len() > 1 && param_head(&recv).is_none() {
+            if let Some(own) = crate::prelude::given_by(self.protocols, &recv, name) {
+                let key = crate::types::type_key(&recv);
+                let other = (candidates.iter()).find(|(p, _)| {
+                    *p != own
+                        && key.as_ref().is_some_and(|k| self.implements(p, k))
+                        && self.reaches_protocol(p)
+                });
+                if let Some((p, _)) = other {
+                    let protocols = format!("{own}, {p}");
+                    return Err(cerr!(
+                        line,
+                        AmbiguousImpl,
+                        name,
+                        recv = written(),
+                        first = own,
+                        protocols
+                    ));
+                }
+                candidates.retain(|(p, _)| *p == own);
+            }
+        }
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -8916,7 +9020,7 @@ impl<'a> Checker<'a> {
                                 line,
                                 AmbiguousBound,
                                 name,
-                                recv = written,
+                                recv = written(),
                                 first = bounded[0].0,
                                 protocols = bounded
                                     .iter()
@@ -8936,7 +9040,7 @@ impl<'a> Checker<'a> {
                         line,
                         AmbiguousImpl,
                         name,
-                        recv = written,
+                        recv = written(),
                         first = matching[0].0,
                         protocols = matching
                             .iter()
@@ -9233,7 +9337,8 @@ impl<'a> Checker<'a> {
             let recv = receiver_text(args.first());
             return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
         }
-        if matches!(name, "assert" | "assertEq")
+        if !dot
+            && matches!(name, "assert" | "assertEq")
             && self
                 .resolve_fn(name)
                 .is_some_and(|d| self.functions[d.index()].caller_line)
@@ -9783,7 +9888,9 @@ impl<'a> Checker<'a> {
         let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
             .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
             .flatten();
-        if self.calls_method(name, dot, recv.as_ref()) {
+        // A member takes no type argument, so `schemaOf<T>()` is the built-in.
+        let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
+        if !built_in && self.calls_method(name, dot, recv.as_ref()) {
             return self.method_call(name, None, args, scope, expected, fn_ret, line);
         }
 
@@ -10025,25 +10132,49 @@ impl<'a> Checker<'a> {
             }
             self.solve_bounds(d.bounds, &pairs, &mut subst, line);
             // Pass 2: each `fn`-typed argument, against its parameter type with
-            // pass 1's solution substituted; its return type binds `U`.
-            for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
-                if let Type::Fn(..) = pty {
-                    let expected_fn = crate::types::substitute(pty, &subst);
-                    if !self.check_fn_arg(
-                        shown,
-                        i,
-                        arg,
-                        &expected_fn,
-                        scope,
-                        fn_ret,
-                        &mut subst,
-                        line,
-                    )? {
-                        if self.recording() {
-                            self.note_subst(d.key, &subst, &pairs);
-                        }
-                        return self.judged();
+            // pass 1's solution substituted; its return type binds `U`. A lambda
+            // waits if it writes no type for a parameter that is still open.
+            let open = |arg: &Expr, pty: &Type, subst: &HashMap<String, Bound>| {
+                let (Expr::Lambda { params: ps, .. }, Type::Fn(ptys, _)) = (arg, pty) else {
+                    return None;
+                };
+                let in_lambda = |n: &str| {
+                    (ps.iter().zip(ptys))
+                        .any(|(p, t)| p.ty.is_none() && mentions_param(t, |m| m == n))
+                };
+                (pairs.iter())
+                    .find(|(_, f)| !subst.contains_key(f) && in_lambda(f))
+                    .map(|(tp, _)| tp.name.clone())
+            };
+            let fns = || {
+                (args.iter().zip(params).enumerate())
+                    .filter(|(_, (_, p))| matches!(p, Type::Fn(..)))
+            };
+            let waits: Vec<usize> = (fns())
+                .filter(|(_, (arg, pty))| open(arg, pty, &subst).is_some())
+                .map(|(i, _)| i)
+                .collect();
+            let first = fns().map(|(i, _)| i).filter(|i| !waits.contains(i));
+            for i in first.chain(waits.iter().copied()) {
+                let (arg, pty) = (&args[i], &params[i]);
+                // Such a lambda reads the parameter from what the call is for:
+                // `let hs: Array<Html> = made(kids -> p(kids))`.
+                if let (Some(_), Some(want)) = (open(arg, pty, &subst), expected) {
+                    let mut from: HashMap<String, Bound> = HashMap::new();
+                    if self.unify(ret, want, &mut from, line).is_ok() {
+                        from.retain(|f, t| !still_open(t) && !subst.contains_key(f));
+                        subst.extend(from);
                     }
+                }
+                if let Some(tp) = open(arg, pty, &subst) {
+                    return Err(cerr!(line, InferParam, tp = &tp, name = DeclName(shown)));
+                }
+                let want = crate::types::substitute(pty, &subst);
+                if !self.check_fn_arg(shown, i, arg, &want, scope, fn_ret, &mut subst, line)? {
+                    if self.recording() {
+                        self.note_subst(d.key, &subst, &pairs);
+                    }
+                    return self.judged();
                 }
             }
             for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
@@ -10186,8 +10317,10 @@ impl<'a> Checker<'a> {
             for (tp, f) in pairs.iter().filter(|(tp, _)| tp.kind == Kind::Type) {
                 let tp = tp.name.as_str();
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
-                    // The default a short function passes may name it.
-                    if crate::ast::full_name(d.key).is_some() {
+                    // Where no clause ranges over it, the body may name it, and so may the default
+                    // a short function passes: the call has to say.
+                    let declared = self.fn_decls.get(d.key).map(|i| &self.functions[i.index()]);
+                    if declared.is_some_and(|g| !g.ranges(tp)) {
                         return Err(cerr!(line, InferParam, tp, name = DeclName(shown)));
                     }
                     subst.insert(f.clone(), Bound::Type(Type::Never));
@@ -10762,6 +10895,9 @@ impl<'a> Checker<'a> {
     /// Refuses a generic, `extern` or `gen` function used as a value.
     fn storable_named_fn(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
         if self.type_params(name).is_some() {
+            if crate::ast::claimed(&self.frame.borrow().name).is_some_and(|f| *f == *name) {
+                return Err(cerr!(line, ClaimGeneric, name = DeclName(name)));
+            }
             return Err(cerr!(line, GenericFnValue, name));
         }
         if self.extern_fns.contains(name) {
@@ -10775,8 +10911,12 @@ impl<'a> Checker<'a> {
 
     /// Refuses a function value whose target takes a parameter by other than
     /// `read`. A `Type::Fn` carries no capabilities, so a call through a
-    /// value passes every argument as `read`.
+    /// value passes every argument as `read`. A clause about the function itself
+    /// ([`crate::ast::claim_name`]) runs nothing, so it may name any.
     fn reads_every_param(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
+        if crate::ast::claimed(&self.frame.borrow().name) == Some(name) {
+            return Ok(());
+        }
         let Some(d) = self.resolve_fn(name) else {
             return Ok(());
         };
