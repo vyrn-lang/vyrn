@@ -6,7 +6,8 @@
 import { assert, assertEq, panic } from "std/assert"
 import { translated, translates } from "std/generator/checked-code"
 import { Gpu, sharedDevice } from "std/gpu"
-import { abs, tan } from "std/math"
+import { Box, Ray, ray } from "std/geometry"
+import { abs, max, tan } from "std/math"
 import { shader, shaders } from "std/gpu/spirv"
 import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
 import { Window, keepWindow, lightOf, native, pixelsOf, windowReason } from "std/graphics/window"
@@ -633,6 +634,14 @@ fn row(axis: Vec3, eye: Vec3, k: Float32) -> Vec4 {
     return vec4(axis.x * k, axis.y * k, axis.z * k, 0.0 - axis.dot(eye) * k)
 }
 
+// Whether all of `box` is where the plane `side` is below 0.
+fn beyond(side: Vec4, box: Box<Vec3>) -> Bool {
+    let most = max(side.x * box.low.x, side.x * box.high.x)
+        + max(side.y * box.low.y, side.y * box.high.y)
+        + max(side.z * box.low.z, side.z * box.high.z)
+    return most + side.w < 0.0
+}
+
 impl View {
     /// What an eye at `eye` sees that looks at `at`, `degrees` from the bottom to the top of the
     /// frame. `ratio` is the frame's. What is nearer than `near` is cut off. Nothing is too far.
@@ -674,6 +683,31 @@ impl View {
         let q = vec4(p.x, p.y, p.z, 1.0)
         return vec4(self.right.dot(q), self.up.dot(q), self.deep.dot(q), self.away.dot(q))
     }
+
+    /// The ray of all places seen at `x` and `y` of the screen, both from -1 to 1 as `place` gives
+    /// them, from the nearest: what is under the mouse is the first thing this ray meets.
+    fn ray(self, x: Float32, y: Float32) -> Ray<Vec3> {
+        // Each such place is on three planes: one through the eye along `x`, one along `y`, and for the
+        // start the one where the view begins.
+        let (a, b, c) = (self.right - self.away * x, self.up - self.away * y, self.deep - self.away)
+        let (n, m, k) = (vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z), vec3(c.x, c.y, c.z))
+        let along = n.cross(m)
+        let size = along.dot(k)
+        let start = (m.cross(k) * a.w + k.cross(n) * b.w + along * c.w) * (0.0 - 1.0 / size)
+        // `deep` falls and `away` grows with the distance from the eye.
+        return ray(start, if size < 0.0 { along } else { along * -1.0 })
+    }
+
+    /// Whether any of `box` may be on the screen. `false` is certain, so a program draws only what
+    /// this is true for.
+    fn sees(self, box: Box<Vec3>) -> Bool {
+        return !(beyond(self.away - self.right, box)
+            || beyond(self.away + self.right, box)
+            || beyond(self.away - self.up, box)
+            || beyond(self.away + self.up, box)
+            || beyond(self.away - self.deep, box)
+            || beyond(self.deep, box))
+    }
 }
 
 /// A place on the screen by itself, for a picture with no depth: `x` from -1 on the left to 1, `y` from
@@ -711,6 +745,43 @@ test "a flat view shows its box" {
     )
     assertEq(view.place(vec3(2.0, 10.0, -4.0)), vec4(1.0, 1.0, 1.0, 1.0))
     assertEq(view.place(vec3(-2.0, -10.0, 4.0)), vec4(-1.0, -1.0, 0.0, 1.0))
+}
+
+test "the ray of a place on the screen passes through all that is seen there" {
+    let eye = vec3(1.0, 2.0, 5.0)
+    let up = vec3(0.0, 1.0, 0.0)
+    for view in [
+        View.from(eye, vec3(0.0, 0.0, 0.0), up, 60.0, 1.5),
+        View.flat(eye, vec3(0.0, 0.0, 0.0), up, 4.0, 3.0, 20.0),
+    ] {
+        let places: Array<Float32> = [1.0, 7.0]
+        for far in places {
+            let seen = view.place(view.ray(0.5, -0.25).at(far))
+            assert(abs(seen.x / seen.w - 0.5) < 0.00001)
+            assert(abs(seen.y / seen.w + 0.25) < 0.00001)
+        }
+        let start = view.place(view.ray(0.5, -0.25).at(0.0))
+        assert(abs(start.z / start.w - 1.0) < 0.00001)
+        // Farther along the ray is deeper.
+        assert(view.place(view.ray(0.5, -0.25).at(3.0)).z < start.z + 0.00001)
+    }
+}
+
+test "a view does not see what is beside, behind or too near" {
+    let view = View.from(
+        vec3(0.0, 0.0, 0.0),
+        vec3(0.0, 0.0, 1.0),
+        vec3(0.0, 1.0, 0.0),
+        90.0,
+        1.0,
+    )
+    let box = (at: Vec3) -> Box.around(at).grown(1.0)
+    assert(view.sees(box(vec3(0.0, 0.0, 10.0))))
+    assert(view.sees(box(vec3(10.5, 0.0, 10.0))))
+    assert(!view.sees(box(vec3(13.0, 0.0, 10.0))))
+    assert(!view.sees(box(vec3(0.0, -13.0, 10.0))))
+    assert(!view.sees(box(vec3(0.0, 0.0, -10.0))))
+    assert(!view.sees(Box.around(vec3(0.0, 0.0, 0.05))))
 }
 
 test "a style keeps what each word adds" {

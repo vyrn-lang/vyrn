@@ -502,6 +502,24 @@ fn View.place(self: View, p: Vec3) -> Vec4
 
 The place of the point `p` on the screen.
 
+## View.ray
+
+```vyrn
+fn View.ray(self: View, x: Float32, y: Float32) -> Ray<Vec3>
+```
+
+The ray of all places seen at `x` and `y` of the screen, both from -1 to 1 as `place` gives
+them, from the nearest: what is under the mouse is the first thing this ray meets.
+
+## View.sees
+
+```vyrn
+fn View.sees(self: View, box: Box<Vec3>) -> Bool
+```
+
+Whether any of `box` may be on the screen. `false` is certain, so a program draws only what
+this is true for.
+
 ## flat
 
 ```vyrn
