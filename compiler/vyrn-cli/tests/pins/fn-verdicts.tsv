@@ -645,7 +645,7 @@ examples/fieldmut.vyrn	sumFirst	no, it keeps an index check	no, `g` is Array<Arr
 examples/fieldmut.vyrn	record	yes	no, its effect set is alloc, module-state
 examples/fieldmut.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/file_operations.vyrn	show	yes	no, its effect set is alloc, write-output
-examples/file_operations.vyrn	main	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, fs-info
+examples/file_operations.vyrn	main	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, fs-list, fs-info, trap
 examples/files.vyrn	showRead	yes	no, its effect set is alloc
 examples/files.vyrn	main	yes	no, its effect set is alloc, write-output, fs-read, fs-write
 examples/fill.vyrn	fill	yes	no, `xs` is Array<Int64>, no integer, Float32, Bool, record of them or read array of either
@@ -996,6 +996,30 @@ examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect
 examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	storesVectors	no, it keeps an index check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/joinedexits.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	halves	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	firstOver	yes	no, the value of line 21 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+examples/joinedexits.vyrn	has	no, it calls a function value	no, it calls a function value
+examples/joinedexits.vyrn	half	yes	no, the value of line 31 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+examples/joinedexits.vyrn	stops	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	returns	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	returnsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	toldAll	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	toldThenReturns	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	waitsWithText	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	halved	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	finds	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	hasWord	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedexits.vyrn	pairs	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	nested	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	counts	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	countsFor	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	shares	no, it keeps a division check	no, its effect set is alloc
+examples/joinedexits.vyrn	halfOfAll	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	inside	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	insideQuiet	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	inRegion	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	main	no, it calls `shares`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/joinedloops.vyrn	note	yes	no, its effect set is module-state
 examples/joinedloops.vyrn	double	yes	yes, emulated Int64
 examples/joinedloops.vyrn	odd	yes	yes, emulated Int64
@@ -2902,11 +2926,15 @@ site/app/guide.vyrn	programOf	no, it keeps an index check	no, its effect set is 
 site/app/guide.vyrn	buildsOn	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	comparedIn	no, it calls `stemOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	vyxOf	no, it calls `vyxKey`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	fileOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/guide.vyrn	endingOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/guide.vyrn	fileText	yes	no, `name` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	fileHtml	no, it calls `endingOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	showsDemo	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	stemOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guide.vyrn	programsOf	no, it calls `programOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	sectionBody	no, it keeps an index check	no, its effect set is alloc, module-state, trap
-site/app/guide.vyrn	notesAt	no, it calls `notesOn`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	notesAt	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guide.vyrn	sectionSpecs	no, it calls `comparedIn`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	sectionLead	no, it calls `pageHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	chapters	no, it calls `areaChapters`, which is not trap-free	no, its effect set is alloc, module-state, trap
@@ -2934,6 +2962,7 @@ site/app/guidecode.vyrn	importsOf	no, it keeps an index check	no, its effect set
 site/app/guidecode.vyrn	isUpper	yes	yes, packed UInt8
 site/app/guidecode.vyrn	callsOf	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	callsIn	no, it calls `callsOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/guidecode.vyrn	filesIn	no, it calls `listDir`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
 site/app/guidecode.vyrn	guideCode	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
 site/app/history.vyrn	readData	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/history.vyrn	textOf	yes	no, its effect set is alloc, fs-read
@@ -3474,6 +3503,10 @@ site/guide/lambdas.vyrn	main	no, it calls `Array.map`, which is not trap-free	no
 site/guide/laws.vyrn	Seat.eq	yes	yes, emulated Int64
 site/guide/lazyfield.vyrn	load	yes	no, its effect set is alloc, write-output
 site/guide/lazyfield.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+site/guide/ledger.vyrn	main	no, it calls `parseLedger`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/ledgerbad.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
+site/guide/ledgertext.vyrn	payments	no, it calls `parsedLedger`, which is not trap-free	no, its effect set is alloc, trap
+site/guide/ledgertext.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output, trap
 site/guide/letelse.vyrn	portOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/letelse.vyrn	main	no, it calls `portOf`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/logfields.vyrn	main	no, it calls `setLogging`, which is not trap-free	no, its effect set is alloc, write-output, module-state
@@ -3568,6 +3601,9 @@ site/guide/streams.vyrn	naturals	no, it calls `cursorGet`, which is not trap-fre
 site/guide/streams.vyrn	main	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 site/guide/styled.vyrn	card	yes	no, its effect set is alloc
 site/guide/styled.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
+site/guide/sums.vyrn	answer	no, it calls `single`, which is not trap-free	no, it is recursive
+site/guide/sums.vyrn	single	no, it calls `Int64.parse`, which is not trap-free	no, it is recursive
+site/guide/sums.vyrn	main	no, it calls `parseInput`, which is not trap-free	no, its effect set is alloc, write-output
 site/guide/tasks.vyrn	fetchPart	no, it keeps a where clause check	no, its effect set is alloc, write-output, waits
 site/guide/tasks.vyrn	main	no, it calls `fetchPart`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/guide/temperature.vyrn	fahrenheit	yes	yes, emulated Int64
@@ -3700,6 +3736,7 @@ site/playparts.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String,
 site/playparts.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/playparts.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/refused/gputext.vyrn		does not check	does not check
+site/refused/ledgerline.vyrn		does not check	does not check
 site/refused/mismatch.vyrn		does not check	does not check
 site/refused/missingarm.vyrn		does not check	does not check
 site/refused/newfield.vyrn		does not check	does not check
@@ -6113,7 +6150,8 @@ std/runtime.vyrn	argsAt	no, it calls `store32`	no, its effect set is alloc, trap
 std/runtime.vyrn	argsV	no, it calls `argsAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readLineV	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	worse	yes	yes, native
-std/runtime.vyrn	openAt	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	typeUnder	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	openAt	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	readAll	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	failed	no, it calls `load32`	no, it calls `load32`
 std/runtime.vyrn	slurpFile	no, it calls `fdClose`	no, its effect set is alloc, trap
@@ -6123,17 +6161,17 @@ std/runtime.vyrn	readFileAt	no, it calls `slurpFile`, which is not trap-free	no,
 std/runtime.vyrn	readFileGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesAt	no, it calls `slurpFile`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	writeBytesAt	no, it calls `fdClose`	no, it calls `fdClose`
-std/runtime.vyrn	writeFileBytesV	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	appendFileBytesV	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	writeBytesAt	no, it calls `fdClose`	no, its effect set is alloc, trap
+std/runtime.vyrn	writeFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	appendFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	writeStdoutV	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	renameAt	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	renameAt	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	onPath	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	isDirAt	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	makeDirAt	no, it calls `onPath`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	removeAt	no, it calls `onPath`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	statAt	no, it calls `load8`	no, its effect set is alloc, trap
-std/runtime.vyrn	fsyncAt	no, it calls `fdSync`	no, it calls `fdSync`
+std/runtime.vyrn	fsyncAt	no, it calls `fdSync`	no, its effect set is alloc, trap
 std/runtime.vyrn	readdirBlob	no, it calls `fdReaddir`	no, its effect set is alloc, trap
 std/runtime.vyrn	strCopy	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	splitNames	no, it calls `load8`	no, its effect set is alloc, trap
@@ -6143,8 +6181,8 @@ std/runtime.vyrn	readFileV	no, it calls `readFileAt`, which is not trap-free	no,
 std/runtime.vyrn	readFileGenV	no, it calls `readFileGenAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesV	no, it calls `readFileBytesAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesGenV	no, it calls `readFileBytesGenAt`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	renameFileV	no, it calls `renameAt`, which is not trap-free	no, `from` is String, no integer, Float32, Bool, record of them or read array of either
-std/runtime.vyrn	fsyncFileV	no, it calls `fsyncAt`, which is not trap-free	no, `path` is String, no integer, Float32, Bool, record of them or read array of either
+std/runtime.vyrn	renameFileV	no, it calls `renameAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	fsyncFileV	no, it calls `fsyncAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	makeDirV	no, it calls `makeDirAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	removeDirV	no, it calls `removeAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	removeFileV	no, it calls `removeAt`, which is not trap-free	no, its effect set is alloc, trap
