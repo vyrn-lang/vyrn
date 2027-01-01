@@ -1240,21 +1240,14 @@ fn link(k: usize) -> String {
     format!("@link{k}")
 }
 
-/// Whether a second read of `e` costs and changes nothing: it calls no function.
+/// Whether a second read of `e` costs and changes nothing: a place or a constant. An
+/// operator and an index may be a type's own member, which is a call.
 fn rereads(e: &Expr) -> bool {
-    let mut plain = true;
-    crate::ast::each_expr_in(e, &mut |e| {
-        plain &= match e {
-            Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) => true,
-            Expr::Var { .. } | Expr::Field { .. } | Expr::Unary { .. } | Expr::Binary { .. } => {
-                true
-            }
-            Expr::Call { name, .. } => name == crate::project::AT,
-            _ => false,
-        };
-        plain
-    });
-    plain
+    match e {
+        Expr::Var { .. } => true,
+        Expr::Field { expr, .. } => rereads(expr),
+        _ => constant(e),
+    }
 }
 
 /// Whether `e` is built of literals alone, whose type is that of what it meets.
@@ -4272,8 +4265,8 @@ impl<'a> Build<'a> {
     }
 
     /// `a < b < c` from its first comparison on: `a < b && b < c`, where `b` is read once.
-    /// A middle that calls is bound before both comparisons, by the `match` a `??` also
-    /// makes; any other middle reads the same twice.
+    /// A middle that computes is bound before both comparisons, by a `match` on a tuple of
+    /// one part, since an operator may be a type's own; a place reads the same twice.
     fn chain(&mut self, first: Expr, op: BinOp, middle: Expr, line: usize) -> Expr {
         let (mut ops, mut of) = (vec![(op, line)], vec![first, middle]);
         while self.chains(op) {
@@ -4283,20 +4276,9 @@ impl<'a> Build<'a> {
             of.push(self.expr());
         }
         let bound = |k: usize, e: Expr, body: Expr, line: usize| {
-            Expr::matching(
-                Expr::call(crate::sums::option().success(), vec![owned(e)], line),
-                vec![
-                    MatchArm::new(
-                        Pattern::Success(Binder::synthetic(link(k))),
-                        ArmBody::Expr(body),
-                    ),
-                    MatchArm::new(
-                        Pattern::Failure(Binder::synthetic("@e")),
-                        ArmBody::Expr(Expr::Bool(false, Id::NEW)),
-                    ),
-                ],
-                line,
-            )
+            let name = Pattern::variant(TUPLE, vec![Binder::synthetic(link(k))]);
+            let arm = MatchArm::new(name, ArmBody::Expr(body));
+            Expr::matching(Expr::tuple(vec![owned(e)], line), vec![arm], line)
         };
         // Each operand after the first needs the one before it evaluated, so an operand is
         // bound where the one after it is.
