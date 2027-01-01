@@ -127,6 +127,14 @@ deflate	gzip
 deflate	gunzip
 desktop	readFonts
 desktop	app
+devicetable	textEnd
+devicetable	textOf
+devicetable	saysCheck
+devicetable	arrayAsk
+devicetable	askHost
+devicetable	askElement
+devicetable	hostForeign
+devicetable	stepped
 diag	report
 diag	reportHere
 dom	every
@@ -450,8 +458,12 @@ jsonread	parseJson
 kernels	checkSizes
 kernels	turnsOf	-> value.count == n
 kernels	arrayHome
+kernels	arrayHeld
+kernels	arrayElement
 kernels	arrayCount
 kernels	arrayForget
+kernels	finished
+kernels	stayed
 kernels	started
 kernels	deviceArray
 kernels	claim
@@ -746,6 +758,7 @@ runtime	appPathGenV
 runtime	printI64
 runtime	boolStr
 runtime	trapV
+runtime	stop
 runtime	trapAt
 scene	runLanes
 scene	ink
@@ -863,6 +876,7 @@ task	taskFree
 task	taskLeave
 task	taskWait
 task	hostResume
+task	hostStop
 task	sleep
 task	join
 task	joinOr
@@ -939,8 +953,6 @@ turns	runSend
 turns	runLand
 turns	runAnswer
 turns	runClose
-turns	textEnd
-turns	textOf
 turns	unrun
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw
