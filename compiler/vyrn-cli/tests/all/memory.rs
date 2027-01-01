@@ -5581,3 +5581,145 @@ fn module_state_without_mut_is_read_across_waits() {
         want,
     );
 }
+
+/// Values made of parts, where a later part returns or waits.
+const LEFT_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { cancel, sleep } from "std/task"
+type O = { a: Option<String>, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn late(n: Int64) -> Option<String> {
+  await sleep(Duration.millis(5))
+  return opt(n)
+}
+fn tag(parts: Array<String>, holes: consume Array<Value>) -> String {
+  return match holes[1] { StrVal(s) => s.copy(), IntVal(_) => "int", BoolVal(_) => "bool" }
+}
+fn template(n: Int64) -> Option<String> { return Some(tag"\{rep(n)}\{opt(n)?}") }
+fn array(n: Int64) -> Option<String> {
+  let x = [[rep(n)], [opt(n)?], [rep(n)]]
+  return Some(x[1][0] + x[2][0])
+}
+fn record(n: Int64) -> Option<String> {
+  let x = O { a: Some(rep(n)), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn tuple(n: Int64) -> Option<String> {
+  let x = ([rep(n)], opt(n)?)
+  return Some(x.1.copy())
+}
+fn waits(n: Int64) -> Option<String> {
+  let x = [Some(rep(n)), Some(await late(n)?), Some(rep(n))]
+  return x[1].copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(template(n) ?? "none")
+    print(array(n) ?? "none")
+    print(record(n) ?? "none")
+    print(tuple(n) ?? "none")
+    print(await waits(n) ?? "none")
+  }
+  let t = fork waits(1)
+  await sleep(Duration.millis(1))
+  cancel(t)
+  await sleep(Duration.millis(10))
+  return 0
+}
+"#;
+
+/// A part made before one that may leave the function has storage of its own, freed
+/// where the function leaves.
+#[test]
+fn a_part_before_an_early_return_is_freed() {
+    let dir = common::scratch("left-before-a-part");
+    let want = "o\noa\no\no\no\nnone\nnone\nnone\nnone\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        LEFT_BEFORE_A_PART,
+        "an early return",
+        want,
+    );
+}
+
+/// A lambda and a case with its own release, before a part that returns.
+const HELD_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+type Quiet = {}
+type Loud = { n: Int64 }
+type Q = Quiet | Loud
+impl Owned for Quiet { fn release(consume self) { print("released") } }
+type F = { f: fn() -> String, b: String }
+type C = { q: Q, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn lambda(n: Int64) -> Option<String> {
+  let s = rep(n)
+  let x = F { f: () -> s.copy(), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn case(n: Int64) -> Option<String> {
+  let x = C { q: Quiet, b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lambda(n) ?? "none")
+    print(case(n) ?? "none")
+  }
+  return 0
+}
+"#;
+
+/// A `?` releases a lambda and a case that stand before it in the same value.
+#[test]
+fn an_early_return_releases_a_lambda_and_a_case() {
+    let dir = common::scratch("held-before-a-part");
+    let want = "o\nreleased\no\nnone\nreleased\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        HELD_BEFORE_A_PART,
+        "a lambda before an early return",
+        want,
+    );
+}
+
+/// A field taken out and only read.
+const TAKEN_TO_READ: &str = r#"import { print } from "std/io"
+type R = { a: String, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn read(a: String, b: String) -> String { return a + b }
+fn lent(n: Int64) -> Option<String> {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  let t = read(consume r.a, opt(n)?)
+  return Some(t + r.b)
+}
+fn compared(n: Int64) -> String {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  if (consume r.a) == "a" {
+    return "one"
+  }
+  return r.b.copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lent(n) ?? "none")
+    print(compared(n))
+  }
+  return 0
+}
+"#;
+
+/// `consume r.a` where a value is read is freed after the read.
+#[test]
+fn a_field_taken_to_be_read_is_freed() {
+    let dir = common::scratch("taken-to-read");
+    let want = "aob\none\nnone\nbbb\n";
+    prints(
+        &dir.join("s.vyrn"),
+        TAKEN_TO_READ,
+        "a field taken to be read",
+        want,
+    );
+}
