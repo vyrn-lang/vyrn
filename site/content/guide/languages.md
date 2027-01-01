@@ -92,7 +92,7 @@ The sentence comes from a JSON file, `ledger.errors/en.json`, next to the gramma
 1. `SumValue(value)` A single value.
 2. `SumOp(op)` An operator with a `left` and a `right` side.
 
-## Your files in the editor {#files}
+## Check your files {#files}
 
 `languages` in `vyrn.json` connects a file ending with the module that reads it:
 
@@ -101,6 +101,8 @@ The sentence comes from a JSON file, `ledger.errors/en.json`, next to the gramma
 ```
 
 The [editor](/tooling/editors.html) then colours each `.ledger` file with the grammar and marks mistakes in it, in the sentences of `ledger.errors/en.json`.
+
+`vyrn check may.ledger` prints the same mistakes, so a script or CI can check your files too.
 
 A file `ledger.editor.vyrn` next to the module adds hover texts, completion and checks that a grammar cannot express, such as an unknown account. The example [dsl](https://github.com/vyrn-lang/vyrn/tree/main/examples/dsl) has one.
 
