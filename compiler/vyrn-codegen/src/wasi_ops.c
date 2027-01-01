@@ -1,11 +1,12 @@
 /* The operations of the native host and the event loop's wait for them,
    `vyrn_op_wait`, which hands their replies over in the order they finished. One
-   that waits for a socket is parked: the event loop polls every parked one at
-   once, so it costs no thread. One that blocks runs on a thread. The threads are
+   that waits for a socket is parked: the event loop waits for news of every parked
+   one at once, so it costs no thread. One that blocks runs on a thread. The threads are
    kept: an operation takes one that is idle, and a new one only when none is.
    After a cancellation the operation's thread frees it. `vyrn-cli/src/ops.rs`
    and `poll.rs` do the same for the embedded engine. */
 #ifdef _WIN32
+#include <mswsock.h>
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_done = CONDITION_VARIABLE_INIT;
 #define LOCK() AcquireSRWLockExclusive(&g_lock)
@@ -59,9 +60,7 @@ static struct op* g_kin[1024];
 /* No parked operation is due before this, 0 where none has a time. One that left may
    have set it. */
 static uint64_t g_soonest;
-/* A socket that is connected to itself, from the first operation that waits,
-   and whether the event loop polls. */
-static sock_t g_wake = NO_SOCK;
+/* Whether the event loop waits for news, so that a thread that finished has to ring. */
 static int g_polling;
 /* The operations no thread took yet, in start order, and the threads that
    wait for one. */
@@ -165,7 +164,125 @@ int vyrn_sock_waits(void) {
 #endif
 }
 
-static void open_wake(void) {
+#ifdef _WIN32
+/* One request to the driver of Windows' sockets, "AFD", which answers once, when its
+   socket is ready. An operation that waits for a socket has one, so a silent connection
+   costs a wait nothing. The driver has no header of its own; every Windows since Vista
+   reads this layout. */
+struct news {
+    IO_STATUS_BLOCK io;
+    struct {
+        LARGE_INTEGER until;
+        ULONG n, alone;
+        HANDLE of;
+        ULONG events;
+        NTSTATUS how;
+    } ask;
+    struct op* q; /* who asked, or none once it waits no more */
+    struct news* next;
+};
+#define ASK_NEWS 0x12024
+/* Bytes, room, the other side's end, a reset, a close here, a connection to accept and a
+   connect that failed. */
+enum { NEWS_BYTES = 1, NEWS_ROOM = 4, NEWS_END = 8, NEWS_RESET = 16, NEWS_CLOSED = 32, NEWS_ACCEPT = 128, NEWS_REFUSED = 256 };
+typedef NTSTATUS(NTAPI* open_t)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
+typedef NTSTATUS(NTAPI* ask_t)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
+typedef NTSTATUS(NTAPI* drop_t)(HANDLE, PIO_STATUS_BLOCK, PIO_STATUS_BLOCK);
+static ask_t g_ask;
+static drop_t g_drop;
+static HANDLE g_port, g_driver;
+static struct news* g_spare_news;
+
+static void no_news(const char* what, long why) {
+    fprintf(stderr, "host: no wait for a socket: %s: %lx\n", what, (unsigned long)why);
+    exit(1);
+}
+
+static void* of_nt(const char* name) {
+    void* f = (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), name);
+    if (!f) no_news(name, (long)GetLastError());
+    return f;
+}
+
+static void open_news(void) {
+    static WCHAR path[] = L"\\Device\\Afd\\Vyrn";
+    if (g_port) return;
+    UNICODE_STRING name = {sizeof path - sizeof *path, sizeof path, path};
+    OBJECT_ATTRIBUTES at;
+    IO_STATUS_BLOCK io;
+    InitializeObjectAttributes(&at, &name, 0, NULL, NULL);
+    NTSTATUS e = ((open_t)of_nt("NtCreateFile"))(&g_driver, SYNCHRONIZE, &at, &io, NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, 0);
+    if (e < 0) no_news("the driver", e);
+    g_ask = (ask_t)of_nt("NtDeviceIoControlFile");
+    g_drop = (drop_t)of_nt("NtCancelIoFileEx");
+    g_port = CreateIoCompletionPort(g_driver, NULL, 0, 1);
+    if (!g_port) no_news("the port", (long)GetLastError());
+    SetFileCompletionNotificationModes(g_driver, FILE_SKIP_SET_EVENT_ON_HANDLE);
+}
+
+/* Ends the event loop's wait, from another thread. */
+static void ring(void) {
+    PostQueuedCompletionStatus(g_port, 0, 0, NULL);
+}
+
+/* The driver says what came before it was asked. */
+static int came(struct op* q) {
+    (void)q;
+    return 0;
+}
+
+static NTSTATUS ask(struct news* a) {
+    a->ask.how = 0;
+    a->io.Status = STATUS_PENDING;
+    return g_ask(g_driver, NULL, NULL, a, &a->io, ASK_NEWS, &a->ask, sizeof a->ask, &a->ask, sizeof a->ask);
+}
+
+static void watch(struct op* q) {
+    if (q->at == NO_SOCK) return;
+    struct news* a = g_spare_news;
+    if (a) g_spare_news = a->next;
+    else if (!(a = malloc(sizeof *a))) oom();
+    a->q = q;
+    a->ask.until.QuadPart = INT64_MAX;
+    a->ask.n = 1;
+    a->ask.alone = 0;
+    a->ask.of = (HANDLE)q->at;
+    a->ask.events = NEWS_RESET | NEWS_CLOSED;
+    if (q->events & POLLIN) a->ask.events |= NEWS_BYTES | NEWS_END | NEWS_ACCEPT;
+    if (q->events & POLLOUT) a->ask.events |= NEWS_ROOM | NEWS_REFUSED;
+    q->asked = a;
+    NTSTATUS e = ask(a);
+    if (e >= 0) return;
+    /* A program that sits between Windows and its sockets gives each a second handle,
+       which the driver does not know. */
+    SOCKET base;
+    DWORD n;
+    if (!WSAIoctl(q->at, SIO_BASE_HANDLE, NULL, 0, &base, sizeof base, &n, NULL, NULL)) {
+        a->ask.of = (HANDLE)base;
+        e = ask(a);
+    }
+    if (e < 0) no_news("the request", e);
+}
+
+/* The request answers all the same, to nobody. */
+static void unwatch(struct op* q) {
+    IO_STATUS_BLOCK io;
+    if (!q->asked) return;
+    q->asked->q = NULL;
+    g_drop(g_driver, &q->asked->io, &io);
+    q->asked = NULL;
+}
+
+void vyrn_sock_more(sock_t s) {
+    (void)s;
+}
+#else
+/* A socket that is connected to itself, from the first operation that waits: a byte on
+   it ends the event loop's wait. */
+static sock_t g_wake = NO_SOCK;
+
+static void open_news(void) {
+    if (g_wake != NO_SOCK) return;
     struct sockaddr_in a = {0};
     socklen_t n = sizeof a;
     a.sin_family = AF_INET;
@@ -177,6 +294,17 @@ static void open_wake(void) {
     }
     vyrn_sock_open(g_wake);
 }
+
+static void ring(void) {
+    send(g_wake, "", 1, SEND_FLAGS);
+}
+
+/* Takes what the rings left. */
+static void rested(void) {
+    for (char b[64]; recv(g_wake, b, sizeof b, 0) > 0;) {
+    }
+}
+#endif
 
 #ifdef __linux__
 /* What `said` holds for the one that waits for `events`. */
@@ -230,10 +358,10 @@ static void unwatch(struct op* q) {
 void vyrn_sock_more(sock_t s) {
     watch_of(s)->said |= EPOLLIN;
 }
-#else
+#elif !defined _WIN32
 /* Row `k` is what the operation `g_parked[k]` waits for; row 0 is the socket that ends a
-   poll (`open_wake`). */
-static poll_t* g_polled;
+   poll (`open_news`). */
+static struct pollfd* g_polled;
 static size_t g_cappolled;
 
 static int came(struct op* q) {
@@ -246,7 +374,7 @@ static void watch(struct op* q) {
         g_cappolled = g_capparked;
         if (!(g_polled = realloc(g_polled, g_cappolled * sizeof *g_polled))) oom();
     }
-    poll_t* row = &g_polled[q->place];
+    struct pollfd* row = &g_polled[q->place];
     row->fd = q->at == NO_SOCK ? g_wake : q->at;
     row->events = q->at == NO_SOCK ? 0 : q->events;
     row->revents = 0;
@@ -274,7 +402,7 @@ void vyrn_op_due(struct op* q) {
 
 /* Parks `q`, which waits. */
 static void park(struct op* q) {
-    if (g_wake == NO_SOCK) open_wake();
+    open_news();
     if (g_nparked + 1 >= g_capparked) {
         g_capparked = g_capparked ? g_capparked * 2 : 16;
         if (!(g_parked = realloc(g_parked, g_capparked * sizeof *g_parked))) oom();
@@ -350,16 +478,15 @@ void vyrn_say(void) {
 
 #ifdef __linux__
 /* Waits at most `ms` for the sockets, and asks the operations again whose socket is
-   ready. What is ready past `LOOKS` waits in the system for the next look. Returns
-   whether `g_wake` rang. */
-static int look(int ms) {
+   ready. What is ready past `LOOKS` waits in the system for the next look. */
+static void look(int ms) {
     static struct epoll_event got[LOOKS];
     static int asked;
     if (!asked) asked = 1, ask(g_wake);
-    int rang = 0, n = epoll_wait(g_epoll, got, LOOKS, ms);
+    int n = epoll_wait(g_epoll, got, LOOKS, ms);
     for (int k = 0; k < n; k++) {
         sock_t s = got[k].data.fd;
-        rang |= s == g_wake;
+        if (s == g_wake) rested();
         struct watch* w = watch_of(s);
         uint32_t said = w->said |= got[k].events;
         for (struct op *q = w->first, *next; q; q = next) {
@@ -370,7 +497,23 @@ static int look(int ms) {
             again(q);
         }
     }
-    return rang;
+}
+#elif defined _WIN32
+/* As on Linux. */
+static void look(int ms) {
+    static OVERLAPPED_ENTRY got[LOOKS];
+    ULONG n = 0;
+    if (!GetQueuedCompletionStatusEx(g_port, got, LOOKS, &n, ms < 0 ? INFINITE : (DWORD)ms, FALSE)) return;
+    for (ULONG k = 0; k < n; k++) {
+        struct news* a = (struct news*)got[k].lpOverlapped;
+        if (!a) continue;
+        struct op* q = a->q;
+        a->next = g_spare_news;
+        g_spare_news = a;
+        if (!q) continue;
+        q->asked = NULL;
+        again(q);
+    }
 }
 #else
 /* The rows up to this one were not looked at since the last poll. A row that moves
@@ -392,17 +535,16 @@ static size_t ready(void) {
 }
 
 /* Waits at most `ms` for the sockets, where the last poll left none that is ready, and
-   asks the operations again whose socket is. Returns whether `g_wake` rang. */
-static int look(int ms) {
-    if (ready()) return 0;
+   asks the operations again whose socket is. */
+static void look(int ms) {
+    if (ready()) return;
     g_polled[0].fd = g_wake;
     g_polled[0].events = POLLIN;
     g_polled[0].revents = 0;
-    int n = sock_poll(g_polled, (unsigned)(g_nparked + 1), ms);
+    int n = poll(g_polled, (unsigned)(g_nparked + 1), ms);
     g_look = n > 0 ? g_nparked : 0;
-    int rang = n > 0 && g_polled[0].revents;
+    if (n > 0 && g_polled[0].revents) rested();
     ready();
-    return rang;
 }
 #endif
 
@@ -429,12 +571,10 @@ static void poll_parked(int64_t ms) {
         int64_t left = g_soonest > now ? (int64_t)(g_soonest - now) : 0;
         if (ms < 0 || left < ms) ms = left;
     }
-    int rang = look(ms > INT32_MAX ? INT32_MAX : (int)ms);
+    look(ms > INT32_MAX ? INT32_MAX : (int)ms);
     LOCK();
     g_polling = 0;
     UNLOCK();
-    for (char b[64]; rang && recv(g_wake, b, sizeof b, 0) > 0;) {
-    }
     overdue();
     LOCK();
     g_turns = g_ndone + TURNS;
@@ -466,7 +606,7 @@ static void* work(void* arg) {
             drop_op(q);
         } else {
             finished(q);
-            if (g_polling) send(g_wake, "", 1, SEND_FLAGS);
+            if (g_polling) ring();
             DONE_SIGNAL();
         }
     }

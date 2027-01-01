@@ -1420,13 +1420,14 @@ No socket blocks. An operation runs as far as it can when it starts; one that ha
 to wait says for what, and the event loop waits for all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
 or its time came. A native program on Linux names each socket to the system once
-(`epoll`) and hears only of those with news; every other host hands the whole list to
-`poll` each time. So a connection that waits costs no thread, a read waits beside
+(`epoll`) and hears only of those with news. On Windows each operation that waits
+leaves one request with the driver of the system's sockets (AFD), which answers at a
+completion port. Every other host hands the whole list to `poll` each time. So a connection that waits costs no thread, a read waits beside
 a write, and a cancelled read leaves its bytes for the next. While replies are
 there, the loop polls once for each batch the last poll found and 16 replies more,
 so a program that never waits holds up no socket. The native host keeps the lines of
 `answer` for standard error until it polls, and writes them in one call. A name lookup alone
-takes a thread, whose reply wakes the poll through a socket of the loop's own.
+takes a thread, whose reply wakes the loop, through a socket of its own or the completion port.
 
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations
 is done when it starts: a `step` takes what came off the wire and what the

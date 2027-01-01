@@ -7,9 +7,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winternl.h>
 typedef SOCKET sock_t;
-typedef WSAPOLLFD poll_t;
-#define sock_poll WSAPoll
 #define NO_SOCK INVALID_SOCKET
 #define sock_close closesocket
 #define SHUT_BOTH SD_BOTH
@@ -26,8 +25,6 @@ typedef WSAPOLLFD poll_t;
 #include <sys/time.h>
 #include <unistd.h>
 typedef int sock_t;
-typedef struct pollfd poll_t;
-#define sock_poll poll
 #define NO_SOCK (-1)
 #define sock_close close
 #define SHUT_BOTH SHUT_RDWR
@@ -143,6 +140,7 @@ struct op {
     size_t of;
     size_t place;             /* where it is parked, from 1 */
     struct op *kin, *beside; /* the next that is parked on `of`, and on `at` */
+    struct news* asked;      /* what it asked of Windows while it is parked */
     void (*stop)(intptr_t);
     void (*end)(intptr_t);
     intptr_t on;
