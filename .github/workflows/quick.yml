@@ -79,7 +79,7 @@ jobs:
           stage=vyrn-aarch64-windows
           mkdir $stage && cp compiler/target/release/vyrn.exe compiler/vyrn-lsp/target/release/vyrn-lsp.exe $stage/
           cp -r std web $stage/ && 7z a $stage.zip $stage > /dev/null && mkdir smoke && cd smoke && 7z x ../$stage.zip > /dev/null
-          printf 'import { print } from "std/io"\nimport { toUpper } from "std/strings"\n\nfn main() -> Int64 {\n    print(toUpper("hello"))\n    return 0\n}\n' > hello.vyrn
+          printf 'import { print } from "std/io"\n\nfn main() -> Int64 {\n    print("hello".toUpper())\n    return 0\n}\n' > hello.vyrn
           test "$($stage/vyrn.exe run hello.vyrn)" = HELLO
           $stage/vyrn.exe fmt --check hello.vyrn
           $stage/vyrn.exe build hello.vyrn --target wasm -o hello.wasm
