@@ -51,16 +51,12 @@ impl Fallible for Http {
 }
 
 fn fetch(code: Int64) -> Http {
-    if code == 200 {
-        return Body("hello")
+    return match code {
+        200 => Body("hello"),
+        201 => Created("made"),
+        404 => Failed(NotFound),
+        _ => Failed(ServerError("upstream timed out")),
     }
-    if code == 201 {
-        return Created("made")
-    }
-    if code == 404 {
-        return Failed(NotFound)
-    }
-    return Failed(ServerError("upstream timed out"))
 }
 
 fn greet(code: Int64) -> Http {
