@@ -366,7 +366,7 @@ jobs:
           set -eu
           case ${{ matrix.key }} in
           debug) cargo test --quiet --workspace --no-run ;;
-          release) cargo test --quiet --release -p vyrn-cli -p vyrn-codegen --no-run ;;
+          release) cargo test --quiet --release -p vyrn-cli -p vyrn-codegen -p vyrn-x64 --no-run ;;
           checks)
             cargo build --quiet --release -p vyrn-cli
             cargo test --quiet --manifest-path vyrn-lsp/Cargo.toml --no-run

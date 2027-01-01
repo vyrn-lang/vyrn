@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 /// machine's available parallelism. One works on the calling thread, as a
 /// target without threads (wasm32) does, and keeps `VYRN_KERNEL_TRACE` in
 /// body order.
-pub(crate) fn threads() -> usize {
+pub fn threads() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
         asked().unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
