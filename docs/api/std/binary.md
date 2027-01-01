@@ -156,7 +156,8 @@ Passes over `n` bytes and returns the position of the first of them.
 fn ByteReader.read<T>(modify self: ByteReader) -> Result<T, EndOfBytes>
 ```
 
-The next value, of the type written at the call: `r.read<UInt16>()`.
+The next value, of the type written at the call: `r.read<UInt16>()`. If the bytes end
+inside it, the position stays at its first byte.
 
 ## ByteReader.readMany
 
@@ -164,7 +165,8 @@ The next value, of the type written at the call: `r.read<UInt16>()`.
 fn ByteReader.readMany<T>(modify self: ByteReader, n: Int64) -> Result<Array<T>, EndOfBytes>
 ```
 
-The next `n` values, with nothing between them.
+The next `n` values, with nothing between them. If the bytes end inside them, the position
+stays at the first. An `n` below 0, as a damaged file may hold, is an error too.
 
 ## ByteReader.readBytes
 

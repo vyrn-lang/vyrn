@@ -178,16 +178,31 @@ impl ByteReader {
         return Ok(from)
     }
 
-    /// The next value, of the type written at the call: `r.read<UInt16>()`.
+    /// The next value, of the type written at the call: `r.read<UInt16>()`. If the bytes end
+    /// inside it, the position stays at its first byte.
     fn read<T: Binary>(modify self) -> Result<T, EndOfBytes> {
-        return T.readFrom(self)
+        let from = self.at
+        let got: Result<T, EndOfBytes> = T.readFrom(self)
+        if let Err(_) = got {
+            self.at = from
+        }
+        return got
     }
 
-    /// The next `n` values, with nothing between them.
+    /// The next `n` values, with nothing between them. If the bytes end inside them, the position
+    /// stays at the first. An `n` below 0, as a damaged file may hold, is an error too.
     fn readMany<T: Binary>(modify self, n: Int64) -> Result<Array<T>, EndOfBytes> {
+        let from = self.at
+        if n < 0 {
+            return Err(EndOfBytes { at: from, wanted: n, left: self.left() })
+        }
         let mut out: Array<T> = []
         for _ in 0..n {
-            out.push(self.read<T>()?)
+            let got: Result<T, EndOfBytes> = T.readFrom(self)
+            if let Err(_) = got {
+                self.at = from
+            }
+            out.push(got?)
         }
         return Ok(out)
     }
@@ -278,11 +293,37 @@ test "a read past the end says what is missing, and stays where it was" {
         assertEq(r.skip(n) ?? -1, -1)
         assertEq(r.readBytes(n) ?? [9], [9])
     }
-    assertEq(r.readMany<UInt8>(1 << 62) ?? [9], [9])
-    assertEq(r.goTo(0) ?? -1, 6)
+    for n in [-3, 1 << 62] {
+        assertEq(r.readMany<UInt8>(n) ?? [9], [9])
+        assertEq(r.position(), 4)
+    }
+    assertEq(r.goTo(0) ?? -1, 4)
     assertEq(r.goTo(7) ?? -1, -1)
     assertEq(r.goTo(-1) ?? -1, -1)
     assertEq(r.read<UInt16>() ?? 0, 0x0201)
     assertEq(r.goTo(6) ?? -1, 2)
     assertEq(r.left(), 0)
+}
+
+/// Two numbers, as a type of a program's own reads them.
+type Pair = { a: UInt16, b: UInt16 }
+
+impl Binary for Pair {
+    fn readFrom(r: modify ByteReader) -> Result<Pair, EndOfBytes> {
+        return Ok(Pair { a: r.read<UInt16>()?, b: r.read<UInt16>()? })
+    }
+
+    fn writeTo(self, w: modify ByteWriter) {
+        w.writeMany([self.a, self.b])
+    }
+}
+
+test "a record that is cut off leaves the position at its first byte" {
+    let mut r = ByteReader.of([1, 0, 2, 0, 3, 0], Little)
+    assertEq(r.readMany<Pair>(1) ?? [], [Pair { a: 1, b: 2 }])
+    assertEq(r.read<Pair>() ?? Pair { a: 9, b: 9 }, Pair { a: 9, b: 9 })
+    assertEq(r.position(), 4)
+    assertEq(r.goTo(0) ?? -1, 4)
+    assertEq(r.readMany<Pair>(2) ?? [], [])
+    assertEq(r.position(), 0)
 }
