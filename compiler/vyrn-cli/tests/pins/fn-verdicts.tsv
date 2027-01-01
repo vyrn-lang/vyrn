@@ -3945,6 +3945,18 @@ site/guide/gpumatmul.vyrn	where$p"software"	yes	no, `value` is String, no intege
 site/guide/gpumatmul.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/guide/gpumatmul.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/guide/gpumatmul.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	square	yes	yes, emulated Int64
+site/guide/gpupromise.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap, device
+site/guide/gpupromise.vyrn	where$p"discrete"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$c"discrete"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$p"integrated"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$c"integrated"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$p"other"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$c"other"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$p"software"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/gpupromise.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/guide/gpurecord.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap, device
 site/guide/gpurecord.vyrn	where$p"discrete"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/guide/gpurecord.vyrn	where$c"discrete"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
@@ -4407,6 +4419,17 @@ site/playparts.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Floa
 site/playparts.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/playparts.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/playparts.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	square	yes	no, the value of line 4 is Float64, and WGSL has no 64-bit float
+site/refused/gpupromise.vyrn	where$p"discrete"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$c"discrete"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$p"integrated"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$c"integrated"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$p"other"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$c"other"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$p"software"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/refused/gpupromise.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/refused/gputext.vyrn		does not check	does not check
 site/refused/ledgerline.vyrn		does not check	does not check
 site/refused/mismatch.vyrn		does not check	does not check
@@ -7619,6 +7642,7 @@ std/spirv.vyrn	given	yes	no, its effect set is alloc
 std/spirv.vyrn	writeProduct	no, it calls `Frame.part`, which is not trap-free	no, its effect set is alloc, module-state
 std/spirv.vyrn	matrixProduct	no, it calls `write`, which is not trap-free	no, its effect set is alloc, module-state
 std/spirv.vyrn	spirv	no, it keeps an index check	no, its effect set is alloc, module-state
+std/spirv.vyrn	shader	no, it calls `bind`, which is not trap-free	no, its effect set is alloc
 std/spirv.vyrn	bytesOf	yes	no, its effect set is alloc
 std/spirv.vyrn	MOST_READ	yes	yes, emulated Int64
 std/spirv.vyrn	REPORTS	yes	yes, emulated Int64
@@ -7637,6 +7661,7 @@ std/spirv.vyrn	patches	no, it keeps an index check	no, its effect set is alloc
 std/spirv.vyrn	callOf	no, it keeps an index check	no, its effect set is alloc
 std/spirv.vyrn	halves	no, it keeps an index check	no, its effect set is alloc
 std/spirv.vyrn	shared	no, it keeps an index check	no, its effect set is alloc
+std/spirv.vyrn	drawing	yes	no, its effect set is alloc
 std/spirv.vyrn	draws	no, it keeps an index check	no, its effect set is alloc
 std/spirv.vyrn	shaders	no, it calls `draws`, which is not trap-free	no, its effect set is alloc
 std/sql.vyrn	valued	yes	no, its effect set is alloc
