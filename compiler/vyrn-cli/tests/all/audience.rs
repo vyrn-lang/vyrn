@@ -811,3 +811,31 @@ fn why_answers_imported_by_about_a_project_that_does_not_compile() {
         );
     }
 }
+
+/// What an annotation writes reads its module's imports, and one of a closed module is the
+/// module's own.
+#[test]
+fn an_annotated_module_may_import_a_closed_module() {
+    let dir = scratch("moduletoannotated");
+    write(
+        &dir,
+        "secret.vyrn",
+        "export module to \"./near\"\n\nexport fn key() -> Int64 { return 7 }\n",
+    );
+    write(
+        &dir,
+        "near.vyrn",
+        "import { cli } from \"std/cli\"\nimport { key } from \"./secret\"\n\n\
+         @cli()\ntype Options = { port: Int64 }\n\nfn main() -> Int64 { return key() - 7 }\n",
+    );
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("near.vyrn"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -5142,7 +5142,8 @@ fn annotate(
             *x = exported;
         }
         // The output reads this module's names as its own and the names this
-        // module imports, so it holds a copy of each import it does not make.
+        // module imports, so it holds a copy of each import it does not make. This module
+        // is judged by its own, so the copy has no line, as an import no one wrote.
         let binds: HashSet<String> = (out.program.imports.iter())
             .flat_map(|i| {
                 i.names
@@ -5153,6 +5154,7 @@ fn annotate(
             .collect();
         for (imp, target) in program.imports.iter().zip(targets) {
             let mut imp = imp.clone();
+            imp.line = 0;
             imp.names.retain(|n| !binds.contains(n.local()));
             let ns_free = imp.namespace.as_ref().is_none_or(|ns| !binds.contains(ns));
             if (imp.namespace.is_some() && ns_free) || !imp.names.is_empty() {
