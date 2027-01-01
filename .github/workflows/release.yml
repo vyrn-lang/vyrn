@@ -128,7 +128,7 @@ jobs:
         # what puts it there.
         run: |
           rustup target add ${{ matrix.target }}
-          cargo build --release --locked -p vyrn-cli --target ${{ matrix.target }}
+          cargo build --profile dist --locked -p vyrn-cli --target ${{ matrix.target }}
           cargo build --release --locked --manifest-path vyrn-lsp/Cargo.toml --target ${{ matrix.target }}
 
       - name: Stage the archive
@@ -159,7 +159,7 @@ jobs:
           lsp="vyrn-lsp"
           if [ "${{ runner.os }}" = "Windows" ]; then lsp="vyrn-lsp.exe"; fi
           mkdir -p "$stage"
-          cp "compiler/target/${{ matrix.target }}/release/${{ matrix.bin }}" "$stage/"
+          cp "compiler/target/${{ matrix.target }}/dist/${{ matrix.bin }}" "$stage/"
           cp "compiler/vyrn-lsp/target/${{ matrix.target }}/release/$lsp" "$stage/"
           cp -r std "$stage/std"
           cp -r web "$stage/web"

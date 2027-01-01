@@ -114,3 +114,12 @@ opt-level = 3
 
 [profile.release]
 opt-level = 3
+
+# What a release ships: optimized as one program. Measured on 4 cores, medians
+# of 20 interleaved runs against `release`: `vyrn check` of ten programs 109.8
+# ms to 98.9, two tests 24.1 to 22.1, and a file of 74.5 MB to 59.4. It builds
+# in 8 to 9 minutes instead of 2.5, so only the release workflow asks for it.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
