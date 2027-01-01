@@ -153,10 +153,10 @@ export fn utf8Valid(s: Addr, len: Addr, table: Addr) -> Bool {
         }
         i = i + 8
     }
-    let mut st: Int32 = 0
+    let mut st: Addr = 0
     while i < len {
-        let cls = Int32(load8(table + Addr(load8(s + i))))
-        st = Int32(load8(table + 256 + Addr(st) + Addr(cls)))
+        let cls = Addr(load8(table + Addr(load8(s + i))))
+        st = Addr(load8(table + 256 + st + cls))
         i = i + 1
     }
     return st == 0
