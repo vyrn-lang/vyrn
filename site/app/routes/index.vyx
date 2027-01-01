@@ -56,17 +56,22 @@ fn barsIn(c: Chart) -> Markup {
         <div class="stage agebox" data-age>
             <label class="ager"><span>Change the age</span><input type="range" min="0" max="40" value="5" disabled="disabled"/></label>
             <CodePanel :panel="opening()"/>
+            <PanelSays :panel="opening()"/>
         </div>
     </section>
 
     <section class="row" v-for="f in home().groups" :key="f.id" :id="f.id" :style="hueOf(f)">
         <div>
-            <p class="tag">{{ f.label }}</p>
-            <h2>{{ f.heading }}</h2>
-            <p v-html="say(f.text)"></p>
-            <ul class="chips">
-                <li v-for="d in f.items" :key="d.path"><a :href="doorHref(d)">{{ d.label }}</a></li>
-            </ul>
+            <div>
+                <p class="tag">{{ f.label }}</p>
+                <h2>{{ f.heading }}</h2>
+            </div>
+            <div>
+                <p v-html="say(f.text)"></p>
+                <ul class="chips">
+                    <li v-for="d in f.items" :key="d.path"><a :href="doorHref(d)">{{ d.label }}</a></li>
+                </ul>
+            </div>
         </div>
         <div class="stage">
             <Tries v-if="triesOf(f).length > 0" :label="f.label" :tabs="tabsOf(f.id, triesOf(f))" :panes="panesOf(f.id, triesOf(f))"/>

@@ -126,13 +126,13 @@ HomePage {
                         label: "Pure",
                         code: Written { written: "double.vyrn" },
                         note: "`double` only computes.",
-                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random"], lit: [] },
+                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random", "process"], lit: [] },
                     },
                     Try {
                         label: "Prints",
                         code: Written { written: "noisy.vyrn" },
                         note: "The same clause with a `print` inside does not compile.",
-                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random"], lit: ["write-output"] },
+                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random", "process"], lit: ["write-output"] },
                     },
                     Try {
                         label: "On every core",
