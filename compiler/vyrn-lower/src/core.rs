@@ -9487,16 +9487,17 @@ impl<'a> Builder<'a> {
     /// parameter `p` lets it use none: the call reads the state once and the lambda
     /// captures it.
     fn lent_state(&mut self, p: &vyrn_frontend::ast::Param, a: &Expr) -> Result<Vec<Name>, Gap> {
-        use vyrn_frontend::effects::{Effect, Effects};
-        let bars = |m: Effects| !m.has(Effect::ModuleState);
-        let (Expr::Lambda { params, body, .. }, true) = (a, p.most().is_some_and(bars)) else {
+        let program = self.program;
+        let (Expr::Lambda { params, body, .. }, true) = (a, lends_state(p, a)) else {
             return Ok(Vec::new());
         };
-        let program = self.program;
         let locals = params.iter().map(|p| p.name.clone()).collect();
         let state = lambda_captures(body, locals, &|n| {
             self.lookup(n).is_none() && program.globals.iter().any(|g| g.name == n)
         });
+        if state.is_empty() {
+            return Ok(Vec::new());
+        }
         let mentions = mentions_in_lambda(body);
         let mut out = Vec::with_capacity(state.len());
         for g in state {
@@ -11848,8 +11849,12 @@ impl<'a> Builder<'a> {
         let program = self.program;
         let params = callee_fn.map(|id| &program.functions[id.index()].params);
         let mut state = Vec::new();
-        for (p, a) in params.into_iter().flatten().zip(args) {
-            state.push(self.lent_state(p, a)?);
+        let given = params.into_iter().flatten().zip(args);
+        // Most calls give no such lambda, and build no list.
+        if given.clone().any(|(p, a)| lends_state(p, a)) {
+            for (p, a) in given {
+                state.push(self.lent_state(p, a)?);
+            }
         }
         let bound = match (kind, &method) {
             (Callee::Fn(_) | Callee::Builtin, _) => self.targets_of(name, args, &state),
@@ -15194,6 +15199,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     w.facts = folds.then_some(facts);
     (w.refusals, w.typed) = (r.kernel, r.typed);
+}
+
+/// Whether the argument `a` is a lambda that the clause of its parameter `p` lets use no
+/// module state, so the call lends it what it reads ([`Builder::lent_state`]).
+fn lends_state(p: &vyrn_frontend::ast::Param, a: &Expr) -> bool {
+    use vyrn_frontend::effects::Effect;
+    let bars = |m: vyrn_frontend::effects::Effects| !m.has(Effect::ModuleState);
+    matches!(a, Expr::Lambda { .. }) && p.most().is_some_and(bars)
 }
 
 /// The type of each value a row of `top` copies ([`copied`]), or a lambda of it
