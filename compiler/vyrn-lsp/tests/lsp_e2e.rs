@@ -4346,6 +4346,39 @@ fn code_actions(
         .unwrap_or_default()
 }
 
+/// An `if` chain is offered as a `match` on the lines of its tests, where the type takes one.
+#[test]
+fn an_if_chain_turns_into_a_match() {
+    let src = "fn name(n: Int64) -> Int64 {\n    let s = \"é\"\n    if n == 1 {\n        return 10\n    }\n    \
+               if n >= 2 && n <= 4 {\n        return 20\n    }\n    if n == 5 {\n        return s.length\n    }\n    return 0\n}\n\n\
+               type Digit = Int64 where value >= 0 && value <= 9\n\nfn half(x: Digit) -> Int64 {\n    if x == 1 { return 1 }\n    if x == 2 { return 2 }\n    \
+               if x == 12 { return 3 }\n    return 0\n}\n";
+    let mut client = spawn_client();
+    let uri = "file:///if/chain.vyrn";
+    did_open(&mut client, uri, "vyrn", src);
+    let found = code_actions(&mut client, uri, 5, 4, 4);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["title"], "Turn into `match n`");
+    assert_eq!(found[0]["kind"], "refactor.rewrite");
+    assert!(found[0].get("diagnostics").is_none());
+    let edit = &found[0]["edit"]["changes"][uri][0];
+    assert_eq!(
+        edit["range"]["start"],
+        serde_json::json!({ "line": 2, "character": 4 })
+    );
+    assert_eq!(
+        edit["range"]["end"],
+        serde_json::json!({ "line": 11, "character": 12 })
+    );
+    let want = "return match n {\n        1 => 10,\n        2..=4 => 20,\n        5 => s.length,\n        _ => 0,\n    }";
+    assert_eq!(edit["newText"], want);
+    // A line of a branch's body, and a chain with a value the type rules out, which a
+    // comparison takes and a pattern does not.
+    assert!(code_actions(&mut client, uri, 3, 8, 8).is_empty());
+    assert!(code_actions(&mut client, uri, 19, 4, 4).is_empty());
+    let _ = client.child.kill();
+}
+
 /// The capability has to be advertised or VS Code never asks.
 #[test]
 fn code_action_capability_is_advertised() {

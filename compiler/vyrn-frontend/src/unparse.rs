@@ -311,8 +311,7 @@ fn arm(a: &MatchArm, depth: usize, sp: &Spellings, out: &mut String) {
         Pattern::Success(b) => out.push_str(&format!("Ok({})", name(&b.name, sp))),
         Pattern::Failure(b) => out.push_str(&format!("Err({})", name(&b.name, sp))),
         Pattern::Literals(ls, _) => {
-            let ls: Vec<String> = ls.iter().map(|l| l.to_string()).collect();
-            out.push_str(&ls.join(" | "));
+            out.push_str(&crate::patterns::spelled(ls));
         }
         Pattern::Wild(_) | Pattern::Other => out.push('_'),
     }

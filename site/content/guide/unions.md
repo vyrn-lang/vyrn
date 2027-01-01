@@ -47,6 +47,14 @@ A pattern can contain values, other patterns and alternatives:
 4. `Some(Moved(_, true))` A literal in place of a name.
 5. `_ => "\{n} files"` A `match` on a plain number or string has to end with `_`.
 
+A pattern on an integer can be a range:
+
+[rangepatterns](../../guide/rangepatterns.vyrn)
+
+1. `'0'..='9'` The bytes from `'0'` to `'9'`. `..=` includes the last one.
+2. `0..400` `..` leaves the end out, so 400 is not in this range.
+3. `500..=65535` The three ranges cover every `UInt16`, so this `match` has no `_`.
+
 ## Leave early with let else {#let-else}
 
 `let else` binds a value for the rest of the function, or leaves it:

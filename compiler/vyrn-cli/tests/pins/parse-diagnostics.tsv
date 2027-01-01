@@ -593,6 +593,9 @@ compiler/vyrn-cli/tests/check/a_quantifier_reads_what_the_variant_holds.vyrn	0	c
 compiler/vyrn-cli/tests/check/a_quantifier_s_own_name_hides_a_held_value_is_refused.vyrn	0	cbf29ce484222325	20	17	a6ca070acc19f4ea
 compiler/vyrn-cli/tests/check/a_quantifier_states_what_no_element_is.vyrn	0	cbf29ce484222325	20	20	e3b3aa048f00dcdc
 compiler/vyrn-cli/tests/check/a_question_about_a_function_stands_in_its_clause.vyrn	0	cbf29ce484222325	20	20	2bb71c16f939571d
+compiler/vyrn-cli/tests/check/a_range_ends_at_a_literal.vyrn	1	b89dc47dd1fe32ea	19	19	a1868aef6c6ee92b
+compiler/vyrn-cli/tests/check/a_range_is_a_pattern.vyrn	0	cbf29ce484222325	20	17	173ff63949648fe8
+compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn	0	cbf29ce484222325	20	17	679914a9daf366fc
 compiler/vyrn-cli/tests/check/a_read_after_a_pop_breaks_a_parameter_index.vyrn	0	cbf29ce484222325	20	18	26d052760e007515
 compiler/vyrn-cli/tests/check/a_reader_of_a_mapped_array_reads_its_source.vyrn	0	cbf29ce484222325	20	17	265aa7641593b959
 compiler/vyrn-cli/tests/check/a_reader_that_skips_a_push_is_not_proved.vyrn	0	cbf29ce484222325	20	17	15f17f2dc6169b96
@@ -2780,6 +2783,7 @@ site/guide/patterns.vyrn	0	cbf29ce484222325	20	17	dd75340cbc786bc0
 site/guide/postgres.vyrn	0	cbf29ce484222325	20	17	7b2985530bae39a4
 site/guide/protocols.vyrn	0	cbf29ce484222325	20	19	9db10cc30549be0f
 site/guide/queues.vyrn	0	cbf29ce484222325	20	18	a073b5d2dd4dd0d4
+site/guide/rangepatterns.vyrn	0	cbf29ce484222325	20	18	b6151f45c14bbad7
 site/guide/records.vyrn	0	cbf29ce484222325	20	16	ff710d602eeb2ed8
 site/guide/regionlimit.vyrn	0	cbf29ce484222325	20	16	22552666f63d16c3
 site/guide/regions.vyrn	0	cbf29ce484222325	20	14	44a40524db8e43e4
