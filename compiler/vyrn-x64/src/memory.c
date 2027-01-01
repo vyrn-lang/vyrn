@@ -18,8 +18,9 @@
 /* What a shadow stack that wraps below 0 may reach, and what an offset past the end. */
 #define ROOM (1ull << 32)
 /* The most a 64-bit program reserves; a machine with less gives what it can. Windows
-   gives out no more memory than it can back, so there a smaller room is enough. */
-#ifdef _WIN32
+   gives out no more memory than it can back, so there a smaller room is enough. On a Mac
+   each program took 60 ms longer with the larger one. */
+#if defined(_WIN32) || defined(__APPLE__)
 #define WIDEST (1ull << 40)
 #else
 #define WIDEST (1ull << 45)
