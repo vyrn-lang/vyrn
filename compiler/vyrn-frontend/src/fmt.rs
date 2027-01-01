@@ -695,6 +695,28 @@ mod tests {
     }
 
     #[test]
+    fn a_long_pattern_breaks_at_its_alternatives() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 44}"#,
+                "fn m(b: UInt8) -> Int64 {\n    return match b {\n        'a' ..= 'z' | 'A' ..= 'Z' | '0' ..= '9' | '_' => 1,\n        _ => 0,\n    }\n}\n"
+            ),
+            "fn m(b: UInt8) -> Int64 {\n    return match b {\n        'a'..='z'\n            | 'A'..='Z'\n            | '0'..='9'\n            | '_' => 1,\n        _ => 0,\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn an_argument_keeps_its_name_beside_it() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30}"#,
+                "fn m() {\n    await parallel i in lanes(n) {\n        xs[i] = f(ys[i], to: 1, from: 22)\n    }\n}\n"
+            ),
+            "fn m() {\n    await parallel i in lanes(n) {\n        xs[i] = f(\n            ys[i],\n            to: 1,\n            from: 22,\n        )\n    }\n}\n"
+        );
+    }
+
+    #[test]
     fn a_blank_line_goes_around_tall_declarations_only() {
         let src = "impl Iterate for Ring {\n    fn size(self) -> Int64 { return 1 }\n    fn last(self) -> Int64 { return 2 }\n}\n\nfn m() {\n    f()\n}\n";
         assert_eq!(by("{}", src), src);

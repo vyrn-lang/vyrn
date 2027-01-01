@@ -975,9 +975,9 @@ impl Lay<'_> {
             return true;
         }
         let mut here: Vec<usize> = (s..e).filter(|&i| at(self, i)).collect();
-        // An arm breaks in its value, not in its pattern.
+        // An arm breaks in its value, and in its pattern only where that is too long alone.
         if let Some(f) = here.iter().position(|&i| self.is(i, &Tok::FatArrow)) {
-            if here[f] + 1 < e {
+            if here[f] + 1 < e && self.measure(s, here[f] + 1, depth) <= self.style.width {
                 here.drain(..=f);
             }
         }
@@ -1031,9 +1031,10 @@ impl Lay<'_> {
             .iter()
             .any(|&i| i > s && self.level(i).is_some_and(|l| l > 4));
         // The ends of a range stay on one line.
-        let ranged = here.iter().any(|&i| self.is(i, &Tok::DotDot));
+        let ranged =
+            (here.iter()).any(|&i| matches!(self.tok(i), Some(Tok::DotDot | Tok::DotDotEq)));
         let loose = loose.filter(|&(l, _)| !compares(l) || sums);
-        let loose = loose.filter(|&(l, _)| l < 3 || !ranged);
+        let loose = loose.filter(|&(l, i)| l < 3 || !ranged || self.is(i, &Tok::Pipe));
         let whole = self.measure(s, e, 0);
         let size = |lay: &Self, g: usize| lay.measure(g, (lay.pair[g] as usize).min(e), 0);
         let big = (groups.iter().copied()).max_by_key(|&g| size(self, g));
