@@ -66,7 +66,7 @@ The program says what each tag is. It passes a function from the content between
 
 ## Prices, dates and numbers {#formats}
 
-`:currency`, `:percent`, `:date` and `:number` write a value as the language does:
+A function in a placeholder writes its value as the language does:
 
 ```text
 en.json  Order of {$day :date length=long}: {$total :currency}, {$off :percent} off
