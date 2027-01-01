@@ -70,7 +70,9 @@ pub struct Asm {
     labels: Vec<u32>,
     /// The labels in the order of their places.
     bound: Vec<Label>,
-    /// Jumps to a label not bound yet: the end of the 32-bit field, and the label.
+    /// Where [`Target::mark`] was asked for.
+    marked: Option<u32>,
+    /// Jumps to a label not bound yet, or to one before the mark from behind it: the end of the 32-bit field, and the label.
     jumps: Vec<(u32, Label)>,
     relocs: Vec<Reloc>,
     /// Cells of jump tables: where, the start of the table, and the label.
@@ -428,7 +430,10 @@ impl Asm {
     // Control.
 
     fn jump(&mut self, short: &[u8], long: &[u8], to: Label) {
-        let target = self.labels[to.0 as usize];
+        let mut target = self.labels[to.0 as usize];
+        if self.marked.is_some_and(|m| target <= m) {
+            target = UNBOUND;
+        }
         if target != UNBOUND {
             let by = i64::from(target) - i64::from(self.here()) - 2;
             if let Ok(by) = i8::try_from(by) {
@@ -707,6 +712,7 @@ impl Target for Asm {
 
     fn mark(&mut self) -> Mark {
         self.tested = None;
+        self.marked = Some(self.here());
         Mark {
             at: self.here(),
             labels: self.bound.len(),

@@ -13,6 +13,7 @@ pub mod func;
 mod homes;
 mod inline;
 mod lives;
+mod lost;
 mod macho;
 mod module;
 mod near;

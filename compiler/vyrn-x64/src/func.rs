@@ -13,6 +13,7 @@ use crate::choose::chosen;
 use crate::homes::{self, is_float, Home, Homes};
 use crate::inline;
 use crate::lives::{join, split};
+use crate::lost::Lost;
 use crate::module::Module;
 use crate::near::near;
 use crate::once::once;
@@ -103,6 +104,8 @@ enum Kind {
 
 struct Block {
     kind: Kind,
+    /// The place of its `else` or `end`, whichever comes next; 0 where nothing asks for it.
+    end: usize,
     /// Of a loop that starts with a test: where that starts, the jump that ends it, and
     /// the code after.
     head: Option<(usize, usize, Label)>,
@@ -174,38 +177,20 @@ pub struct Gen<'m, 'a, T> {
     pub(crate) hint: Home,
     traps: Vec<(Label, Helper)>,
     colds: Vec<Cold>,
+    lost: Lost,
     /// Whether the function has a table of jumps.
     tables: bool,
     dead: bool,
 }
 
-/// An arm that no way leads out of: its operations, where the jump to it goes, and the
-/// stack there.
+/// An arm after which the program ends: its operations, where the jump to it goes, and the
+/// stack and the blocks there.
 struct Cold {
     from: usize,
     to: usize,
     label: Label,
     stack: Vec<Value>,
-}
-
-/// Whether `arm` ends the program and has no jump to what is around it.
-fn lost(arm: &[Operator]) -> bool {
-    if !matches!(arm.last(), Some(Operator::Unreachable)) {
-        return false;
-    }
-    let mut depth = 0;
-    arm.iter().all(|op| {
-        match op {
-            Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => depth += 1,
-            Operator::End => depth -= 1,
-            Operator::Br { relative_depth } | Operator::BrIf { relative_depth } => {
-                return *relative_depth < depth
-            }
-            Operator::BrTable { .. } | Operator::Return => return false,
-            _ => {}
-        }
-        true
-    })
+    blocks: Vec<Block>,
 }
 
 pub struct Code {
@@ -324,7 +309,8 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let few = most < 4 && ints(ty.results()) < 4;
     let (temps, start) = T::temps(few);
     let of = &T::LOCALS;
-    let found: Homes = homes::find(&ops, &locals, ty.params().len(), of, start);
+    let lost = Lost::of(&ops, &ends);
+    let found: Homes = homes::find(&ops, &lost, &locals, ty.params().len(), of, start);
     let unit = if vector { 16 } else { 8 };
     let first = (8 * out as i32 + unit - 1) & -unit;
     let mut g = Gen {
@@ -346,6 +332,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
         hint: Home::None,
         traps: Vec::new(),
         colds: Vec::new(),
+        lost,
         tables: false,
         dead: false,
     };
@@ -355,6 +342,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let leave = g.a.label();
     g.blocks.push(Block {
         kind: Kind::Block,
+        end: 0,
         head: None,
         height: 0,
         results: ty.results().to_vec(),
@@ -574,6 +562,9 @@ impl<T: Target> Gen<'_, '_, T> {
             self.at = at as u32;
             self.op(op)?;
             match op {
+                Operator::Block { .. } | Operator::If { .. } | Operator::Else => {
+                    self.blocks.last_mut().expect("the block").end = ends[at] as usize;
+                }
                 Operator::Loop { .. } => {
                     let head = head(ops, at);
                     let body = self.a.label();
@@ -603,19 +594,36 @@ impl<T: Target> Gen<'_, '_, T> {
     ) -> Result<Option<usize>, String> {
         let to = ends[at] as usize;
         match &ops[at] {
-            _ if self.dead => Ok(None),
-            Operator::If { blockty } if lost(&ops[at + 1..to]) => {
+            _ if self.dead || self.lost.is(at) => Ok(None),
+            Operator::If { blockty } if self.parts(ops, at + 1, to, 1) => {
                 let t = self.condition();
                 self.spill_below(0);
                 let label = self.a.label();
                 self.jump_if(t, label);
-                self.put_off(at + 1, to, label);
+                self.open(Kind::Block, blockty)?;
+                self.put_off(ops, at + 1, to, label);
                 if matches!(ops[to], Operator::Else) {
-                    self.open(Kind::Block, blockty)?;
+                    self.blocks.last_mut().expect("the block").end = ends[to] as usize;
+                } else {
+                    self.blocks.pop();
                 }
                 Ok(Some(to + 1))
             }
-            Operator::Else if lost(&ops[at + 1..to]) => {
+            // What is left of a block after a jump to its end.
+            Operator::BrIf { relative_depth: 0 } => {
+                let b = self.blocks.last().expect("an open block");
+                let to = b.end;
+                let plain = b.kind != Kind::Loop && b.results.is_empty() && b.fork.is_none();
+                if !plain || to <= at + 1 || !self.parts(ops, at + 1, to, 0) {
+                    return Ok(None);
+                }
+                let t = self.condition();
+                let label = self.a.label();
+                self.jump_if(t.inverse(), label);
+                self.put_off(ops, at + 1, to, label);
+                Ok(Some(to))
+            }
+            Operator::Else if self.parts(ops, at + 1, to, 0) => {
                 let b = self.blocks.last_mut().expect("the `if`");
                 let Kind::If(label) = b.kind else {
                     return Err("an `else` with no `if`".into());
@@ -624,7 +632,7 @@ impl<T: Target> Gen<'_, '_, T> {
                 let height = b.height;
                 let (stack, ints, floats) = (self.stack.clone(), self.ints, self.floats);
                 self.stack.truncate(height);
-                self.put_off(at + 1, to, label);
+                self.put_off(ops, at + 1, to, label);
                 (self.stack, self.ints, self.floats) = (stack, ints, floats);
                 Ok(Some(to))
             }
@@ -632,12 +640,63 @@ impl<T: Target> Gen<'_, '_, T> {
         }
     }
 
-    fn put_off(&mut self, from: usize, to: usize, label: Label) {
+    /// Whether the program ends after the arm from `from` to `to`, and each jump out of the
+    /// arm is one without values. `more` blocks around the arm are still to open.
+    fn parts(&self, ops: &[Operator], from: usize, to: usize, more: u32) -> bool {
+        if !self.lost.is(from) {
+            return false;
+        }
+        let mut depth = more;
+        ops[from..to].iter().all(|op| {
+            match op {
+                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => depth += 1,
+                Operator::End => depth -= 1,
+                Operator::Br { relative_depth } | Operator::BrIf { relative_depth } => {
+                    // A jump to the end of the arm would not end the program.
+                    let Some(out) = relative_depth.checked_sub(depth) else {
+                        return true;
+                    };
+                    let b = &self.blocks[self.blocks.len() - 1 - out as usize];
+                    return b.results.is_empty() && b.fork.is_none() && b.kind != Kind::Loop;
+                }
+                Operator::BrTable { .. } | Operator::Return => return false,
+                _ => {}
+            }
+            true
+        })
+    }
+
+    /// Leaves the arm from `from` to `to`, which starts at `label`, for the end.
+    fn put_off(&mut self, ops: &[Operator], from: usize, to: usize, label: Label) {
+        let mut depth = 0;
+        for op in &ops[from..to] {
+            match op {
+                Operator::Block { .. } | Operator::Loop { .. } | Operator::If { .. } => depth += 1,
+                Operator::End => depth -= 1,
+                Operator::Br { relative_depth } | Operator::BrIf { relative_depth } => {
+                    if let Some(out) = relative_depth.checked_sub(depth) {
+                        self.target(out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let around = |b: &Block| Block {
+            kind: Kind::Block,
+            end: 0,
+            head: None,
+            height: b.height,
+            results: b.results.clone(),
+            label: b.label,
+            reached: false,
+            fork: None,
+        };
         self.colds.push(Cold {
             from,
             to,
             label,
             stack: self.stack.clone(),
+            blocks: self.blocks.iter().map(around).collect(),
         });
     }
 
@@ -645,21 +704,10 @@ impl<T: Target> Gen<'_, '_, T> {
     fn cold(&mut self, ops: &[Operator], ends: &[u32], c: Cold) -> Result<(), String> {
         self.a.bind(c.label);
         self.stack = c.stack;
+        self.blocks = c.blocks;
         self.recount();
         self.dead = false;
-        let label = self.a.label();
-        self.blocks.push(Block {
-            kind: Kind::Block,
-            head: None,
-            height: self.stack.len(),
-            results: Vec::new(),
-            label,
-            reached: false,
-            fork: None,
-        });
-        self.run(ops, ends, c.from, c.to)?;
-        self.blocks.clear();
-        Ok(())
+        self.run(ops, ends, c.from, c.to)
     }
 
     /// Lets the next result go to the local that `next` puts it in.
@@ -1476,6 +1524,7 @@ impl<T: Target> Gen<'_, '_, T> {
         }
         self.blocks.push(Block {
             kind,
+            end: 0,
             head: None,
             height: self.stack.len(),
             results,
