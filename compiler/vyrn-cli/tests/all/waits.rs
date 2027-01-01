@@ -683,3 +683,11 @@ fn a_fork_of_a_generic_call_runs_on_every_host() {
     let want = "exit Some(0)\nhi\n5\n1\n";
     assert_eq!(on_every_host(&waits_dir(), "forkgeneric.vyrn"), want);
 }
+
+/// A part of a literal that is made before a wait has a slot of its own until the literal takes
+/// it, so a cancelled wait releases each such part once.
+#[test]
+fn a_call_that_waits_stands_in_a_literal_on_every_host() {
+    let want = "exit Some(0)\nrecord f1 e2\nrecord e3 f4\narray 4 f6 e8\nnested f10 f12 e13\nmap 2\ntuple h18 f19 4 h16\nf22\ngone f22\ngone h18\ngone f19\ngone h16\ngone f17\ngone f14\ngone e15\ngone f10\ngone e11\ngone f12\ngone e13\ngone f9\ngone e5\ngone f6\ngone f7\ngone e8\ngone e3\ngone f4\ngone f1\ngone e2\ncancelled\ngone e20\ngone f1\ngone e30\nend\n";
+    assert_eq!(on_every_host(&waits_dir(), "literals.vyrn"), want);
+}

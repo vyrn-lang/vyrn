@@ -18159,10 +18159,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     && (matches!(ctor, Ctor::Map)
                         || matches!(v, Val::Name(n)
                             if body.names[n.index()].binding.is_some()
+                                || self.core_waited(ss, i, *n)
                                 || self.core_alias(*n).is_some()
                                 || self.core_copies(*n).is_some())))
                 || self.core_part_of(ss, i, v)
         })
+    }
+
+    /// Whether the program waits after the row that makes `n` starts and before the parent at
+    /// `ss[i]` takes it. Such a part keeps a slot of its own, as a binding does: a cancelled
+    /// wait releases it, and the parent's storage has no owner yet.
+    fn core_waited(&self, ss: &[St], i: usize, n: Name) -> bool {
+        (ss[..i]
+            .iter()
+            .rposition(|s| matches!(s, St::Let(l, _) if *l == n)))
+        .is_some_and(|k| (ss[k..i].iter()).any(|s| s.rows().any(|(r, _)| r.awaits().is_some())))
     }
 
     /// Whether the part `v` of the layout made at `ss[i]` is written at its
