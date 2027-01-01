@@ -1010,6 +1010,20 @@ examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect
 examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	storesVectors	no, it keeps an index check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/joinedcounts.vyrn	passing	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	longWords	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	named	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	chained	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	sameLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedcounts.vyrn	halvings	yes	no, its effect set is alloc
+examples/joinedcounts.vyrn	askedOften	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedcounts.vyrn	shares	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	firstAndCount	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	atMostTwo	yes	no, its effect set is alloc
+examples/joinedcounts.vyrn	askedThenGrown	yes	no, its effect set is alloc
+examples/joinedcounts.vyrn	askedByALoop	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	main	no, it calls `passing`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/joinedexits.vyrn	told	yes	no, its effect set is alloc, write-output
 examples/joinedexits.vyrn	halves	yes	no, its effect set is alloc
 examples/joinedexits.vyrn	firstOver	yes	no, the value of line 21 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
@@ -1101,6 +1115,20 @@ examples/joinedmaps.vyrn	stored	no, it calls `Array.map`, which is not trap-free
 examples/joinedmaps.vyrn	main	no, it calls `scaled`, which is not trap-free	no, its effect set is alloc, write-output
 examples/joinedmaps.vyrn	copies	yes	no, its effect set is alloc
 examples/joinedmaps.vyrn	each	no, it calls a function value	no, its effect set is alloc
+examples/joinedreleases.vyrn	ticket	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	tickets	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	readThenTold	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	madeThenCounted	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	readFromACall	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	inARecord	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	inAUnion	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	inAnArray	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	filtered	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	stopsEarly	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	copied	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	main	no, it calls `filtered`, which is not trap-free	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	Ticket.release	yes	no, its effect set is alloc, write-output
+examples/joinedreleases.vyrn	Ticket.copy	yes	no, its effect set is alloc, write-output
 examples/joinedvalues.vyrn	mk	yes	yes, emulated Int64
 examples/joinedvalues.vyrn	show	yes	yes, emulated Int64
 examples/joinedvalues.vyrn	main	no, it calls `tail`, which is not trap-free	no, its effect set is alloc, write-output, module-state
