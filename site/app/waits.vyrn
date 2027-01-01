@@ -1,0 +1,59 @@
+/// The charts of what a developer waits for, from a record of `bench/harness/tools.py`.
+import { assert, panic } from "std/assert"
+import { readFile } from "std/fs"
+import { Chart } from "./bench"
+import { Amount, AmountSet, millis } from "./pictures"
+import { Timed, WaitTab } from "./shape"
+
+fn after(text: String, needle: String) -> String {
+    return match text.indexOf(needle) {
+        Some(at) => text.substring(at + needle.byteLength, text.byteLength),
+        None => panic("the record lacks \{needle}"),
+    }
+}
+
+fn upTo(text: String, needle: String) -> String {
+    return match text.indexOf(needle) {
+        Some(at) => text.substring(0, at),
+        None => panic("the record lacks \{needle}"),
+    }
+}
+
+/// The median of `tool` in the record's task `task`, in microseconds.
+fn medianOf(record: String, task: String, tool: String) -> Int64 {
+    let tools = upTo(after(after(record, "\"tasks\": {"), "\"\{task}\": {"), "\n  }")
+    let text = upTo(after(after(tools, "\"\{tool}\": {"), "\"p50_ms\": "), ",")
+    let ms = Float64.parse(text) ?? panic("`\{text}` is no time of `\{tool}`")
+    return Int64(ms * 1000.0 + 0.5)
+}
+
+/// A chart for each of `tabs`, with the times of the record `file`, the least first. Each says
+/// when it was measured, and with which Vyrn.
+export fn waitCharts(file: String, tabs: Array<WaitTab>) -> Array<Chart> {
+    let record = readFile(file) ?? panic("no record at `\{file}`")
+    let date = upTo(after(record, "\"date\": \""), "\"")
+    let commit = upTo(after(record, "\"commit\": \""), "\"").substring(0, 7)
+    let mut out: Array<Chart> = []
+    for t in tabs {
+        let note = "\{t.note} Measured on \{date} with Vyrn \{commit}."
+        let sets = t.tasks.map(k -> AmountSet { label: k.label.copy(), bars: timesOf(record, k.task, k.tools) })
+        out.push(Chart { id: "speed-\{t.id}", label: t.label.copy(), note: note, sets: sets })
+    }
+    return out
+}
+
+fn timesOf(record: String, task: String, tools: Array<Timed>) -> Array<Amount> {
+    let mut out: Array<Amount> = []
+    for t in tools {
+        let micros = medianOf(record, task, t.key)
+        out.push(Amount { label: t.name.copy(), size: micros, text: millis(micros), own: t.own })
+    }
+    return out.sortBy(a -> a.size)
+}
+
+test "a median is that of its own task and tool" {
+    let record = "{\n \"tasks\": {\n  \"check\": {\n   \"c\": {\n    \"p50_ms\": 1.5,\n   },\n   \"vyrn\": {\n    \"p50_ms\": 2.25,\n   }\n  },\n  \"test\": {\n   \"vyrn\": {\n    \"p50_ms\": 7.0,\n   }\n  }\n }\n}"
+    assert(medianOf(record, "check", "c") == 1500)
+    assert(medianOf(record, "check", "vyrn") == 2250)
+    assert(medianOf(record, "test", "vyrn") == 7000)
+}

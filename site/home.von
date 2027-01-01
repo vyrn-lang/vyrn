@@ -1,6 +1,6 @@
 /// The main page: the program beside its heading, the groups of key features, the engines
 /// its charts compare, what comes with the language, and where a reader goes next.
-import type { HomePage, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare, Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack, Door } from "./app/shape"
+import type { HomePage, WaitTab, WaitTask, Timed, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare, Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack, Door } from "./app/shape"
 
 HomePage {
     opening: "age.vyrn",
@@ -286,6 +286,68 @@ HomePage {
     ],
     engines: ["vyrn-native", "c", "rust", "js"],
     own: "vyrn-native",
+    timings: "bench/timings/2027-01-01.json",
+    waits: [
+        WaitTab {
+            id: "build",
+            label: "Build",
+            note: "The ten programs, one after another, with optimizations and after a change in each. A native build also runs a C compiler, and a build for WebAssembly does not.",
+            tasks: [
+                WaitTask {
+                    task: "release",
+                    label: "",
+                    tools: [
+                        Timed { key: "vyrn-wasm", name: "Vyrn, wasm", own: true },
+                        Timed { key: "vyrn-native", name: "Vyrn native", own: true },
+                        Timed { key: "c", name: "clang -O2", own: false },
+                        Timed { key: "rust", name: "rustc -O3", own: false },
+                    ],
+                },
+            ],
+        },
+        WaitTab {
+            id: "tools",
+            label: "Tools",
+            note: "The same ten programs, and a file with two tests. The editor's time is for one program.",
+            tasks: [
+                WaitTask {
+                    task: "check",
+                    label: "Errors only",
+                    tools: [
+                        Timed { key: "vyrn", name: "vyrn check", own: true },
+                        Timed { key: "c", name: "clang", own: false },
+                        Timed { key: "rust", name: "rustc", own: false },
+                    ],
+                },
+                WaitTask {
+                    task: "editor",
+                    label: "Errors in the editor after a change",
+                    tools: [
+                        Timed { key: "vyrn", name: "Vyrn", own: true },
+                        Timed { key: "c", name: "clangd", own: false },
+                    ],
+                },
+                WaitTask {
+                    task: "format",
+                    label: "Format",
+                    tools: [
+                        Timed { key: "vyrn", name: "vyrn fmt", own: true },
+                        Timed { key: "rust", name: "rustfmt", own: false },
+                        Timed { key: "c", name: "clang-format", own: false },
+                    ],
+                },
+                WaitTask {
+                    task: "test",
+                    label: "Run two tests",
+                    tools: [
+                        Timed { key: "vyrn", name: "vyrn test", own: true },
+                        Timed { key: "rust", name: "rustc --test", own: false },
+                        Timed { key: "js", name: "node --test", own: false },
+                    ],
+                },
+            ],
+        },
+    ],
     racks: [
         Rack {
             heading: "Standard library",

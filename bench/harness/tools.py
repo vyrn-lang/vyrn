@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Times what a developer waits for: a build, a check, the editor, the formatter, a test.
 
-    python tools.py                     # every task, 20 rounds, writes results/tools-<date>.json
+    python tools.py                     # every task, 20 rounds, writes ../timings/<date>.json
     python tools.py --rounds 2 --out /tmp/tools.json
     python tools.py --only check,editor
 
@@ -78,6 +78,8 @@ class Work:
     def __init__(self, at: Path):
         self.at = at
         self.round = 0
+        # Differs from run to run, or the builds of a second run would come from the cache.
+        self.first = int(time.time()) % 10_000_000 * 100
 
     def source(self, lang: str, prog: run.Program) -> Path:
         home, end = {"c": (run.HARNESS / "c", ".c"), "rust": (run.HARNESS / "rust", ".rs"), "vyrn": (run.EXAMPLES, ".vyrn")}[lang]
@@ -86,7 +88,7 @@ class Work:
     def write(self, lang: str, original: Path) -> Path:
         out = self.at / lang / original.name
         out.parent.mkdir(exist_ok=True)
-        out.write_text(edited(original.read_text(encoding="utf-8"), lang, self.round), encoding="utf-8", newline="")
+        out.write_text(edited(original.read_text(encoding="utf-8"), lang, self.first + self.round), encoding="utf-8", newline="")
         return out
 
     def exe(self, name: str) -> Path:
@@ -248,13 +250,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--only", default="release,quick,check,editor,format,test")
-    ap.add_argument("--out", type=Path, default=run.RESULTS / f"tools-{date.today()}.json")
+    ap.add_argument("--out", type=Path, default=run.ROOT / "bench" / "timings" / f"{date.today()}.json")
     args = ap.parse_args()
     run.check_vyrn_fresh()
     vyrn = run.vyrn_exe().resolve()
     lines = {lang: sum(len(Path(home, f"{p.name}{end}").read_text(encoding="utf-8").splitlines()) for p in PROGRAMS)
              for lang, home, end in (("c", run.HARNESS / "c", ".c"), ("rust", run.HARNESS / "rust", ".rs"), ("vyrn", run.EXAMPLES, ".vyrn"))}
-    record = {"date": str(date.today()), "rounds": args.rounds, "programs": [p.name for p in PROGRAMS], "lines": lines, "environment": run.environment(), "tasks": {}}
+    env = run.environment()
+    for tool in ("wasmtime", "wasm_opt"):
+        env[tool].pop("path", None)  # a folder of somebody's home
+    record = {"date": str(date.today()), "rounds": args.rounds, "programs": [p.name for p in PROGRAMS], "lines": lines, "environment": env, "tasks": {}}
     # Inside the repository, where `vyrn` finds the pinned tools of its vyrn.lock.
     run.BUILD.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="tools-", dir=run.BUILD) as tmp:

@@ -51,7 +51,7 @@ export fn pictureMarkdown(id: String, caption: String) -> String {
 }
 
 /// 4028 -> `4.0 ms`
-fn millis(micros: Int64) -> String {
+export fn millis(micros: Int64) -> String {
     let ms = Float64(micros) / 1000.0
     return toFixed(ms, if micros < 10000 { 1 } else { 0 }) + " ms"
 }
@@ -67,9 +67,15 @@ fn barsHtml(sets: Array<BarSet>) -> String {
 /// A bar: how long it is, the text at its end, and whether it is Vyrn's.
 export type Amount = { export label: String, export size: Int64, export text: String, export own: Bool }
 
-/// One set of bars without a label.
-export fn barsOf(bars: Array<Amount>) -> String {
-    return "<div class=\"pic-bars\">\{amountList(bars)}</div>"
+/// Bars that compare with each other. `label` may be empty.
+export type AmountSet = { export label: String, export bars: Array<Amount> }
+
+export fn barsOf(sets: Array<AmountSet>) -> String {
+    let mut out = "<div class=\"pic-bars\">"
+    for s in sets {
+        out = out + (if s.label.byteLength == 0 { amountList(s.bars) } else { "<div class=\"set\"><p>\{escapeHtml(s.label)}</p>\{amountList(s.bars)}</div>" })
+    }
+    return out + "</div>"
 }
 
 fn barList(bars: Array<Bar>) -> String {

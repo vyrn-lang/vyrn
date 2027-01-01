@@ -1,7 +1,7 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
 import { von } from "std/content"
 import { document } from von("../bench.von")
-import { Amount } from "./pictures"
+import { Amount, AmountSet } from "./pictures"
 import { BenchGroup, BenchProgram, Engine, Line } from "./shape"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
@@ -452,8 +452,8 @@ export fn frontLanes() -> Array<Lane> {
     return lanesOf(summed(), false)
 }
 
-/// A chart of one number per engine, the least first.
-export type Chart = { export id: String, export label: String, export note: String, export bars: Array<Amount> }
+/// A tab of charts, each with the least first.
+export type Chart = { export id: String, export label: String, export note: String, export sets: Array<AmountSet> }
 
 /// What the main page compares of the engines `keys`: their times, their memory and their
 /// start, over the programs of the first group. `ours` is the engine whose bars stand out.
@@ -478,10 +478,14 @@ export fn charts(keys: Array<Line>, ours: String) -> Array<Chart> {
     }
     let spread = rustSpread()
     return [
-        Chart { id: "speed-time", label: "Run time", note: "The ten Benchmarks Game programs, added up. Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust.", bars: time.sortBy(a -> a.size) },
-        Chart { id: "speed-memory", label: "Memory", note: "The most memory each of the ten programs holds at once, added up.", bars: memory.sortBy(a -> a.size) },
-        Chart { id: "speed-start", label: "Start", note: "An empty program, from its start to its end.", bars: start.sortBy(a -> a.size) },
+        Chart { id: "speed-time", label: "Run time", note: "The ten Benchmarks Game programs, added up. Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust.", sets: ranked(time) },
+        Chart { id: "speed-memory", label: "Memory", note: "The most memory each of the ten programs holds at once, added up.", sets: ranked(memory) },
+        Chart { id: "speed-start", label: "Start", note: "An empty program, from its start to its end.", sets: ranked(start) },
     ]
+}
+
+fn ranked(bars: Array<Amount>) -> Array<AmountSet> {
+    return [AmountSet { label: "", bars: bars.sortBy(a -> a.size) }]
 }
 
 fn recorded(amount: Int64, engine: String) -> Int64 {

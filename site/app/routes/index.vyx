@@ -25,7 +25,7 @@ fn hueOf(f: Feature) -> String {
 }
 
 fn barsIn(c: Chart) -> Markup {
-    return TrustedMarkup(barsOf(c.bars))
+    return TrustedMarkup(barsOf(c.sets))
 }
 </script>
 

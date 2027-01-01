@@ -2744,6 +2744,7 @@ site/app/bench.vyrn	front	yes	no, its effect set is alloc
 site/app/bench.vyrn	summed	no, it calls `cellOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	frontLanes	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	charts	no, it calls `seriesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	ranked	no, it calls `Array.sortBy`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	recorded	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/bench.vyrn	rustSpread	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	seriesOf	no, it calls `panic`	no, its effect set is alloc, trap
@@ -3116,7 +3117,7 @@ site/app/home.vyrn	panesOf	no, it calls `panelOf`, which is not trap-free	no, it
 site/app/home.vyrn	tabsOf	yes	no, its effect set is alloc
 site/app/home.vyrn	paneId	yes	no, its effect set is alloc
 site/app/home.vyrn	triesOf	yes	no, its effect set is alloc
-site/app/home.vyrn	speedCharts	no, it calls `charts`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	speedCharts	no, it calls `waitCharts`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/home.vyrn	chartTabs	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/home.vyrn	opening	no, it calls `panelOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/home.vyrn	doorHref	no, it keeps an index check	no, its effect set is alloc, trap
@@ -3633,6 +3634,27 @@ site/app/theme.vyrn	siteSheet	no, it calls `listDir`, which is not trap-free	no,
 site/app/theme.vyrn	pageSheet	no, it calls `stripCssComments`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/theme.vyrn	stripCssComments	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/theme.vyrn	withoutBlankLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+site/app/waits.vyrn	after	no, it calls `panic`	no, its effect set is alloc, trap
+site/app/waits.vyrn	upTo	no, it calls `panic`	no, its effect set is alloc, trap
+site/app/waits.vyrn	medianOf	no, it calls `panic`	no, its effect set is alloc, trap
+site/app/waits.vyrn	waitCharts	no, it calls `panic`	no, its effect set is alloc, fs-read, module-state, trap
+site/app/waits.vyrn	timesOf	no, it calls `medianOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/waits.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/waits.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/export.vyrn		does not check	does not check
 site/guide/anyprotocol.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/anyprotocol.vyrn	Button.draw	yes	no, its effect set is alloc

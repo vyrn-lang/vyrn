@@ -5,6 +5,7 @@ import { homeCode } from "./homecode"
 import { homeLines, homeMarks, homeRefused, homeSays, homeTyped } from homeCode("../home", "../../compiler/vyrn-cli/tests/check", "main_page_", "../content/tooling")
 import { Booked, Charted, Door, Feature, HomePage, Marked, Played, Shown, Step, Tried, Try, Typed, Written } from "./shape"
 import { Chart, charts } from "./bench"
+import { waitCharts } from "./waits"
 import { drawingHtml } from "./scenes"
 import { blockCode, blockOf, blockSource, chapterAt } from "./guide"
 import { codeMarkup, escapeHtml, terminalHtml } from "./code"
@@ -250,7 +251,12 @@ export fn triesOf(f: Feature) -> Array<Try> {
 }
 
 export fn speedCharts() -> Array<Chart> {
-    return charts(document().engines, document().own)
+    let page = document()
+    let mut out = charts(page.engines, page.own)
+    for c in waitCharts(page.timings, page.waits) {
+        out.push(c)
+    }
+    return out
 }
 
 export fn chartTabs() -> Array<Tab> {
