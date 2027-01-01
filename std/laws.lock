@@ -125,6 +125,7 @@ deflate	inflate
 deflate	crc32
 deflate	gzip
 deflate	gunzip
+desktop-views	views
 desktop	readFonts
 desktop	app
 devicetable	textEnd
@@ -483,6 +484,7 @@ layout	pathName
 layout	leadsTo
 layout	attrsOf
 layout	attrOf
+layout	unshown
 layout	lineReach
 live	sse
 live	ws
@@ -539,12 +541,18 @@ math	log2
 math	log10
 math	cbrt
 math	hypot
+mem	addrBytes
+mem	addrShift
+mem	addrMax
+mem	fieldBytes
 mem	load8
 mem	load32
 mem	load64
+mem	loadAddr
 mem	store8
 mem	store32
 mem	store64
+mem	storeAddr
 mem	copy
 mem	fill
 mem	memorySize
@@ -555,10 +563,15 @@ mem	regionWord
 mem	site
 mem	addr
 mem	adopt
+mem	partAt
+mem	load8At
 mem	load32At
 mem	load64At
+mem	loadAddrAt
+mem	store8At
 mem	store32At
 mem	store64At
+mem	storeAddrAt
 mem	utf8Table
 mem	trap
 mem	fdWrite
@@ -649,6 +662,7 @@ par	putBack
 par	blockEnd
 par	parRoom
 par	parRun
+par	parEnd
 par	sendImage
 par	waitFor
 par	landing
@@ -707,6 +721,7 @@ runtime	auditExit
 runtime	regionEnter
 runtime	regionExit
 runtime	arenaSwap
+runtime	arenaFree
 runtime	strNew
 runtime	strConcat
 runtime	strAppend

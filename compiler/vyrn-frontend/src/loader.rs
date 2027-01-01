@@ -1493,11 +1493,13 @@ impl GenHost {
     }
 }
 
-/// One word of a runtime call's wasm signature ([`RUNTIME_CALLS`]).
+/// One word of the wasm signature of a call the emitter makes by name ([`RUNTIME_CALLS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RtWord {
     I32,
     I64,
+    /// An address, of the width `std/mem` declares.
+    Addr,
 }
 
 /// Declares the `std/runtime` functions the emitter calls by name: each by the name the module
@@ -1509,7 +1511,7 @@ macro_rules! runtime_calls {
     ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*) $(for $of:tt)?;)*) => {
         /// Every row: the name, the parameters and the results.
         pub const RUNTIME_CALLS: &[(&str, &[RtWord], &[RtWord])] = {
-            use RtWord::{I32, I64};
+            use RtWord::{Addr, I32, I64};
             &[$(($name, &[$($p)*], &[$($r)*])),*]
         };
 
@@ -1544,87 +1546,87 @@ runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
     /// A segregated free list whose heads and bump offset live in the heap's first 480 bytes.
-    malloc = "malloc" (I64) -> (I32);
-    free = "free" (I32) -> ();
+    malloc = "malloc" (I64) -> (Addr);
+    free = "free" (Addr) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
     // answer and the interned message are its last two arguments.
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
-    str_new = "strNew" (I32, I32) -> (I32);
-    concat = "strConcat" (I32, I32) -> (I32);
+    str_new = "strNew" (Addr, Addr) -> (Addr);
+    concat = "strConcat" (Addr, Addr) -> (Addr);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
-    str_append = "strAppend" (I32, I32, I32) -> (I32);
+    str_append = "strAppend" (Addr; 3) -> (Addr);
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
-    str_from_bytes = "strFromBytes" (I32; 4) -> (I64, I64);
-    strlen = "strLen" (I32) -> (I32);
-    strcmp = "strCmp" (I32, I32) -> (I32);
+    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64);
+    strlen = "strLen" (Addr) -> (Addr);
+    strcmp = "strCmp" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
-    starts = "starts" (I32, I32) -> (I32) for [];
-    int_str = "intStr" (I64, I32) -> (I32);
+    starts = "starts" (Addr, Addr) -> (I32) for [];
+    int_str = "intStr" (I64, I32) -> (Addr);
     /// Called only from `std/runtime`; the row reserves its index.
-    str_i64 = "strI64" (I32) -> (I64) for [];
+    str_i64 = "strI64" (Addr) -> (I64) for [];
     /// Called only from `std/runtime`; the row reserves its index.
-    utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32) for [];
+    utf8_valid = "utf8Valid" (Addr; 3) -> (I32) for [];
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
-    regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
+    regex_run = "regexRun" (Addr; 4) -> (I32);
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
-    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32) for ["Map"];
-    map_append = "mapAppend" (I32; 4) -> (I32) for ["Map"];
-    map_remove_at = "mapRemoveAt" (I32; 4) -> () for ["Map"];
-    map_settle = "mapSettle" (I32; 3) -> () for ["Map"];
-    map_nth = "mapNth" (I32, I32) -> (I32) for ["Map"];
-    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32) for ["Map"];
+    map_find = "mapFind" (I32, Addr, Addr, I64, Addr, I32) -> (I32) for ["Map"];
+    map_append = "mapAppend" (Addr, I32, Addr, Addr) -> (I32) for ["Map"];
+    map_remove_at = "mapRemoveAt" (Addr, Addr, Addr, I32) -> () for ["Map"];
+    map_settle = "mapSettle" (Addr; 3) -> () for ["Map"];
+    map_nth = "mapNth" (Addr, I32) -> (I32) for ["Map"];
+    map_keys_copy = "mapKeysCopy" (Addr, Addr) -> (Addr) for ["Map"];
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
-    map_probe = "mapProbe" (I32; 4) -> (I32) for ["Map"];
+    map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32) for ["Map"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
-    arr_grow = "arrGrow" (I32; 2) -> (I32);
+    arr_grow = "arrGrow" (Addr, Addr) -> (Addr);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
-    bounded_push = "boundedPush" (I32, I64) -> (I64) for ["BoundedArray"];
-    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32) for ["reserve", "BoundedArray"];
-    arr_append = "arrAppend" (I32; 3) -> (I32) for ["append"];
-    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32) for ["copyFrom"];
-    arr_clear = "arrClear" (I32; 1) -> () for ["clear"];
+    bounded_push = "boundedPush" (Addr, I64) -> (I64) for ["BoundedArray"];
+    arr_reserve = "arrReserve" (Addr, Addr, I64) -> (Addr) for ["reserve", "BoundedArray"];
+    arr_append = "arrAppend" (Addr; 3) -> (Addr) for ["append"];
+    arr_copy_from = "arrCopyFrom" (Addr; 3) -> (Addr) for ["copyFrom"];
+    arr_clear = "arrClear" (Addr) -> () for ["clear"];
     // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (I32, I64, I64) -> (I32) for ["bytes"];
+    bytes_of = "bytesOf" (Addr, I64, I64) -> (Addr) for ["bytes"];
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
-    str_of = "strOf" (I32, I64, I64) -> (I64, I64) for ["stringOf"];
+    str_of = "strOf" (Addr, I64, I64) -> (I64, I64) for ["stringOf"];
     // The I/O family this emitter calls; the builtins route to their own functions
     // (`loader::RT_MODULES`). The fixed-clock keys trail.
     /// The ONE place bytes leave a program, with the stdout buffer behind it.
-    write_all = "writeAll" (I32; 3) -> (I32);
-    print_str = "printStr" (I32) -> ();
-    now_millis = "nowMillis" (I32) -> (I64) for ["hostNowMillis"];
-    mono_nanos = "monoNanos" (I32) -> (I64) for ["hostMonotonicNanos"];
-    random_seed = "randomSeedV" (I32) -> (I64) for ["hostRandomSeed"];
-    open_at = "openAt" (I32, I32, I64, I32) -> (I32) for [];
+    write_all = "writeAll" (I32, Addr, Addr) -> (I32);
+    print_str = "printStr" (Addr) -> ();
+    now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
+    random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
+    open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits
     /// calls it.
-    trap = "trapV" (I32) -> ();
+    trap = "trapV" (Addr) -> ();
     /// Every check the emitter inserts pushes its row number in [`Rt::trap_table`] and calls
     /// this; the module spells no wording.
-    trap_at = "trapAt" (I32, I64, I32) -> ();
+    trap_at = "trapAt" (I32, I64, Addr) -> ();
     print_i64 = "printI64" (I64, I32) -> ();
-    bool_str = "boolStr" (I32; 3) -> (I32);
+    bool_str = "boolStr" (I32, Addr, Addr) -> (Addr);
     // The region arena: `regionEnter` returns the bump top and `regionExit` restores it. The
     // nesting counter and its trap stay inline (see [`Fn_::region_enter`]).
     /// A `return` out of a region calls neither: the value it carries is arena memory the
     /// caller owns, so the bump stays.
-    region_enter = "regionEnter" () -> (I32);
-    region_exit = "regionExit" (I32) -> ();
+    region_enter = "regionEnter" () -> (Addr);
+    region_exit = "regionExit" (Addr) -> ();
     // The leak instrument's two ends, which only an audited build calls.
-    audit_init = "auditInit" (I32; 5) -> () for [AUDITED];
+    audit_init = "auditInit" (Addr; 5) -> () for [AUDITED];
     audit_exit = "auditExit" () -> () for [AUDITED];
     // The instrument's count of a block another instance made.
-    audit_arrive = "auditArrive" (I32) -> () for [AUDITED];
+    audit_arrive = "auditArrive" (Addr) -> () for [AUDITED];
 }
 
 /// The module of the host's waits and the run queue.
@@ -9222,21 +9224,17 @@ fn link(
                 body_expr(c, &mut HashSet::new(), &mut called);
             }
             for p in &f.params {
-                for n in type_names(&p.ty) {
-                    check_name(&n, f.line, "type", &mut errors);
-                }
+                type_heads(&p.ty, &mut |n| check_name(n, f.line, "type", &mut errors));
             }
-            for n in type_names(&f.ret) {
-                check_name(&n, f.line, "type", &mut errors);
-            }
+            type_heads(&f.ret, &mut |n| check_name(n, f.line, "type", &mut errors));
             for a in &f.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
             }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for n in b.fixes.iter().flat_map(|(_, t)| type_names(t)) {
-                        check_name(&n, f.line, "type", &mut errors);
+                    for (_, t) in &b.fixes {
+                        type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
             }
@@ -9245,8 +9243,8 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in t.types().flat_map(type_names) {
-                check_name(&n, t.line, "type", &mut errors);
+            for n in t.types() {
+                type_heads(n, &mut |n| check_name(n, t.line, "type", &mut errors));
             }
             for b in t.type_bounds.values().flatten() {
                 check_name(&b.protocol, t.line, "protocol", &mut errors);
@@ -9257,22 +9255,20 @@ fn link(
         }
         for imp in &m.program.impls {
             check_name(&imp.protocol, imp.line, "protocol", &mut errors);
-            for n in type_names(&imp.ty) {
-                check_name(&n, imp.line, "type", &mut errors);
-            }
+            type_heads(&imp.ty, &mut |n| {
+                check_name(n, imp.line, "type", &mut errors)
+            });
             // A projection's body is checked like a function's.
             for pl in &imp.places {
                 for c in fn_body_ref_names(pl) {
                     check_name(&c.0, c.1, c.2, &mut errors);
                 }
                 for p in &pl.params {
-                    for n in type_names(&p.ty) {
-                        check_name(&n, pl.line, "type", &mut errors);
-                    }
+                    type_heads(&p.ty, &mut |n| check_name(n, pl.line, "type", &mut errors));
                 }
-                for n in type_names(&pl.ret) {
-                    check_name(&n, pl.line, "type", &mut errors);
-                }
+                type_heads(&pl.ret, &mut |n| {
+                    check_name(n, pl.line, "type", &mut errors)
+                });
             }
         }
     }
@@ -11070,9 +11066,9 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             ty: Some(t), line, ..
         } = s
         {
-            for n in type_names(t) {
-                self.out.push((n.into(), *line, "type"));
-            }
+            type_heads(t, &mut |n| {
+                self.out.push((n.to_string().into(), *line, "type"));
+            });
         }
     }
 
@@ -11081,8 +11077,10 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             // A parameter's type is a reference, as an annotation is.
             Expr::Lambda { params, .. } => {
                 for p in params {
-                    for n in p.ty.iter().flat_map(type_names) {
-                        self.out.push((n.into(), p.line, "type"));
+                    if let Some(t) = &p.ty {
+                        type_heads(t, &mut |n| {
+                            self.out.push((n.to_string().into(), p.line, "type"));
+                        });
                     }
                 }
             }
@@ -11183,13 +11181,6 @@ fn backtracking_refs(e: &Expr) -> bool {
     }
 }
 
-/// Every named or applied type inside `ty`, in order.
-fn type_names(ty: &Type) -> Vec<String> {
-    let mut out = Vec::new();
-    type_heads(ty, &mut |n| out.push(n.to_string()));
-    out
-}
-
 // Alias reference rewriting: every reference to an alias `Y` becomes
 // the decl name it stands for, in each module's copy before flattening, so the
 // passes after the link never see aliases. The LSP indexes the unlinked root,
@@ -11280,7 +11271,7 @@ fn ren(map: &HashMap<String, String>, n: &mut String) {
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
     type_heads_mut(ty, &mut |n| {
         if let Some(r) = map.get(n.as_str()) {
-            *n = r.into();
+            *n = crate::lexer::shared(r);
         }
     });
 }
@@ -11775,6 +11766,16 @@ fn program_ref_names(p: &Program) -> HashSet<String> {
 /// argument-bearing call callee (only with `split_ambiguous`): those may be
 /// method dispatch, and nothing else about them proves otherwise.
 fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, HashSet<String>) {
+    // Only the first mention of a name allocates.
+    fn mention(n: &str, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>) {
+        match totals.get_mut(n) {
+            Some(count) => *count += 1,
+            None => {
+                totals.insert(n.to_string(), 1);
+                out.insert(n.to_string());
+            }
+        }
+    }
     let mut out: HashSet<String> = HashSet::new();
     let mut totals: HashMap<String, usize> = HashMap::new();
     let ns: HashSet<String> = p
@@ -11796,15 +11797,11 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             };
             body_block(b, &mut locals, &mut v);
             for (n, ..) in v.out {
-                *totals.entry(n.to_string()).or_default() += 1;
-                out.insert(n.into_owned());
+                mention(&n, out, totals);
             }
         };
     let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
-        for n in type_names(t) {
-            *totals.entry(n.clone()).or_default() += 1;
-            out.insert(n);
-        }
+        type_heads(t, &mut |n| mention(n, out, totals));
     };
     for f in &p.functions {
         for pm in &f.params {

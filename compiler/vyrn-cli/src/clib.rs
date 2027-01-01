@@ -241,7 +241,7 @@ pub struct Loaded {
 }
 
 extern "C" {
-    fn vyrn_gpu_work(work: *const i32, words: i32) -> i32;
+    fn vyrn_gpu_work(work: *const i64, words: i32) -> i32;
 }
 
 /// The C functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
@@ -252,7 +252,7 @@ const BUILT_IN: &[(&str, &str, Call)] = &[("gpu", "vyrn_gpu_work", work)];
 unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
     // SAFETY: the emitter passed the address and the length of an array of `memory`.
     unsafe {
-        let at = memory.add(*slots as u32 as usize).cast_const().cast();
+        let at = memory.add(*slots as usize).cast_const().cast();
         *slots = vyrn_gpu_work(at, *slots.add(1) as i32) as u32 as u64;
     }
     std::ptr::null()

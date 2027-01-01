@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// A span of one instance's memory: the address it had there, and its bytes.
 pub struct Image {
-    pub at: i32,
+    pub at: usize,
     pub bytes: Vec<u8>,
 }
 

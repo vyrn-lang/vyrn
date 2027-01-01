@@ -16,6 +16,7 @@ use crate::ast::{
 };
 use crate::core::check::Flow;
 use crate::effects::Effect;
+use crate::layout::Leaf;
 use crate::project::ELEM;
 use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
@@ -449,12 +450,14 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 pub use built_in::BUILT_IN;
 
 /// One part of a built-in type's run-time layout, as its `intrinsic type`
-/// declaration states the field ([`layouts`]). An `Int32` field is an address,
-/// as `std/mem` reads one; the type's elements stored in place are `Inline`.
+/// declaration states the field ([`layouts`]): one scalar, so many of one, or the
+/// type's elements stored in place. An address is `std/mem`'s `Addr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPart {
-    Ptr,
-    I64,
+    Addr,
+    Addrs(usize),
+    One(Leaf),
+    Many(Leaf, usize),
     Inline,
 }
 
@@ -2957,16 +2960,27 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     fn the_layouts_are_fresh() {
         let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
         for (_, src) in std_files() {
-            for line in src.lines() {
-                let t = line.strip_prefix("export ").unwrap_or(line);
-                let Some((head, body)) =
-                    (t.strip_prefix("intrinsic type ")).and_then(|r| r.split_once('{'))
-                else {
-                    continue;
+            // Without the comment lines, so a field may have a note of its own.
+            let code: Vec<&str> = (src.lines())
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect();
+            let code = code.join("\n");
+            for (at, _) in code.match_indices("intrinsic type ") {
+                let (head, body) = match code[at..].split_once(['{', '\n']) {
+                    Some((head, body)) if code[at + head.len()..].starts_with('{') => (head, body),
+                    _ => continue,
                 };
+                let head = &head["intrinsic type ".len()..];
                 let name = head.split(['<', ' ']).next().unwrap_or(head).to_string();
-                let body = body.split_once('}').expect("a one-line field list").0;
-                let fields = (body.split(','))
+                let body = body.split_once('}').expect("a field list ends").0;
+                // A field ends at a comma outside `<..>`.
+                let mut depth = 0;
+                let ends = |c: char| {
+                    depth += i32::from(c == '<') - i32::from(c == '>');
+                    c == ',' && depth == 0
+                };
+                let fields = (body.split(ends))
+                    .filter(|f| !f.trim().is_empty())
                     .map(|f| f.split_once(':').expect("a field `name: Type`"))
                     .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
                     .collect();
@@ -2986,22 +3000,43 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                 .collect();
             let last = fields.len() - 1;
             let parts: Vec<String> = (fields.iter().enumerate())
-                .map(|(i, (f, ty))| match ty.as_str() {
-                    "Int32" => "Ptr",
-                    "Int64" => "I64",
-                    _ if i == last => "Inline",
-                    _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                .map(|(i, (f, ty))| {
+                    let leaf = |ty: &str| match ty {
+                        "UInt8" => Some("Leaf::I8"),
+                        "Int32" => Some("Leaf::I32"),
+                        "Int64" => Some("Leaf::I64"),
+                        _ => None,
+                    };
+                    let run = (ty.strip_prefix("Array<"))
+                        .and_then(|r| r.strip_suffix('>')?.split_once(", "))
+                        .map(|(of, n)| (of, leaf(of), n));
+                    match (leaf(ty), run) {
+                        _ if ty == "Addr" => "LayoutPart::Addr".to_string(),
+                        (_, Some(("Addr", _, n))) => format!("LayoutPart::Addrs({n})"),
+                        (Some(l), _) => format!("LayoutPart::One({l})"),
+                        (_, Some((_, Some(l), n))) => format!("LayoutPart::Many({l}, {n})"),
+                        _ if i == last => "LayoutPart::Inline".to_string(),
+                        _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                    }
                 })
-                .map(|p| format!("LayoutPart::{p}"))
                 .collect();
             out.push_str(&format!("\n/// `{name}`.\npub mod {snake} {{\n"));
-            out.push_str("    use super::LayoutPart;\n");
             let parts = parts.join(", ");
+            let uses = match parts.contains("Leaf::") {
+                true => "{LayoutPart, Leaf}",
+                false => "LayoutPart",
+            };
+            out.push_str(&format!("    use super::{uses};\n"));
             out.push_str(&format!(
                 "    pub const PARTS: &[LayoutPart] = &[{parts}];\n"
             ));
             for (i, (f, _)) in fields.iter().enumerate() {
-                let f = f.to_ascii_uppercase();
+                let f = f
+                    .chars()
+                    .fold(String::new(), |s, c| match c.is_ascii_uppercase() {
+                        true => s + "_" + &c.to_string(),
+                        false => s + &c.to_ascii_uppercase().to_string(),
+                    });
                 out.push_str(&format!("    pub const {f}: usize = {i};\n"));
             }
             out.push_str("}\n");
@@ -3026,6 +3061,7 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
 //! VYRN_PIN=write rewrites it.
 
 pub use super::LayoutPart;
+pub use crate::layout::Leaf;
 ";
 
     const BUILT_IN_HEADER: &str =

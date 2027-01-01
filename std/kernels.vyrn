@@ -121,14 +121,14 @@ export type DeviceArray<T> = { xs: Array<T> }
 
 // The words of a table about an array, and what they ask for (`gpu.h`).
 let goodAt = 11
-let askWhy: Int32 = 4
-let askNext: Int32 = 8
-let inMemory: Int32 = 0
-let onDevice: Int32 = 1
+let askWhy = 4
+let askNext = 8
+let inMemory = 0
+let onDevice = 1
 
 /// Waits until the device has made `xs`, or with `inMemory` can give its elements at once. False if
 /// a lane failed a check or the device was lost.
-fn came<T>(xs: Array<T>, how: Int32) -> Bool {
+fn came<T>(xs: Array<T>, how: Int64) -> Bool {
     // The elements of an array on the device alone have no length here.
     while xs.length < arrayCount(xs) {
         let answer = askHost(xs, askNext, how)

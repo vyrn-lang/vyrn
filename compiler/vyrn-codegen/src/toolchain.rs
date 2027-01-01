@@ -423,10 +423,19 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
         );
     }
+    // The stack pointer is an address.
+    let guest = match w2c_header.contains("u64* w2c_prog_0x5F_stack_pointer(") {
+        true => "u64",
+        false => "u32",
+    };
     WASI_HOST_C
         .replace(FOREIGN_CALLS_MARKER, &calls)
         .replace(EXTERN_STUBS_MARKER, &block)
-        .replacen(HEADER_MARKER, w2c_header, 1)
+        .replacen(
+            HEADER_MARKER,
+            &format!("{w2c_header}\ntypedef {guest} guest;\n"),
+            1,
+        )
 }
 
 /// The import `sym` of the C function at `k` of the module's rows, on the memory of the
@@ -744,11 +753,12 @@ mod tests {
     /// catches a missing or mistyped call only in a program that makes it.
     #[test]
     fn the_c_host_defines_exactly_the_declared_wasi_calls() {
-        use crate::wasm::ValType;
         use std::collections::BTreeMap;
+        use vyrn_frontend::loader::RtWord;
         let ty = |c: &str| match c {
-            "uint32_t" => Some(ValType::I32),
-            "uint64_t" => Some(ValType::I64),
+            "uint32_t" => Some(RtWord::I32),
+            "uint64_t" => Some(RtWord::I64),
+            "guest" => Some(RtWord::Addr),
             _ => None,
         };
         let prefix = "w2c_wasi__snapshot__preview1_";
@@ -760,7 +770,7 @@ mod tests {
             let (name, rest) = rest.split_once('(').expect("a definition");
             let (params, _) = rest.split_once(") {").expect("a definition");
             let ret = head.rsplit('\n').next().unwrap_or_default().trim();
-            let params: Vec<ValType> = params
+            let params: Vec<RtWord> = params
                 .split(',')
                 .skip(1)
                 .map(|p| ty(p.split_whitespace().next().unwrap_or_default()).expect(p))

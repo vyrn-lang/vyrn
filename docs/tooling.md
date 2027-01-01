@@ -63,11 +63,11 @@ aborts it with an `AbortController`, so a page reads only what CORS lets it.
 
 A module that uses `std/par` imports `vyrn_par.hostWorkers() -> n`,
 `hostStart(at, end) -> id`, `hostJoin(id) -> size` and `hostTake(id, at) -> from`,
-and exports `parRoom(size) -> at` and `parRun(at, by) -> span`. A worker is a
+and exports `parRoom(size) -> at`, `parRun(at, by) -> start` and `parEnd() -> end`. A worker is a
 thread with an instance of the module. The host copies the bytes from `at` to
 `end` to where the worker's `parRoom` says, and calls `parRun` with the
-distance they moved. The low half of `span` is where the result starts and the
-high half where it ends. `hostJoin` answers -1 for a job that trapped or that
+distance they moved. The answer is where the result starts, and `parEnd`, called
+next, says where it ends. `hostJoin` answers -1 for a job that trapped or that
 no worker took, and the program runs that job itself. A program with a
 `parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
 and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.

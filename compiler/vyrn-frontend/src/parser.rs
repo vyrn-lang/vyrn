@@ -3663,9 +3663,10 @@ impl<'a> Build<'a> {
         }
         // `ns.User` / `ns.Box<T>`: the loader checks `ns` and rewrites the
         // dotted name to the resolved declaration, so no later pass sees a dot.
-        let mut full = self.spelling();
+        // A module names few types often, so each name is allocated once.
+        let mut full = crate::lexer::shared(self.spelling().as_str());
         while self.eat(&Tok::Dot) {
-            full = Spelling::Own(format!("{full}.{}", self.spelling()));
+            full = format!("{full}.{}", self.spelling().as_str()).into();
         }
         let from = self.args.len();
         let applied = self.eat(&Tok::Lt);
@@ -3688,11 +3689,11 @@ impl<'a> Build<'a> {
             // A module's own `Int` wins, as std/arith's does.
             let args: Args = args.collect();
             if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
-                return Type::sized(full == "Int", n.clone());
+                return Type::sized(&*full == "Int", n.clone());
             }
-            return Type::App(Head::Decl(full.into()), args);
+            return Type::App(Head::Decl(full), args);
         }
-        Type::Named(full.into())
+        Type::Named(full)
     }
 
     /// Whether `name` is `Int` or `UInt` with no declaration or import of the module

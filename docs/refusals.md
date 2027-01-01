@@ -1581,6 +1581,8 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 
 `{name}(..)` converts a number, found {src}
 
+[Example](../compiler/vyrn-cli/tests/check/a_call_of_an_alias_of_a_number_takes_a_number.vyrn)
+
 ## TargetAsTypeArg
 
 `{name}` names its target as a type argument: write `{name}<{was}>({suffix})`

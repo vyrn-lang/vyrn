@@ -837,7 +837,10 @@ the rest. Where a goal of no row stays open, or the proof runs past its limit,
 it asks for each half with the rest run, down to a row alone. The proof asks
 nothing of the result clause, which the function's own proof shows, and leaves
 out a loop's quantifier the model does not read at the instance's types. A row no proof
-shows is kept (`check::Why::NoProof`). What the walk assumed of callers, callees and
+shows is kept (`check::Why::NoProof`). Before that, `vcgen` asks for each check
+by itself: `model::alone` cuts the body to the rows the check depends on, so the
+counting loop of a `for` is the same claim in every body and is proved once. The
+proof of the whole body is asked only for the rows this leaves. What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows
 what the walk removed.
@@ -952,17 +955,33 @@ The module's shape:
   the parts; arguments by value come first.
 - Layout (`vyrn_frontend::layout`, below the emitter so the checker reads
   it): `shape_of` maps a type to a `Shape` of `Leaf`s, and sizes, alignments,
-  offsets, loads, stores and the call ABI are all read off it. An address is
-  `PTR_BYTES` wide. Equal shapes are one representation. Every size is a
+  offsets, loads, stores and the call ABI are all read off it. An address has
+  the `Width` that `std/mem`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
   checked `u32`. A built-in header's parts and field indexes come from
   `prelude::layouts`, which a test writes from the `intrinsic type`
-  declarations in std; `header_part` gives a field's offset. A leaf's wasm
-  type, load and store are `wasm.rs`'s.
+  declarations in std; `header_part` gives a field's offset. The runtime's own
+  words are such types too (`Heap`, `Region`), so the emitter reads their
+  offsets there. A leaf's wasm type, load and store are `wasm.rs`'s.
+- Addresses in std: `std/mem` names the type of an address, `Addr`, and its
+  unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. The
+  two lines are the one place that says so. A
+  module over `std/mem` converts a number it adds to one, `p + Addr(n)`, and
+  measures with `addrBytes()`, `fieldBytes("Heap")` and part names, which the
+  core builder writes as constants. `addresses::std_checks_with_addresses_of_64_bits`
+  checks those modules with both types at 64 bits, where a block still has at
+  most 2 GiB (`malloc`'s classes).
+- Addresses in the emitter: `Frame::addr*` push, add and compare one, and
+  `addr_of_i64` and its siblings convert, each at the module's width, so no
+  other code names the width. What is a number and no address (a tag, a map's
+  position, a file descriptor) stays an `i32`. With both types at 64 bits the
+  module has a 64-bit memory. The hosts of `vyrn run` and `vyrn debug`
+  (`vyrn_genwasm::wasi::Address`) and `wasi_host.c` (`guest`) read the width
+  from the module. `web/wasi-min.js` takes 32 bits only.
 - Control flow: `St::If`, `St::Loop`, `St::Block` and `St::Switch` map onto
   wasm's `if`, `block` and `loop`, and `break` and `continue` onto `br`. A body never emits `return`, which would skip the frame's
   epilogue; a `return` is a `br` to the body's outer block.
-- Waiting bodies: a function that waits takes one more `i32`, its frame, and
-  returns one more `i32`, its status: 0 done, 1 cancelled, else the frame's
+- Waiting bodies: a function that waits takes one more address, its frame, and
+  returns one more, its status: 0 done, 1 cancelled, else the frame's
   address while it waits. The frame is a heap block (`Frame::heap_prologue`).
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
@@ -1145,7 +1164,7 @@ and the answers on the CPU.
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
 `runLanes(n, device, how, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
-`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
+`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int64>) -> Bool effects foreign`, and the
 one way from a kernel to a device: the emitter knows no GPU and no import of its own.
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
@@ -1227,7 +1246,7 @@ does, with these differences:
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
 stays where it is. `gpu.c` holds a buffer of the device under the block's address and
 the number of its memory (`held`), which it writes into the memory the first time
-(`MEMORY_NUMBER`). Each device has buffers of its own, and a run on a device that lacks one
+(`Heap.memory` of `std/runtime`). Each device has buffers of its own, and a run on a device that lacks one
 first copies it from a device that has it, through the program's memory. A run binds that buffer where a span has the
 address of one, with no copy. `keep` runs the lanes with `how` 1, and the
 elements are then on the device alone. The array's header says so: a length of 0
@@ -1568,7 +1587,9 @@ block is the root, which holds the closure or the result. `blockFor`,
 block of any type. `blockMoved` runs the copy walk of the type in
 `Dup::Moved`: it adds the distance the image moved to each owned address and
 allocates nothing, so a type that copies also crosses. The import names are
-`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
+`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`: `parRoom` makes the place for
+a job's image, `parRun` runs it and says where the image of the result starts, and `parEnd`
+says where that ends. The hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
 
 A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the

@@ -21,14 +21,14 @@ extern "scene" fn vyrn_scene_filled(scene: Int64, pixels: Array<UInt32>, wide: I
 extern "scene" fn vyrn_scene_next(scene: Int64, wide: Int32, high: Int32, white: Float64) -> Bool
 extern "scene" fn vyrn_scene_into(scene: Int64, pictures: Array<Int32>, red: Float64, green: Float64, blue: Float64) -> Bool
 extern "scene" fn vyrn_scene_draw(scene: Int64, pipeline: Int32, count: Int64) -> Bool
-extern "scene" fn vyrn_scene_work(work: Array<Int32>) -> Int32
+extern "scene" fn vyrn_scene_work(work: Array<Int64>) -> Int32
 extern "scene" fn vyrn_scene_end(scene: Int64) -> Bool
 extern "scene" fn vyrn_scene_read(scene: Int64, pixels: modify Array<UInt32>) -> Bool
 
 /// `std/gpu`'s way to a device, here to `scene.c`: a draw is one run that answers nothing.
-intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap + lane, code: Array<UInt8>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects alloc + device
+intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap + lane, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
 
-fn drawing(work: Array<Int32>) -> Bool {
+fn drawing(work: Array<Int64>) -> Bool {
     return vyrn_scene_work(work) != 0
 }
 

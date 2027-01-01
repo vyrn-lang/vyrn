@@ -46,11 +46,11 @@ export type Style = {
     export back: Color, export ink: Color, export opacity: Float64, export shadows: Array<Shadow>, export visible: Bool,
     export outline: Float64, export outlineColor: Color, export outlineOffset: Float64,
     export size: Float64, export weight: Int64, export family: String, export line: Float64, export align: String, export underline: Bool, export strike: Bool, export nowrap: Bool,
-    export cursor: String, export touchable: Bool,
+    export cursor: String, export touchable: Bool, export fit: String,
     variables: Map<String, String>
 }
 
-let none = Length { px: 0.0, part: 0.0 }
+fn none() -> Length { return Length { px: 0.0, part: 0.0 } }
 
 fn clear() -> Color { return Color.of(0).faded(0.0) }
 
@@ -58,12 +58,12 @@ impl Style {
     /// The style an element starts from: a box with text of 16 units in black.
     fn of() -> Style {
         return Style {
-            display: "block", direction: "row", wrap: false, grow: 0.0, shrink: 1.0, basis: None, rowGap: none, columnGap: none, items: "stretch", own: "auto", justify: "start",
+            display: "block", direction: "row", wrap: false, grow: 0.0, shrink: 1.0, basis: None, rowGap: none(), columnGap: none(), items: "stretch", own: "auto", justify: "start",
             width: None, height: None, minWidth: None, minHeight: None, maxWidth: None, maxHeight: None, borderBox: false,
-            margin: [Some(none), Some(none), Some(none), Some(none)], padding: [none, none, none, none], border: [0.0, 0.0, 0.0, 0.0], borderColor: Color.of(0), radius: none,
+            margin: [Some(none()), Some(none()), Some(none()), Some(none())], padding: [none(), none(), none(), none()], border: [0.0, 0.0, 0.0, 0.0], borderColor: Color.of(0), radius: none(),
             position: "static", inset: [None, None, None, None], overflow: "visible",
             back: clear(), ink: Color.of(0), opacity: 1.0, shadows: [], visible: true, outline: 0.0, outlineColor: Color.of(0), outlineOffset: 0.0,
-            size: 16.0, weight: 400, family: "", line: 1.25, align: "start", underline: false, strike: false, nowrap: false, cursor: "default", touchable: true, variables: [:]
+            size: 16.0, weight: 400, family: "", line: 1.25, align: "start", underline: false, strike: false, nowrap: false, cursor: "default", touchable: true, fit: "fill", variables: [:]
         }
     }
 
@@ -208,11 +208,10 @@ fn names(b: UInt8) -> Bool {
     return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b >= 128
 }
 
-/// The pseudo-classes an app can answer.
-let known: Array<String> = [
-    "hover", "active", "focus", "focus-visible", "focus-within", "disabled", "enabled", "checked", "root", "first-child", "last-child",
-    "only-child", "empty", "placeholder-shown",
-]
+/// Whether `name` is a pseudo-class that an app can answer.
+fn known(name: String) -> Bool {
+    return name =~ "hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|root|first-child|last-child|only-child|empty|placeholder-shown"
+}
 
 impl Sheet {
     /// The rules of `chunks` in order, such as the `vyxCss()` of a components module.
@@ -518,7 +517,7 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                 }
                 p.groups.push(Group { against: name == "not", picks: picks })
                 i = end
-            } else if known.indexOf(name) != None {
+            } else if known(name) {
                 p.states.push(name)
             } else {
                 return None
@@ -675,7 +674,7 @@ fn length(text: String, em: Float64, screen: Screen) -> Option<Length> {
 /// The terms of a `calc`, from left to right: `+` and `-` between spaces, `*` and `/` inside
 /// a term.
 fn sum(text: String, em: Float64, screen: Screen) -> Option<Length> {
-    let mut total = none
+    let mut total = none()
     let mut sign = 1.0
     let mut term: Option<Length> = None
     let mut by = ""
@@ -714,11 +713,151 @@ fn hexDigit(b: UInt8) -> Int64 {
     return if v >= 48 && v <= 57 { v - 48 } else if v >= 97 && v <= 102 { v - 87 } else if v >= 65 && v <= 70 { v - 55 } else { -1 }
 }
 
-/// The colors CSS names that an app is likely to use.
-let named: Array < (String, Int64) > = [
-    ("black", 0x000000), ("white", 0xffffff), ("red", 0xff0000), ("green", 0x008000), ("blue", 0x0000ff), ("gray", 0x808080), ("grey", 0x808080),
-    ("silver", 0xc0c0c0), ("yellow", 0xffff00), ("orange", 0xffa500), ("purple", 0x800080), ("pink", 0xffc0cb), ("teal", 0x008080), ("navy", 0x000080),
-]
+/// The color CSS gives the name `name`, or -1 if that is no color.
+fn named(name: String) -> Int64 {
+    return match name {
+        "aliceblue" => 0xf0f8ff,
+        "antiquewhite" => 0xfaebd7,
+        "aqua" | "cyan" => 0x00ffff,
+        "aquamarine" => 0x7fffd4,
+        "azure" => 0xf0ffff,
+        "beige" => 0xf5f5dc,
+        "bisque" => 0xffe4c4,
+        "black" => 0x000000,
+        "blanchedalmond" => 0xffebcd,
+        "blue" => 0x0000ff,
+        "blueviolet" => 0x8a2be2,
+        "brown" => 0xa52a2a,
+        "burlywood" => 0xdeb887,
+        "cadetblue" => 0x5f9ea0,
+        "chartreuse" => 0x7fff00,
+        "chocolate" => 0xd2691e,
+        "coral" => 0xff7f50,
+        "cornflowerblue" => 0x6495ed,
+        "cornsilk" => 0xfff8dc,
+        "crimson" => 0xdc143c,
+        "darkblue" => 0x00008b,
+        "darkcyan" => 0x008b8b,
+        "darkgoldenrod" => 0xb8860b,
+        "darkgray" | "darkgrey" => 0xa9a9a9,
+        "darkgreen" => 0x006400,
+        "darkkhaki" => 0xbdb76b,
+        "darkmagenta" => 0x8b008b,
+        "darkolivegreen" => 0x556b2f,
+        "darkorange" => 0xff8c00,
+        "darkorchid" => 0x9932cc,
+        "darkred" => 0x8b0000,
+        "darksalmon" => 0xe9967a,
+        "darkseagreen" => 0x8fbc8f,
+        "darkslateblue" => 0x483d8b,
+        "darkslategray" | "darkslategrey" => 0x2f4f4f,
+        "darkturquoise" => 0x00ced1,
+        "darkviolet" => 0x9400d3,
+        "deeppink" => 0xff1493,
+        "deepskyblue" => 0x00bfff,
+        "dimgray" | "dimgrey" => 0x696969,
+        "dodgerblue" => 0x1e90ff,
+        "firebrick" => 0xb22222,
+        "floralwhite" => 0xfffaf0,
+        "forestgreen" => 0x228b22,
+        "fuchsia" | "magenta" => 0xff00ff,
+        "gainsboro" => 0xdcdcdc,
+        "ghostwhite" => 0xf8f8ff,
+        "gold" => 0xffd700,
+        "goldenrod" => 0xdaa520,
+        "gray" | "grey" => 0x808080,
+        "green" => 0x008000,
+        "greenyellow" => 0xadff2f,
+        "honeydew" => 0xf0fff0,
+        "hotpink" => 0xff69b4,
+        "indianred" => 0xcd5c5c,
+        "indigo" => 0x4b0082,
+        "ivory" => 0xfffff0,
+        "khaki" => 0xf0e68c,
+        "lavender" => 0xe6e6fa,
+        "lavenderblush" => 0xfff0f5,
+        "lawngreen" => 0x7cfc00,
+        "lemonchiffon" => 0xfffacd,
+        "lightblue" => 0xadd8e6,
+        "lightcoral" => 0xf08080,
+        "lightcyan" => 0xe0ffff,
+        "lightgoldenrodyellow" => 0xfafad2,
+        "lightgreen" => 0x90ee90,
+        "lightgray" | "lightgrey" => 0xd3d3d3,
+        "lightpink" => 0xffb6c1,
+        "lightsalmon" => 0xffa07a,
+        "lightseagreen" => 0x20b2aa,
+        "lightskyblue" => 0x87cefa,
+        "lightslategray" | "lightslategrey" => 0x778899,
+        "lightsteelblue" => 0xb0c4de,
+        "lightyellow" => 0xffffe0,
+        "lime" => 0x00ff00,
+        "limegreen" => 0x32cd32,
+        "linen" => 0xfaf0e6,
+        "maroon" => 0x800000,
+        "mediumaquamarine" => 0x66cdaa,
+        "mediumblue" => 0x0000cd,
+        "mediumorchid" => 0xba55d3,
+        "mediumpurple" => 0x9370db,
+        "mediumseagreen" => 0x3cb371,
+        "mediumslateblue" => 0x7b68ee,
+        "mediumspringgreen" => 0x00fa9a,
+        "mediumturquoise" => 0x48d1cc,
+        "mediumvioletred" => 0xc71585,
+        "midnightblue" => 0x191970,
+        "mintcream" => 0xf5fffa,
+        "mistyrose" => 0xffe4e1,
+        "moccasin" => 0xffe4b5,
+        "navajowhite" => 0xffdead,
+        "navy" => 0x000080,
+        "oldlace" => 0xfdf5e6,
+        "olive" => 0x808000,
+        "olivedrab" => 0x6b8e23,
+        "orange" => 0xffa500,
+        "orangered" => 0xff4500,
+        "orchid" => 0xda70d6,
+        "palegoldenrod" => 0xeee8aa,
+        "palegreen" => 0x98fb98,
+        "paleturquoise" => 0xafeeee,
+        "palevioletred" => 0xdb7093,
+        "papayawhip" => 0xffefd5,
+        "peachpuff" => 0xffdab9,
+        "peru" => 0xcd853f,
+        "pink" => 0xffc0cb,
+        "plum" => 0xdda0dd,
+        "powderblue" => 0xb0e0e6,
+        "purple" => 0x800080,
+        "rebeccapurple" => 0x663399,
+        "red" => 0xff0000,
+        "rosybrown" => 0xbc8f8f,
+        "royalblue" => 0x4169e1,
+        "saddlebrown" => 0x8b4513,
+        "salmon" => 0xfa8072,
+        "sandybrown" => 0xf4a460,
+        "seagreen" => 0x2e8b57,
+        "seashell" => 0xfff5ee,
+        "sienna" => 0xa0522d,
+        "silver" => 0xc0c0c0,
+        "skyblue" => 0x87ceeb,
+        "slateblue" => 0x6a5acd,
+        "slategray" | "slategrey" => 0x708090,
+        "snow" => 0xfffafa,
+        "springgreen" => 0x00ff7f,
+        "steelblue" => 0x4682b4,
+        "tan" => 0xd2b48c,
+        "teal" => 0x008080,
+        "thistle" => 0xd8bfd8,
+        "tomato" => 0xff6347,
+        "turquoise" => 0x40e0d0,
+        "violet" => 0xee82ee,
+        "wheat" => 0xf5deb3,
+        "white" => 0xffffff,
+        "whitesmoke" => 0xf5f5f5,
+        "yellow" => 0xffff00,
+        "yellowgreen" => 0x9acd32,
+        _ => -1,
+    }
+}
 
 fn color(text: String, ink: Color) -> Option<Color> {
     let t = text.trim().toLower()
@@ -728,10 +867,9 @@ fn color(text: String, ink: Color) -> Option<Color> {
     if t == "currentcolor" {
         return Some(ink)
     }
-    for (name, hex) in named {
-        if t == name {
-            return Some(Color.of(hex))
-        }
+    let hex = named(t)
+    if hex >= 0 {
+        return Some(Color.of(hex))
     }
     if t.startsWith("#") {
         let mut d: Array<Int64> = []
@@ -935,6 +1073,8 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         s.cursor = around.cursor.copy()
     } else if name == "pointer-events" {
         s.touchable = around.touchable
+    } else if name == "object-fit" {
+        s.fit = around.fit.copy()
     } else {
         // A list has no marks here, and a control no look of the system's.
         return name == "list-style" || name == "appearance"
@@ -971,7 +1111,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 } else if group == "inset" {
                     s.inset[sides[i]] = l
                 } else {
-                    s.padding[sides[i]] = l ?? none
+                    s.padding[sides[i]] = l ?? none()
                 }
             }
             return true
@@ -1200,7 +1340,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return true
         }
         let mut seen = 0
-        s.basis = Some(none)
+        s.basis = Some(none())
         for w in words {
             let bare = match number(w) { Some((_, unit)) => unit == "", None => false }
             if bare && seen < 2 {
@@ -1270,6 +1410,10 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         s.visible = value != "hidden"
         return oneOf(value, ["visible", "hidden"])
     }
+    if name == "object-fit" {
+        s.fit = value.copy()
+        return oneOf(value, ["fill", "contain", "cover", "none", "scale-down"])
+    }
     if name == "cursor" {
         s.cursor = value.copy()
         return true
@@ -1324,7 +1468,7 @@ test "variables, sums and queries" {
     root.states.push("root")
     let around = sheet.styleOf([root.copy()], Style.of(), Screen { wide: 100.0, high: 600.0, dark: true })
     let s = sheet.styleOf([root.copy(), elementOf("p", [])], around, Screen { wide: 100.0, high: 600.0, dark: true })
-    assertEq("\{(s.width ?? none).px} \{(s.width ?? none).part} \{(s.height ?? none).px}", "16.0 0.1 3.0")
+    assertEq("\{(s.width ?? none()).px} \{(s.width ?? none()).part} \{(s.height ?? none()).px}", "16.0 0.1 3.0")
     assertEq("\{s.ink} \{s.rowGap.px}", "\{Color.of(0xffffff)} 100.0")
     let light = sheet.styleOf([root.copy(), elementOf("p", [])], around, Screen { wide: 800.0, high: 600.0, dark: false })
     assertEq("\{light.ink} \{light.rowGap.px}", "\{Color.of(0)} 0.0")
@@ -1336,10 +1480,10 @@ test "what this module has not is refused by name" {
 }
 
 test "a value through a variable fits its property or is refused" {
-    let mut sheet = Sheet.read(["p { --x: 3; --y: 3px 4px bogus; --z: 7px; width: 5px; width: var(--x); padding: 1px; padding: var(--y); height: var(--z); margin: var(--none) }"])
+    let mut sheet = Sheet.read(["p { --x: 3; --y: 3px 4px bogus; --z: 7px; width: 5px; width: var(--x); padding: 1px; padding: var(--y); height: var(--z); margin: var(--none()) }"])
     assertEq("\{sheet.refused}", "[]")
     let s = sheet.styleOf([elementOf("p", [])], Style.of(), Screen { wide: 800.0, high: 600.0, dark: false })
-    assertEq("\{(s.width ?? none).px} \{s.padding[0].px} \{s.padding[1].px} \{(s.height ?? none).px}", "5.0 1.0 1.0 7.0")
+    assertEq("\{(s.width ?? none()).px} \{s.padding[0].px} \{s.padding[1].px} \{(s.height ?? none()).px}", "5.0 1.0 1.0 7.0")
     assertEq(String.join(sheet.refused, "; "), "`width: 3` of `var(--x)` in `p`; `padding: 3px 4px bogus` of `var(--y)` in `p`")
 }
 
