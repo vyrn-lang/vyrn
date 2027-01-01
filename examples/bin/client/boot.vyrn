@@ -100,7 +100,7 @@ test "createForm attaches the localized body issue under its field, not the leak
 }
 
 test "a bad lang value attaches its own localized message under the language field" {
-    let iss = [Issue { path: "lang", rule: "Lang", values: [:], text: None }]
+    let iss = [Issue { path: "lang", rule: "Lang.known", values: [:], text: None }]
     let html = toHtmlString(createForm("t", "klingon", "b", iss))
     assert(html.contains("Choose a supported language"))
     assert(html.contains("validation failed for `Lang`") == false)

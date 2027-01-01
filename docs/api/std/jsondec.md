@@ -92,24 +92,6 @@ fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit
 
 ``json.missing``: `` missing required field `name` ``.
 
-## pushValidate
-
-```vyrn
-fn pushValidate(iss: modify Array<Issue>, path: String, message: String) -> Unit
-```
-
-`validate`: a refined type's `where` clause did not hold. The caller passes
-the compiler's validation message, so the trap and this path word it the
-same.
-
-## fieldPath
-
-```vyrn
-fn fieldPath(parent: String, field: String) -> String
-```
-
-A dotted path extended by a record field (or a union's tag).
-
 ## indexPath
 
 ```vyrn
@@ -365,4 +347,5 @@ Writes the decoders `fromJson` calls: for each root, the entry that reads a
 document into `Validation<T>`, and for each node, the function that decodes
 the value at a reader's cursor into zero or one value. Generated source
 cannot spell reserved names, so it writes `VyrnRt_` for `std/json`'s,
-`VyrnRd_` for this module's and `VyrnWp_` for a `where` type's predicate.
+`VyrnRd_` for this module's, `VyrnVd_` for `std/validation`'s, `VyrnWp_` for a
+`where` type's predicate and `VyrnWr_` for one rule of it.

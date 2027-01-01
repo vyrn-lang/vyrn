@@ -31,37 +31,37 @@ fn Duration.nanos(n: Int64) -> Duration
 ## Duration.micros
 
 ```vyrn
-fn Duration.micros(n: Int64 where value >= -9223372036854775 && value <= 9223372036854775) -> Duration
+fn Duration.micros(n: Int64 where -9223372036854775 <= value && value <= 9223372036854775) -> Duration
 ```
 
 ## Duration.millis
 
 ```vyrn
-fn Duration.millis(n: Int64 where value >= -9223372036854 && value <= 9223372036854) -> Duration
+fn Duration.millis(n: Int64 where -9223372036854 <= value && value <= 9223372036854) -> Duration
 ```
 
 ## Duration.seconds
 
 ```vyrn
-fn Duration.seconds(n: Int64 where value >= -9223372036 && value <= 9223372036) -> Duration
+fn Duration.seconds(n: Int64 where -9223372036 <= value && value <= 9223372036) -> Duration
 ```
 
 ## Duration.minutes
 
 ```vyrn
-fn Duration.minutes(n: Int64 where value >= -153722867 && value <= 153722867) -> Duration
+fn Duration.minutes(n: Int64 where -153722867 <= value && value <= 153722867) -> Duration
 ```
 
 ## Duration.hours
 
 ```vyrn
-fn Duration.hours(n: Int64 where value >= -2562047 && value <= 2562047) -> Duration
+fn Duration.hours(n: Int64 where -2562047 <= value && value <= 2562047) -> Duration
 ```
 
 ## Duration.days
 
 ```vyrn
-fn Duration.days(n: Int64 where value >= -106751 && value <= 106751) -> Duration
+fn Duration.days(n: Int64 where -106751 <= value && value <= 106751) -> Duration
 ```
 
 `n` times 24 hours, which is not always the same time tomorrow: a day on

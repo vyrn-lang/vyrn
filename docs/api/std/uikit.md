@@ -71,7 +71,7 @@ browser runs, or `--name` for a script's own.
 ## PinLength
 
 ```vyrn
-type PinLength = Int64 where value >= 4 && value <= 8
+type PinLength = Int64 where 4 <= value && value <= 8
 ```
 
 How many characters a `<PinInput>` takes.

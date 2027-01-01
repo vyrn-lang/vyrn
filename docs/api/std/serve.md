@@ -32,7 +32,7 @@ which a page's artifact lacks.
 ## Listen
 
 ```vyrn
-type Listen = { host: String, port: Int64 where value >= 0 && value <= 65535 }
+type Listen = { host: String, port: Int64 where 0 <= value && value <= 65535 }
 ```
 
 Where to listen. `host` is an address of this machine: `127.0.0.1` reaches

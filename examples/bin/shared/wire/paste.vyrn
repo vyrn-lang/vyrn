@@ -5,14 +5,14 @@
 export type PasteId = String where 1 <= value.byteLength <= 16
 
 /// A paste title. May be empty (rendered as "untitled").
-export type Title = String where value.byteLength <= 80
+export type Title = String where short: value.byteLength <= 80
 
 /// The paste body: non-empty, capped so a runaway paste can't bloat the store.
-export type Body = String where 1 <= value.byteLength <= 100000
+export type Body = String where filled: value.byteLength >= 1 where short: value.byteLength <= 100000
 
 /// The syntax label — a small finite set; anything else fails validation.
 export type Lang = String
-    where value == "vyrn"
+    where known: value == "vyrn"
         || value == "text"
         || value == "json"
         || value == "rust"

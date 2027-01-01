@@ -59,6 +59,23 @@
 /// }
 /// ```
 ///
+/// `ruleMessages(dir, module)` writes the texts of failed rules. The message of the rule
+/// `adult` of `type SignUp = { age: Int64 where adult: value >= 18 }` has the key
+/// `rules.SignUp.age.adult` and may read the rule's numbers, here `{$min}`:
+///
+/// ```vyrn
+/// import { ruleMessages } from "std/i18n"
+/// import { issueAt, issueText } from ruleMessages("./locales", "./signup")
+///
+/// fn errorOf(issues: Array<Issue>, field: String) -> String {
+///     return issueAt(issues, field)
+/// }
+/// ```
+///
+/// A named rule without a message fails generation. `rules.invalid` is the message of the
+/// rules without a name. An issue a program words itself keeps its own text, unless there
+/// is a message for its `rule`, such as `rules.json.missing`.
+///
 /// Formats and plural rules come from Unicode CLDR (`std/locales`), and the written
 /// module holds those its messages use. A wrong option or tag fails generation, and so
 /// do a second selector, a currency's name in words and any calendar but the Gregorian.
@@ -1034,6 +1051,14 @@ export gen fn catalogue(dir: String) -> Code {
 /// The module of the locales under `dir`, or why they do not agree: the functions
 /// alone for a `catalogue`.
 gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
+    return match readLocales(dir) {
+        Ok(set) => if functionsOnly { buildCatalogue(set) } else { buildModule(set) },
+        Err(why) => why,
+    }
+}
+
+/// The locales under `dir`, or why they do not agree.
+gen fn readLocales(dir: String) -> Result<Locales, Code> {
     let mut tags: Array<String> = []
     let mut datas: Array<LocaleData> = []
     for entry in listDir(dir) ?? [] {
@@ -1046,21 +1071,21 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
             }
             let data = parseLocaleJson(src)
             if data.ok == false {
-                return localeErr(
+                return Err(localeErr(
                     dir,
                     tag,
                     "locale `\{tag}` is not a usable locale file \u{2014} \{data.error}",
-                )
+                ))
             }
             tags.push(tag)
             datas.push(data)
         }
     }
     if tags.length == 0 {
-        return reportHere(
+        return Err(reportHere(
             Error,
             "no locale files under `\{dir}` \u{2014} i18n reads one `<locale>.json` per locale, so add at least one",
-        )
+        ))
     }
 
     // Two keys that produce one function name fail with a report naming both.
@@ -1069,12 +1094,12 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         errs.push(localeErr(dir, tags[0], m))
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
 
     // Each message of each locale is read once.
     let Some(plain) = language("und") else {
-        return reportHere(Error, "std/locales/und.json is not readable")
+        return Err(reportHere(Error, "std/locales/und.json is not readable"))
     }
     let mut langs: Array<Language> = []
     let mut msgs: Array<Array<Message>> = []
@@ -1107,7 +1132,7 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         li = li + 1
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
 
     // Every locale must have the base key set and the same argument signature
@@ -1165,16 +1190,15 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         ki = ki + 1
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
     for m in textCollisionErrors(base, msgs[0]) {
         errs.push(localeErr(dir, baseTag, m))
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
-    let set = Locales { tags: tags, langs: langs, datas: datas, msgs: msgs }
-    return if functionsOnly { buildCatalogue(set) } else { buildModule(set) }
+    return Ok(Locales { tags: tags, langs: langs, datas: datas, msgs: msgs })
 }
 
 /// The locales a module is written from, each at one index: its tag, its language, its
@@ -1744,4 +1768,168 @@ test "keyCollisionErrors names every collision class" {
     // A clean key set collides with nothing.
     let ok = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "home.title", value: "A" }, LocaleEntry { key: "cart.items", value: "B" }] }
     assertEq(keyCollisionErrors(ok).length, 0)
+}
+
+// The messages of a module's rules. An issue names the rule that failed and holds its
+// numbers (`std/validation`), and `ruleMessages` joins it with the message of that rule.
+
+/// A rule of a module's types: its id, whether the source names it, and its numbers.
+type RuleOf = { id: String, named: Bool, values: Array<String> }
+
+/// The messages of the rules in the types `module` exports, from the locales under
+/// `dir`: `issueText(issue)`, and `issueAt(issues, path)` for the first issue at a path.
+export gen fn ruleMessages(dir: String, module: String) -> Code {
+    return match readLocales(dir) {
+        Ok(set) => messagesOf(dir, set, rulesIn(moduleInterface(module))),
+        Err(why) => why,
+    }
+}
+
+/// Each rule of the types in `iface` once, in source order.
+gen fn rulesIn(iface: ModuleInterface) -> Array<RuleOf> {
+    let mut out: Array<RuleOf> = []
+    for t in iface.types {
+        for n in t.shape {
+            for r in n.rules {
+                if isSome(ruleNamed(out, r.rule)) {
+                    continue
+                }
+                let mut values: Array<String> = []
+                for v in r.values {
+                    values.push(v.name.copy())
+                }
+                out.push(RuleOf { id: r.rule.copy(), named: r.named, values: values })
+            }
+        }
+    }
+    return out
+}
+
+gen fn ruleNamed(rules: Array<RuleOf>, id: String) -> Option<RuleOf> {
+    for r in rules {
+        if r.id == id {
+            return Some(r.copy())
+        }
+    }
+    return None
+}
+
+/// Whether `id` starts with the type of one of `rules`, so that it should be one of them.
+gen fn ofTheirTypes(rules: Array<RuleOf>, id: String) -> Bool {
+    for r in rules {
+        if r.id.split(".")[0] == id.split(".")[0] {
+            return true
+        }
+    }
+    return false
+}
+
+/// Why `m`, the message of `id`, cannot be written with the numbers `values`, or `None`.
+gen fn unworded(id: String, values: Array<String>, m: Message) -> Option<String> {
+    for a in untagged(m.args) {
+        if isNone(values.indexOf(a.name)) {
+            let has = if values.length == 0 { "no values" } else { "`\{String.join(values, "`, `")}`" }
+            return Some("`{$\{a.name}}` is no value of `\{id}`, which has \{has}")
+        }
+        if a.kind != "number" && a.kind != "string" {
+            return Some("`{$\{a.name}}` is a number of `\{id}`, so a message writes it alone or with `:number`")
+        }
+    }
+    return None
+}
+
+/// The module `ruleMessages` writes, or a report for each message that a named rule
+/// lacks or that reads what its rule does not have.
+gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
+    let base = set.datas[0]
+    let mut errs: Array<Code> = []
+    for r in rules {
+        if r.named && hasKey(base, "rules." + r.id) == false {
+            errs.push(localeErr(dir, set.tags[0], "`\{r.id}` has no message: add `rules.\{r.id}`"))
+        }
+    }
+    if hasKey(base, "rules.invalid") == false {
+        errs.push(localeErr(dir, set.tags[0], "no message for a rule without a name: add `rules.invalid`"))
+    }
+    let mut names: Array<Code> = []
+    let mut arms: Array<Code> = []
+    for e in base.entries {
+        if e.key.startsWith("rules.") == false {
+            continue
+        }
+        let id = e.key.substring(6, e.key.byteLength)
+        let rule = ruleNamed(rules, id)
+        // The message of another module's rule, or of an issue a program words itself,
+        // has no numbers here.
+        let known = isSome(rule)
+        let values = match rule {
+            Some(r) => r.values.copy(),
+            None => [],
+        }
+        if known == false && ofTheirTypes(rules, id) {
+            errs.push(localeErr(dir, set.tags[0], "`\{e.key}` is the message of no rule: no `where` has the name `\{id}`"))
+            continue
+        }
+        let mut words = true
+        let mut li = 0
+        while li < set.tags.length {
+            let m = set.msgs[li][entryIndex(set.datas[li], e.key)]
+            if let Some(why) = unworded(id, values, m) {
+                words = false
+                if known || id == "invalid" {
+                    errs.push(localeErr(dir, set.tags[li], why))
+                }
+            }
+            li = li + 1
+        }
+        if words == false {
+            continue
+        }
+        let args = set.msgs[0][entryIndex(base, e.key)].args
+        let f = keyFnName(e.key) + if tagged(args) { "Text" } else { "" }
+        names.push(vyrn"\{name(f)}")
+        if id != "invalid" {
+            arms.push(vyrn"""
+                if issue.rule == \{id} {
+                    return \{name(f)}(\{numbersOf(untagged(args))})
+                }
+                """)
+        }
+    }
+    if errs.length > 0 {
+        return join(errs, vyrn"")
+    }
+    return vyrn"""
+        import { i18n } from "std/i18n"
+        import { \{join(names, vyrn", ")} } from i18n(\{dir})
+
+        /// The message of `issue` in the current language.
+        export fn issueText(issue: Issue) -> String {
+            \{join(arms, vyrn"\n")}
+            if let Some(own) = issue.text {
+                return own.copy()
+            }
+            return \{name(keyFnName("rules.invalid"))}()
+        }
+
+        /// The message of the first issue at `path`, or no text if there is none.
+        export fn issueAt(issues: Array<Issue>, path: String) -> String {
+            for issue in issues {
+                if issue.path == path {
+                    return issueText(issue)
+                }
+            }
+            return ""
+        }
+        """
+}
+
+/// The arguments of a rule's message, each read from the issue.
+gen fn numbersOf(args: Array<Arg>) -> Code {
+    let mut out: Array<Code> = []
+    for a in args {
+        let value = vyrn"(issue.values[\{a.name}] ?? 0)"
+        out.push(if a.kind == "string" { vyrn"\{value}.toString()" } else { value })
+    }
+    return join(out, vyrn", ")
 }

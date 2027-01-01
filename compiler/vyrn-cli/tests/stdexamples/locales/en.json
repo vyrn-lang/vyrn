@@ -12,5 +12,9 @@
     },
     "accept": "I accept {#terms}the terms{/terms}.",
     "greeting": "Hello, {$name}!",
-    "status": ".input {$state :string}\n.match $state\nactive {{Active}}\npaused {{Paused}}\n* {{Unknown}}"
+    "status": ".input {$state :string}\n.match $state\nactive {{Active}}\npaused {{Paused}}\n* {{Unknown}}",
+    "rules": {
+        "SignUp": { "age": { "adult": "From the age of {$min :number}." } },
+        "invalid": "Not valid."
+    }
 }

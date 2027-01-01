@@ -3140,23 +3140,28 @@ gen fn vyxCopyImport(src: String, imp: VyxImport, keep: Array<Int64>) -> Code {
     return out + vyxCopyTail(src, imp, imp.ends[imp.names.length - 1])
 }
 
-/// The import `imp` from byte `from` on, copied from `src`. A generator call's relative
-/// path argument resolves beside the importing file, not beside its writer, so it is
+/// The import `imp` from byte `from` on, copied from `src`. Each relative path a generator
+/// call takes resolves beside the importing file, not beside its writer, so it is
 /// written as that path joined to `src`'s directory.
 gen fn vyxCopyTail(src: String, imp: VyxImport, from: Int64) -> Code {
     let sp = imp.span
     let ba = bytes(sp.text)
-    let source = ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 })
-    let arg = vyxCallArg(ba, source)
-    if imp.spec.startsWith("\"") || arg.stop < 0 {
+    if imp.spec.startsWith("\"") {
         return vyxCopyPart(src, sp, from, ba.length)
     }
-    let path = vyxSlice(ba, arg.open + 1, arg.stop)
-    let joined = vyxBeside(src, path)
-    if joined == path {
-        return vyxCopyPart(src, sp, from, ba.length)
+    let mut out = vyrn""
+    let mut at = from
+    let mut arg = vyxCallArg(ba, ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 }))
+    while arg.stop >= 0 {
+        let path = vyxSlice(ba, arg.open + 1, arg.stop)
+        let joined = vyxBeside(src, path)
+        if joined != path {
+            out = out + vyxCopyPart(src, sp, at, arg.open) + vyrn"\{joined}"
+            at = arg.stop + 1
+        }
+        arg = vyxCallArg(ba, arg.stop + 1)
     }
-    return vyxCopyPart(src, sp, from, arg.open) + vyrn"\{joined}" + vyxCopyPart(src, sp, arg.stop + 1, ba.length)
+    return out + vyxCopyPart(src, sp, at, ba.length)
 }
 
 /// The quotes of the first string in `ba` from `from` on, -1 when there is none.

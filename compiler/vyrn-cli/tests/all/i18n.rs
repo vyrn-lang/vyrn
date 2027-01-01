@@ -560,3 +560,117 @@ fn main() -> Int64 { show(t.En) show(t.Uk) show(t.DeCH) return 0 }
          EUR 1'234.00 15% 4. Oktober 2024 1'234.56\n"
     );
 }
+
+/// A program over `./signup` and its locales, where `edit` changes the two files first.
+fn signed_up(tag: &str, edit: fn(String) -> String) -> Result<String, String> {
+    let dir = scratch(tag);
+    let signup = "export type Age = Int64 where adult: value >= 18\n\
+                  export type SignUp = {\n    name: String where filled: value.byteLength > 0 where value.byteLength < 9,\n\
+                  age: Age,\n    seats: Int64 where available: 1 <= value <= 8,\n    from: Int64,\n    until: Int64,\n\
+                  } where inOrder: from < until\n";
+    let rules = |adult: &str, filled: &str, seats: &str, order: &str, invalid: &str| {
+        format!(
+            r#"{{ "rules": {{ "Age": {{ "adult": "{adult}" }}, "SignUp": {{ "name": {{ "filled": "{filled}" }},
+                "seats": {{ "available": "{seats}" }}, "inOrder": "{order}" }}, "json": {{ "type": "{filled}" }}, "invalid": "{invalid}" }} }}"#
+        )
+    };
+    let en = rules(
+        ".input {$min :number} .match $min one {{{$min} year}} * {{{$min} years}}",
+        "Enter it",
+        "{$min} to {$max :number}",
+        "The start {#b}must{/b} be first",
+        "Not valid",
+    );
+    let uk = rules(
+        ".input {$min :number} .match $min one {{{$min} рік}} few {{{$min} роки}} many {{{$min} років}} * {{{$min} року}}",
+        "Вкажіть",
+        "{$min} до {$max :number}",
+        "Початок {#b}має{/b} бути першим",
+        "Неправильно",
+    );
+    write(&dir.join("signup.vyrn"), signup);
+    write(&dir.join("locales/en.json"), &edit(en));
+    write(&dir.join("locales/uk.json"), &edit(uk));
+    write(
+        &dir.join("main.vyrn"),
+        r#"import { print } from "std/io"
+import { i18n, ruleMessages } from "std/i18n"
+import { setLocale, En, Uk } from i18n("./locales")
+import { issueAt, issueText } from ruleMessages("./locales", "./signup")
+import { SignUp } from "./signup"
+fn show(json: String) {
+    match fromJson<SignUp>(json) {
+        Valid(s) => print("valid"),
+        Invalid(issues) => {
+            for i in issues { print("\{i.path}: \{issueText(i)}") }
+            print("[\{issueAt(issues, "age")}] [\{issueAt(issues, "from")}]")
+        }
+    }
+}
+fn main() -> Int64 {
+    let json = "{\"name\":\"\",\"age\":2,\"seats\":9,\"from\":3,\"until\":1}"
+    show(json)
+    setLocale(Uk)
+    show(json)
+    show("{\"name\":\"longer than nine\",\"age\":\"x\",\"seats\":1,\"from\":1}")
+    return 0
+}
+"#,
+    );
+    let out = vyrn()
+        .current_dir(&dir)
+        .args(["run", "main.vyrn"])
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+    match out.status.success() {
+        true => Ok(text(&out.stdout)),
+        false => Err(text(&out.stderr)),
+    }
+}
+
+/// A failed rule is said in the language of the reader with its own numbers, and a rule
+/// without a name by `rules.invalid`. An issue that words itself keeps its words, unless
+/// the locale has a message for it.
+#[test]
+fn a_failed_rule_is_said_in_the_reader_s_language() {
+    assert_eq!(
+        signed_up("rules", |s| s).unwrap(),
+        "name: Enter it\nage: 18 years\nseats: 1 to 8\n: The start must be first\n[18 years] []\n\
+         name: Вкажіть\nage: 18 років\nseats: 1 до 8\n: Початок має бути першим\n[18 років] []\n\
+         name: Неправильно\nage: Вкажіть\nuntil: missing required field `until`\n[Вкажіть] []\n"
+    );
+}
+
+#[test]
+fn a_message_of_a_rule_is_checked_against_the_rule() {
+    let refused = |tag, edit, says: &str| {
+        let err = signed_up(tag, edit).unwrap_err();
+        assert!(err.contains(says), "{err}");
+    };
+    refused(
+        "rulegone",
+        |s| s.replace("\"Age\"", "\"Aged\""),
+        "locales/en.json:1:1: `Age.adult` has no message: add `rules.Age.adult`\n",
+    );
+    refused(
+        "rulevalue",
+        |s| s.replace("$max", "$most"),
+        "locales/uk.json:1:1: `{$most}` is no value of `SignUp.seats.available`, which has `min`, `max`\n",
+    );
+    refused(
+        "rulekind",
+        |s| s.replace("$max :number", "$max :date"),
+        "`{$max}` is a number of `SignUp.seats.available`, so a message writes it alone or with `:number`\n",
+    );
+    refused(
+        "ruleold",
+        |s| s.replace("\"inOrder\"", "\"ordered\": \"x\", \"inOrder\""),
+        "`rules.SignUp.ordered` is the message of no rule: no `where` has the name `SignUp.ordered`\n",
+    );
+    refused(
+        "ruleinvalid",
+        |s| s.replace("\"invalid\"", "\"wrong\""),
+        "no message for a rule without a name: add `rules.invalid`\n",
+    );
+}
