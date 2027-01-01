@@ -915,10 +915,6 @@ rules! {
     ContractOfName {} "`contractOf` needs a contract name";
     ToJsonArity { got } "`toJson` takes 1 argument (a value), got {got}";
     ToJsonUncodable { off } "`toJson` cannot encode `{off}` (not a codable type)";
-    ValueType { t } "`value` boxes an Int64, Bool, or String, found {t}";
-    ValueTypeNoShow { t, key }
-        "`value` boxes an Int64, Bool, or String, found {t}: say how it renders \
-        with `impl Show for {key}`";
     ListType { other } "`@list` needs an Array, found {other}";
     SomePayload { aty, want } "`Some` payload is {aty} but Option<{want}> was expected";
     InferVariant { name }

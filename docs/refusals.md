@@ -1615,18 +1615,6 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 
 [Example](../compiler/vyrn-cli/tests/check/validation_stays_non_codable.vyrn)
 
-## ValueType
-
-`value` boxes an Int64, Bool, or String, found {t}
-
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
-
-## ValueTypeNoShow
-
-`value` boxes an Int64, Bool, or String, found {t}: say how it renders with `impl Show for {key}`
-
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
-
 ## ListType
 
 `@list` needs an Array, found {other}

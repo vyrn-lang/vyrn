@@ -90,7 +90,7 @@ pull request.
 - Interpolation is `\{expr}` inside an ordinary string, so `{` and `}` stay literal for LaTeX, SQL and JSON.
 - An interpolation with two or more pieces allocates its result once (decided on 2026-11-27): one `@concat` row reads every piece, sums the lengths and copies each piece in. A `String` hole is read, not copied; any other hole still renders into a String of its own.
 - A tagged template `tag"..."` calls `tag(parts, values)`. The parts are compile-time literals and `Value` is the closed union `IntVal | StrVal | BoolVal`, so a value can never become structure.
-- A user type in a template hole renders through its `impl Show` and is boxed as `StrVal`. `Value` stays closed, so a tag's `match` covers every kind of value.
+- A template hole takes what `print` takes, and `Value` stays closed, so a tag's `match` covers every kind of value. The case is read from the declaration of `Value` (`core::Builder::hole`): the one whose field has the hole's type, then the one whose integer holds each value of it, then the `String` one with the text. A `UInt64` is text, because an `IntVal` of it could be another number.
 - A tag that needs more than `Value` says so by its own type: the holes of `tag(parts, holes: Array<T>)` are `T.hole(x)` where `T` declares it (`ctor::tag_holes`). The language names no protocol for it, so `std/sql` bounds a hole by `ToSql` and another tag by what it needs.
 
 ### Functions and protocols
