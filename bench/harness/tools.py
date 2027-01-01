@@ -14,7 +14,9 @@ record keeps the median and the slowest round.
 Tasks:
 
 * **release**: each program with optimizations: `clang -O2`, `rustc -C opt-level=3`,
-  `vyrn build`, and `vyrn build --target wasm`.
+  `vyrn build`, `vyrn build --target wasm`, and `bun compile`, which is left out if this `bun`
+  has no such command. `bun build --compile` is `bun-bundle`: it packs the JavaScript with the
+  runtime and makes no machine code.
 * **quick**: the build for trying a change: `clang -O0`, `rustc` without flags, and
   `vyrn build --quick`, which is left out if this `vyrn` has no such flag.
 * **check**: errors only: `clang -fsyntax-only`, `rustc --emit=metadata`, `vyrn check`. Rust
@@ -24,7 +26,7 @@ Tasks:
   of the compiler come from a separate `cargo check` after a save.
 * **format**: all programs in one command: `clang-format`, `rustfmt`, `vyrn fmt`.
 * **test**: the same two tests from source to result: `rustc --test` and the program it
-  writes, `node --test`, `vyrn test`.
+  writes, `node --test`, `bun test`, `vyrn test`.
 
 Not run by CI. The record names the machine, and the site shows one machine only.
 """
@@ -82,7 +84,7 @@ class Work:
         self.first = int(time.time()) % 10_000_000 * 100
 
     def source(self, lang: str, prog: run.Program) -> Path:
-        home, end = {"c": (run.HARNESS / "c", ".c"), "rust": (run.HARNESS / "rust", ".rs"), "vyrn": (run.EXAMPLES, ".vyrn")}[lang]
+        home, end = {"c": (run.HARNESS / "c", ".c"), "rust": (run.HARNESS / "rust", ".rs"), "js": (run.HARNESS / "js", ".js"), "vyrn": (run.EXAMPLES, ".vyrn")}[lang]
         return self.write(lang, home / f"{prog.name}{end}")
 
     def write(self, lang: str, original: Path) -> Path:
@@ -102,20 +104,28 @@ def each(work: Work, lang: str, command) -> float:
 
 def commands(vyrn: Path) -> dict:
     """Each task's contestants: a name, and what one round of it takes."""
+    def helps(cmd: list, what: str) -> bool:
+        return bool(shutil.which(str(cmd[0]))) and what in subprocess.run([str(c) for c in cmd], capture_output=True, text=True).stdout
+
     def release(w):
-        return {
+        all_ = {
             "c": lambda: each(w, "c", lambda s: ["clang", *run.CFLAGS, "-o", w.exe("c"), s, *run.CLIBS]),
             "rust": lambda: each(w, "rust", lambda s: ["rustc", *run.RUSTFLAGS, "-o", w.exe("rust"), s]),
             "vyrn-native": lambda: each(w, "vyrn", lambda s: [vyrn, "build", s, "-o", w.exe("vyrn")]),
             "vyrn-wasm": lambda: each(w, "vyrn", lambda s: [vyrn, "build", s, "--target", "wasm", "-o", w.at / "vyrn.wasm"]),
         }
+        if shutil.which("bun"):
+            all_["bun-bundle"] = lambda: each(w, "js", lambda s: ["bun", "build", "--compile", "--minify", s, "--outfile", w.exe("bundle")])
+        if helps(["bun", "build", "--help"], "--aot"):
+            all_["bun"] = lambda: each(w, "js", lambda s: ["bun", "compile", s, "--outfile", w.exe("bun")])
+        return all_
 
     def quick(w):
         all_ = {
             "c": lambda: each(w, "c", lambda s: ["clang", "-O0", "-std=c11", "-o", w.exe("c"), s, *run.CLIBS]),
             "rust": lambda: each(w, "rust", lambda s: ["rustc", "-o", w.exe("rust"), s]),
         }
-        if "--quick" in subprocess.run([str(vyrn), "build", "--help"], capture_output=True, text=True).stdout:
+        if helps([vyrn, "build", "--help"], "--quick"):
             all_["vyrn-native"] = lambda: each(w, "vyrn", lambda s: [vyrn, "build", "--quick", s, "-o", w.exe("vyrn")])
         return all_
 
@@ -139,11 +149,14 @@ def commands(vyrn: Path) -> dict:
         def rust():
             s = w.write("rust", TESTS / "clamp.rs")
             return timed(["rustc", "--test", "-o", w.exe("tests"), s], cwd=run.ROOT) + timed([w.exe("tests")])
-        return {
+        all_ = {
             "rust": rust,
             "js": lambda: timed(["node", "--test", w.write("js", TESTS / "clamp.test.js")], cwd=run.ROOT),
             "vyrn": lambda: timed([vyrn, "test", w.write("vyrn", run.ROOT / "site" / "guide" / "tests.vyrn")], cwd=run.ROOT),
         }
+        if shutil.which("bun"):
+            all_["bun"] = lambda: timed(["bun", "test", w.write("js", TESTS / "clamp.test.js")], cwd=run.ROOT)
+        return all_
 
     return {"release": release, "quick": quick, "check": check, "format": format_, "test": test}
 

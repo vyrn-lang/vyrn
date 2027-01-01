@@ -284,21 +284,21 @@ HomePage {
             ],
         },
     ],
-    engines: ["vyrn-native", "c", "rust", "js"],
+    engines: ["vyrn-native", "c", "rust", "js", "bun"],
     own: "vyrn-native",
     timings: "bench/timings/2027-01-01.json",
     waits: [
         WaitTab {
             id: "build",
             label: "Build",
-            note: "The ten programs, one after another, with optimizations and after a change in each. A native build also runs a C compiler, and a build for WebAssembly does not.",
+            note: "The ten programs, one after another, with optimizations and after a change in each.",
             tasks: [
                 WaitTask {
                     task: "release",
                     label: "",
                     tools: [
-                        Timed { key: "vyrn-wasm", name: "Vyrn, wasm", own: true },
-                        Timed { key: "vyrn-native", name: "Vyrn native", own: true },
+                        Timed { key: "vyrn-wasm", name: "Vyrn (WebAssembly)", own: true },
+                        Timed { key: "vyrn-native", name: "Vyrn (clang)", own: true },
                         Timed { key: "c", name: "clang -O2", own: false },
                         Timed { key: "rust", name: "rustc -O3", own: false },
                     ],

@@ -168,7 +168,7 @@
 .home .race .pic-bars { margin: var(--s4) var(--in) var(--s3); }
 .home .race .pic-bars > * { align-content: start; }
 .home .race .pic-bars > ul { grid-column: 1 / -1; gap: var(--s2); }
-.home .race li { font-size: var(--t-mark); grid-template-columns: 6.6rem minmax(0, 1fr); }
+.home .race li { font-size: var(--t-mark); grid-template-columns: clamp(7.4rem, 22%, 10.2rem) minmax(0, 1fr); }
 .home .race i { width: calc((100% - 6rem) * var(--w)); height: 34px; border-radius: 4px 17px 17px 4px; background: color-mix(in oklab, var(--ink) 30%, transparent); }
 .home .race .set i { height: 16px; }
 .home .race li.own i { background: linear-gradient(90deg, var(--fill), var(--tone)); }

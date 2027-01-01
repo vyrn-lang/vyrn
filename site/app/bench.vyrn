@@ -808,7 +808,7 @@ export fn envRows() -> Array<Array<String>> {
         ["Rust flags", textAt(flags, "      ", "rust")],
         ["JavaScript on node", textAt(flags, "      ", "js")],
         ["JavaScript on bun", textAt(flags, "      ", "bun")],
-        ["Vyrn native", textAt(flags, "      ", "vyrn-native")],
+        ["Vyrn (clang)", textAt(flags, "      ", "vyrn-native")],
         ["Vyrn wasm", textAt(flags, "      ", "vyrn-wasm")],
         ["Vyrn wasm-opt", textAt(flags, "      ", "vyrn-wasm-opt")],
     ]

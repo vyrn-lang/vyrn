@@ -11,7 +11,7 @@ BenchPage {
         Engine { key: "rust", name: "Rust", tone: "sr-rust" },
         Engine { key: "js", name: "node", tone: "sr-node" },
         Engine { key: "bun", name: "bun", tone: "sr-bun" },
-        Engine { key: "vyrn-native", name: "Vyrn native", tone: "sr-vyrn" },
+        Engine { key: "vyrn-native", name: "Vyrn (clang)", tone: "sr-vyrn" },
         Engine { key: "vyrn-wasm", name: "Vyrn wasm", tone: "sr-vyrn sr-wasm" },
         Engine { key: "vyrn-wasm-opt", name: "Vyrn wasm-opt", tone: "sr-vyrn sr-wasmopt" },
     ],
