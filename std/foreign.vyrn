@@ -14,10 +14,10 @@
 /// }
 /// ```
 ///
-/// Each call becomes one function with the name `Call.entry` and the C signature
+/// Each call becomes one function with the name `ForeignCall.entry` and the C signature
 /// `const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
 /// many as `slots` of this module says, and takes the result in the first. An address in a slot
-/// counts from `memory`, except that of a `Pointer`. The function answers NULL, or why the call
+/// counts from `memory`, except that of a `ForeignPointer`. The function answers NULL, or why the call
 /// cannot be made, which ends the program.
 
 import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
@@ -41,7 +41,7 @@ export type Scalar = { export kind: ScalarKind }
 
 /// A String: its address and its length. It holds no NUL, and none stands after it. As a result
 /// it is the address in the process of a text that ends in a NUL, or 0.
-export type Text = {}
+export type LentText = {}
 
 /// An `Option<String>`: an address and a length. The text ends in a NUL, which the length
 /// counts, and `None` has the length 0.
@@ -58,20 +58,27 @@ export type Place = { export kind: PlaceKind }
 export type Whole = { export of: String }
 
 /// A pointer to the library's type `of`, which takes one slot.
-export type Pointer = { export of: String }
+export type ForeignPointer = { export of: String }
 
 /// A pointer to the library's type `of` that the function may change: the address of 8 bytes that
 /// hold it.
 export type PointerPlace = { export of: String }
 
 /// How an argument crosses.
-export type Argument = Scalar | Text | MaybeText | Elements | Place | Whole | Pointer | PointerPlace
+export type Argument = Scalar
+    | LentText
+    | MaybeText
+    | Elements
+    | Place
+    | Whole
+    | ForeignPointer
+    | PointerPlace
 
 /// How a result crosses.
-export type Answer = Nothing | Scalar | Text | Whole | Pointer
+export type Answer = Nothing | Scalar | LentText | Whole | ForeignPointer
 
 /// A function the program calls, declared at `line` of `file`.
-export type Call = {
+export type ForeignCall = {
     export name: String,
     export entry: String,
     export file: String,
@@ -114,7 +121,7 @@ export type ForeignLibrary = {
     export host: String,
     export settings: Array<Setting>,
     export records: Array<Shape>,
-    export calls: Array<Call>,
+    export calls: Array<ForeignCall>,
 }
 
 /// One run of the program `tool` with `args`, which writes an object file or a static library.
@@ -122,24 +129,24 @@ export type ForeignLibrary = {
 /// In `args`, `outputFile` stands for the path to write. `inputFile` stands for a file that holds
 /// `text`, its name ending in `.` and `kind`. `usedFiles` stands for a file to list what the tool
 /// read, as `make` takes it: with it, the step runs again only if one of those files changed.
-export type Step = {
+export type BuildStep = {
     export tool: String,
     export args: Array<String>,
     export kind: String,
     export text: String,
 }
 
-/// The word of `Step.args` for the file the step writes.
+/// The word of `BuildStep.args` for the file the step writes.
 export fn outputFile() -> String {
     return "$out"
 }
 
-/// The word of `Step.args` for the file that holds `Step.text`.
+/// The word of `BuildStep.args` for the file that holds `BuildStep.text`.
 export fn inputFile() -> String {
     return "$in"
 }
 
-/// The word of `Step.args` for the file that lists what the tool read.
+/// The word of `BuildStep.args` for the file that lists what the tool read.
 export fn usedFiles() -> String {
     return "$used"
 }
@@ -148,8 +155,8 @@ export fn usedFiles() -> String {
 export fn slots(a: Argument) -> Int64 {
     return match a {
         Scalar(_) => 1,
-        Pointer(_) => 1,
-        Text => 2,
+        ForeignPointer(_) => 1,
+        LentText => 2,
         MaybeText => 2,
         Elements(_, _) => 2,
         Place(_) => 1,
@@ -170,7 +177,7 @@ export fn under(folder: String, path: String) -> String {
 
 /// Answers the `steps` that build a library, and the arguments that `link` a program with it, as
 /// clang takes them.
-export fn built(steps: Array<Step>, link: Array<String>) -> Translation {
+export fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation {
     let mut out = "+"
     for s in steps {
         out = "\{out}\{part(s.tool)}\{part(s.kind)}\{part(s.text)}\{list(s.args)}"

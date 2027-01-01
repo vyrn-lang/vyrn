@@ -1254,7 +1254,7 @@ impl TypeDecl {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Field {
     pub name: String,
     pub ty: Type,
@@ -1262,6 +1262,19 @@ pub struct Field {
     /// another language declares ([`crate::foreign`]) does. Every other record is ordered by
     /// [`crate::layout`].
     pub placed: bool,
+}
+
+/// The text keys a type's symbols ([`crate::types::struct_key`]), so it says `placed` only of a
+/// field that is.
+impl std::fmt::Debug for Field {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut out = f.debug_struct("Field");
+        out.field("name", &self.name).field("ty", &self.ty);
+        if self.placed {
+            out.field("placed", &true);
+        }
+        out.finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

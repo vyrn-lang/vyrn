@@ -398,7 +398,7 @@ fn a_module_of_the_project_builds_a_library() {
     let write = |at: &str, text: &str| std::fs::write(dir.join(at), text).expect("write a file");
     write(
         "answers.vyrn",
-        r#"import { built, ForeignLibrary, inputFile, outputFile, refusedLibrary, Step } from "std/foreign"
+        r#"import { built, ForeignLibrary, inputFile, outputFile, refusedLibrary, BuildStep } from "std/foreign"
 import { Translation } from "std/generator/checked-code"
 
 export gen fn library(lib: ForeignLibrary) -> Translation {
@@ -407,7 +407,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     }
     let text = "const char* \{lib.calls[0].entry}(unsigned char* m, unsigned long long* s) { s[0] = \{lib.settings[0].values[0]}; return 0; }"
     return built(
-        [Step { tool: "clang", args: ["-fPIC", "-c", "-o", outputFile(), inputFile()], kind: "c", text: text }],
+        [BuildStep { tool: "clang", args: ["-fPIC", "-c", "-o", outputFile(), inputFile()], kind: "c", text: text }],
         [],
     )
 }

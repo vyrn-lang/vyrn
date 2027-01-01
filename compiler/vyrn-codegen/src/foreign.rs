@@ -139,12 +139,12 @@ fn word(ty: &Type, form: &Form) -> String {
     match form {
         Form::Nothing => "Nothing".into(),
         Form::Value => format!("Scalar {}", scalar(ty)),
-        Form::Text => "Text".into(),
+        Form::Text => "LentText".into(),
         Form::MaybeText => "MaybeText".into(),
         Form::Elements { writes, of } => format!("Elements {} {writes}", kind(of)),
         Form::Out(of) => format!("Place {}", kind(of)),
         Form::Record(r) => format!("Whole {r}"),
-        Form::Pointer(t) => format!("Pointer {t}"),
+        Form::Pointer(t) => format!("ForeignPointer {t}"),
         Form::PointerOut(t) => format!("PointerPlace {t}"),
     }
 }
@@ -154,7 +154,7 @@ fn form_expr(word: &str) -> Expr {
     let mut parts = word.split(' ');
     let name = parts.next().unwrap_or_default();
     let fields = match (name, parts.next(), parts.next()) {
-        ("Pointer" | "PointerPlace" | "Whole", Some(of), _) => {
+        ("ForeignPointer" | "PointerPlace" | "Whole", Some(of), _) => {
             vec![("of", Expr::Str(of.into(), Id::NEW))]
         }
         (_, Some(kind), Some(writes)) => {
@@ -296,7 +296,7 @@ pub fn library_expr(lib: &Library, calls: &[(usize, &Row)], root: &str) -> Expr 
     let calls = calls.iter().map(|(k, r)| {
         let (result, args) = r.forms.split_last().expect("a row ends with its result");
         record(
-            "Call",
+            "ForeignCall",
             vec![
                 ("name", text(spoken(&r.import))),
                 ("entry", text(&symbol(*k))),

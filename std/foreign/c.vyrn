@@ -11,7 +11,7 @@ import { readFile } from "std/files"
 import {
     Argument,
     built,
-    Call,
+    ForeignCall,
     Elements,
     FloatKind,
     ForeignLibrary,
@@ -22,7 +22,7 @@ import {
     Member,
     Place,
     PlaceKind,
-    Pointer,
+    ForeignPointer,
     PointerPlace,
     refusedLibrary,
     RecordKind,
@@ -31,8 +31,8 @@ import {
     Setting,
     Shape,
     slots,
-    Step,
-    Text,
+    BuildStep,
+    LentText,
     under,
     usedFiles,
     Whole,
@@ -123,10 +123,10 @@ fn paths(s: Setting) -> Array<String> {
 /// The step that compiles `input`, or `text` if that is `inputFile`.
 ///
 /// The object is position-independent, so one serves the program and the library `vyrn run` loads.
-fn compiled(host: String, flags: Array<String>, input: String, text: String) -> Step {
+fn compiled(host: String, flags: Array<String>, input: String, text: String) -> BuildStep {
     let here: Array<String> = if host == "windows" { [] } else { ["-fPIC", "-pthread"] }
     let files = ["-c", "-o", outputFile(), "-MD", "-MT", "o", "-MF", usedFiles(), input.copy()]
-    return Step {
+    return BuildStep {
         tool: "clang",
         args: joined(joined(["-O2", "-ffp-contract=off"], here), joined(flags, files)),
         kind: "c",
@@ -186,13 +186,13 @@ fn checkedMember(record: String, m: Member) -> String {
 type Body = { before: String, args: Array<String>, after: String }
 
 /// The function of the call `c`, with the call itself at the declaration's line.
-fn written(c: Call) -> String {
+fn written(c: ForeignCall) -> String {
     let mut b = Body { before: "", args: [], after: "" }
     let mut slot = 0
     let mut copied = false
     for a in c.args {
         b.arg(a, slot)
-        if let Text = a { copied = true }
+        if let LentText = a { copied = true }
         slot = slot + slots(a)
     }
     let call = "\{c.name}(\{String.join(b.args, ", ")})"
@@ -211,14 +211,14 @@ fn written(c: Call) -> String {
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result
 /// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot` follows those of the arguments.
-fn answered(c: Call, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
+fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     return match c.result {
         Nothing => (
             call.copy(),
             "_Static_assert(__builtin_types_compatible_p(__typeof__(\{call}), void), \"\{c.name} returns a value, and its declaration none\");\n",
             ""
         ),
-        Text => (
+        LentText => (
             "const void* r = \{call}",
             "_Static_assert(VYRN_IS_TEXT(\{call}), \"\{c.name} returns no text\");\n",
             if copied {
@@ -228,7 +228,7 @@ fn answered(c: Call, call: String, copied: Bool, slot: Int64) -> (String, String
             }
         ),
         Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
-        Pointer(of) => ("const \{of}* r = \{call}", "", "s[0] = (uint64_t)(uintptr_t)r;\n"),
+        ForeignPointer(of) => ("const \{of}* r = \{call}", "", "s[0] = (uint64_t)(uintptr_t)r;\n"),
         Scalar(kind) => (
             "\{spelled(kind)} r = \{call}",
             "",
@@ -255,7 +255,7 @@ impl Body {
                 },
                 "p\{i}"
             ),
-            Text => (
+            LentText => (
                 """
                 char b\{i}[256];
                 const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
@@ -277,7 +277,7 @@ impl Body {
             ),
             Place(kind) => ("\{lent(kind)}* p\{i} = (\{lent(kind)}*)\{at};\n", "p\{i}"),
             Whole(of) => ("\{of} p\{i} = *(const \{of}*)\{at};\n", "p\{i}"),
-            Pointer(of) => ("\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n", "p\{i}"),
+            ForeignPointer(of) => ("\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n", "p\{i}"),
             PointerPlace(of) => (
                 """
                 uint64_t* a\{i} = (uint64_t*)\{at};
