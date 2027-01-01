@@ -95,16 +95,21 @@ fn main() {
     ready_hosts(&lib, Path::new(&include), &pem);
 }
 
-/// Windows loads every library an executable names before its first instruction, which took
-/// 1.6 ms of each run. Few commands call these: `vyrn repl` (the clipboard), sockets and TLS. The
-/// linker's `/DELAYLOAD` loads one at the first call.
+/// Windows loads every library an executable names before its first instruction. Few commands call
+/// these: `vyrn repl` (the clipboard), sockets and TLS. The linker's `/DELAYLOAD` loads one at the
+/// first call.
+///
+/// Every crate must spell a library here alike. link.exe takes `WS2_32.dll` of the system's import
+/// library and `ws2_32.dll` of a `raw-dylib` for one library, and a call through the second
+/// spelling reads past its table and ends the process (rust-lang/rust issue 166996). ADVAPI32 is
+/// not here, because mimalloc links the first and `windows-sys` the second.
 fn libraries_loaded_when_used() {
     let target = |of: &str| std::env::var(format!("CARGO_CFG_TARGET_{of}")).unwrap_or_default();
     if target("OS") != "windows" || target("ENV") != "msvc" {
         return;
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");
-    for library in ["user32", "ws2_32", "advapi32", "bcrypt"] {
+    for library in ["user32", "ws2_32", "bcrypt"] {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}.dll");
     }
 }
