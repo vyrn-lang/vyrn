@@ -15,7 +15,8 @@ ln -sfn "$root/std" "$out/run/std"
 one() {
   n=$1 o=$out/$1
   "$real" build --quick "$root/examples/$n.vyrn" -o "$o" > "$o.log" 2>&1 || {
-    grep -q "^fn main\|^export fn main" "$root/examples/$n.vyrn" && [ -f "$root/examples/expected/$n.stdout" ] \
+    # A program the compiler refuses is recorded to end with 1.
+    [ -f "$root/examples/expected/$n.stdout" ] && [ "$(cat "$root/examples/expected/$n.exit" 2> /dev/null || echo 0)" = 0 ] \
       && echo "no build: $n: $(head -c 300 "$o.log" | tr '\n' ' ')"
     return
   }
@@ -45,6 +46,12 @@ done > "$out/bad"
 if [ -s "$out/bad" ]; then echo "failed examples: $(tr '\n' ' ' < "$out/bad")"; bad=1; fi
 grep -q "ok$" "$out/all" || bad=1
 
+# A page over TLS, by the roots the host holds.
+sed 's#https://127.0.0.1:1#https://example.com#' compiler/vyrn-cli/tests/fetch/tls.vyrn > "$out/tls.vyrn"
+"$real" build --quick "$out/tls.vyrn" -o "$out/tls" && "$out/tls" | head -c 60 | tee "$out/tls.out"
+echo
+grep -q "^body: " "$out/tls.out" || { echo "failed: a page over TLS"; bad=1; }
+
 # The suites find `vyrn` at a fixed path, so a script stands there and adds the flag.
 cd compiler
 "$real" update --locked > /dev/null 2>&1 || true
@@ -57,6 +64,7 @@ exec "$0.real" "$@"
 S
 chmod +x "$real"
 case $tests in /*) ;; *) tests=$PWD/$tests ;; esac
-(cd vyrn-cli && "$tests" fetch:: serve:: process:: clib:: parallel:: waits:: net:: allocators:: boundaries:: memory:: traps::) || bad=1
+# The one left out trusts a root of its own, which takes clang and wabt.
+(cd vyrn-cli && "$tests" --skip a_native_https_request_answers_as_the_engine_does fetch:: serve:: process:: clib:: parallel:: waits:: net:: allocators:: boundaries:: memory:: traps::) || bad=1
 mv -f "$real.real" "$real"
 exit $bad
