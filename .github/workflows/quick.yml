@@ -1,0 +1,40 @@
+# `vyrn build --quick` on the machines no other job of a branch runs on. It starts on a push
+# to one branch and goes before that branch lands.
+name: quick builds
+
+on:
+  push:
+    branches: [quick-builds-on-arm-and-macos]
+
+permissions:
+  contents: read
+concurrency:
+  group: quick-builds
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  quick:
+    name: quick builds — ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+          shared-key: quick
+      - name: Examples and native suites
+        run: bash scripts/ci/quick.sh
