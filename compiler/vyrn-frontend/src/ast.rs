@@ -3206,6 +3206,17 @@ impl Type {
         )
     }
 
+    /// The name a program's use of this type is noted by in [`Program::heads`]: an intrinsic
+    /// constructor's or a float's.
+    pub(crate) fn called_head(&self) -> Option<&'static str> {
+        match self {
+            Type::App(Head::Intrinsic(i), _) => Some(i.name()),
+            Type::Float => Some("Float64"),
+            Type::Float32 => Some("Float32"),
+            _ => None,
+        }
+    }
+
     /// Returns the key and value types of `Map<K, V>`.
     pub fn map_of(&self) -> Option<(&Type, &Type)> {
         match self {

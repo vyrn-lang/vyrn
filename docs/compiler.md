@@ -1563,7 +1563,7 @@ span, so such a loop runs in place or in order, never on worker images.
 |---|---|
 | `VYRN_NO_KERNEL=1` | stands the kernel aside, to attribute a refusal |
 | `VYRN_KERNEL_TRACE=1` | prints each release the placer adds or cannot place |
-| `VYRN_THREADS=<n>` | types, walks, builds, places and emits bodies on `n` threads; `1` keeps a trace in body order |
+| `VYRN_THREADS=<n>` | types, walks, builds, places and emits bodies on `n` threads; `1` keeps a trace in body order. Without it, a process starts its threads once it has enough work (`par.rs`, `START_AT`) |
 | `VYRN_SHUFFLE=<seed>` | permutes the order the checker's, the lowering's, the placer's and the emitter's threads take bodies in |
 | `VYRN_LEAK_CHECK=1` | builds with the free audit |
 | `VYRN_FUEL=<file>` | meters `vyrn run` and appends the fuel `_start` spent, tab-separated from the program's name |

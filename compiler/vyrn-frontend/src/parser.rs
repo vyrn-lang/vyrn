@@ -3571,12 +3571,7 @@ impl<'a> Build<'a> {
         let args = self.args.drain(from..);
         if let Some(t) = t {
             drop(args);
-            match &t {
-                Type::App(Head::Intrinsic(i), _) => _ = self.heads.insert(i.name()),
-                Type::Float => _ = self.heads.insert("Float64"),
-                Type::Float32 => _ = self.heads.insert("Float32"),
-                _ => {}
-            }
+            self.heads.extend(t.called_head());
             if let Some((key, _)) = t.map_of() {
                 self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }

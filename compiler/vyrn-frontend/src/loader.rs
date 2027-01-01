@@ -1507,7 +1507,8 @@ macro_rules! runtime_calls {
         };
 
         /// The rows with a `for`, each with the names that bring it: the type whose values it
-        /// works on, or the builtin that calls it. None bring a row `std/runtime` alone calls.
+        /// works on, or the builtin that calls it, a method by its surface name. None bring a row
+        /// `std/runtime` alone calls.
         pub const RUNTIME_CALLS_FOR: &[(&str, &[&str])] = &[$($(($name, &$of),)?)*];
 
         /// A value per row of [`RUNTIME_CALLS`], one field per row.
@@ -1579,10 +1580,10 @@ runtime_calls! {
     arr_grow = "arrGrow" (I32; 2) -> (I32);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
     bounded_push = "boundedPush" (I32, I64) -> (I64) for ["BoundedArray"];
-    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32) for ["@reserve", "reserve", "BoundedArray"];
-    arr_append = "arrAppend" (I32; 3) -> (I32) for ["@append", "append"];
-    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32) for ["@copyFrom", "copyFrom"];
-    arr_clear = "arrClear" (I32; 1) -> () for ["@clear", "clear"];
+    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32) for ["reserve", "BoundedArray"];
+    arr_append = "arrAppend" (I32; 3) -> (I32) for ["append"];
+    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32) for ["copyFrom"];
+    arr_clear = "arrClear" (I32; 1) -> () for ["clear"];
     // `bytes(s, from, to)`: the triple's slot leads.
     bytes_of = "bytesOf" (I32, I64, I64) -> (I32) for ["bytes"];
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
@@ -10009,7 +10010,11 @@ fn parse_reached(
         }
         for (_, f, of) in called_for().filter(|(p, ..)| modules[mi].injected == Some(p)) {
             let rows = (b.rows.iter().enumerate()).filter(|(_, r)| b.name(r) == f);
-            by_name.extend(rows.flat_map(|(ri, _)| of.iter().map(move |n| (*n, (mi, ri)))));
+            let spelled = || {
+                (of.iter())
+                    .flat_map(|n| std::iter::once(*n).chain(crate::prelude::method_builtin(n)))
+            };
+            by_name.extend(rows.flat_map(|(ri, _)| spelled().map(move |n| (n, (mi, ri)))));
         }
     }
     if by_name.is_empty() {
@@ -10126,10 +10131,16 @@ fn parse_reached(
     // then they run from the emitter's calls alone.
     let imported = |m: &Module| (modules.iter()).any(|o| o.import_targets.contains(&m.key));
     let emits = |p: &str| p != RUNTIME_PREFIX || !std_given(opts);
+    // A session's state has its type from the session, and no module writes it.
+    let mut held: HashSet<&str> = HashSet::new();
+    for ty in opts.held.state.values().filter_map(|s| s.ty.as_ref()) {
+        crate::types::walk_type(ty, &mut |t| held.extend(t.called_head()));
+    }
     for (prefix, _, of) in called_for().filter(|(p, ..)| emits(p)) {
         let wrote =
             |m: &Module, n: &str| m.writes_type(n) && (m.injected != Some(prefix) || imported(m));
-        names.extend(of.iter().filter(|n| modules.iter().any(|m| wrote(m, n))));
+        let named = |n: &&&str| held.contains(*n) || modules.iter().any(|m| wrote(m, n));
+        names.extend(of.iter().filter(named));
     }
     // A call the engine adds names a runtime function by its reserved
     // spelling, which the link gives it after this walk.
