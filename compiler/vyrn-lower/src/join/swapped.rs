@@ -105,7 +105,7 @@ fn dearest(a: &Cost, b: &Cost) -> std::cmp::Ordering {
 
 /// The two sides at each list of type arguments the program has both at.
 fn pairs(world: &World, sides: [FnId; 2]) -> Vec<[FnId; 2]> {
-    let [left, right] = sides.map(|s| world.summaries().instances(s));
+    let [left, right] = sides.map(|s| world.instances(s));
     if left.is_empty() && right.is_empty() {
         return vec![sides];
     }
@@ -273,7 +273,7 @@ impl<'w> Tally<'w> {
                 return self.given(to, depth);
             }
             Callee::Fn(_) if !crate::verdict::unstated(self.world, self.types(), body, rhs) => {
-                let id = (self.world.summaries().runs(rhs)).ok_or(Stop::Unknown)?;
+                let id = (self.world.called(rhs)).ok_or(Stop::Unknown)?;
                 if let Some(of) = self.world.body_at(id) {
                     let inner = bound(of, targets, body, env).ok_or(Stop::Unknown)?;
                     return self.body(id, of, &inner, depth);
@@ -425,7 +425,7 @@ impl<'a> Pattern<'a> {
             rhs @ Rhs::Call {
                 kind: Callee::Fn(_),
                 ..
-            } => world.summaries().runs(rhs),
+            } => world.called(rhs),
             _ => None,
         }
     }
@@ -475,7 +475,7 @@ impl Match<'_> {
             ) => {
                 let same = match (wk, hk) {
                     (Callee::Fn(_), Callee::Fn(_)) => {
-                        let runs = |r| self.world.summaries().runs(r);
+                        let runs = |r| self.world.called(r);
                         runs(want).is_some() && runs(want) == runs(have)
                     }
                     (Callee::Builtin, Callee::Builtin) => wc == hc && ws == hs,
@@ -660,7 +660,7 @@ fn step(
     let St::Let(to, rhs @ Rhs::Call { .. }) = &list[i] else {
         return None;
     };
-    let head = world.summaries().runs(rhs)?;
+    let head = world.called(rhs)?;
     for rule in world.rules().get(&head)? {
         let (old, new) = (world.body_at(rule.old)?, world.body_at(rule.new)?);
         let Some(of) = Pattern::of(old) else { continue };

@@ -1,8 +1,8 @@
 #!/bin/sh
 # The native route and what needs its tools: the route harness (wasm2c and
 # clang against the wasmtime CLI), the exit-residue ratchet, the ownership
-# shape sweep, the codegen tests that need wasmtime, universal pages and the
-# native bench harness. Run from the repository root with one part: "route"
+# shape sweep, the codegen tests that need wasmtime, universal pages, the
+# instructions of vyrn-x64 and the native bench harness. Run from the repository root with one part: "route"
 # runs the route harness, "residue" the ratchet and the bench harness, "sweep"
 # the rest, so CI runs the three at once. Each tool resolves through
 # vyrn.lock; clang is discovered, and installed where it is missing.
@@ -44,5 +44,7 @@ residue)
 sweep)
   ignored 'package(vyrn-cli) & binary(shapesweep)'
   ignored 'package(vyrn-codegen) | (package(vyrn-cli) & binary(universal_pages))'
+  # The machine code of `vyrn build --quick`, instruction by instruction.
+  ignored 'package(vyrn-x64) & test(=each_instruction_gives_what_wasmtime_gives)'
   ;;
 esac

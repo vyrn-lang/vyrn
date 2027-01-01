@@ -9,6 +9,9 @@
 //! files. Write only when an example's output is meant to change, and commit the
 //! files beside the change so the diff is reviewed.
 //!
+//! Then the same of each example as `vyrn build --quick` writes it, on a machine that
+//! `vyrn-x64` writes programs for.
+//!
 //! Examples run under the corpus conventions (tests/common) and are named by their
 //! bare name, so a diagnostic that quotes the path is the same in every checkout.
 //! Refusals and `WASM_ONLY` programs are compared like the rest: the embedded host
@@ -46,55 +49,85 @@ fn every_example_prints_what_was_recorded() {
 
     let mut failures: Vec<String> = Vec::new();
     let mut compared = 0usize;
+    let quick = vyrn_x64::target::Arch::HERE.is_some() && !write;
+    let scratch = scratch("fixtures-quick");
+    let built = scratch.join("built.exe");
+    let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().to_string();
     for path in &names {
-        let name = path.file_name().unwrap().to_string_lossy().to_string();
-        let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-        let mut cmd = vyrn();
-        cmd.arg("run").arg(&name);
-        cmd.args(read_args(&path.with_extension("args")));
-        let out = run_io(cmd, &dir, &path.with_extension("stdin"));
-        let (stdout, stderr) = (norm(&out.stdout), norm(&out.stderr));
-        let code = out
-            .status
-            .code()
-            .map_or("none".to_string(), |c| c.to_string());
-
-        let (f_out, f_err, f_exit) = (
-            expected.join(format!("{stem}.stdout")),
-            expected.join(format!("{stem}.stderr")),
-            expected.join(format!("{stem}.exit")),
-        );
+        let stem = expected.join(path.file_stem().unwrap());
+        let files = ["stdout", "stderr", "exit"].map(|x| stem.with_extension(x));
+        let of = |mut cmd: std::process::Command| {
+            cmd.args(read_args(&path.with_extension("args")));
+            let out = run_io(cmd, &dir, &path.with_extension("stdin"));
+            let code = (out.status.code()).map_or("none".to_string(), |c| c.to_string());
+            [norm(&out.stdout), norm(&out.stderr), code]
+        };
+        let mut run = vyrn();
+        run.arg("run").arg(name(path));
+        let said = of(run);
         if write {
-            std::fs::write(&f_out, &stdout).unwrap();
-            std::fs::write(&f_err, &stderr).unwrap();
-            std::fs::write(&f_exit, format!("{code}\n")).unwrap();
-            eprintln!("wrote {name}  (exit {code})");
+            for (file, text) in files.iter().zip(&said) {
+                let end = if file.extension().is_some_and(|x| x == "exit") {
+                    "\n"
+                } else {
+                    ""
+                };
+                std::fs::write(file, format!("{text}{end}")).unwrap();
+            }
+            eprintln!("wrote {}  (exit {})", name(path), said[2]);
             compared += 1;
             continue;
         }
-        let want = |p: &PathBuf| -> String {
-            std::fs::read(p).map(|b| norm(&b)).unwrap_or_else(|e| {
+        let mut want = files.map(|p| {
+            std::fs::read(&p).map(|b| norm(&b)).unwrap_or_else(|e| {
                 panic!("{}: {e} — record with VYRN_FIXTURES=write", p.display())
             })
-        };
-        let (w_out, w_err) = (want(&f_out), want(&f_err));
-        let w_code = want(&f_exit).trim().to_string();
-        if stdout != w_out || stderr != w_err || code != w_code {
+        });
+        want[2].truncate(want[2].trim_end().len());
+        let mut runs = vec![("run", said)];
+        if quick {
+            let mut build = vyrn();
+            build.args(["build", "--quick"]).arg(name(path));
+            let build = (build.arg("-o").arg(&built).current_dir(&dir).output()).expect("build");
+            let notes = norm(&build.stderr);
+            runs.push((
+                "quick build",
+                // The record of a run holds what its build said, or all of a refusal.
+                match build.status.success() {
+                    true => {
+                        let [out, err, code] = of(std::process::Command::new(&built));
+                        [out, notes + &err, code]
+                    }
+                    false => [norm(&build.stdout), notes, "1".to_string()],
+                },
+            ));
+        }
+        let before = failures.len();
+        for (how, said) in &runs {
+            if *said == want {
+                continue;
+            }
             // A trap's message can sit past the first line that differs (#444).
-            let whole = if stderr != w_err {
-                format!("  the run's whole stderr:\n{stderr}")
-            } else {
-                String::new()
+            let whole = match said[1] == want[1] {
+                true => String::new(),
+                false => format!("  its whole stderr:\n{}", said[1]),
+            };
+            let differs = |what, k: usize| {
+                first_diff(what, "recorded", &want[k], how, &said[k]).unwrap_or_default()
             };
             failures.push(format!(
-                "{name}: DIVERGED from the recorded output\n  exit: recorded {w_code} vs run {code}\n{}{}{whole}",
-                first_diff("stdout", "recorded", &w_out, "run", &stdout).unwrap_or_default(),
-                first_diff("stderr", "recorded", &w_err, "run", &stderr).unwrap_or_default(),
+                "{}: DIVERGED from the recorded output\n  exit: recorded {} vs {how} {}\n{}{}{whole}",
+                name(path),
+                want[2],
+                said[2],
+                differs("stdout", 0),
+                differs("stderr", 1),
             ));
-            continue;
         }
-        compared += 1;
-        eprintln!("ok    {name}");
+        if failures.len() == before {
+            compared += 1;
+            eprintln!("ok    {}", name(path));
+        }
     }
     eprintln!(
         "\nfixtures: {compared} {}, {} failed",
