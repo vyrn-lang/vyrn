@@ -10477,6 +10477,7 @@ impl<'a> Builder<'a> {
             }
             Expr::Call {
                 form: _,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -10507,6 +10508,7 @@ impl<'a> Builder<'a> {
             // are reads, not calls.
             Expr::Call {
                 form: _,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -11861,13 +11863,20 @@ impl<'a> Builder<'a> {
         // A lambda target's captures and a stored value follow the call's own
         // arguments, where [`specialize`] puts a forwarded target's.
         let mut forwarded = Vec::new();
+        // The parameter of each entry of `vs`, `forwarded` and `targets`: the
+        // arguments run as they are written, and a name may put one elsewhere.
+        let (mut of_vs, mut of_forwarded, mut of_targets) = (Vec::new(), Vec::new(), Vec::new());
+        let runs = dest.map_or(Vec::new(), |d| d.runs(args.len()));
         let (from, start) = (self.frame.operands.len(), out.len());
-        for (k, (a, cap)) in args.iter().zip(caps.iter()).enumerate() {
+        for at in 0..args.len() {
+            let k = runs.get(at).copied().unwrap_or(at);
+            let (a, cap) = (&args[k], &caps[k]);
             // Nothing follows the last, so it is read in place.
-            let last = k + 1 == args.len();
+            let last = at + 1 == args.len();
             let forwards = match bound.get(k) {
                 Some(Some(t @ Target::Value(_))) => {
                     targets.push(t.clone());
+                    of_targets.push(k);
                     true
                 }
                 Some(Some(t)) => {
@@ -11879,9 +11888,11 @@ impl<'a> Builder<'a> {
                                 self.operand((1, forwarded.len()), a, &v, false, out.len());
                             }
                             forwarded.push((Arg::Val(v), Capability::Read));
+                            of_forwarded.push(k);
                         }
                     }
                     targets.push(t.clone());
+                    of_targets.push(k);
                     continue;
                 }
                 _ => false,
@@ -11903,6 +11914,7 @@ impl<'a> Builder<'a> {
                 let at = self.modify_place(a, line, out)?;
                 let (slot, at, takes) = ((0, vs.len()), at.0, false);
                 vs.push((Arg::Place(at), *cap));
+                of_vs.push(k);
                 let at = out.len();
                 let e = a;
                 self.frame.operands.push(Operand { slot, at, e, takes });
@@ -11991,8 +12003,17 @@ impl<'a> Builder<'a> {
                 self.operand(slot, a, &v, cap == Capability::Consume, out.len());
             }
             to.push((Arg::Val(v), cap));
+            match forwards {
+                true => of_forwarded.push(k),
+                false => of_vs.push(k),
+            }
         }
         self.in_order(from, [&mut vs, &mut forwarded], out);
+        if !runs.is_empty() {
+            by_parameter(&mut vs, &of_vs);
+            by_parameter(&mut forwarded, &of_forwarded);
+            by_parameter(&mut targets, &of_targets);
+        }
         // The function value a call goes through was read before its arguments.
         if let (Callee::Value(n), Some(a)) = (kind, args.first()) {
             let (slot, takes, mut v) = ((0, 0), false, Val::Name(n));
@@ -12617,6 +12638,13 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
         })
         .collect();
     Some(out)
+}
+
+/// Sorts `xs` by the parameter each belongs to, which `of` holds beside it.
+fn by_parameter<T>(xs: &mut Vec<T>, of: &[usize]) {
+    let mut pairs: Vec<(usize, T)> = of.iter().copied().zip(xs.drain(..)).collect();
+    pairs.sort_by_key(|(k, _)| *k);
+    xs.extend(pairs.into_iter().map(|(_, x)| x));
 }
 
 /// A higher-order call row's arguments in its instance's order. The row omits each

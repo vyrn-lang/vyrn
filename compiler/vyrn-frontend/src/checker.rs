@@ -241,6 +241,18 @@ pub struct Members {
     /// The record and the field each value of a record literal and each binder
     /// of a record pattern stands for, by where the value or the binder starts.
     pub fields: HashMap<(usize, usize), (String, String)>,
+    /// The parameter each argument name of a call names, by where the name starts.
+    pub args: HashMap<(usize, usize), Argument>,
+}
+
+/// A parameter, as the name before an argument names it.
+#[derive(Debug, Clone)]
+pub struct Argument {
+    pub name: String,
+    pub ty: Type,
+    /// The module and the `(line, col)` that declare it; `None` for one no source
+    /// writes, and for a protocol's.
+    pub site: Option<(Option<Name>, (usize, usize))>,
 }
 
 impl Members {
@@ -252,6 +264,9 @@ impl Members {
         for (at, f) in m.fields {
             self.fields.entry(at).or_insert(f);
         }
+        for (at, a) in m.args {
+            self.args.entry(at).or_insert(a);
+        }
     }
 
     /// The same members at the positions `at` gives.
@@ -259,6 +274,7 @@ impl Members {
         Members {
             on: self.on.into_iter().map(|(k, t)| (at(k), t)).collect(),
             fields: self.fields.into_iter().map(|(k, f)| (at(k), f)).collect(),
+            args: self.args.into_iter().map(|(k, a)| (at(k), a)).collect(),
         }
     }
 }
@@ -2128,6 +2144,9 @@ pub struct Recorded {
     /// The linked callee of each dot call a type's own function answers,
     /// keyed by the call node, which the driver writes into the call.
     pub owned: HashMap<NodeId, String>,
+    /// Where the arguments of each call that names some go, keyed by the call
+    /// node, which the driver writes into the call.
+    pub placed: HashMap<NodeId, Placed>,
     /// Per record node ([`crate::types::record_node`]), each node whose place
     /// a value of it took ([`Decls::coerced`]). A value changes its record
     /// type nowhere else, so check elision closes a record's facts over these
@@ -2135,6 +2154,16 @@ pub struct Recorded {
     pub coercions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Each type a value of which enters an `any P`, for [`crate::any::close`].
     pub entered: Vec<crate::any::Entry>,
+}
+
+/// Where the arguments of a call go that gives some by name.
+#[derive(Debug, Clone, Default)]
+pub struct Placed {
+    /// Per parameter up to the last one given: the written argument it takes,
+    /// or `None` for its default.
+    pub slots: Vec<Option<usize>>,
+    /// The parameters in the order their arguments are written.
+    pub runs: Vec<usize>,
 }
 
 impl Recorded {
@@ -2156,6 +2185,7 @@ impl Recorded {
         }
         self.trapped.extend(tail.trapped);
         self.owned.extend(tail.owned);
+        self.placed.extend(tail.placed);
         for (from, tos) in tail.coercions {
             self.coercions.entry(from).or_default().extend(tos);
         }
@@ -6442,6 +6472,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Call {
                 form,
+                given,
                 mark,
                 name,
                 args,
@@ -6450,6 +6481,16 @@ impl<'a> Checker<'a> {
                 id,
             } => {
                 let at = (expr.id(), form);
+                let placed;
+                let args = match given.names() {
+                    [] => args,
+                    names => {
+                        placed = self
+                            .place(name, at, (args, names), *line, scope, fn_ret)
+                            .map_err(|d| spelled_at(d, *line, id.col(), name, self.spellings))?;
+                        &placed
+                    }
+                };
                 // `fork f(..)` is the task of the call, so the call answers inside it.
                 let inner;
                 let expected = match (mark, expected) {
@@ -8363,6 +8404,153 @@ impl<'a> Checker<'a> {
             }
         }
         t
+    }
+
+    /// The parameters of what `name` calls, each with its name and, if it has a
+    /// default, what its short function passes for it. `None` if no declaration names
+    /// them, as for a function value.
+    fn given_params(
+        &self,
+        name: &str,
+        (node, form): (NodeId, &CallForm),
+        args: &[Expr],
+        line: usize,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Option<Vec<(Argument, Option<Option<Expr>>)>>, Diagnostic> {
+        let of = |callee: &str| {
+            let declared = self.resolve_fn(callee).map(|d| &self.functions[d.index()]);
+            let f = declared
+                .or_else(|| self.cx.intrinsics.iter().find(|f| f.name == callee))
+                .or_else(|| crate::prelude::signature(callee))?;
+            let params = f.params.iter().enumerate();
+            let passed = |k: usize| {
+                let short = self
+                    .fn_decls
+                    .get(crate::ast::short_name(callee, k).as_str())?;
+                // Typed as the call's own node, whose type the call then writes: the
+                // default's node is of another body.
+                self.functions[short.index()].passes()?.scalar_literal(node)
+            };
+            let of = params.map(|(k, p)| {
+                let site = (p.col != 0).then(|| (f.module.clone(), (p.line, p.col)));
+                let (name, ty) = (p.name.to_string(), p.ty.clone());
+                (
+                    Argument { name, ty, site },
+                    p.default.as_ref().map(|_| passed(k)),
+                )
+            });
+            Some(of.collect())
+        };
+        let surface = crate::prelude::method_surface(name);
+        let member = |via: Option<&str>| {
+            let mut sigs =
+                (self.protocol_methods.get(surface)).filter(|(p, _)| via.is_none_or(|v| v == *p));
+            let (_, sig) = sigs.next()?;
+            let of = |name: &str, ty: &Type| {
+                let (name, ty) = (name.to_string(), ty.clone());
+                let site = None;
+                (Argument { name, ty, site }, None)
+            };
+            let recv = sig.recv.iter().map(|_| of("self", &Type::Err));
+            let named = sig.names.iter().zip(&sig.params);
+            Some(recv.chain(named.map(|(n, t)| of(n, t))).collect())
+        };
+        Ok(match form {
+            CallForm::Plain if self.lookup(scope, name).is_some() => None,
+            CallForm::Plain => of(name).or_else(|| member(None)),
+            CallForm::Static(f)
+                if self.is_ctor(f) || self.frame.borrow().bounds.contains_key(f) =>
+            {
+                member(None)
+            }
+            CallForm::Static(f) => of(&self.type_static(f, name, line)?),
+            CallForm::Protocol(p) => {
+                let home = self.home_of(&Type::Named(p.clone().into()));
+                let owned = home.and_then(|(k, m)| self.owned_fn(&k, m, name));
+                owned.and_then(of).or_else(|| member(Some(p)))
+            }
+            CallForm::Method => match self.owned.by.contains_key(surface) {
+                true => (self.owned_callee(name, &args[0], scope, fn_ret, line)?).and_then(of),
+                false => None,
+            }
+            .or_else(|| member(None))
+            .or_else(|| of(name)),
+        })
+    }
+
+    /// The arguments of the call `at` in the order of its parameters, where the
+    /// last of them have the names `names`. A parameter left out before the last
+    /// one given takes its default.
+    fn place(
+        &self,
+        name: &str,
+        (node, form): (NodeId, &CallForm),
+        (args, names): (&[Expr], &[ArgName]),
+        line: usize,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Vec<Expr>, Diagnostic> {
+        let shown = || DeclName(crate::prelude::method_surface(name));
+        if form.has_receiver() {
+            // A receiver nothing declares is the better refusal.
+            self.receiver(&args[0], scope, fn_ret)?;
+        }
+        let Some(params) = self.given_params(name, (node, form), args, line, scope, fn_ret)? else {
+            // What the call lacks besides is the better refusal.
+            self.call(name, (node, form), args, &[], line, scope, None, fn_ret)?;
+            return Err(cerr!(line, ArgNamesNothing, name = shown()));
+        };
+        let first = args.len() - names.len();
+        let mut slots: Vec<Option<usize>> = (0..params.len().max(first))
+            .map(|i| (i < first).then_some(i))
+            .collect();
+        let mut runs: Vec<usize> = (0..first).collect();
+        for (i, n) in names.iter().enumerate() {
+            let (arg, span) = (
+                n.name.as_str(),
+                (n.id.col(), n.id.col() + n.name.chars().count()),
+            );
+            let Some(k) = params.iter().position(|(p, _)| p.name == arg) else {
+                let quoted = params.iter().filter(|(p, _)| p.name != "self");
+                let has: Vec<String> = quoted.map(|(p, _)| format!("`{}`", p.name)).collect();
+                let has = match has.is_empty() {
+                    true => "none".to_string(),
+                    false => has.join(", "),
+                };
+                return Err(cerr_at!(n.line, span, ArgNoParam, name = shown(), arg, has));
+            };
+            if slots[k].replace(first + i).is_some() {
+                return Err(cerr_at!(n.line, span, ArgGivenTwice, name = shown(), arg));
+            }
+            if self.notes() && span.0 != 0 {
+                let labels = &mut self.acc.borrow_mut().members.args;
+                (labels.entry((n.line, span.0))).or_insert_with(|| params[k].0.clone());
+            }
+            runs.push(k);
+        }
+        let bare = params.iter().zip(&slots);
+        if let Some(((arg, _), _)) = bare.clone().find(|((_, d), s)| d.is_none() && s.is_none()) {
+            return Err(cerr!(line, ArgLeftOut, name = shown(), arg = arg.name));
+        }
+        while slots.last() == Some(&None) {
+            slots.pop();
+        }
+        let mut out = Vec::with_capacity(slots.len());
+        for (k, slot) in slots.iter().enumerate() {
+            let given = match slot {
+                Some(i) => Some(args[*i].clone()),
+                None => params[k].1.clone().flatten(),
+            };
+            let arg = || params[k].0.name.as_str();
+            out.push(
+                given.ok_or_else(|| cerr!(line, ArgSkipsDefault, name = shown(), arg = arg()))?,
+            );
+        }
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.placed.insert(node, Placed { slots, runs });
+        }
+        Ok(out)
     }
 
     /// Types the call `at` (its node, and how it is written).
@@ -10919,6 +11107,7 @@ impl<'a> Checker<'a> {
                 match e {
                     Expr::Call {
                         form,
+                        given: _,
                         mark: _,
                         name,
                         args,

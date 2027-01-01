@@ -1358,6 +1358,8 @@ enum Named<'a, M> {
     Field(&'a RecordField),
     /// A protocol's or an impl's method, where it is declared or called.
     Method(&'a MethodDecl),
+    /// The parameter an argument's name names, where no local of this document is it.
+    Argument(&'a crate::checker::Argument),
     Member(M),
     Namespace(&'a NamespaceInfo),
     Symbol(&'a Symbol),
@@ -1373,6 +1375,11 @@ fn resolve_token<'a, M>(
 ) -> Option<Named<'a, M>> {
     if analysis.words.contains(&(tok.line, tok.col)) {
         return None;
+    }
+    if let Some(a) = analysis.members.args.get(&(tok.line, tok.col)) {
+        let here = |b: &&LocalBinding| a.site == Some((None, (b.line, b.col)));
+        let local = analysis.locals.iter().find(here);
+        return Some(local.map_or(Named::Argument(a), Named::Local));
     }
     if !is_member_position(analysis, tok) {
         // `n` in `Line { n: n }` labels the field, whatever local has the name.
@@ -1595,6 +1602,24 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         }
         Some(Named::Field(f)) => Some(placed(&f.site, &f.completion)),
         Some(Named::Method(m)) => Some(placed(&m.site, &m.completion)),
+        Some(Named::Argument(a)) => {
+            let detail = format!("{}: {}", a.name, type_to_string(&a.ty, &analysis.spellings));
+            let r = nowhere(&a.name, SymbolKind::Param, hover_of(&detail, &[]));
+            let Some((Some(file), (line, col))) = &a.site else {
+                return Some(r);
+            };
+            // No file holds the text of a generated module.
+            let generated = crate::loader::generated_importer(file).is_some();
+            Some(Resolution {
+                target_line: *line,
+                target_col: *col,
+                target_end_col: col + a.name.chars().count(),
+                target_file: (!generated).then(|| file.to_string()),
+                generated: generated.then(|| file.to_string()),
+                definition: true,
+                ..r
+            })
+        }
         Some(Named::Member(c)) => {
             let at = builtin_methods().find(|(m, _)| m.name == c.label && m.detail == c.detail);
             let hover = member_hover(&c);
@@ -4307,6 +4332,7 @@ fn target_of(analysis: &Analysis, tok: &TokenInfo) -> Option<Target> {
     };
     let site = match resolve_token(analysis, tok, || Some(()))? {
         Named::Local(b) => return Some(Target::Local(b.line, b.col)),
+        Named::Argument(_) => return None,
         Named::Namespace(n) => return Some(Target::Namespace(n.name.clone())),
         Named::Member(()) => {
             let recv = receiver_before_dot(analysis, tok.line, tok.col)?;
@@ -4480,6 +4506,7 @@ fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemM
             Some((sem_of_symbol_kind(m.kind), mods))
         }
         Some(Named::Field(_) | Named::Member(())) => Some((SemKind::Property, plain)),
+        Some(Named::Argument(_)) => Some((SemKind::Parameter, plain)),
         Some(Named::Method(m)) => {
             let site = m.site.as_ref();
             let mods = SemMods {
@@ -5076,7 +5103,7 @@ mod tests {
         for (word, code, doc) in [
             ("byteLength", "byteLength: Int64", "How many bytes"),
             ("length", "length: Int64", "How many elements"),
-            ("has", "fn has(self, Key) -> Bool", "Whether the map has"),
+            ("has", "fn has(self, k: Key) -> Bool", "Whether the map has"),
         ] {
             let col = line.find(&format!(".{word}")).unwrap() + 2;
             let r = resolve(&a, 2, col).expect(word);
@@ -5613,6 +5640,34 @@ fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
             let r = resolve(&a, line, col).expect("resolves");
             assert!(r.hover.contains(doc), "{}", r.hover);
         }
+    }
+
+    /// The name before an argument is the parameter of the call, whatever local or
+    /// function has the same name.
+    #[test]
+    fn an_argument_name_is_the_parameter_it_names() {
+        let src = "fn size(wide: Int64, high: Int64 = 2) -> Int64 { return wide * high }\n\
+                   fn wide() -> Int64 { return 3 }\n\
+                   fn main() -> Int64 {\n    let high = 5\n\
+                   return size(high: high, wide: wide())\n}";
+        let a = analyze(src);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        let text = src.lines().nth(4).unwrap();
+        let of = |at: &str| {
+            let col = text.find(at).unwrap() + 1;
+            let r = resolve(&a, 5, col).expect("resolves");
+            (r.target_line, r.target_col, r.hover)
+        };
+        let named = of("high: high");
+        assert_eq!((named.0, named.1), (1, 22), "{}", named.2);
+        assert!(named.2.starts_with("high: Int64"), "{}", named.2);
+        assert_eq!(of("high,").0, 4);
+        assert_eq!(of("wide: ").1, 9);
+        assert_eq!(of("wide()").0, 2);
+        let kind = |at: &str| classify_at(&a, 5, text.find(at).unwrap() + 1).unwrap().0;
+        assert_eq!(kind("wide: "), SemKind::Parameter);
+        assert_eq!(references(&a, 1, 9).len(), 3);
+        assert_eq!(references(&a, 2, 4).len(), 2);
     }
 
     /// `u . age` with spaces is the same member access, so it classifies as the

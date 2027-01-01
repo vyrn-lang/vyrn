@@ -1,0 +1,10 @@
+argument_names_a_call_cannot_have.vyrn:14:22: `two` has no parameter `c`; it has `a`, `b`
+argument_names_a_call_cannot_have.vyrn:18:19: the call gives `a` of `two` twice
+argument_names_a_call_cannot_have.vyrn:22:12: the call of `two` gives no `a`
+argument_names_a_call_cannot_have.vyrn:26:12: the call of `rule` leaves out `by`, whose default is no literal, and gives a later one
+  fix: give `by` too
+argument_names_a_call_cannot_have.vyrn:30:12: `f` is not a declared function, so its arguments have no names
+  fix: leave the names out
+argument_names_a_call_cannot_have.vyrn:34:12: `two` argument 2 expects Int64, found String
+argument_names_a_call_cannot_have.vyrn:38:12: `Age` is not a declared function, so its arguments have no names
+  fix: leave the names out

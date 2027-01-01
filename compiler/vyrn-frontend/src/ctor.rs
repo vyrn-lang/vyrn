@@ -2102,6 +2102,7 @@ fn value_ctors(program: &mut Program) {
             *e = Expr::Call {
                 id,
                 form: crate::ast::CallForm::Plain,
+                given: crate::ast::Given::InOrder,
                 mark: crate::ast::Mark::Plain,
                 name,
                 args,
