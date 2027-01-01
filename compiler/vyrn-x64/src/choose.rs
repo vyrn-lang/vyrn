@@ -254,14 +254,15 @@ fn choose<'a>(
     // The same load from two places behind one address.
     let [mut a, mut b] = pair;
     let (x, y) = (loaded(&mut a)?.offset, loaded(&mut b)?.offset);
-    let least = x.min(y);
+    // One before its address is negative.
+    let least = (x as i64).min(y as i64) as u64;
     loaded(&mut a)?.offset = least;
     loaded(&mut b)?.offset = least;
     if a != b {
         return None;
     }
     let add = |n: u64| {
-        i64::try_from(n - least)
+        i64::try_from(n.wrapping_sub(least))
             .ok()
             .map(|value| Operator::I64Const { value })
     };

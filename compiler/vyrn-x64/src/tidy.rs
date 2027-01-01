@@ -6,7 +6,7 @@ use wasmparser::Operator;
 
 /// What a scan finds of one local.
 #[derive(Clone, Copy)]
-struct Seen {
+pub struct Seen {
     /// Where it is written first, if that comes before each use.
     made: Option<u32>,
     /// The block of that write, while no use stands outside it.
@@ -36,9 +36,25 @@ fn written(op: &Operator) -> Option<u32> {
     }
 }
 
-/// `ops` with fewer uses of the `count` locals, of which the first `params` hold a value
-/// at the start.
-pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<Operator<'a>> {
+impl Seen {
+    /// Whether the local has one write, and each read of it comes after that.
+    pub fn is_fixed(&self) -> bool {
+        self.writes == 1 && self.made.is_some() && self.sure
+    }
+}
+
+/// What a function does with its locals.
+pub struct Scan {
+    pub seen: Vec<Seen>,
+    /// Each write, by local and place.
+    writes: Vec<(u32, u32)>,
+    /// Where each loop starts and ends.
+    loops: Vec<(u32, u32)>,
+}
+
+/// Looks at each use of the `count` locals, of which the first `params` hold a value at the
+/// start.
+pub fn scan(ops: &[Operator], count: usize, params: usize) -> Scan {
     let mut seen = vec![
         Seen {
             made: None,
@@ -104,6 +120,21 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
         }
     }
     writes.sort_unstable();
+    Scan {
+        seen,
+        writes,
+        loops,
+    }
+}
+
+/// `ops` with fewer uses of the `count` locals, of which the first `params` hold a value
+/// at the start.
+pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<Operator<'a>> {
+    let Scan {
+        seen,
+        writes,
+        loops,
+    } = scan(&ops, count, params);
 
     // A copy's uses read the local it copies. Copies come in the order of their code, so
     // a copy of a copy reads the first of them.
@@ -121,7 +152,7 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
         let (s, Some(from)) = (seen[l as usize], read(&ops[at - 1])) else {
             continue;
         };
-        if s.writes != 1 || s.made.is_none() || !s.sure || from == l {
+        if !s.is_fixed() || from == l {
             continue;
         }
         let end = s.around.map_or(s.last, |l| s.last.max(loops[l as usize].1));

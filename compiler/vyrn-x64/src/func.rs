@@ -14,6 +14,7 @@ use crate::homes::{self, is_float, Home, Homes};
 use crate::inline;
 use crate::lives::{join, split};
 use crate::module::Module;
+use crate::near::near;
 use crate::once::once;
 use crate::reach::{reach, shift, MEMORY};
 use crate::target::{
@@ -264,6 +265,11 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ops = once(ops, &mut locals, ty.params().len());
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
+    let ops = if m.wide {
+        near(ops, locals.len(), ty.params().len())
+    } else {
+        ops
+    };
     let mut ops = chosen(ops, &mut locals);
     if m.wide && !T::BOTH {
         ops = reach(ops, &mut locals);
@@ -1575,12 +1581,12 @@ impl<T: Target> Gen<'_, '_, T> {
     fn address_at(&mut self, v: Value, offset: u64) -> (Mem, Option<Reg>) {
         if let At::Const(c) = v.at {
             let at = (c as u64).wrapping_add(offset);
-            if let Ok(disp) = i32::try_from(at) {
+            if let Ok(disp) = i32::try_from(at as i64) {
                 return (Mem::at(T::MEMORY, disp), None);
             }
         }
         let r = self.int(v);
-        if let Ok(disp) = i32::try_from(offset) {
+        if let Ok(disp) = i32::try_from(offset as i64) {
             return (Mem::at(T::MEMORY, disp).plus(r, 0), Some(r));
         }
         let t = if self.is_temp(r) { r } else { self.alloc() };

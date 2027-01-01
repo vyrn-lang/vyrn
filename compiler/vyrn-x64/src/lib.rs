@@ -15,6 +15,7 @@ mod inline;
 mod lives;
 mod macho;
 mod module;
+mod near;
 pub mod object;
 mod once;
 mod pe;
