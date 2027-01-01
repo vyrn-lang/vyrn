@@ -8,6 +8,7 @@ use super::*;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use vyrn_frontend::ast::{Block, Expr, Function, Program, Stmt, Type};
+use vyrn_frontend::bodies::is_door;
 
 /// What the tests ran of each file, by its path.
 #[derive(Default)]
@@ -128,11 +129,12 @@ fn missed(c: &Covered) -> String {
 
 impl Coverage {
     /// Reads `counts` ([`wasmrun::Resident::line_counts`]) of the tests of `program`, whose
-    /// root file is `root`. A function `program` does not declare, a test's body, is left
-    /// out, and so is a file that is not the project's: std, a generated module or one
-    /// under a directory [`files_under`] skips.
+    /// root file is `root`. A door, a test's body, is left out, and so is a file that is not
+    /// the project's: std, a generated module or one under a directory [`files_under`] skips.
+    /// `main` is the root's own, which no test runs.
     pub(super) fn read(
         program: &Program,
+        main: Option<&Function>,
         root: &str,
         counts: Vec<(String, Vec<(u32, u64)>)>,
     ) -> Coverage {
@@ -157,9 +159,9 @@ impl Coverage {
             to.entry(of).or_default().push(lines);
         }
         let mut out = Coverage::default();
-        for f in &program.functions {
+        for f in program.functions.iter().chain(main) {
             let file = f.module.as_ref().map_or(root, |m| m.as_str());
-            if !own(file) || !runs(f) || f.name.contains('@') {
+            if !own(file) || !runs(f) || f.name.contains('@') || is_door(&f.name) {
                 continue;
             }
             let covered = out.0.entry(shown(file)).or_default();

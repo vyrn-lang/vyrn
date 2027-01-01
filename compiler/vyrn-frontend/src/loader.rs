@@ -737,6 +737,9 @@ pub struct LoadOptions {
     /// names: `vyrn bench`'s harness and `vyrn routes`. The link keeps them and
     /// what they reach ([`drop_unreached`]).
     pub host_calls: &'static [&'static str],
+    /// The blocks of the root a host calls: the check judges and returns the program with
+    /// each of them an export ([`crate::bodies::lift`]).
+    pub doors: Option<crate::bodies::Doors>,
     /// The span table of a root that is a generated module's text, loaded under its banner
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
@@ -5757,6 +5760,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     }
     let mut inner = opts.clone();
     inner.root_spans = None;
+    inner.doors = None;
     inner.page = false;
     inner.nest.depth += 1;
     inner.nest.gen = None;
