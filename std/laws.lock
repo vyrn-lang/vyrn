@@ -192,6 +192,7 @@ generator/grammar	grammarWordStart
 generator/grammar	grammarTarget
 generator/hint-levels	noPolicy
 generator/hint-levels	policyOf
+generator/hint-levels	policyIn
 generator/hint-levels	levelOf
 generator/hint-levels	earned
 generator/hint-levels	reports
@@ -207,6 +208,7 @@ generator/symbol-map	symbolMapFn
 generator/syntax-report	syntaxSentence
 generator/syntax	syntax
 generator/syntax	syntaxReport
+generator/vyrn-hints	vyrnHints
 gpu/device-table	textEnd
 gpu/device-table	textOf
 gpu/device-table	saysCheck
