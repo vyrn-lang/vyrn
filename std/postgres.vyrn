@@ -3,7 +3,7 @@
 /// ```vyrn
 /// import { env } from "std/env"
 /// import { Postgres } from "std/postgres"
-/// import { SqlError, SqlQuery, row, sql } from "std/sql"
+/// import { Database, SqlError, row, sql } from "std/sql"
 ///
 /// let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/app")
 ///
@@ -24,20 +24,20 @@
 /// value as the type its place in the SQL needs; if the SQL names none, as
 /// in `SELECT \{5}`, write it: `SELECT \{5}::int8`.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
-import { base64DecodeBytes, base64EncodeBytes } from "std/codecs"
+import { base64DecodeBytes, base64Encode } from "std/codecs"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/net"
-import { parseFloat64 } from "std/num"
 import {
-    Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
-    SqlRefused, SqlText, SqlValue, answered, sql,
+    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    SqlQuery, SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, timeout } from "std/task"
 import { monotonic } from "std/time"
 import {
-    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, textOf,
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire, parseAddress, textOf,
 } from "std/wire"
 
 /// One message of the server: its kind and where its body stands in `came`.
@@ -193,7 +193,7 @@ fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
     }
     let s = String.fromBytesOr(b.slice(from, to), "")
     if kind == 700 || kind == 701 {
-        if let Some(x) = parseFloat64(s) {
+        if let Some(x) = Float64.parse(s) {
             return SqlFloat(x)
         }
         let huge = 1.0e308 * 10.0
@@ -426,7 +426,7 @@ let mut salteds: Map<String, Array<UInt8>> = [:]
 /// `password` hashed `turns` times with `salt` (PBKDF2 with HMAC-SHA-256), or what
 /// an earlier login made of the same three.
 fn saltedOnce(password: String, salt: Array<UInt8>, turns: Int64) -> Array<UInt8> {
-    let name = "\{turns},\{base64EncodeBytes(salt)},\{password}"
+    let name = "\{turns},\{base64Encode(salt)},\{password}"
     if let Some(kept) = salteds[name] {
         return kept.copy()
     }
@@ -483,7 +483,7 @@ fn proof(user: String, password: String, nonce: String, challenge: String) -> Re
         shown[k] = shown[k] ^ key[k]
     }
     return Ok(Proof {
-        says: bare + ",p=" + base64EncodeBytes(shown),
+        says: bare + ",p=" + base64Encode(shown),
         server: signed(signed(salted, bytes("Server Key")), whole),
     })
 }
@@ -497,7 +497,7 @@ fn signed(key: Array<UInt8>, data: Array<UInt8>) -> Array<UInt8> {
 /// Answers the server's questions about who asks, up to the word that it is
 /// ready for a query.
 fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
-    let nonce = base64EncodeBytes(randomBytes(18))
+    let nonce = base64Encode(randomBytes(18))
     let mut server: Array<UInt8> = []
     let mut proved = false
     while true {
@@ -566,8 +566,8 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
 /// Connects to `p` and logs in.
 fn entered(p: consume Place) -> Result<Line, SqlError> {
     let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
-    let wire = await secured(online(await Wire.open(at, p.port))?, p)?
-    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: 0 }
+    let wire = await secured(online(await openWire(at, p.port))?, p)?
+    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: Duration.nanos(0) }
     let mut out: Array<UInt8> = []
     putInt32(out, 0)
     putInt32(out, 196608)
@@ -582,7 +582,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
 }
 
 /// `wire`, encrypted as `p` wants it.
-fn secured(wire: consume Wire, p: Place) -> Result<Wire, SqlError> {
+fn secured(wire: consume any Wire, p: Place) -> Result<any Wire, SqlError> {
     if p.encrypted == "never" {
         return Ok(wire)
     }
@@ -592,7 +592,7 @@ fn secured(wire: consume Wire, p: Place) -> Result<Wire, SqlError> {
     online(await wire.write(ask))?
     // The server says one byte and waits. More than that came from somebody
     // else, who hopes to have it read as if it were encrypted.
-    let said = online(await wire.read())?
+    let said = online(await wire.read(65536))?
     if said.length != 1 {
         return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
     }
@@ -680,6 +680,14 @@ impl Postgres {
         return Postgres { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
+    /// Closes the connections that no query uses, and each other one when its
+    /// query ends. A query after it is refused.
+    fn close(self) {
+        closePool(self.seat.pool)
+    }
+}
+
+impl Database for Postgres {
     /// Runs one statement. Its holes are `$1`, `$2` and so on, in order, so a `$1`
     /// that the text writes itself is the first hole again, and a number above the
     /// holes is refused.
@@ -690,26 +698,8 @@ impl Postgres {
     /// Runs `work` as one change: every query it runs on the database it is
     /// given holds, or none does if it answers `Err`. A transaction in a
     /// transaction is a part of it that can fail alone.
-    ///
-    /// ```vyrn
-    /// import { Postgres } from "std/postgres"
-    /// import { SqlError, sql } from "std/sql"
-    ///
-    /// fn move(db: Postgres, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    ///     return await db.transaction(tx -> {
-    ///         await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-    ///         return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
-    ///     })
-    /// }
-    /// ```
     fn transaction<T>(self, work: fn(Postgres) -> Result<T, SqlError>) -> Result<T, SqlError> {
         return await changed(self, work)
-    }
-
-    /// Closes the connections that no query uses, and each other one when its
-    /// query ends. A query after it is refused.
-    fn close(self) {
-        closePool(self.seat.pool)
     }
 }
 
@@ -718,7 +708,7 @@ test "a login proves the password as RFC 7677 shows" {
     let joint = nonce + "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
     let p = proof("user", "pencil", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
     assertEq(p.says, "c=biws,r=\{joint},p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
-    assertEq(base64EncodeBytes(p.server), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
+    assertEq(base64Encode(p.server), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
     // A server that answers another client's number, or adds nothing to it.
     assert(!proof("user", "pencil", nonce, "r=x\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
     assert(!proof("user", "pencil", nonce, "r=\{nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())

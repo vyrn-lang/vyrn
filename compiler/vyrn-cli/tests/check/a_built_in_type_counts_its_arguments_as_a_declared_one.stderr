@@ -1,0 +1,10 @@
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:7:0: `Pair` takes 2 type argument(s), got 1
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:8:0: `Omit` takes at least 2 type argument(s), got 1
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:9:0: argument 2 of `Pick` is `3`, and the parameter is a field's name
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:10:0: `Simd` takes 2 type argument(s), got 1
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:11:0: `Map` takes 2 type argument(s), got 1
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:12:0: `Array` takes 1 or 2 type argument(s), got 3
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:13:0: `Int64` takes 0 type argument(s), got 1
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:14:0: `Option` is generic; write `Option<...>` with type arguments
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:15:0: argument 2 of `Array` is a type, and the parameter is a `UInt32` constant
+a_built_in_type_counts_its_arguments_as_a_declared_one.vyrn:16:0: argument 1 of `Option` is a constant, and the parameter is a type

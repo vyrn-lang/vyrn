@@ -16,11 +16,11 @@ To configure, pass a JSON file; a generator reads only under the paths it
 is given:
 
 ```vyrn
-import { vyxHintsConfigured } from "std/vyx-hints"
-import * as _hints from vyxHintsConfigured("./app/widgets", "./vyrn.json")
+import { vyxHints } from "std/vyx-hints"
+import * as _hints from vyxHints("./app/widgets", "", "./vyrn.json")
 ```
 
-`vyxHintsWith(dir, kit)` checks components that call those of a shared folder.
+`vyxHints(dir, kit)` checks components that call those of a shared folder.
 
 ```json
 { "hints": { "perf/img-size": "off", "a11y/img-alt": "error" } }
@@ -35,28 +35,16 @@ intent would fire when unsure.
 ## vyxHints
 
 ```vyrn
-fn vyxHints(dir: String) -> Code
+fn vyxHints(dir: String, kit: String = "", config: String = "") -> Code
 ```
 
-Checks every `<Name>.vyx` under `dir` at default severities. Emits the
-reports and one declaration for the import to bind.
+Checks every `<Name>.vyx` under `dir`. Emits the reports and one declaration for
+the import to bind.
 
-## vyxHintsWith
+`kit` is a folder of components the ones in `dir` call, as `std/vyx`'s
+`components` takes one. A fault that only the two together make is reported under
+`dir`; the kit's own files are not checked.
 
-```vyrn
-fn vyxHintsWith(dir: String, kit: String) -> Code
-```
-
-[`vyxHints`](#vyxhints) for components that call those of the directory `kit`, as `std/vyx`'s
-`componentsWith` takes one. A fault that only the two together make is reported
-under `dir`; the kit's own files are not checked.
-
-## vyxHintsConfigured
-
-```vyrn
-fn vyxHintsConfigured(dir: String, config: String) -> Code
-```
-
-[`vyxHints`](#vyxhints) under the `"hints"` object of the JSON document at `config`.
-A config that cannot be read or is refused by `policyOf` is an error, and no
-file is checked.
+`config` is a JSON document whose `"hints"` object sets the severities. If it
+cannot be read or `policyOf` refuses it, that is an error and no file is
+checked. Without one each rule has its default severity.

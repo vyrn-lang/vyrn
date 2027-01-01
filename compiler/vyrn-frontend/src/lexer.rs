@@ -37,7 +37,8 @@ thread_local! {
         Default::default();
 }
 
-/// The names the compiler's tables spell, which every lex shares: the contextual keywords,
+/// The names the compiler's tables spell, which every lex shares: the contextual keywords, the
+/// built-in types,
 /// the builtins and their method spellings, the protocols and
 /// their members, the built-in impls, the type homes, the layouts' fields and
 /// the runtime calls.
@@ -48,6 +49,7 @@ fn known() -> &'static std::collections::HashSet<&'static str> {
         use crate::prelude as p;
         let mut s = std::collections::HashSet::with_capacity(1024);
         s.extend(grammar::CONTEXTUAL);
+        s.extend(crate::spelled::names());
         s.extend((p::builtins().iter()).map(|b| b.name.trim_start_matches('@')));
         s.extend(p::METHODS.iter().map(|m| m.name));
         for pr in p::PROTOCOLS.iter() {

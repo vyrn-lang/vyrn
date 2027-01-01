@@ -2,7 +2,6 @@
 
 import { args } from "std/env"
 import { Particle, ParticleColumns, particleColumns, pushParticle, particleAt } from "./lib/bodies"
-import { parseInt64 } from "std/num"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
@@ -96,7 +95,7 @@ fn run(layout: String, kernel: String, n: Int64, passes: Int64) -> Float64 {
 }
 
 fn numberAt(argv: Array<String>, i: Int64) -> Int64 {
-    return match parseInt64(argv[i]) {
+    return match Int64.parse(argv[i]) {
         Some(n) => n,
         None => 0,
     }

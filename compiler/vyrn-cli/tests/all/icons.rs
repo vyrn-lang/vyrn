@@ -101,7 +101,7 @@ fn an_undeclared_alias_is_refused() {
     let err = run_err(&dir, &["run"]);
     for want in [
         "std/icons cannot read the collection `coll`",
-        "cannot read `coll`",
+        "cannot find `coll`",
         "a relative path, or a dependency in vyrn.json",
     ] {
         assert!(err.contains(want), "missing {want:?} in: {err}");

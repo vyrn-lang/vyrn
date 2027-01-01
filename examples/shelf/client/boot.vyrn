@@ -5,8 +5,8 @@ import { tShelfAdd, tShelfTitle, tShelfUrl, tShelfTagsField, tShelfSave, tShelfR
 import { bookCount, bookViews, detail, draft, inDetail, issueText, openDetail, openList, showIssues, tagViews } from "./store"
 import { splitTrim } from "../shared/util"
 import { Labels } from "../shared/types"
-import { componentsThemed } from "std/vyx"
-import { shelfApp, bookCard } from componentsThemed("../app/widgets", "../theme.json")
+import { components } from "std/vyx"
+import { shelfApp, bookCard } from components("../app/widgets", "", "../theme.json")
 import { fireEvent, mountedView, patchView } from "std/dom"
 import { Html, toHtmlString } from "std/html"
 import { assertEq } from "std/assert"

@@ -1,6 +1,7 @@
 /// The client `web/test/dom.test.mjs` mounts. Its view is whatever tree `show`
 /// was last given, so each case writes its own trees and drives the real diff.
 import { panic } from "std/assert"
+import { Duration } from "std/duration"
 import { components } from "std/vyx"
 import { counters, form, list } from components("./components")
 import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
@@ -145,7 +146,7 @@ export extern fn vyrnEvent(event: String) -> Bool {
 
 export extern fn vyrnSubs() -> String {
     let none: Array<Sub> = []
-    return subscribeTo(if listening { [every(5, () -> note("tick")), keydown("Escape", e -> note(e.key))] } else { none })
+    return subscribeTo(if listening { [every(Duration.millis(5), () -> note("tick")), keydown("Escape", e -> note(e.key))] } else { none })
 }
 
 fn main() -> Int64 {

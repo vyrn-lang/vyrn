@@ -1,3 +1,4 @@
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 type Bag = { s: String, t: String }
@@ -43,7 +44,7 @@ fn handed(b: modify Bag) -> Bag {
 
 fn waits(b: modify Bag) {
     let o = consume b.s
-    await sleep(1)
+    await sleep(Duration.millis(1))
     b.s = o
 }
 

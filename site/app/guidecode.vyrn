@@ -1,7 +1,7 @@
 import { highlightRows } from "./hl"
-import { entriesOf, quotedList, branch, lookup, vyrnStems } from "./gensrc"
+import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { listDir, readFile } from "std/fs"
 import { isSome } from "std/option"
 
 type Block = { id: String, src: String, names: Array<String>, recorded: Option<String>, playable: Bool }
@@ -119,9 +119,9 @@ gen fn callsIn(src: String, toks: Array<Token>) -> Array<String> {
 /// a grammar a program reads, each as a branch of its text.
 gen fn filesIn(dir: String) -> Array<Code> {
     let mut out: Array<Code> = []
-    for name in entriesOf(dir) {
-        if !name.endsWith(".vyrn") && !name.endsWith(".stdout") {
-            out.push(branch("name", name, vyrn"\{readFile(dir + "/" + name) ?? ""}"))
+    for e in listDir(dir) ?? [] {
+        if !e.isDir && !e.name.endsWith(".vyrn") && !e.name.endsWith(".stdout") {
+            out.push(branch("name", e.name, vyrn"\{readFile(dir + "/" + e.name) ?? ""}"))
         }
     }
     return out

@@ -94,8 +94,8 @@ fn main() -> Int64 {
 import { print } from "std/io"
 "#;
 
-const APP_CONFIGURED: &str = r#"import { vyxHintsConfigured } from "std/vyx-hints"
-import * as hints from vyxHintsConfigured("./widgets", "./vyrn.json")
+const APP_CONFIGURED: &str = r#"import { vyxHints } from "std/vyx-hints"
+import * as hints from vyxHints("./widgets", "", "./vyrn.json")
 
 fn main() -> Int64 {
     print(hints.vyxHintsChecked())

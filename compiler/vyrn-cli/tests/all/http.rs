@@ -395,8 +395,8 @@ import { print } from \"std/io\"\n\
 fn m2_project(tag: &str) -> PathBuf {
     let dir = project_using(
         tag,
-        "http, Policy, Route, GET, POST",
-        "[\n        GET(stamped(\"/{id}\")).cacheFor(60).etag().lastModified(\"at\").notFoundWhen(why -> why == \"no such note\"),\n        \
+        "http, Route, GET, POST",
+        "[\n        GET(stamped(\"/{id}\")).cacheFor(Duration.minutes(1)).etag().lastModified(\"at\").notFoundWhen(why -> why == \"no such note\"),\n        \
          POST(stamped(\"/\")).createdAt(\"/notes/{id}\"),\n    ]",
     );
     write(&dir, "driver.vyrn", DRIVER);
@@ -506,8 +506,8 @@ fn the_derived_line_carries_the_policy() {
     // diagnostic; `vyrn routes` cannot see an explicit route.
     let dir = project_using(
         "m2derived",
-        "mount, surface, http, Policy, Route, GET, POST",
-        "[GET(byId(\"/{id}\")).cacheFor(60).etag()]",
+        "mount, surface, http, Route, GET, POST",
+        "[GET(byId(\"/{id}\")).cacheFor(Duration.minutes(1)).etag()]",
     );
     write(
         &dir,
@@ -581,7 +581,7 @@ export fn make(req: TagReq) -> TagResult {
     write(
         &dir,
         "tags.http.vyrn",
-        r#"import { http, Policy, Route, GET, POST } from "std/http"
+        r#"import { http, Route, GET, POST } from "std/http"
 import { show, make } from http("./tags")
 
 export fn routes() -> Array<Route> {
@@ -682,7 +682,7 @@ import { Request, Response } from "std/message"
 /// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
-import { mount, surface, event, Frames, Live, Route, Socket, Wire } from \"std/http\"
+import { Duration } from \"std/duration\"\nimport { mount, surface, event, Live, Route, SocketRoute } from \"std/http\"
 import { sse, ws } from \"std/live\"
 import { WebSocket } from \"std/websocket\"
 import * as api from \"./notes.http\"
@@ -710,10 +710,10 @@ fn talk(client: WebSocket, req: Request, ps: Map<String, String>) {
 }
 
 fn feeds() -> Array<Live> {
-    return [sse(\"/notes/live\", feed).retryAfter(2500).resumable()]
+    return [sse(\"/notes/live\", feed).retryAfter(Duration.millis(2500)).resumable()]
 }
 
-fn sockets() -> Array<Socket> {
+fn sockets() -> Array<SocketRoute> {
     return [ws(\"/notes/socket\", talk).closeCode(1001).subprotocol(\"notes.v1\").maxFrame(4096)]
 }
 
@@ -742,12 +742,12 @@ fn a_stream_carries_its_own_vocabulary_and_never_policys() {
     let (ok, out) = run(&dir, "root.vyrn");
     assert!(ok, "the live root must run:\n{out}");
     // `derived` is the stream's own line: no `max-age`, no `etag`, because a
-    // `Live` has no `Policy` to write one with.
+    // `Live` has no policy of a `Route` to write one with.
     assert!(
         out.contains("SSE /notes/live retry=2500 resumable"),
         "{out}"
     );
-    // The `Socket` line beside it: a `Live` has no close code and a `Socket` has no retry
+    // The `SocketRoute` line beside it: a `Live` has no close code and a `SocketRoute` has no retry
     // hint; an option meaningless to a transport is absent, not ignored.
     assert!(
         out.contains("WS /notes/socket close=1001 subprotocol=notes.v1 max-frame=4096"),

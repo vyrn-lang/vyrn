@@ -179,9 +179,10 @@ exit 1
 #[test]
 fn an_entry_waits_for_a_task_and_a_failed_one_leaves_none() {
     says(
-        r#"import { sleep } from "std/task"
+        r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 fn slow(n: Int64) -> Int64 {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return n + 1
 }
 await slow(1)
@@ -386,25 +387,27 @@ mod terminal {
         let home = scratch("repl-stop");
         let mut t = Terminal::new(&home);
         t.sees("1> ");
-        t.types("import { sleep } from \"std/task\"\r");
+        t.types("import { Duration } from \"std/duration\"\r");
         t.sees("2> ");
-        t.types("let kept = 40\r");
+        t.types("import { sleep } from \"std/task\"\r");
         t.sees("3> ");
+        t.types("let kept = 40\r");
+        t.sees("4> ");
         for (line, entry) in [
-            (3, "await sleep(60000)"),
-            (4, "if true { print(\"sh\" + \"own\") while true { } }"),
-            (5, "await sleep(60000)"),
+            (4, "await sleep(Duration.minutes(1))"),
+            (5, "if true { print(\"sh\" + \"own\") while true { } }"),
+            (6, "await sleep(Duration.minutes(1))"),
         ] {
             t.types(&format!("{entry}\r"));
-            t.sees(if line == 4 { "\r\nshown\r\n" } else { "\r\n" });
+            t.sees(if line == 5 { "\r\nshown\r\n" } else { "\r\n" });
             // Long enough for the entry to run; before that the stop ends it as well.
             std::thread::sleep(Duration::from_millis(300));
             t.types("\x03");
             t.sees("stopped\r\n");
             t.sees(&format!("{}> ", line + 1));
         }
-        t.types("await sleep(1)\r");
-        t.sees("7> ");
+        t.types("await sleep(Duration.millis(1))\r");
+        t.sees("8> ");
         t.types("kept + 2\r");
         t.sees("\r\n42\r\n");
     }

@@ -111,10 +111,7 @@ fn rows() -> Array<Row> {
 }
 
 fn namesIn(dir: String) -> Array<String> {
-    return match listDir(dir) {
-        Ok(names) => names.copy(),
-        Err(why) => [],
-    }
+    return (listDir(dir) ?? []).map(e -> e.name.copy())
 }
 
 fn textOf(path: String) -> String {

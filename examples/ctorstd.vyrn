@@ -2,7 +2,6 @@
 // and a traverse into `Option`, which yields `None` at a failure, and into
 // `Validation`, which gathers every issue.
 import { print } from "std/io"
-import { parseInt64 } from "std/num"
 import { SmallArray } from "std/smallarray"
 
 fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
@@ -17,7 +16,7 @@ fn half(x: Int64) -> Option<Int64> {
 }
 
 fn field(s: String) -> Validation<Int64> {
-    return match parseInt64(s) {
+    return match Int64.parse(s) {
         Some(n) => Valid(n),
         None => Invalid([Issue { key: "int", path: s.copy(), message: "not a number" }]),
     }

@@ -1,22 +1,22 @@
 import { print } from "std/io"
-import { Slots, Handle, newSlots, insert, get, remove, alive } from "std/slots"
+import { Slots, Handle } from "std/slots"
 
 type Job = { name: String, after: Option<Handle<Job>> }
 
 fn main() -> Int64 {
-    let mut jobs: Slots<Job> = newSlots()
-    let fetch = insert(jobs, Job { name: "fetch", after: None })
-    let build = insert(jobs, Job { name: "build", after: Some(fetch) })
+    let mut jobs: Slots<Job> = Slots.new()
+    let fetch = jobs.insert(Job { name: "fetch", after: None })
+    let build = jobs.insert(Job { name: "build", after: Some(fetch) })
 
-    if let Some(job) = get(jobs, build) {
+    if let Some(job) = jobs.get(build) {
         if let Some(before) = job.after {
-            if let Some(first) = get(jobs, before) {
+            if let Some(first) = jobs.get(before) {
                 print("\{job.name} waits for \{first.name}")
             }
         }
     }
 
-    let _ = remove(jobs, fetch)
-    print("fetch is there: \{alive(jobs, fetch)}")
+    let _ = jobs.remove(fetch)
+    print("fetch is there: \{jobs.alive(fetch)}")
     return 0
 }

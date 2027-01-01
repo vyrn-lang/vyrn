@@ -109,15 +109,15 @@ gen fn gqlRef(spelling: String, inputCtx: Bool, iface: ModuleInterface) -> Strin
 }
 
 /// [`gqlRef`] of node `i` of `nodes`, read from `src`. `Option<T>` is the one nullable
-/// form.
+/// form. A type's first node is its name, and its arguments follow.
 gen fn gqlNodeRef(src: String, nodes: Array<VyrnNode>, i: Int64, inputCtx: Bool, iface: ModuleInterface) -> String {
     let n = nodes[i]
     let s = src.slice(n.start, n.stop) ?? ""
     if s.startsWith("Option<") {
-        return gqlStripBang(gqlNodeRef(src, nodes, n.kids[0], inputCtx, iface))
+        return gqlStripBang(gqlNodeRef(src, nodes, n.kids[1], inputCtx, iface))
     }
     if s.startsWith("Array<") {
-        return "[" + gqlNodeRef(src, nodes, n.kids[0], inputCtx, iface) + "]!"
+        return "[" + gqlNodeRef(src, nodes, n.kids[1], inputCtx, iface) + "]!"
     }
     if s.startsWith("Map<") || s.startsWith("Result<") {
         return "JSON!"

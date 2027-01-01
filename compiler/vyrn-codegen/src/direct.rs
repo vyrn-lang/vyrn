@@ -3041,7 +3041,7 @@ impl<'a> Cx<'a> {
         };
         // In a program that does not wait, every awaited call finishes at its start, so no
         // frame waits.
-        let waits = self.waits.is_some() && self.world.emitted_of(key).is_some_and(|b| b.waits());
+        let waits = self.waits.is_some() && self.world.frame_waits(key);
         let in_place = (self.world.emitted_of(key))
             .filter(|_| ret.out().is_some() && !f.is_export_extern)
             .and_then(|body| {
@@ -3280,7 +3280,6 @@ fn mem_ins(
         "fullRegion" => I::Throw(0),
         "site" if cx.profile => return Some(crate::paths::made(SITE)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
-        "ioTable" => I::I32Const(rt.io as i32),
         "utf8Table" => I::I32Const(rt.utf8d as i32),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
         // `VYRN_FIXED_SEED`; each reader takes the interned key of its fixing variable.
@@ -12607,9 +12606,6 @@ struct Rt {
     /// carries its own `=`, so a lookup is one prefix test.
     fixed_time: u32,
     fixed_seed: u32,
-    /// `trap.rs`'s `IO` table, read by `std/mem`'s `ioTable`: for each wording
-    /// with a path, the interned halves around its `%s`, in the table's order.
-    io: u32,
     /// The region nesting counter: four reserved bytes, because the depth is dynamic (a callee's
     /// `region` nests inside its caller's). Entering one past [`REGION_MAX`] traps.
     region_sp: u32,
@@ -12713,14 +12709,6 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
     rt.wasi = *wasi;
     rt.fixed_time = rt.intern(m, "VYRN_FIXED_TIME=");
     rt.fixed_seed = rt.intern(m, "VYRN_FIXED_SEED=");
-    let mut io = Vec::new();
-    for (pre, post) in crate::IO_MESSAGES
-        .iter()
-        .filter_map(|(_, w)| w.split_once("%s"))
-    {
-        io.extend_from_slice(&rt.intern(m, pre).to_le_bytes());
-        io.extend_from_slice(&rt.intern(m, post).to_le_bytes());
-    }
     rt.str_true = rt.intern(m, "true");
     rt.str_false = rt.intern(m, "false");
     // The trap table: for each `trap::Rule` row, the interned text before the value and after
@@ -12738,9 +12726,6 @@ fn runtime(m: &mut Module, wasi: &Wasi, v: &VyrnRt) -> Rt {
     // ([`Module::export_entry_state`]). The region limit and its wording match the other
     // engines; the region counter stays inline (see [`Fn_::region_enter`]).
     rt.region_sp = m.reserve(4, 4);
-    // After the reserves, so the trap table and the fixed cells keep their
-    // addresses.
-    rt.io = m.data(&io, 4);
 
     // Hoehrmann's UTF-8 DFA, `crate::utf8d_table`. `std/runtime`'s `utf8Valid` takes its address as the third
     // argument.

@@ -1,0 +1,18 @@
+// The grammar reads every type name by one rule, so a wrong argument of a built-in type
+// is refused in the words a declared type's is.
+
+type Pair<A, B> = { a: A, b: B }
+type Whole = { a: Int64, b: Int64 }
+
+type Few = Pair<Int64>
+type NoField = Omit<Whole>
+type NotAField = Pick<Whole, 3>
+type NoLanes = Simd<Float32>
+fn half(x: Map<String>) -> Int64 { return 0 }
+fn over(x: Array<Int64, 2, 3>) -> Int64 { return 0 }
+fn scalar(x: Int64<Bool>) -> Int64 { return 0 }
+fn bare(x: Option) -> Int64 { return 0 }
+fn size(x: Array<UInt32, Int64>) -> Int64 { return 0 }
+fn constant<N: UInt32>(x: Option<N>) -> Int64 { return 0 }
+
+fn main() -> Int64 { return 0 }

@@ -32,8 +32,9 @@
 ///     return if problems.length > 0 { 1 } else { 0 }
 /// }
 /// ```
-import { createDir, readFileBytes, writeFileBytes } from "std/fs"
-import { hexEncodeBytes, urlDecode } from "std/codecs"
+
+import { FileError, createDir, readFileBytes, writeFile } from "std/fs"
+import { hexEncode, urlDecode } from "std/codecs"
 import { sha256 } from "std/crypto"
 import { Request, Response } from "std/message"
 import { assert, assertEq } from "std/assert"
@@ -426,13 +427,13 @@ fn versioned(assets: Array<StaticFile>, out: modify StaticOutput) -> Array<Stati
     for f in assets {
         match bytesOf(f) {
             Ok(body) => {
-                sums = sums + "\{hexEncodeBytes(sha256(body))} \{f.name}\n"
+                sums = sums + "\{hexEncode(sha256(body))} \{f.name}\n"
                 read.push(StaticFile { name: f.name.copy(), body: FileBytes(body) })
             }
             Err(why) => out.problems.push("\{f.name}: \{why}"),
         }
     }
-    let version = hexEncodeBytes(sha256(sums.bytes())).substring(0, 16)
+    let version = hexEncode(sha256(sums.bytes())).substring(0, 16)
     let mut placed: Array<StaticFile> = []
     for f in read {
         placed.push(StaticFile { name: "assets/\{version}/\{f.name}", body: f.body.copy() })
@@ -629,15 +630,15 @@ export fn writeStatic(site: StaticSite, dir: String) -> Array<String> {
 /// Why `f` is not at `to`; `""` when it is.
 fn writeFileOf(f: StaticFile, to: String) -> String {
     return match bytesOf(f) {
-        Ok(body) => failure(writeFileBytes(to, body)),
+        Ok(body) => failure(writeFile(to, body)),
         Err(why) => why.copy(),
     }
 }
 
-fn failure(done: Result<Bool, String>) -> String {
+fn failure(done: Result<Bool, FileError>) -> String {
     return match done {
         Ok(_) => "",
-        Err(why) => why.copy(),
+        Err(why) => "\{why}",
     }
 }
 

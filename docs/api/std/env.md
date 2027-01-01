@@ -26,4 +26,4 @@ fn args() -> Array<String> effects args
 ```
 
 The command line after the program's name, one element for each argument.
-`std/args` and `std/cli` read options from it.
+`std/cli` reads options from it.

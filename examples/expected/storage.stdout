@@ -1,10 +1,11 @@
 saved: true
 present: Loaded(v2 vyrn)
 absent:  Missing
+a folder: Unreadable(cannot read `data`)
 wrote broken: true
 broken:  Corrupt(1 issue)
 loadFileOr missing -> v0 default
 wrote raw: true
 read back: hello atomic
 fsynced: true
-fsync missing: cannot write `data/missing.store.json`
+fsync missing: cannot find `data/missing.store.json`
