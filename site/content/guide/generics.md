@@ -53,7 +53,7 @@ A `Recent<Int64, 8>` is a different type. Passing one in place of a `Recent<Int6
 
 ## Integers of every size {#integers}
 
-`UInt<N>` is the unsigned integer of `N` bits, and `Int<N>` the signed one. A function can take every size:
+`UInt<N>` is the unsigned integer with that many bits, and `Int<N>` the signed one. A function can take every size:
 
 [anyint](../../guide/anyint.vyrn)
 
