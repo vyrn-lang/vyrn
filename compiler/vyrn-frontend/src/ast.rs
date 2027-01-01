@@ -134,6 +134,10 @@ pub fn is_panic(name: &str) -> bool {
     name == "panic" || name == PANIC_AT
 }
 
+/// A map from nodes. Every pass asks one at every node, so it hashes quickly.
+pub type NodeMap<V> = crate::hash::QuickMap<NodeId, V>;
+pub type NodeSet = std::collections::HashSet<NodeId, crate::hash::Quickly>;
+
 /// Names one syntax node for the side tables that passes key by node.
 ///
 /// An id is the node's unit and its index in that unit. [`Program::number`]

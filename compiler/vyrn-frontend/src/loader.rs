@@ -6,6 +6,7 @@
 //! import (importing a protocol brings its methods), two impls of one
 //! `(protocol, type)`, and an impl of `MustUse`, `Owned` or `Copy` outside its type's module.
 
+use crate::ast::NodeMap;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -10452,7 +10453,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         }
     };
     crate::body_scope_descent!(OwnedVisit, owned_block, owned_stmt, owned_expr, mut);
-    struct Stored<'a, F>(&'a HashMap<NodeId, String>, &'a mut F);
+    struct Stored<'a, F>(&'a NodeMap<String>, &'a mut F);
     impl<F: FnMut(&mut Expr)> OwnedVisit for Stored<'_, F> {
         const SCOPED: bool = false;
         fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {

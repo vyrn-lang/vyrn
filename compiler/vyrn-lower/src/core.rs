@@ -19,12 +19,13 @@ use crate::effects::Waiting;
 use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
-    Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    Sign, SourceBody, Speech, Step, Stmt, Turns, Type, TypeDecl, UnOp, TUPLE,
+    Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, NodeMap, NodeSet,
+    Pattern, Program, Sign, SourceBody, Speech, Step, Stmt, Turns, Type, TypeDecl, UnOp, TUPLE,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
@@ -342,8 +343,8 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
 /// added, and the second build then seeded a different take.
-fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
-    let mut out = std::collections::HashSet::new();
+fn last_owner(top: &Body) -> NodeSet {
+    let mut out = NodeSet::default();
     for f in top.frames() {
         if f.cands.is_empty() {
             continue;
@@ -843,15 +844,21 @@ pub const COPY_FROM_PARTS: &str = "@copyFromParts";
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
+    static BY_NAME: std::sync::OnceLock<QuickMap<&'static str, Vec<&'static Spec>>> =
+        std::sync::OnceLock::new();
+    let by_name = BY_NAME.get_or_init(|| {
+        let mut out = QuickMap::default();
+        for (n, s) in builtin_rows() {
+            out.entry(*n).or_insert_with(Vec::new).push(s);
+        }
+        out
+    });
+    let rows = by_name.get(name)?;
     let routed = vyrn_frontend::loader::routed_builtin(name, gen_host);
-    builtin_rows()
-        .iter()
-        .find(|(n, s)| {
-            *n == name
-                && routed
-                    .is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
-        })
-        .map(|(_, s)| s)
+    let answers = |s: &Spec| {
+        routed.is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
+    };
+    rows.iter().copied().find(|s| answers(s))
 }
 
 /// The shapes among `body`'s rows that no emitter reads from the core, in
@@ -1084,7 +1091,7 @@ fn build_from<'a>(
     names: &mut NameMemo,
     source: &Source<'_, 'a>,
 ) -> Result<Body, Gap> {
-    let none = std::collections::HashSet::new();
+    let none = NodeSet::default();
     let b1 = vyrn_frontend::prof::phase("placer: build: first");
     let first = seeded(program, own, proto, fns, names, source, &none)?;
     drop(b1);
@@ -1540,7 +1547,7 @@ fn fn_slot(
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
-    types: &HashMap<NodeId, Type>,
+    types: &NodeMap<Type>,
     decls: &HashMap<String, TypeDecl>,
     bound: &dyn Fn(&str) -> bool,
     sp: &Speech,
@@ -1702,7 +1709,7 @@ fn seeded<'a>(
     fns: &'a Fns,
     names: &mut NameMemo,
     source: &Source<'_, 'a>,
-    seed: &std::collections::HashSet<NodeId>,
+    seed: &NodeSet,
 ) -> Result<Body, Gap> {
     let mut b = Builder::new(program, own, proto, fns, names, source, seed);
     let mut out = Vec::new();
@@ -2127,11 +2134,11 @@ struct Builder<'a> {
     /// The bounds of the function's type parameters; `None` for a body that
     /// is no function.
     bounds: Option<&'a vyrn_frontend::ast::Bounds>,
-    types: &'a HashMap<NodeId, Type>,
+    types: &'a NodeMap<Type>,
     /// The producer type of every typed expression, before the destination's
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
-    produced: &'a HashMap<NodeId, Type>,
-    solved: &'a HashMap<NodeId, Vec<(String, Bound)>>,
+    produced: &'a NodeMap<Type>,
+    solved: &'a NodeMap<Vec<(String, Bound)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Bound>,
@@ -2143,7 +2150,7 @@ struct Builder<'a> {
     temps: u32,
     /// The constructs this build may take their named scrutinee at, as
     /// [`last_owner`] decided over the previous build. Empty on the first.
-    seed: &'a std::collections::HashSet<NodeId>,
+    seed: &'a NodeSet,
     /// A `where` predicate's body: it sees its binds and no module state.
     closed: bool,
     /// Whether the body's types are the checker's: every body but an instance
@@ -2205,7 +2212,7 @@ impl Holds for (Arg, Capability) {
 struct Frame<'a> {
     /// The arm the call being built takes of each place an `if` picks, by the
     /// `if` ([`Builder::branches`]).
-    picked: HashMap<NodeId, &'a Expr>,
+    picked: NodeMap<&'a Expr>,
     /// The body's String accumulators ([`crate::append::append_candidates`]).
     appends: std::collections::HashSet<String>,
     /// The names the body stores into whole ([`rebound`]).
@@ -2215,7 +2222,7 @@ struct Frame<'a> {
     stmt: NodeId,
     /// The plan keys a release by the node that owns the value: a `Stmt::Let`,
     /// a parameter, or the construct that owns a temporary.
-    by_binding: HashMap<NodeId, Name>,
+    by_binding: NodeMap<Name>,
     /// An unnamed receiver minted for a field or element read, with the node
     /// that produced it, so the read can release it when the plan says the
     /// frame owns it.
@@ -2327,7 +2334,7 @@ impl<'a> Builder<'a> {
         fns: &'a Fns,
         names: &'a mut NameMemo,
         source: &Source<'a, 'a>,
-        seed: &'a std::collections::HashSet<NodeId>,
+        seed: &'a NodeSet,
     ) -> Self {
         let all = match source {
             Source::Instance(inst) => &inst.facts,
@@ -2342,7 +2349,7 @@ impl<'a> Builder<'a> {
             Source::Expr { facts, file, e, .. } => {
                 let mut mine = Vec::new();
                 vyrn_frontend::ast::node_ids(e, &mut mine);
-                let mine: std::collections::HashSet<NodeId> = mine.into_iter().collect();
+                let mine: NodeSet = mine.into_iter().collect();
                 filtered = NodeTypes {
                     exprs: facts
                         .exprs
@@ -12920,7 +12927,7 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> Vec<&'a str> {
 /// row of `ss`. A [`Memory::Placed`] block reads the allocator that the row
 /// before it opened, so that row's names hold through the block.
 pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
-    let mut seen: HashMap<Name, (usize, u32)> = HashMap::new();
+    let mut seen: QuickMap<Name, (usize, u32)> = QuickMap::default();
     let mut ns = Vec::new();
     for (i, s) in ss.iter().enumerate() {
         ns.clear();
@@ -12940,7 +12947,7 @@ pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
             *e = (to, e.1 + 1);
         }
     }
-    let mut end: HashMap<Name, Option<usize>> = seen
+    let mut end: QuickMap<Name, Option<usize>> = seen
         .iter()
         .map(|(&n, &(i, k))| (n, (k == occurs[n.index()]).then_some(i)))
         .collect();
@@ -14295,7 +14302,7 @@ struct Refused<'p> {
     passed: HashMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
-    seen: std::collections::HashSet<NodeId>,
+    seen: NodeSet,
     /// The declared types only a proof holds a value of.
     logic: vyrn_frontend::ast::LogicTypes<'p>,
     /// [`std_keys`].
@@ -15592,7 +15599,7 @@ fn as_declared(
         let Some((_, rows)) = rows.filter(|(_, rows)| owes(rows)) else {
             continue;
         };
-        let mut tys: HashMap<NodeId, &Type> = HashMap::new();
+        let mut tys: NodeMap<&Type> = NodeMap::default();
         for body in top.frames() {
             for n in &body.names {
                 if let Some(b) = n.binding {
