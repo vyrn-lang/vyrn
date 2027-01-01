@@ -645,7 +645,7 @@ examples/fieldmut.vyrn	sumFirst	no, it keeps an index check	no, `g` is Array<Arr
 examples/fieldmut.vyrn	record	yes	no, its effect set is alloc, module-state
 examples/fieldmut.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state
 examples/file_operations.vyrn	show	yes	no, its effect set is alloc, write-output
-examples/file_operations.vyrn	main	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, fs-info
+examples/file_operations.vyrn	main	no, it calls `fileInfo`, which is not trap-free	no, its effect set is alloc, write-output, fs-read, fs-write, fs-list, fs-info, trap
 examples/files.vyrn	showRead	yes	no, its effect set is alloc
 examples/files.vyrn	main	yes	no, its effect set is alloc, write-output, fs-read, fs-write
 examples/fill.vyrn	fill	yes	no, `xs` is Array<Int64>, no integer, Float32, Bool, record of them or read array of either
@@ -6113,7 +6113,8 @@ std/runtime.vyrn	argsAt	no, it calls `store32`	no, its effect set is alloc, trap
 std/runtime.vyrn	argsV	no, it calls `argsAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readLineV	no, it calls `load32`	no, its effect set is alloc, trap
 std/runtime.vyrn	worse	yes	yes, native
-std/runtime.vyrn	openAt	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	typeUnder	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	openAt	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	readAll	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	failed	no, it calls `load32`	no, it calls `load32`
 std/runtime.vyrn	slurpFile	no, it calls `fdClose`	no, its effect set is alloc, trap
@@ -6123,17 +6124,17 @@ std/runtime.vyrn	readFileAt	no, it calls `slurpFile`, which is not trap-free	no,
 std/runtime.vyrn	readFileGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesAt	no, it calls `slurpFile`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesGenAt	no, it calls `slurpGen`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	writeBytesAt	no, it calls `fdClose`	no, it calls `fdClose`
-std/runtime.vyrn	writeFileBytesV	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	appendFileBytesV	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	writeBytesAt	no, it calls `fdClose`	no, its effect set is alloc, trap
+std/runtime.vyrn	writeFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
+std/runtime.vyrn	appendFileBytesV	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	writeStdoutV	no, it calls `load64`	no, it calls `load64`
-std/runtime.vyrn	renameAt	no, it calls `load64`	no, it calls `load64`
+std/runtime.vyrn	renameAt	no, it calls `load64`	no, its effect set is alloc, trap
 std/runtime.vyrn	onPath	no, it calls `load64`	no, it calls `load64`
 std/runtime.vyrn	isDirAt	no, it calls `load8`	no, its effect set is alloc, trap
 std/runtime.vyrn	makeDirAt	no, it calls `onPath`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	removeAt	no, it calls `onPath`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	statAt	no, it calls `load8`	no, its effect set is alloc, trap
-std/runtime.vyrn	fsyncAt	no, it calls `fdSync`	no, it calls `fdSync`
+std/runtime.vyrn	fsyncAt	no, it calls `fdSync`	no, its effect set is alloc, trap
 std/runtime.vyrn	readdirBlob	no, it calls `fdReaddir`	no, its effect set is alloc, trap
 std/runtime.vyrn	strCopy	no, it calls `copy`	no, its effect set is alloc, trap
 std/runtime.vyrn	splitNames	no, it calls `load8`	no, its effect set is alloc, trap
@@ -6143,8 +6144,8 @@ std/runtime.vyrn	readFileV	no, it calls `readFileAt`, which is not trap-free	no,
 std/runtime.vyrn	readFileGenV	no, it calls `readFileGenAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesV	no, it calls `readFileBytesAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	readFileBytesGenV	no, it calls `readFileBytesGenAt`, which is not trap-free	no, its effect set is alloc, trap
-std/runtime.vyrn	renameFileV	no, it calls `renameAt`, which is not trap-free	no, `from` is String, no integer, Float32, Bool, record of them or read array of either
-std/runtime.vyrn	fsyncFileV	no, it calls `fsyncAt`, which is not trap-free	no, `path` is String, no integer, Float32, Bool, record of them or read array of either
+std/runtime.vyrn	renameFileV	no, it calls `renameAt`, which is not trap-free	no, its effect set is alloc, trap
+std/runtime.vyrn	fsyncFileV	no, it calls `fsyncAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	makeDirV	no, it calls `makeDirAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	removeDirV	no, it calls `removeAt`, which is not trap-free	no, its effect set is alloc, trap
 std/runtime.vyrn	removeFileV	no, it calls `removeAt`, which is not trap-free	no, its effect set is alloc, trap
