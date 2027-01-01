@@ -41,3 +41,54 @@ jobs:
           cache-on-failure: true
       - name: Examples and native suites
         run: bash scripts/ci/quick.sh
+  # `vyrn` itself on Windows on ARM: what a release builds there, and its suites.
+  itself:
+    name: vyrn on windows-11-arm
+    runs-on: windows-11-arm
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_LTO: "off"
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: |
+            compiler
+            compiler/vyrn-lsp
+          shared-key: itself
+          cache-on-failure: true
+      - name: The install script
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1
+      - name: Build
+        run: |
+          cd compiler
+          cargo build --release --locked -p vyrn-cli
+          cargo build --release --locked --manifest-path vyrn-lsp/Cargo.toml
+      - name: The release's own check
+        run: |
+          set -eu
+          PATH="$PATH:/c/Program Files/7-Zip"
+          stage=vyrn-aarch64-windows
+          mkdir $stage && cp compiler/target/release/vyrn.exe compiler/vyrn-lsp/target/release/vyrn-lsp.exe $stage/
+          cp -r std web $stage/ && 7z a $stage.zip $stage > /dev/null && mkdir smoke && cd smoke && 7z x ../$stage.zip > /dev/null
+          printf 'import { print } from "std/io"\nimport { toUpper } from "std/strings"\n\nfn main() -> Int64 {\n    print(toUpper("hello"))\n    return 0\n}\n' > hello.vyrn
+          test "$($stage/vyrn.exe run hello.vyrn)" = HELLO
+          $stage/vyrn.exe fmt --check hello.vyrn
+          $stage/vyrn.exe build hello.vyrn --target wasm -o hello.wasm
+          node --version
+          body='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}'
+          printf 'Content-Length: %d\r\n\r\n%s' "${#body}" "$body" | $stage/vyrn-lsp.exe | grep -q '"capabilities"'
+          ls -l ../$stage.zip
+      - name: Suites
+        run: |
+          compiler/target/release/vyrn.exe update --locked || true
+          cd compiler
+          cargo test --release --locked --no-fail-fast -p vyrn-cli -p vyrn-codegen -p vyrn-lower -p vyrn-frontend -p vyrn-x64

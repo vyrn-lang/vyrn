@@ -22,6 +22,8 @@ else
   ln -sfn "$root/examples" "$out/run/examples"
   ln -sfn "$root/std" "$out/run/std"
 fi
+# The tools `vyrn.lock` pins, for what clang builds.
+"$real" update --locked || true
 one() {
   n=$1 o=$out/$1$x
   "$real" build --quick "$root/examples/$n.vyrn" -o "$o" > "$o.log" 2>&1 || {
