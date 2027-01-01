@@ -1048,7 +1048,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
             // `schemaOf<T>()` lowers through the literal the checker expanded
             // for it, and has no arguments of its own to walk.
-            Expr::Call { name, .. } if name == "schemaOf" => {
+            Expr::Call {
+                name,
+                form: CallForm::Plain,
+                ..
+            } if name == "schemaOf" => {
                 if let Some(lit) = self.expansions.schema_at(e) {
                     facts_expr(lit, locals, self);
                 }
@@ -1114,7 +1118,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         } = e
         {
             self.dispatched(e, name, args, form);
-            if let Some((role, a)) = argument_role(name).zip(args.first()) {
+            let row = match form {
+                CallForm::Protocol(p) => vyrn_frontend::prelude::named_row(p, name),
+                _ => None,
+            };
+            if let Some((role, a)) = argument_role(row.unwrap_or(name)).zip(args.first()) {
                 self.argument_member(role, a);
             }
             // A named projection is the same site as `x[i]` under

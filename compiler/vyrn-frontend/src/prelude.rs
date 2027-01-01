@@ -410,8 +410,17 @@ pub enum LayoutPart {
 /// Whether the language gives `ty` a method `name`: a protocol that declares
 /// one has a built-in impl for it.
 pub fn gives(ty: &Type, name: &str) -> bool {
+    given_by(&[], ty, name).is_some()
+}
+
+/// The protocol by which the language gives `ty` a method `name` ([`gives`]), of those
+/// `declared`, a program's protocols, does not replace by name.
+pub fn given_by(declared: &[ProtocolDecl], ty: &Type, name: &str) -> Option<&'static str> {
     let method = |m: &Member| m.name == name && m.result_cap.is_none();
-    (PROTOCOLS.iter()).any(|p| p.members.iter().any(method) && built_in(p.name, ty))
+    (PROTOCOLS.iter())
+        .find(|p| p.members.iter().any(method) && built_in(p.name, ty))
+        .filter(|p| !declared.iter().any(|d| d.name == p.name))
+        .map(|p| p.name)
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
@@ -2027,6 +2036,12 @@ pub fn builtins() -> &'static [Builtin] {
     ROWS.get_or_init(table)
 }
 
+/// Whether `name` is a built-in or one of the program's `intrinsics`, called by that name,
+/// `name(x)`: a method's row has an internal spelling (`@push`), which no member shares.
+pub fn plain_row(name: &str, intrinsics: &[Function]) -> bool {
+    !name.starts_with('@') && (builtin(name).is_some() || intrinsics.iter().any(|f| f.name == name))
+}
+
 /// The row a call site's name keys, in constant time: every call expression
 /// asks.
 pub fn builtin(name: &str) -> Option<&'static Builtin> {
@@ -2116,6 +2131,12 @@ pub fn surface_of(internal: &str) -> Option<&'static str> {
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
     declared.or_else(|| row_role(internal).map(|role| role.member(0)))
+}
+
+/// The row that answers `x::protocol.name(..)` for a type with no impl of its own.
+pub fn named_row(protocol: &str, name: &str) -> Option<&'static str> {
+    let is = |role: Role| role.name() == protocol && role.member(0) == name;
+    (ROLE_ROWS.iter().find(|&&(role, _)| is(role))).map(|&(_, row)| row)
 }
 
 /// The row the role member whose linked name is `f` answers: the impl

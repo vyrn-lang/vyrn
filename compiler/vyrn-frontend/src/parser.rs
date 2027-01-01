@@ -4260,7 +4260,7 @@ impl<'a> Build<'a> {
                 self.exprs_to_paren(&mut args);
                 Expr::Call {
                     id,
-                    form: CallForm::Protocol(protocol),
+                    form: CallForm::Protocol(protocol.into()),
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4315,16 +4315,16 @@ impl<'a> Build<'a> {
                 let n = args.len() - 1;
                 let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
-                // bound.
-                let form = match args.first() {
+                // bound, so it keeps the written name.
+                let (form, name) = match args.first() {
                     Some(Expr::Var { name: f, .. }) if self.consts.has(f, true) => {
                         let Expr::Var { name: f, .. } = args.remove(0) else {
                             unreachable!("matched as a variable above")
                         };
-                        CallForm::Static(f)
+                        (CallForm::Static(f), wrote)
                     }
-                    _ if args.len() > n => CallForm::Method,
-                    _ => CallForm::Plain,
+                    _ if args.len() > n => (CallForm::Method, name),
+                    _ => (CallForm::Plain, name),
                 };
                 Expr::Call {
                     id,

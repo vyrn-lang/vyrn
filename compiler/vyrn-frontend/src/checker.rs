@@ -2936,6 +2936,16 @@ impl<'a> Checker<'a> {
         (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
     }
 
+    /// Whether the module being checked is the home of the protocol `name`, or imports it.
+    fn reaches_protocol(&self, name: &str) -> bool {
+        let here = self.frame.borrow();
+        let root = &self.spellings.root;
+        (self.protocols.iter().find(|d| d.name == name)).is_some_and(|d| {
+            let home = d.module.as_deref().unwrap_or(root);
+            (self.spellings).reaches(here.here.as_deref().unwrap_or(root), home)
+        })
+    }
+
     /// Whether `ty` implements `protocol`, an implied impl included, which the
     /// record then asks for ([`crate::implied`]).
     fn has_impl(&self, protocol: &str, ty: &Type) -> bool {
@@ -8393,11 +8403,21 @@ impl<'a> Checker<'a> {
         // `recv::P.name(..)` names its callee: no binding, builtin or
         // function answers for it.
         if let CallForm::Protocol(p) = form {
-            let ty = Type::Named(p.clone().into());
-            let owned =
-                (self.home_of(&ty)).and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
+            let owned = (self.owned.by.contains_key(name))
+                .then(|| self.home_of(&Type::Named(p.clone())))
+                .flatten()
+                .and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
             let Some((callee, key)) = owned else {
-                return self.method_call(name, Some(p), args, scope, expected, fn_ret, line);
+                // `x::Show.toString()` is typed as `x.toString()` is.
+                let ours = crate::prelude::protocol_named(self.protocols, p).is_some();
+                let row = crate::prelude::named_row(p, name).filter(|_| ours && !args.is_empty());
+                return match row {
+                    Some(row) => {
+                        let call = (args, true);
+                        self.call_declared(row, call, written, line, scope, expected, fn_ret)
+                    }
+                    None => self.method_call(name, Some(p), args, scope, expected, fn_ret, line),
+                };
             };
             self.owned_method(callee, &key, name, line)?;
             let short = self.shorter(callee, args.len());
@@ -8543,6 +8563,21 @@ impl<'a> Checker<'a> {
             self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
+        // A built-in function of the same name is no candidate for a dot call that a
+        // protocol's member answers.
+        if *form == CallForm::Method
+            && written.is_empty()
+            && self.protocol_methods.contains(name)
+            && crate::prelude::plain_row(name, self.intrinsics)
+        {
+            let recv = self.receiver(&args[0], scope, fn_ret)?;
+            // The language's own member of the type is the built-in: `"x".bytes()`.
+            let own = crate::prelude::gives(&crate::types::resolved(&recv, self), name)
+                && self.protocol_methods.get(name).nth(1).is_none();
+            if !own && self.calls_method(name, dot, Some(&recv)) {
+                return self.method_call(name, None, args, scope, expected, fn_ret, line);
+            }
+        }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
     }
 
@@ -8674,6 +8709,13 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let ty = self.receiver(recv, scope, fn_ret)?;
+        // A parameter has the members of its bounds alone.
+        if let Some(t) = param_head(&ty) {
+            let bound = |p: &str| Some(p) != role && self.param_has_bound(t, p);
+            if !self.protocol_methods.get(member).any(|(p, _)| bound(p)) {
+                return Ok(None);
+            }
+        }
         let here = self.frame.borrow();
         let answers = self.impls.answers_dot(&ty, member, self)
             && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);
@@ -8845,7 +8887,7 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Type, Diagnostic> {
         let mut candidates: Vec<_> = self.protocol_methods.get(name).collect();
-        let written = receiver_text(args.first());
+        let written = || receiver_text(args.first());
         if let Some(p) = via {
             candidates.retain(|(q, _)| *q == p);
             if candidates.is_empty() {
@@ -8857,7 +8899,7 @@ impl<'a> Checker<'a> {
                     false => cerr!(
                         line,
                         ProtocolCallUnknown,
-                        recv = written,
+                        recv = written(),
                         protocol = p,
                         name
                     ),
@@ -8890,6 +8932,31 @@ impl<'a> Checker<'a> {
             Some(base) => (base, Some(recv)),
             None => (recv, None),
         };
+        // The language's own member of a type is the member, and a protocol this module
+        // reaches may not take its name silently. A narrowed type's own impl may: it comes
+        // before its base's members.
+        if via.is_none() && candidates.len() > 1 && param_head(&recv).is_none() {
+            if let Some(own) = crate::prelude::given_by(self.protocols, &recv, name) {
+                let key = crate::types::type_key(&recv);
+                let other = (candidates.iter()).find(|(p, _)| {
+                    *p != own
+                        && key.as_ref().is_some_and(|k| self.implements(p, k))
+                        && self.reaches_protocol(p)
+                });
+                if let Some((p, _)) = other {
+                    let protocols = format!("{own}, {p}");
+                    return Err(cerr!(
+                        line,
+                        AmbiguousImpl,
+                        name,
+                        recv = written(),
+                        first = own,
+                        protocols
+                    ));
+                }
+                candidates.retain(|(p, _)| *p == own);
+            }
+        }
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -8916,7 +8983,7 @@ impl<'a> Checker<'a> {
                                 line,
                                 AmbiguousBound,
                                 name,
-                                recv = written,
+                                recv = written(),
                                 first = bounded[0].0,
                                 protocols = bounded
                                     .iter()
@@ -8936,7 +9003,7 @@ impl<'a> Checker<'a> {
                         line,
                         AmbiguousImpl,
                         name,
-                        recv = written,
+                        recv = written(),
                         first = matching[0].0,
                         protocols = matching
                             .iter()
@@ -9233,7 +9300,8 @@ impl<'a> Checker<'a> {
             let recv = receiver_text(args.first());
             return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
         }
-        if matches!(name, "assert" | "assertEq")
+        if !dot
+            && matches!(name, "assert" | "assertEq")
             && self
                 .resolve_fn(name)
                 .is_some_and(|d| self.functions[d.index()].caller_line)
@@ -9783,7 +9851,9 @@ impl<'a> Checker<'a> {
         let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
             .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
             .flatten();
-        if self.calls_method(name, dot, recv.as_ref()) {
+        // A member takes no type argument, so `schemaOf<T>()` is the built-in.
+        let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
+        if !built_in && self.calls_method(name, dot, recv.as_ref()) {
             return self.method_call(name, None, args, scope, expected, fn_ret, line);
         }
 
