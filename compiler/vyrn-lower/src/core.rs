@@ -5461,6 +5461,9 @@ impl<'a> Builder<'a> {
                         let ([t], []) = self.body.speech().say([&t], []);
                         let refusal = rule!(ForNeedsIterable, t);
                         self.body.mistyped.push(Said::of(*line, iter, refusal));
+                    } else {
+                        // What is wrong with the container says so itself.
+                        self.val(iter, out)?;
                     }
                     return gap("a `for` over what no loop walks", *line);
                 };
