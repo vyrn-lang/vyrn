@@ -12287,7 +12287,7 @@ impl<'p, 'm> FenceCx<'p, 'm> {
         let (calls, owned) = calls(body, self.through, self.fns, &self.owned);
         let mut calls: Vec<Name> = calls.into_iter().collect();
         calls.sort_unstable();
-        let impure = match touches_globals(&f.params, body, &self.globals) {
+        let impure = match touches_globals(&f.params, body, &self.globals, self.through) {
             true => Some("reads or writes module state".to_string()),
             false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
         };
@@ -12415,18 +12415,25 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
 
 /// Whether `f` reads or writes a global no local of the same name shadows.
 /// Conservative: a name shadowed in one scope and global in another counts.
-fn touches_globals(params: &[Param], body: &Block, globals: &HashSet<String>) -> bool {
+fn touches_globals(
+    params: &[Param],
+    body: &Block,
+    globals: &HashSet<String>,
+    through: &NodeSet,
+) -> bool {
     if globals.is_empty() {
         return false;
     }
     let params: HashSet<String> = params.iter().map(|p| p.name.to_string()).collect();
-    global_ref_block(body, globals, &params)
+    global_ref_block(body, globals, through, &params)
 }
 
 /// A name a global answers to and no local shadows is a reference, whether
 /// read, written, dropped or called.
 struct GlobalRef<'a> {
     globals: &'a HashSet<String>,
+    /// The calls of a value of `fn` type ([`StoredFnEffects::through`]).
+    through: &'a NodeSet,
     found: bool,
 }
 
@@ -12455,8 +12462,13 @@ impl BodyVisit<'_> for GlobalRef<'_> {
         match e {
             Expr::Var { name, .. } => self.hit(name, locals),
             // Calling a fn-typed global reads it. Functions and module state
-            // share one namespace, so a declared function never collides.
-            Expr::Call { name, .. } => self.hit(name, locals),
+            // share one namespace, so a declared function never collides. A dot
+            // call may mean a member with the name of module state.
+            Expr::Call { name, form, .. }
+                if *form == CallForm::Plain || self.through.contains(&e.id()) =>
+            {
+                self.hit(name, locals)
+            }
             _ => {}
         }
         !self.found
@@ -12469,11 +12481,13 @@ impl BodyVisit<'_> for GlobalRef<'_> {
 fn global_ref_block(
     b: &Block,
     globals: &std::collections::HashSet<String>,
+    through: &NodeSet,
     local: &std::collections::HashSet<String>,
 ) -> bool {
     let mut locals = local.clone();
     let mut v = GlobalRef {
         globals,
+        through,
         found: false,
     };
     body_block(b, &mut locals, &mut v);
