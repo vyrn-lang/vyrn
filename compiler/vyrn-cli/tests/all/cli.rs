@@ -368,3 +368,30 @@ fn check_json_prints_every_diagnostic_as_one_array() {
     };
     assert!(!fixes.is_empty() && !text(&rows[0], "message").contains("fix:"));
 }
+
+/// A native build asks clang for its version once: each question is a process.
+#[cfg(unix)]
+#[test]
+fn a_native_build_asks_clang_for_its_version_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let found = vyrn_codegen::toolchain::find_clang();
+    let Some(clang) = common::require_tools("clang", "CLANG", found) else {
+        return;
+    };
+    let dir = common::scratch("clang-asked-once");
+    let (file, log, asks) = (dir.join("a.vyrn"), dir.join("log"), dir.join("clang"));
+    std::fs::write(&file, "fn main() -> Int64 {\n    return 0\n}\n").expect("write a.vyrn");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo asked >> '{}'\nexec '{}' \"$@\"\n",
+        log.display(),
+        clang.display()
+    );
+    std::fs::write(&asks, script).expect("write clang");
+    std::fs::set_permissions(&asks, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let out = (vyrn().arg("build").arg(&file).arg("-o").arg(dir.join("a")))
+        .env("CLANG", &asks)
+        .output()
+        .expect("run vyrn build");
+    assert!(out.status.success(), "{}", common::norm(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&log).expect("read log"), "asked\n");
+}

@@ -110,17 +110,15 @@ impl Native {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
 
-        let version = Command::new(clang)
-            .arg("--version")
-            .output()
-            .map_err(|e| eprintln!("error: failed to run clang ({}): {e}", clang.display()))?;
+        let version = vyrn_codegen::toolchain::version_text(clang)
+            .ok_or_else(|| eprintln!("error: failed to run clang ({})", clang.display()))?;
         let mut key = Vec::new();
         let mut part = |b: &[u8]| {
             key.extend((b.len() as u64).to_le_bytes());
             key.extend(b);
         };
         part(b"vyrn native cache 2");
-        part(&version.stdout);
+        part(&version);
         part(w2c.version.as_bytes());
         part(&read(&simde.join("simde").join("simde-common.h"))?);
         part(flags.join("\n").as_bytes());
