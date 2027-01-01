@@ -1,7 +1,7 @@
 // Turns that run at once would print in any order.
 
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     parallel i in Cpu.threads().lanes(3) {

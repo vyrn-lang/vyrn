@@ -1,24 +1,26 @@
 import { Nat } from "std/logic"
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 protocol Combine {
     fn combine(self, other: Self) -> Self
     theorem assoc(a: Self, b: Self, c: Self)
-    where a.combine(b).combine(c) == a.combine(b.combine(c))
+        where a.combine(b).combine(c) == a.combine(b.combine(c))
 }
 
 impl Combine for Nat {
     fn combine(self, other: Nat) -> Nat {
         return self + other
     }
+
     theorem assoc {
-        simp(Nat.combine) ring
+        simp(Nat.combine)
+        ring
     }
 }
 
 /// Holds for every type with `Combine`, because each proved `assoc`.
 theorem regroup<T: Combine>(a: T, b: T, c: T, d: T)
-where a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d))) {
+        where a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d))) {
     simp(T.assoc)
 }
 

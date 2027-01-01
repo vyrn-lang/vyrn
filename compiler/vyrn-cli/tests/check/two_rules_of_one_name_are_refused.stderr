@@ -1,0 +1,1 @@
+two_rules_of_one_name_are_refused.vyrn:2:0: `Seats.count` has two rules or a rule and a field named `some`, and a failure names one: give the rule a name of its own

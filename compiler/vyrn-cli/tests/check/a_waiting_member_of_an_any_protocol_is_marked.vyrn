@@ -1,5 +1,5 @@
 // One type that enters waits, so each call is marked; where none does, a mark is kept.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 protocol Handler {
     fn handle(self, n: Int64) -> Int64

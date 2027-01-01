@@ -93,7 +93,7 @@ fn settled<T>(t: consume Task<T>) -> Option<T>
 
 Waits for `t` to end: its result, or `None` when it was cancelled or a trap
 ended it. A trap ends one task alone only if the program serves
-(`std/serve`) or a page calls it; elsewhere it ends the program.
+(`std/web/server`) or a page calls it; elsewhere it ends the program.
 
 ## runningTask
 

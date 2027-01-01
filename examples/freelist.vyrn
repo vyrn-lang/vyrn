@@ -1,16 +1,24 @@
 // A slab reuses what it reclaims.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 type Node = { value: Int64, next: Option<Handle<Node>> }
 
 fn sum(s: Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
-    return match o { Some(h) => s[h].value + sum(s, s[h].next), None => 0 }
+    return match o {
+        Some(h) => s[h].value + sum(s, s[h].next),
+        None => 0,
+    }
 }
+
 fn freeList(s: modify Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
-    return match o { Some(h) => freeNode(s, h), None => 0 }
+    return match o {
+        Some(h) => freeNode(s, h),
+        None => 0,
+    }
 }
+
 fn freeNode(s: modify Slots<Node>, h: Handle<Node>) -> Int64 {
     let tail = s[h].next.copy()
     s.remove(h)

@@ -44,11 +44,19 @@ fn width<T: Bytes>(v: T) -> Int64 { return v.byteLength() }
 
 fn main() -> Int64 {
     print("\{product(3, 4)} \{total(3, 4)} \{gap(3, 4)} \{same(3, 4)} \{before(3, 4)}")
-    print("\{product(1.5, 4.0)} \{total(1.5, 4.0)} \{gap(1.5, 4.0)} \{same(1.5, 4.0)} \{before(1.5, 4.0)}")
+    print(
+        "\{product(1.5, 4.0)} \{total(1.5, 4.0)} \{gap(1.5, 4.0)} \{same(1.5, 4.0)} \{before(1.5, 4.0)}",
+    )
     let a = V { x: 3 }
     let b = V { x: 4 }
-    print("\{product(a, b).x} \{total(a, b).x} \{gap(a, b).x} \{same(a, b)} \{before(a, b)} \{extent(a)}")
-    print("\{total("ab", "cd")} \{same("ab", "cd")} \{before("ab", "cd")} \{twin("ab")} \{width("abc")}")
-    print("\{text(3)} \{text("s")} \{text(true)} \{extent([1, 2])} \{steps([1, 2, 3])} \{good(Some(3))}")
+    print(
+        "\{product(a, b).x} \{total(a, b).x} \{gap(a, b).x} \{same(a, b)} \{before(a, b)} \{extent(a)}",
+    )
+    print(
+        "\{total("ab", "cd")} \{same("ab", "cd")} \{before("ab", "cd")} \{twin("ab")} \{width("abc")}",
+    )
+    print(
+        "\{text(3)} \{text("s")} \{text(true)} \{extent([1, 2])} \{steps([1, 2, 3])} \{good(Some(3))}",
+    )
     return 0
 }

@@ -1,5 +1,5 @@
-//! The contract-export generators (`std/connect`, `std/openapi`,
-//! `std/graphql`), run through the `vyrn` binary over a fixture contract.
+//! The contract-export generators (`std/web/connect-rpc`, `std/web/openapi`,
+//! `std/web/graphql`), run through the `vyrn` binary over a fixture contract.
 //!
 //! The generator cache is disabled so a stale entry never masks a regression.
 
@@ -111,21 +111,21 @@ export fn shape() -> Shape {
 }
 "#;
 
-const CONNECT_SERVER_ROOT: &str = r#"import { connectServer } from "std/connect"
+const CONNECT_SERVER_ROOT: &str = r#"import { connectServer } from "std/web/connect-rpc"
 import { connectHandle } from connectServer("./contract")
 fn main() -> Int64 {
     return 0
 }
 "#;
 
-const CONNECT_CLIENT_ROOT: &str = r#"import { connectClient } from "std/connect"
+const CONNECT_CLIENT_ROOT: &str = r#"import { connectClient } from "std/web/connect-rpc"
 import { getUser } from connectClient("./contract")
 fn main() -> Int64 {
     return 0
 }
 "#;
 
-const OA_ROOT: &str = r#"import { openapi } from "std/openapi"
+const OA_ROOT: &str = r#"import { openapi } from "std/web/openapi"
 import { openapiJson } from openapi("./contract")
 fn main() -> Int64 {
     print(openapiJson())
@@ -134,7 +134,7 @@ fn main() -> Int64 {
 import { print } from "std/io"
 "#;
 
-const GQL_ROOT: &str = r#"import { sdl } from "std/graphql"
+const GQL_ROOT: &str = r#"import { sdl } from "std/web/graphql"
 import { sdlText } from sdl("./contract")
 fn main() -> Int64 {
     print(sdlText())

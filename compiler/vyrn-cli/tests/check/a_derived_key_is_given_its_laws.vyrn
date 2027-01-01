@@ -1,7 +1,7 @@
 // A record and a union whose `==` and `hash` are derived are given
 // `LawfulEq` and `LawfulHash` by the protocols' own proofs: neither impl
 // writes one.
-import { LawfulEq, LawfulHash } from "std/lawful"
+import { LawfulEq, LawfulHash } from "std/logic/lawful-equality"
 
 type Point = { x: Int64, name: String }
 

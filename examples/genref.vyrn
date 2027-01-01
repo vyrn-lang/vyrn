@@ -1,6 +1,6 @@
-// Generational handles from `std/slots`.
+// Generational handles from `std/collections/slots`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 fn bump(nums: modify Slots<Int64>, h: Handle<Int64>) -> Int64 {

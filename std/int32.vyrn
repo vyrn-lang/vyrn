@@ -1,4 +1,0 @@
-/// The home of `Int32`: its methods are those of every size, in `std/int64`.
-
-/// A whole number from -2,147,483,648 to 2,147,483,647.
-export intrinsic type Int32

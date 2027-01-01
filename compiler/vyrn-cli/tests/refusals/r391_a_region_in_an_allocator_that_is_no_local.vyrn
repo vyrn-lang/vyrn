@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Bump } from "std/places"
+import { Bump } from "std/allocators"
 
 let mut shared = Bump.of(1000)
 

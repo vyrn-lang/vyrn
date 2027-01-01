@@ -1,6 +1,6 @@
 import { Gpu } from "std/gpu"
-import { Ink, Pixel, Placed, Renderer, ink } from "std/scene"
-import { Vec4, vec3, vec4 } from "std/vector"
+import { Ink, Pixel, Placed, Renderer, ink } from "std/graphics/scene"
+import { Vec4, vec3, vec4 } from "std/graphics/vector"
 
 type Corner = { at: Vec4, across: Float32 }
 

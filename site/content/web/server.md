@@ -58,7 +58,7 @@ A type describes the JSON a request may contain:
 
 [webnotes](../../guide/webnotes.vyrn)
 
-1. `where value.byteLength` The rule for the text: 1 to 80 bytes.
+1. `where 0 < value.byteLength <= 80` The rule for the text: 1 to 80 bytes.
 2. `let mut notes` A variable of the module. It keeps its value between requests and is lost when the server stops.
 3. `fromJson<NewNote>` Reads the body and checks the rule.
 4. `Invalid(issues)` The client receives the list of problems.
@@ -67,12 +67,12 @@ A type describes the JSON a request may contain:
 $ curl localhost:8080/notes -d '{"text":"buy milk"}'
 {"id":1,"text":"buy milk"}
 $ curl localhost:8080/notes -d '{"text":""}'
-[{"key":"validate","path":"text","message":"validation failed for `NewNote.text`"}]
+[{"path":"text","rule":"NewNote.text","values":{"minLength":1,"maxLength":80}}]
 ```
 
 ## Forms and uploads {#forms}
 
-`formOf` from [std/forms](/docs/std/forms.html) reads the fields and files of an HTML form:
+`formOf` from [std/web/forms](/docs/std/web/forms.html) reads the fields and files of an HTML form:
 
 [webupload](../../guide/webupload.vyrn)
 
@@ -102,7 +102,7 @@ The response contains this header:
 Set-Cookie: visits=1; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax
 ```
 
-The last three are defaults, and [std/cookies](/docs/std/cookies.html) lists the fields that change them:
+The last three are defaults, and [std/web/cookies](/docs/std/web/cookies.html) lists the fields that change them:
 
 - `HttpOnly`: scripts cannot read the cookie.
 - `Secure`: the cookie is sent over HTTPS only.
@@ -116,7 +116,7 @@ A handler can wait for another server with `await`. Other requests are handled i
 
 ```vyrn
 import { fetchText } from "std/fetch"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 
 fn handle(req: Request) -> Response {
     return match await fetchText("https://example.com/") {
@@ -144,6 +144,6 @@ If a handler panics, the client gets status 500, and the server continues with t
 
 | For | Use |
 | --- | --- |
-| smaller responses | `compressed` from [std/compress](/docs/std/compress.html) |
+| smaller responses | `compressed` from [std/web/compressed](/docs/std/web/compressed.html) |
 | request counts for Prometheus | [std/metrics](/docs/std/metrics.html) |
-| a server started from your own `main` | [std/serve](/docs/std/serve.html) |
+| a server started from your own `main` | [std/web/server](/docs/std/web/server.html) |

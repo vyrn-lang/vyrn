@@ -1,5 +1,5 @@
 // Split-module typed RPC, in process.
-import { clientInProcess } from "std/rpc"
+import { clientInProcess } from "std/web/rpc"
 import { itemsById, RpcReply, Done, Rejected, Failed } from clientInProcess("./rpcsplit/server/api")
 import { Id, Item, GetReq, ItemResult } from "./rpcsplit/shared/wire"
 import { print } from "std/io"

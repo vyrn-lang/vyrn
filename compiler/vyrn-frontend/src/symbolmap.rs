@@ -2,7 +2,7 @@
 //! CLI (`emit-gen --maps`, which wants the text) and the LSP (hover,
 //! go-to-definition and route lenses, which want the entries).
 //!
-//! `std/symbolmap` appends `export fn symbolMap<Slug>() -> String`, whose one
+//! `std/generator/symbol-map` appends `export fn symbolMap<Slug>() -> String`, whose one
 //! `return` is the whole document as a JSON string literal. The slug keeps two
 //! map-emitting modules in one program from colliding, so this reader matches
 //! the prefix. Reading is a parse, not a run, and only the tail after the last
@@ -146,7 +146,7 @@ pub fn same_file(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The shape `std/symbolmap` renders, with the tail this reader relies on.
+    /// The shape `std/generator/symbol-map` renders, with the tail this reader relies on.
     const GEN: &str = "fn stub() -> Int64 {\n    return 0\n}\n\
 /// The symbol map for this generated module.\n\
 export fn symbolMapClientApi() -> String {\n    return \"{\\\"module\\\":\\\"client(./api)\\\",\\\"symbols\\\":[{\\\"name\\\":\\\"pastesCreate\\\",\\\"origin\\\":{\\\"file\\\":\\\"server/api/pastes.vyrn\\\",\\\"line\\\":28,\\\"col\\\":15,\\\"name\\\":\\\"create\\\"},\\\"derived\\\":{\\\"kind\\\":\\\"rpc\\\",\\\"method\\\":\\\"POST\\\",\\\"path\\\":\\\"/_/pastes/create\\\",\\\"source\\\":\\\"convention\\\"}},{\\\"name\\\":\\\"PasteList\\\",\\\"origin\\\":{\\\"file\\\":\\\"shared/wire.vyrn\\\",\\\"line\\\":12,\\\"col\\\":13,\\\"name\\\":\\\"PasteList\\\"}}]}\"\n}\n";

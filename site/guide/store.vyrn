@@ -1,7 +1,7 @@
 import { env } from "std/env"
 import { print } from "std/io"
 import { S3, S3Error, S3Keys } from "std/s3"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 
 fn share(photos: S3, name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
     await photos.put(name, photo, "image/jpeg")?

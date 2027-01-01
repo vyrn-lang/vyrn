@@ -1,5 +1,5 @@
 import { assertEq, panic } from "std/assert"
-import { Bump, Places, units } from "std/places"
+import { Bump, Places, units } from "std/allocators"
 fn text(n: Int64) -> String { return "text \{n}" }
 fn boom() {
     let mut a = Bump.of(units(100000))

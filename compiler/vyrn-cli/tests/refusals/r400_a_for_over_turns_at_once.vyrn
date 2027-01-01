@@ -1,6 +1,6 @@
 // `for` always runs its turns one after another; `parallel` runs them at once.
 
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut xs = [1, 2, 3]

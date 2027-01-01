@@ -235,6 +235,11 @@ pub fn validation(name: &str, record_base: bool) -> String {
     }
 }
 
+/// [`validation_of`] where the rule `rule` of the declaration is the one that failed.
+pub fn validation_of_rule(decl: &TypeDecl, rule: &str) -> String {
+    format!("{}: `{rule}`", validation(decl.written(), false))
+}
+
 /// Returns what a failed parameter `where` clause says, naming the parameter
 /// and its function as [`validation`] names a type.
 pub fn clause(func: &str, param: &str) -> String {
@@ -258,7 +263,7 @@ pub fn validation_of(decl: &TypeDecl) -> String {
 }
 
 /// The wordings the compiler shares with a program, by name. `%s` is a path, which
-/// [`io_at`] fills in. `std/fs` words a program's own file errors.
+/// [`io_at`] fills in. `std/files` words a program's own file errors.
 pub const IO: &[(&str, &str)] = &[
     ("readerr", "cannot read `%s`"),
     ("listerr", "cannot list `%s`"),

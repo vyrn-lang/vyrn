@@ -3,7 +3,7 @@
 
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceArray, Kernels } from "std/kernels"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
 
 fn summed(a: DeviceArray<Int64>) -> Int64 {
     let mut sum = 0

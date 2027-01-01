@@ -1,6 +1,6 @@
 // A removed check beside a loop rule the proof cannot show at this order:
 // the search for a proof keeps the check and ends.
-import { Order, Elem, Asc, before } from "std/order"
+import { Order, Elem, Asc, before } from "std/sorting"
 
 fn small(idx: Array<Int64>, lo: Int64) -> Bool
 where value ==> all(k in 0..idx.length, idx[k] >= lo) {

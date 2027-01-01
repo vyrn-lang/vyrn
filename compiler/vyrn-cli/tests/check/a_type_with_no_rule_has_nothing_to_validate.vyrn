@@ -1,0 +1,7 @@
+// `validate` of a type that states no rule would always answer `Valid`.
+type Point = { x: Int64 }
+
+fn main() -> Int64 {
+    let p = validate<Point>(Point { x: 1 })
+    return 0
+}

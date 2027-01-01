@@ -1,4 +1,4 @@
-import { perm } from "std/perm"
+import { perm } from "std/logic/permutations"
 
 /// Each turn writes over a value, so no turn keeps the loop's rule.
 fn fill(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) {

@@ -1,5 +1,5 @@
 import { Gpu } from "std/gpu"
-import { Kernels } from "std/kernels"
+import { Kernels } from "std/gpu/kernels"
 
 let mut heights: Array<Int64> = [1, 2, 3]
 

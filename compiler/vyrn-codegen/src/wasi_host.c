@@ -95,7 +95,7 @@ struct w2c_vyrn__wait {
 };
 static struct w2c_vyrn__wait g_vyrn__wait;
 
-/* The worker instances of `std/par`, `vyrn_par`. */
+/* The worker instances of `std/parallel`, `vyrn_par`. */
 struct w2c_vyrn__par {
     int unused;
 };
@@ -978,9 +978,9 @@ static void leave_c(void) {}
 #endif
 
 #ifdef VYRN_PAR
-/* The worker instances of `std/par`, as `vyrn-cli/src/workers.rs` runs them:
+/* The worker instances of `std/parallel`, as `vyrn-cli/src/workers.rs` runs them:
    threads that each hold an instance of the module. A job and its result cross
-   as images, the bytes `std/par` lays out. Only the turns of a loop that reach no
+   as images, the bytes `std/parallel` lays out. Only the turns of a loop that reach no
    allocator run in one memory (`hostTurns`). */
 #ifdef _WIN32
 static SRWLOCK g_board = SRWLOCK_INIT;

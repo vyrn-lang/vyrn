@@ -12,11 +12,23 @@ fn main() -> Int64 {
     let ok: Option<Age> = Some(rt(21))
     let good: Result<Age, String> = Ok(rt(22))
     let bad: Result<String, Age> = Err(rt(23))
-    print(match ok { Some(a) => a, None => 0 })
-    print(match good { Ok(a) => a, Err(e) => 0 })
-    print(match bad { Ok(s) => 0, Err(a) => a })
+    print(match ok {
+        Some(a) => a,
+        None => 0,
+    })
+    print(match good {
+        Ok(a) => a,
+        Err(e) => 0,
+    })
+    print(match bad {
+        Ok(s) => 0,
+        Err(a) => a,
+    })
 
     let no: Option<Age> = Some(rt(5))
-    print(match no { Some(a) => a, None => 0 })
+    print(match no {
+        Some(a) => a,
+        None => 0,
+    })
     return 0
 }

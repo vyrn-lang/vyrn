@@ -1,6 +1,6 @@
 // `views` names what a window cannot show in a component, each at its line.
 import { AppPage } from "std/desktop"
-import { views } from "std/desktop-views"
+import { views } from "std/desktop/components"
 import { tasks, vyxCss } from views("./a_window_shows_part_of_css")
 
 fn main() -> Int64 {

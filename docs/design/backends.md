@@ -22,7 +22,7 @@ What sits above the emitter and still assumes wasm32:
 
 - Address arithmetic in the core. core.rs part_at lowers load32At and
   store64At to base plus an offset typed IntN { bits: 32 }. [V]
-- std/mem.vyrn: every address is Int32, with the comment "An address is an
+- std/runtime/memory.vyrn: every address is Int32, with the comment "An address is an
   Int32 because the route is wasm32"; memorySize and grow count 64 KiB pages;
   the host imports are WASI preview1 with i32 pointers. [V]
 - std/runtime.vyrn (1,896 lines): malloc traps past 2^31 and past 2^32-1;
@@ -224,7 +224,7 @@ level 3 takes !prof.
 
 ## 5. Preparation that shrinks the wasm surface, one track each
 
-1. A pointer-width address type in std/mem and std/runtime: an Addr name
+1. A pointer-width address type in std/runtime/memory and std/runtime: an Addr name
    for the Int32 addresses, the header fields, and part_at's IntN 32. Moves
    the width to one fact; deletes the "because the route is wasm32" comment.
    Licence: wasm manifest byte-identical, corpus diff. On wasm it changes

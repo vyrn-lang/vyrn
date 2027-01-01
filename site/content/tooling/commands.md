@@ -12,7 +12,7 @@ order: 1
 | `vyrn run app.vyrn` | compiles and runs a program. Arguments after the file go to the program |
 | `vyrn check app.vyrn` | reports errors without running. `--json` prints them as JSON, for scripts |
 | `vyrn test app.vyrn` | runs the [tests](/tooling/testing.html) |
-| `vyrn fmt` | formats the files. `--check` reports unformatted ones and changes nothing, for CI |
+| `vyrn fmt` | formats the files by the [rules](#format) of the project. `--check` reports unformatted ones and changes nothing, for CI |
 | `vyrn dev` | serves a web project and reloads the page after each save |
 
 In a [project](/tooling/projects.html), the file name can be left out. `vyrn help` lists all commands, and `vyrn help build` describes one.
@@ -38,6 +38,39 @@ Variables and functions stay until you leave. These commands start with a colon:
 | `:quit` | leaves |
 
 `it` is the last value. `:help` lists the other commands.
+
+## Format {#format}
+
+`vyrn fmt` keeps your line breaks and breaks a line that is over 100 columns. A project sets other rules in `vyrn.json`:
+
+```json
+{
+    "format": {
+        "lineWidth": 120,
+        "indent": 2
+    }
+}
+```
+
+| Rule | Value |
+| --- | --- |
+| `lineWidth` | the column a line breaks at. Default: `100` |
+| `indent` | the spaces of a level, or `"tab"`. Default: `4` |
+| `lineBreaks` | `"keep"` leaves your line breaks, `"fit"` joins what fits on a line. Default: `"keep"` |
+| `trailingComma` | `false` removes the comma after the last item of a list on several lines |
+| `shortBodies` | `false` opens each body, also one with a single statement |
+| `braceOnOwnLine` | `true` puts the `{` after a header of several lines on its own line |
+| `blankLines` | `false` adds no blank line around a long declaration |
+| `mostPerLine` | the most items on a line, for example `{ "parameters": 3 }` |
+| `skip` | the files to leave alone, for example `["generated/**"]` |
+
+`// fmt: skip` above a statement or a declaration keeps its text:
+
+```vyrn
+// fmt: skip
+let identity = [1, 0,
+                0, 1]
+```
 
 ## Build {#output}
 

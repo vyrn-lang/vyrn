@@ -253,7 +253,7 @@ fn serve(
 }
 
 /// The WASI errno for a read or a listing of `resolved` that failed, which
-/// `std/fs` makes a `FileError` of. A resolver answers with text alone, so the
+/// `std/files` makes a `FileError` of. A resolver answers with text alone, so the
 /// errno comes from what it serves beside it.
 fn why_unread(inputs: &GenInputs<'_>, resolved: &str, mode: i32) -> i32 {
     const ILSEQ: i32 = 25;
@@ -440,7 +440,7 @@ fn returns_code(f: &Function) -> bool {
     f.ret == Type::Named("Code".into())
 }
 
-/// Whether `f` is a translator of `std/fncode`.
+/// Whether `f` is a translator of `std/generator/checked-code`.
 fn translates(f: &Function, p: &Program) -> bool {
     named(&f.ret, p) == Some("Translation")
 }
@@ -2052,7 +2052,7 @@ fn store_artifact(dir: &std::path::Path, key: &str, module: &wasmtime::Module) {
 /// A step is one statement, and wasmtime spends one fuel per wasm
 /// instruction, so the mapping is biased loose: whatever runs within the step
 /// budget runs within this one. Measured fuel per step over
-/// every generator in the repo ranges from 74 (`std/i18n`) to 411 (`std/rpc`);
+/// every generator in the repo ranges from 74 (`std/i18n`) to 411 (`std/web/rpc`);
 /// 1,000 per step plus a flat 1M leaves ~2.4x margin. One statement can copy
 /// unbounded bytes, so this is a margin, not a proof. The default budget burns
 /// out in about 0.7 s.
@@ -2156,7 +2156,7 @@ struct Prepared {
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
-/// Links the host of `std/par` for a generator, which has one worker: the module then runs every
+/// Links the host of `std/parallel` for a generator, which has one worker: the module then runs every
 /// job itself.
 #[cfg(feature = "host")]
 fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {

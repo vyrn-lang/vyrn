@@ -317,7 +317,7 @@ function registerRun(context, vsc, lspState) {
         }
       }
 
-      // "▶ Run dev server": shown ONLY on a dev-server entry — a root that imports `std/rpc`
+      // "▶ Run dev server": shown ONLY on a dev-server entry — a root that imports `std/web/rpc`
       // and has an `rpcServer(...)` call site (`vyrn/isDevEntry`). It sits above `fn main`,
       // or on line 1 if there is none.
       if (await ask("vyrn/isDevEntry")) {

@@ -40,7 +40,7 @@
 /// }
 /// ```
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { emit, JBool, JNull, JsonNumber, JNum, JObj, JStr, JsonField } from "std/json"
 import { assertEq, panic } from "std/assert"
 
@@ -240,7 +240,10 @@ export fn planText() -> String {
         JsonField { key: "only", value: JBool(asked.only) },
         JsonField { key: "attempts", value: JNum(JsonNumber.of(asked.attempts)) },
         JsonField { key: "runs", value: JNum(JsonNumber.of(asked.runs)) },
-        JsonField { key: "timeout", value: JNum(JsonNumber.of((asked.timeout ?? Duration.nanos(0)).atLeastMillis())) },
+        JsonField {
+            key: "timeout",
+            value: JNum(JsonNumber.of((asked.timeout ?? Duration.nanos(0)).atLeastMillis())),
+        },
     ]))
 }
 
@@ -292,6 +295,9 @@ test "marks change the plan in source order" {
     planWith(SkipIf { when: false, reason: "no" })
     planWith(AfterEach)
     planWith(Timeout { limit: Duration.millis(50) })
-    assertEq(planText(), "{\"phase\":\"after each\",\"skip\":null,\"todo\":false,\"fails\":false,\"only\":false,\"attempts\":3,\"runs\":1,\"timeout\":50}")
+    assertEq(
+        planText(),
+        "{\"phase\":\"after each\",\"skip\":null,\"todo\":false,\"fails\":false,\"only\":false,\"attempts\":3,\"runs\":1,\"timeout\":50}",
+    )
     assertEq(planning(), false)
 }

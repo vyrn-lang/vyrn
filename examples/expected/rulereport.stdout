@@ -1,0 +1,32 @@
+  name validation failed for `SignUp.name.filled` {"path":"name","rule":"SignUp.name.filled","values":{"minLength":1}}
+  age validation failed for `SignUp.age.adult` {"path":"age","rule":"SignUp.age.adult","values":{"min":18}}
+  seats validation failed for `SignUp.seats.available` {"path":"seats","rule":"SignUp.seats.available","values":{"min":1,"max":8}}
+  password validation failed for `Password.long` {"path":"password","rule":"Password.long","values":{"minLength":12}}
+  password validation failed for `Password.digit` {"path":"password","rule":"Password.digit","values":{}}
+  tags[1] validation failed for `Tag` {"path":"tags[1]","rule":"Tag","values":{"maxLength":3}}
+   validation failed for `SignUp.inOrder` {"path":"","rule":"SignUp.inOrder","values":{}}
+valid Ann 1
+  no name SignUp.name.filled [minLength: 1]
+  no age SignUp.age.adult [min: 18]
+  ok age SignUp.age [max: 149]
+  no seats SignUp.seats.available [min: 1, max: 8]
+  no password Password.long [minLength: 12]
+  no password Password.digit [:]
+  ok tags[0] Tag [maxLength: 3]
+  no tags[1] Tag [maxLength: 3]
+  no  SignUp.inOrder [:]
+  -- name SignUp.name.filled [minLength: 1]
+  -- age SignUp.age.adult [min: 18]
+  -- age SignUp.age [max: 149]
+  -- seats SignUp.seats.available [min: 1, max: 8]
+  -- password Password.long [minLength: 12]
+  -- password Password.digit [:]
+  -- tags[] Tag [maxLength: 3]
+  --  SignUp.inOrder [:]
+  ok  Password.long [minLength: 12]
+  no  Password.digit [:]
+  name validation failed for `SignUp.name.filled` {"path":"name","rule":"SignUp.name.filled","values":{"minLength":1}}
+  age expected integer, found string {"path":"age","rule":"json.type","values":{},"text":"expected integer, found string"}
+  seats validation failed for `SignUp.seats.available` {"path":"seats","rule":"SignUp.seats.available","values":{"min":1,"max":8}}
+  tags[0] validation failed for `Tag` {"path":"tags[0]","rule":"Tag","values":{"maxLength":3}}
+   validation failed for `SignUp.inOrder` {"path":"","rule":"SignUp.inOrder","values":{}}

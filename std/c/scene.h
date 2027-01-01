@@ -1,6 +1,6 @@
 #ifndef VYRN_SCENE_H
 #define VYRN_SCENE_H
-/* Draws with shaders on the device of `std/gpu`: what `std/scene` calls in `scene.c`. */
+/* Draws with shaders on the device of `std/gpu`: what `std/graphics/scene` calls in `scene.c`. */
 #include <stdbool.h>
 #include <stdint.h>
 

@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceArray, Kernels } from "std/kernels"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
 
 /// Runs of fewer and fewer lanes, so that each may be given a buffer a longer one wrote.
 fn shrinking<D: Kernels>(dev: D) {

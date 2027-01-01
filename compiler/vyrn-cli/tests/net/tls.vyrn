@@ -1,8 +1,8 @@
 // std/tls against the server of `tests/all/net.rs`, which sends back what comes. The test writes
 // its port and its root here.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { Connection, NetError, NotTrusted, Output, Socket } from "std/net"
+import { Connection, NetError, NotTrusted, Output, Socket } from "std/sockets"
 import { join } from "std/task"
 import { TlsConnection } from "std/tls"
 

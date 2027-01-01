@@ -1,4 +1,4 @@
-import { checkContract, matchedMember, suppliesMember } from "std/contract"
+import { checkContract, matchedMember, suppliesMember } from "std/generator/contract"
 import { print } from "std/io"
 
 fn noSchema() -> Schema {
@@ -35,7 +35,12 @@ fn fnOf(name: consume String, a: consume String, b: consume String, ret: consume
     }
 }
 
-fn memberOf(name: consume String, a: consume String, b: consume String, ret: consume String) -> MemberInfo {
+fn memberOf(
+    name: consume String,
+    a: consume String,
+    b: consume String,
+    ret: consume String,
+) -> MemberInfo {
     let mut ps: Array<String> = []
     ps.push(a.copy())
     ps.push(b.copy())

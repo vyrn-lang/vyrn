@@ -2,8 +2,8 @@
 // A*, from LangArena's Graph::BFS and Graph::AStar. `order` is how many times.
 
 import { print } from "std/io"
-import { Deque } from "std/deque"
-import { Heap } from "std/heap"
+import { Deque } from "std/collections/deque"
+import { Heap } from "std/collections/heap"
 
 let order = 1
 

@@ -1,8 +1,8 @@
-// `Set` from std/set, and the loops over a `Map`'s entries: each value once,
+// `Set` from std/collections/set, and the loops over a `Map`'s entries: each value once,
 // in the order added, and a value the set is known to hold as a `Key<s>`.
 import { print } from "std/io"
-import { Key } from "std/keys"
-import { Set } from "std/set"
+import { Key } from "std/map/known-keys"
+import { Set } from "std/collections/set"
 
 type Cell = { row: Int64, col: Int64 }
 
@@ -40,7 +40,11 @@ fn main() -> Int64 {
     for w in seen {
         print(w)
     }
-    let cells: Array<Cell> = [Cell { row: 1, col: 2 }, Cell { row: 2, col: 1 }, Cell { row: 1, col: 2 }]
+    let cells: Array<Cell> = [
+        Cell { row: 1, col: 2 },
+        Cell { row: 2, col: 1 },
+        Cell { row: 1, col: 2 },
+    ]
     for e in tallied(cells).entries() {
         print("\{e.key.row},\{e.key.col}: \{e.value}")
     }

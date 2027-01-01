@@ -1,7 +1,7 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
-import { float32Bits } from "std/num"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { float32Bits } from "std/numbers"
 
 fn main() -> Int64 {
     let dev = Gpu.open<Float32>() ?? Cpu.threads()

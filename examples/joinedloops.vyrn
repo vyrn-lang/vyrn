@@ -8,16 +8,26 @@ let mut total: Int64 = 0
 
 type P = { name: String, at: Int64 }
 
-fn note(x: Int64) -> Int64 { total = total + x return total }
+fn note(x: Int64) -> Int64 {
+    total = total + x
+    return total
+}
+
 fn double(x: Int64) -> Int64 { return x * 2 }
+
 fn odd(x: Int64) -> Bool { return x % 2 == 1 }
 
 // 0 left: the reader skips elements.
 fn skips(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
-    for i in 0..n { if i % 2 == 0 { out.push(i) } }
+    for i in 0..n {
+        if i % 2 == 0 { out.push(i) }
+    }
     let mut sum = 0
-    for x in out { if x % 3 == 0 { continue } sum = sum + x }
+    for x in out {
+        if x % 3 == 0 { continue }
+        sum = sum + x
+    }
     return sum
 }
 
@@ -42,9 +52,15 @@ fn joinedText(n: Int64) -> String {
 // 1 left: both sides print, so their lines would mix.
 fn prints(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
-    for i in 0..n { print("make \{i}") out.push(i) }
+    for i in 0..n {
+        print("make \{i}")
+        out.push(i)
+    }
     let mut sum = 0
-    for x in out { print("read \{x}") sum = sum + x }
+    for x in out {
+        print("read \{x}")
+        sum = sum + x
+    }
     return sum
 }
 
@@ -59,7 +75,10 @@ fn readerPrints(n: Int64) -> Int64 {
 // 0 left: only the maker prints, and the reader always ends.
 fn makerPrints(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
-    for i in 0..n { print("put \{i}") out.push(i * i) }
+    for i in 0..n {
+        print("put \{i}")
+        out.push(i * i)
+    }
     let mut sum = 0
     for x in out { sum = sum + x }
     return sum
@@ -86,7 +105,10 @@ fn shares(n: Int64) -> Int64 {
 fn last(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
     let mut m = 0
-    for i in 0..n { m = m + i out.push(i) }
+    for i in 0..n {
+        m = m + i
+        out.push(i)
+    }
     let mut sum = 0
     for x in out { sum = sum + x * m }
     return sum
@@ -106,7 +128,10 @@ fn early(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
     for i in 0..n { out.push(i) }
     let mut sum = 0
-    for x in out { if x > 3 { break } sum = sum + x }
+    for x in out {
+        if x > 3 { break }
+        sum = sum + x
+    }
     return sum
 }
 
@@ -123,7 +148,10 @@ fn itself(n: Int64) -> Int64 {
 fn again(n: Int64) -> Int64 {
     let mut out: Array<String> = []
     let mut s = "a"
-    for i in 0..n { s = "\{s}b" out.push(s.copy()) }
+    for i in 0..n {
+        s = "\{s}b"
+        out.push(s.copy())
+    }
     let mut sum = 0
     for x in out { sum = sum * 3 + x.byteLength }
     return sum + s.byteLength
@@ -172,7 +200,9 @@ fn state(n: Int64) -> Int64 {
 // 0 left: the calls do nothing else.
 fn calls(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
-    for i in 0..n { if odd(i) { out.push(double(i)) } }
+    for i in 0..n {
+        if odd(i) { out.push(double(i)) }
+    }
     let mut sum = 0
     for x in out { sum = sum + double(x) }
     return sum
@@ -181,7 +211,10 @@ fn calls(n: Int64) -> Int64 {
 // 0 left: a text is pushed on one path only.
 fn onePath(n: Int64) -> Int64 {
     let mut out: Array<String> = []
-    for i in 0..n { let s = "a\{i}" if odd(i) { out.push(s) } }
+    for i in 0..n {
+        let s = "a\{i}"
+        if odd(i) { out.push(s) }
+    }
     let mut sum = 0
     for x in out { sum = sum * 2 + x.byteLength }
     return sum
@@ -191,7 +224,11 @@ fn onePath(n: Int64) -> Int64 {
 fn renamed(n: Int64) -> Int64 {
     let mut out: Array<String> = []
     let mut s = "a"
-    for i in 0..n { let t = "\{s}\{i}" out.push(s) s = t }
+    for i in 0..n {
+        let t = "\{s}\{i}"
+        out.push(s)
+        s = t
+    }
     let mut sum = 0
     for x in out { sum = sum * 2 + x.byteLength }
     return sum + s.byteLength
@@ -211,16 +248,25 @@ fn literals(n: Int64) -> Int64 {
     let mut out: Array<String> = []
     for i in 0..n { out.push("ab") }
     let mut sum = 0
-    for x in out { if sum > 5 { continue } sum = sum + x.byteLength }
+    for x in out {
+        if sum > 5 { continue }
+        sum = sum + x.byteLength
+    }
     return sum
 }
 
 // 1 left: each element is an array, which the inner loop reads in place.
 fn rowsOf(n: Int64) -> Int64 {
     let mut out: Array<Array<Int64>> = []
-    for i in 0..n { let mut row: Array<Int64> = [] for k in 0..i { row.push(k) } out.push(row) }
+    for i in 0..n {
+        let mut row: Array<Int64> = []
+        for k in 0..i { row.push(k) }
+        out.push(row)
+    }
     let mut sum = 0
-    for row in out { for v in row { sum = sum + v } }
+    for row in out {
+        for v in row { sum = sum + v }
+    }
     return sum
 }
 
@@ -229,7 +275,9 @@ fn words(ws: Array<String>) -> Int64 {
     let mut out: Array<Int64> = []
     for w in ws { out.push(w.byteLength) }
     let mut best = 0
-    for x in out { if x > best { best = x } }
+    for x in out {
+        if x > best { best = x }
+    }
     return best
 }
 
@@ -254,12 +302,32 @@ fn divides(n: Int64, d: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    print(skips(20)) print(texts(12)) print(joinedText(12)) print(prints(3)) print(shares(5))
-    print(last(5)) print(after(5)) print(early(9)) print(itself(5)) print(again(5)) print(twice(6))
-    print(keeps(5)) print(nested(6))
-    print(state(4)) print(calls(9)) print(onePath(7)) print(renamed(5)) print(records(5))
-    print(literals(9)) print(rowsOf(6)) print(words(["a", "abc", "ab"])) print(feeds(4)) print(divides(5, 1))
-    print(readerPrints(3)) print(makerPrints(3)) print(failsAfter(3, 4))
+    print(skips(20))
+    print(texts(12))
+    print(joinedText(12))
+    print(prints(3))
+    print(shares(5))
+    print(last(5))
+    print(after(5))
+    print(early(9))
+    print(itself(5))
+    print(again(5))
+    print(twice(6))
+    print(keeps(5))
+    print(nested(6))
+    print(state(4))
+    print(calls(9))
+    print(onePath(7))
+    print(renamed(5))
+    print(records(5))
+    print(literals(9))
+    print(rowsOf(6))
+    print(words(["a", "abc", "ab"]))
+    print(feeds(4))
+    print(divides(5, 1))
+    print(readerPrints(3))
+    print(makerPrints(3))
+    print(failsAfter(3, 4))
     print(total)
     return 0
 }

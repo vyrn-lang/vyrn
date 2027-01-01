@@ -2,7 +2,7 @@
 // Each fork runs its task to its first `await`; the host's timers decide what
 // ends first. A race cancels its loser where it waits, and the loser's frame
 // releases what it holds.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { both, race, join, sleep, Race, First, Second } from "std/task"
 import { print } from "std/io"
 
@@ -54,7 +54,9 @@ fn main() -> Int64 {
     }
     let c = await both(fork count(0, 4), fork count(1, 3))
     let t = Tally { evens: consume c.first, odds: consume c.second }
-    print("counted \{t.evens.length} \{t.odds.length}: \{t.evens.length} evens, \{t.odds.length} odds")
+    print(
+        "counted \{t.evens.length} \{t.odds.length}: \{t.evens.length} evens, \{t.odds.length} odds",
+    )
     let squared = square(7)
     let lone = await join(fork pause("lone", 5))
     print("mixed: \{squared} \{lone}")

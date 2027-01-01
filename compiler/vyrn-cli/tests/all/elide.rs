@@ -74,6 +74,23 @@ fn run_oracle(dir: &std::path::Path, file: &std::path::Path, body: &str) -> (Str
     (norm(&out.stderr), rows)
 }
 
+/// A construction that fails says which rule failed, by its name. A rule without one leaves
+/// the sentence of the type alone.
+#[test]
+fn a_failed_construction_names_the_rule_that_failed() {
+    let src = "type Age = Int64 where adult: value >= 18 where value <= 150
+fn twice(n: Int64) -> Int64 { return n * 2 }";
+    for (n, said) in [(5, "`Age`: `adult`"), (100, "`Age`")] {
+        let (_dir, file) = program(
+            src,
+            &format!("    let a: Age = twice({n})\n    print(\"\\{{a}}\")"),
+        );
+        let out = vyrn().arg("run").arg(&file).output().unwrap();
+        let want = format!("error: validation failed for {said}\n");
+        assert_eq!((norm(&out.stderr), out.status.code()), (want, Some(1)));
+    }
+}
+
 /// A union decays to its base, so a `Port | Age` reaching a `Port` keeps the
 /// boundary check any `Int64` gets: out of `Port`'s range from the `Age` branch,
 /// it traps. Decayed to its first member, it would pass unchecked.
@@ -545,7 +562,7 @@ fn a_caller_moves_by_the_case_the_call_leaves() {
 }
 fn drain(xs: modify Array<Int64>) -> Int64 {
     let mut n = 0
-    while xs.length > 0 where decreases(xs.length) {
+    while xs.length > 0 decreases xs.length {
         take(xs)
         n = n + 1
     }
@@ -558,7 +575,10 @@ fn drain(xs: modify Array<Int64>) -> Int64 {
         (out.status.success(), norm(&out.stderr))
     };
     assert_eq!(check(src), (true, String::new()));
-    let both = src.replace("xs.length > 0 where", "n < 9 && xs.length >= 0 where");
+    let both = src.replace(
+        "xs.length > 0 decreases",
+        "n < 9 && xs.length >= 0 decreases",
+    );
     let (ok, err) = check(&both);
     assert!(!ok && err.contains("may not fall on a turn"), "{err}");
 }
@@ -803,6 +823,28 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0, hi: Int64 where value > lo 
     let out = norm(&why.stdout);
     assert!(
         out.contains("where clause check: the sum `lo + q` may wrap"),
+        "{out}"
+    );
+}
+
+/// No program holds the records that only a generator reads (`prelude::gen_record`), and
+/// the kernel's model of a generator reads their fields, so a test of a length drops its check.
+#[test]
+fn a_generator_drops_a_check_of_a_record_only_it_reads() {
+    let src = "gen fn first(f: FnCode) -> Code {
+    if f.params.length == 1 {
+        let ty = f.params[0].ty
+        return vyrn\"takes(\\{ty})\"
+    }
+    return vyrn\"none\"
+}
+";
+    let (_dir, file) = program(src, "");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    assert!(
+        out.contains("closed by auto: index check proved")
+            && out.contains("1 closed, 0 kept as checks"),
         "{out}"
     );
 }
@@ -8793,15 +8835,23 @@ fn why_proofs_names_the_source_of_each_premise() {
         .output()
         .unwrap();
     let out = norm(&why.stdout);
+    let (call, test) = (
+        common::line_of(&file, "= half("),
+        common::line_of(&file, "while lo < hi"),
+    );
+    let row = |fact: &str, from: &str| format!("         {fact:<24} {from}\n");
     let lines = [
-        "         d <= n                   parameter clause of `n`\n",
-        "         q < the value of line 12 result clause of `half`, at the call on line 12\n",
-        "         lo < hi                  test on line 19, true\n",
-        "         hi <= xs.length          invariant the loop head inferred\n",
-        "summary: 9 checks removed, 1 resting on an inferred fact\n",
+        row("d <= n", "parameter clause of `n`"),
+        row(
+            &format!("q < the value of line {call}"),
+            &format!("result clause of `half`, at the call on line {call}"),
+        ),
+        row("lo < hi", &format!("test on line {test}, true")),
+        row("hi <= xs.length", "invariant the loop head inferred"),
+        "summary: 9 checks removed, 1 resting on an inferred fact\n".to_string(),
     ];
     for line in lines {
-        assert!(out.contains(line), "{out}");
+        assert!(out.contains(&line), "{out}");
     }
 }
 
@@ -8855,9 +8905,9 @@ fn why_proofs_uses_lists_the_checks_a_clause_pays_for() {
         vyrn().args(args).arg(&file).output().unwrap()
     };
     let half = uses("half");
-    assert!(
-        norm(&half.stdout).contains("  mid  `lo + q < hi`  rests on q < the value of line 12\n")
-    );
+    let call = common::line_of(&file, "= half(");
+    let rests = format!("  mid  `lo + q < hi`  rests on q < the value of line {call}\n");
+    assert!(norm(&half.stdout).contains(&rests));
     let none = uses("nope");
     assert_eq!(none.status.code(), Some(1));
     assert_eq!(
@@ -9003,7 +9053,7 @@ fn a_loop_measure_makes_a_kernel() {
         let why = vyrn().args(["why", "--cost"]).arg(&file).output().unwrap();
         norm(&why.stdout)
     };
-    let measured = cost(" where k >= 0 && decreases(k)");
+    let measured = cost(" where k >= 0 decreases k");
     assert!(
         measured.contains(
             "  halve: trap-free: yes, the logic kernel proves its 6 removed checks; kernel: yes, emulated Int64

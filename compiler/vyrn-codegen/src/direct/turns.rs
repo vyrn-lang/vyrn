@@ -3,7 +3,7 @@
 //! Where the turns reach no allocator, threads run them in the program's memory
 //! ([`lower_here`]). Otherwise a worker has its own memory, and a run of turns travels as a
 //! job: an image of what the turns read, with only the run's own elements of each array they
-//! write. `std/turns` sends the images and takes the answers in. One loop makes three
+//! write. `std/parallel/turns` sends the images and takes the answers in. One loop makes three
 //! functions: the loop with its bounds as parameters ([`Fn_::lower_body`]'s `body`), the one
 //! that shares its turns out ([`lower_turns`]), and the job a worker runs ([`lower_job`]). What
 //! a frame outside may see is what the loop gives in order, because [`vyrn_lower::lanes`]
@@ -558,7 +558,7 @@ const LAND: &str = TURNS_CALLS[4];
 const ANSWER: &str = TURNS_CALLS[5];
 const CLOSE: &str = TURNS_CALLS[6];
 const UNRUN: &str = TURNS_CALLS[7];
-/// The spans whose words, with those before them, hold a text (`std/turns`, `textEnd`).
+/// The spans whose words, with those before them, hold a text (`std/parallel/turns`, `textEnd`).
 const WHY_SPANS: u32 = 10;
 
 impl Cx<'_> {
@@ -568,7 +568,7 @@ impl Cx<'_> {
         self.host.get(PAR_HOST[4 + k]).copied()
     }
 
-    /// The index of `std/turns`' function `name`.
+    /// The index of `std/parallel/turns`' function `name`.
     fn turns(&self, name: &str) -> Result<u32, String> {
         match self.sigs.get(name) {
             Some(sig) => Ok(sig.index),

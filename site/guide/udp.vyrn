@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { Datagrams, NetError } from "std/net"
-import { Duration } from "std/duration"
+import { Datagrams, NetError } from "std/sockets"
+import { Duration } from "std/time/duration"
 
 fn run() -> Result<Unit, NetError> {
     let inbox = await Datagrams.open("127.0.0.1", 0)?

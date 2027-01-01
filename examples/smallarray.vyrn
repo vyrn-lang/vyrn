@@ -1,7 +1,7 @@
 // A small-buffer collection.
 
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Histogram = { name: String, counts: SmallArray<Int64, 4> }
 
@@ -51,7 +51,10 @@ fn main() -> Int64 {
     xs[3] = 999 // in-place store into the (now heap) buffer
     print(xs[3]) // 999
 
-    let popped = match xs.pop() { Some(v) => v, None => 0 - 1 }
+    let popped = match xs.pop() {
+        Some(v) => v,
+        None => 0 - 1,
+    }
     print(popped) // 50
     let removed = xs.swapRemove(0) // last (40) moves into slot 0
     print(removed) // 0
@@ -100,7 +103,10 @@ fn main() -> Int64 {
     print("\{ns[0].name} \{ns[0].n}") // ab 1
     let slots: SmallArray<Slot, 2> = [Held("k"), Free]
     for slot in slots {
-        print(match slot { Free => "free", Held(k) => k }) // k, then free
+        print(match slot {
+            Free => "free",
+            Held(k) => k,
+        }) // k, then free
     }
     let rows: SmallArray<Array<Int64>, 2> = [[1, 2], [3]]
     print(rows[0][1] + rows[1][0]) // 5

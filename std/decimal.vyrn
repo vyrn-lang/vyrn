@@ -7,7 +7,7 @@
 
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
-import { Figures } from "std/figures"
+import { Figures } from "std/i18n/message-values"
 import { Parse } from "std/parse"
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
@@ -51,6 +51,7 @@ impl Ord for Decimal {
 impl Add for Decimal {
     type Other = Decimal
     type Output = Decimal
+
     fn add(self, other: Decimal) -> Decimal {
         let scale = common(self, other)
         return Decimal.scaled(self.unitsAt(scale) + other.unitsAt(scale), scale)
@@ -60,6 +61,7 @@ impl Add for Decimal {
 impl Sub for Decimal {
     type Other = Decimal
     type Output = Decimal
+
     fn sub(self, other: Decimal) -> Decimal {
         return self + -other
     }
@@ -68,6 +70,7 @@ impl Sub for Decimal {
 impl Mul for Decimal {
     type Other = Decimal
     type Output = Decimal
+
     fn mul(self, other: Decimal) -> Decimal {
         return Decimal.scaled(self.units * other.units, self.scale + other.scale)
     }
@@ -75,6 +78,7 @@ impl Mul for Decimal {
 
 impl Neg for Decimal {
     type Output = Decimal
+
     fn neg(self) -> Decimal {
         return Decimal { units: -self.units, scale: self.scale }
     }
@@ -266,7 +270,10 @@ test "text goes both ways" {
     assertEq(dec("1.25E1").toString(), "12.5")
     assertEq(dec("12e2").toString(), "1200")
     for s in ["", ".", "1.", ".5", "-", "1e", "1.2.3", "1,5", " 1", "0x1", "1e99999", "NaN"] {
-        assert(match Decimal.parse(s) { Some(_) => false, None => true })
+        assert(match Decimal.parse(s) {
+            Some(_) => false,
+            None => true,
+        })
     }
 }
 

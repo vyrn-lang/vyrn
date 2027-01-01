@@ -1,5 +1,5 @@
-//! The checking libraries through the `vyrn` binary: `std/hints`
-//! (configuration and waivers) and `std/vyx-hints` (rules for `.vyx`
+//! The checking libraries through the `vyrn` binary: `std/generator/hint-levels`
+//! (configuration and waivers) and `std/vyx/hints` (rules for `.vyx`
 //! components). Neither is a compiler feature. The last tests hold that: a hint
 //! library outside `std`, over a format that is neither `.vyx` nor Vyrn, gets
 //! the same configuration and waivers from the same two imports.
@@ -84,7 +84,7 @@ fn open() {}
 </template>
 "#;
 
-const APP: &str = r#"import { vyxHints } from "std/vyx-hints"
+const APP: &str = r#"import { vyxHints } from "std/vyx/hints"
 import * as hints from vyxHints("./widgets")
 
 fn main() -> Int64 {
@@ -94,7 +94,7 @@ fn main() -> Int64 {
 import { print } from "std/io"
 "#;
 
-const APP_CONFIGURED: &str = r#"import { vyxHints } from "std/vyx-hints"
+const APP_CONFIGURED: &str = r#"import { vyxHints } from "std/vyx/hints"
 import * as hints from vyxHints("./widgets", "", "./vyrn.json")
 
 fn main() -> Int64 {
@@ -265,9 +265,9 @@ fn a_waiver_in_the_component_drops_one_report_and_only_that_one() {
 }
 
 /// A third-party hint library for a format `std` does not know. It imports
-/// `std/diag` and `std/hints` and nothing else `std/vyx-hints` imports.
-const SQL_HINTS: &str = r#"import { reportHere, Severity, Warning, Error } from "std/diag"
-import { Finding, noPolicy, policyOf, reports, HintPolicy } from "std/hints"
+/// `std/generator/diagnostics` and `std/generator/hint-levels` and nothing else `std/vyx/hints` imports.
+const SQL_HINTS: &str = r#"import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
+import { Finding, noPolicy, policyOf, reports, HintPolicy } from "std/generator/hint-levels"
 
 /// A parsed policy, or the refusal that explains why there is none.
 type SqlPolicy = { policy: HintPolicy, err: String }
@@ -322,7 +322,7 @@ fn sqlSlice(s: String, from: Int64, to: Int64) -> String {
         Err(e) => "",
     }
 }
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 "#;
 
 const SQL_APP: &str = r#"import { sqlHints } from "./sql_hints"
@@ -376,7 +376,7 @@ fn a_third_party_hint_library_needs_nothing_std_has() {
 #[test]
 fn a_third_party_library_gets_the_same_configuration_and_waivers() {
     // Its own manifest key, so two hint libraries do not collide. The waiver
-    // rides a `--` SQL comment; `std/hints` does not know SQL has comments.
+    // rides a `--` SQL comment; `std/generator/hint-levels` does not know SQL has comments.
     let sql = "-- vyrn-ignore sql/select-star\nselect * from books\nselect * from tags\n";
     let manifest = "{ \"sqlHints\": { \"sql/unbounded-delete\": \"off\" } }";
     let dir = sql_project("thirdparty_cfg", sql, manifest);
@@ -395,7 +395,7 @@ fn a_third_party_library_gets_the_same_configuration_and_waivers() {
         r.stderr
     );
 
-    // Its config is refused on the same terms as `std/vyx-hints`'s.
+    // Its config is refused on the same terms as `std/vyx/hints`'s.
     let bad = sql_project(
         "thirdparty_bad",
         "select 1\n",

@@ -29,7 +29,13 @@ fn main() -> Int64 {
         for column in 0..WIDTH {
             let cx = Float64(column) / Float64(WIDTH) * 3.2 - 2.2
             let n = escape(cx, cy)
-            line.push(if n == LIMIT { shades[shades.length - 1] } else { shades[n % (shades.length - 1)] })
+            line.push(
+                if n == LIMIT {
+                    shades[shades.length - 1]
+                } else {
+                    shades[n % (shades.length - 1)]
+                },
+            )
         }
         print(String.fromBytesOr(line, ""))
     }

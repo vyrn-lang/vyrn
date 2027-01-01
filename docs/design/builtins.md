@@ -55,9 +55,9 @@ mark, `core.rs` 7227-7314].
 | `args`, `readLine`, `readFile`, `readFileBytes`, `writeFile`, `writeFileBytes`, `writeStdout`, `renameFile`, `fsyncFile`, `listDir`, `listDirKinds` | 11 | 2 | the `std/runtime` `...V` bodies, exported under the builtin name | `effect` (an atom on the row) becomes a declared effect on the function; `route`/`gen_route` deleted |
 | `print`, `logger`, `@trace`..`@error` | 7 | 2 | `std/log`, `std/io` functions over `writeAll`; the threshold a build constant | `Spec::Logs`, `Spec::Renders(Unit)`, `WriteOutput` atom: declared effect |
 | `hostSocket`, `hostSleep`, `hostFetch`, `hostProcess`, `hostForeign`, `hostCancel`, `hostDone` | 7 | 2 | `extern` imports `vyrn_wait.*`, `export to` their std module | `Spec::HostWait`, `Spec::Effect`, `home`, `Waits`/`Net`/`Serve` atoms: declared on the import |
-| `panic`, `@panicAt` | 2 | 2 | a `std` function over the `std/mem` `trap` import, result `Never` | `Spec::Traps`: the core's path end reads `Never`, not the row [guess: `core.rs` 6506 matches the row by `Spec::Traps`] |
+| `panic`, `@panicAt` | 2 | 2 | a `std` function over the `std/runtime/memory` `trap` import, result `Never` | `Spec::Traps`: the core's path end reads `Never`, not the row [guess: `core.rs` 6506 matches the row by `Spec::Traps`] |
 | `toJson`, `fromJson`, `jsonSchema`, `schemaOf` | 4 | 2 | declarations whose body a generator writes per type | none; `loader::JSON_ENCODERS`, `JSON_DECODERS` already write the bodies [verified `loader.rs` 1535-1545] |
-| `appPath`, `moduleInterface`, `moduleCode`, `contractOf`, `lex`, `vyrnModule`, `vyrnType`, `codeRuns`, `syntaxParser`, `syntaxReporter`, `render`, `name`, `diag`, `codeAt`, `at`, quote, `__vyrnGenReflect`, `__vyrnGenNextInt`, `__vyrnGenNextStr`, `__vyrnGenCode`, `__vyrnGenResult` | 21 | 2 | `extern vyrn_gen` imports and generator entries in `std/code` | `Spec::Host`, `Spec::Routes(GEN_ENTRY_*)`, `GenOnly`: declared effect `genOnly`; the entry name is the declaration's route |
+| `appPath`, `moduleInterface`, `moduleCode`, `contractOf`, `lex`, `vyrnModule`, `vyrnType`, `codeRuns`, `syntaxParser`, `syntaxReporter`, `render`, `name`, `diag`, `codeAt`, `at`, quote, `__vyrnGenReflect`, `__vyrnGenNextInt`, `__vyrnGenNextStr`, `__vyrnGenCode`, `__vyrnGenResult` | 21 | 2 | `extern vyrn_gen` imports and generator entries in `std/generator/code` | `Spec::Host`, `Spec::Routes(GEN_ENTRY_*)`, `GenOnly`: declared effect `genOnly`; the entry name is the declaration's route |
 | `F32x4`, `I32x4`, `F64x2`, three `Splat`, ten vector ops, `@lane`, `@replaceLane`, `@anyTrue`, `@allTrue` | 20 | I | bodiless declarations in `std/simd` | `Spec::Lanes`: the signature; the lane index a compile-time operand as today |
 | `@f32x4Load`, `@f32x4Store`, `@i32x4Load`, `@i32x4Store`, `@f64x2Load`, `@f64x2Store` | 6 | I | bodiless declarations with a clause | `Indexes::Lanes(k)` becomes `i: Int64 where value >= 0 && value + k <= xs.length`; a store's clause reads a `modify` receiver, so it waits for G1 |
 | `float32Bits`, `float32FromBits`, `float64Bits`, `float64FromBits`, `@clz`, `@ctz`, `@popcount`, `@sqrt` | 8 | I | bodiless declarations in `std/bits`, `std/math` | `Spec::Bits`, `Spec::Unary`: the signature; `Unary`'s admitted widths need one declaration per width or a bound [guess] |
@@ -125,20 +125,20 @@ language home already, or needs one small one:
   `home` [verified count].
 - Effect: an `extern` import gets its atom from `extern_effect`, which knows
   only `Extern` and the three `HOST_EXTERNS` [verified effects.rs 182]. The
-  WASI imports in `std/mem` carry none, so `readFile`'s `FsRead` lives on the
+  WASI imports in `std/runtime/memory` carry none, so `readFile`'s `FsRead` lives on the
   row, not on `fdRead` [verified]. One WASI import serves several effects
   (`fd_read` reads stdin and files), so the atom belongs on the std function
   that knows which, not on the import. Proposal: a declared effect on a std
   function's signature, admitted only in a module the loader lets import
-  `std/mem`, joined with the body's atoms. A declared atom is a postulate, so
+  `std/runtime/memory`, joined with the body's atoms. A declared atom is a postulate, so
   it stays inside the one module that holds the imports [design].
 - Generator route: `gen_route` picks another body under a generator host. A
   compile-time constant (`host.generator`) that the body branches on, which
   `Module::sweep` already prunes, replaces the field [guess: sweep removes the
-  unreached branch's callee today, `std/mem.vyrn` 150-155 comment, verified].
+  unreached branch's callee today, `std/runtime/memory.vyrn` 150-155 comment, verified].
 - Generator entries: `Spec::Routes(GEN_ENTRY_*)` become `extern vyrn_gen`
   declarations whose name is the entry.
-- Instructions (stage I): `std/mem` already declares bodiless functions the
+- Instructions (stage I): `std/runtime/memory` already declares bodiless functions the
   emitter maps to one instruction (`direct.rs` `mem_ins`, 2646) [verified].
   SIMD and bit views join that mechanism in their own modules.
 
@@ -168,7 +168,7 @@ model, a points-to relation or separation logic: the kernel's linearity is the
 separation. The allocator is the exception (4.4).
 
 The rejected alternative: a trusted unsafe module that the prover never
-reads. `std/mem` with `std/runtime` alone in its audience is that design
+reads. `std/runtime/memory` with `std/runtime` alone in its audience is that design
 today (docs/memory.md "The run-time layout", verified).
 
 ### 4.2 The smallest primitive set
@@ -425,7 +425,7 @@ Trusted after S14 [design]:
   check at their one call site instead of `malloc` (`trap.rs` 55-65,
   verified).
 
-Leaves the trusted core: `std/mem`'s address loads and stores, `addr`,
+Leaves the trusted core: `std/runtime/memory`'s address loads and stores, `addr`,
 `adopt` (18 uses, all in `std/runtime`, verified), the untyped bodies of
 `std/runtime` (1,922 lines, 289 lines that load or store, verified), and
 the container and String emission in `direct.rs` (about 1,600 lines by span
@@ -498,7 +498,7 @@ One PR each, in order. Each lists its licence beyond the short gate list.
 13. S13 `refactor(std)`: `Box<T>`; streams (7 rows) and tasks (4 rows).
     Licence as S9, plus the task and serve fixtures.
 14. S14 `refactor(std)`: G6 and G8; the allocator and the WASI I/O over
-    typed blocks and buffers; `std/mem` keeps only `memoryGrow`, the
+    typed blocks and buffers; `std/runtime/memory` keeps only `memoryGrow`, the
     imports and `trap`; `addr` and `adopt` deleted. Licence as S9, and
     allocs must stay equal to the byte, because the classes do not change.
 15. S15 (optional) `InlineVec<T, n>` and `SmallArray` in Vyrn (Q6).
@@ -507,7 +507,7 @@ After S14 the prelude holds 5 compiler rows (stage K) plus whatever stage I
 leaves (Q2). Every docs change goes in the slice that makes it: S9 amends
 decisions.md "No raw-memory view or `unsafe`. `Array` is the primitive":
 `Array` stays the primitive, its growth is Vyrn. S14 amends docs/memory.md
-"Only `std/runtime` may import `std/mem`".
+"Only `std/runtime` may import `std/runtime/memory`".
 
 ## 7. Open questions, each with a recommendation
 

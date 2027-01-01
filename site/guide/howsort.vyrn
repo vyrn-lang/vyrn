@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Asc, Desc, Then, sort } from "std/order"
+import { Asc, Desc, Then, sort } from "std/sorting"
 
 type Purchase = { city: String, item: String, amount: Int64 }
 

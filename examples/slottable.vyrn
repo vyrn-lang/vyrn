@@ -1,6 +1,6 @@
-// A generation-checked slot table from `std/slots`.
+// A generation-checked slot table from `std/collections/slots`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 

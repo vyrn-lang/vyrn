@@ -13,8 +13,8 @@ fn divmod(a: Int64, b: Int64) -> (Int64, Int64) where b != 0 {
     return (a / b, a % b)
 }
 
-fn zip<A, B>(xs: Array<A>, ys: Array<B>) -> Array < (A, B) > where xs.length == ys.length {
-    let mut out: Array < (A, B) > = []
+fn zip<A, B>(xs: Array<A>, ys: Array<B>) -> Array<(A, B)> where xs.length == ys.length {
+    let mut out: Array<(A, B)> = []
     for i in 0..xs.length {
         out.push((xs[i].copy(), ys[i].copy()))
     }
@@ -34,7 +34,7 @@ fn area(pair: (Shape, Shape)) -> Int64 {
     }
 }
 
-fn extremes(xs: Array<Int64>) -> Option < (Int64, Int64) > {
+fn extremes(xs: Array<Int64>) -> Option<(Int64, Int64)> {
     if xs.length == 0 {
         return None
     }

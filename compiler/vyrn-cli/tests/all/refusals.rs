@@ -646,7 +646,7 @@ fn census() -> Vec<Row> {
         row(
             "r94_an_import_of_a_name_the_module_does_not_export.vyrn",
             "an import names an exported declaration",
-            "`takeIdentity` exists in `std/slots` but is not exported: add `export` to its \
+            "`takeIdentity` exists in `std/collections/slots` but is not exported: add `export` to its \
              declaration",
             Kernel::Elsewhere,
         ),
@@ -1241,7 +1241,7 @@ fn census() -> Vec<Row> {
         row(
             "r377_the_logic_reads_nothing_into_a_hash.vyrn",
             "a built-in member with no model, such as `hash`, is opaque to the logic",
-            "theorem `allSame` is not proved: the two sides differ, at the goal `a: Int64, b: Int64 |- std.builtins.Int64.hash(a) == std.builtins.Int64.hash(b)`",
+            "theorem `allSame` is not proved: the two sides differ, at the goal `a: Int64, b: Int64 |- std.types.builtins.Int64.hash(a) == std.types.builtins.Int64.hash(b)`",
             Kernel::Elsewhere,
         ),
         row(
@@ -1451,7 +1451,7 @@ fn census() -> Vec<Row> {
         row(
             "r416_an_import_of_a_name_from_another_std_module.vyrn",
             "an import of a std module that does not exist is told where its names are",
-            "std has no module `std/filesystem`: import `readFile` from `std/fs`",
+            "std has no module `std/filesystem`: import `readFile` from `std/files`",
             Kernel::Elsewhere,
         ),
         row(
@@ -3591,7 +3591,7 @@ fn a_hand_written_import_of_an_export_to_a_generators_module_is_refused() {
     );
 }
 
-/// `std/vyx` shares its page reflection with `std/ui` and its editor companion
+/// `std/vyx` shares its page reflection with `std/web/pages` and its editor companion
 /// only.
 #[test]
 fn a_user_import_of_a_std_vyx_helper_for_std_ui_is_refused() {
@@ -3607,11 +3607,11 @@ fn a_user_import_of_a_std_vyx_helper_for_std_ui_is_refused() {
     assert!(!out.status.success(), "accepted");
     assert_eq!(
         err,
-        "app.vyrn:1:0: `vyxPageShape` is exported from `std/vyx` only to `std/ui`, `std/ui.editor`\n"
+        "app.vyrn:1:0: `vyxPageShape` is exported from `std/vyx` only to `std/web/pages`, `std/web/pages.editor`\n"
     );
 }
 
-/// A page mounts through `pages`, whose router imports `vyxPage` as `std/ui`.
+/// A page mounts through `pages`, whose router imports `vyxPage` as `std/web/pages`.
 #[test]
 fn a_user_import_of_a_vyx_page_generator_is_refused() {
     let dir = common::scratch("export-to-vyxpage");
@@ -3626,7 +3626,7 @@ fn a_user_import_of_a_vyx_page_generator_is_refused() {
     assert!(!out.status.success(), "accepted");
     assert_eq!(
         err,
-        "app.vyrn:1:0: `vyxPage` is exported from `std/vyx` only to `std/ui`\n"
+        "app.vyrn:1:0: `vyxPage` is exported from `std/vyx` only to `std/web/pages`\n"
     );
 }
 
@@ -3825,11 +3825,11 @@ fn a_std_modules_own_refusal_names_its_file() {
 fn a_std_impl_members_refusal_stops_only_its_callers() {
     let std = EditedStd::new(
         "std-member-reach",
-        "http",
+        "web/routes",
         "out.validator = true",
         "out.validator = 5",
     );
-    let import = "import { Route } from \"std/http\"\n\n";
+    let import = "import { Route } from \"std/web/routes\"\n\n";
     let call = "fn tagged(r: consume Route) -> Route {\n    return r.etag()\n}\n\n";
     let main = "fn main() -> Int64 {\n    return 0\n}\n";
     let quiet = format!("{import}{main}");
@@ -3840,11 +3840,11 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
     assert!(ok, "refused:\n{err}");
     let (ok, err) = std.run(&["check", "calls.vyrn"]);
     assert!(!ok, "accepted");
-    let http = std::fs::read_to_string(std.1.join("http.vyrn")).expect("read http.vyrn");
+    let http = std::fs::read_to_string(std.1.join("web/routes.vyrn")).expect("read http.vyrn");
     let line = 1 + (http.lines().position(|l| l.contains("out.validator = 5"))).expect("etag");
     assert_eq!(
         err,
-        format!("std/http.vyrn:{line}:25: field `validator` is Bool but assigned Int64\n")
+        format!("std/web/routes.vyrn:{line}:25: field `validator` is Bool but assigned Int64\n")
     );
 }
 
@@ -4139,16 +4139,19 @@ impl EditedStd {
 /// refused at the function.
 #[test]
 fn a_std_result_clause_may_not_weaken() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
-    let (ok, err) =
-        EditedStd::new("law-weaker", "order", from, to).run(&["check", "std/order.vyrn"]);
+    let std = EditedStd::new("law-weaker", "sorting", from, to);
+    let line = common::line_of(&std.1.join("sorting.vyrn"), "fn lowerBound");
+    let (ok, err) = std.run(&["check", "std/sorting.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:235:0: `lowerBound` no longer promises `value <= xs.length`, which \
-         `laws.lock` records and a caller outside the build may rest on\n  \
-         fix: `vyrn laws accept` records the weaker law\n"
+        format!(
+            "std/sorting.vyrn:{line}:0: `lowerBound` no longer promises `value <= xs.length`, which \
+             `laws.lock` records and a caller outside the build may rest on\n  \
+             fix: `vyrn laws accept` records the weaker law\n"
+        )
     );
 }
 
@@ -4156,11 +4159,12 @@ fn a_std_result_clause_may_not_weaken() {
 #[test]
 fn a_std_function_with_a_result_clause_may_not_go() {
     let (from, to) = ("export fn dedupSorted<", "export fn dedupSortedGone<");
-    let (ok, err) = EditedStd::new("law-gone", "order", from, to).run(&["check", "std/order.vyrn"]);
+    let (ok, err) =
+        EditedStd::new("law-gone", "sorting", from, to).run(&["check", "std/sorting.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:0:0: `dedupSorted` no longer promises `strict<O>(value)`, which \
+        "std/sorting.vyrn:0:0: `dedupSorted` no longer promises `strict<O>(value)`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -4173,12 +4177,12 @@ fn a_std_parameter_clause_may_not_strengthen() {
     let from = "fn parseFloat64Range(\n    s: String,\n    start: Int64 where value >= 0,";
     let to =
         "fn parseFloat64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
-    let std = EditedStd::new("law-requires", "num", from, to);
-    let (ok, err) = std.run(&["check", "std/num.vyrn"]);
+    let std = EditedStd::new("law-requires", "numbers", from, to);
+    let (ok, err) = std.run(&["check", "std/numbers.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/num.vyrn:534:0: `parseFloat64Range` requires `value < 9` of `start`, which `laws.lock` \
+        "std/numbers.vyrn:534:0: `parseFloat64Range` requires `value < 9` of `start`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );
@@ -4187,10 +4191,10 @@ fn a_std_parameter_clause_may_not_strengthen() {
 /// A stronger std result clause is accepted, and `vyrn laws` records it.
 #[test]
 fn a_std_result_clause_may_strengthen() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 && value <= xs.length && value <= xs.length + 1 {";
-    let std = EditedStd::new("law-stronger", "order", from, to);
-    let (ok, err) = std.run(&["check", "std/order.vyrn"]);
+    let std = EditedStd::new("law-stronger", "sorting", from, to);
+    let (ok, err) = std.run(&["check", "std/sorting.vyrn"]);
     assert!(ok, "refused:\n{err}");
     let (ok, err) = std.run(&["laws"]);
     assert!(ok, "refused:\n{err}");
@@ -4201,9 +4205,9 @@ fn a_std_result_clause_may_strengthen() {
 /// `vyrn laws` writes nothing where a law weakens; `vyrn laws accept` does.
 #[test]
 fn only_accept_records_a_weaker_std_law() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
-    let std = EditedStd::new("law-accept", "order", from, to);
+    let std = EditedStd::new("law-accept", "sorting", from, to);
     let before = std.lock();
     let (ok, _) = std.run(&["laws"]);
     assert!(!ok, "vyrn laws recorded a weaker law");
@@ -4212,7 +4216,7 @@ fn only_accept_records_a_weaker_std_law() {
     assert!(ok, "refused:\n{err}");
     assert!(!std.lock().contains("value <= xs.length"), "not recorded");
     assert!(
-        std.run(&["check", "std/order.vyrn"]).0,
+        std.run(&["check", "std/sorting.vyrn"]).0,
         "refused after accept"
     );
 }
@@ -4221,21 +4225,20 @@ fn only_accept_records_a_weaker_std_law() {
 /// its laws.
 #[test]
 fn a_std_module_named_from_inside_std_keeps_its_laws() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
-    let std = EditedStd::new("law-inside", "order", from, to);
+    let std = EditedStd::new("law-inside", "sorting", from, to);
     let out = vyrn()
         .current_dir(&std.1)
-        .args(["check", "order.vyrn"])
+        .args(["check", "sorting.vyrn"])
         .env("VYRN_STD", &std.1)
         .output()
         .expect("vyrn");
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
-    assert!(
-        err.starts_with("order.vyrn:235:0: `lowerBound` no longer promises"),
-        "{err}"
-    );
+    let line = common::line_of(&std.1.join("sorting.vyrn"), "fn lowerBound");
+    let said = format!("sorting.vyrn:{line}:0: `lowerBound` no longer promises");
+    assert!(err.starts_with(&said), "{err}");
 }
 
 /// The proved module `core/m.vyrn` of a scratch project whose manifest

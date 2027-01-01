@@ -1,7 +1,7 @@
 //! Loops whose turns write places the compiler cannot prove different, by `Claimed`, and marks that many turns set.
 
 import { print } from "std/io"
-import { Claimed, Cpu, Kernels } from "std/kernels"
+import { Claimed, Cpu, Kernels } from "std/gpu/kernels"
 
 type Point = { x: Int64, y: Int32 }
 

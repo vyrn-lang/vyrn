@@ -2,7 +2,7 @@ import { parseVon, Von, VRecord, VVariant, VArray, VMap, VStr, VInt, VFloat, VBo
 import { vonFault } from "std/content"
 import { iconsModule } from "std/icons"
 import { branch, lookup } from "./gensrc"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// `drawing(icon)`: the drawing of each name a field `icon` of the VON document at `path`
 /// states, from the icon collection `collection`. A name the collection lacks fails the
@@ -15,10 +15,21 @@ export gen fn drawings(path: String, collection: String) -> Code {
 }
 
 gen fn drawingModule(icons: Array<String>, collection: String) -> Code {
-    let drawn = iconsModule(readFile(collection) ?? "", collection, String.join(icons, " "), "", 0, 0)
+    let drawn = iconsModule(
+        readFile(collection) ?? "",
+        collection,
+        String.join(icons, " "),
+        "",
+        0,
+        0,
+    )
     let mut arms: Array<Code> = []
     for icon in icons {
-        arms.push(branch("icon", icon, vyrn"toMarkup(iconAttrs(\{name(icon)}(), \"\", \"\", \"\"))"))
+        arms.push(branch(
+            "icon",
+            icon,
+            vyrn"toMarkup(iconAttrs(\{name(icon)}(), \"\", \"\", \"\"))",
+        ))
     }
     let pick = lookup("drawing", "icon", vyrn"Markup", arms, vyrn"TrustedMarkup(\"\")")
     return drawn + vyrn"""

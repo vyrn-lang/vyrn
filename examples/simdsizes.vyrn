@@ -66,7 +66,8 @@ fn memory<T: Num, N: UInt32>(xs: Array<T>, at: Int64) -> Int64 {
 fn both<T: Num, N: UInt32>(xs: Array<T>) -> Int64 {
     let a = Simd<T, N>.load(xs, 0)
     let b = Simd<T, N>.load(xs, 7)
-    return ops(a, b, xs[3]) + ops(b, a, xs[5]) + ops(a, Simd.splat(xs[4]), xs[9]) + memory<T, N>(xs, 5)
+    return ops(a, b, xs[3]) + ops(b, a, xs[5]) + ops(a, Simd.splat(xs[4]), xs[9])
+        + memory<T, N>(xs, 5)
 }
 
 type Held = { v: Simd<Float32, 8>, n: Int64 }
@@ -121,7 +122,10 @@ fn main() -> Int64 {
     grow(g)
     print(g.lane(7) + v.lane(7))
     let some: Option<Simd<Float32, 8>> = Some(v)
-    print(match some { Some(s) => s.total(), None => 0.0 })
+    print(match some {
+        Some(s) => s.total(),
+        None => 0.0,
+    })
     print(Simd<Float32, 8>.sqrt(v * v).total())
     let f: fn(Simd<Float32, 8>) -> Simd<Float32, 8> = (x) -> x + v
     print(f(v).total())

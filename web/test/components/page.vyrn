@@ -8,7 +8,9 @@ import { styled, vyxCss as styledCss } from components("./styled", "std/uikit")
 import { codeParts, vyxCss as codeCss } from components("./code", "std/codekit")
 
 fn main() -> Int64 {
-    print("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Components</title>")
+    print(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Components</title>",
+    )
     print("<style>:root { color-scheme: light dark }</style><style>")
     for css in headlessCss() {
         print(css)

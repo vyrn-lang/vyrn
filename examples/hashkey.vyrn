@@ -1,5 +1,5 @@
 // A `Map` key implements `Hashable`: `String` and `Int64` through
-// std/builtins, a user record through its own impl, and a parameter through
+// std/types/builtins, a user record through its own impl, and a parameter through
 // its bound, so one generic function tallies all three.
 
 import { print } from "std/io"
@@ -17,7 +17,7 @@ fn tally<K: Hashable>(xs: consume Array<K>) -> Map<K, Int64> {
     for x in consume xs {
         let n = match m[x] {
             Some(v) => v,
-            None => 0
+            None => 0,
         }
         m[x] = n + 1
     }

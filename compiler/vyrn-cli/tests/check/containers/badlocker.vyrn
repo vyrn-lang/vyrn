@@ -1,6 +1,6 @@
 // A public clause that names a private field, which its callers cannot read.
 
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 /// A locker: its map is its module's own.
 export type Locker<V> = { items: Map<Int64, V> }

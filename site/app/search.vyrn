@@ -5,7 +5,7 @@ import { packages, packageHref } from "./packages"
 import { pageRows } from "./site"
 import { stripTags, decodeEntities } from "./meta"
 import { hasRelease, releaseTag, releaseDate, releasePre } from "./repo"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { ContentPage, Section } from "std/content"
 import { PageHeader } from "./shape"
 import { isSome } from "std/option"
@@ -17,29 +17,69 @@ export type FindRow = { s: String, t: String, u: String, d: String }
 export fn rows() -> Array<FindRow> {
     let mut out: Array<FindRow> = []
     for m in pageRows() {
-        out.push(FindRow { s: "Docs", t: m.title.copy(), u: staticHref(m.path), d: m.description.copy() })
+        out.push(FindRow {
+            s: "Docs",
+            t: m.title.copy(),
+            u: staticHref(m.path),
+            d: m.description.copy(),
+        })
     }
     for p in chapters() {
         let href = staticHref(p.path)
-        out.push(FindRow { s: "Docs", t: p.header.title.copy(), u: href.copy(), d: oneLine(p.header.description) })
+        out.push(FindRow {
+            s: "Docs",
+            t: p.header.title.copy(),
+            u: href.copy(),
+            d: oneLine(p.header.description),
+        })
         for sec in namedSections(p) {
-            out.push(FindRow { s: "Docs", t: "\{p.header.title} — \{sec.heading}", u: "\{href}#\{sec.anchor}", d: oneLine(sectionLead(sec)) })
+            out.push(FindRow {
+                s: "Docs",
+                t: "\{p.header.title} — \{sec.heading}",
+                u: "\{href}#\{sec.anchor}",
+                d: oneLine(sectionLead(sec)),
+            })
         }
     }
     for mod in apiModules() {
-        out.push(FindRow { s: "Reference", t: "std/\{mod.name}", u: apiHref(mod.name), d: oneLine(mod.summary) })
+        out.push(FindRow {
+            s: "Reference",
+            t: "std/\{mod.name}",
+            u: apiHref(mod.name),
+            d: oneLine(mod.summary),
+        })
         for e in apiEntries(mod.name) {
             // No signature and no `#e-` fragment, to stay under the ceiling; `widgets.js` derives the fragment from the title.
-            out.push(FindRow { s: "Reference", t: "\{e.name} — std/\{mod.name}", u: apiHref(mod.name), d: e.kind.copy() })
+            out.push(FindRow {
+                s: "Reference",
+                t: "\{e.name} — std/\{mod.name}",
+                u: apiHref(mod.name),
+                d: e.kind.copy(),
+            })
         }
     }
     for p in packages() {
-        out.push(FindRow { s: "Packages", t: p.name.copy(), u: packageHref(p.slug), d: oneLine(p.summary) })
+        out.push(FindRow {
+            s: "Packages",
+            t: p.name.copy(),
+            u: packageHref(p.slug),
+            d: oneLine(p.summary),
+        })
     }
-    out.push(FindRow { s: "Releases", t: "Releases", u: staticHref("/releases"), d: "Every published release, and how a release is made." })
+    out.push(FindRow {
+        s: "Releases",
+        t: "Releases",
+        u: staticHref("/releases"),
+        d: "Every published release, and how a release is made.",
+    })
     if hasRelease() {
         let kind = if releasePre() { "pre-release" } else { "release" }
-        out.push(FindRow { s: "Releases", t: releaseTag(), u: staticHref("/releases"), d: "Published \{releaseDate()} as a \{kind}." })
+        out.push(FindRow {
+            s: "Releases",
+            t: releaseTag(),
+            u: staticHref("/releases"),
+            d: "Published \{releaseDate()} as a \{kind}.",
+        })
     }
     return out
 }
@@ -78,7 +118,12 @@ fn boundaryAt(text: String, max: Int64) -> Int64 {
 export fn indexJsonOf(all: Array<FindRow>) -> String {
     let mut items: Array<Json> = []
     for r in all {
-        items.push(JObj([JsonField { key: "s", value: JStr(r.s.copy()) }, JsonField { key: "t", value: JStr(r.t.copy()) }, JsonField { key: "u", value: JStr(r.u.copy()) }, JsonField { key: "d", value: JStr(r.d.copy()) }]))
+        items.push(JObj([
+            JsonField { key: "s", value: JStr(r.s.copy()) },
+            JsonField { key: "t", value: JStr(r.t.copy()) },
+            JsonField { key: "u", value: JStr(r.u.copy()) },
+            JsonField { key: "d", value: JStr(r.d.copy()) },
+        ]))
     }
     return emit(JArr(items))
 }

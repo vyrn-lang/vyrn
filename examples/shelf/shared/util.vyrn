@@ -1,7 +1,6 @@
 /// Tag-string parsing for the client, on std/strings' substring / split / trim
 /// primitives.
 
-
 /// Split `s` on the separator `sep`, each part trimmed of ASCII whitespace and
 /// empty parts dropped. `"fiction, web ,"` with sep `","` -> ["fiction", "web"].
 export fn splitTrim(s: String, sep: String) -> Array<String> {

@@ -5,6 +5,7 @@ type V = { a: Int64, b: Int64, c: Int64 }
 type S = { n: String, v: V }
 fn mk(i: Int64) -> V { return V { a: i, b: i + 1, c: i + 2 } }
 fn show(v: V) -> Int64 { return v.a * 100 + v.b * 10 + v.c }
+
 fn main() -> Int64 {
     let mut xs = [V { a: 1, b: 2, c: 3 }, V { a: 2, b: 3, c: 4 }]
     let mut ys: Array<V, 2> = [mk(3), mk(4)]
@@ -40,12 +41,21 @@ fn main() -> Int64 {
     tail(c)
     return 0
 }
+
 let mut cfg: Array<V> = [V { a: 1, b: 2, c: 3 }, V { a: 2, b: 3, c: 4 }]
-fn poke() -> Int64 { cfg[0] = mk(8)
-    return 0 }
+
+fn poke() -> Int64 {
+    cfg[0] = mk(8)
+    return 0
+}
+
 fn both(a: V, n: Int64) -> Int64 { return show(a) + n }
-fn setA(v: modify V) -> Int64 { v.a = 6
-    return 0 }
+
+fn setA(v: modify V) -> Int64 {
+    v.a = 6
+    return 0
+}
+
 fn tail(c: Bool) {
     let r = if c { cfg[0] } else { cfg[1] }
     poke()
@@ -58,6 +68,9 @@ fn tail(c: Bool) {
     let p = (mk(1), mk(2))
     let k = if c { p.0 } else { p.1 }
     let o = if c { Some(mk(3)) } else { None }
-    let u = match o { Some(v) => v, None => p.1 }
+    let u = match o {
+        Some(v) => v,
+        None => p.1,
+    }
     print(show(k) + show(u))
 }

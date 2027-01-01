@@ -1,8 +1,10 @@
-// An island's tree through std/syntax: its spans are offsets of the whole text, a
+// An island's tree through std/generator/syntax: its spans are offsets of the whole text, a
 // refusal in it names its true line, and a failed `@` releases the island it built.
 
-import { syntax } from "std/syntax"
-import { Block, Item, Row, parseDocument, Expected, ItemHeld, ItemWord, NotWord, Trailing } from syntax("./syntaxisland.syntax")
+import { syntax } from "std/generator/syntax"
+import {
+    Block, Item, Row, parseDocument, Expected, ItemHeld, ItemWord, NotWord, Trailing,
+} from syntax("./syntaxisland.syntax")
 import { print } from "std/io"
 
 fn say(row: Row) -> String {

@@ -1,6 +1,6 @@
 <script>
-import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
-import { staticHref } from "std/static"
+import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/web/pages"
+import { staticHref } from "std/web/static-site"
 import { NavNode } from "std/components"
 import { pageHeadOf } from "../../nav"
 import { areaIntro } from "../../guide"

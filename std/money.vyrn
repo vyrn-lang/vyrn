@@ -4,7 +4,7 @@
 import { assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
 import { Decimal } from "std/decimal"
-import { Priced } from "std/figures"
+import { Priced } from "std/i18n/message-values"
 
 /// The three letters ISO 4217 gives a currency: `UAH`.
 export type Currency = String where value =~ "[A-Z]{3}"
@@ -26,6 +26,7 @@ impl Priced for Money {
     fn amount(self) -> String {
         return self.amount.toString()
     }
+
     fn currency(self) -> String {
         return self.currency.copy()
     }

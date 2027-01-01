@@ -368,7 +368,7 @@ fn the_postulate_census_only_shrinks() {
             let ret = func.ret_clause.is_some() && !modeled(i, func);
             clauses += params + usize::from(ret);
         }
-        // A protocol std/builtins declares states each clause once for every
+        // A protocol std/types/builtins declares states each clause once for every
         // built-in impl of it, as `Resizable.push` does for each array.
         let built_in = |p: &str| {
             program
@@ -635,7 +635,7 @@ fn the_layout_census_only_shrinks() {
         .into_iter()
         .map(|(l, n)| (l.to_string(), vec![n]))
         .collect();
-    // Each std module's calls of the `std/mem` intrinsics it imports, so a reader
+    // Each std module's calls of the `std/runtime/memory` intrinsics it imports, so a reader
     // beyond the loader's audience shows in review.
     let mut modules = Vec::new();
     files_with(&repo_root().join("std"), "vyrn", &mut modules);
@@ -646,7 +646,7 @@ fn the_layout_census_only_shrinks() {
         let rel = rel.to_string_lossy().replace('\\', "/");
         let src = read(&file);
         let Some(names) = src
-            .split_once("} from \"std/mem\"")
+            .split_once("} from \"std/runtime/memory\"")
             .and_then(|(head, _)| head.rsplit_once("import {"))
             .map(|(_, list)| list)
         else {
@@ -669,7 +669,10 @@ fn the_layout_census_only_shrinks() {
             })
             .sum();
         rows.push((
-            format!("M std/mem calls in {}", rel.trim_end_matches(".vyrn")),
+            format!(
+                "M std/runtime/memory calls in {}",
+                rel.trim_end_matches(".vyrn")
+            ),
             vec![calls],
         ));
     }

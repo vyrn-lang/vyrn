@@ -1,4 +1,4 @@
-import { Set } from "std/set"
+import { Set } from "std/collections/set"
 fn main() -> Int64 {
     let sets: Map<String, Set<Int64>> = [:]
     return (sets["a"] ?? []).length + (sets["b"] ?? [1]).length

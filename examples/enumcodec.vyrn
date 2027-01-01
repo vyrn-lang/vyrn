@@ -19,7 +19,7 @@ type Scene = { hero: Shape, props: Array<Shape>, hint: Option<Shape> }
 fn report(issues: Array<Issue>) -> Int64 {
     let mut i = 0
     for issue in issues {
-        print("\{issues[i].key} | \{issues[i].path} | \{issues[i].message}")
+        print("\{issues[i].rule} | \{issues[i].path} | \{issues[i].message()}")
         i = i + 1
     }
     return issues.length

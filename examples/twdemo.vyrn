@@ -1,12 +1,16 @@
 // Theme-derived utility classes as a checked type.
 import { el, text, toHtmlString } from "std/html"
-import { tw } from "std/tw"
-import * as theme from tw("./twdemo/theme.json")
+import { utilityCss } from "std/web/utility-css"
+import * as theme from utilityCss("./twdemo/theme.json")
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
 fn badge(label: consume String) -> String {
-    let node = el("span", [theme.cls("px-2 rounded bg-brand-500 text-white md:hover:bg-brand-600")], [text(label)])
+    let node = el(
+        "span",
+        [theme.cls("px-2 rounded bg-brand-500 text-white md:hover:bg-brand-600")],
+        [text(label)],
+    )
     return toHtmlString(node)
 }
 
@@ -14,9 +18,13 @@ fn main() -> Int64 {
     let sheet = theme.css()
     print("css bytes: \{sheet.byteLength}")
     print("has base rule: \{sheet.contains(".bg-brand-500 {background-color:#4f46e5}")}")
-    print("has hover rule: \{sheet.contains(".hover\\:bg-brand-500:hover {background-color:#4f46e5}")}")
+    print(
+        "has hover rule: \{sheet.contains(".hover\\:bg-brand-500:hover {background-color:#4f46e5}")}",
+    )
     print("has media block: \{sheet.contains("@media (min-width:768px) {")}")
-    print("has responsive+state: \{sheet.contains(".md\\:hover\\:bg-brand-600:hover {background-color:#4338ca}")}")
+    print(
+        "has responsive+state: \{sheet.contains(".md\\:hover\\:bg-brand-600:hover {background-color:#4338ca}")}",
+    )
     print(badge("new"))
     return 0
 }

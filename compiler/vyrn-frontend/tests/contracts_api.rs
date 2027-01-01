@@ -1,4 +1,4 @@
-//! The editor's contract queries over the real `std/ui:Page` and
+//! The editor's contract queries over the real `std/web/pages:Page` and
 //! `std/vyx:Component` declarations: role resolution, completion, hover,
 //! definition positions and did-you-mean. The LSP is a pure adapter over these
 //! functions.
@@ -34,25 +34,25 @@ fn shared_opts() -> LoadOptions {
     }
 }
 
-/// `std/ui:Page`, resolved the way the LSP resolves it.
+/// `std/web/pages:Page`, resolved the way the LSP resolves it.
 fn page() -> vyrn_frontend::contracts::ContractView {
     load_contract(
-        "std/ui",
+        "std/web/pages",
         "Page",
         &repo("examples/bin/server.vyrn"),
         &opts(),
         &DiskResolver,
     )
-    .expect("std/ui declares contract Page")
+    .expect("std/web/pages declares contract Page")
 }
 
 #[test]
 fn resolves_the_real_page_contract() {
     let v = page();
     assert_eq!(v.name, "Page");
-    assert_eq!(v.module, "std/ui");
+    assert_eq!(v.module, "std/web/pages");
     assert!(
-        v.file.ends_with("std/ui.vyrn"),
+        v.file.ends_with("std/web/pages.vyrn"),
         "declaring file: {}",
         v.file
     );
@@ -149,12 +149,12 @@ fn roles_from_text(json: &str) -> Vec<vyrn_frontend::contracts::Role> {
 #[test]
 fn roles_come_from_the_manifest() {
     let roles = roles_from_text(
-        r#"{ "name": "app", "roles": { "routes": "std/ui:Page", "widgets": "std/vyx:Component" } }"#,
+        r#"{ "name": "app", "roles": { "routes": "std/web/pages:Page", "widgets": "std/vyx:Component" } }"#,
     );
     assert_eq!(roles.len(), 2);
     let page = roles.iter().find(|r| r.contract == "Page").unwrap();
     assert_eq!(page.scope, RoleScope::Segment("routes".into()));
-    assert_eq!(page.module, "std/ui");
+    assert_eq!(page.module, "std/web/pages");
     // The string form leaves the chrome stems to the module's companion.
     assert_eq!(page.except, None);
 
@@ -175,7 +175,7 @@ fn roles_come_from_the_manifest() {
 #[test]
 fn a_role_scope_may_span_the_audience_segment() {
     let roles = roles_from_text(
-        r#"{ "roles": { "server/api": "std/rpc:Api", "client/api": "std/ui:Page" } }"#,
+        r#"{ "roles": { "server/api": "std/web/rpc:Api", "client/api": "std/web/pages:Page" } }"#,
     );
     assert_eq!(
         role_for("/app/server/api/pastes.vyrn", &roles).map(|r| r.contract.as_str()),
@@ -184,7 +184,7 @@ fn a_role_scope_may_span_the_audience_segment() {
     assert!(
         role_for("/app/server/api/pastes.http.vyrn", &roles).is_none(),
         "a dotted stem is a projection over the modules beside it, not one of them — \
-         the same question `std/rpc`'s own scan asks"
+         the same question `std/web/rpc`'s own scan asks"
     );
     assert_eq!(
         role_for("/app/client/api/other.vyrn", &roles).map(|r| r.contract.as_str()),
@@ -207,7 +207,7 @@ fn a_role_scope_may_span_the_audience_segment() {
 #[test]
 fn the_nearest_scope_wins() {
     let roles = roles_from_text(
-        r#"{ "roles": { "routes": "std/ui:Page", "widgets": "std/vyx:Component" } }"#,
+        r#"{ "roles": { "routes": "std/web/pages:Page", "widgets": "std/vyx:Component" } }"#,
     );
     assert_eq!(
         role_for("/app/routes/admin/widgets/Panel.vyx", &roles).map(|r| r.contract.as_str()),
@@ -223,7 +223,7 @@ fn the_nearest_scope_wins() {
 #[test]
 fn a_role_may_declare_its_own_exceptions() {
     let roles = roles_from_text(
-        r#"{ "roles": { "routes": { "contract": "std/ui:Page", "except": ["_shell"] } } }"#,
+        r#"{ "roles": { "routes": { "contract": "std/web/pages:Page", "except": ["_shell"] } } }"#,
     );
     assert!(role_for("/app/routes/_shell.vyx", &roles).is_none());
     assert!(
@@ -249,7 +249,7 @@ fn completion_offers_every_shape_with_a_full_declaration() {
         "the zero-argument shape is complete as-is"
     );
     assert!(
-        head0.detail.contains("contract `Page` (std/ui)"),
+        head0.detail.contains("contract `Page` (std/web/pages)"),
         "{}",
         head0.detail
     );
@@ -326,7 +326,7 @@ fn hover_names_the_shape_the_doc_and_the_contract() {
     assert!(h.contains("fn head: fn(P, T) -> Head"), "every shape:\n{h}");
     assert!(h.contains("Document head contributions"), "the doc:\n{h}");
     assert!(
-        h.contains("member of contract `Page` (std/ui)"),
+        h.contains("member of contract `Page` (std/web/pages)"),
         "the contract:\n{h}"
     );
     assert!(
@@ -338,7 +338,7 @@ fn hover_names_the_shape_the_doc_and_the_contract() {
 #[test]
 fn a_near_miss_export_yields_a_rename() {
     let v = page();
-    let src = "import { Query } from \"std/ui\"\n\
+    let src = "import { Query } from \"std/web/pages\"\n\
                export fn dta() -> Query<Int64> {\n    return q()\n}\n";
     let fixes = contract_fixes(&v, src);
     assert_eq!(fixes.len(), 1, "{fixes:?}");

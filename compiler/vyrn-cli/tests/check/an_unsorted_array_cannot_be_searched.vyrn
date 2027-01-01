@@ -1,4 +1,4 @@
-import { Asc, lowerBound } from "std/order"
+import { Asc, lowerBound } from "std/sorting"
 
 fn main() -> Int64 {
     let xs: Array<Int64> = [3, 1, 2]

@@ -1,6 +1,6 @@
 // `NaN == NaN` is false, so the logic gives `Float64` no meaning, and no
 // proof makes an `==` that reads one lawful.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 type Meters = { v: Float64 }
 

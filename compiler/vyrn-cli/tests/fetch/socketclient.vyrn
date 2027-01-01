@@ -1,10 +1,10 @@
 // The client `tests/all/serve.rs` runs against its own server; the port here is a
 // placeholder the test replaces.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { connectWebSocket } from "std/wsclient"
+import { connectWebSocket } from "std/web/websocket-client"
 import { sleep } from "std/task"
-import { SocketMessage, TextMessage, BytesMessage } from "std/websocket"
+import { SocketMessage, TextMessage, BytesMessage } from "std/web/websocket"
 
 fn show(m: Option<SocketMessage>) {
     match m {

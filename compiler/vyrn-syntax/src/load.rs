@@ -27,6 +27,7 @@ pub fn load(src: &str) -> Result<Grammar, Refused> {
     // rule. A throw waits for the second pass, which knows every name.
     let mut heads: Vec<(usize, &str, String, &str, bool)> = Vec::new();
     let mut throws: Vec<(usize, &str, Option<u32>, &str)> = Vec::new();
+    let mut named: Vec<(usize, &str, Vec<&str>)> = Vec::new();
     for (line, d) in &defs {
         let words: Vec<&str> = d.split_whitespace().collect();
         let err = |what: &str| Refused::at(*line, 1, what);
@@ -48,6 +49,9 @@ pub fn load(src: &str) -> Result<Grammar, Refused> {
                     n.parse().ok(),
                     d.split_once(n).map_or("", |(_, r)| r),
                 ));
+            }
+            ["group", name, "=", rules @ ..] if !rules.is_empty() => {
+                named.push((*line, name, rules.to_vec()));
             }
             ["expect", ..] if words.get(1) != Some(&"=") => {
                 let rest = d.split_once("expect").map_or("", |(_, r)| r);
@@ -129,6 +133,21 @@ pub fn load(src: &str) -> Result<Grammar, Refused> {
         return Err(Refused::at(1, 1, sentence));
     }
     let rule = |n: &str| by_name.get(n).copied();
+    let mut groups: Vec<(String, Vec<RuleId>)> = Vec::new();
+    for (line, name, rules) in named {
+        let held = (rules.into_iter())
+            .map(|r| {
+                let id = rule(r).ok_or_else(|| {
+                    Refused::at(line, 1, format!("group `{name}`: no rule `{r}`"))
+                })?;
+                match groups.iter().any(|(_, held)| held.contains(&id)) {
+                    true => Err(Refused::at(line, 1, format!("rule `{r}` is in two groups"))),
+                    false => Ok(id),
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        groups.push((name.to_string(), held));
+    }
     let mut g = Grammar {
         name: syntax,
         scan_rule: rule("scan"),
@@ -141,6 +160,7 @@ pub fn load(src: &str) -> Result<Grammar, Refused> {
         })?,
         stated: m.rows,
         builder,
+        groups,
         rules,
         by_name,
     };

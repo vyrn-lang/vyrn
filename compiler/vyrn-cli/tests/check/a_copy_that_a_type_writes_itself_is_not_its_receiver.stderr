@@ -1,6 +1,6 @@
 a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:30:9: theorem `ofItsOwn` is not proved: no tactic closes the goal, at the goal `p: P |- p.copy() == p`
-a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:31:9: theorem `ofElements` is not proved: no tactic closes the goal, at the goal `ps: Array<P> |- (((std.builtins.copied (std.builtins.Array root.P)) ps)) == ps`
-a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:32:9: theorem `ofAnyType` is not proved: no tactic closes the goal, at the goal `T: Type, x: T |- (((std.builtins.copied T) x)) == x`
-a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:33:9: theorem `ofAField` is not proved: no tactic closes the goal, at the goal `h: Holds |- (((std.builtins.copied root.Holds) h)) == h`
-a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:34:9: theorem `ofAnArgument` is not proved: no tactic closes the goal, at the goal `b: Box<P> |- (((std.builtins.copied (root.Box root.P)) b)) == b`
-a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:35:9: theorem `ofACase` is not proved: no tactic closes the goal, at the goal `c: Case |- (((std.builtins.copied root.Case) c)) == c`
+a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:31:9: theorem `ofElements` is not proved: no tactic closes the goal, at the goal `ps: Array<P> |- (((std.types.builtins.copied (std.types.builtins.Array root.P)) ps)) == ps`
+a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:32:9: theorem `ofAnyType` is not proved: no tactic closes the goal, at the goal `T: Type, x: T |- (((std.types.builtins.copied T) x)) == x`
+a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:33:9: theorem `ofAField` is not proved: no tactic closes the goal, at the goal `h: Holds |- (((std.types.builtins.copied root.Holds) h)) == h`
+a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:34:9: theorem `ofAnArgument` is not proved: no tactic closes the goal, at the goal `b: Box<P> |- (((std.types.builtins.copied (root.Box root.P)) b)) == b`
+a_copy_that_a_type_writes_itself_is_not_its_receiver.vyrn:35:9: theorem `ofACase` is not proved: no tactic closes the goal, at the goal `c: Case |- (((std.types.builtins.copied root.Case) c)) == c`

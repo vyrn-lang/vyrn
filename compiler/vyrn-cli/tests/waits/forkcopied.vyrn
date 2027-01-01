@@ -1,6 +1,6 @@
 // A fork takes each argument that a row before it computes: a copied String, a copied Array
 // and a number. The function that forks does not wait.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { join, sleep } from "std/task"
 

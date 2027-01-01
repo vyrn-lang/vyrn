@@ -1655,7 +1655,7 @@ mod tests {
     }
 
     /// The own load expands a projection as an importer's does: `std/stream`'s
-    /// `cells[h]` reads through `std/slots`' `at`, which checks the handle is
+    /// `cells[h]` reads through `std/collections/slots`' `at`, which checks the handle is
     /// alive.
     #[test]
     fn a_stored_row_judges_a_projection_as_the_importer_runs_it() {

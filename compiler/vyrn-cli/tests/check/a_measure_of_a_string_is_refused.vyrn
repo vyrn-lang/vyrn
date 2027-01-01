@@ -1,0 +1,8 @@
+fn main() -> Int64 {
+    let mut i = 0
+    let s = "abc"
+    while i < 3 decreases s {
+        i = i + 1
+    }
+    return i
+}

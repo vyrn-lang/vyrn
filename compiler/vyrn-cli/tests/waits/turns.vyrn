@@ -1,7 +1,7 @@
 import { print } from "std/io"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, join } from "std/task"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 fn one(k: Int64) -> Int64 {
     let n = 300000
     let mut xs: Array<Int64> = []

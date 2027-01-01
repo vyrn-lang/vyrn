@@ -19,7 +19,7 @@ raises the cost still verifies the passwords it stored before.
 ## HashMemory
 
 ```vyrn
-type HashMemory = Int64 where value >= 8 && value <= 2000000
+type HashMemory = Int64 where 8 <= value && value <= 2000000
 ```
 
 The memory a hash fills, in KiB.
@@ -27,7 +27,7 @@ The memory a hash fills, in KiB.
 ## HashPasses
 
 ```vyrn
-type HashPasses = Int64 where value >= 1 && value <= 1000000
+type HashPasses = Int64 where 1 <= value && value <= 1000000
 ```
 
 How often a hash fills its memory.

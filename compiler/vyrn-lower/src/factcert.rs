@@ -8,7 +8,7 @@
 //! needs. A step is an obligation over its own variables: every fact of the
 //! state after it that the state before it does not already state of the
 //! same values is a goal, proved from the facts before it and the givens
-//! by the theorems of std/seqmodel (`seq.image`). Checking each
+//! by the theorems of std/logic/array-model (`seq.image`). Checking each
 //! step alone checks the walk's states as an inductive invariant: entry,
 //! every row, every join and every loop head's entry and back edge.
 //!
@@ -54,10 +54,10 @@ const OPTION: [&str; 3] = [
 pub(crate) enum Given {
     /// `t` (post) is what the callee's clause states of an extension of `xs`
     /// (pre) by `v` (pre), or by a value no name holds
-    /// (std/seqmodel's `extended`).
+    /// (std/logic/array-model's `extended`).
     Extend { t: Name, xs: Name, v: Option<Name> },
     /// `t` (post) is what a truncation of `xs` answers, `xs` before and
-    /// after under the callee's clauses (std/seqmodel's `truncated`).
+    /// after under the callee's clauses (std/logic/array-model's `truncated`).
     Pop { xs: Name, t: Name },
     /// `n` (post) is empty.
     Nil(Name),
@@ -197,14 +197,14 @@ enum P {
         xs: u32,
         v: u32,
     },
-    /// The result clause of an extension (std/seqmodel's `extended`), in the
+    /// The result clause of an extension (std/logic/array-model's `extended`), in the
     /// prefix the element comparison states and the element read.
     Extends {
         t: u32,
         xs: u32,
         v: u32,
     },
-    /// The clauses of a truncation (std/seqmodel's `truncated`): `a` before, `b`
+    /// The clauses of a truncation (std/logic/array-model's `truncated`): `a` before, `b`
     /// after, `t` the `Option` it answers.
     Truncates {
         a: u32,
@@ -283,7 +283,7 @@ struct Rel {
     ord: usize,
 }
 
-/// The certifier of one program: the logic with std/seqmodel's theorems loaded and the
+/// The certifier of one program: the logic with std/logic/array-model's theorems loaded and the
 /// key kinds of the orders the walk met.
 pub(crate) struct Certifier {
     env: Env,
@@ -619,7 +619,7 @@ impl<'e, 's> Ob<'e, 's> {
         self.env.store().apps(f, args)
     }
 
-    /// The std/seqmodel constant `name`, each type parameter's universe at
+    /// The std/logic/array-model constant `name`, each type parameter's universe at
     /// level 0, applied to `args`.
     fn seq(&mut self, name: &'static str, args: &[ExprId]) -> ExprId {
         let n = *(self.cache.names.entry(name)).or_insert_with(|| self.env.store().name(name));
@@ -688,7 +688,7 @@ impl<'e, 's> Ob<'e, 's> {
         self.app(e, &[ty, a, b])
     }
 
-    /// `a != b`, as std/seqmodel's claims state it: `Not (a = b)`.
+    /// `a != b`, as std/logic/array-model's claims state it: `Not (a = b)`.
     fn ne(&mut self, ty: ExprId, a: ExprId, b: ExprId) -> ExprId {
         let e = self.eq(ty, a, b);
         let not = self.k(vyrn_logic::NOT, 0);
@@ -777,7 +777,7 @@ impl<'e, 's> Ob<'e, 's> {
 
     fn last(&mut self, x: u32) -> ExprId {
         let a = self.arr_of(x);
-        self.seq("std.seqmodel.lastOf", &[self.v, self.d, a])
+        self.seq("std.logic.array-model.lastOf", &[self.v, self.d, a])
     }
 
     // Orders.
@@ -806,15 +806,24 @@ impl<'e, 's> Ob<'e, 's> {
     fn key_rel(&mut self, (g, kind, desc): (usize, KeyKind, bool)) -> (ExprId, ExprId) {
         let g = self.getter(g, kind);
         let (name, weak) = match kind {
-            KeyKind::Int => ("std.seqmodel.intKey", "std.seqmodel.weakIntKey"),
-            KeyKind::Bool => ("std.seqmodel.boolKey", "std.seqmodel.weakBoolKey"),
-            KeyKind::Bytes => ("std.seqmodel.bytesKey", "std.seqmodel.weakBytesKey"),
+            KeyKind::Int => (
+                "std.logic.array-model.intKey",
+                "std.logic.array-model.weakIntKey",
+            ),
+            KeyKind::Bool => (
+                "std.logic.array-model.boolKey",
+                "std.logic.array-model.weakBoolKey",
+            ),
+            KeyKind::Bytes => (
+                "std.logic.array-model.bytesKey",
+                "std.logic.array-model.weakBytesKey",
+            ),
         };
         let mut r = self.seq(name, &[self.v, g]);
         let mut w = self.seq(weak, &[self.v, g]);
         if desc {
-            w = self.seq("std.seqmodel.weakFlipped", &[self.v, r, w]);
-            r = self.seq("std.seqmodel.flipped", &[self.v, r]);
+            w = self.seq("std.logic.array-model.weakFlipped", &[self.v, r, w]);
+            r = self.seq("std.logic.array-model.flipped", &[self.v, r]);
         }
         (r, w)
     }
@@ -845,15 +854,15 @@ impl<'e, 's> Ob<'e, 's> {
         let rels = self.list_of(rel_ty);
         let refl = self.k(vyrn_logic::REFL, 1);
         let refl = self.app(refl, &[rels, nil]);
-        let mut w = self.seq("std.seqmodel.weakNoKeys", &[self.v, nil, refl]);
+        let mut w = self.seq("std.logic.array-model.weakNoKeys", &[self.v, nil, refl]);
         let mut ks = nil;
         for (r, wr) in keys.into_iter().rev() {
             let tail = ks;
-            w = self.seq("std.seqmodel.weakKeys", &[self.v, r, tail, wr, w]);
+            w = self.seq("std.logic.array-model.weakKeys", &[self.v, r, tail, wr, w]);
             let cons = self.k(CONS, 1);
             ks = self.app(cons, &[rel_ty, r, tail]);
         }
-        let r = self.seq("std.seqmodel.lexicographic", &[self.v, ks]);
+        let r = self.seq("std.logic.array-model.lexicographic", &[self.v, ks]);
         self.built[o] = Some((r, w));
         Ok((r, w))
     }
@@ -891,9 +900,9 @@ impl<'e, 's> Ob<'e, 's> {
         let (rel, _) = self.order(r.ord)?;
         let (lo, hi) = (self.elem(r.lo, at), self.elem(r.hi, at));
         let name = if r.strict {
-            "std.seqmodel.precedes"
+            "std.logic.array-model.precedes"
         } else {
-            "std.seqmodel.notAfter"
+            "std.logic.array-model.notAfter"
         };
         Ok(self.seq(name, &[self.v, rel, lo, hi]))
     }
@@ -919,7 +928,7 @@ impl<'e, 's> Ob<'e, 's> {
             }
             P::Small(x) => {
                 let a = self.arr_of(x);
-                self.seq("std.seqmodel.atMostOne", &[self.v, a])
+                self.seq("std.logic.array-model.atMostOne", &[self.v, a])
             }
             P::Rel(r) => self.guarded(r)?,
             P::Cond { c, yes, rel } => {
@@ -943,21 +952,24 @@ impl<'e, 's> Ob<'e, 's> {
                 let (l, a) = (self.list_ty(), self.arr_of(t));
                 let b = self.arr_of(xs);
                 let y = self.vars[v as usize];
-                let s = self.seq("std.seqmodel.snoc", &[self.v, b, y]);
+                let s = self.seq("std.logic.array-model.snoc", &[self.v, b, y]);
                 self.eq(l, a, s)
             }
             P::Pop { a, b, t } => {
                 let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
-                self.seq("std.seqmodel.popped", &[self.v, x, y, o])
+                self.seq("std.logic.array-model.popped", &[self.v, x, y, o])
             }
             P::Extends { t, xs, v } => {
                 let (a, b) = (self.arr_of(t), self.arr_of(xs));
                 let y = self.vars[v as usize];
-                self.seq("std.seqmodel.extended", &[self.v, self.d, a, b, y])
+                self.seq("std.logic.array-model.extended", &[self.v, self.d, a, b, y])
             }
             P::Truncates { a, b, t } => {
                 let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
-                self.seq("std.seqmodel.truncated", &[self.v, self.d, x, y, o])
+                self.seq(
+                    "std.logic.array-model.truncated",
+                    &[self.v, self.d, x, y, o],
+                )
             }
             P::BoolEq { c, ord, a, b } => {
                 let rab = self.compared(ord, a, b)?;
@@ -1035,13 +1047,16 @@ impl<'e, 's> Ob<'e, 's> {
         match p {
             P::Extends { t, xs, v } => {
                 let (a, b, y) = (self.arr_of(t), self.arr_of(xs), self.vars[v as usize]);
-                let e = self.seq("std.seqmodel.extendedSnoc", &[self.v, self.d, a, y, b, h]);
+                let e = self.seq(
+                    "std.logic.array-model.extendedSnoc",
+                    &[self.v, self.d, a, y, b, h],
+                );
                 self.hyps.push((P::SnocEq { t, xs, v }, e));
             }
             P::Truncates { a, b, t } => {
                 let (x, y, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
                 let e = self.seq(
-                    "std.seqmodel.truncatedPopped",
+                    "std.logic.array-model.truncatedPopped",
                     &[self.v, self.d, x, y, o, h],
                 );
                 self.hyps.push((P::Pop { a, b, t }, e));
@@ -1458,13 +1473,16 @@ impl<'e, 's> Ob<'e, 's> {
             P::NoneEmpties { t, xs } => {
                 let (a, hp) = self.pop_into(xs, t)?;
                 let (aa, b, o) = (self.arr_of(a), self.arr_of(xs), self.opt_of(t));
-                Some(self.seq("std.seqmodel.popNone", &[self.v, aa, b, o, hp]))
+                Some(self.seq("std.logic.array-model.popNone", &[self.v, aa, b, o, hp]))
             }
             P::IsNone(t) => {
                 let (a, b, hp) = self.pop_of(t)?;
                 let hn = self.prove(&P::Nil(a))?;
                 let (aa, bb, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
-                Some(self.seq("std.seqmodel.popOfNil", &[self.v, aa, bb, o, hp, hn]))
+                Some(self.seq(
+                    "std.logic.array-model.popOfNil",
+                    &[self.v, aa, bb, o, hp, hn],
+                ))
             }
             P::Word { w, ord, x } => self.word(w, ord, x),
             P::False => self.absurd(),
@@ -1510,15 +1528,21 @@ impl<'e, 's> Ob<'e, 's> {
         if let Some((a, t, hp)) = self.pop_left(x) {
             let (aa, b, o) = (self.arr_of(a), self.arr_of(x), self.opt_of(t));
             if let Some(hs) = self.find(&P::Small(a)) {
-                return Some(self.seq("std.seqmodel.popAtMostOne", &[self.v, aa, b, o, hp, hs]));
+                return Some(self.seq(
+                    "std.logic.array-model.popAtMostOne",
+                    &[self.v, aa, b, o, hp, hs],
+                ));
             }
             if let Some(hn) = self.find(&P::IsNone(t)) {
-                let pn = self.seq("std.seqmodel.popNone", &[self.v, aa, b, o, hp]);
+                let pn = self.seq("std.logic.array-model.popNone", &[self.v, aa, b, o, hp]);
                 return Some(self.app(pn, &[hn]));
             }
             if let Some(hn) = self.find(&P::Nil(a)) {
-                let hs = self.seq("std.seqmodel.atMostOneNil", &[self.v, aa, hn]);
-                return Some(self.seq("std.seqmodel.popAtMostOne", &[self.v, aa, b, o, hp, hs]));
+                let hs = self.seq("std.logic.array-model.atMostOneNil", &[self.v, aa, hn]);
+                return Some(self.seq(
+                    "std.logic.array-model.popAtMostOne",
+                    &[self.v, aa, b, o, hp, hs],
+                ));
             }
         }
         // A `None` arm of an `Option` whose `None` leaves `x` empty.
@@ -1540,22 +1564,25 @@ impl<'e, 's> Ob<'e, 's> {
         }
         let a = self.arr_of(x);
         if let Some(h) = self.nil_of(x) {
-            return Some(self.seq("std.seqmodel.atMostOneNil", &[self.v, a, h]));
+            return Some(self.seq("std.logic.array-model.atMostOneNil", &[self.v, a, h]));
         }
         if let Some((xs, v, he)) = self.snoc_of(x) {
             let hn = self.nil_of(xs)?;
             let (b, y) = (self.arr_of(xs), self.vars[v as usize]);
-            let s = self.seq("std.seqmodel.snoc", &[self.v, b, y]);
-            let ps = self.seq("std.seqmodel.atMostOneSnoc", &[self.v, b, y, hn]);
-            let p = self.pred(|ob, l| ob.seq("std.seqmodel.atMostOne", &[ob.v, l]));
+            let s = self.seq("std.logic.array-model.snoc", &[self.v, b, y]);
+            let ps = self.seq("std.logic.array-model.atMostOneSnoc", &[self.v, b, y, hn]);
+            let p = self.pred(|ob, l| ob.seq("std.logic.array-model.atMostOne", &[ob.v, l]));
             let l = self.list_ty();
             return Some(self.back(l, p, a, s, he, ps));
         }
         if let Some((a2, t, hp)) = self.pop_left(x) {
             let hs = self.small_of(a2)?;
             let (aa, o) = (self.arr_of(a2), self.opt_of(t));
-            let hn = self.seq("std.seqmodel.popAtMostOne", &[self.v, aa, a, o, hp, hs]);
-            return Some(self.seq("std.seqmodel.atMostOneNil", &[self.v, a, hn]));
+            let hn = self.seq(
+                "std.logic.array-model.popAtMostOne",
+                &[self.v, aa, a, o, hp, hs],
+            );
+            return Some(self.seq("std.logic.array-model.atMostOneNil", &[self.v, a, hn]));
         }
         None
     }
@@ -1587,7 +1614,7 @@ impl<'e, 's> Ob<'e, 's> {
         h: ExprId,
         q: ExprId,
     ) -> ExprId {
-        self.seq("std.seqmodel.rewriteBack", &[ty, p, a, b, h, q])
+        self.seq("std.logic.array-model.rewriteBack", &[ty, p, a, b, h, q])
     }
 
     /// `False`, from the hypotheses: an arm of `Some` on an `Option` known
@@ -1606,7 +1633,10 @@ impl<'e, 's> Ob<'e, 's> {
                     self.opt_of(t),
                     self.vars[y as usize],
                 );
-                return Some(self.seq("std.seqmodel.someNone", &[self.v, f, o, yv, hn, hs]));
+                return Some(self.seq(
+                    "std.logic.array-model.someNone",
+                    &[self.v, f, o, yv, hn, hs],
+                ));
             }
         }
         None
@@ -1627,7 +1657,7 @@ impl<'e, 's> Ob<'e, 's> {
         self.unbind(&[h]);
         let rab = rab.ok()?;
         // `R a b = yes`, which is `lt R a b` or `le R b a`.
-        let fact = self.seq("std.seqmodel.condOf", &[bc, rab, lit, hg, h]);
+        let fact = self.seq("std.logic.array-model.condOf", &[bc, rab, lit, hg, h]);
         let stated = Rel {
             lo: if yes { Tm::Val(a) } else { Tm::Val(b) },
             hi: if yes { Tm::Val(b) } else { Tm::Val(a) },
@@ -1649,7 +1679,7 @@ impl<'e, 's> Ob<'e, 's> {
             Some(not) => {
                 let (y, p) = (self.bool_of(c), self.prop(goal).ok());
                 let (yes, no) = if b { (h, not) } else { (not, h) };
-                p.map(|p| self.seq("std.seqmodel.bothTrueFalse", &[y, p, yes, no]))
+                p.map(|p| self.seq("std.logic.array-model.bothTrueFalse", &[y, p, yes, no]))
             }
             None => self.prove(goal),
         };
@@ -1722,7 +1752,9 @@ impl<'e, 's> Ob<'e, 's> {
                     let a = self.arr_of(m);
                     let l = self.list_ty();
                     let _ = l;
-                    return Some(self.seq("std.seqmodel.vacuous", &[self.v, goal, a, hn, *h]));
+                    return Some(
+                        self.seq("std.logic.array-model.vacuous", &[self.v, goal, a, hn, *h]),
+                    );
                 }
             }
         }
@@ -1766,7 +1798,7 @@ impl<'e, 's> Ob<'e, 's> {
                 // A push leaves its array nonempty.
                 if let Some((xs, v, he)) = self.snoc_of(m) {
                     let (a, b, y) = (self.arr_of(m), self.arr_of(xs), self.vars[v as usize]);
-                    let h = self.seq("std.seqmodel.eqSnocNotNil", &[self.v, a, b, y, he]);
+                    let h = self.seq("std.logic.array-model.eqSnocNotNil", &[self.v, a, b, y, he]);
                     return Some((e, Some(h)));
                 }
                 // A pop that took `y` leaves what it popped nonempty.
@@ -1779,7 +1811,10 @@ impl<'e, 's> Ob<'e, 's> {
                 for (b, tt, hp) in pops {
                     if let Some((y, hy)) = self.taken(tt, ctx) {
                         let (aa, bb, o) = (self.arr_of(m), self.arr_of(b), self.opt_of(tt));
-                        let h = self.seq("std.seqmodel.popNotNil", &[self.v, aa, bb, o, y, hp, hy]);
+                        let h = self.seq(
+                            "std.logic.array-model.popNotNil",
+                            &[self.v, aa, bb, o, y, hp, hy],
+                        );
                         return Some((e, Some(h)));
                     }
                 }
@@ -1876,7 +1911,10 @@ impl<'e, 's> Ob<'e, 's> {
             match *p {
                 P::SnocEq { t, xs, v } => {
                     let (a, b, y) = (self.arr_of(t), self.arr_of(xs), self.vars[v as usize]);
-                    let pf = self.seq("std.seqmodel.eqLastSnoc", &[self.v, self.d, a, b, y, *h]);
+                    let pf = self.seq(
+                        "std.logic.array-model.eqLastSnoc",
+                        &[self.v, self.d, a, b, y, *h],
+                    );
                     let l = self.last(t);
                     out.push((l, y, pf));
                 }
@@ -1884,7 +1922,7 @@ impl<'e, 's> Ob<'e, 's> {
                     if let Some((y, hy)) = self.taken(t, ctx) {
                         let (aa, bb, o) = (self.arr_of(a), self.arr_of(b), self.opt_of(t));
                         let pf = self.seq(
-                            "std.seqmodel.popLastEq",
+                            "std.logic.array-model.popLastEq",
                             &[self.v, self.d, aa, bb, o, y, *h, hy],
                         );
                         let l = self.last(a);
@@ -1921,7 +1959,7 @@ impl<'e, 's> Ob<'e, 's> {
         // Moves a proof of `P(rep x)` to `P(x)`, rewriting each step.
         let (rlo, rhi) = (rep(lo), rep(hi));
         if rlo == rhi && !r.strict {
-            let p = self.seq("std.seqmodel.notAfterRefl", &[self.v, rel, rlo, w]);
+            let p = self.seq("std.logic.array-model.notAfterRefl", &[self.v, rel, rlo, w]);
             return self.unrep(r, lo, hi, rlo, rhi, p, &eqs, rel);
         }
         // Breadth-first: (element, strict so far, proof of lo ~ element).
@@ -1934,7 +1972,7 @@ impl<'e, 's> Ob<'e, 's> {
             if e == rhi && (strict || !r.strict) {
                 let pf = match (pf, strict, r.strict) {
                     (Some(p), true, false) => self.seq(
-                        "std.seqmodel.notAfterOfPrecedes",
+                        "std.logic.array-model.notAfterOfPrecedes",
                         &[self.v, rel, rlo, rhi, w, p],
                     ),
                     (Some(p), _, _) => p,
@@ -1957,10 +1995,10 @@ impl<'e, 's> Ob<'e, 's> {
                     None => step,
                     Some(p) => {
                         let name = match (strict, edges[k].strict) {
-                            (false, false) => "std.seqmodel.notAfterTrans",
-                            (true, false) => "std.seqmodel.precedesNotAfter",
-                            (false, true) => "std.seqmodel.notAfterPrecedes",
-                            (true, true) => "std.seqmodel.precedesTrans",
+                            (false, false) => "std.logic.array-model.notAfterTrans",
+                            (true, false) => "std.logic.array-model.precedesNotAfter",
+                            (false, true) => "std.logic.array-model.notAfterPrecedes",
+                            (true, true) => "std.logic.array-model.precedesTrans",
                         };
                         self.seq(name, &[self.v, rel, rlo, e, to, w, p, step])
                     }
@@ -1981,9 +2019,9 @@ impl<'e, 's> Ob<'e, 's> {
         rel: ExprId,
     ) -> Option<ExprId> {
         let name = if edge.strict {
-            "std.seqmodel.precedes"
+            "std.logic.array-model.precedes"
         } else {
-            "std.seqmodel.notAfter"
+            "std.logic.array-model.notAfter"
         };
         let mut pf = edge.pf;
         let mut cur = (edge.from, edge.to);
@@ -2011,7 +2049,10 @@ impl<'e, 's> Ob<'e, 's> {
 
     /// From `h : a = b` and `q : P a`, a proof of `P b`.
     fn fwd(&mut self, p: ExprId, a: ExprId, b: ExprId, h: ExprId, q: ExprId) -> Option<ExprId> {
-        Some(self.seq("std.seqmodel.rewriteForward", &[self.v, p, a, b, h, q]))
+        Some(self.seq(
+            "std.logic.array-model.rewriteForward",
+            &[self.v, p, a, b, h, q],
+        ))
     }
 
     /// Moves a proof between the representatives back to `lo` and `hi`.
@@ -2028,9 +2069,9 @@ impl<'e, 's> Ob<'e, 's> {
         rel: ExprId,
     ) -> Option<ExprId> {
         let name = if r.strict {
-            "std.seqmodel.precedes"
+            "std.logic.array-model.precedes"
         } else {
-            "std.seqmodel.notAfter"
+            "std.logic.array-model.notAfter"
         };
         // `lo` rewrites to `rlo` through a path of equations; `back` takes
         // each step from the representative back to the term.
@@ -2066,7 +2107,7 @@ impl<'e, 's> Ob<'e, 's> {
 }
 
 /// A std intrinsic whose clause the logic proves of its model: the clause is
-/// a theorem, no postulate. The model of a `Map` is std/mapmodel's, its
+/// a theorem, no postulate. The model of a `Map` is std/logic/map-model's, its
 /// entries in insertion order.
 pub struct Modeled {
     /// The type key of the `impl` the member is declared in, and its name.
@@ -2103,33 +2144,39 @@ pub const MODELED: &[Modeled] = &[
     Modeled {
         owner: "Map",
         member: "atSet",
-        model: "std.mapmodel.set",
+        model: "std.logic.map-model.set",
         of: Of::Update { valued: true },
-        theorems: &["std.mapmodel.hasSetSelf", "std.mapmodel.hasSetOther"],
+        theorems: &[
+            "std.logic.map-model.hasSetSelf",
+            "std.logic.map-model.hasSetOther",
+        ],
     },
     Modeled {
         owner: "Map",
         member: "remove",
-        model: "std.mapmodel.remove",
+        model: "std.logic.map-model.remove",
         of: Of::Update { valued: false },
-        theorems: &["std.mapmodel.hasRemoveSelf", "std.mapmodel.hasRemoveOther"],
+        theorems: &[
+            "std.logic.map-model.hasRemoveSelf",
+            "std.logic.map-model.hasRemoveOther",
+        ],
     },
     Modeled {
         owner: "Map",
         member: "at",
-        model: "std.mapmodel.get",
+        model: "std.logic.map-model.get",
         of: Of::Read,
-        theorems: &["std.mapmodel.hasNotNone"],
+        theorems: &["std.logic.map-model.hasNotNone"],
     },
     Modeled {
         owner: "Map",
         member: "keys",
-        model: "std.mapmodel.keyList",
+        model: "std.logic.map-model.keyList",
         of: Of::Whole,
         theorems: &[
-            "std.mapmodel.keyCount",
-            "std.mapmodel.hasEachKey",
-            "std.mapmodel.eachKeyIsListed",
+            "std.logic.map-model.keyCount",
+            "std.logic.map-model.hasEachKey",
+            "std.logic.map-model.eachKeyIsListed",
         ],
     },
 ];
@@ -2137,11 +2184,11 @@ pub const MODELED: &[Modeled] = &[
 /// The model of each function an atom of a modeled clause calls, by the
 /// member name its builtin row or link spells.
 #[cfg(test)]
-const MODEL_ATOMS: &[(&str, &str)] = &[("has", "std.mapmodel.has")];
+const MODEL_ATOMS: &[(&str, &str)] = &[("has", "std.logic.map-model.has")];
 
 /// The model of the items a walk of a map meets, `m.nth(i)` for each `i`.
 #[cfg(test)]
-const MODEL_ITEMS: &str = "std.mapmodel.keyList";
+const MODEL_ITEMS: &str = "std.logic.map-model.keyList";
 
 #[cfg(test)]
 impl Certifier {
@@ -2173,7 +2220,7 @@ impl Certifier {
         let (key, val) = (ob.local(ty), ob.local(ty));
         let same = ob.equality(key);
         let inst = same[0];
-        let entry = ob.at("std.mapmodel.Entry");
+        let entry = ob.at("std.logic.map-model.Entry");
         let entry = ob.app(entry, &[key, val]);
         let list = ob.at("std.logic.List");
         let map = ob.app(list, &[entry]);
@@ -2251,7 +2298,7 @@ impl Certifier {
             if e.grows(0, len, len, &|_| true) != Some((0, Some(0))) {
                 return Err("a length the model does not read".into());
             }
-            let of = ob.at("std.seqmodel.lengthOf");
+            let of = ob.at("std.logic.array-model.lengthOf");
             let (kept, held) = (ob.app(of, &[key, answer]), ob.app(of, &[entry, before]));
             let nat = ob.at("std.logic.Nat");
             parts.push(ob.eq(nat, kept, held));
@@ -2318,7 +2365,7 @@ impl Certifier {
             let side = |k: Option<&Keyed>, ob: &mut Ob| match k {
                 Some(k) => atom(&k.atom, Some((k.key, j)), ob),
                 None => {
-                    let def = ob.at("std.mapmodel.inList");
+                    let def = ob.at("std.logic.map-model.inList");
                     let held = ob.app(def, &[key, inst, answer, j]);
                     let on = ob.boolean(true);
                     Ok(ob.eq(bool_ty, held, on))
@@ -2366,7 +2413,7 @@ impl Certifier {
 
 impl Modeled {
     /// The declaration: a member of a builtin's home, or of a role impl in
-    /// std/builtins.
+    /// std/types/builtins.
     pub fn decl(&self) -> Option<&'static vyrn_frontend::ast::Function> {
         use vyrn_frontend::prelude;
         let row =
@@ -2386,7 +2433,7 @@ mod tests {
     use super::*;
 
     /// The members of `Map` the compiler carries out state their clauses with
-    /// no body to prove them; each part is the statement of a theorem of std/mapmodel.
+    /// no body to prove them; each part is the statement of a theorem of std/logic/map-model.
     #[test]
     fn each_modeled_clause_is_its_theorem() {
         let mut c = Certifier {
@@ -2402,13 +2449,13 @@ mod tests {
         }
     }
 
-    /// std/mapmodel's theorems, proved from its Vyrn source.
+    /// std/logic/map-model's theorems, proved from its Vyrn source.
     fn map_model() -> vyrn_logic::Env {
         let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
         let std = std.canonicalize().expect("the std tree");
-        let path = std.join("mapmodel.vyrn");
+        let path = std.join("logic/map-model.vyrn");
         let slash = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
-        let src = std::fs::read_to_string(&path).expect("std/mapmodel.vyrn");
+        let src = std::fs::read_to_string(&path).expect("std/logic/map-model.vyrn");
         let opts = vyrn_frontend::loader::LoadOptions {
             std_root: Some(slash(&std)),
             expansions: vyrn_frontend::project::Expansions::shared(),
@@ -2416,8 +2463,9 @@ mod tests {
         };
         let resolver = vyrn_frontend::loader::DiskResolver;
         let program = crate::pipeline::load(&src, &slash(&path), &opts, &resolver, None)
-            .expect("std/mapmodel checks");
-        crate::theorem::library(&program, "std.mapmodel").expect("std/mapmodel's theorems prove")
+            .expect("std/logic/map-model checks");
+        crate::theorem::library(&program, "std.logic.map-model")
+            .expect("std/logic/map-model's theorems prove")
     }
 
     /// Each rule the walk keeps a key atom by is its theorem's statement.
@@ -2496,13 +2544,13 @@ impl<'e, 's> Ob<'e, 's> {
         let fresh = |ob: &mut Self, n: usize| -> Vec<u32> { (0..n).map(|_| ob.var()).collect() };
         let pop = |ob: &mut Self, a: u32, b: u32, t: u32| {
             let (x, y, o) = (ob.arr_of(a), ob.arr_of(b), ob.opt_of(t));
-            ob.seq("std.seqmodel.popped", &[ob.v, x, y, o])
+            ob.seq("std.logic.array-model.popped", &[ob.v, x, y, o])
         };
         let (vs, body) = match k {
             Premise::Small { w, ord } => {
                 let vs = fresh(self, 1);
                 let a = self.arr_of(vs[0]);
-                let small = self.seq("std.seqmodel.atMostOne", &[self.v, a]);
+                let small = self.seq("std.logic.array-model.atMostOne", &[self.v, a]);
                 let p = self.pred_at(w, ord, self.vars[vs[0] as usize]);
                 (vs, Ok(self.arrow(small, p)))
             }
@@ -2527,7 +2575,10 @@ impl<'e, 's> Ob<'e, 's> {
                     ord,
                 };
                 let rel = self.rel_body(r, &HashMap::new());
-                let snoc = self.seq("std.seqmodel.snoc", &[self.v, arr, self.vars[y as usize]]);
+                let snoc = self.seq(
+                    "std.logic.array-model.snoc",
+                    &[self.v, arr, self.vars[y as usize]],
+                );
                 let p = self.word_pred(w, ord);
                 let ps = self.app(p, &[snoc]);
                 let body = rel.map(|rel| {
@@ -2655,7 +2706,10 @@ impl<'e, 's> Ob<'e, 's> {
         self.hyps.pop();
         self.unbind(&[hf]);
         let full = self.bind(false, &[hf], full?);
-        Some(self.seq("std.seqmodel.nilCases", &[self.v, goal, a, empty, full]))
+        Some(self.seq(
+            "std.logic.array-model.nilCases",
+            &[self.v, goal, a, empty, full],
+        ))
     }
 
     /// [`Ob::extended`] where `hf` proves `arr xs` nonempty.
@@ -2682,7 +2736,7 @@ impl<'e, 's> Ob<'e, 's> {
         let q = self.app(h, &[xsv, vv, hw, hf, hr]);
         let p = self.word_pred(w, ord);
         let (l, a, b) = (self.list_ty(), self.arr_of(x), self.arr_of(xs));
-        let s = self.seq("std.seqmodel.snoc", &[self.v, b, vv]);
+        let s = self.seq("std.logic.array-model.snoc", &[self.v, b, vv]);
         Some(self.back(l, p, a, s, he, q))
     }
 
@@ -2725,7 +2779,7 @@ impl<'e, 's> Ob<'e, 's> {
 
 /// A rule the fact judgment keeps an opaque atom by across a call that
 /// writes the atom's argument (`fact_flow`'s `framed` and `same_kept`), each
-/// the statement of a theorem of std/seqmodel. A rule states nothing of a
+/// the statement of a theorem of std/logic/array-model. A rule states nothing of a
 /// program, so a test checks each once, and no compile loads the logic for it.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2745,10 +2799,10 @@ enum KeyRule {
 impl KeyRule {
     fn theorem(self) -> &'static str {
         match self {
-            KeyRule::FrameKeep => "std.seqmodel.frameKeep",
-            KeyRule::EveryKeep => "std.seqmodel.everyKeep",
-            KeyRule::FrameSame => "std.seqmodel.frameSame",
-            KeyRule::SameTrans => "std.seqmodel.sameTrans",
+            KeyRule::FrameKeep => "std.logic.array-model.frameKeep",
+            KeyRule::EveryKeep => "std.logic.array-model.everyKeep",
+            KeyRule::FrameSame => "std.logic.array-model.frameSame",
+            KeyRule::SameTrans => "std.logic.array-model.sameTrans",
         }
     }
 }

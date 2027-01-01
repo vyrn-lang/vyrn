@@ -1,8 +1,8 @@
 import { componentApi, ComponentApi } from "std/vyx"
 import { quotedList, branch, lookup, entriesOf } from "./gensrc"
-import { reportHere, Error } from "std/diag"
-import { join } from "std/code"
-import { readFile, listDir } from "std/fs"
+import { reportHere, Error } from "std/generator/diagnostics"
+import { join } from "std/generator/code"
+import { readFile, listDir } from "std/files"
 
 /// The names of the `.vyx` files of `dir`, without the ending.
 fn vyxStems(dir: String) -> Array<String> {

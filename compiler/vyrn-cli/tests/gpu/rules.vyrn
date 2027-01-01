@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 /// A lane makes a value of each, so it checks their rules.
 type Small = Int64 where value >= 0 && value < 90

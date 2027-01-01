@@ -1,10 +1,10 @@
 // Threads and a device's arrays in a region with an `else`: a region that gives up leaves no job
 // running, and no array of its on the device.
 import { print } from "std/io"
-import { Bump, units } from "std/places"
-import { Cpu, Kernels } from "std/kernels"
+import { Bump, units } from "std/allocators"
+import { Cpu, Kernels } from "std/gpu/kernels"
 import { Gpu } from "std/gpu"
-import { parMap, parReduce } from "std/par"
+import { parallelMap, parallelReduce } from "std/parallel"
 
 fn row(n: Int64) -> String {
     let mut out = "row"
@@ -17,11 +17,11 @@ fn mapped(room: Int64) -> Int64 {
     let xs = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8]
     let mut total = 0
     region in a {
-        for s in parMap(xs, row) { total += s.byteLength }
-        total += parReduce(xs, 4, 0, (x, y) -> x + y)
+        for s in parallelMap(xs, row) { total += s.byteLength }
+        total += parallelReduce(xs, 4, 0, (x, y) -> x + y)
     } else { total = -1 }
     // The jobs of this call are its own.
-    for s in parMap(xs, row) { total += s.byteLength }
+    for s in parallelMap(xs, row) { total += s.byteLength }
     return total
 }
 

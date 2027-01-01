@@ -1,7 +1,7 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { Gpu } from "std/gpu"
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 import { cancel, join, sleep } from "std/task"
 
 // A task may be cancelled while the device reads or writes the task's arrays. What it lent stays

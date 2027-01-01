@@ -3,8 +3,8 @@
 // whose type only a premise fixes.
 
 import { Nat, Int, List, Zero, Succ } from "std/logic"
-import { Ordered } from "std/arith"
-import { lengthOf } from "std/seqmodel"
+import { Ordered } from "std/logic/arithmetic"
+import { lengthOf } from "std/logic/array-model"
 
 type Rules = { decides: fn(Prop) -> Bool }
 

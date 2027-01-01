@@ -17,7 +17,7 @@ fn counted(n: Int64) -> Int64 {
 fn halved(n: Int64) -> Int64 {
     let mut x = if n < 0 { 0 } else { n }
     let mut steps = 0
-    while x > 0 where x >= 0 && decreases(x) {
+    while x > 0 where x >= 0 decreases x {
         x = x / 2
         steps = steps + 1
     }

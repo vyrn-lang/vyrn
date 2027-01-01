@@ -2,9 +2,9 @@
 /// is open.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { DeviceArray, Kernels } from "std/kernels"
-import { Ink, Pixel, Placed, Renderer, flat, ink } from "std/scene"
-import { Vec4, vec3 } from "std/vector"
+import { DeviceArray, Kernels } from "std/gpu/kernels"
+import { Ink, Pixel, Placed, Renderer, flat, ink } from "std/graphics/scene"
+import { Vec4, vec3 } from "std/graphics/vector"
 
 type Page = { columns: DeviceArray<Int32>, wide: Int64 }
 

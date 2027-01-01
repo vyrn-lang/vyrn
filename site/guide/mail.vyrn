@@ -1,4 +1,4 @@
-import { NetError, Socket } from "std/net"
+import { NetError, Socket } from "std/sockets"
 import { TlsConnection } from "std/tls"
 
 export fn firstLine() -> Result<String, NetError> {

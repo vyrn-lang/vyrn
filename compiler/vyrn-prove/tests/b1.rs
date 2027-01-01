@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use vyrn_logic::{image, Decl, Env, ExprId, Hint};
 use vyrn_prove::{prove, Case, Dicts, Seen, Tactic, Term, Unsolved};
 
-/// What `ring` and `omega` read of std/arith's theorems, as the compiler
+/// What `ring` and `omega` read of std/logic/arithmetic's theorems, as the compiler
 /// embeds it.
 fn laws(env: &mut Env) -> Dicts {
     let mut laws = Dicts::default();

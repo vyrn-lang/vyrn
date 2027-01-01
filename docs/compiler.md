@@ -48,7 +48,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-genwasm` | runs a `gen fn` as compiled wasm inside a load; without its `host` feature, builds the module a host runs (`run_pure`) | `vyrn-frontend`, `vyrn-codegen`, `wasmtime` (feature `host`) |
 | `vyrn-lsp` | the language server, an adapter over `vyrn-frontend` | `vyrn-frontend`, `vyrn-lower`, `vyrn-genwasm` |
 | `vyrn-play` | the playground: the front end and the emitter compiled to `wasm32-unknown-unknown` | `vyrn-frontend`, `vyrn-codegen`, `vyrn-lower`, `vyrn-genwasm` without `host` |
-| `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
+| `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/generator/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/generator/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
 | `vyrn-x64` | the native generator of `vyrn build --quick`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
@@ -95,7 +95,9 @@ matched in one event buffer. `Recognizer::closed` raises each `row` line's
 refusal as the rule that holds it closes, and `Recognizer::many_recovering`
 recovers past a bad statement or top-level declaration, so one file reports
 every parse error. `classify::code_runs` reads the recognizer to colour source
-for the playground and the `codeRuns` builtin.
+for the playground and the `codeRuns` builtin. `recognizer::layout` returns every
+list, item and operator the rules matched, and `fmt` breaks its lines there. A
+`group` line of the grammar names a list for the `mostPerLine` of a project.
 
 `parser::parse` runs the recognizer and reads the finished run's events into the
 tree. The builder, `parser.rs`, raises no refusal and panics on an event the
@@ -164,7 +166,7 @@ the playground serves an embedded `std/`. The loader:
   both read) and every
   function a reached builtin routes to. A generator's own load also roots each
   builtin its engine calls in what it adds after the load (`loader::GEN_HOST`,
-  which `vyrn-genwasm` spells its calls by), and links `std/int64`, whose
+  which `vyrn-genwasm` spells its calls by), and links `std/types/int64`, whose
   `parse` reads an `Int64` argument;
   A top-level theorem of the module is cut the same way, and parsed only where
   a proof the load reads spells its name (`loader::cite`).
@@ -192,8 +194,8 @@ the playground serves an embedded `std/`. The loader:
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
 - refuses an import that the module's own `export module to` or `export to` leaves out
-  (`loader::admits`). `std/mem`, `std/runtime` and `std/c` each name their importers this
-  way; `foreign::expand` writes the import of `std/c`, at no line, and it is not judged.
+  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/c` each name their importers this
+  way; `foreign::expand` writes the import of `std/runtime/c`, at no line, and it is not judged.
   The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
@@ -218,7 +220,7 @@ the whole program again.
    synthesis appends add their types to it (`Recorded::extend`), so the
    judgments read the one record this check made.
    If the program calls `toJson(x)` or `fromJson<T>(s)`, `gen::derive` runs
-   `std/json`'s `jsonEncoders` or `std/jsondec`'s `jsonDecoders` once over a
+   `std/json`'s `jsonEncoders` or `std/json/decoder`'s `jsonDecoders` once over a
    `TypeArg` of the types its sites need, through the load that linked the
    program and the generator cache import lines use (`loader::generation`).
    The functions it writes join the program with the type declarations it
@@ -559,13 +561,13 @@ The kernel knows no surface syntax. It judges core bodies.
 The fact judgment (`vyrn_lower::fact_flow`) follows the three. It judges
 which arrays are sorted, and by which order, and writes only refusals into
 the kernel's list. `core::augment` builds one `fact_flow::Facts` from the
-program's `std/order` names and its functions' fact clauses
+program's `std/sorting` names and its functions' fact clauses
 (`core::check::requirements`, `core::check::guarantees`) and the
 `effects::Ran` only the effect judgment returns, so it runs after that
 judgment. It calls `Facts::judge` on each body it built, before the judgment
 memo takes the body's verdict: the memo's declaration fingerprint holds every
 clause a fact verdict reads, so a served body keeps its fact refusals. A program
-that links no `std/order`, and a body that calls no function with a fact
+that links no `std/sorting`, and a body that calls no function with a fact
 clause, no `before` and no opaque atom, cost no allocation. The walk reads a body's rows:
 an empty array literal, a move or store, `@push` (its obligation), `@pop`
 and its `Option` switch, `@copy`, a `before` call and the `if` on its
@@ -589,13 +591,13 @@ state holds a list of them over the body's names, gains one from a callee's
 result clause with the arguments in place of the parameters, from a
 parameter's clause at entry, from the `if` on a call of a function that
 answers `Bool`, and from a store `xs[i] = v`, and drops each one a write of a
-name it reads. A program without `std/order` is judged only where some
+name it reads. A program without `std/sorting` is judged only where some
 clause states an opaque atom.
 The walk is search, not trust: its last pass over a body records each row,
 join and loop head with the state before and after it (`factcert::Step`),
 and `factcert::Certifier` proves each order fact a step derives from the
 facts before it and the row's own givens (a push, a pop, a `before` answer,
-a copy), with the theorems of std/seqmodel (`seq.image`). The
+a copy), with the theorems of std/logic/array-model (`seq.image`). The
 logic kernel checks every term; a step no term proves is refused
 (`FactUnproved`), so the walk's states are an inductive invariant. An atom
 about the last element of an array that may be empty is vacuous, so a chain
@@ -669,17 +671,17 @@ comes from Lean's library: std/logic declares equality, `And`, `Or`, `True`,
 applies. The elaborator declares `Bool`, the language's own type
 (`Elab::found`). The test `logicimages::each_image_is_the_checked_export`
 (vyrn-cli) writes the images the compiler embeds (`vyrn_logic::image`).
-`logic.image` is std/logic proved over nothing, `proofs.image` is std/arith's
+`logic.image` is std/logic proved over nothing, `proofs.image` is std/logic/arithmetic's
 theorems proved from its Vyrn source over `logic.image`, `prove.image` is the
 same with each theorem by its statement alone and without the lemmas only
-std/arith's own proofs cite, `cert.image` holds only what its `followsOf`
-reaches, `seq.image` is std/seqmodel's and `body.image` std/bodymodel's
+std/logic/arithmetic's own proofs cite, `cert.image` holds only what its `followsOf`
+reaches, `seq.image` is std/logic/array-model's and `body.image` std/logic/body-model's
 (`vyrn_lower::theorem::library`). A module `proofs.image` holds is proved over
 `logic.image`, never over itself. A check
 reads `prove.image`, because it needs no proof's value; `vyrn emit-lean` and
 the list of a theorem's axioms read `proofs.image`. `prove.laws` lists what
 the theorems `ring` and `omega` apply take by their bounds, and what each
-type proved in std/arith gives them, which a run reads for the types its
+type proved in std/logic/arithmetic gives them, which a run reads for the types its
 theorems name. The images and `prove.laws` are pins
 that `VYRN_PIN=write` rewrites and a stale copy fails. The compiler loads an image without checking it, so
 trust moves to the test, as Lean trusts an `.olean` it checked: `prove.image`
@@ -698,8 +700,8 @@ decision, `vyrn_prove::decision`, each arm's goal taking the branch of each
 `ite` on it by `if_pos` or `if_neg`), `rw` (`Eq.mpr` over `congrArg`), `simp` (the
 unfolding of a structural definition where its recursion reduces, folded
 back to the definition, and rewriting with equations), `ring` and `rfl`.
-`ring` and `omega` apply std/arith's theorems, which are proved in Vyrn with
-neither tactic. Both read a side as a `std.arith.Term` over a list of atoms,
+`ring` and `omega` apply std/logic/arithmetic's theorems, which are proved in Vyrn with
+neither tactic. Both read a side as a `std.logic.arithmetic.Term` over a list of atoms,
 through the type's `Add`, `Sub` and `Mul` impls and its literals; a constructor
 that is definitionally `x + 1` or `0` reads as that. `ring` closes an
 equation with `ringOf`, so the kernel evaluates whether the two terms have
@@ -709,7 +711,7 @@ and each hypothesis that is an equation or an order as `low <= high`
 (`omega::refute`), each premise also tightened over the integers (its
 coefficients divided by their greatest common divisor, the constant
 floored), finds the multipliers that refute the goal's negation, and they
-become a `std.arith.Cert`: a `Sum` of facts by multipliers, or a `Cut`, a
+become a `std.logic.arithmetic.Cert`: a `Sum` of facts by multipliers, or a `Cut`, a
 sum divided and rounded that is one more fact for the rest. `orderOf` holds
 the goal once the kernel evaluates `check`, which compares normal forms. The
 search is complete over the rationals with tightened premises, not over the
@@ -722,7 +724,7 @@ for each atom of a type that is also `Natural`.
 A claim's decision is a `Bool` with a proof each way that the claim holds
 where the `Bool` is `true` (`vyrn_prove::Decision`). The logic has no other
 kind. `Prover::decision` builds one from the claim: `a == b` over `T` from
-`T.eq` and `T`'s two laws in std/lawful's `LawfulEq`, an order from its own
+`T.eq` and `T`'s two laws in std/logic/lawful-equality's `LawfulEq`, an order from its own
 `Bool`, and a connective from its operands by a lemma of std/logic
 (`andTo`, `andFrom` and their siblings). `Prover::reads` goes back from a
 body's `Bool` to the claim it decides. `decide` has the kernel evaluate the
@@ -734,7 +736,7 @@ body's `Bool` to the claim it decides. `decide` has the kernel evaluate the
 An order `a < b` over `T` is the equation `T.less(a, b) == true`, and
 `a <= b` is `T.less(b, a) == false`, by `T`'s `Ord` impl; the logic has no
 other order. The kernel computes std/logic's `+`, `*`, `==` and `<` on
-literals, and std/arith's difference of two (`vyrn_logic::NAT_OPS`), as it
+literals, and std/logic/arithmetic's difference of two (`vyrn_logic::NAT_OPS`), as it
 does Lean's. `Env::add` accepts a
 definition of such a name only where its defining equations hold, so the
 shortcut trusts nothing the definition does not say.
@@ -767,7 +769,7 @@ recursor up to its minor premises. Any other `match` splits without
 recursing, and a call of a function from its own elaboration is refused.
 
 `vyrn_lower::model` reads a core body as `model::Stmt`, and
-`vyrn_lower::bodyproof` writes that as a `Step` of std/bodymodel, a deep
+`vyrn_lower::bodyproof` writes that as a `Step` of std/logic/body-model, a deep
 embedding in Vyrn. `run(w, p, s, f)` is what a run of the step `p` does from
 the state `s` where each loop has `f` turns: it is done, it traps, or it is
 out of turns. A `State` holds the words, the arrays and a clock that numbers
@@ -801,8 +803,8 @@ the model does not read sets each word it may write to any value.
 `bodyproof::prove` walks the step forward from a state of unknown words and
 arrays and builds the proof of `wp`. A value is held as a term, a shape over
 atoms and a `Poly`, by which the search finds a certificate; the proof it
-writes is an application of std/arith's `followsOf`, of std/seqmodel's laws of
-arrays and of std/bodymodel's lemmas, which the kernel checks whole. A search
+writes is an application of std/logic/arithmetic's `followsOf`, of std/logic/array-model's laws of
+arrays and of std/logic/body-model's lemmas, which the kernel checks whole. A search
 stops at a count of goals and of facts read, so it takes the same time on every
 machine, and a body past it stays with the fact walk. A certificate scales
 premises and products of premises, and the residual must be a constant at
@@ -814,11 +816,11 @@ check runs it, so it is a fact of mathematical integers. `model::Logic` holds th
 of std/logic loaded and evaluates terms in it.
 
 `facts::Cert::verify` has the logic kernel check a proof that a certificate
-closes its goal: it writes each form as an order of two std/arith `Term`s, its
+closes its goal: it writes each form as an order of two std/logic/arithmetic `Term`s, its
 negative part at most its positive one, each term numbered by its order, and a
-`Cert::Sum` as std/arith's own, and checks the term `followsOf fs low high c
+`Cert::Sum` as std/logic/arithmetic's own, and checks the term `followsOf fs low high c
 rfl` against `follows fs low high`: over the integers, `low <= high` wherever
-each of `fs` holds. The `rfl` holds only where std/arith's `check` evaluates
+each of `fs` holds. The `rfl` holds only where std/logic/arithmetic's `check` evaluates
 to `true`. A goal proved divided by a factor of its coefficients is the same
 sum, that many times. The kernel loads
 `cert.image`, which keeps `followsOf` as its statement alone, on a
@@ -956,16 +958,16 @@ The module's shape:
 - Layout (`vyrn_frontend::layout`, below the emitter so the checker reads
   it): `shape_of` maps a type to a `Shape` of `Leaf`s, and sizes, alignments,
   offsets, loads, stores and the call ABI are all read off it. An address has
-  the `Width` that `std/mem`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
+  the `Width` that `std/runtime/memory`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
   checked `u32`. A built-in header's parts and field indexes come from
   `prelude::layouts`, which a test writes from the `intrinsic type`
   declarations in std; `header_part` gives a field's offset. The runtime's own
   words are such types too (`Heap`, `Region`), so the emitter reads their
   offsets there. A leaf's wasm type, load and store are `wasm.rs`'s.
-- Addresses in std: `std/mem` names the type of an address, `Addr`, and its
+- Addresses in std: `std/runtime/memory` names the type of an address, `Addr`, and its
   unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. The
   two lines are the one place that says so. A
-  module over `std/mem` converts a number it adds to one, `p + Addr(n)`, and
+  module over `std/runtime/memory` converts a number it adds to one, `p + Addr(n)`, and
   measures with `addrBytes()`, `fieldBytes("Heap")` and part names, which the
   core builder writes as constants. `addresses::std_checks_with_addresses_of_64_bits`
   checks those modules with both types at 64 bits, where a block still has at
@@ -1019,11 +1021,11 @@ The module's shape:
   `regionCarry` end it. They use `std/runtime`'s `arenaSwap`, exported only
   to `std/task`, and `regionExit` and `free`, so the emitter writes no arena
   layout.
-- Regions with an allocator: `region in a { .. }` is a call of `std/places`'
+- Regions with an allocator: `region in a { .. }` is a call of `std/allocators`'
   `open(a)` and a block whose memory is `Memory::Placed`. The region word holds
   the count of open regions in its low byte and the open buffer's address above
   it, so a host that restores the word after a trap leaves the buffer too.
-  `Fn_::placed_sig` sends `std/runtime`'s `malloc` and `free` to `std/places`'
+  `Fn_::placed_sig` sends `std/runtime`'s `malloc` and `free` to `std/allocators`'
   `allocate` and `release` in a program that links the module. Each exit edge
   calls `close` with the word the region opened with. A `return` that releases
   the allocator closes the region first (`Fn_::core_drop`).
@@ -1064,7 +1066,7 @@ The module's shape:
 
 `std/runtime.vyrn` is the runtime: allocator, arena, strings, arrays, maps,
 UTF-8, number formatting, file and console I/O, and the trap printer. It is
-ordinary Vyrn over the primitives of `std/mem`, whose functions have no body:
+ordinary Vyrn over the primitives of `std/runtime/memory`, whose functions have no body:
 the emitter lowers each call to one wasm instruction or one host import
 (`mem_ins`). The map value paths (`map_set`, `map_tally`, `map_at`)
 stay emitted in `direct.rs`: under wasmtime one extra call level costs 14%
@@ -1073,13 +1075,13 @@ when the wasm route inlines runtime leaf calls.
 
 ## A function as data
 
-`translated(f, with)` of `std/fncode` is constant bytes: what the library
+`translated(f, with)` of `std/generator/checked-code` is constant bytes: what the library
 function `with` makes of `f`'s checked code while the program compiles. The
-compiler holds no GPU knowledge. `std/spirv` is one such library, and
+compiler holds no GPU knowledge. `std/gpu/spirv` is one such library, and
 `std/gpu` calls `translated<F>(f, spirv)`, where `F` is what the device was opened for.
 
 `vyrn_codegen::fncode` writes `f` from the same core bodies the wasm emitter
-reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
+reads, as the value `CheckedCode` of `std/generator/checked-code`: one `Func` per function it
 calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
 once per target. A record is each scalar and array it holds, in memory order
@@ -1099,7 +1101,7 @@ Two sides refuse. The compiler refuses what no `CheckedCode` holds: a value that
 integer, `Bool` or `Float32`, record of them or `read` array of either, a call it cannot
 resolve, and allocation. A function's `name` and `file` are the same on every machine for one of std, so a
 translator may write its machine's own instruction where a program calls that function
-(`examples/translator.vyrn`); std/spirv replaces none, because the results may differ from the
+(`examples/translator.vyrn`); std/gpu/spirv replaces none, because the results may differ from the
 CPU's. The translator refuses what its target cannot do, as
 `refused(at, line, has)`, and the compiler prints that at the user's line with the
 calls that lead there. A translator that fails itself is named with the function it was
@@ -1118,7 +1120,7 @@ clause of it is of this kind (`fncode::unsettled`), because their own analysis b
 
 ### SPIR-V
 
-`std/spirv` writes a module with one entry point, `main`. A dispatch runs the function
+`std/gpu/spirv` writes a module with one entry point, `main`. A dispatch runs the function
 once per lane and stores each result at the lane's index. The host binds descriptor
 set 0:
 
@@ -1140,7 +1142,7 @@ a store clears its bits and sets them by two atomic steps. `gpu.c` runs the firs
 capabilities the device has (`pick_form`).
 
 `matmul` of `std/gpu` calls `translated<NoFloats>(f, matrixProduct)`, where `f` computes one
-element of the product. `matrixProduct` of `std/spirv` puts one more form first
+element of the product. `matrixProduct` of `std/gpu/spirv` puts one more form first
 (`writeProduct`), whose lanes do not run `f`: a group of them loads tiles of both matrices,
 multiplies them with the device's matrix unit and stores a tile (`SPV_KHR_cooperative_matrix`).
 The sizes of a tile are constants `gpu.c` sets from what the driver lists (`find_tile`).
@@ -1153,7 +1155,7 @@ written for `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
 three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
 through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
-lacks where `--set std/spirv.nativeFloat=true` marked the module.
+lacks where `--set std/gpu/spirv.nativeFloat=true` marked the module.
 
 ### A kernel called from a program
 
@@ -1195,14 +1197,14 @@ if a lane failed.
 
 A lane that fails a check leaves every function it is in, writes no result and
 sets the last slots: that it failed, the text of the check and the number the text shows. The
-text stands in the module (`Fail` of `std/fncode`, `OpString`). To name the first lane that
+text stands in the module (`Fail` of `std/generator/checked-code`, `OpString`). To name the first lane that
 failed, `gpu.c` runs halves of the lanes again over the arrays the kernel read (`name_check`). `fill` then
 asks the host why there is no result (`Asked::Why`) and ends with the text it writes into the
 table: what the check prints, or why no device ran the kernel. The CPU runs no lane again,
 because module state may have changed since. Before it runs halves of a loop's turns again it
 gives their arrays what the program's own still hold (`restore`).
 
-With `how` 1 to 3 the intrinsic answers at once, and `came` of `std/kernels` waits. Its
+With `how` 1 to 3 the intrinsic answers at once, and `came` of `std/gpu/kernels` waits. Its
 `arrayAsk(xs, work)` passes the host a table with the block of `xs` in it, and the host goes
 one step towards the elements (`VYRN_ASKED_NEXT`). It answers with a function of C to wait for, and
 `hostForeign` calls that on a thread of the host. `gpu.c` has one timeline semaphore per device,
@@ -1233,7 +1235,7 @@ imports `vyrn_gpu_work` from `vyrn_c`, and its section `vyrn:c` names the librar
 loads `vyrn-<library>.js` and gives the import. It reads the table of `gpu.h` as `gpu.c`
 does, with these differences:
 
-- `std/gpucode.page` translates with `std/wgsl`. WGSL has no 64-bit integers, so an `Int64` is a
+- `std/gpu/translators.page` translates with `std/gpu/wgsl`. WGSL has no 64-bit integers, so an `Int64` is a
   `vec2<u32>` there, and an element of 8 or 16 bits is a part of a `u32`. WebGPU promises no
   exact `Float32`, so the translation of a kernel with a float is empty, and the CPU runs it. So
   is one of more than 8 arrays, the number every WebGPU device has.
@@ -1268,7 +1270,7 @@ A `parallel` loop whose device may be a `std/gpu` one is a kernel too
 with each capture a leaf of a parameter. It has no result binding. An array the
 turns write is bound for writing, the host copies it in, and copies it back once the loop has
 ended, if no lane failed. `await parallel` is the loop and, after it, a call of `landed` in
-`std/turns`, which the parser writes. That one asks the host about the loop started last
+`std/parallel/turns`, which the parser writes. That one asks the host about the loop started last
 (`VYRN_ASKED_LAND`) and waits as `came` does. A scalar total goes to its place after that call
 (`landing` of the lowering's frame). If the task is cancelled, the release of `Running` ends the
 loop (`VYRN_ASKED_LEAVE`), and it writes nothing. The proof that no two turns
@@ -1282,7 +1284,7 @@ cannot have is refused, because nothing falls back in silence.
 and names the arrays a run copies: those of a call's lambdas, and those a callee
 hands on. An array is held where its type's release calls `arrayForget`.
 
-`std/kerneltests` holds kernels that use each step of a `CheckedCode`, and compares
+`std/gpu/kernel-tests` holds kernels that use each step of a `CheckedCode`, and compares
 a device's results with the CPU's, so a library that translates for another target
 runs them on it. `vyrn-cli/tests/gpu.rs` runs them and the other programs of
 `tests/gpu` on every Vulkan device of the machine, under `vyrn run` and as native
@@ -1365,8 +1367,8 @@ calls it through `dlopen`, one call at a time.
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
-`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/httpclient.page`),
-`hostSocket` (`std/net`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/web/http-client.page`),
+`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/gpu/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is
@@ -1375,16 +1377,16 @@ program waits.
 
 A request or a reply crosses the boundary as an `Array<UInt8>`, a list of fields: each its
 byte length in decimal ASCII, `:`, then its bytes (`vyrn_cli::wire`,
-`std/packed`). `hostFetch`, which only a page answers, takes a request as the method,
+`std/runtime/host-fields`). `hostFetch`, which only a page answers, takes a request as the method,
 the URL, the header count, each header's name and value, and the body. A reply
 is `ok`, the status, the header count, each header's name and value and the
 body, or one of `badUrl`, `unreachable`, `untrusted` and `badResponse` alone.
 Its headers are the Fetch standard's sort and combine, which a page's `fetch`
 applies itself: names lower-case and sorted by bytes, the values of one name
-joined by `, `, and `set-cookie` left out, which `std/httpclient` hands out, a line for each. A header that is not UTF-8
+joined by `, `, and `set-cookie` left out, which `std/web/http-client` hands out, a line for each. A header that is not UTF-8
 makes the reply `badResponse`; a body is any bytes. `web/wasi-min.js` produces
 these bytes, and the other hosts answer `unreachable`: outside a page `std/fetch`
-runs `std/httpclient`, HTTP/1.1 in Vyrn over `hostSocket` and `hostTls`.
+runs `std/web/http-client`, HTTP/1.1 in Vyrn over `hostSocket` and `hostTls`.
 `tests/all/fetch.rs` holds the two clients to one output.
 
 A std module `<stem>.page.vyrn` is the page twin of `<stem>`: a load for a page
@@ -1406,8 +1408,8 @@ host's addresses; `connect`, `listen` or `bind` an address, a host as digits and
 a port, or a path and no port for a Unix socket; `accept`; `read`, `write` and
 `finish` a connection; `receive` and `send` datagrams; or `close`. A socket is a
 number. A reply is `ok` and what the operation gives, or `error`, the word that
-`std/net` reads as a `NetError`, and the system's sentence. `std/net` packs them
-all, `std/serve` stands on it and `std/http1` reads HTTP, so a host holds no
+`std/sockets` reads as a `NetError`, and the system's sentence. `std/sockets` packs them
+all, `std/web/server` stands on it and `std/web/http-messages` reads HTTP, so a host holds no
 protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
 `wasi_socket.c`.
 
@@ -1421,7 +1423,7 @@ takes a thread, whose reply wakes the poll through a socket of the loop's own.
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations
 is done when it starts: a `step` takes what came off the wire and what the
 program says, and answers what the other side said and what goes on the wire.
-`std/tls` moves the bytes over `std/net`, so a wait is a socket's, and only a
+`std/tls` moves the bytes over `std/sockets`, so a wait is a socket's, and only a
 program that reaches `std/tls` or `std/fetch` links rustls. `vyrn-cli/src/tls.rs`
 and `wasi_tls.c` say which operations there are.
 
@@ -1579,7 +1581,7 @@ Rust style).
 
 ### Jobs on worker instances
 
-`std/par` builds a job in one span of memory, its image. It sets the
+`std/parallel` builds a job in one span of memory, its image. It sets the
 allocator's free lists and arena words aside, so every new block comes from
 the end of the heap, and puts them back once the host has the bytes. The first
 block is the root, which holds the closure or the result. `blockFor`,
@@ -1599,7 +1601,7 @@ one is kept. A `Raises::Near` row bounds each read of another array; a kept one
 refuses nothing. `lanes::outline` makes the loop a body of its own, and
 `direct::turns` emits three functions for it: the loop, the one that shares the
 turns out, and the job. The emitter writes these images part by part, because an
-image holds only a run's own elements of a written array, and `std/turns` sends
+image holds only a run's own elements of a written array, and `std/parallel/turns` sends
 them. The size word of an image's first block is 0xFFFFFFFF, which no block has,
 so `parRun` tells it from one of a closure. A run that no worker finished runs in
 the program, in its order among the runs, so the first trap is the loop's.
@@ -1626,7 +1628,7 @@ value: 0, or all ones for `&`. The slots are joined to the array after
 `hostTurns`, and so are the answers of worker images. A total that every update
 joins one literal to (`Total::steady`) needs no slot.
 
-`claim(xs, i)` of `std/kernels` (`Spec::Claims`) names an array whose elements a
+`claim(xs, i)` of `std/gpu/kernels` (`Spec::Claims`) names an array whose elements a
 turn stores with no `Raises::Lane` row. Its `lanes::Part` is `open` and has no
 span, so such a loop runs in place or in order, never on worker images.
 

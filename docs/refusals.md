@@ -190,6 +190,12 @@ protocol `{protocol}` states no theorem `{theorem}`: an impl proves only the the
 
 [Example](../compiler/vyrn-cli/tests/refusals/r378_a_clause_bound_names_a_type_parameter.vyrn)
 
+## ClauseGuardsDiffer
+
+the `where` clauses of `{name}` hold under different bounds, and one function has one: write the same `K: Bound =>` on each, or move a rule to a function of its own
+
+[Example](../compiler/vyrn-cli/tests/check/the_guards_of_one_result_differ.vyrn)
+
 ## ClauseBoundUnknown
 
 `{name}`'s clause holds where a type meets `{b}`, and `{b}` is no protocol, so no type meets it
@@ -344,6 +350,12 @@ no string matches the patterns of `{name}`, so no value of it exists
 
 [Example](../compiler/vyrn-cli/tests/check/validated_global_rejects_provably_invalid_constant.vyrn)
 
+## ConstFailsRule
+
+{cv} does not satisfy `{rule}` of `{name}` (`{pred}` is false)
+
+[Example](../compiler/vyrn-cli/tests/check/a_constant_that_fails_a_named_rule_names_it.vyrn)
+
 ## ConstUndecided
 
 consteval cannot decide whether {cv} satisfies `{name}` (predicate `where {pred}`)
@@ -355,6 +367,10 @@ consteval cannot decide whether {cv} satisfies `{name}` (predicate `where {pred}
 this value does not satisfy `{name}` (predicate `where {pred}` is false)
 
 [Example](../compiler/vyrn-cli/tests/check/structural_record_into_predicated_named_is_auto_checked_2.vyrn)
+
+## ValueFailsRule
+
+this value does not satisfy `{rule}` of `{name}` (`{pred}` is false)
 
 ## InterpolationFailsPredicate
 
@@ -613,6 +629,12 @@ a function type may not take another function value
 a function type cannot carry a `where` predicate
 
 [Example](../compiler/vyrn-cli/tests/check/fn_types_still_rejected_where_illegal_2.vyrn)
+
+## RuleNameTaken
+
+`{ty}` has two rules or a rule and a field named `{name}`, and a failure names one: give the rule a name of its own
+
+[Example](../compiler/vyrn-cli/tests/check/two_rules_of_one_name_are_refused.vyrn)
 
 ## DuplicateField
 
@@ -1467,7 +1489,7 @@ cannot splice {t} into a code quote (expected String, number, Bool, Name or Code
 
 cannot splice an `Array<Code>` into a code quote
 
-- Fix: join the elements with `join(xs, sep)` from `std/code`
+- Fix: join the elements with `join(xs, sep)` from `std/generator/code`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r72_an_array_of_code_in_a_hole.vyrn)
 
@@ -1612,6 +1634,18 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 ## ContractOfName
 
 `contractOf` needs a contract name
+
+## NoRuleToCheck
+
+`{name}` has no rule of `{t}` to check: neither it nor a part of it states a `where`, or the part is in a union of records or a type that holds itself, whose values are checked where they are made
+
+[Example](../compiler/vyrn-cli/tests/check/a_type_with_no_rule_has_nothing_to_validate.vyrn)
+
+## UnruledArg
+
+`{name}` takes a value of `{raw}`, got {got}
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_to_validate_has_the_fields_of_the_type.vyrn)
 
 ## ToJsonArity
 
@@ -1807,7 +1841,7 @@ a `where` clause multiplies `{a}` by `{b}`, and only a conjunct of a result clau
 
 the `where` clause of parameter `{param}` names `{param}`: a clause writes the value it constrains as `value`
 
-[Example](../compiler/vyrn-cli/tests/check/a_fact_clause_states_a_fact_of_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/refusals/r372_a_clause_names_its_own_parameter.vyrn)
 
 ## ClauseLater
 
@@ -2055,9 +2089,15 @@ the `where` clause on the result of `{name}` may compare only `value`, a `read` 
 
 ## MeasureForm
 
-the loop on line {line} states at most one measure, `decreases(m)` with `m` an `Int64` sum of its names and integer literals
+the loop on line {line} counts down something other than a number: `decreases m` takes an `Int64` sum of its names and integer literals
 
-[Example](../compiler/vyrn-cli/tests/check/a_loop_states_at_most_one_measure.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_measure_of_a_string_is_refused.vyrn)
+
+## MeasureInside
+
+`decreases(m)` inside a `where` is now a clause of its own, after the rules: `while k > 0 where k >= 0 decreases k`
+
+[Example](../compiler/vyrn-cli/tests/check/a_measure_inside_a_where_says_the_clause_it_is_now.vyrn)
 
 ## MeasureStart
 
@@ -2099,7 +2139,7 @@ the invariant of the loop on line {line} names `{name}`, which the loop binds
 
 the invariant of the loop on line {line}, `{inv}`, does not hold where the loop starts: {why}
 
-[Example](../compiler/vyrn-cli/tests/check/an_invariant_that_fails_where_the_loop_starts_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_loop_rule_that_fails_is_named.vyrn)
 
 ## InvariantTurn
 
@@ -3616,7 +3656,7 @@ line {here}: ... and `{s}` is {what} again here
 `{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
-[Example](../compiler/vyrn-cli/tests/check/a_loop_that_waits_writes_no_lent_module_state.vyrn)
+[Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)
 
 ## WholeWithHole
 
@@ -4317,7 +4357,7 @@ the receiver of `{shown}` expects {pty}, found {aty}
 
 `{shown}` cannot decode into `{off}` (not a codable type)
 
-[Example](../compiler/vyrn-cli/tests/check/from_json_of_a_type_parameter_says_one_sentence.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/the_type_to_validate_is_written.vyrn)
 
 ## LambdaArgArity
 

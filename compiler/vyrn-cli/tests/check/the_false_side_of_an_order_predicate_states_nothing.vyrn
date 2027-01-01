@@ -1,6 +1,6 @@
 // Only the true side of a branch on an order predicate holds its fact, and
 // only for the order the call names.
-import { Asc, Desc, lowerBound, sorted } from "std/order"
+import { Asc, Desc, lowerBound, sorted } from "std/sorting"
 
 fn main() -> Int64 {
     let xs: Array<Int64> = [1, 3]

@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, join, both, timeout } from "std/task"
 import { print } from "std/io"
 
@@ -18,6 +18,8 @@ fn main() -> Int64 {
     let pair = await both(fork fetchPart("posts", 10), fork fetchPart("likes", 5))
     print("\{pair.first}, \{pair.second}")
 
-    print(await timeout(Duration.millis(5), fork fetchPart("report", 50)) ?? "gave up on the report")
+    print(
+        await timeout(Duration.millis(5), fork fetchPart("report", 50)) ?? "gave up on the report",
+    )
     return 0
 }

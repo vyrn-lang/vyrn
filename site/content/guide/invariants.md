@@ -13,7 +13,7 @@ An invariant is a condition that holds at the start of each turn of a loop. The 
 
 1. `where all(k in 0..xs.length` The promise: the result is at least as large as every element, and is one of them.
 2. `where 1 <= i` The invariant says the same about the elements read so far. At the end of the loop, these are all elements.
-3. `decreases(k)` Proves that the loop ends. The number is at least 0 and gets smaller in each turn.
+3. `decreases k` Proves that the loop ends. The number is at least 0 and gets smaller in each turn.
 4. `-> Int64 where value == n * n` A product of variables needs help to be proved.
 5. `case loop.keeps` Names the step from one turn to the next, and a tactic for it.
 
@@ -31,7 +31,7 @@ A binary search requires a sorted array, and `sort` promises one:
 2. `lowerBound<` The binary search.
 3. `let times = sort` Sorted from here on.
 
-[std/order](/docs/std/order.html) has orders by a field, in reverse, and by several fields.
+[std/sorting](/docs/std/sorting.html) has orders by a field, in reverse, and by several fields.
 
 ## Split a long proof {#helpers}
 

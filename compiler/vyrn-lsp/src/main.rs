@@ -1819,7 +1819,7 @@ fn handle_completion(server: &Server, params: serde_json::Value) -> Option<Compl
         return input_completion(server, uri, line, col);
     }
     let (analysis, _uri) = lookup(server, uri)?;
-    // In a string literal: the class alphabet for a sequence type (`Tw`), else
+    // In a string literal: the class alphabet for a sequence type (`UtilityClasses`), else
     // the language of a finite string type (`t("` -> every key).
     if string_context(&raw, line, col) {
         if let Some(cls) = class_items(server, uri, &analysis, &raw, line, col) {
@@ -2387,7 +2387,19 @@ fn input_document_symbols(server: &Server, input_uri: &Url, text: &str) -> Vec<D
 fn handle_formatting(server: &Server, params: serde_json::Value) -> Option<Vec<TextEdit>> {
     let p: DocumentFormattingParams = serde_json::from_value(params).ok()?;
     let text = server.docs.get(&p.text_document.uri)?;
-    let formatted = vyrn_frontend::fmt(text).ok()?;
+    // A buffer with no file has no project, and takes the default rules. A manifest that
+    // cannot be read has its own diagnostic, and the buffer stays as it is.
+    let style = match p.text_document.uri.to_file_path() {
+        Ok(path) => {
+            let (style, dir) = vyrn_frontend::manifest::style(path.parent()?).ok()?;
+            if style.skips(&path, &dir) {
+                return Some(vec![]);
+            }
+            style
+        }
+        Err(()) => vyrn_frontend::fmt::Style::default(),
+    };
+    let formatted = vyrn_frontend::fmt(text, &style).ok()?;
     if &formatted == text {
         return Some(vec![]);
     }

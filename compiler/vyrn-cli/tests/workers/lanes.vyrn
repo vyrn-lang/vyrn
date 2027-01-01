@@ -2,7 +2,7 @@
 
 import { panic } from "std/assert"
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Row = { name: String, cells: Array<Int64> }
 

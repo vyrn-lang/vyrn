@@ -252,7 +252,7 @@ fn authors_app(tag: &str, app: &str) -> std::process::Output {
                Err(e) => panic(\"\\{e}\"),\n\
                }\n\
                return codeAt(path, 1, 1, text)\n\
-               }\nimport { panic } from \"std/assert\"\nimport { readFile } from \"std/fs\"\n";
+               }\nimport { panic } from \"std/assert\"\nimport { readFile } from \"std/files\"\n";
     write(&dir.join("gen.vyrn"), gen);
     write(
         &dir.join("wrap.vyrn"),
@@ -394,7 +394,7 @@ fn run_gen(tag: &str, gen: &str, app: &str) -> (Option<i32>, String) {
 /// `Code` values.
 #[test]
 fn a_name_writes_an_identifier_and_join_lists_code() {
-    let gen = r#"import { join } from "std/code"
+    let gen = r#"import { join } from "std/generator/code"
 export gen fn mk() -> Code {
     let mut terms: Array<Code> = []
     for n in ["one", "two"] {
@@ -415,7 +415,7 @@ fn gettwo() -> Int64 { return 4 }
 /// parameter, each joined into its list.
 #[test]
 fn a_quote_is_one_item_of_a_list() {
-    let gen = r#"import { join } from "std/code"
+    let gen = r#"import { join } from "std/generator/code"
 export gen fn mk() -> Code {
     let mut fields: Array<Code> = []
     let mut params: Array<Code> = []
@@ -442,7 +442,7 @@ export gen fn mk() -> Code {
 /// An import's list may be one joined hole and its `from` a `String` hole.
 #[test]
 fn a_quote_writes_an_import_from_a_string() {
-    let gen = r#"import { join } from "std/code"
+    let gen = r#"import { join } from "std/generator/code"
 export gen fn mk(spec: String) -> Code {
     let names: Array<Code> = [vyrn"seven"]
     return vyrn"""
@@ -465,7 +465,7 @@ export gen fn mk(spec: String) -> Code {
 /// A one-line quote of an escaped newline keeps it: only a `"""` quote dedents.
 #[test]
 fn a_newline_separator_survives() {
-    let gen = r#"import { join } from "std/code"
+    let gen = r#"import { join } from "std/generator/code"
 export gen fn mk() -> Code {
     let fns: Array<Code> = [vyrn"fn one() -> Int64 { return 3 }", vyrn"export fn two() -> Int64 { return one() + 4 }"]
     return join(fns, vyrn"\n")
@@ -634,7 +634,7 @@ fn a_quote_dedents_and_a_hole_takes_declarations() {
 /// A report is `Code` the loader reads as a diagnostic.
 #[test]
 fn a_report_is_read_as_a_diagnostic() {
-    let gen = r#"import { reportHere, Error } from "std/diag"
+    let gen = r#"import { reportHere, Error } from "std/generator/diagnostics"
 export gen fn loud() -> Code {
     return reportHere(Error, "the input is broken") + vyrn"export fn made() -> Int64 { return 7 }"
 }
@@ -665,7 +665,7 @@ fn code_at_copies_read_input_and_shows_its_errors_there() {
     return codeAt(path, 2, 1, line)
 }
 import { panic } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 "#;
     write(&dir.join("gen.vyrn"), gen);
     write(&dir.join("app.vyrn"), "import { copy } from \"./gen\"\nimport { made } from copy(\"./in.txt\")\nfn main() -> Int64 { return made() }\n");
@@ -774,7 +774,7 @@ fn a_copied_specifier_resolves_beside_its_input() {
         """
 }
 import { panic } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 "#;
     write(&dir.join("gen.vyrn"), gen);
     write(&dir.join("app.vyrn"), "import { copy } from \"./gen\"\nimport { made } from copy(\"./in/page.txt\")\nfn main() -> Int64 { return made() }\n");
@@ -794,7 +794,7 @@ import { readFile } from "std/fs"
 #[test]
 fn columns_lowers_a_non_ascii_first_letter_whole() {
     let dir = scratch("columns");
-    let app = "import { columns } from \"std/columns\"\n\
+    let app = "import { columns } from \"std/collections/columns\"\n\
                import { assertEq } from \"std/assert\"\n\
                @columns\n\
                type \u{c4}rger = { x: Int64 }\n\

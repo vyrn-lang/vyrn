@@ -849,7 +849,7 @@ export fn parsed{name}(text: {island}) -> {ty} {{
     /// helpers the text calls.
     fn finish(self, rules: &[RuleId]) -> String {
         let g = self.g;
-        let mut head = String::from("import { SyntaxError } from \"std/syntax\"\n\n");
+        let mut head = String::from("import { SyntaxError } from \"std/generator/syntax\"\n\n");
         for (row, holes) in &self.rows {
             let fields: Vec<String> = holes.iter().map(|h| format!("{h}: String")).collect();
             let _ = writeln!(head, "export type {row} = {}", record(&fields));
@@ -1863,7 +1863,7 @@ pub(crate) fn report_fn(rule: &str) -> String {
 /// the parser of the grammar at `path`, as the caller spells it, and exports one
 /// `gen fn report<Start>(path) -> Code` per start rule. Each report stands at a
 /// refusal's line and column and says the sentence `sentences` holds for its row,
-/// `std/syntaxreport`'s `syntaxSentence` reading them; `sentences` is the grammar's
+/// `std/generator/syntax-report`'s `syntaxSentence` reading them; `sentences` is the grammar's
 /// `<stem>.errors/en.json`, keyed by row name with a lower-case first letter.
 pub fn report(
     g: &Grammar,
@@ -1882,9 +1882,9 @@ pub fn report(
     }
     let catalogue = string_lit(&catalogue);
     let mut o = format!(
-        "import {{ syntax }} from \"std/syntax\"\n\
-         import {{ SyntaxHole, SyntaxRow, syntaxSentence }} from \"std/syntaxreport\"\n\
-         import {{ readFile }} from \"std/fs\"\n\
+        "import {{ syntax }} from \"std/generator/syntax\"\n\
+         import {{ SyntaxHole, SyntaxRow, syntaxSentence }} from \"std/generator/syntax-report\"\n\
+         import {{ readFile }} from \"std/files\"\n\
          import * as parsed from syntax({})\n\n",
         string_lit(path)
     );
@@ -2385,7 +2385,7 @@ mod tests {
 
     #[test]
     fn the_format_grammar_writes_a_parser() {
-        let g = load(&text("../../std/syntax.syntax")).expect("syntax.syntax loads");
+        let g = load(&text("../../std/generator/syntax.syntax")).expect("syntax.syntax loads");
         let written = parser(&g).expect("it lowers").0;
         assert!(
             written.contains("export fn parseFile(text: String)"),

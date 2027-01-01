@@ -3,16 +3,18 @@
 // sum of bytes stays below 255 times the count.
 import { print } from "std/io"
 
-fn byteAt(xs: Array<UInt8>, i: Int64 where 0 <= value && value < xs.length) -> Int64 where value >= 0 && value <= 255 {
+fn byteAt(xs: Array<UInt8>, i: Int64 where 0 <= value < xs.length) -> Int64
+        where 0 <= value <= 255 {
     return Int64(xs[i])
 } proof {
     case index => omega
 }
 
-fn sumBytes(xs: Array<UInt8> where value.length <= 1000000) -> Int64 where value >= 0 && value <= 255 * xs.length {
+fn sumBytes(xs: Array<UInt8> where value.length <= 1000000) -> Int64
+        where 0 <= value <= 255 * xs.length {
     let mut s = 0
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && 0 <= s && s <= 255 * i {
+    while i < xs.length where 0 <= i <= xs.length && 0 <= s <= 255 * i {
         s = s + Int64(xs[i])
         i = i + 1
     }

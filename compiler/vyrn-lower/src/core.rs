@@ -93,7 +93,7 @@ fn empties(f: &Function, name: &str) -> bool {
     found
 }
 
-/// The number a `std/mem` function answers that asks only for a width: of an
+/// The number a `std/runtime/memory` function answers that asks only for a width: of an
 /// address, or of the fields of the `intrinsic type` a literal names.
 fn width_of(e: &Expr, w: Width) -> Option<Lit> {
     let Expr::Call { name, args, .. } = e else {
@@ -114,7 +114,7 @@ fn width_of(e: &Expr, w: Width) -> Option<Lit> {
     Some(Lit::Int(n))
 }
 
-/// A `std/mem` access to the header part `"T.f"` of the value at `base`, which
+/// A `std/runtime/memory` access to the header part `"T.f"` of the value at `base`, which
 /// [`layout::header_part`] states: the primitive that reads or writes it, `None`
 /// for the part's address alone, then the base, the part's offset and the stored
 /// value. The core builder lowers it to that primitive at base plus the offset, so
@@ -3953,7 +3953,12 @@ impl<'a> Builder<'a> {
 
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+    fn invariant(
+        &mut self,
+        e: &vyrn_frontend::ast::Rules,
+        body: &Block,
+        line: usize,
+    ) -> Option<Box<Invariant>> {
         let mut names = self.clause_names(e);
         for p in vyrn_frontend::core::check::olds_in(e) {
             let of = |n: &Name| self.body.names[n.index()].source == p;
@@ -7552,7 +7557,7 @@ impl<'a> Builder<'a> {
         let rule = rule.and_then(|d| d.predicate.as_ref());
         // A rule's bound is an `Int64`, which spells no upper half of a `UInt64`.
         let rule = rule.filter(|_| end <= 1 << 63);
-        let (min, max) = rule.map_or((None, None), vyrn_frontend::types::predicate_bounds);
+        let (min, max) = rule.map_or((None, None), |r| vyrn_frontend::types::predicate_bounds(r));
         let (min, max) = (min.map(i128::from), max.map(i128::from));
         Some((
             lo.max(min.unwrap_or(lo)),
@@ -10655,7 +10660,7 @@ impl<'a> Builder<'a> {
                 // A String `+` is `@concat`, and a comparison and a `=~` read
                 // operands the same way, so an allocating operand is an
                 // argument at `(@concat, side)`. A `+` concatenates where its
-                // own type has std/builtins' `Add` and is no number.
+                // own type has std/types/builtins' `Add` and is no number.
                 let concat = matches!(op, BinOp::Add)
                     && self.ty_of(e).is_ok_and(|t| {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
@@ -14421,7 +14426,7 @@ fn typed(
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
             .and_then(|f| f.ret_clause.as_ref())
-            .map(vyrn_frontend::core::check::spelled)
+            .map(vyrn_frontend::core::check::spelled_rules)
             .unwrap_or_default();
         let rule = rule!(ResultFalse, name, clause, call, value = r.value.to_string());
         Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone())

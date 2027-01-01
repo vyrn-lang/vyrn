@@ -28,7 +28,10 @@ fn main() -> Int64 {
     let mut xs: Array<Int64> = [10, 20, 30, 40]
     xs[1] = 25 // element store — xs = [10, 25, 30, 40]
     print(xs[1]) // 25
-    let popped = match xs.pop() { Some(v) => v, None => 0 } // 40; xs = [10, 25, 30]
+    let popped = match xs.pop() {
+        Some(v) => v,
+        None => 0,
+    } // 40; xs = [10, 25, 30]
     print(popped) // 40
     let removed = xs.swapRemove(0) // returns 10; last (30) moves into slot 0
     print(removed) // 10 — xs is now [30, 25]

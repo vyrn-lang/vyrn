@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { float64Bits } from "std/num"
-import { par, parFilter, parMap, parReduce, parRuns } from "std/par"
+import { float64Bits } from "std/numbers"
+import { parallelBoth, parallelFilter, parallelMap, parallelReduce, parallelRuns } from "std/parallel"
 
 fn upTo(n: Int64) -> Array<Int64> {
     let mut xs: Array<Int64> = []
@@ -27,16 +27,16 @@ fn third(x: Int64) -> Float64 {
 // A length of zero, one, and more than a run.
 fn at(n: Int64) {
     let xs = upTo(n)
-    let words = parMap(xs, x -> "w\{x}")
-    print("\{words.length} \{parFilter(words, w -> w.byteLength > 3).length}")
-    print("\{parReduce(xs, 64, 0, (a, b) -> a + b) == total(xs)}")
-    print(parReduce(words, 100, "", (a, b) -> if a.byteLength < 20 { a + b } else { a.copy() }))
-    let thirds = parMap(xs, third)
-    print("\{float64Bits(parReduce(thirds, 64, 0.0, (a, b) -> a + b))}")
-    for length in parRuns(xs, 300, run -> run.length) {
+    let words = parallelMap(xs, x -> "w\{x}")
+    print("\{words.length} \{parallelFilter(words, w -> w.byteLength > 3).length}")
+    print("\{parallelReduce(xs, 64, 0, (a, b) -> a + b) == total(xs)}")
+    print(parallelReduce(words, 100, "", (a, b) -> if a.byteLength < 20 { a + b } else { a.copy() }))
+    let thirds = parallelMap(xs, third)
+    print("\{float64Bits(parallelReduce(thirds, 64, 0.0, (a, b) -> a + b))}")
+    for length in parallelRuns(xs, 300, run -> run.length) {
         print("\{length}")
     }
-    let both = par(() -> "\{total(xs)}", () -> words.copy())
+    let both = parallelBoth(() -> "\{total(xs)}", () -> words.copy())
     print("\{both.first} \{both.second.length}")
 }
 
@@ -44,6 +44,6 @@ fn main() -> Int64 {
     at(0)
     at(1)
     at(1000)
-    print("\{parRuns(upTo(3), 9223372036854775807, run -> run.length).length}")
+    print("\{parallelRuns(upTo(3), 9223372036854775807, run -> run.length).length}")
     return 0
 }

@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { both, sleep } from "std/task"
 
 fn eat(s: consume String, ms: Int64) -> Int64 {

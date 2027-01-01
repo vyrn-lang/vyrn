@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { openapi } from "std/openapi"
+import { openapi } from "std/web/openapi"
 import { openapiJson } from openapi("./booksapi")
 
 fn main() -> Int64 {

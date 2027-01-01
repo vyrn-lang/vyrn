@@ -36,17 +36,30 @@ fn load(
 const RT_FILES: &[(&str, &str)] = &[
     ("std/json.vyrn", include_str!("../../../std/json.vyrn")),
     (
-        "std/jsonread.vyrn",
-        include_str!("../../../std/jsonread.vyrn"),
+        "std/validation.vyrn",
+        include_str!("../../../std/validation.vyrn"),
     ),
     (
-        "std/jsondec.vyrn",
-        include_str!("../../../std/jsondec.vyrn"),
+        "std/json/reader.vyrn",
+        include_str!("../../../std/json/reader.vyrn"),
     ),
-    ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
+    (
+        "std/json/decoder.vyrn",
+        include_str!("../../../std/json/decoder.vyrn"),
+    ),
+    (
+        "std/numbers.vyrn",
+        include_str!("../../../std/numbers.vyrn"),
+    ),
     ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
-    ("std/code.vyrn", include_str!("../../../std/code.vyrn")),
-    ("std/codecs.vyrn", include_str!("../../../std/codecs.vyrn")),
+    (
+        "std/generator/code.vyrn",
+        include_str!("../../../std/generator/code.vyrn"),
+    ),
+    (
+        "std/encoding.vyrn",
+        include_str!("../../../std/encoding.vyrn"),
+    ),
     ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
     (
         "std/strings.vyrn",
@@ -59,21 +72,30 @@ const RT_FILES: &[(&str, &str)] = &[
         "std/runtime.vyrn",
         include_str!("../../../std/runtime.vyrn"),
     ),
-    ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
-    ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
-    ("std/uint64.vyrn", include_str!("../../../std/uint64.vyrn")),
     (
-        "std/float32.vyrn",
-        include_str!("../../../std/float32.vyrn"),
+        "std/runtime/memory.vyrn",
+        include_str!("../../../std/runtime/memory.vyrn"),
     ),
     (
-        "std/float64.vyrn",
-        include_str!("../../../std/float64.vyrn"),
+        "std/types/int64.vyrn",
+        include_str!("../../../std/types/int64.vyrn"),
+    ),
+    (
+        "std/types/uint64.vyrn",
+        include_str!("../../../std/types/uint64.vyrn"),
+    ),
+    (
+        "std/types/float32.vyrn",
+        include_str!("../../../std/types/float32.vyrn"),
+    ),
+    (
+        "std/types/float64.vyrn",
+        include_str!("../../../std/types/float64.vyrn"),
     ),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
-    ("std/fs.vyrn", include_str!("../../../std/fs.vyrn")),
+    ("std/files.vyrn", include_str!("../../../std/files.vyrn")),
 ];
 
 #[cfg(test)]
@@ -128,8 +150,8 @@ mod tests {
     fn the_float_formatter_is_std_nums() {
         let num = RT_MODULES
             .iter()
-            .find(|rt| rt.spec == "std/num")
-            .expect("std/num is linked");
+            .find(|rt| rt.spec == "std/numbers")
+            .expect("std/numbers is linked");
         for f in [F64_STR, F32_STR] {
             assert!(f.starts_with(num.prefix), "`{f}` vs `{}`", num.prefix);
             assert!(routed_builtin(f, false).is_none());
@@ -730,7 +752,7 @@ fn main() -> Int64 {
         let root = "type Valid = { n: Int64 } \n type Issue = { t: Int64 } \n\
                     type Value = Issue | Port \n type Port = { p: Int64 } \n\
                     fn read(s: String) -> Int64 { return match fromJson<Port>(s) { \n\
-                        Valid(v) => v.p, Invalid(is) => is[0].message.byteLength } } \n\
+                        Valid(v) => v.p, Invalid(is) => is[0].message().byteLength } } \n\
                     fn main() -> Int64 { let w: Value = Issue { t: 1 } \n\
                         if toJson(w) != \"{\\\"Issue\\\":{\\\"t\\\":1}}\" { return 1 } \n\
                         if read(\"{}\") == 0 { return 2 } \n\
@@ -1071,7 +1093,7 @@ fn main() -> Int64 {
 
     #[test]
     fn for_loop_var_shadows_a_foreign_export() {
-        // The `std/ui` loop-var `t` shape.
+        // The `std/web/pages` loop-var `t` shape.
         let strings = "export fn t() -> Int64 { return 7 }";
         let lib = "export fn total(xs: Array<Int64>) -> Int64 { \
                        let mut sum = 0 for t in xs { sum = sum + t } return sum }";
@@ -2197,7 +2219,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
         let gen = "export gen fn consts(dir: String) -> Code { \
                        return match readFile(\"./data/n.txt\") { \
                            Ok(s) => vyrn\"export fn n() -> String { return \\{s} }\", \
-                           Err(e) => vyrn\"\" } } import { readFile } from \"std/fs\"";
+                           Err(e) => vyrn\"\" } } import { readFile } from \"std/files\"";
         let root = "import { consts } from \"./gen\" \
                     import { n } from consts(\"./data\") \
                     fn main() -> Int64 { return 0 }";
@@ -2243,7 +2265,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
                                return match listDir(dir) { \
                                    Ok(names) => vyrn\"export fn n() -> Int64 { return \\{names.length} }\", \
                                    Err(e) => vyrn\"export fn n() -> Int64 { return 0 - 1 }\", \
-                               } } import { listDir } from \"std/fs\"";
+                               } } import { listDir } from \"std/files\"";
     const COUNTER_ROOT: &str = "import { count } from \"./gen\" \
                                 import { n } from count(\"./data\") \
                                 fn main() -> Int64 { return n() }";
@@ -2310,7 +2332,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
                        let mut n = 0 \
                        if let Ok(names) = listDir(dir) { \
                            for e in names { n = n + e.name.byteLength + (if e.isDir { 1 } else { 0 }) } } \
-                       return vyrn\"export fn n() -> Int64 { return \\{n} }\" } import { listDir } from \"std/fs\"";
+                       return vyrn\"export fn n() -> Int64 { return \\{n} }\" } import { listDir } from \"std/files\"";
         let root = "import { kinds } from \"./gen\" \
                     import { n } from kinds(\"./data\") \
                     fn main() -> Int64 { return n() }";
@@ -2376,7 +2398,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
     fn generator_purity_violation_is_reported() {
         // A `gen fn` that writes a file fails the comptime-purity check.
         let gen = "export gen fn bad(d: String) -> Code { \
-                       let w = writeFile(\"x\", \"y\") return vyrn\"\" } import { writeFile } from \"std/fs\"";
+                       let w = writeFile(\"x\", \"y\") return vyrn\"\" } import { writeFile } from \"std/files\"";
         let root = "import { bad } from \"./gen\" \
                     import { z } from bad(\"./d\") \
                     fn main() -> Int64 { return 0 }";
@@ -2391,7 +2413,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
         let gen = "export gen fn consts(dir: String) -> Code { \
                        return match readFile(dir + \"/n.txt\") { \
                            Ok(s) => vyrn\"export fn val() -> Int64 { return \\{Int64.parse(s) ?? 0} }\", \
-                           Err(e) => vyrn\"\" } } import { readFile } from \"std/fs\"";
+                           Err(e) => vyrn\"\" } } import { readFile } from \"std/files\"";
         let a = "import { consts } from \"../gen\" \
                  import * as g from consts(\"./data\") \
                  export fn na() -> Int64 { return g.val() }";
@@ -2461,7 +2483,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
         let gen = "export gen fn consts(dir: String) -> Code { \
                        return match readFile(dir + \"/n.txt\") { \
                            Ok(s) => vyrn\"export fn val() -> Int64 { return \\{Int64.parse(s) ?? 0} }\", \
-                           Err(e) => vyrn\"\" } } import { readFile } from \"std/fs\"";
+                           Err(e) => vyrn\"\" } } import { readFile } from \"std/files\"";
         let client = "import { consts } from \"../gen\" \
                       import { val } from consts(\"./data\") \
                       export fn na() -> Int64 { return val() }";

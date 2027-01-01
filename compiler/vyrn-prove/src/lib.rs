@@ -69,12 +69,12 @@ pub enum Tactic {
     /// sides are definitionally equal.
     Simp(Vec<Term>),
     /// Closes an equation of sums and products whose sides have one normal
-    /// form, by std/arith's `ringOf`.
+    /// form, by std/logic/arithmetic's `ringOf`.
     Ring,
     /// Closes an equation whose sides are definitionally equal.
     Rfl,
     /// Closes an equation or an order of linear arithmetic that follows from
-    /// the equations and orders among the hypotheses, by std/arith's
+    /// the equations and orders among the hypotheses, by std/logic/arithmetic's
     /// `orderOf` and a certificate the kernel checks.
     Omega,
     /// Closes a proposition the kernel evaluates to true by the decision

@@ -2,47 +2,47 @@ examples/knucleotide.vyrn
 fn namedFragments() -> Array<String>
    12           allocates `Array<String>`  last run: 1 blocks, 40 bytes
 fn thirdSequence() -> Array<UInt8>
-   34  loop 1   allocates `Option<String>`  last run: 171 blocks, 13,680 bytes
-   38  loop 1   allocates `Array<UInt8>`  last run: 84 blocks, 6,680 bytes
+   39  loop 1   allocates `Option<String>`  last run: 171 blocks, 13,680 bytes
+   43  loop 1   allocates `Array<UInt8>`  last run: 84 blocks, 6,680 bytes
        loop 1   allocates in `String.toUpper(..)` from std/strings  last run: 503 blocks, 24,072 bytes
-   39  loop 2   `push(..)` may allocate when it outgrows its capacity  last run: 12 blocks, 20,528 bytes
+   44  loop 2   `push(..)` may allocate when it outgrows its capacity  last run: 12 blocks, 20,528 bytes
 fn countKmers(seq: Array<UInt8>, k: Int64) -> Map<Int64, Int64>
-   50           allocates `Map<Int64, Int64>`  last run: 0 blocks, 0 bytes
-   60  loop 1   `tally(..)` may allocate when it outgrows its capacity  last run: 153 blocks, 1,331,584 bytes
+   55           allocates `Map<Int64, Int64>`  last run: 0 blocks, 0 bytes
+   65  loop 1   `tally(..)` may allocate when it outgrows its capacity  last run: 153 blocks, 1,331,584 bytes
 fn unpack(key: Int64, k: Int64) -> String
-   68           allocates `Array<UInt8>`  last run: 20 blocks, 480 bytes
-   70           `reserve(..)` may allocate when it outgrows its capacity  last run: 20 blocks, 480 bytes
-   73  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 0 blocks, 0 bytes
-       loop 1   index check: it needs the value of line 73 >= 0, and that value is the result of `modulusOf(..)` at line 71, whose signature does not state it
-   76           allocates `Result<String, String>`  last run: 20 blocks, 480 bytes
+   73           allocates `Array<UInt8>`  last run: 20 blocks, 480 bytes
+   75           `reserve(..)` may allocate when it outgrows its capacity  last run: 20 blocks, 480 bytes
+   78  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 0 blocks, 0 bytes
+       loop 1   index check: it needs the value of line 78 >= 0, and that value is the result of `modulusOf(..)` at line 76, whose signature does not state it
+   81           allocates `Result<String, String>`  last run: 20 blocks, 480 bytes
 fn pack(frag: String) -> Int64
-   84           allocates `Array<UInt8>`  last run: 5 blocks, 144 bytes
+   89           allocates `Array<UInt8>`  last run: 5 blocks, 144 bytes
 fn fixed3(x: Float64) -> String
-   93           allocates `String`: rendering a value as text  last run: 40 blocks, 960 bytes
-   95  loop 1   allocates `String`: joining Strings  last run: 3 blocks, 72 bytes
-   97           allocates `String`: rendering a value as text, `String`: joining Strings  last run: 60 blocks, 1,440 bytes
+   98           allocates `String`: rendering a value as text  last run: 40 blocks, 960 bytes
+  100  loop 1   allocates `String`: joining Strings  last run: 3 blocks, 72 bytes
+  102           allocates `String`: rendering a value as text, `String`: joining Strings  last run: 60 blocks, 1,440 bytes
 fn ranked(m: Map<Int64, Int64>) -> Array<Entry>
-  102           allocates `Array<Int64>`  last run: 0 blocks, 0 bytes
-  107  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 12 blocks, 1,664 bytes
+  107           allocates `Array<Int64>`  last run: 0 blocks, 0 bytes
+  112  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 12 blocks, 1,664 bytes
 fn report(seq: Array<UInt8>, k: Int64) -> Unit
-  116  loop 1   allocates `String`: joining Strings  last run: 20 blocks, 480 bytes
+  121  loop 1   allocates `String`: joining Strings  last run: 20 blocks, 480 bytes
 fn syntheticSequence(n: Int64) -> Array<UInt8>
-  130           allocates `Array<UInt8>`  last run: 0 blocks, 0 bytes
-  136  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 0 blocks, 0 bytes
+  135           allocates `Array<UInt8>`  last run: 0 blocks, 0 bytes
+  141  loop 1   `push(..)` may allocate when it outgrows its capacity  last run: 0 blocks, 0 bytes
 fn main() -> Int64
-  157  loop 1   allocates `String`: rendering a value as text, `String`: joining Strings  last run: 15 blocks, 384 bytes
+  162  loop 1   allocates `String`: rendering a value as text, `String`: joining Strings  last run: 15 blocks, 384 bytes
 summary: allocating rows 17 (7 in loops), growing rows 6 (5 in loops), copies 0 (0 in loops), checks kept 1 (1 in loops), checks proved 20 (15 in loops)
   namedFragments: trap-free: yes; kernel: no, its effect set is alloc
   code: trap-free: yes; kernel: yes, emulated Int64
     ensures result >= 0 (inferred); each return shows it
   modulusOf: trap-free: yes; kernel: yes, emulated Int64
   thirdSequence: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc, read-input
-  countKmers: trap-free: no, it calls `panic` at line 48; kernel: no, its effect set is alloc, module-state, trap
-  unpack: trap-free: no, it keeps an index check at line 73; kernel: no, its effect set is alloc
+  countKmers: trap-free: no, it calls `panic` at line 53; kernel: no, its effect set is alloc, module-state, trap
+  unpack: trap-free: no, it keeps an index check at line 78; kernel: no, its effect set is alloc
   pack: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
   fixed3: trap-free: yes, the logic kernel proves its 3 removed checks; kernel: no, its effect set is alloc
   ranked: trap-free: yes, the logic kernel proves its removed check; kernel: no, its effect set is alloc
-  report: trap-free: no, it calls `countKmers` at line 113, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state, trap
-  countOf: trap-free: no, it calls `countKmers` at line 122, which is not trap-free; kernel: no, its effect set is alloc, module-state, trap
+  report: trap-free: no, it calls `countKmers` at line 118, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state, trap
+  countOf: trap-free: no, it calls `countKmers` at line 127, which is not trap-free; kernel: no, its effect set is alloc, module-state, trap
   syntheticSequence: trap-free: yes, the logic kernel proves its 4 removed checks; kernel: no, its effect set is alloc
-  main: trap-free: no, it calls `report` at line 154, which is not trap-free; kernel: no, its effect set is alloc, read-input, write-output, module-state, trap
+  main: trap-free: no, it calls `report` at line 159, which is not trap-free; kernel: no, its effect set is alloc, read-input, write-output, module-state, trap

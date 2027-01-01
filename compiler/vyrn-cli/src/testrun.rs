@@ -583,7 +583,7 @@ pub(super) fn check_benches(p: &Project, path: &str, loaded: Loaded, doors: &Doo
     })
 }
 
-/// The snapshots of one test file (`std/snapshot`), which a run reads through its
+/// The snapshots of one test file (`std/test/snapshot`), which a run reads through its
 /// environment.
 struct Snapshots {
     /// `snapshots/<file's stem>` beside the file, from the working directory: a guest
@@ -607,7 +607,7 @@ impl Snapshots {
         }
     }
 
-    /// The variables `std/snapshot` reads.
+    /// The variables `std/test/snapshot` reads.
     fn env(&self) -> Vec<(String, String)> {
         let mode = match (self.update, std::env::var_os("CI")) {
             (true, _) => "update",

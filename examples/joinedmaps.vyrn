@@ -151,7 +151,9 @@ fn longest(xs: Array<String>) -> Int64 {
 }
 
 fn firstBig(xs: Array<Int64>) -> Int64 {
-    for x in xs { if x > 4 { return x } }
+    for x in xs {
+        if x > 4 { return x }
+    }
     return 0
 }
 
@@ -243,14 +245,32 @@ fn stored(xs: Array<Int64>, k: Int64) -> Int64 {
 fn main() -> Int64 {
     let xs = [1, 2, 3, 4]
     let words = ["ab", "", "c\{xs.length}"]
-    print(scaled(xs, 3)) print(doubled(xs)) print(greeted(words, "!\{xs.length}")) print(chained(xs, 3))
+    print(scaled(xs, 3))
+    print(doubled(xs))
+    print(greeted(words, "!\{xs.length}"))
+    print(chained(xs, 3))
     for p in named(xs, "\{words.length}") { print(p.name) }
-    print(looked([2, 0, 7, 1], words, P { name: "<\{xs.length}>", at: 1 })) print(growing(words)) print(moving(xs))
-    print(prints(xs)) print(bothPrint([1, 2])) print(fails([1, 2], 9)) print(nested(xs, 5)) print(eachTwice(xs, "t\{xs.length}"))
-    print(copied("q\{xs.length}")) print(handed(xs, x -> x - 1)) print(handed(xs, double)) print(stored(xs, 1)) print(stored(xs, 5))
-    print(summed(xs, 3)) print(spelled(3, "-\{xs.length}"))
+    print(looked([2, 0, 7, 1], words, P { name: "<\{xs.length}>", at: 1 }))
+    print(growing(words))
+    print(moving(xs))
+    print(prints(xs))
+    print(bothPrint([1, 2]))
+    print(fails([1, 2], 9))
+    print(nested(xs, 5))
+    print(eachTwice(xs, "t\{xs.length}"))
+    print(copied("q\{xs.length}"))
+    print(handed(xs, x -> x - 1))
+    print(handed(xs, double))
+    print(stored(xs, 1))
+    print(stored(xs, 5))
+    print(summed(xs, 3))
+    print(spelled(3, "-\{xs.length}"))
     for t in kept(xs, "k\{xs.length}") { print(t) }
-    print(folded(xs, words)) print(picks(xs, words)) print(tallied(words))
-    print(stops(xs)) print(readTwice(xs)) print(both(xs, 2))
+    print(folded(xs, words))
+    print(picks(xs, words))
+    print(tallied(words))
+    print(stops(xs))
+    print(readTwice(xs))
+    print(both(xs, 2))
     return 0
 }

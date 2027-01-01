@@ -3,9 +3,9 @@
 /// A function that reaches a wait waits itself, and each call of it is
 /// marked `await` (language.md, Waiting).
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { assertEq } from "std/assert"
-import { Addr, UAddr } from "std/mem"
+import { Addr, UAddr } from "std/runtime/memory"
 import { arenaFree, arenaSwap, exited, regionExit } from "std/runtime"
 
 /// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
@@ -111,7 +111,7 @@ export fn joinOr<T>(t: consume Task<T>) -> Joined<T> {
 
 /// Waits for `t` to end: its result, or `None` when it was cancelled or a trap
 /// ended it. A trap ends one task alone only if the program serves
-/// (`std/serve`) or a page calls it; elsewhere it ends the program.
+/// (`std/web/server`) or a page calls it; elsewhere it ends the program.
 export fn settled<T>(t: consume Task<T>) -> Option<T> {
     let id = taskId(t)
     if stateOf(id) == 2 {

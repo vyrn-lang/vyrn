@@ -4,7 +4,7 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
-/* What `std/gpu` passes `gpu.c`, and the numbers `std/spirv` writes its modules by. A test
+/* What `std/gpu` passes `gpu.c`, and the numbers `std/gpu/spirv` writes its modules by. A test
    holds the two to one another. */
 #include <stddef.h>
 #include <stdint.h>
@@ -15,7 +15,7 @@
 #define VYRN_ENTRY_CORNER "corner"
 #define VYRN_ENTRY_PIXEL "pixel"
 #define VYRN_ENTRY_SIEVE "sieve"
-/* What a module built with `--set std/spirv.nativeFloat=true` names in its OpModuleProcessed. */
+/* What a module built with `--set std/gpu/spirv.nativeFloat=true` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */
 #define VYRN_SLOTS 0
@@ -77,7 +77,7 @@ struct vyrn_gpu_span {
     struct vyrn_gpu_key key;
 };
 
-/* The words, of 64 bits, of the table that says what a device is asked (`std/kernels`): where the table
+/* The words, of 64 bits, of the table that says what a device is asked (`std/gpu/kernels`): where the table
    is in the program's memory, what is asked, the devices, a bit for each, the lanes, how they
    run, where the module is and its size, and where the memory's number is, 0 until this file
    gives it one. Then three words for each span: where its bytes are, how many, and its role. */
@@ -96,7 +96,7 @@ enum {
 #define VYRN_MOST_DEVICES 16
 /* The words of a table that asks for a text: which one, then the answer: whether there is one,
    and 2 if it is what a failed check prints,
-   its bytes, and the text, eight bytes to a word (`std/devicetable`, `textOf`). */
+   its bytes, and the text, eight bytes to a word (`std/gpu/device-table`, `textOf`). */
 #define VYRN_TEXT_BYTES 256
 enum { VYRN_TEXT_WHICH = 3, VYRN_TEXT_KNOWN, VYRN_TEXT_LENGTH, VYRN_TEXT_AT, VYRN_TEXT_END = VYRN_TEXT_AT + VYRN_TEXT_BYTES / 8 };
 /* The texts of a device: its name, its driver, and what names it after a restart. */

@@ -25,6 +25,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use vyrn_frontend::ast::Program;
 use vyrn_frontend::bodies::{self, Doors};
@@ -1185,7 +1186,17 @@ pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn play_format(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
-        match fmt::formats(project.root()).then(|| fmt::fmt(src)) {
+        // A manifest that cannot be read has its own diagnostic.
+        let (dir, style) = match project
+            .manifest()
+            .map(|(d, json)| (d, fmt::Style::of_manifest(json)))
+        {
+            Some((dir, Ok(style))) => (dir, style),
+            Some((_, Err(_))) => return b"{}".to_vec(),
+            None => Default::default(),
+        };
+        let skipped = style.skips(Path::new(project.root()), Path::new(&dir));
+        match (fmt::formats(project.root()) && !skipped).then(|| fmt::fmt(src, &style)) {
             None => "{}".to_string(),
             Some(Ok(text)) => format!("{{\"text\":{}}}", json_str(&text)),
             Some(Err(d)) => format!(
@@ -2210,7 +2221,7 @@ mod tests {
         assert_eq!(json_str("a\u{1}b\n"), "\"a\\u0001b\\n\"");
     }
 
-    const FIELD_PATH: &str = "import { fieldPath } from \"std/jsondec\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
+    const FIELD_PATH: &str = "import { fieldPath } from \"std/validation\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
 
     #[test]
     fn a_dot_still_being_typed_offers_the_receivers_members() {
@@ -2267,13 +2278,10 @@ mod tests {
             None,
         );
         assert!(
-            json.contains("fn fieldPath(parent: String, field: String)"),
+            json.contains("fn fieldPath(path: String, name: String)"),
             "{json}"
         );
-        assert!(
-            json.contains("A dotted path extended by a record field"),
-            "{json}"
-        );
+        assert!(json.contains("and the field `name` below it."), "{json}");
     }
 
     #[test]
@@ -2288,7 +2296,7 @@ mod tests {
         let open = FIELD_PATH.replace("fieldPath(\"a,b\", \",\")", "fieldPath(\"a,b\", ");
         let json = signature_json(&open, &Project::default(), 4, 34);
         assert!(
-            json.contains("fn fieldPath(parent: String, field: String)"),
+            json.contains("fn fieldPath(path: String, name: String)"),
             "{json}"
         );
         assert!(json.contains("\"arg\":1"), "{json}");
@@ -2390,7 +2398,7 @@ mod tests {
     #[test]
     fn a_lens_says_where_a_function_runs() {
         let kernels = "fn twice(i: Int64) -> Int64 {\n    return i * 2\n}\n\nexport fn next(i: Int64) -> Int64 {\n    return twice(i) + 1\n}\n\nexport fn plain(i: Int64) -> Int64 {\n    return i\n}\n";
-        let main = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\nimport { next, plain } from \"./kernels\"\n\nfn main() -> Int64 {\n    let Some(gpu) = Gpu.open() else { return 1 }\n    let all = await gpu.fill(4, next)\n    print(\"\\{all[plain(0)]}\")\n    return 0\n}\n";
+        let main = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/gpu/kernels\"\nimport { next, plain } from \"./kernels\"\n\nfn main() -> Int64 {\n    let Some(gpu) = Gpu.open() else { return 1 }\n    let all = await gpu.fill(4, next)\n    print(\"\\{all[plain(0)]}\")\n    return 0\n}\n";
         let project = Project {
             path: "kernels.vyrn".into(),
             files: vec![

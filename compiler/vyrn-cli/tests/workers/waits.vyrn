@@ -1,6 +1,6 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { parMap } from "std/par"
+import { parallelMap } from "std/parallel"
 import { join, sleep } from "std/task"
 
 type Door = { name: String }
@@ -26,12 +26,12 @@ fn main() -> Int64 {
     let by = await waited(2)
     let mut xs: Array<Int64> = []
     for i in 0..4000 { xs.push(i) }
-    let tripled = parMap(xs, x -> x * by + 1)
-    let texts = parMap(xs, x -> "\{x}")
+    let tripled = parallelMap(xs, x -> x * by + 1)
+    let texts = parallelMap(xs, x -> "\{x}")
     let one: fn(Int64) -> Int64 = n -> n + 1
     let two: fn(Int64) -> Int64 = n -> one(n) + 1
     let step = Step { run: adds(by) }
-    let held = parMap(xs, x -> {
+    let held = parallelMap(xs, x -> {
         let run = step.run
         return run(two(x))
     })

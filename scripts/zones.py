@@ -1,8 +1,8 @@
-"""Writes the time zone table of std/zone.vyrn.
+"""Writes the time zone table of std/time/zone.vyrn.
 
 Usage: python scripts/zones.py <zoneinfo-dir>
 
-The script replaces the lines of std/zone.vyrn between the line that ends with
+The script replaces the lines of std/time/zone.vyrn between the line that ends with
 BEGIN and the line that ends with END, and keeps every other line.
 
 <zoneinfo-dir> is what zic writes from one release of the IANA Time Zone
@@ -157,7 +157,7 @@ def line(names, first, changes, rule):
 
 
 def readBack(text):
-    """`line`'s inverse, as std/zone reads it: a lookup of an instant."""
+    """`line`'s inverse, as std/time/zone reads it: a lookup of an instant."""
     names, shown, tail, moves = text.split(" ")
     kinds = []
     for k in shown.split(","):

@@ -1,6 +1,6 @@
 // A lambda that waits runs where a `fn` parameter's specialization calls it,
 // each call resuming at its own frame: `twice` waits on it twice.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 fn twice(f: fn(Int64) -> Int64, x: Int64) -> Int64 {

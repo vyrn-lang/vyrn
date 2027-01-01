@@ -1,6 +1,6 @@
 /// GET /raw/[id] — the exact paste bytes as text/plain; respond owns the content
 /// type and status outright.
-import { Response } from "std/message"
+import { Response } from "std/http"
 import { byId } from "../../api/pastes"
 import { IdReq, Paste } from "../../../shared/wire/paste"
 

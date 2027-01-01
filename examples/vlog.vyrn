@@ -7,7 +7,7 @@ import { args } from "std/env"
 import { print, printError, readLine } from "std/io"
 import { logger, setLogging, Warn as LogWarn, Stderr } from "std/log"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// Reads a log, one JSON object per line, from standard input.
 @cli
@@ -114,7 +114,7 @@ fn decodeLine(raw: String) -> Decoded {
             let mut msg = ""
             for i in consume issues {
                 if msg == "" {
-                    msg = i.message.copy()
+                    msg = i.message()
                 }
             }
             return Decoded { ok: false, line: LogLine { ts: 0, level: "", msg: "" }, err: msg }
@@ -340,7 +340,7 @@ fn main() -> Int64 {
         }
         Invalid(issues) => {
             for i in issues {
-                printError(i.message)
+                printError(i.message())
             }
             return 2
         }
@@ -354,9 +354,18 @@ test "substring takes a byte range" {
 }
 
 test "indexOf finds and misses (Option)" {
-    assert(match "a=b".indexOf("=") { Some(i) => i == 1, None => false })
-    assert(match "abc".indexOf("=") { Some(i) => false, None => true })
-    assert(match "".indexOf("=") { Some(i) => false, None => true })
+    assert(match "a=b".indexOf("=") {
+        Some(i) => i == 1,
+        None => false,
+    })
+    assert(match "abc".indexOf("=") {
+        Some(i) => false,
+        None => true,
+    })
+    assert(match "".indexOf("=") {
+        Some(i) => false,
+        None => true,
+    })
 }
 
 test "trim strips surrounding whitespace" {
@@ -386,8 +395,14 @@ test "hms slices the time of day" {
 }
 
 test "parseLevel is case-insensitive and finite" {
-    assert(match parseLevel("ERROR") { Some(l) => levelName(l) == "error", None => false })
-    assert(match parseLevel("wizard") { Some(l) => false, None => true })
+    assert(match parseLevel("ERROR") {
+        Some(l) => levelName(l) == "error",
+        None => false,
+    })
+    assert(match parseLevel("wizard") {
+        Some(l) => false,
+        None => true,
+    })
 }
 
 test "tallyLevels counts by key in insertion order" {
@@ -408,10 +423,13 @@ test "the arguments of filter" {
         Valid(a) => {
             assertEq(a.level ?? "", "error")
             assertEq(a.contains ?? "", "boom")
-            assert(match a.lines { Some(n) => false, None => true })
+            assert(match a.lines {
+                Some(n) => false,
+                None => true,
+            })
             assertEq(a.command[0], "filter")
         }
-        Invalid(issues) => assert(false)
+        Invalid(issues) => assert(false),
     }
 }
 

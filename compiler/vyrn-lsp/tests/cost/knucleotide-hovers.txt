@@ -5,33 +5,33 @@
 
 [Show all costs](command:vyrn.whyCost)
 
-34 ⊞
+39 ⊞
 **⊞ Allocates memory, in a loop**
 
 `Option<String>`
 
 [Show all costs](command:vyrn.whyCost)
 
-38 ↘
+43 ↘
 **↘ Calls a function that allocates, in a loop**
 
 `String.toUpper(..)` from std/strings
 
 [Show all costs](command:vyrn.whyCost)
 
-38 ⊞
+43 ⊞
 **⊞ Allocates memory, in a loop**
 
 `Array<UInt8>`
 
 [Show all costs](command:vyrn.whyCost)
 
-38 ⇒
+43 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C38%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C43%5D)
 
-39 ↗
+44 ↗
 **↗ Allocates when it runs out of room, in 2 nested loops**
 
 `push(..)`
@@ -40,19 +40,19 @@ Fix: `reserve` the room before the loop
 
 [Show all costs](command:vyrn.whyCost)
 
-50 ⊞
+55 ⊞
 **⊞ Allocates memory**
 
 `Map<Int64, Int64>`
 
 [Show all costs](command:vyrn.whyCost)
 
-58 ⇒
+63 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C58%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C63%5D)
 
-60 ↗
+65 ↗
 **↗ Allocates when it runs out of room, in a loop**
 
 `tally(..)`
@@ -61,43 +61,43 @@ Fix: `reserve` the room before the loop
 
 [Show all costs](command:vyrn.whyCost)
 
-68 ⊞
+73 ⊞
 **⊞ Allocates memory**
 
 `Array<UInt8>`
 
 [Show all costs](command:vyrn.whyCost)
 
-70 ↗
+75 ↗
 **↗ Allocates when it runs out of room**
 
 `reserve(..)`
 
 [Show all costs](command:vyrn.whyCost)
 
-71 ⇒²
+76 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C71%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C76%5D)
 
-73 ⇒²
+78 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C73%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C78%5D)
 
-73 ⇒
+78 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C73%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C78%5D)
 
-73 ?
+78 ?
 **? Checked when this runs, in a loop**
 
 Can't prove this value >= 0
 
-[Show full reason](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C73%5D)
+[Show full reason](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C78%5D)
 
-73 ↗
+78 ↗
 **↗ Allocates when it runs out of room, in a loop**
 
 `push(..)`
@@ -106,63 +106,49 @@ Fix: `reserve` the room before the loop
 
 [Show all costs](command:vyrn.whyCost)
 
-74 ⇒²
+79 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C74%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C79%5D)
 
-76 ⊞
+81 ⊞
 **⊞ Allocates memory**
 
 `Result<String, String>`
 
 [Show all costs](command:vyrn.whyCost)
 
-84 ⊞
+89 ⊞
 **⊞ Allocates memory**
 
 `Array<UInt8>`
 
 [Show all costs](command:vyrn.whyCost)
 
-84 ⇒
+89 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C84%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C89%5D)
 
-92 ⇒²
+97 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C92%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C97%5D)
 
-93 ⇒
+98 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C93%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C98%5D)
 
-93 ⊞
+98 ⊞
 **⊞ Allocates memory**
 
 `String`: rendering a value as text
 
 [Show all costs](command:vyrn.whyCost)
 
-95 ⊞
+100 ⊞
 **⊞ Allocates memory, in a loop**
-
-`String`: joining Strings
-
-[Show all costs](command:vyrn.whyCost)
-
-97 ⊞
-**⊞ Allocates memory**
-
-`String`: rendering a value as text
-
-[Show all costs](command:vyrn.whyCost)
-
-97 ⊞
-**⊞ Allocates memory**
 
 `String`: joining Strings
 
@@ -171,16 +157,30 @@ Fix: `reserve` the room before the loop
 102 ⊞
 **⊞ Allocates memory**
 
+`String`: rendering a value as text
+
+[Show all costs](command:vyrn.whyCost)
+
+102 ⊞
+**⊞ Allocates memory**
+
+`String`: joining Strings
+
+[Show all costs](command:vyrn.whyCost)
+
+107 ⊞
+**⊞ Allocates memory**
+
 `Array<Int64>`
 
 [Show all costs](command:vyrn.whyCost)
 
-102 ⇒
+107 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C102%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C107%5D)
 
-107 ↗
+112 ↗
 **↗ Allocates when it runs out of room, in a loop**
 
 `push(..)`
@@ -189,41 +189,41 @@ Fix: `reserve` the room before the loop
 
 [Show all costs](command:vyrn.whyCost)
 
-115 ⇒
+120 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C115%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C120%5D)
 
-116 ⊞
+121 ⊞
 **⊞ Allocates memory, in a loop**
 
 `String`: joining Strings
 
 [Show all costs](command:vyrn.whyCost)
 
-130 ⊞
+135 ⊞
 **⊞ Allocates memory**
 
 `Array<UInt8>`
 
 [Show all costs](command:vyrn.whyCost)
 
-135 ⇒
+140 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C135%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C140%5D)
 
-136 ⇒²
+141 ⇒²
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C136%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C141%5D)
 
-136 ⇒
+141 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C136%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C141%5D)
 
-136 ↗
+141 ↗
 **↗ Allocates when it runs out of room, in a loop**
 
 `push(..)`
@@ -232,19 +232,19 @@ Fix: `reserve` the room before the loop
 
 [Show all costs](command:vyrn.whyCost)
 
-156 ⇒
+161 ⇒
 **⇒ Always safe, no check needed**
 
-[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C156%5D)
+[Show full proof](command:vyrn._showWhy?%5B%22examples/knucleotide.vyrn%22%2C161%5D)
 
-157 ⊞
+162 ⊞
 **⊞ Allocates memory, in a loop**
 
 `String`: rendering a value as text
 
 [Show all costs](command:vyrn.whyCost)
 
-157 ⊞
+162 ⊞
 **⊞ Allocates memory, in a loop**
 
 `String`: joining Strings

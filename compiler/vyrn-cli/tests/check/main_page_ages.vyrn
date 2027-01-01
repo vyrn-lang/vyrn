@@ -1,4 +1,4 @@
-import { Asc, sort, lowerBound } from "std/order"
+import { Asc, sort, lowerBound } from "std/sorting"
 
 fn main() -> Int64 {
     let mut ages = sort<Asc<Int64>>([41, 17, 30])

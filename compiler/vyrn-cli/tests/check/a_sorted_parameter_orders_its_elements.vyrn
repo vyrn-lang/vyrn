@@ -1,6 +1,6 @@
 // A parameter's `sorted` clause states what `sorted` answers for, and `before`
 // of an order of integers is their comparison.
-import { Asc, Desc, before, sorted } from "std/order"
+import { Asc, Desc, before, sorted } from "std/sorting"
 
 fn rises(xs: Array<Int64> where sorted<Asc<Int64>>(value)) -> Bool where value ==> all(k in 0..xs.length, !before<Asc<Int64>>(xs[k], xs[0])) {
     return true

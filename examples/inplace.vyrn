@@ -50,6 +50,7 @@ impl NegAssign for Series {
 // Another operand: a number is added to each entry.
 impl Add for Series {
     type Other = Int64
+
     fn add(self, other: Int64) -> Series {
         print("shift")
         let mut data: Array<Int64> = []

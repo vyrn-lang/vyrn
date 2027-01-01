@@ -52,7 +52,7 @@ wasmtime = { version = "51", default-features = false, features = [
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-root-certs = "1"
 
-# The sockets of `std/net` on the embedded engine: a connect that does not
+# The sockets of `std/sockets` on the embedded engine: a connect that does not
 # block, and Unix sockets on Windows, which the standard library lacks.
 socket2 = "0.6.7"
 

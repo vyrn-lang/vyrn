@@ -3,15 +3,18 @@
 /// No program links this module, so a program that uses `std/vyx` pays
 /// nothing for it. A tool finds it beside `std/vyx` by its name.
 
-import { vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf, vyxParseScriptAt, vyxLineAt, vyxColAt } from "std/vyx"
-import { join } from "std/code"
-import { htmlNames } from "std/htmlspec"
+import {
+    vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf,
+    vyxParseScriptAt, vyxLineAt, vyxColAt,
+} from "std/vyx"
+import { join } from "std/generator/code"
+import { htmlNames } from "std/html/specification"
 import { htmlEventNames } from htmlNames()
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { assertEq } from "std/assert"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir } from "std/files"
 
 /// Where a completion cursor sits in a `.vyx` template. `kind` is `"tag"` (a
 /// tag name), `"attr"` (an attribute name on `tag`), `"event"` (after `@`), or
@@ -107,12 +110,22 @@ gen fn vyxCursorIn(open: Option<vx.VyxOpenTag>, ba: Array<UInt8>, at: Int64) -> 
     if let Some(o) = open {
         if let Some(w) = o.word {
             let kind = if w.text.startsWith("@") { "event" } else { "attr" }
-            return VyxCursor { kind: kind, tag: o.tag.text.copy(), prefix: w.text.copy(), from: vyxCharColAt(ba, w.start) }
+            return VyxCursor {
+                kind: kind,
+                tag: o.tag.text.copy(),
+                prefix: w.text.copy(),
+                from: vyxCharColAt(ba, w.start),
+            }
         }
         // A `<` the cursor splits from `/` or `!` opens a close tag or a comment.
         let split = o.tag.start == at && at < ba.length && (ba[at] == '/' || ba[at] == '!')
         if o.tag.end == at && split == false {
-            return VyxCursor { kind: "tag", tag: "", prefix: o.tag.text.copy(), from: vyxCharColAt(ba, o.tag.start) }
+            return VyxCursor {
+                kind: "tag",
+                tag: "",
+                prefix: o.tag.text.copy(),
+                from: vyxCharColAt(ba, o.tag.start),
+            }
         }
     }
     return vyxNoCursor()
@@ -134,50 +147,60 @@ gen fn vyxDirectives() -> Array<Array<String>> {
 
 /// The element names offered after `<`.
 gen fn vyxElementNames() -> Array<String> {
-    return ["div", "span", "p", "a", "ul", "ol", "li", "section", "header", "footer", "nav", "main", "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "button", "input", "label", "select", "option", "textarea", "form", "img", "table", "thead", "tbody", "tr", "td", "th", "pre", "code", "strong", "em"]
+    return [
+        "div", "span", "p", "a", "ul", "ol", "li", "section", "header", "footer", "nav", "main",
+        "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "button", "input", "label",
+        "select", "option", "textarea", "form", "img", "table", "thead", "tbody", "tr", "td", "th",
+        "pre", "code", "strong", "em",
+    ]
 }
 
 /// The attributes offered on every element.
 gen fn vyxGlobalAttrs() -> Array<String> {
-    return ["id", "class", "style", "title", "hidden", "tabindex", "role", "lang", "dir", "draggable", "contenteditable", "spellcheck", "accesskey", "aria-label", "aria-hidden", "data-"]
+    return [
+        "id",
+        "class",
+        "style",
+        "title",
+        "hidden",
+        "tabindex",
+        "role",
+        "lang",
+        "dir",
+        "draggable",
+        "contenteditable",
+        "spellcheck",
+        "accesskey",
+        "aria-label",
+        "aria-hidden",
+        "data-",
+    ]
 }
 
 /// The attributes element `tag` adds to the global ones.
 gen fn vyxElementAttrs(tag: String) -> Array<String> {
-    if tag == "a" {
-        return ["href", "target", "rel", "download"]
-    } else if tag == "input" {
-        return ["type", "value", "name", "placeholder", "checked", "disabled", "readonly", "required", "min", "max", "step", "pattern", "autocomplete"]
-    } else if tag == "textarea" {
-        return ["value", "placeholder", "rows", "cols", "disabled", "readonly", "required"]
-    } else if tag == "select" {
-        return ["value", "name", "disabled", "required", "multiple"]
-    } else if tag == "option" {
-        return ["value", "selected", "disabled"]
-    } else if tag == "button" {
-        return ["type", "disabled", "name", "value"]
-    } else if tag == "form" {
-        return ["action", "method", "novalidate"]
-    } else if tag == "label" {
-        return ["for"]
-    } else if tag == "img" {
-        return ["src", "alt", "width", "height", "loading"]
-    } else if tag == "video" || tag == "audio" {
-        return ["src", "controls", "autoplay", "loop", "muted", "preload"]
-    } else if tag == "source" {
-        return ["src", "type", "srcset", "media"]
-    } else if tag == "table" {
-        return ["summary"]
-    } else if tag == "td" || tag == "th" {
-        return ["colspan", "rowspan", "headers", "scope"]
-    } else if tag == "meta" {
-        return ["name", "content", "charset", "property"]
-    } else if tag == "link" {
-        return ["href", "rel", "type", "media"]
-    } else if tag == "script" {
-        return ["src", "type", "async", "defer"]
+    return match tag {
+        "a" => ["href", "target", "rel", "download"],
+        "input" => [
+            "type", "value", "name", "placeholder", "checked", "disabled", "readonly", "required",
+            "min", "max", "step", "pattern", "autocomplete",
+        ],
+        "textarea" => ["value", "placeholder", "rows", "cols", "disabled", "readonly", "required"],
+        "select" => ["value", "name", "disabled", "required", "multiple"],
+        "option" => ["value", "selected", "disabled"],
+        "button" => ["type", "disabled", "name", "value"],
+        "form" => ["action", "method", "novalidate"],
+        "label" => ["for"],
+        "img" => ["src", "alt", "width", "height", "loading"],
+        "video" | "audio" => ["src", "controls", "autoplay", "loop", "muted", "preload"],
+        "source" => ["src", "type", "srcset", "media"],
+        "table" => ["summary"],
+        "td" | "th" => ["colspan", "rowspan", "headers", "scope"],
+        "meta" => ["name", "content", "charset", "property"],
+        "link" => ["href", "rel", "type", "media"],
+        "script" => ["src", "type", "async", "defer"],
+        _ => [],
     }
-    return []
 }
 
 /// One completion item as `vyrnCompleteVyx` writes it.
@@ -262,7 +285,7 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
 /// replaced by blanks and each LF kept: the Vyrn a tool reads in a `.vyx`,
 /// copied at the file's own lines and columns. A section never closed keeps
 /// nothing.
-export to "./ui.editor" gen fn vyxScriptView(path: String, src: String) -> Code {
+export to "std/web/pages.editor" gen fn vyxScriptView(path: String, src: String) -> Code {
     let ba = bytes(src)
     if let Some(part) = vyxClosedScript(src) {
         let from = part.body.start
@@ -295,7 +318,7 @@ gen fn vyxBlankLines(ba: Array<UInt8>, a: Int64, b: Int64) -> Code {
 
 /// Whether `src` has a `<template>` section outside its `<script>`, closed or
 /// not.
-export to "./ui.editor" gen fn vyxHasTemplate(src: String) -> Bool {
+export to "std/web/pages.editor" gen fn vyxHasTemplate(src: String) -> Bool {
     return match vyxOutlineOf(src).template {
         Some(t) => true,
         None => false,
@@ -303,7 +326,7 @@ export to "./ui.editor" gen fn vyxHasTemplate(src: String) -> Bool {
 }
 
 /// The file name of `path` without its `.vyx` extension.
-export to "./ui.editor" gen fn vyxStemOf(path: String) -> String {
+export to "std/web/pages.editor" gen fn vyxStemOf(path: String) -> String {
     let pb = bytes(path)
     let name = vyxSlice(pb, vyxFindLast(pb, bytes("/"), 0) + 1, pb.length)
     let nb = bytes(name)

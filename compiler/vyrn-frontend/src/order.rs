@@ -1,7 +1,7 @@
-//! The orders of `std/order`: `Asc`, `Desc`, `Then`, `Elem`, the `Order`
-//! bound and `before`, which the compiler reads by their `std/order`
+//! The orders of `std/sorting`: `Asc`, `Desc`, `Then`, `Elem`, the `Order`
+//! bound and `before`, which the compiler reads by their `std/sorting`
 //! declarations, never by spelling, so a program that does not import them
-//! may declare its own. An order predicate, such as `std/order`'s `sorted`,
+//! may declare its own. An order predicate, such as `std/sorting`'s `sorted`,
 //! is known by its signature alone ([`Names::pred`]).
 //!
 //! The loader records the linked names of those declarations ([`Names`]).
@@ -17,15 +17,15 @@ use crate::ast::{Arg, Head, Program, Type};
 use crate::rules::{rule, Rule};
 use crate::types::Decls;
 
-/// The `std/order` module, as an import names it.
-pub const SPEC: &str = "std/order";
+/// The `std/sorting` module, as an import names it.
+pub const SPEC: &str = "std/sorting";
 
-/// The builtin `before`'s body calls; only `std/order` may call it
+/// The builtin `before`'s body calls; only `std/sorting` may call it
 /// ([`crate::prelude::Builtin::home`]). The core lowers each call into the
 /// order's key reads and compares.
 pub const BEFORE_BUILTIN: &str = "orderBefore";
 
-/// One of `std/order`'s compiler-known declarations.
+/// One of `std/sorting`'s compiler-known declarations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Known {
     Asc,
@@ -52,13 +52,13 @@ impl Known {
     }
 }
 
-/// The linked names of the compiler-known declarations of `std/order` in
+/// The linked names of the compiler-known declarations of `std/sorting` in
 /// one program. Empty where the program links it not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names(Vec<(String, Known)>, Vec<String>);
 
 impl Names {
-    /// The declarations of `program` that `std/order` makes, where `ours`
+    /// The declarations of `program` that `std/sorting` makes, where `ours`
     /// answers whether a declaration's module is it.
     pub fn of(program: &Program, ours: &dyn Fn(&Option<crate::ast::Name>) -> bool) -> Names {
         let known = |linked: &str| Known::of(program.spellings.written(linked));
@@ -105,7 +105,7 @@ impl Names {
         &self.1
     }
 
-    /// What the declaration linked as `name` is, if `std/order` made it.
+    /// What the declaration linked as `name` is, if `std/sorting` made it.
     pub fn known(&self, name: &str) -> Option<Known> {
         self.0.iter().find(|(n, _)| n == name).map(|(_, k)| *k)
     }
@@ -496,7 +496,7 @@ impl Order {
         })
     }
 
-    /// Writes the order as `std/order` spells it: each run of keys of one
+    /// Writes the order as `std/sorting` spells it: each run of keys of one
     /// direction an `Asc`, reversed by `Desc`, the runs joined by `Then`.
     pub(crate) fn write(
         &self,
@@ -548,7 +548,7 @@ fn generic(t: &Type) -> bool {
 /// signatures, clauses and bodies, into [`Type::Order`] and the element
 /// type, and an alias of an order into the order. Answers each refusal with
 /// its line. Allocates nothing for a program that does not link
-/// `std/order`.
+/// `std/sorting`.
 pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     if program.orders.is_empty() {
         return Vec::new();

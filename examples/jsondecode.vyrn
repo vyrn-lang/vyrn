@@ -18,7 +18,7 @@ type Returned = {}
 
 type Status = Pending | Paid | Shipped | Delivered | Returned
 
-type Qty = Int64 where value >= 1 && value <= 1000
+type Qty = Int64 where 1 <= value <= 1000
 
 type Geo = { lat: Float64, lon: Float64 }
 
@@ -77,7 +77,8 @@ fn hasGeo(a: Address) -> Int64 {
 fn tally(d: modify Digest, o: Order) -> Unit {
     d.orders = d.orders + 1
     d.total = d.total + o.total
-    d.textBytes = d.textBytes + o.placed.byteLength + o.customer.name.byteLength + o.customer.email.byteLength
+    d.textBytes = d.textBytes + o.placed.byteLength + o.customer.name.byteLength
+        + o.customer.email.byteLength
     d.textBytes = d.textBytes + addressBytes(o.customer.address)
     d.geo = d.geo + hasGeo(o.customer.address)
     if o.customer.vip {
@@ -148,7 +149,9 @@ fn main() -> Int64 {
                     d.issues = d.issues + iss.length
                     if r == 0 {
                         for x in iss {
-                            print("line \{(i + 1).toString()}: \{x.key} | \{x.path} | \{x.message}")
+                            print(
+                                "line \{(i + 1).toString()}: \{x.rule} | \{x.path} | \{x.message()}",
+                            )
                         }
                     }
                 }
@@ -158,10 +161,14 @@ fn main() -> Int64 {
         r = r + 1
     }
     print("rounds \{rounds.toString()} documents \{docs.length.toString()}")
-    print("orders \{d.orders.toString()} invalid \{d.invalid.toString()} issues \{d.issues.toString()}")
+    print(
+        "orders \{d.orders.toString()} invalid \{d.invalid.toString()} issues \{d.issues.toString()}",
+    )
     print("items \{d.items.toString()} qty \{d.qty.toString()} attrs \{d.attrs.toString()}")
     print("price \{d.price.toString()} total \{d.total.toString()}")
     print("text bytes \{d.textBytes.toString()}")
-    print("vip \{d.vip.toString()} geo \{d.geo.toString()} shipped \{d.shipped.toString()} coupons \{d.coupons.toString()}")
+    print(
+        "vip \{d.vip.toString()} geo \{d.geo.toString()} shipped \{d.shipped.toString()} coupons \{d.coupons.toString()}",
+    )
     return 0
 }

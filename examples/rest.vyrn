@@ -1,8 +1,8 @@
 // A REST projection beside the derived RPC surface.
-import { Request, Response } from "std/message"
-import { mount, surface, Route } from "std/http"
+import { Request, Response } from "std/http"
+import { mount, surface, Route } from "std/web/routes"
 import * as usersHttp from "./fullstack/server/api/users.http"
-import { rpc } from "std/rpc"
+import { rpc } from "std/web/rpc"
 import { rpcHandle } from rpc("./fullstack/server/api")
 import { print } from "std/io"
 
@@ -14,11 +14,21 @@ fn handle(req: Request) -> Response {
 }
 
 fn hit(method: String, path: String, body: String) -> Response {
-    return handle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) })
+    return handle(Request {
+        method: method.copy(),
+        path: path.copy(),
+        headers: [:],
+        body: bytes(body),
+    })
 }
 
 fn hitIfNoneMatch(path: String, tag: String) -> Response {
-    return handle(Request { method: "GET", path: path.copy(), headers: ["if-none-match": tag.copy()], body: [] })
+    return handle(Request {
+        method: "GET",
+        path: path.copy(),
+        headers: ["if-none-match": tag.copy()],
+        body: [],
+    })
 }
 
 fn show(label: String, r: Response) {
@@ -40,7 +50,9 @@ fn main() -> Int64 {
     show("GET /nope", hit("GET", "/nope", ""))
 
     let viaRpc = hit("POST", "/_/users/byId", "{\"id\":7}")
-    print("REST body == RPC body: \{((one.bodyText() ?? "") == (viaRpc.bodyText() ?? "")).toString()}")
+    print(
+        "REST body == RPC body: \{((one.bodyText() ?? "") == (viaRpc.bodyText() ?? "")).toString()}",
+    )
     print("REST type == RPC type: \{(one.contentType == viaRpc.contentType).toString()}")
     print("REST status == RPC status: \{(one.status == viaRpc.status).toString()}")
 
@@ -50,10 +62,14 @@ fn main() -> Int64 {
     let tag = header(one, "ETag")
     let again = hit("GET", "/users/7", "")
     print("etag stable across calls: \{(tag == header(again, "ETag")).toString()}")
-    print("etag differs by content: \{(tag != header(hit("GET", "/users/8", ""), "ETag")).toString()}")
+    print(
+        "etag differs by content: \{(tag != header(hit("GET", "/users/8", ""), "ETag")).toString()}",
+    )
 
     let fresh = hitIfNoneMatch("/users/7", tag)
-    print("If-None-Match -> \{fresh.status}, body \{fresh.body.length} bytes, type \"\{fresh.contentType}\"")
+    print(
+        "If-None-Match -> \{fresh.status}, body \{fresh.body.length} bytes, type \"\{fresh.contentType}\"",
+    )
     print("304 keeps its validator: \{(header(fresh, "ETag") == tag).toString()}")
     let stale = hitIfNoneMatch("/users/7", "\"0\"")
     print("stale If-None-Match -> \{stale.status} \{stale.bodyText() ?? ""}")

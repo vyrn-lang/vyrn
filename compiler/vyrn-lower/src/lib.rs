@@ -1901,7 +1901,7 @@ fn follow<'a>(
         };
         let Some(&(id, target)) = by_name.get(callee) else {
             // A generic seeded builtin (`@join`, `close`, `fromArray`) or
-            // intrinsic (`print`, `std/mem`'s `adopt`) records a solution like a user call, but
+            // intrinsic (`print`, `std/runtime/memory`'s `adopt`) records a solution like a user call, but
             // its row is a signature with no body to instantiate.
             // A protocol member a bound dispatches has no body either: the walk
             // follows the impl member it runs ([`Walk::dispatched`]).

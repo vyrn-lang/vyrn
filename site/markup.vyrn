@@ -1,4 +1,4 @@
-import { vyxHints } from "std/vyx-hints"
+import { vyxHints } from "std/vyx/hints"
 import * as siteMarkup from vyxHints("./app")
 import * as demoMarkup from vyxHints("./demos", "std/uikit")
 import { print } from "std/io"

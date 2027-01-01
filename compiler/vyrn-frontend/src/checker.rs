@@ -900,14 +900,19 @@ fn check_accum_inner(
             continue;
         };
         // Two modules may each declare a type written `ty`: the function's own
-        // module's wins, then the first declared, never the hash map's order.
-        let decl = (types.values())
-            .filter(|(_, d)| program.spellings.written(&d.name) == ty)
-            .min_by_key(|(id, d)| (d.module != f.module, id.index));
+        // module's wins, then the first declared, never the hash map's order. A type of
+        // the prelude, on no line of a source, has the home std gives it, and there a
+        // program's own type of that name is not meant.
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
+        let linked = program.homes.get(ty).map(String::as_str);
+        let at_home = linked.is_some() && linked == f.module.as_deref();
+        let decl = (types.values())
+            .filter(|(_, d)| d.line != 0 && program.spellings.written(&d.name) == ty)
+            .filter(|(_, d)| !at_home || d.module == f.module)
+            .min_by_key(|(id, d)| (d.module != f.module, id.index));
         let home = match decl {
             Some((_, d)) => d.module.as_ref().map(Name::to_string),
-            None => (program.homes.get(ty).cloned()).or_else(|| Some(spec?.1.to_string())),
+            None => linked.or_else(|| Some(spec?.1)).map(str::to_string),
         };
         let field =
             |d: &TypeDecl| matches!(&d.base, Type::Record(fs) if fs.iter().any(|x| x.name == name));
@@ -2308,7 +2313,7 @@ struct Cx<'a> {
     gen_fns: &'a std::collections::HashSet<String>,
     /// [`Program::islands`].
     islands: &'a [crate::gen::Island],
-    /// `std/order`'s compiler-known declarations.
+    /// `std/sorting`'s compiler-known declarations.
     orders: &'a crate::order::Names,
     /// [`Program::homes`].
     homes: &'a std::collections::BTreeMap<String, String>,
@@ -3351,22 +3356,24 @@ impl<'a> Checker<'a> {
         let Some(decl) = decl.filter(|d| d.predicate.is_some()) else {
             return Ok(());
         };
-        let pred = decl.predicate.as_ref().unwrap();
         match crate::validate::constant_verdict(expr, decl) {
-            Some((false, Some(cv))) => Err(cerr!(
-                line,
-                ConstFailsPredicate,
-                cv,
-                name = decl.name,
-                pred = pred_summary(pred)
-            )),
-            Some((false, None)) => Err(cerr!(
-                line,
-                ValueFailsPredicate,
-                name = decl.name,
-                pred = pred_summary(pred)
-            )),
+            Some((false, _)) => Err(self.broken_rule(expr, decl, line)),
             _ => Ok(()),
+        }
+    }
+
+    /// The refusal of the constant `expr`, which a rule of `decl` refuses, by that rule.
+    fn broken_rule(&self, expr: &Expr, decl: &TypeDecl, line: usize) -> Diagnostic {
+        let value = crate::validate::constant_verdict(expr, decl).and_then(|(_, value)| value);
+        let broken = crate::validate::broken(expr, decl);
+        let whole: &Expr = decl.predicate.as_ref().unwrap();
+        let pred = pred_summary(broken.map_or(whole, |r| r.holds));
+        let name = &decl.name;
+        match (value, broken.and_then(|r| r.name)) {
+            (Some(cv), Some(rule)) => cerr!(line, ConstFailsRule, cv, rule, name, pred),
+            (Some(cv), None) => cerr!(line, ConstFailsPredicate, cv, name, pred),
+            (None, Some(rule)) => cerr!(line, ValueFailsRule, rule, name, pred),
+            (None, None) => cerr!(line, ValueFailsPredicate, name, pred),
         }
     }
 
@@ -3556,7 +3563,7 @@ impl<'a> Checker<'a> {
                     return Err(cerr!(line; rule));
                 }
             }
-            // A key implements `Hashable`: a built-in type where std/builtins
+            // A key implements `Hashable`: a built-in type where std/types/builtins
             // says so, a parameter by its bound, or a user type by its impl.
             // A user key that owns heap or a payload also implements `Eq`,
             // and the emitter calls both impls. Floats are refused by name.
@@ -3807,6 +3814,10 @@ impl<'a> Checker<'a> {
 
     fn check_clause_bounds(&self, f: &Function) -> Result<(), Diagnostic> {
         let name = self.spellings.written(f.name.as_str());
+        if f.ret_clause.as_ref().is_some_and(|r| r.mixed) {
+            let span = f.name_span(self.spellings);
+            return Err(cerr_at!(f.line, span, ClauseGuardsDiffer, name));
+        }
         for (tp, bs) in f.clause_bounds.iter() {
             if !f.type_params.iter().any(|p| p.name == *tp) {
                 return Err(cerr_at!(
@@ -4148,6 +4159,16 @@ impl<'a> Checker<'a> {
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
         }
+        // A failure names a rule by its type and name, or by its type and field.
+        if let Some(rules) = &t.predicate {
+            let mut taken: HashSet<&str> = match &t.base {
+                Type::Record(fields) => fields.iter().map(|f| f.name.as_str()).collect(),
+                _ => HashSet::new(),
+            };
+            if let Some(name) = rules.names().find(|n| !taken.insert(n)) {
+                return Err(cerr!(t.line, RuleNameTaken, name, ty = DeclName(&t.name)));
+            }
+        }
         // A value type's rule reads `value` and each value parameter; its
         // uses are clauses of the sites that name it (`ctor::erase_values`).
         if crate::ctor::valued(t) {
@@ -4252,7 +4273,7 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
-        // `std/order`'s types are compiler-known, and an alias of an order is
+        // `std/sorting`'s types are compiler-known, and an alias of an order is
         // the order (`order::name`).
         if self.orders.known(&t.name).is_some() || matches!(t.base, Type::Order(_) | Type::Err) {
             return Ok(());
@@ -4474,7 +4495,7 @@ impl<'a> Checker<'a> {
     }
 
     /// What each impl of `protocol` for `ty` fixes its associated types to:
-    /// the program's impls, and std/builtins' for a built-in type.
+    /// the program's impls, and std/types/builtins' for a built-in type.
     fn impl_fixes(&self, ty: &Type, protocol: &str) -> Vec<HashMap<String, Bound>> {
         let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
             return Vec::new();
@@ -4593,7 +4614,7 @@ impl<'a> Checker<'a> {
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
-            // or, for a built-in type, in std/builtins. An impl's type has
+            // or, for a built-in type, in std/types/builtins. An impl's type has
             // what the protocol requires (`ImplLacksRequired`), which a
             // generic body may call, so an implied one is asked for here; a
             // `T: Hashable` key that owns heap or a payload is compared
@@ -4994,6 +5015,9 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let why = match self.declared(name) {
+                None if name == crate::core::check::DECREASES.trim_start_matches('@') => {
+                    return Err(cerr!(line, MeasureInside));
+                }
                 None => Some("which no function declares".to_string()),
                 Some(g) if g.params.len() != o.atom.args.len() => Some(format!(
                     "with {} arguments, and it takes {}",
@@ -5641,7 +5665,7 @@ impl<'a> Checker<'a> {
                     }
                     // `name[index] = value`, in place.
                     Step::Index(index) => {
-                        // A builtin container is keyed as its std/builtins
+                        // A builtin container is keyed as its std/types/builtins
                         // `atSet` states, a user one by what its `atSet` takes,
                         // looked up by the declared type, which the impl head names.
                         let mut base_ty = self.base(&bty);
@@ -5756,7 +5780,7 @@ impl<'a> Checker<'a> {
                     (None, t) if t.stream_of().is_some() => {
                         t.stream_of().expect("a stream").clone()
                     }
-                    // Where std/builtins implements `Iterate`: an array yields
+                    // Where std/types/builtins implements `Iterate`: an array yields
                     // its elements, a Map its keys in order, a String its bytes.
                     (e, t) if crate::prelude::built_in(Role::Iterate.name(), t) => match (e, t) {
                         (Some(e), _) => e.clone(),
@@ -5925,7 +5949,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type of `at[index]` on a builtin container, the item its
-    /// std/builtins `at` states: a Map's is the `Option` of its value, because
+    /// std/types/builtins `at` states: a Map's is the `Option` of its value, because
     /// a missing key is `None`, never a trap. `Type::Err` where the typed
     /// judgment states why.
     fn builtin_at(
@@ -6691,7 +6715,7 @@ impl<'a> Checker<'a> {
                 }
                 match self.base(&ety) {
                     Type::Err => Ok(Type::Err),
-                    // Only where std/builtins implements the member's
+                    // Only where std/types/builtins implements the member's
                     // protocol, so a record's `length` field still reads.
                     t if (crate::prelude::measured_by(field))
                         .is_some_and(|r| crate::prelude::built_in(r.name(), &t)) =>
@@ -7040,12 +7064,13 @@ impl<'a> Checker<'a> {
         // A literal of constants that violates the predicate is refused now.
         if let Some(d) = decl.filter(|d| d.predicate.is_some()) {
             if let Some((false, _)) = crate::validate::constant_verdict(lit, d) {
-                return Err(cerr!(
-                    line,
-                    RecordFailsPredicate,
-                    name,
-                    pred = pred_summary(d.predicate.as_ref().unwrap())
-                ));
+                let broken = crate::validate::broken(lit, d);
+                let whole: &Expr = d.predicate.as_ref().unwrap();
+                let mut pred = pred_summary(broken.map_or(whole, |r| r.holds));
+                if let Some(rule) = broken.and_then(|r| r.name) {
+                    pred = format!("{rule}: {pred}");
+                }
+                return Err(cerr!(line, RecordFailsPredicate, name, pred));
             }
         }
         let Some(decl) = decl.filter(|d| !d.type_params.is_empty()) else {
@@ -7988,7 +8013,7 @@ impl<'a> Checker<'a> {
             };
         }
         let code = |t: &Type| matches!(t, Type::Named(n) if n == "Code");
-        // A built-in type's `+`, `<` and `==` are its impls in std/builtins.
+        // A built-in type's `+`, `<` and `==` are its impls in std/types/builtins.
         let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
             Implies => Err(cerr!(line, ImpliesOutside)),
@@ -8168,6 +8193,39 @@ impl<'a> Checker<'a> {
         }
         let (what, admits) = (crate::prelude::method_surface(name), Hole::Parts(parts));
         Err(cerr!(line, UnaryOperand, what, admits, t))
+    }
+
+    /// The type of a call of `name`, which `std/validation`'s generator `g` writes for `t`, or
+    /// `None` where `t` is a caller's parameter, or has no wire form: its row refuses those.
+    fn validated(
+        &self,
+        name: &str,
+        g: &str,
+        t: &Type,
+        args: &[Expr],
+        (scope, fn_ret): (&Scope, Option<&Type>),
+        line: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        self.ensure_type_exists(t, line)?;
+        if crate::types::mentions_param(t) || crate::codec::decodable(t, self).is_err() {
+            return Ok(None);
+        }
+        let Some(raw) = crate::types::unruled(t, self) else {
+            return Err(cerr!(line, NoRuleToCheck, name, t));
+        };
+        for a in args {
+            let got = self.expr(a, scope, Some(&raw), fn_ret)?;
+            if !matches!(got, Type::Err) && !self.assignable(&got, &raw) {
+                return Err(cerr!(line, UnruledArg, name, got, raw));
+            }
+        }
+        self.acc.borrow_mut().derive.push(crate::gen::Site {
+            g: g.to_string(),
+            ty: t.clone(),
+        });
+        let sig = crate::prelude::signature(name).expect("a row of the table");
+        let subst = HashMap::from([("T".to_string(), Bound::Type(t.clone()))]);
+        Ok(Some(crate::types::substitute(&sig.ret, &subst)))
     }
 
     /// Types a vector builtin. `load` and `store` check their index once per
@@ -8877,8 +8935,8 @@ impl<'a> Checker<'a> {
     fn home_of(&self, ty: &Type) -> Option<(std::borrow::Cow<'static, str>, Option<&str>)> {
         let key = crate::types::home_key(ty)?;
         let module = match self.types.get(&*key) {
-            Some((_, d)) => d.module.as_deref(),
-            None => Some(self.homes.get(&*key)?.as_str()),
+            Some((_, d)) if d.line != 0 => d.module.as_deref(),
+            _ => Some(self.homes.get(&*key)?.as_str()),
         };
         // A function of the root names no module.
         Some((key, module.filter(|m| *m != self.spellings.root)))
@@ -9450,7 +9508,7 @@ impl<'a> Checker<'a> {
                 return ret;
             }
             // A member the language gives a built-in type is called by name
-            // as its declaration in std/builtins types it; the core lowers
+            // as its declaration in std/types/builtins types it; the core lowers
             // the call as the member's operator or form.
             _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
                 let base = self.base(&recv);
@@ -9506,7 +9564,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Types `recv.f(..)`, `args[0]` the receiver, where `f` is the member
-    /// a built-in impl declares, as `std/builtins` declares it, under the
+    /// a built-in impl declares, as `std/types/builtins` declares it, under the
     /// receiver's type arguments.
     fn check_built_in_member(
         &self,
@@ -9954,22 +10012,18 @@ impl<'a> Checker<'a> {
         // The reflection builtins are rewritten at the call site, so the
         // emitters need the target type written on the node; an expected type
         // would reach only the checker.
-        if written.is_empty() && matches!(name, "schemaOf" | "jsonSchema" | "fromJson") {
+        let validates = crate::loader::VALIDATORS.iter().any(|(n, _)| *n == name);
+        if written.is_empty()
+            && (validates || matches!(name, "schemaOf" | "jsonSchema" | "fromJson"))
+        {
             // Name the spelling; the row's arity refusal would not.
             let was = match args.first() {
                 Some(Expr::Var { name: tn, .. }) if self.decl(tn).is_some() => tn.clone(),
                 _ => "Type".to_string(),
             };
-            return Err(cerr!(
-                line,
-                TargetAsTypeArg,
-                name,
-                was,
-                suffix = match name {
-                    "fromJson" => "s",
-                    _ => "",
-                }
-            ));
+            let takes = crate::prelude::builtin(name).and_then(|b| b.sig.as_ref()?.params.first());
+            let suffix = takes.map_or("", |p| &p.name);
+            return Err(cerr!(line, TargetAsTypeArg, name, was, suffix));
         }
         // The answer is computed from the declaration where the check reads
         // the call, and a type parameter names none there.
@@ -9983,7 +10037,7 @@ impl<'a> Checker<'a> {
             let calls = |p: &Expr| consteval::calls(p).is_some_and(|cs| !cs.is_empty());
             if self
                 .decl(n)
-                .and_then(|d| d.predicate.as_ref())
+                .and_then(|d| d.predicate.as_deref())
                 .is_some_and(calls)
             {
                 return Err(cerr!(line, SchemaOfCall, name, t = n));
@@ -10024,6 +10078,16 @@ impl<'a> Checker<'a> {
                 ty: at,
             });
             return Ok(Type::string());
+        }
+        // A `T` for `validate` comes with the fields of `T` and none of its rules, so no
+        // boundary traps before the rules are asked.
+        if let (Some((_, g)), [Arg::Type(t)]) = (
+            crate::loader::VALIDATORS.iter().find(|(n, _)| *n == name),
+            written,
+        ) {
+            if let Some(ty) = self.validated(name, g, t, args, (scope, fn_ret), line)? {
+                return Ok(ty);
+            }
         }
         // Tagged-template desugar: a fixed array as a growable one.
         if name == "@list" {
@@ -10686,7 +10750,7 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
                 }
             }
-            // `fromJson<T>(s)` calls what `std/jsondec`'s generator writes for
+            // `fromJson<T>(s)` calls what `std/json/decoder`'s generator writes for
             // `T`, and the solve is the one place `T` is known. A type
             // parameter has no decoder; the bound refuses it per instance.
             if d.key == "fromJson" {
@@ -11741,14 +11805,8 @@ impl<'a> Checker<'a> {
         if !self.assignable(&aty, &decl.base) {
             return self.judged();
         }
-        if let Some((false, Some(cv))) = crate::validate::constant_verdict(&args[0], decl) {
-            return Err(cerr!(
-                line,
-                ConstFailsPredicate,
-                cv,
-                name = decl.name,
-                pred = pred_summary(decl.predicate.as_ref().unwrap())
-            ));
+        if let Some((false, Some(_))) = crate::validate::constant_verdict(&args[0], decl) {
+            return Err(self.broken_rule(&args[0], decl, line));
         }
         Ok(Type::Named(decl.name.clone().into()))
     }
@@ -11911,6 +11969,17 @@ impl<'a> Checker<'a> {
             },
         }
     }
+}
+
+/// The `where` of each rule with its name, a space before each, as a hover shows them.
+pub fn rules_summary(rules: &Rules) -> String {
+    let mut out = String::new();
+    for rule in rules.each() {
+        out.push_str(" where ");
+        out.extend(rule.name.iter().flat_map(|n| [*n, ": "]));
+        out.push_str(&pred_summary(rule.holds));
+    }
+    out
 }
 
 /// A one-line rendering of a predicate for diagnostics.
@@ -12135,7 +12204,7 @@ fn check_comptime_purity<'a>(
     let predicated = (program.type_decls.iter()).filter(|t| t.line != 0);
     let fns = &fn_map;
     let callees = predicated.flat_map(|t| {
-        let calls = t.predicate.as_ref().and_then(consteval::calls);
+        let calls = t.predicate.as_deref().and_then(consteval::calls);
         (calls.into_iter().flatten()).filter_map(move |c| match c {
             // Another module's callee is refused by `check_predicate`.
             Expr::Call { name, .. } => (fns.get(name.as_str()).copied())

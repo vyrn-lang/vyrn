@@ -39,7 +39,7 @@ pub struct Outcome {
     pub profile: Option<Profile>,
     /// Each completion the host delivered to a waiting module, in order.
     pub wakes: Vec<Wake>,
-    /// How many jobs of `std/par` a worker ran to its end.
+    /// How many jobs of `std/parallel` a worker ran to its end.
     pub jobs: usize,
     /// How many `parallel` loops ran on threads in the program's memory.
     pub lanes: usize,
@@ -99,9 +99,9 @@ pub struct Run {
     /// DER certificates an `https://` request trusts beside `webpki-root-certs`: a test harness's
     /// root for its own server. The `vyrn` binary sets none, so no program can add one.
     pub test_roots: Vec<Vec<u8>>,
-    /// How many workers `std/par` finds; [`workers::count`] where `None`.
+    /// How many workers `std/parallel` finds; [`workers::count`] where `None`.
     pub workers: Option<usize>,
-    /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
+    /// Leaves every job of `std/parallel` to the workers, where the program otherwise runs one that
     /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
     pub patient: bool,
     /// Which `parallel` loops run on threads in the program's memory.
@@ -162,7 +162,7 @@ pub struct Extra {
     limiter: Option<Ticker>,
     record: Option<Record>,
     info: Arc<Info>,
-    /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
+    /// The worker instances `std/parallel` starts jobs on; none in a worker, and none in a measured
     /// run ([`Compiled::crew`]).
     crew: Option<Crew>,
     /// The threads that run a loop's turns in this memory, where there is a crew.
@@ -1051,7 +1051,7 @@ fn sampled(host: &mut Host) -> Option<&mut Sampler> {
     Some(&mut host.x.sampler.as_mut()?.0)
 }
 
-/// The host functions of `std/par` over [`Extra::crew`].
+/// The host functions of `std/parallel` over [`Extra::crew`].
 fn link_workers<A: Address>(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     let module = vyrn_codegen::direct::PAR_IMPORTS;
     let [workers, start, join, take, turns, halt] = vyrn_codegen::direct::PAR_HOST;
@@ -1334,7 +1334,7 @@ impl Compiled {
     }
 
     /// The crew for one instance of a module that starts jobs. A measured run has none, because
-    /// it looks at one instance: `std/par` then runs each job where it is started.
+    /// it looks at one instance: `std/parallel` then runs each job where it is started.
     fn crew(&self, run: &Run) -> Option<Crew> {
         let par = vyrn_codegen::direct::PAR_IMPORTS;
         let measured = self.gauge != Gauge::None || self.info.sites.is_some();
@@ -2218,20 +2218,20 @@ fn main() -> Int64 {
                     include_str!("../../../std/runtime.vyrn").to_string(),
                 ),
                 (
-                    "std/mem.vyrn".to_string(),
-                    include_str!("../../../std/mem.vyrn").to_string(),
+                    "std/runtime/memory.vyrn".to_string(),
+                    include_str!("../../../std/runtime/memory.vyrn").to_string(),
                 ),
                 (
                     "std/text.vyrn".to_string(),
                     include_str!("../../../std/text.vyrn").to_string(),
                 ),
                 (
-                    "std/num.vyrn".to_string(),
-                    include_str!("../../../std/num.vyrn").to_string(),
+                    "std/numbers.vyrn".to_string(),
+                    include_str!("../../../std/numbers.vyrn").to_string(),
                 ),
                 (
-                    "std/codecs.vyrn".to_string(),
-                    include_str!("../../../std/codecs.vyrn").to_string(),
+                    "std/encoding.vyrn".to_string(),
+                    include_str!("../../../std/encoding.vyrn").to_string(),
                 ),
                 (
                     "std/hash.vyrn".to_string(),

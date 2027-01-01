@@ -1,7 +1,7 @@
 // Benchmarks of the common operations.
 
 import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/jsonread"
+import { parseJson } from "std/json/reader"
 import { print } from "std/io"
 
 fn keyList(n: Int64, prefix: String) -> Array<String> {

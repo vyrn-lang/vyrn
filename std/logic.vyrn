@@ -208,7 +208,8 @@ theorem appendNone<T>(xs: List<T>) where append(xs, Nil) == xs {
     }
 }
 
-theorem appendNext<T>(xs: List<T>, v: T, ys: List<T>) where append(append(xs, Cons(v, Nil)), ys) == append(xs, Cons(v, ys)) {
+theorem appendNext<T>(xs: List<T>, v: T, ys: List<T>)
+        where append(append(xs, Cons(v, Nil)), ys) == append(xs, Cons(v, ys)) {
     induction xs {
         Nil => simp(append),
         Cons(h, t), ih => simp(append, ih),
@@ -316,14 +317,16 @@ theorem notFrom(b: Bool, p: Prop) where (p ==> b == true) ==> (!b) == true ==> !
 }
 
 /// `b && c` decides `p && q` if `b` decides `p` and `c` decides `q`.
-theorem andTo(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (q ==> c == true) ==> p && q ==> (b && c) == true {
+theorem andTo(b: Bool, c: Bool, p: Prop, q: Prop)
+        where (p ==> b == true) ==> (q ==> c == true) ==> p && q ==> (b && c) == true {
     cases b {
         true => intro(f, g, h) cases h { intro(x, y) => simp apply g exact y },
         false => intro(f, g, h) cases h { intro(x, y) => apply wrong apply f exact x },
     }
 }
 
-theorem andFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (c == true ==> q) ==> (b && c) == true ==> p && q {
+theorem andFrom(b: Bool, c: Bool, p: Prop, q: Prop)
+        where (b == true ==> p) ==> (c == true ==> q) ==> (b && c) == true ==> p && q {
     cases b {
         true => intro(f, g, h) apply intro apply f rfl apply g exact h,
         false => intro(f, g, h) apply wrong exact h,
@@ -331,7 +334,8 @@ theorem andFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> 
 }
 
 /// `b || c` decides `p || q`.
-theorem orTo(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (q ==> c == true) ==> p || q ==> (b || c) == true {
+theorem orTo(b: Bool, c: Bool, p: Prop, q: Prop)
+        where (p ==> b == true) ==> (q ==> c == true) ==> p || q ==> (b || c) == true {
     cases b {
         true => intro(f, g, h) rfl,
         false => intro(f, g, h) cases h {
@@ -341,7 +345,8 @@ theorem orTo(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (q 
     }
 }
 
-theorem orFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (c == true ==> q) ==> (b || c) == true ==> p || q {
+theorem orFrom(b: Bool, c: Bool, p: Prop, q: Prop)
+        where (b == true ==> p) ==> (c == true ==> q) ==> (b || c) == true ==> p || q {
     cases b {
         true => intro(f, g, h) apply inl apply f rfl,
         false => intro(f, g, h) apply inr apply g exact h,
@@ -349,14 +354,16 @@ theorem orFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (
 }
 
 /// `b ==> c` decides `p ==> q`.
-theorem impliesTo(b: Bool, c: Bool, p: Prop, q: Prop) where (b == true ==> p) ==> (q ==> c == true) ==> (p ==> q) ==> (b ==> c) == true {
+theorem impliesTo(b: Bool, c: Bool, p: Prop, q: Prop)
+        where (b == true ==> p) ==> (q ==> c == true) ==> (p ==> q) ==> (b ==> c) == true {
     cases b {
         true => intro(f, g, h) simp apply g apply h apply f rfl,
         false => intro(f, g, h) rfl,
     }
 }
 
-theorem impliesFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) ==> (c == true ==> q) ==> (b ==> c) == true ==> p ==> q {
+theorem impliesFrom(b: Bool, c: Bool, p: Prop, q: Prop)
+        where (p ==> b == true) ==> (c == true ==> q) ==> (b ==> c) == true ==> p ==> q {
     cases b {
         true => intro(f, g, h, x) apply g exact h,
         false => intro(f, g, h, x) apply wrong apply f exact x,
@@ -364,7 +371,8 @@ theorem impliesFrom(b: Bool, c: Bool, p: Prop, q: Prop) where (p ==> b == true) 
 }
 
 /// An `==` that calls each value equal to itself calls equal values equal.
-theorem equalTo<T>(f: fn(T, T) -> Bool, a: T, b: T) where f(b, b) == true ==> a == b ==> f(a, b) == true {
+theorem equalTo<T>(f: fn(T, T) -> Bool, a: T, b: T)
+        where f(b, b) == true ==> a == b ==> f(a, b) == true {
     intro(h, e)
     rw(e)
     exact h

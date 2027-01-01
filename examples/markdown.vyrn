@@ -5,7 +5,13 @@ import { markdownBlocks, plainLook } from "std/markdown"
 import { print } from "std/io"
 
 fn main() -> Int64 {
-    let parts = ["# Shop\n\nOpen **to", "day** until [six](hou", "rs.md).\n\n- bread\n", "- milk\n\n```sh\nshop --op", "en\n```\n"]
+    let parts = [
+        "# Shop\n\nOpen **to",
+        "day** until [six](hou",
+        "rs.md).\n\n- bread\n",
+        "- milk\n\n```sh\nshop --op",
+        "en\n```\n",
+    ]
     let mut text = ""
     let mut page: Array<String> = []
     let mut n = 0

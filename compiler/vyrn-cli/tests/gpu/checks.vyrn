@@ -1,7 +1,7 @@
 import { print } from "std/io"
 import { panic } from "std/assert"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 /// No fact proves the index, the divisor or the shift, so each keeps its check.
 fn at(xs: read Array<Int64>, by: read Array<Int8>, i: Int64) -> Int64 {

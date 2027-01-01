@@ -27,18 +27,27 @@ fn mk(n: Int64) -> Array<Int64> {
 }
 
 fn size(h: Held) -> Int64 {
-    return match h { Full(items) => items.length, Two(a, b) => 10 * a.length + b.length }
+    return match h {
+        Full(items) => items.length,
+        Two(a, b) => 10 * a.length + b.length,
+    }
 }
 
 fn sum(l: List) -> Int64 {
-    return match l { End => 0, Cons(h, t) => h.length + 10 * sum(t) }
+    return match l {
+        End => 0,
+        Cons(h, t) => h.length + 10 * sum(t),
+    }
 }
 
 fn main() -> Int64 {
     // One payload moves on, the other is freed.
     let mut h: Held = Two(mk(3), mk(4))
     for i in 0..5 {
-        h = match h { Full(items) => Two(items, mk(2)), Two(a, b) => Full(a) }
+        h = match h {
+            Full(items) => Two(items, mk(2)),
+            Two(a, b) => Full(a),
+        }
         print("\{size(h)}")
     }
     // One field moves on in one arm, and none in the other.
@@ -52,7 +61,10 @@ fn main() -> Int64 {
         print("\{b.items.length} \{b.name}")
     }
     // A field and a field of a field.
-    let mut p = Pair { x: Box { items: mk(2), name: "p\{1}" }, y: Box { items: mk(3), name: "q\{1}" } }
+    let mut p = Pair {
+        x: Box { items: mk(2), name: "p\{1}" },
+        y: Box { items: mk(3), name: "q\{1}" },
+    }
     for i in 0..3 {
         p = Pair { x: consume p.y, y: Box { items: consume p.x.items, name: "n\{i}" } }
         print("\{p.x.items.length} \{p.x.name} \{p.y.items.length} \{p.y.name}")
@@ -63,7 +75,10 @@ fn main() -> Int64 {
         l = Cons(mk(i), l)
     }
     for i in 0..3 {
-        l = match l { End => End, Cons(h, t) => t }
+        l = match l {
+            End => End,
+            Cons(h, t) => t,
+        }
         print("\{sum(l)}")
     }
     // The whole old value is taken for the one field that moves on.
@@ -75,7 +90,10 @@ fn main() -> Int64 {
     // One arm takes the whole value for a field, the other leaves it be.
     for i in 0..2 {
         let d = Box { items: mk(3), name: "d\{i}" }
-        let xs = match h { Full(items) => mk(i), Two(a, b) => (consume d).items }
+        let xs = match h {
+            Full(items) => mk(i),
+            Two(a, b) => (consume d).items,
+        }
         h = Two(mk(1), mk(1))
         print("\{xs.length}")
     }

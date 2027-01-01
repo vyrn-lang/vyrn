@@ -1,20 +1,20 @@
 12 allocates Array<String>
-34 allocates Option<String>
-38 allocates Array<UInt8>, String.toUpper allocates
-39 push may allocate
-50 allocates Map<Int64, Int64>
-60 tally may allocate
-68 allocates Array<UInt8>
-70 reserve may allocate
-73 push may allocate, index checked
-76 allocates Result<String, String>
-84 allocates Array<UInt8>
-93 allocates String
-95 allocates String
-97 allocates String x2
-102 allocates Array<Int64>
-107 push may allocate
-116 allocates String
-130 allocates Array<UInt8>
-136 push may allocate
-157 allocates String x2
+39 allocates Option<String>
+43 allocates Array<UInt8>, String.toUpper allocates
+44 push may allocate
+55 allocates Map<Int64, Int64>
+65 tally may allocate
+73 allocates Array<UInt8>
+75 reserve may allocate
+78 push may allocate, index checked
+81 allocates Result<String, String>
+89 allocates Array<UInt8>
+98 allocates String
+100 allocates String
+102 allocates String x2
+107 allocates Array<Int64>
+112 push may allocate
+121 allocates String
+135 allocates Array<UInt8>
+141 push may allocate
+162 allocates String x2

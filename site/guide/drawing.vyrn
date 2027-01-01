@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { Area, Canvas, Color } from "std/draw"
-import { Cpu } from "std/kernels"
+import { Area, Canvas, Color } from "std/graphics/draw"
+import { Cpu } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut page = Canvas.of()

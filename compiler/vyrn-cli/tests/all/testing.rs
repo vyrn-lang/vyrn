@@ -198,7 +198,7 @@ fn an_imported_modules_tests_belong_to_that_module() {
 }
 
 /// A `gen fn` helper that calls a `gen fn` has no runtime lowering, so it is
-/// skipped rather than failing every importer's build (`std/vyx-hints`'s
+/// skipped rather than failing every importer's build (`std/vyx/hints`'s
 /// `fires`).
 #[test]
 fn a_gen_fn_that_calls_a_generator_does_not_fail_the_build() {
@@ -480,7 +480,7 @@ fn a_value_that_is_no_mark_is_refused_at_its_test() {
 fn a_run_past_its_limit_fails_and_the_next_test_runs() {
     let (code, said) = tested(
         "timeout",
-        r#"import { Duration } from "std/duration"
+        r#"import { Duration } from "std/time/duration"
 import { Timeout } from "std/test"
 @Timeout { limit: Duration.millis(50) }
 test "spins" {
@@ -583,7 +583,7 @@ fn a_snapshot_is_written_once_compared_and_updated() {
     let kept = dir.join("snapshots/t/menu/open.txt");
     let run = |text: &str, ci: &str, more: &[&str]| {
         let source = format!(
-            "import {{ assertSnapshot }} from \"std/snapshot\"\ntest \"menu\" {{\n    \
+            "import {{ assertSnapshot }} from \"std/test/snapshot\"\ntest \"menu\" {{\n    \
              assertSnapshot(\"menu/open.txt\", {text:?})\n}}\n"
         );
         std::fs::write(dir.join("t.vyrn"), source).unwrap();
@@ -690,8 +690,8 @@ fn coverage_adds_up_the_files_and_counts_what_no_test_loads() {
 /// A module of functions to mock, and tests of it.
 const MOCKED: &str = r#"import { calls, mock } from "std/test"
 import { assertEq } from "std/assert"
-import { readFile } from "std/fs"
-import { Duration } from "std/duration"
+import { readFile } from "std/files"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 import { now } from "std/time"
 
@@ -831,9 +831,9 @@ fn a_mock_stands_for_its_function_until_its_test_ends() {
     );
 }
 
-const SCREEN: &str = r##"import { clickOn, countAll, showView, textOf, typeInto, valueOf } from "std/screen"
+const SCREEN: &str = r##"import { clickOn, countAll, showView, textOf, typeInto, valueOf } from "std/test/views"
 import { el, text, attr, cls, on, Html } from "std/html"
-import { onInput, onPlain } from "std/event"
+import { onInput, onPlain } from "std/html/events"
 import { assertEq } from "std/assert"
 
 let mut tasks: Array<String> = []

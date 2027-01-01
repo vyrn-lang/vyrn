@@ -2,7 +2,7 @@
 // The app shell, written once: the localized header + nav, with the
 // stylesheets and nav-runtime module in the `head`. Every page
 // body renders into the <slot/>.
-import { Head, stylesheet, moduleScript } from "std/ui"
+import { Head, stylesheet, moduleScript } from "std/web/pages"
 import { i18n } from "std/i18n"
 import * as t from i18n("../../strings")
 

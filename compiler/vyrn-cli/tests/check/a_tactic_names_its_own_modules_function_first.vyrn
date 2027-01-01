@@ -1,8 +1,8 @@
 // A tactic names the module's own function before an imported module's
-// theorem of the same name: std/arith has a private theorem `sameBy`.
+// theorem of the same name: std/logic/arithmetic has a private theorem `sameBy`.
 
 import { Int } from "std/logic"
-import { Ordered } from "std/arith"
+import { Ordered } from "std/logic/arithmetic"
 
 fn sameBy(a: Int, b: Int) -> Prop {
     return a == b

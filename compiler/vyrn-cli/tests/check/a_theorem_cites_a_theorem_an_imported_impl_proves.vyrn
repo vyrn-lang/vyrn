@@ -1,6 +1,6 @@
-// A theorem cites an imported impl's proof: `Nat.sound` is the one std/lawful's
+// A theorem cites an imported impl's proof: `Nat.sound` is the one std/logic/lawful-equality's
 // `impl LawfulEq for Nat` gives.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 import { Nat } from "std/logic"
 
 theorem eqIsEquality(a: Nat, b: Nat) where a.eq(b) == true ==> a == b {

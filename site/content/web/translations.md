@@ -110,10 +110,41 @@ en.json  Order of {$day :date length=long}: {$total :currency}, {$off :percent} 
 | `:list` | `Array<String>` | |
 
 - Options go after the name: `{$day :date fields=month-day length=short}`. A wrong one is a compile error that lists the right ones.
-- A moment in time needs a zone first: `zone.dateTime(now())` with [std/zone](/docs/std/zone.html).
-- Your own price or number type works with an `impl Priced` or `impl Figures` from [std/figures](/docs/std/figures.html).
+- A moment in time needs a zone first: `zone.dateTime(now())` with [std/time/zone](/docs/std/time/zone.html).
+- Your own price or number type works with an `impl Priced` or `impl Figures` from [std/i18n/message-values](/docs/std/i18n/message-values.html).
 
 The formats of 420 locales come from Unicode CLDR. A page holds only those that its messages use: a second language adds less than 1 KB, compressed.
+
+## Messages for failed rules {#rules}
+
+A rule of a type can have a name:
+
+[booking](../../guide/booking.vyrn)
+
+The message of `adult` has the key `rules.Booking.age.adult` and can use the numbers of the rule:
+
+```text
+en.json  You must be at least {$min} years old.
+uk.json  Потрібно щонайменше {$min} років.
+```
+
+`ruleMessages` joins the messages with the types of a module:
+
+[translate-rules](../../guide/translate-rules.vyrn)
+
+1. `ruleMessages("../locales", "./booking")` The directory of the messages and the module of the types.
+2. `issueAt(issues, "age")` The message for a field, or an empty text if the field is fine. A form shows it beside the input.
+
+The server sends the name and the numbers of the rule, and the page makes the text in the reader's language:
+
+| Key | Used for |
+| --- | --- |
+| `rules.Booking.age.adult` | the rule `adult` of the field `age` |
+| `rules.Booking.inOrder` | a rule of the whole record |
+| `rules.json.missing`, `rules.json.type` | a missing field, a value of the wrong type |
+| `rules.invalid` | every rule without a name |
+
+[Many problems at once](/guide/errors.html#validation) shows the names and numbers themselves.
 
 ## What is checked {#checked}
 
@@ -123,3 +154,5 @@ These are compile errors, with the file and the key:
 - a message whose parameters or tags differ between languages
 - a tag that is not closed
 - a message with a syntax error
+- a named rule without a message, for a module given to `ruleMessages`
+- a message of a rule that reads a number the rule does not have

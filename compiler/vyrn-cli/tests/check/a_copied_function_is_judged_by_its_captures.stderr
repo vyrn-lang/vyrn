@@ -1,2 +1,2 @@
-a_copied_function_is_judged_by_its_captures.vyrn:28:0: `parMap` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `write-output`; the lambda calls `Tag.copy` at line 28, which writes output at line 10 via `print`
+a_copied_function_is_judged_by_its_captures.vyrn:28:0: `parallelMap` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `write-output`; the lambda calls `Tag.copy` at line 28, which writes output at line 10 via `print`
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

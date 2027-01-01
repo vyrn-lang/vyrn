@@ -1,5 +1,5 @@
 //! Pins the numeric conversions: text to `Int64`, saturating
-//! float to integer, wrapping narrowings, and `std/num`'s formatter and parser
+//! float to integer, wrapping narrowings, and `std/numbers`'s formatter and parser
 //! against Rust's.
 
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ fn number_conversion_pins_hold() {
 }
 
 /// The text `f64Str` and `f32Str` write for a value whose `{:e}` text is `sci`:
-/// the layout is `layout`'s in `std/num`.
+/// the layout is `layout`'s in `std/numbers`.
 fn float_text(sci: &str) -> String {
     let Some((mantissa, exp)) = sci.split_once('e') else {
         return sci.into();
@@ -67,7 +67,7 @@ fn float_text(sci: &str) -> String {
 }
 
 /// The `{:e}` text of `$x` with the fewest digits that read back, and of those
-/// the nearest. Rust takes the upper of two equally near ones and `std/num` the
+/// the nearest. Rust takes the upper of two equally near ones and `std/numbers` the
 /// even one, which `{:.n e}` gives wherever it reads back too.
 macro_rules! shortest {
     ($x:expr) => {{
@@ -100,8 +100,8 @@ fn random() -> impl FnMut() -> u64 {
 fn check_floats(tag: &str, each: &str, corpus: &[u64], want: impl Fn(u64) -> String) {
     let bytes: Vec<u8> = corpus.iter().flat_map(|b| b.to_be_bytes()).collect();
     let src = format!(
-        r#"import {{ f64Str, f32Str, toFixed, float64FromBits, float32FromBits }} from "std/num"
-import {{ readFileBytes }} from "std/fs"
+        r#"import {{ f64Str, f32Str, toFixed, float64FromBits, float32FromBits }} from "std/numbers"
+import {{ readFileBytes }} from "std/files"
 import {{ panic }} from "std/assert"
 import {{ print }} from "std/io"
 fn main() -> Int64 {{
@@ -222,7 +222,7 @@ fn to_fixed_rounds_the_exact_value() {
 
 /// `Float64.parse` and `Float32.parse` against an implementation known to be
 /// correctly rounded. The corpus is the standard list of values that break
-/// naive parsers, the borders of `std/num`'s paths, random digit strings at
+/// naive parsers, the borders of `std/numbers`'s paths, random digit strings at
 /// random exponents, and non-numbers such as `"1 "` a parser must refuse.
 #[test]
 fn parsefloat_is_bit_identical_to_rusts_own_parser() {
@@ -390,7 +390,7 @@ fn parsefloat_is_bit_identical_to_rusts_own_parser() {
         })
         .collect();
     let src = format!(
-        "import {{ float32Bits, float64Bits }} from \"std/num\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
+        "import {{ float32Bits, float64Bits }} from \"std/numbers\"\nimport {{ print }} from \"std/io\"\nfn main() -> Int64 {{\n{calls}    return 0\n}}\n"
     );
 
     let dir = common::scratch("m4a-strtod");
@@ -408,7 +408,7 @@ fn parsefloat_is_bit_identical_to_rusts_own_parser() {
         .collect();
     assert_eq!(got.len(), 2 * corpus.len(), "two lines per input");
 
-    // Rust accepts `inf` and `NaN`, which `std/num` refuses on purpose.
+    // Rust accepts `inf` and `NaN`, which `std/numbers` refuses on purpose.
     let number = |input: &str| input.contains(|c: char| c.is_ascii_digit());
     let mut bad: Vec<String> = Vec::new();
     for (input, mine) in corpus.iter().zip(got.chunks(2)) {
@@ -422,7 +422,7 @@ fn parsefloat_is_bit_identical_to_rusts_own_parser() {
         };
         if mine[0] != wide || mine[1] != narrow {
             bad.push(format!(
-                "{input:?}: std/num {} {}, Rust {wide} {narrow}",
+                "{input:?}: std/numbers {} {}, Rust {wide} {narrow}",
                 mine[0], mine[1]
             ));
         }
@@ -445,19 +445,19 @@ fn a_float_no_program_text_names_still_prints() {
         ("pi", "std/math", "print(pi())", "3.141592653589793"),
         (
             "parseFloat64Range",
-            "std/num",
+            "std/numbers",
             r#"if let Some(x) = parseFloat64Range("2.5", 0, 3) { print("\{x}") }"#,
             "2.5",
         ),
         (
             "float64FromBits",
-            "std/num",
+            "std/numbers",
             "print(float64FromBits(4609434218613702656))",
             "1.5",
         ),
         (
             "float32FromBits",
-            "std/num",
+            "std/numbers",
             "print(float32FromBits(1069547520))",
             "1.5",
         ),

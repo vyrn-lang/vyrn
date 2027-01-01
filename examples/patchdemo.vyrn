@@ -1,7 +1,9 @@
 // The patch protocol.
 import { el, text, cls, keyed, empty, Html, Empty, Text, Raw, El } from "std/html"
-import { PatchOp, diff, patchJson, OpSetText, OpSetAttrs, OpReplace, OpInsert, OpRemove, OpMove } from "std/htmldiff"
-import { htmlJson } from "std/htmljson"
+import {
+    PatchOp, diff, patchJson, OpSetText, OpSetAttrs, OpReplace, OpInsert, OpRemove, OpMove,
+} from "std/html/diff"
+import { htmlJson } from "std/html/json"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
@@ -66,7 +68,10 @@ test "text change is a single OpSetText at the root" {
 test "an attribute change carries both lists" {
     let a = el("button", [cls("off")], [])
     let b = el("button", [cls("on")], [])
-    assertEq(patchJson(diff(a, b)), "[{\"OpSetAttrs\":[[],[{\"Cls\":\"off\"}],[{\"Cls\":\"on\"}]]}]")
+    assertEq(
+        patchJson(diff(a, b)),
+        "[{\"OpSetAttrs\":[[],[{\"Cls\":\"off\"}],[{\"Cls\":\"on\"}]]}]",
+    )
 }
 
 test "tag change is an OpReplace" {
@@ -141,7 +146,7 @@ fn patched(old: Array<Html>, new: Array<Html>) -> Array<Html> {
                     Raw(_) => empty(),
                 }
             }
-            OpSetAttrs(_, _, _) => {}
+            OpSetAttrs(_, _, _) => {},
         }
     }
     return dom

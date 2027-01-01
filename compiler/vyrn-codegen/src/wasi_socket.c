@@ -1,5 +1,5 @@
 /* The module's sockets for the native host: the operations it starts through
-   `vyrn_wait.socket`, which `std/net` packs. The driver links this object only
+   `vyrn_wait.socket`, which `std/sockets` packs. The driver links this object only
    into a program whose module imports that function; `wasi_host.c` calls it as an
    operation of `VYRN_OPS`.
 

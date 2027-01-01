@@ -25,7 +25,11 @@ fn grown(n: Int64) -> Array<String> {
     let mut s = ""
     for i in 0..n {
         s = s + "ab"
-        if i % 2 == 0 { out.push(s.copy()) } else { out.push("odd") }
+        if i % 2 == 0 {
+            out.push(s.copy())
+        } else {
+            out.push("odd")
+        }
     }
     out.push(s)
     return out
@@ -53,7 +57,10 @@ fn share(i: Int64, d: Int64) -> Int64 {
 
 fn told(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
-    for i in 0..n { print("making \{i}") out.push(i) }
+    for i in 0..n {
+        print("making \{i}")
+        out.push(i)
+    }
     return out
 }
 
@@ -82,21 +89,29 @@ fn texts(n: Int64) -> String {
 // 0 left: the same maker, where the reader's text grows in place.
 fn appended(n: Int64) -> String {
     let mut all = ""
-    for s in grown(n) { all = all + s all = all + "." }
+    for s in grown(n) {
+        all = all + s
+        all = all + "."
+    }
     return all
 }
 
 // 0 left: a `while` makes records.
 fn records(n: Int64) -> Int64 {
     let mut sum = 0
-    for p in bits(n) { if p.at == 1 { continue } sum = sum * 7 + p.at + p.name.byteLength }
+    for p in bits(n) {
+        if p.at == 1 { continue }
+        sum = sum * 7 + p.at + p.name.byteLength
+    }
     return sum
 }
 
 // 1 left: the pair stands in a loop, and `split` keeps a table of its own.
 fn inALoop(ws: Array<String>) -> Int64 {
     let mut sum = 0
-    for w in ws { for part in "\{w},x".split(",") { sum = sum * 3 + part.byteLength } }
+    for w in ws {
+        for part in "\{w},x".split(",") { sum = sum * 3 + part.byteLength }
+    }
     return sum
 }
 
@@ -129,7 +144,9 @@ fn failsQuietly(n: Int64) -> Int64 {
 // 0 left: what the reader pushes is read in turn.
 fn chained(n: Int64) -> Int64 {
     let mut big: Array<Int64> = []
-    for x in squares(n) { if x > 3 { big.push(x) } }
+    for x in squares(n) {
+        if x > 3 { big.push(x) }
+    }
     let mut sum = 0
     for x in big { sum = sum + x }
     return sum
@@ -146,7 +163,9 @@ fn named(n: Int64) -> Int64 {
 // 0 left: lines, with the last one open.
 fn lined(s: String) -> Int64 {
     let mut longest = 0
-    for l in s.lines() { if l.byteLength > longest { longest = l.byteLength } }
+    for l in s.lines() {
+        if l.byteLength > longest { longest = l.byteLength }
+    }
     return longest
 }
 
@@ -221,11 +240,28 @@ fn storesVectors(from: modify Array<Int64>) -> Int64 {
 }
 
 fn main() -> Int64 {
-    print(bothTwice(5)) print(early(1)) print(early(4)) print(texts(0)) print(texts(5)) print(appended(5))
-    print(records(77)) print(inALoop(["a,b", "", "ccc"])) print(writesIt(1)) print(prints(2)) print(fails(3))
-    print(failsQuietly(4)) print(chained(5)) print(named(4)) print(lined("ab\r\nabcd\n\nabc"))
-    print(filed(5).length) print(filed(4)[0].name) print(oddBits(77)) print(someFiled(6)) print(callsWhatFails(3, 9))
-    print(ruled(4)) print(ruledCall(5))
+    print(bothTwice(5))
+    print(early(1))
+    print(early(4))
+    print(texts(0))
+    print(texts(5))
+    print(appended(5))
+    print(records(77))
+    print(inALoop(["a,b", "", "ccc"]))
+    print(writesIt(1))
+    print(prints(2))
+    print(fails(3))
+    print(failsQuietly(4))
+    print(chained(5))
+    print(named(4))
+    print(lined("ab\r\nabcd\n\nabc"))
+    print(filed(5).length)
+    print(filed(4)[0].name)
+    print(oddBits(77))
+    print(someFiled(6))
+    print(callsWhatFails(3, 9))
+    print(ruled(4))
+    print(ruledCall(5))
     let mut from = squares(4)
     print(storesVectors(from))
     return 0

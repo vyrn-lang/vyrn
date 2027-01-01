@@ -12,7 +12,7 @@
     { "name": "entity.name.function.vyrn", "match": "(?<=@)[A-Za-z_][A-Za-z0-9_]*" },
     { "name": "support.type.vyrn", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
     { "name": "keyword.control.vyrn", "match": "\\b(?:break|continue|drop|else|export|false|fn|for|if|impl|import|in|let|match|mut|protocol|region|return|self|true|type|where|while)\\b" },
-    { "name": "keyword.control.vyrn", "match": "\\b(?:apply|cases|exact)\\b(?=\\s*(?:0b\\b|0x\\b|[0-9]|\\!|\\\"|\\\"\\\"\\\"|\\'|\\(|\\-|\\[|\\p{L}|\\~|_|all\\b|any\\b|await\\b|consume\\b|false\\b|forall\\b|fork\\b|if\\b|match\\b|self\\b|true\\b|vyrn\\b))" },
+    { "name": "keyword.control.vyrn", "match": "\\b(?:apply|cases|decreases|exact)\\b(?=\\s*(?:0b\\b|0x\\b|[0-9]|\\!|\\\"|\\\"\\\"\\\"|\\'|\\(|\\-|\\[|\\p{L}|\\~|_|all\\b|any\\b|await\\b|consume\\b|false\\b|forall\\b|fork\\b|if\\b|match\\b|self\\b|true\\b|vyrn\\b))" },
     { "name": "keyword.control.vyrn", "match": "\\b(?:await|fork)\\b(?=\\s*(?:0b\\b|0x\\b|[0-9]|\\\"|\\\"\\\"\\\"|\\'|\\(|\\[|\\p{L}|_|all\\b|any\\b|false\\b|forall\\b|if\\b|match\\b|self\\b|true\\b|vyrn\\b))" },
     { "name": "keyword.control.vyrn", "match": "\\b(?:bench|extern|test|vyrn)\\b(?=\\s*(?:\\\"|\\\"\\\"\\\"))" },
     { "name": "keyword.control.vyrn", "match": "\\b(?:from)\\b(?=\\s*(?:\\\"|\\\"\\\"\\\"|\\p{L}|_))" },

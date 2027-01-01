@@ -1,7 +1,7 @@
-// `Deque` from std/deque and `Heap` from std/heap: a breadth-first walk and a
+// `Deque` from std/collections/deque and `Heap` from std/collections/heap: a breadth-first walk and a
 // shortest path over one graph, and the largest values of a list.
-import { Deque } from "std/deque"
-import { Heap } from "std/heap"
+import { Deque } from "std/collections/deque"
+import { Heap } from "std/collections/heap"
 import { print } from "std/io"
 
 type Edge = { to: Int64, cost: Float64 }

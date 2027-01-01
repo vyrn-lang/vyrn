@@ -1,5 +1,5 @@
 import { Nat, List, Zero, Succ, Nil, Cons } from "std/logic"
-import { Ordered } from "std/arith"
+import { Ordered } from "std/logic/arithmetic"
 
 /// No `UInt8` is above 255, and a value of its model is.
 type Big() -> Prop = { Of(x: UInt8) where x > 255 ==> Big() }

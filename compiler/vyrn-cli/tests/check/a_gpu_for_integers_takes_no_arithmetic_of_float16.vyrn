@@ -1,6 +1,6 @@
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
-import { Float16 } from "std/narrow"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { Float16 } from "std/narrow-numbers"
 
 fn twice(xs: Array<Float16>) -> Array<Float16> {
     let dev = Gpu.open() ?? Cpu.threads()

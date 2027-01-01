@@ -1,6 +1,6 @@
 // Benchmarks of an allocation, a concatenation and a generation check.
 
-import { Slots } from "std/slots"
+import { Slots } from "std/collections/slots"
 import * as stream from "std/stream"
 import { print } from "std/io"
 
@@ -390,11 +390,11 @@ bench "handle insert/set/get/get/remove, 1000 times" {
     blackBox(slabChurn(blackBox(1000)))
 }
 
-bench "std/slots insert/set/get/get/remove, 1000 times" {
+bench "std/collections/slots insert/set/get/get/remove, 1000 times" {
     blackBox(slotsChurn(blackBox(1000)))
 }
 
-bench "std/slots build and release, 1000 containers of 16" {
+bench "std/collections/slots build and release, 1000 containers of 16" {
     blackBox(slotsLifetime(blackBox(1000)))
 }
 

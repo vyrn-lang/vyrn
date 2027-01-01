@@ -56,8 +56,8 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
 
 use crate::ast::{
-    unplaced, DeclId, DeclKind, Expr, Function, GlobalDecl, Key, NamedBlock, Param, Program,
-    ScopeId, TypeDecl, Unplaced,
+    unplaced, DeclId, DeclKind, Function, GlobalDecl, Key, NamedBlock, Param, Program, ScopeId,
+    TypeDecl, Unplaced,
 };
 use crate::ast::{Name, SourceBody};
 use crate::diagnostics::Diagnostic;
@@ -643,9 +643,9 @@ pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
             id: _,
         } = p;
         let _ = write!(h, "{name}|{capability:?}|{ty:?}|{effects:?}|{default:?}|");
-        clause_text(h, clause);
+        clause_text(h, clause.as_ref());
     }
-    clause_text(h, ret_clause);
+    clause_text(h, ret_clause.as_ref());
     for r in rules.iter().flatten() {
         let _ = write!(h, "{}|", r.name);
     }
@@ -682,15 +682,15 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         "{name}|{exported}|{export_to:?}|{module:?}|{type_params:?}|{type_bounds:?}|{base:?}|\
          {members:?}|{private_fields:?}|{measure:?}|{proved}|{written:?}|{released}|"
     );
-    clause_text(h, predicate);
-    clause_text(h, limit);
+    clause_text(h, predicate.as_ref());
+    clause_text(h, limit.as_ref());
     if !annotations.is_empty() {
         let _ = h.write_str(&unplaced(annotations));
     }
 }
 
 /// Writes a clause without its positions, or `-` for none.
-fn clause_text(h: &mut impl std::fmt::Write, clause: &Option<Expr>) {
+fn clause_text(h: &mut impl std::fmt::Write, clause: Option<&impl std::fmt::Debug>) {
     let _ = match clause {
         Some(e) => write!(h, "{}|", unplaced(e)),
         None => h.write_str("-|"),

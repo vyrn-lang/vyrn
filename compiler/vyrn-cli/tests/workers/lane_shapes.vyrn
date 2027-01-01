@@ -2,7 +2,7 @@
 // elements, anywhere or whole, and elements that own heap.
 
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Inner = { c: Array<Int64>, k: Int64 }
 

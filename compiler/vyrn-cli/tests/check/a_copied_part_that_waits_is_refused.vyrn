@@ -1,5 +1,5 @@
 // A copy of a value that holds one is no call that `await` can mark.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 type Tag = { n: Int64 }

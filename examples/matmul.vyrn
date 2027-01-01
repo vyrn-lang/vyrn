@@ -2,7 +2,7 @@
 // second is transposed first, so the inner loop reads two rows.
 
 import { print } from "std/io"
-import { toFixed } from "std/num"
+import { toFixed } from "std/numbers"
 
 let order = 100
 

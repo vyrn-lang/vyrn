@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Asc, sort, sorted, lowerBound } from "std/order"
+import { Asc, sort, sorted, lowerBound } from "std/sorting"
 
 /// How many of `xs` are below `limit`.
 fn below(xs: Array<Int64> where sorted<Asc<Int64>>(value), limit: Int64) -> Int64 {

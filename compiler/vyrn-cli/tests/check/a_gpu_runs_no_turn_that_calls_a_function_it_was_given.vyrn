@@ -1,5 +1,5 @@
 import { Device, Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn each(dev: Device, xs: modify Array<Int64>, f: fn(Int64) -> Int64) {
     await parallel i in dev.lanes(xs.length) { xs[i] = f(xs[i]) }

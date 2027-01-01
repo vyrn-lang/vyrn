@@ -1,8 +1,8 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { event, mount, Live } from "std/http"
-import { sse } from "std/live"
-import { Request, Response } from "std/message"
+import { event, mount, Live } from "std/web/routes"
+import { sse } from "std/web/live-routes"
+import { Request, Response } from "std/http"
 import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
 
 fn tick(c: Cursor) -> Option<String> {

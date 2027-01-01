@@ -94,7 +94,8 @@ fn pushed<T>(ys: consume Array<T>, y: consume T) -> Array<T> {
 
 impl<N: UInt32> Mappable for BoundedArray<_, N> {
     /// Applies `f` to every element, collecting the results into a new array.
-    fn map<A, B>(self: BoundedArray<A, N>, f: fn(A) -> B) -> BoundedArray<B, N> where value.length == self.length {
+    fn map<A, B>(self: BoundedArray<A, N>, f: fn(A) -> B) -> BoundedArray<B, N>
+            where value.length == self.length {
         let mut out: BoundedArray<B, N> = []
         for x in self {
             out.push(f(x))
@@ -145,7 +146,11 @@ impl Zip for Validation<_> {
 
     /// `Valid(f(a, b))` if both are `Valid`; otherwise every issue of
     /// both, `self`'s first.
-    fn zipWith<A, B, C>(consume self: Validation<A>, other: consume Validation<B>, f: fn(A, B) -> C) -> Validation<C> {
+    fn zipWith<A, B, C>(
+        consume self: Validation<A>,
+        other: consume Validation<B>,
+        f: fn(A, B) -> C
+    ) -> Validation<C> {
         match self {
             Valid(a) => {
                 return match other {
@@ -270,13 +275,13 @@ impl<T> Array<T> {
     /// Without `end`, the rest of `self`.
     fn slice(
         self,
-        start: Int64 where value >= 0 && value <= self.length,
-        end: Int64 where value >= start && value <= self.length = self.length
+        start: Int64 where 0 <= value <= self.length,
+        end: Int64 where start <= value <= self.length = self.length
     ) -> Array<T> where value.length == end - start {
         let mut out: Array<T> = []
         out.reserve(end - start)
         let mut i = start
-        while i < end where start <= i && i <= end && out.length == i - start {
+        while i < end where start <= i <= end && out.length == i - start {
             out.push(self[i].copy())
             i = i + 1
         }
@@ -304,7 +309,8 @@ impl<T> Array<T> {
 
     /// Inserts `v` before the element at `at`, or at the end if `at` is the
     /// length. The elements after it move up one place and keep their order.
-    fn insertAt(modify self, at: Int64 where value >= 0 && value <= self.length, v: consume T) where self.length == old(self.length) + 1 {
+    fn insertAt(modify self, at: Int64 where 0 <= value <= self.length, v: consume T)
+            where self.length == old(self.length) + 1 {
         let mut carried = v
         for i in at..self.length {
             carried = self.replace(i, carried)
@@ -315,7 +321,7 @@ impl<T> Array<T> {
     /// Removes the element at `at` and returns it. The elements after it move
     /// down one place and keep their order; `swapRemove` is one step, and
     /// moves the last element into the gap.
-    fn removeAt(modify self, at: Int64 where value >= 0 && value < self.length) -> T {
+    fn removeAt(modify self, at: Int64 where 0 <= value < self.length) -> T {
         let gap: Int64 = at
         let mut i = self.length - 1
         let mut carried = self.swapRemove(i)
@@ -331,7 +337,7 @@ impl<T> Array<T> {
         let mut out: Array<T> = []
         out.reserve(self.length)
         let mut i = self.length
-        while i > 0 where i >= 0 && i <= self.length && out.length == self.length - i {
+        while i > 0 where 0 <= i <= self.length && out.length == self.length - i {
             i = i - 1
             out.push(self[i].copy())
         }
@@ -410,7 +416,10 @@ test "sortBy takes a key of any ordered type and keeps ties in order" {
     let words: Array<String> = ["pear", "fig", "apple", "kiwi", "date"]
     assertEq(String.join(words.sortBy(w -> w.copy()), " "), "apple date fig kiwi pear")
     assertEq(String.join(words.sortBy(w -> w.byteLength), " "), "fig pear kiwi date apple")
-    assertEq(String.join(words.sortBy(w -> 0.5 - Float64(w.byteLength)), " "), "apple pear kiwi date fig")
+    assertEq(
+        String.join(words.sortBy(w -> 0.5 - Float64(w.byteLength)), " "),
+        "apple pear kiwi date fig",
+    )
 }
 
 test "slice, insertAt and removeAt keep the order" {
@@ -497,11 +506,13 @@ intrinsic type BoundedArray<T, N: UInt32> { len: Int64, inline: T }
 // `prelude::resizes`. A clause states the call the compiler writes:
 // `xs.push(v)` is `xs = push(xs, v)`. A module that imports this one skips the
 // block unread, and no program calls a member by name. `push`, `pop`,
-// `swapRemove` and `replace` are the members of std/arrayprotocols' `Resizable`
+// `swapRemove` and `replace` are the members of std/types/array-protocols' `Resizable`
 // and `Store`, whose clauses state them once for every array that has them.
 impl<T> Array<T> {
     /// Makes room for `n` more elements, so that adding them allocates nothing.
-    intrinsic fn reserve(self, n: Int64) -> Array<T> where value.length == self.length && all(k in 0..self.length, value[k] == self[k])
+    intrinsic fn reserve(self, n: Int64) -> Array<T>
+        where value.length == self.length
+        where all(k in 0..self.length, value[k] == self[k])
 
     /// Removes every element. The array keeps its memory for the elements that
     /// come next.
@@ -509,11 +520,16 @@ impl<T> Array<T> {
 
     /// Replaces the elements with copies of the elements of `ys`, in the memory
     /// the array has.
-    intrinsic fn copyFrom(self, ys: Array<T>) -> Array<T> where value.length == ys.length && all(k in 0..ys.length, value[k] == ys[k])
+    intrinsic fn copyFrom(self, ys: Array<T>) -> Array<T>
+        where value.length == ys.length
+        where all(k in 0..ys.length, value[k] == ys[k])
 
     /// Adds every element of `ys` at the end, in order. The elements move, so
     /// `ys` cannot be used after the call.
-    intrinsic fn append(self, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
+    intrinsic fn append(self, ys: consume Array<T>) -> Array<T>
+        where value.length == self.length + ys.length
+        where all(k in 0..self.length, value[k] == self[k])
+        where all(k in 0..ys.length, value[self.length + k] == ys[k])
 }
 
 test "an Option and a Result answer their Fallible members by name" {
