@@ -82,34 +82,9 @@ fn writeStr(fd: Int32, s: Addr) -> Int32 {
 /// as a `UInt64`. The caller owns the result. The magnitude is taken in
 /// `UInt64`, where `0 - u` of `Int64.min` is exactly 2^63.
 export fn intStr(v: Int64, signed: Bool) -> String {
-    let mut u: UInt64 = UInt64(v)
-    let neg = signed && v < 0
-    if neg {
-        u = 0 - u
-    }
-    let mut w: Array<UInt8> = []
-    while true {
-        w.push(UInt8(u % 10) + 48)
-        u = u / 10
-        if u == 0 {
-            break
-        }
-    }
-    if neg {
-        w.push('-')
-    }
-    let n = w.length
-    let mut i = 0
-    while i < n / 2 {
-        let t = w[i]
-        w[i] = w[n - 1 - i]
-        w[n - 1 - i] = t
-        i = i + 1
-    }
-    return match stringFromBytes(w) {
-        Ok(s) => s,
-        Err(e) => panic("intStr: the bytes it builds are ASCII digits and a sign"),
-    }
+    let buf = partAt(heapBase(), "Heap.memory")
+    let at = digitsAt(buf, 31, v, signed)
+    return adopt(strCopy(at, buf + 32 - at))
 }
 
 /// `str_i64`: `strtoll(p, 0, 10)` without whitespace skip or clamp: an optional
@@ -229,7 +204,8 @@ intrinsic type Heap {
     newline: UInt8, exiting: UInt8,
     // The host imports' out-parameters. One host call is in flight at a time.
     scratch: Array<Int64, 4>,
-    // The fixed clock's monotonic counter.
+    // One more than the fixed clock's monotonic counter, -1 if the clock is the host's, and
+    // 0 before the first read, which asks the environment.
     ticks: Int64,
     // The number a device's host knows this memory by, the emitter's, then the end of a
     // cell for digits, which `digitsAt` writes backwards from its last byte.
@@ -1485,10 +1461,14 @@ export fn nowMillis(fixedTime: Addr) -> Int64 {
 /// `1e9 + n * 1e6` for the n-th call, so engines agree byte for byte.
 export fn monoNanos(fixedTime: Addr) -> Int64 {
     let base = heapBase()
-    if injected(fixedTime) != 0 {
-        let n = Int64(load64At(base, "Heap.ticks"))
+    let mut n = Int64(load64At(base, "Heap.ticks"))
+    if n == 0 {
+        n = if injected(fixedTime) != 0 { 1 } else { -1 }
+        store64At(base, "Heap.ticks", UInt64(n))
+    }
+    if n > 0 {
         store64At(base, "Heap.ticks", UInt64(n + 1))
-        return n * 1000000 + 1000000000
+        return n * 1000000 + 999000000
     }
     let out = partAt(base, "Heap.scratch")
     clockTimeGet(1, 1000, out)
@@ -2274,5 +2254,3 @@ export fn trapAt(rule: Int32, v: Int64, table: Addr) {
     writeAll(2, at, buf + 32 - at)
     trap(post + 16, Addr(load64At(post, "Array.len")))
 }
-
-import { stringFromBytes } from "std/text"

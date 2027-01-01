@@ -1260,8 +1260,8 @@ pub struct RtModule {
     pub desugared: &'static [&'static str],
     /// Linked into every program, mentioned or not. [`RUNTIME_SPEC`] is, because
     /// the wasm emitter calls it from lowerings no builtin names (a `String`
-    /// comparison calls `strCmp`). `std/text` is, because the runtime's `intStr`
-    /// mentions `stringFromBytes` after the mention scan has run.
+    /// comparison calls `strCmp`). `std/text` is, because the float formatter's
+    /// `asciiStr` mentions `stringFromBytes` after the mention scan has run.
     ///
     /// A second scan pass would inject `std/text` for every program too, and
     /// would change the load order and so every emitted index. The direct
@@ -1834,8 +1834,8 @@ pub const RT_MODULES: &[RtModule] = &[
     // `stringFromBytes` is an `intrinsic fn` here, beside its check
     // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/runtime/memory`.
     //
-    // `always`, because the runtime's `intStr` builds its digits with
-    // `stringFromBytes`, the only route from bytes to a `String`, and the runtime
+    // `always`, because the float formatter's `asciiStr` builds its digits with
+    // `stringFromBytes`, the only route from bytes to a `String`, and the formatter
     // enters after the mention scan. See [`RtModule::always`].
     RtModule {
         spec: "std/text",

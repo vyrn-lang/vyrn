@@ -156,7 +156,7 @@ fn two_runs_compare_and_a_changed_source_is_said() {
     let out = ask(&file, &["--compare", base, "--by", "blocks"]);
     assert_eq!(norm(&out.stderr), "");
     let text = norm(&out.stdout);
-    has(&text, &["the whole run", "+300"]);
+    has(&text, &["the whole run", "+200"]);
     assert!(!text.contains("  fib"), "{text}");
 }
 

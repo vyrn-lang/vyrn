@@ -17,5 +17,5 @@ V heap map	0
 M std/runtime/memory calls in std/allocators	84
 M std/runtime/memory calls in std/parallel/turns	0
 M std/runtime/memory calls in std/parallel	15
-M std/runtime/memory calls in std/runtime	735
+M std/runtime/memory calls in std/runtime	739
 M std/runtime/memory calls in std/task	3

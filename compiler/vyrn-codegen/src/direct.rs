@@ -20786,8 +20786,7 @@ mod tests {
                     "std/runtime/memory.vyrn",
                     include_str!("../../../std/runtime/memory.vyrn"),
                 ),
-                // The runtime's `intStr` makes a `String` from bytes, whose check is
-                // `std/text`'s, so every linked program needs the module.
+                // The loader links it into every program.
                 ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
                 // The runtime imports `panic`, and a program imports `print`.
                 ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
