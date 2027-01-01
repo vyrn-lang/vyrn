@@ -15,7 +15,12 @@ fn namedFragments() -> Array<String> {
 type Entry = { key: Int64, count: Int64 }
 
 fn code(b: UInt8) -> Int64 {
-    return match b { 'A' => 0, 'C' => 1, 'G' => 2, _ => 3 }
+    return match b {
+        'A' => 0,
+        'C' => 1,
+        'G' => 2,
+        _ => 3,
+    }
 }
 
 fn modulusOf(k: Int64) -> Int64 {
@@ -158,4 +163,5 @@ fn main() -> Int64 {
     }
     return 0
 }
+
 import { stringFromBytes } from "std/text"

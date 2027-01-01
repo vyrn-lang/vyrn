@@ -107,11 +107,12 @@ fn fewDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>>
     // `carried` goes in at `at`, and each element from there on moves one
     // place up.
     while left > 0 && xs.length > 0
-    where all(k in 1..down.length, !before<O>(down[k - 1], down[k])) {
+            where all(k in 1..down.length, !before<O>(down[k - 1], down[k])) {
         let mut carried = xs.swapRemove(xs.length - 1)
         let mut at = down.length
         while at > 0 && before<O>(down[at - 1], carried)
-        where 0 <= at <= down.length && all(k in at..down.length, before<O>(down[k], carried)) {
+                where 0 <= at <= down.length
+                    && all(k in at..down.length, before<O>(down[k], carried)) {
             at = at - 1
         }
         while at < down.length
@@ -162,7 +163,9 @@ fn mergeDown<O: Order>(
                 where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))
                 where all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
                 where xs.length >= 1 && down.length >= 1
-                    ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1])) {
+                    ==> all(
+                        k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1])
+                    ) {
             down.push(xs.swapRemove(xs.length - 1))
         }
     } else {
@@ -170,7 +173,9 @@ fn mergeDown<O: Order>(
                 where all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1]))
                 where all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
                 where ys.length >= 1 && down.length >= 1
-                    ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1])) {
+                    ==> all(
+                        k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1])
+                    ) {
             down.push(ys.swapRemove(ys.length - 1))
         }
     }
@@ -282,8 +287,14 @@ test "sort keeps ties in order at every length, both ways" {
         let down = sort<Desc<Asc<Tagged, key>>>(xs)
         assertEq(up.length, n)
         for i in 1..n {
-            assert(up[i - 1].key < up[i].key || up[i - 1].key == up[i].key && up[i - 1].tag < up[i].tag)
-            assert(down[i - 1].key > down[i].key || down[i - 1].key == down[i].key && down[i - 1].tag < down[i].tag)
+            assert(
+                up[i - 1].key < up[i].key
+                    || up[i - 1].key == up[i].key && up[i - 1].tag < up[i].tag,
+            )
+            assert(
+                down[i - 1].key > down[i].key
+                    || down[i - 1].key == down[i].key && down[i - 1].tag < down[i].tag,
+            )
         }
     }
 }
@@ -314,13 +325,13 @@ test "lowerBound finds the first value not before" {
 // which the prover checks. The fact walk reads them by their shape alone,
 // so a predicate of a program's own with the same laws gets the same facts.
 
-fn sortedSmall<O: Order>(xs: Array<Elem<O>>) -> Unit where xs.length <= 1 ==> sorted<O>(xs) {
-} proof {
+fn sortedSmall<O: Order>(xs: Array<Elem<O>>) -> Unit
+        where xs.length <= 1 ==> sorted<O>(xs) {} proof {
     case result => omega
 }
 
 fn sortedPush<O: Order>(xs: modify Array<Elem<O>>, v: Elem<O>) -> Unit
-where sorted<O>(old(xs)) && !before<O>(v, old(xs)[old(xs.length) - 1]) ==> sorted<O>(xs) {
+        where sorted<O>(old(xs)) && !before<O>(v, old(xs)[old(xs.length) - 1]) ==> sorted<O>(xs) {
     xs.push(v)
 } proof {
     case result => omega
@@ -334,18 +345,17 @@ fn sortedPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit
 }
 
 fn sortedAdjacent<O: Order>(xs: Array<Elem<O>>, k: Int64) -> Unit
-where sorted<O>(xs) && 1 <= k && k < xs.length ==> !before<O>(xs[k], xs[k - 1]) {
-} proof {
+        where sorted<O>(xs) && 1 <= k && k < xs.length ==> !before<O>(xs[k], xs[k - 1]) {} proof {
     case result => omega
 }
 
-fn strictSmall<O: Order>(xs: Array<Elem<O>>) -> Unit where xs.length <= 1 ==> strict<O>(xs) {
-} proof {
+fn strictSmall<O: Order>(xs: Array<Elem<O>>) -> Unit
+        where xs.length <= 1 ==> strict<O>(xs) {} proof {
     case result => omega
 }
 
 fn strictPush<O: Order>(xs: modify Array<Elem<O>>, v: Elem<O>) -> Unit
-where strict<O>(old(xs)) && before<O>(old(xs)[old(xs.length) - 1], v) ==> strict<O>(xs) {
+        where strict<O>(old(xs)) && before<O>(old(xs)[old(xs.length) - 1], v) ==> strict<O>(xs) {
     xs.push(v)
 } proof {
     case result => omega
@@ -359,24 +369,21 @@ fn strictPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit
 }
 
 fn strictAdjacent<O: Order>(xs: Array<Elem<O>>, k: Int64) -> Unit
-where strict<O>(xs) && 1 <= k && k < xs.length ==> before<O>(xs[k - 1], xs[k]) {
-} proof {
+        where strict<O>(xs) && 1 <= k && k < xs.length ==> before<O>(xs[k - 1], xs[k]) {} proof {
     case result => omega
 }
 
-fn strictIsSorted<O: Order>(xs: Array<Elem<O>>) -> Unit where strict<O>(xs) ==> sorted<O>(xs) {
-} proof {
+fn strictIsSorted<O: Order>(xs: Array<Elem<O>>) -> Unit
+        where strict<O>(xs) ==> sorted<O>(xs) {} proof {
     case result => omega
 }
 
 fn sortedThenIsSorted<A: Order, B: Order>(xs: Array<Elem<A>>) -> Unit
-where sorted<Then<A, B>>(xs) ==> sorted<A>(xs) {
-} proof {
+        where sorted<Then<A, B>>(xs) ==> sorted<A>(xs) {} proof {
     case result => omega
 }
 
 fn strictIsStrictThen<A: Order, B: Order>(xs: Array<Elem<A>>) -> Unit
-where strict<A>(xs) ==> strict<Then<A, B>>(xs) {
-} proof {
+        where strict<A>(xs) ==> strict<Then<A, B>>(xs) {} proof {
     case result => omega
 }

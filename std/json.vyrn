@@ -91,7 +91,8 @@ impl JsonNumber {
     /// The nearest `Float64`. Too large is `inf`, as `Float64.parse` reads it.
     fn toFloat64(self) -> Float64 {
         return match self.form {
-            PlacedNumber(digits, places) => placedFloat(digits, Int64(places)) ?? textFloat(self.toString()),
+            PlacedNumber(digits, places) => placedFloat(digits, Int64(places))
+                ?? textFloat(self.toString()),
             WrittenNumber(text) => textFloat(text),
         }
     }
@@ -118,7 +119,12 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
     }
     if digits <= 0 - 9007199254740992 || digits >= 9007199254740992 {
         let neg = digits < 0
-        return Some(exactInt(neg, if neg { 0 - UInt64(digits) } else { UInt64(digits) }, 0 - places, 53))
+        return Some(exactInt(
+            neg,
+            if neg { 0 - UInt64(digits) } else { UInt64(digits) },
+            0 - places,
+            53,
+        ))
     }
     // Both sides are exact as a `Float64`, so the division rounds once.
     let mut power = 1.0
@@ -131,13 +137,20 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
 }
 
 fn textFloat(text: String) -> Float64 {
-    return parseFloat64Range(text, 0, text.byteLength) ?? panic("json: a JSON number is a float's text")
+    return parseFloat64Range(text, 0, text.byteLength)
+        ?? panic("json: a JSON number is a float's text")
 }
 
 /// What `scanNumber` read: the offset after the number, and in `fault` what is
 /// wrong at that offset, as `numberFault` words it, or 0. If `placed`, the
 /// number is `digits / 10^places`.
-export type NumberScan = { export end: Int64, export fault: Int64, placed: Bool, digits: Int64, places: Int64 }
+export type NumberScan = {
+    export end: Int64,
+    export fault: Int64,
+    placed: Bool,
+    digits: Int64,
+    places: Int64,
+}
 
 /// Reads the JSON number that starts at `from`:
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. Every reader of JSON
@@ -201,7 +214,13 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
     if places > 255 || (neg && digits == 0) {
         placed = false
     }
-    return NumberScan { end: i, fault: 0, placed: placed, digits: if neg { 0 - digits } else { digits }, places: places }
+    return NumberScan {
+        end: i,
+        fault: 0,
+        placed: placed,
+        digits: if neg { 0 - digits } else { digits },
+        places: places,
+    }
 }
 
 fn badNumber(end: Int64, fault: Int64) -> NumberScan {
@@ -223,7 +242,11 @@ export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
         return JsonNumber { form: PlacedNumber(scan.digits, UInt8(scan.places)) }
     }
     // Not `String.slice`: with one caller, clang inlines it in `readJsonString`.
-    return JsonNumber { form: WrittenNumber(stringFromBytes(bytes(s, from, scan.end)) ?? panic("json: a number is ASCII")) }
+    return JsonNumber {
+        form: WrittenNumber(
+            stringFromBytes(bytes(s, from, scan.end)) ?? panic("json: a number is ASCII"),
+        ),
+    }
 }
 
 /// The reading projections: `j[i]` is an element of a `JArr` and
@@ -663,7 +686,11 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         }
         "map" => {
             // A key is a `String` or the text `toString` writes.
-            let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
+            let key = if t.nodes[n.args[0]].shape.kind == "String" {
+                vyrn"k"
+            } else {
+                vyrn"k.toString()"
+            }
             return vyrn"""
             VyrnRt_writeMark(out, '{')
             for k in v.keys() {
@@ -705,7 +732,7 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         "Float32" => {
             return vyrn"VyrnRt_writeFloat32(out, v)"
         }
-        _ => {}
+        _ => {},
     }
     // Every other number is an integer that one of these two holds.
     if n.kind.startsWith("U") {
@@ -811,7 +838,13 @@ gen fn jsonTagged(tag: String, value: Code) -> Code {
 /// declared here so that `fromJson`'s generated decoders can name it. `depth`
 /// counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
 /// was refused.
-export type JsonReader = { export src: String, export n: Int64, export pos: Int64, export depth: Int64, export err: String }
+export type JsonReader = {
+    export src: String,
+    export n: Int64,
+    export pos: Int64,
+    export depth: Int64,
+    export err: String,
+}
 
 test "emits compact JSON with correct escaping" {
     assertEq(emit(JNull), "null")
@@ -826,7 +859,10 @@ test "emits compact JSON with correct escaping" {
 }
 
 test "emitPretty indents nested structures" {
-    let j: Json = JObj([JsonField { key: "a", value: JArr([JNum(JsonNumber.of(1)), JNum(JsonNumber.of(2))]) }])
+    let j: Json = JObj([JsonField {
+        key: "a",
+        value: JArr([JNum(JsonNumber.of(1)), JNum(JsonNumber.of(2))]),
+    }])
     assertEq(emitPretty(j, 2), "{\n  \"a\": [\n    1,\n    2\n  ]\n}")
     assertEq(emitPretty(JArr([]), 2), "[]")
     assertEq(emitPretty(JObj([]), 2), "{}")
@@ -850,10 +886,27 @@ test "sortKeys orders every object recursively and moves nothing stored" {
 
 test "a number keeps the text it was written with" {
     let texts = [
-        "0", "-0", "0.0", "-0.0", "1", "-1", "1.50", "-0.05", "0.00000714", "1e3", "-3.14E+2", "1.0e-7",
-        "9223372036854775807", "-9223372036854775807", "-9223372036854775808", "9223372036854775808",
-        "922337203685477580.7", "922337203685477580.8", "123456789012345678901234567890.5",
-        "0.0000000000000000000001", "0.00000000000000000000001",
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        "1",
+        "-1",
+        "1.50",
+        "-0.05",
+        "0.00000714",
+        "1e3",
+        "-3.14E+2",
+        "1.0e-7",
+        "9223372036854775807",
+        "-9223372036854775807",
+        "-9223372036854775808",
+        "9223372036854775808",
+        "922337203685477580.7",
+        "922337203685477580.8",
+        "123456789012345678901234567890.5",
+        "0.0000000000000000000001",
+        "0.00000000000000000000001",
     ]
     for text in texts {
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")
@@ -877,7 +930,10 @@ fn shown(n: Option<JsonNumber>) -> String {
 }
 
 test "text that is no JSON number has no JsonNumber" {
-    for text in ["", "-", "+1", "01", "-01", "00", ".5", "1.", "1.e3", "1e", "1e+", "0x1", "NaN", "inf", "1 ", " 1", "1,2", "--1"] {
+    for text in [
+        "", "-", "+1", "01", "-01", "00", ".5", "1.", "1.e3", "1e", "1e+", "0x1", "NaN", "inf",
+        "1 ", " 1", "1,2", "--1",
+    ] {
         assertEq(shown(JsonNumber.parse(text)), "none")
     }
     assertEq(shown(JsonNumber.ofFloat64(1.0 / 0.0)), "none")
@@ -885,7 +941,15 @@ test "text that is no JSON number has no JsonNumber" {
 }
 
 test "a number is an Int64 only if it is written as one that fits" {
-    let ints = ["42", "-9223372036854775808", "9223372036854775807", "9223372036854775808", "1.0", "1e3", "-0"]
+    let ints = [
+        "42",
+        "-9223372036854775808",
+        "9223372036854775807",
+        "9223372036854775808",
+        "1.0",
+        "1e3",
+        "-0",
+    ]
     let mut out = ""
     for text in ints {
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")

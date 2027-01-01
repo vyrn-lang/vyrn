@@ -1,17 +1,50 @@
 import { moduleDeps } from "./deps"
-import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps("../../std", "../../examples")
+import { depUses, depTestUses, depUsedBy, depDepth, depExamples } from moduleDeps(
+    "../../std",
+    "../../examples",
+)
 import { apiModules, apiGroups, apiEntries, apiHref } from "./docs"
 import { stripTags, decodeEntities } from "./meta"
 import { Markup, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type SearchRow = { export name: String, href: String, summary: Markup, count: Int64, export exports: Array<String>, q: String, e: String }
+export type SearchRow = {
+    export name: String,
+    href: String,
+    summary: Markup,
+    count: Int64,
+    export exports: Array<String>,
+    q: String,
+    e: String,
+}
 
 /// `inDot` and `outDot` are the classes of the dots before and after the label: `dot` where a code wire attaches, `dot test` where only test wires do, and empty where no wire does.
-export type GraphNode = { export name: String, href: String, x: String, ox: String, inDot: String, outDot: String, y: String, export tx: String, export ty: String, hx: String, hy: String, w: String, uses: String, usedBy: String, label: String }
+export type GraphNode = {
+    export name: String,
+    href: String,
+    x: String,
+    ox: String,
+    inDot: String,
+    outDot: String,
+    y: String,
+    export tx: String,
+    export ty: String,
+    hx: String,
+    hy: String,
+    w: String,
+    uses: String,
+    usedBy: String,
+    label: String,
+}
 
 /// `cls` is the wire's class: `wire`, or `wire test` for an import only tests use.
-export type GraphEdge = { id: String, export d: String, from: String, to: String, export cls: String }
+export type GraphEdge = {
+    id: String,
+    export d: String,
+    from: String,
+    to: String,
+    export cls: String,
+}
 
 export fn searchRows() -> Array<SearchRow> {
     let mut out: Array<SearchRow> = []
@@ -260,7 +293,13 @@ fn wires(test: Bool) -> Array<GraphEdge> {
     for m in apiModules() {
         let targets = if test { depTestUses(m.name) } else { depUses(m.name) }
         for u in targets {
-            out.push(GraphEdge { id: m.name + "-" + u, d: wire(m.name, u), from: m.name.copy(), to: u.copy(), cls: cls.copy() })
+            out.push(GraphEdge {
+                id: m.name + "-" + u,
+                d: wire(m.name, u),
+                from: m.name.copy(),
+                to: u.copy(),
+                cls: cls.copy(),
+            })
         }
     }
     return out
@@ -323,7 +362,10 @@ test "every module is a row, and every row carries its own search text" {
 }
 
 test "a summary's tags are not part of what a search matches" {
-    assertEq(decodeEntities(stripTags("an <code>Option&lt;T&gt;</code> &amp; &quot;q&quot;&#39;s")), "an Option<T> & \"q\"'s")
+    assertEq(
+        decodeEntities(stripTags("an <code>Option&lt;T&gt;</code> &amp; &quot;q&quot;&#39;s")),
+        "an Option<T> & \"q\"'s",
+    )
     let mut sawVyx = false
     for r in searchRows() {
         if r.name == "vyx" {
@@ -418,7 +460,10 @@ test "the graph and the reference agree about what imports what" {
 }
 
 export fn graphLede() -> Markup {
-    return TrustedMarkup("Every wire is an <code>import</code> line in <code>std/</code>. " + leafCount().toString() + " modules import nothing else in the library.")
+    return TrustedMarkup(
+        "Every wire is an <code>import</code> line in <code>std/</code>. " + leafCount().toString()
+            + " modules import nothing else in the library.",
+    )
 }
 
 export fn graphIntro() -> String {

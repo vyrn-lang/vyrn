@@ -10,7 +10,7 @@ fn show(label: String, listed: Result<Array<DirEntry>, FileError>) {
                 print("  \{e.name}\{if e.isDir { ", a directory" } else { "" }}")
             }
         }
-        Err(e) => print("\{label}: \{e}")
+        Err(e) => print("\{label}: \{e}"),
     }
 }
 

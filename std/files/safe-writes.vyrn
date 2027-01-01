@@ -95,9 +95,15 @@ test "a failed save reports why and leaves the target untouched" {
     // A temp in a missing directory fails at the write; a written temp with a
     // missing destination directory fails at the rename.
     let w = writeAtomicTemp("no/such/dir/state.json.tmp.9", "no/such/dir/state.json", "{}")
-    assert(match w { Ok(b) => false, Err(e) => true })
+    assert(match w {
+        Ok(b) => false,
+        Err(e) => true,
+    })
     let r = writeAtomicTemp("wa-rename-failure.tmp", "no/such/dir/state.json", "{}")
-    assert(match r { Ok(b) => false, Err(e) => true })
+    assert(match r {
+        Ok(b) => false,
+        Err(e) => true,
+    })
     assert(!exists("wa-rename-failure.tmp"))
 }
 

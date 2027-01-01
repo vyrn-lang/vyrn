@@ -29,7 +29,10 @@ import { panic } from "std/assert"
 /// Writes the column layout of the record type it annotates.
 export gen fn columns(t: TypeCode, iface: ModuleInterface) -> Code {
     if t.info.shape[0].kind != "record" {
-        panic("std/collections/columns: `@columns` sits on `" + t.info.name + "`, which is no record type, so there is nothing to lay out.")
+        panic(
+            "std/collections/columns: `@columns` sits on `" + t.info.name
+                + "`, which is no record type, so there is nothing to lay out.",
+        )
     }
     return columnsOf(t)
 }

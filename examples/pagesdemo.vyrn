@@ -29,18 +29,27 @@ fn main() -> Int64 {
 test "route matches static and dynamic paths" {
     assertEq(route(Request { method: "GET", path: "/", headers: [:], body: [] }).status, 200)
     assertEq(route(Request { method: "GET", path: "/items", headers: [:], body: [] }).status, 200)
-    assertEq(route(Request { method: "GET", path: "/items/42", headers: [:], body: [] }).status, 200)
+    assertEq(
+        route(Request { method: "GET", path: "/items/42", headers: [:], body: [] }).status,
+        200,
+    )
     assertEq(route(Request { method: "GET", path: "/users/7", headers: [:], body: [] }).status, 200)
 }
 
 test "a non-integer dynamic segment 404s before user code" {
-    assertEq(route(Request { method: "GET", path: "/items/abc", headers: [:], body: [] }).status, 404)
+    assertEq(
+        route(Request { method: "GET", path: "/items/abc", headers: [:], body: [] }).status,
+        404,
+    )
     assertEq(route(Request { method: "GET", path: "/users/x", headers: [:], body: [] }).status, 404)
 }
 
 test "an unknown path 404s" {
     assertEq(route(Request { method: "GET", path: "/nope", headers: [:], body: [] }).status, 404)
-    assertEq(route(Request { method: "GET", path: "/items/5/extra", headers: [:], body: [] }).status, 404)
+    assertEq(
+        route(Request { method: "GET", path: "/items/5/extra", headers: [:], body: [] }).status,
+        404,
+    )
 }
 
 test "a loader Invalid renders a 422 error page" {

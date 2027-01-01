@@ -6,24 +6,34 @@ import { print } from "std/io"
 
 fn told(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
-    for i in 0..n { print("making \{i}") out.push(i) }
+    for i in 0..n {
+        print("making \{i}")
+        out.push(i)
+    }
     return out
 }
 
 fn halves(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     let mut k = n
-    while k > 0 { out.push(k) k = k / 2 }
+    while k > 0 {
+        out.push(k)
+        k = k / 2
+    }
     return out
 }
 
 fn firstOver(xs: Array<Int64>, k: Int64) -> Option<Int64> {
-    for x in xs { if x > k { return Some(x) } }
+    for x in xs {
+        if x > k { return Some(x) }
+    }
     return None
 }
 
 fn has(ws: Array<String>, f: fn(String) -> Bool) -> Bool {
-    for w in ws { if f(w) { return true } }
+    for w in ws {
+        if f(w) { return true }
+    }
     return false
 }
 
@@ -35,44 +45,65 @@ fn half(x: Int64) -> Option<Int64> {
 // 0 left: the loop that makes the items ends with the loop that reads them.
 fn stops(xs: Array<Int64>, k: Int64) -> Int64 {
     let mut at = -1
-    for y in xs.map(x -> x * 3) { if y > k { at = y break } }
+    for y in xs.map(x -> x * 3) {
+        if y > k {
+            at = y
+            break
+        }
+    }
     return at
 }
 
 // 0 left: a `return` leaves both.
 fn returns(xs: Array<Int64>, k: Int64) -> Int64 {
-    for y in xs.map(x -> x * 3) { if y > k { return y } }
+    for y in xs.map(x -> x * 3) {
+        if y > k { return y }
+    }
     return -1
 }
 
 // 0 left: the answer is a text made in the turn.
 fn returnsText(ws: Array<String>, k: Int64) -> String {
-    for w in ws.map(w -> w + "!") { if w.byteLength > k { return w + "?" } }
+    for w in ws.map(w -> w + "!") {
+        if w.byteLength > k { return w + "?" }
+    }
     return "none"
 }
 
 // 0 left: the maker prints, so it runs to its end, and no turn runs after the `break`.
 fn toldAll(n: Int64) -> Int64 {
     let mut sum = 0
-    for x in told(n) { if x == 2 { break } sum = sum + x }
+    for x in told(n) {
+        if x == 2 { break }
+        sum = sum + x
+    }
     return sum
 }
 
 // 0 left: the maker prints, and the answer waits for it.
 fn toldThenReturns(n: Int64) -> Int64 {
-    for x in told(n) { if x == 1 { return x + 40 } }
+    for x in told(n) {
+        if x == 1 { return x + 40 }
+    }
     return 0
 }
 
 // 1 left: the answer that would wait owns heap.
 fn waitsWithText(n: Int64) -> String {
-    for x in told(n) { if x == 1 { return "got \{x}" } }
+    for x in told(n) {
+        if x == 1 { return "got \{x}" }
+    }
     return "none"
 }
 
 // 1 left: the reader prints, and the `while` might not end.
 fn halved(n: Int64) -> Int64 {
-    for x in halves(n) { if x < 4 { print("small \{x}") return x } }
+    for x in halves(n) {
+        if x < 4 {
+            print("small \{x}")
+            return x
+        }
+    }
     return 0
 }
 
@@ -89,10 +120,16 @@ fn hasWord(s: String, w: String) -> Bool {
 // 0 left: one turn for each push, and none after the first `break`.
 fn pairs(xs: Array<Int64>, k: Int64) -> Int64 {
     let mut both: Array<Int64> = []
-    for x in xs { both.push(x) both.push(x * 10) }
+    for x in xs {
+        both.push(x)
+        both.push(x * 10)
+    }
     both.push(7)
     let mut sum = 0
-    for y in both { if y > k { break } sum = sum * 2 + y }
+    for y in both {
+        if y > k { break }
+        sum = sum * 2 + y
+    }
     return sum
 }
 
@@ -104,7 +141,10 @@ fn nested(xs: Array<Int64>, k: Int64) -> Int64 {
         all.push(-1)
     }
     let mut seen = 0
-    for y in all { seen = seen + 1 if y == k { break } }
+    for y in all {
+        seen = seen + 1
+        if y == k { break }
+    }
     return seen
 }
 
@@ -112,17 +152,30 @@ fn nested(xs: Array<Int64>, k: Int64) -> Int64 {
 fn counts(xs: Array<Int64>, k: Int64) -> Int64 {
     let mut n = 0
     let mut out: Array<Int64> = []
-    for x in xs { n = n + 1 out.push(x) }
+    for x in xs {
+        n = n + 1
+        out.push(x)
+    }
     let mut at = 0
-    for y in out { if y > k { at = y break } }
+    for y in out {
+        if y > k {
+            at = y
+            break
+        }
+    }
     return at * 100 + n
 }
 
 // 0 left: the maker counts for the caller, so it runs to its end before the `return`.
 fn countsFor(xs: Array<Int64>, k: Int64, n: modify Int64) -> Int64 {
     let mut out: Array<Int64> = []
-    for x in xs { n = n + 1 out.push(x) }
-    for y in out { if y > k { return y } }
+    for x in xs {
+        n = n + 1
+        out.push(x)
+    }
+    for y in out {
+        if y > k { return y }
+    }
     return 0
 }
 
@@ -130,7 +183,9 @@ fn countsFor(xs: Array<Int64>, k: Int64, n: modify Int64) -> Int64 {
 fn shares(n: Int64, d: Int64) -> Int64 {
     let mut out: Array<Int64> = []
     for i in 0..n { out.push(100 / (d - i)) }
-    for y in out { if y > 20 { return y } }
+    for y in out {
+        if y > 20 { return y }
+    }
     return 0
 }
 
@@ -143,21 +198,36 @@ fn halfOfAll(xs: Array<Int64>) -> Option<Int64> {
 
 // 1 left: a loop inside the turn returns, and the maker prints.
 fn inside(n: Int64) -> Int64 {
-    for x in told(n) { for i in 0..x { if i * x == 2 { return i } } }
+    for x in told(n) {
+        for i in 0..x {
+            if i * x == 2 { return i }
+        }
+    }
     return 9
 }
 
 // 0 left: a loop inside the turn returns, and the maker may stop there.
 fn insideQuiet(xs: Array<Int64>, k: Int64) -> Int64 {
-    for y in xs.map(x -> x + 1) { for i in 0..y { if i * y > k { return i } } }
+    for y in xs.map(x -> x + 1) {
+        for i in 0..y {
+            if i * y > k { return i }
+        }
+    }
     return 9
 }
 
 // 1 left: the maker pushes in a `region`, whose memory the reader's text would outlive.
 fn inRegion(xs: Array<Int64>) -> String {
     let mut out: Array<Int64> = []
-    for x in xs { region { let s = "item \{x}" out.push(s.byteLength + x) } }
-    for y in out { if y > 8 { return "got \{y}" } }
+    for x in xs {
+        region {
+            let s = "item \{x}"
+            out.push(s.byteLength + x)
+        }
+    }
+    for y in out {
+        if y > 8 { return "got \{y}" }
+    }
     return "none"
 }
 

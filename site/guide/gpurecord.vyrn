@@ -6,7 +6,10 @@ type Colour = { red: UInt8, green: UInt8, blue: UInt8 }
 
 fn main() -> Int64 {
     let device = Gpu.open() ?? Cpu.threads()
-    let picture = await device.fill(256 * 256, i -> Colour { red: UInt8(i % 256), green: UInt8(i / 256), blue: 80 })
+    let picture = await device.fill(
+        256 * 256,
+        i -> Colour { red: UInt8(i % 256), green: UInt8(i / 256), blue: 80 },
+    )
     let last = picture[65535]
     print("\{picture.length} pixels, the last is \{last.red}, \{last.green}, \{last.blue}")
     return 0

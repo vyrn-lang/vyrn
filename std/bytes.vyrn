@@ -11,12 +11,18 @@ import { assertEq } from "std/assert"
 intrinsic fn numberAt<N: UInt32>(b: Array<UInt8>, at: Int64) -> UInt<N>
 
 /// The number of `N` bits at byte `at`, its lowest byte first.
-export fn readUInt<N: UInt32>(b: Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length) -> UInt<N> {
+export fn readUInt<N: UInt32>(
+    b: Array<UInt8>,
+    at: Int64 where value >= 0 && value + N / 8 <= b.length,
+) -> UInt<N> {
     return numberAt<N>(b, at)
 }
 
 /// The number of `N` bits at byte `at`, its highest byte first, as network formats write it.
-export fn readUIntBig<N: UInt32>(b: Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length) -> UInt<N> {
+export fn readUIntBig<N: UInt32>(
+    b: Array<UInt8>,
+    at: Int64 where value >= 0 && value + N / 8 <= b.length,
+) -> UInt<N> {
     return swapped(numberAt<N>(b, at))
 }
 
@@ -32,7 +38,12 @@ export fn swapped<N: UInt32>(n: UInt<N>) -> UInt<N> {
 }
 
 /// Writes the bytes of `n` from byte `at` on, its lowest byte first.
-export fn writeUInt<N: UInt32>(b: modify Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length, n: UInt<N>) where b.length == old(b.length) {
+export fn writeUInt<N: UInt32>(
+    b: modify Array<UInt8>,
+    at: Int64 where value >= 0 && value + N / 8 <= b.length,
+    n: UInt<N>,
+)
+        where b.length == old(b.length) {
     let mut left = n
     for k in 0..N / 8 {
         b[at + k] = UInt8(left & 255)
@@ -41,7 +52,12 @@ export fn writeUInt<N: UInt32>(b: modify Array<UInt8>, at: Int64 where value >= 
 }
 
 /// Writes the bytes of `n` from byte `at` on, its highest byte first.
-export fn writeUIntBig<N: UInt32>(b: modify Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length, n: UInt<N>) where b.length == old(b.length) {
+export fn writeUIntBig<N: UInt32>(
+    b: modify Array<UInt8>,
+    at: Int64 where value >= 0 && value + N / 8 <= b.length,
+    n: UInt<N>,
+)
+        where b.length == old(b.length) {
     writeUInt(b, at, swapped(n))
 }
 

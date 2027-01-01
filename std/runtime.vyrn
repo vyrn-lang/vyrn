@@ -13,7 +13,8 @@ export module to "std/task", "std/parallel", "std/allocators", "std/parallel/tur
 import {
     Addr, UAddr, addrBytes, addrMax, addrShift, fieldBytes, partAt, loadAddr, storeAddr,
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, load8At, load32At, load64At, loadAddrAt, store8At, store32At, store64At, storeAddrAt,
+    addr, adopt, load8At, load32At, load64At, loadAddrAt, store8At, store32At, store64At,
+    storeAddrAt,
     utf8Table, site, procExit,
     fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
     pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
@@ -319,7 +320,15 @@ export fn free(p: Addr) {
 
 /// The instrument's block: the live count, the live bytes, four interned wordings and
 /// the address of the profile table, 0 when no site is counted.
-intrinsic type Audit { live: Int32, bytes: Int32, pre: Addr, mid: Addr, post: Addr, twice: Addr, table: Addr }
+intrinsic type Audit {
+    live: Int32,
+    bytes: Int32,
+    pre: Addr,
+    mid: Addr,
+    post: Addr,
+    twice: Addr,
+    table: Addr,
+}
 
 /// A class's payload size, the inverse of `malloc`'s `cls`.
 fn classSize(cls: Int32) -> Addr {
@@ -1678,7 +1687,13 @@ export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> In
         // Systems differ on why a directory is no file to open, and a file no
         // directory: it is `isdir` (31) or `notdir` (54).
         let there = typeUnder(fd, path)
-        worst = if there == 0 || (there == 3) == (oflags == 2) { worse(worst, e) } else if there == 3 { 31 } else { 54 }
+        worst = if there == 0 || (there == 3) == (oflags == 2) {
+            worse(worst, e)
+        } else if there == 3 {
+            31
+        } else {
+            54
+        }
         fd = fd + 1
     }
     store32At(heapBase(), "Heap.slurped", UInt32(worst))
@@ -2259,4 +2274,5 @@ export fn trapAt(rule: Int32, v: Int64, table: Addr) {
     writeAll(2, at, buf + 32 - at)
     trap(post + 16, Addr(load64At(post, "Array.len")))
 }
+
 import { stringFromBytes } from "std/text"

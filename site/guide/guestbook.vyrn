@@ -32,6 +32,11 @@ fn handle(req: Request) -> Response {
 }
 
 test "an entry with no name is refused" {
-    let req = Request { method: "POST", path: "/", headers: ["content-type": "application/x-www-form-urlencoded"], body: bytes("name=&words=hi") }
+    let req = Request {
+        method: "POST",
+        path: "/",
+        headers: ["content-type": "application/x-www-form-urlencoded"],
+        body: bytes("name=&words=hi"),
+    }
     assertEq(handle(req).status, 422)
 }

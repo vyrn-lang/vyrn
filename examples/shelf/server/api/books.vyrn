@@ -6,7 +6,9 @@
 /// `rpc("./server/api")` mounts each export at `/_/books/<name>`, derived from
 /// this module's api-relative path and the export name. The names carry no
 /// `Book` suffix: `books/add` already says it once.
-import { IdReq, AddBookReq, RateReq, BookList, BookResult, DeleteResult, TagCounts } from "../../shared/wire"
+import {
+    IdReq, AddBookReq, RateReq, BookList, BookResult, DeleteResult, TagCounts,
+} from "../../shared/wire"
 import * as store from "../store"
 
 /// Every book. Zero-param => POST with an empty body.

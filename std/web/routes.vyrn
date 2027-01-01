@@ -103,7 +103,11 @@ fn httpNeverMissing(why: String) -> Bool {
 }
 
 /// A route with no method yet; `pattern` is already base-qualified. Generated constructors call it.
-export to "./routes", "std/web/pages" fn httpRoute(pattern: String, run: Handler, derived: String) -> Route {
+export to "./routes", "std/web/pages" fn httpRoute(
+    pattern: String,
+    run: Handler,
+    derived: String,
+) -> Route {
     return Route {
         method: "",
         pattern: httpTidy(pattern),
@@ -390,17 +394,23 @@ impl SocketRoute {
 /// the close code and the fragment limit for the host, which writes none of it.
 fn httpOpenSocket(w: SocketRoute, req: Request, ps: Map<String, String>) -> Response {
     if httpHeader(req, "sec-websocket-version") != "13" {
-        return Response.text(426, "text/plain", "this endpoint speaks WebSocket version 13").with("Sec-WebSocket-Version", "13")
+        return Response.text(
+            426,
+            "text/plain",
+            "this endpoint speaks WebSocket version 13",
+        ).with("Sec-WebSocket-Version", "13")
     }
     let key = httpHeader(req, "sec-websocket-key")
-    if !(key =~ "[A-Za-z0-9+/]{22}==") || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
+    if !(key =~ "[A-Za-z0-9+/]{22}==")
+            || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false
+            || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
         return Response.text(400, "text/plain", "not a WebSocket upgrade")
     }
     let accept = acceptOf(key)
     let mut answer = Response.text(101, "", "\{w.closing} \{w.fragment ?? 0}")
-    .with("Upgrade", "websocket")
-    .with("Connection", "Upgrade")
-    .with("Sec-WebSocket-Accept", accept)
+        .with("Upgrade", "websocket")
+        .with("Connection", "Upgrade")
+        .with("Sec-WebSocket-Accept", accept)
     // The echo is the client's own spelling of the offered token: a client
     // fails a handshake selecting a subprotocol it did not send (section 4.2.2).
     if let Some(name) = w.subproto {
@@ -478,12 +488,21 @@ fn httpLastEventId(req: Request) -> Int64 {
 /// The audit runs once per process, so `vyrn serve` reports it at startup; an
 /// app that changes its groups between requests is outside it. Streams and
 /// sockets are separate lists, because Vyrn has no sum over two record types.
-export fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> Option<Response> {
+export fn mount(
+    req: Request,
+    groups: Array<Array<Route>>,
+    live: Array<Live>,
+    sockets: Array<SocketRoute>,
+) -> Option<Response> {
     httpCheckMount(groups, live, sockets)
     // A malformed escape is a fault in the request: 400, as `httpOpenSocket`
     // answers an unreadable upgrade. Checked once, before every route.
     if httpIsUrl(req.path) == false {
-        return Some(Response.text(400, "text/plain", "the request path is not percent-encoded text"))
+        return Some(Response.text(
+            400,
+            "text/plain",
+            "the request path is not percent-encoded text",
+        ))
     }
     for w in sockets {
         if let Some(ps) = httpSocketMatch(w, req) {
@@ -500,12 +519,16 @@ export fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, so
     for g in groups {
         for r in g {
             if let Some(ps) = httpMatch(r, req) {
-                let answer = if r.prefix { httpInvokeWhole(r.whole, req) } else { httpInvoke(r.run, req, ps) }
+                let answer = if r.prefix {
+                    httpInvokeWhole(r.whole, req)
+                } else {
+                    httpInvoke(r.run, req, ps)
+                }
                 // A consuming match: `if let` would leave the `Option`'s box
                 // without an owner, one leak per answered request.
                 match consume answer {
                     Some(resp) => { return Some(httpApply(r, req, resp)) }
-                    None => {}
+                    None => {},
                 }
             }
         }
@@ -565,7 +588,13 @@ fn httpStatus(r: Route, given: Int64, loc: String) -> Int64 {
 
 /// `resp` with the header lines the route's policy states, each in place of
 /// the handler's line of that name.
-fn httpHeaders(resp: consume Response, r: Route, tag: String, stamp: String, loc: String) -> Response {
+fn httpHeaders(
+    resp: consume Response,
+    r: Route,
+    tag: String,
+    stamp: String,
+    loc: String,
+) -> Response {
     let mut out = resp
     if let Some(headers) = r.varyOn {
         out = out.set("Vary", headers)
@@ -833,13 +862,21 @@ fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array
         let a = httpWithMethod(httpSocketRoute(w), "GET")
         for l in live {
             if httpSubsumes(a, httpWithMethod(httpLiveRoute(l), "GET")) {
-                panic("mount: the stream route " + l.pattern + " (" + l.derived + ") is unreachable \u{2014} the socket " + w.pattern + " already answers it")
+                panic(
+                    "mount: the stream route " + l.pattern + " (" + l.derived
+                        + ") is unreachable \u{2014} the socket " + w.pattern
+                        + " already answers it",
+                )
             }
         }
         for g in groups {
             for b in g {
                 if httpSubsumes(a, b) {
-                    panic("mount: " + b.method + " " + b.pattern + " (" + b.derived + ") is unreachable \u{2014} the socket " + w.pattern + " already answers it")
+                    panic(
+                        "mount: " + b.method + " " + b.pattern + " (" + b.derived
+                            + ") is unreachable \u{2014} the socket " + w.pattern
+                            + " already answers it",
+                    )
                 }
             }
         }
@@ -849,7 +886,11 @@ fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array
         for g in groups {
             for b in g {
                 if httpSubsumes(a, b) {
-                    panic("mount: " + b.method + " " + b.pattern + " (" + b.derived + ") is unreachable \u{2014} the stream route " + l.pattern + " already answers it")
+                    panic(
+                        "mount: " + b.method + " " + b.pattern + " (" + b.derived
+                            + ") is unreachable \u{2014} the stream route " + l.pattern
+                            + " already answers it",
+                    )
                 }
             }
         }
@@ -895,7 +936,10 @@ fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array
     for g in groups {
         for r in g {
             if r.method == "" {
-                panic("mount: route `" + r.pattern + "` (" + r.derived + ") has no method \u{2014} wrap it in GET(..)/POST(..)/PUT(..)/PATCH(..)/DELETE(..)")
+                panic(
+                    "mount: route `" + r.pattern + "` (" + r.derived
+                        + ") has no method \u{2014} wrap it in GET(..)/POST(..)/PUT(..)/PATCH(..)/DELETE(..)",
+                )
             }
         }
         let mut gj = 0
@@ -904,7 +948,12 @@ fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array
                 for a in earlier {
                     for b in g {
                         if httpSubsumes(a, b) {
-                            panic("mount: " + b.method + " " + b.pattern + " (group " + gi.toString() + ", " + b.derived + ") is unreachable \u{2014} " + a.method + " " + a.pattern + " (group " + gj.toString() + ") already answers it")
+                            panic(
+                                "mount: " + b.method + " " + b.pattern + " (group " + gi.toString()
+                                    + ", " + b.derived + ") is unreachable \u{2014} " + a.method
+                                    + " " + a.pattern + " (group " + gj.toString()
+                                    + ") already answers it",
+                            )
                         }
                     }
                 }
@@ -956,7 +1005,11 @@ fn httpSubsumes(a: Route, b: Route) -> Bool {
 /// Fields named in `numeric` bind as integers, so `/users/{id}` over an `Int64`
 /// gives `{"id":7}`; a value that does not parse stays a string, for the decoder
 /// to report. A `Float64` path field stays text: `parse` reads integers only.
-export to "./routes" fn httpInput(ps: Map<String, String>, sent: Array<UInt8>, numeric: Array<String>) -> String {
+export to "./routes" fn httpInput(
+    ps: Map<String, String>,
+    sent: Array<UInt8>,
+    numeric: Array<String>,
+) -> String {
     // `""` is no JSON, so the decoder refuses a body that is not text.
     let body = String.fromBytesOr(sent, "")
     if ps.length == 0 || body == "" && sent.length > 0 {
@@ -1018,7 +1071,10 @@ gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
     for t in iface.types {
         if t.name == name && t.shape[0].kind == "record" {
             for f in t.shape[0].members {
-                out.push(HttpField { name: f.name.copy(), numeric: httpIsNumeric(t.shape[f.args[0]], iface) })
+                out.push(HttpField {
+                    name: f.name.copy(),
+                    numeric: httpIsNumeric(t.shape[f.args[0]], iface),
+                })
             }
         }
     }
@@ -1192,7 +1248,10 @@ test "httpInput lets a placeholder win over a body field of the same name" {
     // A duplicate key would be a 422, so the body's `id` is dropped.
     let ps: Map<String, String> = ["id": "7"]
     let numeric: Array<String> = ["id"]
-    assertEq(httpInput(ps, bytes("{\"id\":9,\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
+    assertEq(
+        httpInput(ps, bytes("{\"id\":9,\"name\":\"x\"}"), numeric),
+        "{\"id\":7,\"name\":\"x\"}",
+    )
     assertEq(httpInput(ps, bytes("{\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
     assertEq(httpInput([:], bytes("{\"a\":1}"), []), "{\"a\":1}")
 }
@@ -1219,7 +1278,11 @@ test "two mounts on one pattern shadow within their own list" {
 /// Every `derived` row a `mount(..)` argument list carries, one per line, for
 /// `vyrn routes`. The first word is the kind: `SSE`, `WS`, `*` for a subsystem,
 /// or the HTTP method of a route, whose third word is its procedure.
-export fn mountedRows(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> String {
+export fn mountedRows(
+    groups: Array<Array<Route>>,
+    live: Array<Live>,
+    sockets: Array<SocketRoute>,
+) -> String {
     let mut out = ""
     for g in groups {
         for r in g {

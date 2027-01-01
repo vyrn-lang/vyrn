@@ -29,7 +29,8 @@ import { Listener, NetError } from "std/sockets"
 import { Bell, cancel, join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
-    Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool, openWire,
+    Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf,
+    newPool, openWire,
     parseAddress, seatIn, textOf,
 } from "std/database/connection"
 
@@ -44,7 +45,10 @@ export type RedisError = RedisOffline | RedisRefused
 
 impl Show for RedisError {
     fn toString(self) -> String {
-        return match self { RedisOffline(why) => why.copy(), RedisRefused(why) => why.copy() }
+        return match self {
+            RedisOffline(why) => why.copy(),
+            RedisRefused(why) => why.copy(),
+        }
     }
 }
 
@@ -65,7 +69,10 @@ export type RedisReply = RedisNone | RedisInt | RedisBytes | RedisList | RedisRe
 
 /// `b` as text, or `None` if it is not UTF-8.
 fn decoded(b: Array<UInt8>) -> Option<String> {
-    return match stringFromBytes(b) { Ok(s) => Some(s), Err(_) => None }
+    return match stringFromBytes(b) {
+        Ok(s) => Some(s),
+        Err(_) => None,
+    }
 }
 
 impl RedisReply {
@@ -103,7 +110,8 @@ let unsharedClient: Array<String> = [
 /// Commands that the server may answer late, when another client adds an element
 /// or a replica answers, or never.
 let late: Array<String> = [
-    "BLMOVE", "BLMPOP", "BLPOP", "BRPOP", "BRPOPLPUSH", "BZMPOP", "BZPOPMAX", "BZPOPMIN", "SHUTDOWN",
+    "BLMOVE", "BLMPOP", "BLPOP", "BRPOP", "BRPOPLPUSH", "BZMPOP", "BZPOPMAX", "BZPOPMIN",
+    "SHUTDOWN",
     "WAIT", "WAITAOF",
 ]
 
@@ -134,7 +142,10 @@ fn strange() -> RedisError {
 }
 
 fn online<T>(r: consume Result<T, NetError>) -> Result<T, RedisError> {
-    return match r { Ok(x) => Ok(x), Err(e) => Err(RedisOffline(e.toString())) }
+    return match r {
+        Ok(x) => Ok(x),
+        Err(e) => Err(RedisOffline(e.toString())),
+    }
 }
 
 /// The offset where the line at offset `from` ends, once all of it came. An
@@ -213,7 +224,11 @@ fn taken(line: modify Line) -> Result<RedisReply, RedisError> {
 }
 
 /// Sends `out` and takes the `n` answers to it.
-fn exchanged(line: modify Line, out: Array<UInt8>, n: Int64) -> Result<Array<RedisReply>, RedisError> {
+fn exchanged(
+    line: modify Line,
+    out: Array<UInt8>,
+    n: Int64,
+) -> Result<Array<RedisReply>, RedisError> {
     line.state = 0
     online(await line.wire.write(out))?
     let mut got: Array<RedisReply> = []
@@ -231,11 +246,24 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
     if p.encrypted == "always" {
         wire = online(await wire.encrypted(p.host, p.roots))?
     }
-    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: Duration.nanos(0) }
+    let mut line = Line {
+        wire: wire,
+        came: Inbox.empty(),
+        known: [:],
+        state: 0,
+        used: Duration.nanos(0),
+    }
     let mut out: Array<UInt8> = []
     let mut n = 1
     if p.password != "" {
-        putCommand(out, if p.user == "" { ["AUTH", p.password.copy()] } else { ["AUTH", p.user.copy(), p.password.copy()] })
+        putCommand(
+            out,
+            if p.user == "" {
+                ["AUTH", p.password.copy()]
+            } else {
+                ["AUTH", p.user.copy(), p.password.copy()]
+            },
+        )
         n = n + 1
     }
     if p.database != "0" {
@@ -277,7 +305,9 @@ impl Speaks for Redis {
 fn held<T>(r: consume Result<T, Fault>) -> Result<T, RedisError> {
     return match r {
         Ok(x) => Ok(x),
-        Err(f) => Err(if f.code == "" { RedisOffline(consume f.why) } else { RedisRefused(consume f.why) }),
+        Err(f) => Err(
+            if f.code == "" { RedisOffline(consume f.why) } else { RedisRefused(consume f.why) },
+        ),
     }
 }
 
@@ -285,14 +315,23 @@ fn held<T>(r: consume Result<T, Fault>) -> Result<T, RedisError> {
 fn placed(address: String, roots: String) -> Result<Place, String> {
     let a = parseAddress(address, ["redis", "rediss", "redis+unix"])?
     let bySocket = a.scheme == "redis+unix"
-    let asked = match a.asks["db"] { Some(d) => d.copy(), None => if bySocket { "" } else { a.path.copy() } }
+    let asked = match a.asks["db"] {
+        Some(d) => d.copy(),
+        None => if bySocket { "" } else { a.path.copy() },
+    }
     let database = if asked == "" { "0" } else { asked }
     let Some(_) = Int64.parse(database) else {
         return Err("the address names the database `\{database}`, and Redis numbers them")
     }
     let encrypted: Encrypted = if a.scheme == "rediss" { "always" } else { "never" }
     return Ok(Place {
-        host: if bySocket { "/" + a.path } else if a.host == "" { "localhost" } else { a.host.copy() },
+        host: if bySocket {
+            "/" + a.path
+        } else if a.host == "" {
+            "localhost"
+        } else {
+            a.host.copy()
+        },
         port: if a.port == 0 { 6379 } else { a.port },
         user: a.user.copy(),
         password: a.password.copy(),
@@ -337,7 +376,10 @@ impl Owned for Wait {
         if self.over {
             return
         }
-        match takeReady(self.number) { Some(_) => {}, None => { left[self.number] = true } }
+        match takeReady(self.number) {
+            Some(_) => {},
+            None => { left[self.number] = true }
+        }
     }
 }
 
@@ -364,7 +406,12 @@ fn answer(ask: Ask, r: consume Result<Array<RedisReply>, RedisError>) {
 
 /// Sends `out`, the commands of `asks`, and hands each task its answers as they
 /// come. `done` counts the asks served.
-fn served(db: Redis, out: Array<UInt8>, asks: Array<Ask>, done: modify Int64) -> Result<Bool, RedisError> {
+fn served(
+    db: Redis,
+    out: Array<UInt8>,
+    asks: Array<Ask>,
+    done: modify Int64,
+) -> Result<Bool, RedisError> {
     let permit = held(await seatIn(db.pool))?
     let mut line = held(await lineOf(db, Redis { pool: db.pool, lane: db.lane }))?
     line.state = 0
@@ -412,7 +459,12 @@ fn mostShared() -> Int64 {
 
 /// Sends the `n` commands in `out` with those of other tasks. `apart` asks for a
 /// connection of their own.
-fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<Array<RedisReply>, RedisError> {
+fn sent(
+    db: Redis,
+    out: consume Array<UInt8>,
+    n: Int64,
+    apart: Bool,
+) -> Result<Array<RedisReply>, RedisError> {
     if apart || out.length > mostShared() {
         return await sentApart(db, out, n)
     }
@@ -440,7 +492,8 @@ fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<A
 /// Whether the server may answer `parts` late.
 fn mayWait(parts: Array<String>) -> Bool {
     let word = parts[0].toUpper()
-    return late.includes(word) || (word == "XREAD" || word == "XREADGROUP") && parts.any(p -> p.toUpper() == "BLOCK")
+    return late.includes(word)
+        || (word == "XREAD" || word == "XREADGROUP") && parts.any(p -> p.toUpper() == "BLOCK")
 }
 
 /// Why `parts` is no command for a shared connection.
@@ -576,7 +629,12 @@ impl Redis {
     }
 
     /// Keeps `value`, text or bytes, under `key`, for `time` if it is given.
-    fn set<B: Bytes>(self, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError> {
+    fn set<B: Bytes>(
+        self,
+        key: String,
+        value: B,
+        time: Option<Duration> = None
+    ) -> Result<Bool, RedisError> {
         let mut out: Array<UInt8> = []
         putCount(out, '*', if time != None { 5 } else { 3 })
         putPart(out, bytes("SET"))
@@ -681,7 +739,10 @@ impl RedisSubscription {
                 return Err(strange())
             }
             if items.length == 3 && (items[0].text() ?? "") == "message" {
-                return Ok(RedisMessage { channel: items[1].text() ?? "", text: items[2].text() ?? "" })
+                return Ok(RedisMessage {
+                    channel: items[1].text() ?? "",
+                    text: items[2].text() ?? "",
+                })
             }
         }
         return Err(strange())
@@ -710,7 +771,10 @@ fn place(address: String) -> String {
 
 test "an address names the server" {
     assertEq(place("redis://"), "localhost 6379   0 never")
-    assertEq(place("rediss://ada:s%40x@cache.example:7000/3"), "cache.example 7000 ada s@x 3 always")
+    assertEq(
+        place("rediss://ada:s%40x@cache.example:7000/3"),
+        "cache.example 7000 ada s@x 3 always",
+    )
     assertEq(place("redis+unix:///run/redis.sock?db=2"), "/run/redis.sock 6379   2 never")
     assertEq(place("redis://h/app"), "the address names the database `app`, and Redis numbers them")
     assertEq(place("http://h"), "the address does not start with `redis://`")
@@ -758,10 +822,25 @@ test "answers in pieces, a refusal and a lost connection" {
     let heard = await join(server) ?? ""
     let want = "*1\r\n$4\r\nPING\r\n*2\r\n$3\r\nGET\r\n$1\r\nk\r\n*1\r\n$1\r\nA\r\n*2\r\n$1\r\nB\r\n$2\r\né\r\n"
     assert(heard.startsWith(want))
-    assertEq(shown(await db.command(["Multi"])), "`MULTI` changes the connection, which other commands share")
-    for c in [["client", "reply", "off"], ["CLIENT", "TRACKING", "on"], ["UNSUBSCRIBE", "a", "b"], ["SYNC"]] {
-        assert(shown(await db.command(c)).endsWith("changes the connection, which other commands share"))
-        assert(!(await db.pipeline([["PING"], c.copy()])).isSuccess() && !(await db.together([c.copy()])).isSuccess())
+    assertEq(
+        shown(await db.command(["Multi"])),
+        "`MULTI` changes the connection, which other commands share",
+    )
+    for c in [
+        ["client", "reply", "off"],
+        ["CLIENT", "TRACKING", "on"],
+        ["UNSUBSCRIBE", "a", "b"],
+        ["SYNC"],
+    ] {
+        assert(
+            shown(await db.command(c)).endsWith(
+                "changes the connection, which other commands share",
+            ),
+        )
+        assert(
+            !(await db.pipeline([["PING"], c.copy()])).isSuccess()
+                && !(await db.together([c.copy()])).isSuccess(),
+        )
     }
     assertEq(shown(await db.command([])), "a command has a name")
     db.close()

@@ -9,18 +9,52 @@ import { put, putAttrs, putHtml } from "std/html/json"
 impl Eq for Attr {
     fn eq(self, other: Attr) -> Bool {
         return match self {
-            Cls(a) => match other { Cls(b) => a == b, Id(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
-            Id(a) => match other { Id(b) => a == b, Cls(_) => false, A(_, _) => false, On(_, _) => false, Key(_) => false },
-            A(n, v) => match other { A(m, w) => n == m && v == w, Cls(_) => false, Id(_) => false, On(_, _) => false, Key(_) => false },
-            On(a, _) => match other { On(b, _) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, Key(_) => false },
-            Key(a) => match other { Key(b) => a == b, Cls(_) => false, Id(_) => false, A(_, _) => false, On(_, _) => false },
+            Cls(a) => match other {
+                Cls(b) => a == b,
+                Id(_) => false,
+                A(_, _) => false,
+                On(_, _) => false,
+                Key(_) => false,
+            },
+            Id(a) => match other {
+                Id(b) => a == b,
+                Cls(_) => false,
+                A(_, _) => false,
+                On(_, _) => false,
+                Key(_) => false,
+            },
+            A(n, v) => match other {
+                A(m, w) => n == m && v == w,
+                Cls(_) => false,
+                Id(_) => false,
+                On(_, _) => false,
+                Key(_) => false,
+            },
+            On(a, _) => match other {
+                On(b, _) => a == b,
+                Cls(_) => false,
+                Id(_) => false,
+                A(_, _) => false,
+                Key(_) => false,
+            },
+            Key(a) => match other {
+                Key(b) => a == b,
+                Cls(_) => false,
+                Id(_) => false,
+                A(_, _) => false,
+                On(_, _) => false,
+            },
         }
     }
 }
 
 export type OpSetText = { export path: Array<Int64>, export text: String }
 
-export type OpSetAttrs = { export path: Array<Int64>, export old: Array<Attr>, export new: Array<Attr> }
+export type OpSetAttrs = {
+    export path: Array<Int64>,
+    export old: Array<Attr>,
+    export new: Array<Attr>,
+}
 
 export type OpReplace = { export path: Array<Int64>, export html: Html }
 
@@ -141,7 +175,12 @@ fn sameKey(a: Html, b: Html) -> Bool {
     }
 }
 
-fn diffChildren(path: modify Array<Int64>, old: Array<Html>, new: Array<Html>, ops: modify Array<PatchOp>) {
+fn diffChildren(
+    path: modify Array<Int64>,
+    old: Array<Html>,
+    new: Array<Html>,
+    ops: modify Array<PatchOp>,
+) {
     let mut head = 0
     while head < old.length && head < new.length && sameKey(old[head], new[head]) {
         head = head + 1
@@ -174,7 +213,13 @@ fn diffChildren(path: modify Array<Int64>, old: Array<Html>, new: Array<Html>, o
 
 /// For each new child in `head..newEnd`, the old child in `head..oldEnd` it
 /// pairs with, or -1.
-fn pairMiddle(old: Array<Html>, new: Array<Html>, head: Int64, oldEnd: Int64, newEnd: Int64) -> Array<Int64> {
+fn pairMiddle(
+    old: Array<Html>,
+    new: Array<Html>,
+    head: Int64,
+    oldEnd: Int64,
+    newEnd: Int64,
+) -> Array<Int64> {
     if oldEnd == head {
         return Array.filled(newEnd - head, -1)
     }
@@ -226,7 +271,14 @@ fn pairMiddle(old: Array<Html>, new: Array<Html>, head: Int64, oldEnd: Int64, ne
 
 /// Emits the ops that take the old children `head..oldEnd` to the new order
 /// `pairs` describes.
-fn placeMiddle(path: Array<Int64>, new: Array<Html>, head: Int64, oldEnd: Int64, pairs: Array<Int64>, ops: modify Array<PatchOp>) {
+fn placeMiddle(
+    path: Array<Int64>,
+    new: Array<Html>,
+    head: Int64,
+    oldEnd: Int64,
+    pairs: Array<Int64>,
+    ops: modify Array<PatchOp>,
+) {
     // Slot 0 is the place before every old child, slot s the place of old child
     // `head + s - 1`. `live` counts the DOM children in each slot, as a Fenwick
     // tree, so `head + upTo(live, s)` is the index just past slot s.

@@ -62,7 +62,9 @@ impl Zone {
         let utc = instantOf(t)
         let before = self.aheadAt(utc - 86400000)
         let after = self.aheadAt(utc + 86400000)
-        if before != after && self.aheadAt(utc - before) != before && self.aheadAt(utc - after) == after {
+        if before != after
+                && self.aheadAt(utc - before) != before
+                && self.aheadAt(utc - after) == after {
             return utc - after
         }
         return utc - before
@@ -196,7 +198,11 @@ fn zoneOf(name: String, fields: Array<String>) -> Zone {
     let mut kinds: Array<Offset> = []
     for k in fields[0].split(",") {
         let p = k.split(":")
-        kinds.push(Offset { seconds: number(p[1]), abbreviation: p[0].copy(), daylight: p[2] == "1" })
+        kinds.push(Offset {
+            seconds: number(p[1]),
+            abbreviation: p[0].copy(),
+            daylight: p[2] == "1",
+        })
     }
     let moves = fields[2]
     let mut starts: Array<Int64> = []
@@ -222,7 +228,14 @@ fn zoneOf(name: String, fields: Array<String>) -> Zone {
         starts.push(last)
     }
     let first = letter(moves[0])
-    return Zone { name: name.copy(), kinds: kinds, starts: starts, after: after, first: first, rule: ruleOf(fields[1]) }
+    return Zone {
+        name: name.copy(),
+        kinds: kinds,
+        starts: starts,
+        after: after,
+        first: first,
+        rule: ruleOf(fields[1]),
+    }
 }
 
 fn ruleOf(text: String) -> Option<Rule> {
@@ -240,7 +253,12 @@ fn ruleOf(text: String) -> Option<Rule> {
 
 fn turnOf(text: String) -> Turn {
     let p = text.split(".")
-    return Turn { month: number(p[0]), week: number(p[1]), weekday: number(p[2]), second: number(p[3]) }
+    return Turn {
+        month: number(p[0]),
+        week: number(p[1]),
+        weekday: number(p[2]),
+        second: number(p[3]),
+    }
 }
 
 fn number(text: String) -> Int64 {

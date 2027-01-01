@@ -31,7 +31,11 @@ export fn has<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Bool {
 export fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>> {
     return match m {
         Nil => Cons(Entry { key: k, value: v }, Nil),
-        Cons(e, t) => if e.key == k { Cons(Entry { key: e.key, value: v }, t) } else { Cons(e, set(t, k, v)) },
+        Cons(e, t) => if e.key == k {
+            Cons(Entry { key: e.key, value: v }, t)
+        } else {
+            Cons(e, set(t, k, v))
+        },
     }
 }
 
@@ -60,7 +64,8 @@ export fn inList<K: Eq>(ks: List<K>, k: K) -> Bool {
 }
 
 /// A read of the key just set is its value.
-theorem getSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where get(set(m, k, v), k) == Some(v) {
+theorem getSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V)
+        where get(set(m, k, v), k) == Some(v) {
     induction m {
         Nil => simp(set, get),
         Cons(e, t), ih => cases e.key == k {
@@ -71,7 +76,8 @@ theorem getSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where get(set(m, 
 }
 
 /// A read of any other key is as before the update.
-theorem getSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where forall j: K, j != k ==> get(set(m, k, v), j) == get(m, j) {
+theorem getSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V)
+        where forall j: K, j != k ==> get(set(m, k, v), j) == get(m, j) {
     induction m {
         Nil => intro(j, h) simp(set, get, h),
         Cons(e, t), ih => intro(j, h) cases e.key == k {
@@ -94,7 +100,8 @@ theorem hasSetSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where has(set(m, 
 }
 
 /// ... and every other key exactly if it held it before.
-theorem hasSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) where forall j: K, j != k ==> has(set(m, k, v), j) == has(m, j) {
+theorem hasSetOther<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V)
+        where forall j: K, j != k ==> has(set(m, k, v), j) == has(m, j) {
     induction m {
         Nil => intro(j, h) simp(set, has, h),
         Cons(e, t), ih => intro(j, h) cases e.key == k {
@@ -116,7 +123,8 @@ theorem getRemoveSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K) where get(remove(m, 
 }
 
 /// A read of any other key is as before the removal.
-theorem getRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, j != k ==> get(remove(m, k), j) == get(m, j) {
+theorem getRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K)
+        where forall j: K, j != k ==> get(remove(m, k), j) == get(m, j) {
     induction m {
         Nil => intro(j, h) simp(remove, get),
         Cons(e, t), ih => intro(j, h) cases e.key == k {
@@ -138,7 +146,8 @@ theorem hasRemoveSelf<K: Eq, V>(m: List<Entry<K, V>>, k: K) where has(remove(m, 
 }
 
 /// ... and every other key exactly if it held it before.
-theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, j != k ==> has(remove(m, k), j) == has(m, j) {
+theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K)
+        where forall j: K, j != k ==> has(remove(m, k), j) == has(m, j) {
     induction m {
         Nil => intro(j, h) simp(remove, has),
         Cons(e, t), ih => intro(j, h) cases e.key == k {
@@ -150,7 +159,8 @@ theorem hasRemoveOther<K: Eq, V>(m: List<Entry<K, V>>, k: K) where forall j: K, 
 
 /// `m[k]`'s clause in std/types/builtins (`Index for Map`'s `at`): a map that
 /// answers `None` at `k` does not hold it.
-theorem hasNotNone<K: Eq, V>(m: List<Entry<K, V>>, k: K) where get(m, k) == None ==> has(m, k) == false {
+theorem hasNotNone<K: Eq, V>(m: List<Entry<K, V>>, k: K)
+        where get(m, k) == None ==> has(m, k) == false {
     induction m {
         Nil => simp(get, has),
         Cons(e, t), ih => cases e.key == k {
@@ -180,11 +190,15 @@ theorem keyCount<K: Eq, V>(m: List<Entry<K, V>>) where lengthOf(keyList(m)) == l
 }
 
 /// ... the map holds each of its keys ...
-theorem hasEachKey<K: Eq, V>(m: List<Entry<K, V>>) where forall j: K, inList(keyList(m), j) == true ==> has(m, j) == true {
-    intro(j) simp(inKeyList)
+theorem hasEachKey<K: Eq, V>(m: List<Entry<K, V>>)
+        where forall j: K, inList(keyList(m), j) == true ==> has(m, j) == true {
+    intro(j)
+    simp(inKeyList)
 }
 
 /// ... and no other.
-theorem eachKeyIsListed<K: Eq, V>(m: List<Entry<K, V>>) where forall j: K, has(m, j) == true ==> inList(keyList(m), j) == true {
-    intro(j) simp(inKeyList)
+theorem eachKeyIsListed<K: Eq, V>(m: List<Entry<K, V>>)
+        where forall j: K, has(m, j) == true ==> inList(keyList(m), j) == true {
+    intro(j)
+    simp(inKeyList)
 }

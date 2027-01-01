@@ -52,7 +52,13 @@ export gen fn views(dir: String, kit: String = "", theme: String = "") -> Code {
         }
         let raw = source.bytes()
         for f in faults {
-            out = out + report(Error, path, lineAt(raw, f.at), columnAt(raw, f.at), "a window cannot show \{f.what}")
+            out = out + report(
+                Error,
+                path,
+                lineAt(raw, f.at),
+                columnAt(raw, f.at),
+                "a window cannot show \{f.what}",
+            )
         }
     }
     return out
@@ -70,7 +76,12 @@ fn columnAt(raw: Array<UInt8>, at: Int64) -> Int64 {
 }
 
 /// Adds the lines of `css` that `std/desktop/style` refuses, except those in `known`.
-fn judge(css: String, known: Array<String>, at: Int64, faults: modify Array<Fault>) -> Array<String> {
+fn judge(
+    css: String,
+    known: Array<String>,
+    at: Int64,
+    faults: modify Array<Fault>,
+) -> Array<String> {
     let refused = Sheet.read([css.copy()]).refused
     for what in refused {
         if !known.includes(what) {
@@ -89,7 +100,12 @@ fn ofRule(rule: vx.VyxCssRule, faults: modify Array<Fault>) {
     while from < raw.length {
         let (at, to) = declaration(raw, from)
         if at < to {
-            let _ = judge("\{head} {\{rule.decls.text.slice(at, to) ?? ""}}", known, rule.decls.start + at, faults)
+            let _ = judge(
+                "\{head} {\{rule.decls.text.slice(at, to) ?? ""}}",
+                known,
+                rule.decls.start + at,
+                faults,
+            )
         }
         from = to + 1
     }
@@ -111,7 +127,12 @@ fn ofAt(rule: vx.VyxCssAt, faults: modify Array<Fault>) {
             match item {
                 vx.VyxCssInnerVyxCssAt(a) => { ofAt(a, faults) }
                 vx.VyxCssInnerVyxCssRule(r) => { ofRule(r, faults) }
-                vx.VyxCssInnerVyxCssDecl(d) => { faults.push(Fault { what: "`\{d.text.text.trim()}` outside a rule", at: d.start }) }
+                vx.VyxCssInnerVyxCssDecl(d) => {
+                    faults.push(Fault {
+                        what: "`\{d.text.text.trim()}` outside a rule",
+                        at: d.start,
+                    })
+                }
             }
         }
     }
@@ -121,7 +142,7 @@ fn ofAt(rule: vx.VyxCssAt, faults: modify Array<Fault>) {
 fn ofNodes(nodes: Array<vx.VyxNode>, faults: modify Array<Fault>) {
     for n in nodes {
         if let vx.VyxNodeVyxElem(e) = n {
-            let mut attrs: Array < (String, String) > = []
+            let mut attrs: Array<(String, String)> = []
             for a in e.attrs {
                 let written = isNone(a.dyn) && isNone(a.evt)
                 if a.name.text == "type" && !written {

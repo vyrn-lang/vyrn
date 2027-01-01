@@ -23,7 +23,13 @@ export type Url = String where value =~ "https?://.+"
 export type Tag = String where 1 <= value.byteLength <= 20
 
 /// A stored book. Every field is validated on every decode boundary.
-export type Book = { export id: BookId, export title: Title, export url: Url, export tags: Array<Tag>, export rating: Stars }
+export type Book = {
+    export id: BookId,
+    export title: Title,
+    export url: Url,
+    export tags: Array<Tag>,
+    export rating: Stars,
+}
 
 // ---- request / response shapes --------------------------------------------
 

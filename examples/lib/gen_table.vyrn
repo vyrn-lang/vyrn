@@ -68,25 +68,25 @@ export gen fn table(path: String) -> Code {
             let typeCol = typeStart - start + 1
             if contains(names, name) {
                 reports = reports
-                + report(
-                    Error,
-                    path,
-                    lineNo,
-                    nameCol,
-                    "column `\{name}` is declared twice; a table has one column per name",
-                )
+                    + report(
+                        Error,
+                        path,
+                        lineNo,
+                        nameCol,
+                        "column `\{name}` is declared twice; a table has one column per name",
+                    )
             } else {
                 names.push(name.copy())
             }
             if ty == "String" {
                 reports = reports
-                + report(
-                    Warning,
-                    path,
-                    lineNo,
-                    typeCol,
-                    "column `\{name}` has no length limit; write `String(120)`",
-                )
+                    + report(
+                        Warning,
+                        path,
+                        lineNo,
+                        typeCol,
+                        "column `\{name}` has no length limit; write `String(120)`",
+                    )
             }
         }
         i = i + 1

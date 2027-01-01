@@ -18,11 +18,17 @@ fn build(n: Int64) -> List {
 }
 
 fn size(l: List) -> Int64 {
-    return match l { Cons(h, t) => h.byteLength + size(t), Nil => 0 }
+    return match l {
+        Cons(h, t) => h.byteLength + size(t),
+        Nil => 0,
+    }
 }
 
 fn after(l: consume List, tail: consume List) -> List {
-    return match l { Cons(head, tail) => tail, Nil => tail }
+    return match l {
+        Cons(head, tail) => tail,
+        Nil => tail,
+    }
 }
 
 // The arm reads its own binder, and the outer value is still held there.
@@ -57,7 +63,10 @@ fn twice(n: Int64) -> Int64 {
     let tail = build(2)
     let other = build(1)
     let r = match l {
-        Cons(head, tail) => match tail { Cons(head, tail) => tail, Nil => other },
+        Cons(head, tail) => match tail {
+            Cons(head, tail) => tail,
+            Nil => other,
+        },
         Nil => tail,
     }
     return size(r)

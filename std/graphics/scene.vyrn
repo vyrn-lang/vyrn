@@ -12,21 +12,50 @@ import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
 import { Window, keepWindow, lightOf, native, pixelsOf, windowReason } from "std/graphics/window"
 
 extern "scene" fn vyrn_scene_error() -> Array<UInt8>
-extern "scene" fn vyrn_scene_open(shared: Int64, system: Int32, display: Int64, window: Int64, wide: Int64, high: Int64, samples: Int32, sync: Int32, bright: Bool) -> Int64
+extern "scene" fn vyrn_scene_open(
+    shared: Int64,
+    system: Int32,
+    display: Int64,
+    window: Int64,
+    wide: Int64,
+    high: Int64,
+    samples: Int32,
+    sync: Int32,
+    bright: Bool,
+) -> Int64
 extern "scene" fn vyrn_scene_close(scene: Int64)
 extern "scene" fn vyrn_scene_tell(scene: Int64, what: Int32) -> Float64
 extern "scene" fn vyrn_scene_pipeline(scene: Int64, code: Array<UInt8>, style: Int32) -> Int32
 extern "scene" fn vyrn_scene_picture(scene: Int64, wide: Int64, high: Int64) -> Int32
-extern "scene" fn vyrn_scene_filled(scene: Int64, pixels: Array<UInt32>, wide: Int64, colors: Bool) -> Int32
+extern "scene" fn vyrn_scene_filled(
+    scene: Int64,
+    pixels: Array<UInt32>,
+    wide: Int64,
+    colors: Bool,
+) -> Int32
 extern "scene" fn vyrn_scene_next(scene: Int64, wide: Int32, high: Int32, white: Float64) -> Bool
-extern "scene" fn vyrn_scene_into(scene: Int64, pictures: Array<Int32>, red: Float64, green: Float64, blue: Float64) -> Bool
+extern "scene" fn vyrn_scene_into(
+    scene: Int64,
+    pictures: Array<Int32>,
+    red: Float64,
+    green: Float64,
+    blue: Float64,
+) -> Bool
 extern "scene" fn vyrn_scene_draw(scene: Int64, pipeline: Int32, count: Int64) -> Bool
 extern "scene" fn vyrn_scene_work(work: Array<Int64>) -> Int32
 extern "scene" fn vyrn_scene_end(scene: Int64) -> Bool
 extern "scene" fn vyrn_scene_read(scene: Int64, pixels: modify Array<UInt32>) -> Bool
 
 /// `std/gpu`'s way to a device, here to `scene.c`: a draw is one run that answers nothing.
-intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap + lane, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
+intrinsic fn runLanes<T>(
+    n: Int64,
+    device: Int64,
+    how: Int32,
+    f: fn(Int64) -> T effects trap + lane,
+    code: Array<UInt8>,
+    host: fn(Array<Int64>) -> Bool effects foreign,
+) -> Array<T>
+    effects alloc + device
 
 fn drawing(work: Array<Int64>) -> Bool {
     return vyrn_scene_work(work) != 0
@@ -83,7 +112,14 @@ impl Picture {
 export type Parts = "colors" | "numbers"
 
 /// The color of a pixel, or none, and what goes into further pictures.
-export type Ink = { color: Vec3, alpha: Float32, kept: Bool, second: Vec4, third: Vec4, fourth: Vec4 }
+export type Ink = {
+    color: Vec3,
+    alpha: Float32,
+    kept: Bool,
+    second: Vec4,
+    third: Vec4,
+    fourth: Vec4,
+}
 
 /// The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pipeline that is
 /// `seeThrough` or `glowing`.
@@ -95,15 +131,34 @@ export fn ink(color: Vec3, alpha: Float32 = 1.0) -> Ink {
 impl Ink {
     /// The same color, with numbers for the pictures after the first that `frame.intoAll` names. The
     /// pipeline has the style `layers`. A picture holds each number as a `Float16`.
-    fn beside(self, second: Vec4, third: Vec4 = vec4(0.0, 0.0, 0.0, 0.0), fourth: Vec4 = vec4(0.0, 0.0, 0.0, 0.0)) -> Ink {
-        return Ink { color: self.color, alpha: self.alpha, kept: self.kept, second: second, third: third, fourth: fourth }
+    fn beside(
+        self,
+        second: Vec4,
+        third: Vec4 = vec4(0.0, 0.0, 0.0, 0.0),
+        fourth: Vec4 = vec4(0.0, 0.0, 0.0, 0.0)
+    ) -> Ink {
+        return Ink {
+            color: self.color,
+            alpha: self.alpha,
+            kept: self.kept,
+            second: second,
+            third: third,
+            fourth: fourth,
+        }
     }
 }
 
 /// No color: the pixel keeps what it had.
 export fn nothing() -> Ink {
     let none = vec4(0.0, 0.0, 0.0, 0.0)
-    return Ink { color: vec3(0.0, 0.0, 0.0), alpha: 0.0, kept: false, second: none, third: none, fourth: none }
+    return Ink {
+        color: vec3(0.0, 0.0, 0.0),
+        alpha: 0.0,
+        kept: false,
+        second: none,
+        third: none,
+        fourth: none,
+    }
 }
 
 // `std/gpu/spirv` puts the GPU's own instruction in the place of these, by name, and cuts `drawn` in
@@ -121,7 +176,12 @@ fn pixel() -> Pixel { return Pixel { x: 0.0, y: 0.0, front: true } }
 
 fn across<C>(corner: consume C, place: Vec4) -> C { return corner }
 
-fn drawn<S, C: Placed>(s: S, i: Int64, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
+fn drawn<S, C: Placed>(
+    s: S,
+    i: Int64,
+    corner: fn(S, Int64) -> C effects trap + lane,
+    color: fn(S, C, Pixel) -> Ink effects trap + lane,
+) -> Ink {
     let c = corner(s, i)
     let place = c.place()
     let mixed = across(c, place)
@@ -139,7 +199,14 @@ fn nthTriangle(corners: Int64, triangles: Int64) -> Int64 { return 0 }
 fn nthCorner(a: Int64, b: Int64, c: Int64) -> Int64 { return a }
 
 /// `drawn` for a mesh shader, which `std/gpu/spirv` also cuts at `nthTriangle` and `nthCorner`.
-fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
+fn meshed<S, C: Placed>(
+    s: S,
+    patch: Int64,
+    size: fn(S, Int64) -> Size effects trap + lane,
+    joins: fn(S, Int64, Int64) -> Triangle effects trap + lane,
+    corner: fn(S, Int64, Int64) -> C effects trap + lane,
+    color: fn(S, C, Pixel) -> Ink effects trap + lane,
+) -> Ink {
     let has = size(s, patch)
     let three = joins(s, patch, nthTriangle(has.corners, has.triangles))
     let c = corner(s, patch, nthCorner(three.a, three.b, three.c))
@@ -149,7 +216,14 @@ fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size effects t
 }
 
 /// `meshed` for patches of which most are empty: `std/gpu/spirv` asks for their sizes in a shader of its own.
-fn sieved<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
+fn sieved<S, C: Placed>(
+    s: S,
+    patch: Int64,
+    size: fn(S, Int64) -> Size effects trap + lane,
+    joins: fn(S, Int64, Int64) -> Triangle effects trap + lane,
+    corner: fn(S, Int64, Int64) -> C effects trap + lane,
+    color: fn(S, C, Pixel) -> Ink effects trap + lane,
+) -> Ink {
     let has = size(s, patch)
     let three = joins(s, patch, nthTriangle(has.corners, has.triangles))
     let c = corner(s, patch, nthCorner(three.a, three.b, three.c))
@@ -159,7 +233,14 @@ fn sieved<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size effects t
 }
 
 /// `drawn` for the patches of a GPU without mesh shaders.
-fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
+fn unmeshed<S, C: Placed>(
+    s: S,
+    i: Int64,
+    size: fn(S, Int64) -> Size effects trap + lane,
+    joins: fn(S, Int64, Int64) -> Triangle effects trap + lane,
+    corner: fn(S, Int64, Int64) -> C effects trap + lane,
+    color: fn(S, C, Pixel) -> Ink effects trap + lane,
+) -> Ink {
     let c = unpatched(s, i, size, joins, corner)
     let place = c.place()
     let mixed = across(c, place)
@@ -167,7 +248,13 @@ fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size effects tra
 }
 
 /// The corner `i` of all patches, each of which has room for 64 triangles.
-fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane) -> C {
+fn unpatched<S, C>(
+    s: S,
+    i: Int64,
+    size: fn(S, Int64) -> Size effects trap + lane,
+    joins: fn(S, Int64, Int64) -> Triangle effects trap + lane,
+    corner: fn(S, Int64, Int64) -> C effects trap + lane,
+) -> C {
     let patch = i / 192
     let t = i % 192 / 3
     // A triangle past the last one has no area.
@@ -175,12 +262,18 @@ fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size effects trap + lan
         return corner(s, patch, 0)
     }
     let three = joins(s, patch, t)
-    return corner(s, patch, if i % 3 == 0 { three.a } else if i % 3 == 1 { three.b } else { three.c })
+    return corner(
+        s,
+        patch,
+        if i % 3 == 0 { three.a } else if i % 3 == 1 { three.b } else { three.c },
+    )
 }
 
 type Drawn<S> = { s: S, i: Int64 }
 
-fn compiled<S>(f: fn(Drawn<S>) -> Ink effects trap + lane) -> Array<UInt8> { return translated(f, shaders) }
+fn compiled<S>(f: fn(Drawn<S>) -> Ink effects trap + lane) -> Array<UInt8> {
+    return translated(f, shaders)
+}
 
 /// The code that a GPU runs to draw. It rounds a `Float32` in its own way.
 export type Shader = {}
@@ -256,13 +349,34 @@ impl Owned for Renderer {
     }
 }
 
-fn opened<F>(gpu: Gpu<F>, system: Int32, display: Int64, handle: Int64, wide: Int64, high: Int64, samples: Int64, sync: Sync, bright: Bool, window: Int64) -> Result<Renderer, SceneRefused> {
+fn opened<F>(
+    gpu: Gpu<F>,
+    system: Int32,
+    display: Int64,
+    handle: Int64,
+    wide: Int64,
+    high: Int64,
+    samples: Int64,
+    sync: Sync,
+    bright: Bool,
+    window: Int64,
+) -> Result<Renderer, SceneRefused> {
     let how: Int32 = match sync {
         "on" => 0,
         "latest" => 1,
         "off" => 2,
     }
-    let at = vyrn_scene_open(sharedDevice(gpu), system, display, handle, wide, high, Int32(samples), how, bright)
+    let at = vyrn_scene_open(
+        sharedDevice(gpu),
+        system,
+        display,
+        handle,
+        wide,
+        high,
+        Int32(samples),
+        how,
+        bright,
+    )
     if at == 0 {
         return Err(reason())
     }
@@ -284,7 +398,13 @@ impl Renderer {
     /// the window first, it closes for the user, and the renderer's frames are shown to no one.
     /// With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
     /// has HDR. Otherwise it is as bright as 1.
-    fn of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused> {
+    fn of<F>(
+        gpu: Gpu<F>,
+        window: Window,
+        samples: Samples = 4,
+        sync: Sync = "on",
+        bright: Bool = false,
+    ) -> Result<Renderer, SceneRefused> {
         let (system, display, handle) = native(window)
         if system == 0 {
             return Err(SceneRefused { why: windowReason() })
@@ -295,12 +415,22 @@ impl Renderer {
 
     /// A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them. It is refused if
     /// a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
-    fn hidden<F>(gpu: Gpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused> {
+    fn hidden<F>(
+        gpu: Gpu<F>,
+        wide: Int64 where value > 0,
+        high: Int64 where value > 0,
+        samples: Samples = 4,
+    ) -> Result<Renderer, SceneRefused> {
         return opened(gpu, 0, 0, 0, wide, high, samples, "on", false, 0)
     }
 
     /// Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
-    fn pipeline<S, C: Placed>(self, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+    fn pipeline<S, C: Placed>(
+        self,
+        corner: fn(S, Int64) -> C effects trap + lane,
+        color: fn(S, C, Pixel) -> Ink effects trap + lane,
+        style: DrawStyle = solid()
+    ) -> Result<Pipeline<S, C>, SceneRefused> {
         let code = compiled((a: Drawn<S>) -> drawn(a.s, a.i, corner, color))
         return self.made(vyrn_scene_pipeline(self.at, code, style.bits), 1)
     }
@@ -309,7 +439,14 @@ impl Renderer {
     /// many a patch has, `joins` which corners the triangle `t` has, and `corner` makes the corner `i`:
     /// `corner(s, patch, i)`. On a GPU with mesh shaders each corner is made once, else once for each
     /// triangle.
-    fn patches<S, C: Placed>(self, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+    fn patches<S, C: Placed>(
+        self,
+        size: fn(S, Int64) -> Size effects trap + lane,
+        joins: fn(S, Int64, Int64) -> Triangle effects trap + lane,
+        corner: fn(S, Int64, Int64) -> C effects trap + lane,
+        color: fn(S, C, Pixel) -> Ink effects trap + lane,
+        style: DrawStyle = solid()
+    ) -> Result<Pipeline<S, C>, SceneRefused> {
         if self.meshes() && style.bits & 32 != 0 {
             let code = compiled((a: Drawn<S>) -> sieved(a.s, a.i, size, joins, corner, color))
             return self.made(vyrn_scene_pipeline(self.at, code, style.bits | 16), 1)
@@ -323,7 +460,11 @@ impl Renderer {
     }
 
     fn made<S, C>(self, at: Int32, each: Int64) -> Result<Pipeline<S, C>, SceneRefused> {
-        return if at < 0 { Err(reason()) } else { Ok(Pipeline { scene: self.at, at: at, each: each }) }
+        return if at < 0 {
+            Err(reason())
+        } else {
+            Ok(Pipeline { scene: self.at, at: at, each: each })
+        }
     }
 
     /// Whether the GPU has mesh shaders.
@@ -331,7 +472,12 @@ impl Renderer {
 
     /// A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
     /// it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
-    fn picture(self, pixels: Array<UInt32>, across: Int64, parts: Parts = "colors") -> Result<Picture, SceneRefused> {
+    fn picture(
+        self,
+        pixels: Array<UInt32>,
+        across: Int64,
+        parts: Parts = "colors"
+    ) -> Result<Picture, SceneRefused> {
         return pictured(self.at, vyrn_scene_filled(self.at, pixels, across, parts == "colors"))
     }
 
@@ -400,7 +546,13 @@ impl Renderer {
 }
 
 /// One picture being drawn. `step` is the seconds since the frame before, and `seconds` those since the first.
-export type Frame = { scene: Int64, export wide: Int64, export high: Int64, export seconds: Float64, export step: Float32 }
+export type Frame = {
+    scene: Int64,
+    export wide: Int64,
+    export high: Int64,
+    export seconds: Float64,
+    export step: Float32,
+}
 
 impl Owned for Frame {
     fn release(consume self) { let _ = vyrn_scene_end(self.scene) }
@@ -431,7 +583,14 @@ impl Frame {
             }
             all.push(Int32(one.n >> 2 & 63))
         }
-        if all.length == 0 || !vyrn_scene_into(self.scene, all, Float64(color.x), Float64(color.y), Float64(color.z)) {
+        if all.length == 0
+                || !vyrn_scene_into(
+                    self.scene,
+                    all,
+                    Float64(color.x),
+                    Float64(color.y),
+                    Float64(color.z),
+                ) {
             panic(if all.length == 0 { "`intoAll` of no picture" } else { reason().why })
         }
     }
@@ -477,11 +636,23 @@ fn row(axis: Vec3, eye: Vec3, k: Float32) -> Vec4 {
 impl View {
     /// What an eye at `eye` sees that looks at `at`, `degrees` from the bottom to the top of the
     /// frame. `ratio` is the frame's. What is nearer than `near` is cut off. Nothing is too far.
-    fn from(eye: Vec3, at: Vec3, up: Vec3, degrees: Float64, ratio: Float32, near: Float32 = 0.1) -> View {
+    fn from(
+        eye: Vec3,
+        at: Vec3,
+        up: Vec3,
+        degrees: Float64,
+        ratio: Float32,
+        near: Float32 = 0.1,
+    ) -> View {
         let ahead = (at - eye).unit()
         let right = ahead.cross(up).unit()
         let k = 1.0 / Float32(tan(degrees * 0.008726646259971648))
-        return View { right: row(right, eye, k / ratio), up: row(right.cross(ahead), eye, k), deep: vec4(0.0, 0.0, 0.0, near), away: row(ahead, eye, 1.0) }
+        return View {
+            right: row(right, eye, k / ratio),
+            up: row(right.cross(ahead), eye, k),
+            deep: vec4(0.0, 0.0, 0.0, near),
+            away: row(ahead, eye, 1.0),
+        }
     }
 
     /// The same with nothing smaller in the distance, as light of the sun falls: `wide` by `high` around
@@ -490,7 +661,12 @@ impl View {
         let ahead = (at - eye).unit()
         let right = ahead.cross(up).unit()
         let far = row(ahead, eye, 0.0 - 1.0 / deep)
-        return View { right: row(right, eye, 2.0 / wide), up: row(right.cross(ahead), eye, 2.0 / high), deep: vec4(far.x, far.y, far.z, far.w + 1.0), away: vec4(0.0, 0.0, 0.0, 1.0) }
+        return View {
+            right: row(right, eye, 2.0 / wide),
+            up: row(right.cross(ahead), eye, 2.0 / high),
+            deep: vec4(far.x, far.y, far.z, far.w + 1.0),
+            away: vec4(0.0, 0.0, 0.0, 1.0),
+        }
     }
 
     /// The place of the point `p` on the screen.
@@ -505,7 +681,14 @@ impl View {
 export fn flat(x: Float32, y: Float32) -> Vec4 { return vec4(x, y, 0.5, 1.0) }
 
 test "a view puts what it looks at in the middle, and near things in front" {
-    let view = View.from(vec3(0.0, 0.0, 5.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), 90.0, 2.0, 0.5)
+    let view = View.from(
+        vec3(0.0, 0.0, 5.0),
+        vec3(0.0, 0.0, 0.0),
+        vec3(0.0, 1.0, 0.0),
+        90.0,
+        2.0,
+        0.5,
+    )
     let middle = view.place(vec3(0.0, 0.0, 0.0))
     assertEq((middle.x, middle.y, middle.w), (0.0, 0.0, 5.0))
     // A depth is 1 at `near` and falls to 0 far away.
@@ -518,7 +701,14 @@ test "a view puts what it looks at in the middle, and near things in front" {
 }
 
 test "a flat view shows its box" {
-    let view = View.flat(vec3(0.0, 10.0, 0.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), 4.0, 8.0, 20.0)
+    let view = View.flat(
+        vec3(0.0, 10.0, 0.0),
+        vec3(0.0, 0.0, 0.0),
+        vec3(0.0, 0.0, -1.0),
+        4.0,
+        8.0,
+        20.0,
+    )
     assertEq(view.place(vec3(2.0, 10.0, -4.0)), vec4(1.0, 1.0, 1.0, 1.0))
     assertEq(view.place(vec3(-2.0, -10.0, 4.0)), vec4(-1.0, -1.0, 0.0, 1.0))
 }

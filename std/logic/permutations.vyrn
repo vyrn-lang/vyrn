@@ -30,7 +30,8 @@ export theorem permSelf<V>(xs: List<V>) where perm(xs, xs) {
     rfl
 }
 
-theorem moved(a: Nat, b: Nat, c: Nat, d: Nat, h: Nat) where a + b == c + d ==> (a + h) + b == (c + h) + d {
+theorem moved(a: Nat, b: Nat, c: Nat, d: Nat, h: Nat)
+        where a + b == c + d ==> (a + h) + b == (c + h) + d {
     intro(e)
     omega
 }
@@ -40,28 +41,42 @@ theorem turned(t: Nat, a: Nat, b: Nat) where (t + a) + b == (t + b) + a {
 }
 
 /// A store trades the value it writes for the one it replaces.
-theorem tallyPut<V>(p: fn(V) -> Bool, xs: List<V>, v: V, d: V) where forall i: Nat, below(i, lengthOf(xs)) == true ==> tally(p, replaceAt(xs, i, v)) + one(p(elementAt(xs, i, d))) == tally(p, xs) + one(p(v)) {
+theorem tallyPut<V>(p: fn(V) -> Bool, xs: List<V>, v: V, d: V)
+        where forall i: Nat, below(i, lengthOf(xs)) == true
+            ==> tally(p, replaceAt(xs, i, v)) + one(p(elementAt(xs, i, d)))
+                == tally(p, xs) + one(p(v)) {
     induction xs {
         Nil => intro(i) simp(lengthOf, below),
         Cons(h, t), ih => intro(i) cases i {
             Zero => intro(k) simp(replaceAt, elementAt, tally) apply turned,
-            Succ(j) => simp(lengthOf, below, replaceAt, elementAt, tally) intro(k) apply moved apply ih exact k,
+            Succ(j) =>
+                simp(lengthOf, below, replaceAt, elementAt, tally)
+                intro(k)
+                apply moved
+                apply ih
+                exact k,
         },
     }
 }
 
-theorem tallyPutBy<V>(p: fn(V) -> Bool, xs: List<V>, v: V, d: V, j: Nat, u: V) where u == elementAt(xs, j, d) ==> below(j, lengthOf(xs)) == true ==> tally(p, replaceAt(xs, j, v)) + one(p(u)) == tally(p, xs) + one(p(v)) {
+theorem tallyPutBy<V>(p: fn(V) -> Bool, xs: List<V>, v: V, d: V, j: Nat, u: V)
+        where u == elementAt(xs, j, d)
+            ==> below(j, lengthOf(xs)) == true
+            ==> tally(p, replaceAt(xs, j, v)) + one(p(u)) == tally(p, xs) + one(p(v)) {
     intro(e)
     rw(e)
     apply tallyPut
 }
 
-theorem traded(a: Nat, b: Nat, c: Nat, x: Nat, y: Nat) where a + x == b + y ==> b + y == c + x ==> a == c {
+theorem traded(a: Nat, b: Nat, c: Nat, x: Nat, y: Nat)
+        where a + x == b + y ==> b + y == c + x ==> a == c {
     intro(e, f)
     omega
 }
 
-theorem readsTraded<V>(xs: List<V>, d: V) where forall i: Nat, forall j: Nat, elementAt(xs, j, d) == elementAt(replaceAt(xs, i, elementAt(xs, j, d)), j, d) {
+theorem readsTraded<V>(xs: List<V>, d: V)
+        where forall i: Nat, forall j: Nat,
+            elementAt(xs, j, d) == elementAt(replaceAt(xs, i, elementAt(xs, j, d)), j, d) {
     induction xs {
         Nil => intro(i, j) simp(replaceAt, elementAt),
         Cons(h, t), ih => intro(i) cases i {
@@ -77,7 +92,8 @@ theorem readsTraded<V>(xs: List<V>, d: V) where forall i: Nat, forall j: Nat, el
     }
 }
 
-theorem lengthKept<V>(xs: List<V>, v: V) where forall i: Nat, lengthOf(replaceAt(xs, i, v)) == lengthOf(xs) {
+theorem lengthKept<V>(xs: List<V>, v: V)
+        where forall i: Nat, lengthOf(replaceAt(xs, i, v)) == lengthOf(xs) {
     induction xs {
         Nil => intro(i) simp(replaceAt),
         Cons(h, t), ih => intro(i) cases i {
@@ -87,9 +103,21 @@ theorem lengthKept<V>(xs: List<V>, v: V) where forall i: Nat, lengthOf(replaceAt
     }
 }
 
-theorem tallyTrade<V>(p: fn(V) -> Bool, xs: List<V>, i: Nat, j: Nat, d: V) where below(i, lengthOf(xs)) == true ==> below(j, lengthOf(xs)) == true ==> tally(p, replaceAt(replaceAt(xs, i, elementAt(xs, j, d)), j, elementAt(xs, i, d))) == tally(p, xs) {
+theorem tallyTrade<V>(p: fn(V) -> Bool, xs: List<V>, i: Nat, j: Nat, d: V)
+        where below(i, lengthOf(xs)) == true
+            ==> below(j, lengthOf(xs)) == true
+            ==> tally(
+                p,
+                replaceAt(replaceAt(xs, i, elementAt(xs, j, d)), j, elementAt(xs, i, d)),
+            ) == tally(p, xs) {
     intro(h, k)
-    apply traded(tally(p, replaceAt(replaceAt(xs, i, elementAt(xs, j, d)), j, elementAt(xs, i, d))), tally(p, replaceAt(xs, i, elementAt(xs, j, d))), tally(p, xs), one(p(elementAt(xs, j, d))), one(p(elementAt(xs, i, d))))
+    apply traded(
+        tally(p, replaceAt(replaceAt(xs, i, elementAt(xs, j, d)), j, elementAt(xs, i, d))),
+        tally(p, replaceAt(xs, i, elementAt(xs, j, d))),
+        tally(p, xs),
+        one(p(elementAt(xs, j, d))),
+        one(p(elementAt(xs, i, d))),
+    )
     apply tallyPutBy
     apply readsTraded
     rw(lengthKept)
@@ -99,7 +127,11 @@ theorem tallyTrade<V>(p: fn(V) -> Bool, xs: List<V>, i: Nat, j: Nat, d: V) where
 }
 
 /// Two stores that trade two elements keep a permutation.
-export theorem permTrade<V>(xs: List<V>, ys: List<V>, i: Nat, j: Nat, d: V) where below(i, lengthOf(xs)) == true ==> below(j, lengthOf(xs)) == true ==> perm(xs, ys) ==> perm(replaceAt(replaceAt(xs, i, elementAt(xs, j, d)), j, elementAt(xs, i, d)), ys) {
+export theorem permTrade<V>(xs: List<V>, ys: List<V>, i: Nat, j: Nat, d: V)
+        where below(i, lengthOf(xs)) == true
+            ==> below(j, lengthOf(xs)) == true
+            ==> perm(xs, ys)
+            ==> perm(replaceAt(replaceAt(xs, i, elementAt(xs, j, d)), j, elementAt(xs, i, d)), ys) {
     simp(perm)
     intro(h, k, e, p)
     rw(tallyTrade)

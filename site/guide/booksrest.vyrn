@@ -17,7 +17,12 @@ fn handle(req: Request) -> Response {
 }
 
 fn send(method: String, path: String, body: String) {
-    let r = handle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) })
+    let r = handle(Request {
+        method: method.copy(),
+        path: path.copy(),
+        headers: [:],
+        body: bytes(body),
+    })
     print("\{method} \{path} -> \{r.status} \{r.header("Location") ?? ""}\{r.bodyText() ?? ""}")
 }
 

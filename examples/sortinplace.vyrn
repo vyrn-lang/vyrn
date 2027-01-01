@@ -9,7 +9,7 @@ import { perm } from "std/logic/permutations"
 /// each one after it. Both say that `xs` holds the values it started with: a turn
 /// trades two of them. The proof shows the result clause and every index.
 fn insertionSort(xs: modify Array<Int64>) -> Unit
-where xs.length == old(xs.length) && sorted<Asc<Int64>>(xs) && perm(xs, old(xs)) {
+        where xs.length == old(xs.length) && sorted<Asc<Int64>>(xs) && perm(xs, old(xs)) {
     let mut i = 1
     while i < xs.length where 1 <= i && perm(xs, old(xs)) && all(k in 1..i, xs[k - 1] <= xs[k]) {
         let mut j = i

@@ -151,7 +151,11 @@ fn recursive() {
     let clone = doc.copy()
     print(emit(doc))
     print(emit(clone))
-    let mut book = Chapter { title: built("book"), parts: [Text { value: built("intro") }], index: [:] }
+    let mut book = Chapter {
+        title: built("book"),
+        parts: [Text { value: built("intro") }],
+        index: [:],
+    }
     book.index[built("a")] = Chapter { title: built("inner"), parts: [], index: [:] }
     let mut other = book.copy()
     print(other == book)

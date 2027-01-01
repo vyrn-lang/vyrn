@@ -40,7 +40,9 @@ export fn assertSnapshot(name: String, text: String, callerLine: Int64) {
 /// Keeps or compares `text`, and says why the assertion fails, if it does.
 fn refused(name: String, text: String) -> Option<String> {
     if !plainPath(name) {
-        return Some("`\{name}` is no snapshot name: it takes letters, digits, `.`, `-`, `_` and `/`")
+        return Some(
+            "`\{name}` is no snapshot name: it takes letters, digits, `.`, `-`, `_` and `/`",
+        )
     }
     let Some(dir) = env(dirVar) else {
         return Some("only `vyrn test` keeps snapshots")
@@ -59,7 +61,9 @@ fn refused(name: String, text: String) -> Option<String> {
         }
         Err(_) => {
             if mode == "check" {
-                return Some("there is no snapshot \{path}. Run `vyrn test` here and commit the file")
+                return Some(
+                    "there is no snapshot \{path}. Run `vyrn test` here and commit the file",
+                )
             }
         }
     }

@@ -69,7 +69,7 @@ type Schema = {
     multipleOf: Option<Int64>,
     minLength: Option<Int64>,
     maxLength: Option<Int64>,
-    pattern: Option<String>
+    pattern: Option<String>,
 }
 
 // Module reflection: `moduleInterface(path)` returns the shape of
@@ -97,7 +97,7 @@ type ParamInfo = {
     // is a DECODE target, so this is `codec::decodable`'s answer - which
     // is the compiler's own rule rather than a second one that could
     // drift from it.
-    uncodable: String
+    uncodable: String,
 }
 
 type FnInfo = {
@@ -121,7 +121,7 @@ type FnInfo = {
     origin: Origin,
     // The annotations on the function and its parameters, in source order: a
     // record only generation reads. `member` names the parameter, or is `""`.
-    annotations: Array<AnnotationInfo>
+    annotations: Array<AnnotationInfo>,
 }
 
 type TypeInfo = {
@@ -142,7 +142,7 @@ type TypeInfo = {
     shape: Array<TypeNode>,
     // The annotations on the declaration and its members, in source order: a
     // record only generation reads (`types::resolve`).
-    annotations: Array<AnnotationInfo>
+    annotations: Array<AnnotationInfo>,
 }
 
 type ModuleInterface = { functions: Array<FnInfo>, types: Array<TypeInfo> }
@@ -166,7 +166,7 @@ type MemberInfo = {
     ret: String,
     optional: Bool,
     variadic: Bool,
-    doc: Option<String>
+    doc: Option<String>,
 }
 
 type ContractInfo = {
@@ -174,7 +174,7 @@ type ContractInfo = {
     module: String,
     doc: Option<String>,
     open: Bool,
-    members: Array<MemberInfo>
+    members: Array<MemberInfo>,
 }
 
 // One node of a reflected type expression. `args` and each member's `args`
@@ -193,7 +193,7 @@ type TypeNode = {
     args: Array<Int64>,
     members: Array<TypeMember>,
     predicate: String,
-    rules: Array<TypeRule>
+    rules: Array<TypeRule>,
 }
 
 // One rule of a `where`. `rule` is its full name, as an `Issue` has it, and
@@ -207,7 +207,7 @@ type TypeRule = {
     values: Array<RuleValue>,
     call: String,
     reads: Array<Int64>,
-    traps: Bool
+    traps: Bool,
 }
 
 type RuleValue = { name: String, value: Int64 }
@@ -219,7 +219,7 @@ type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 type CodeRun = {
     start: Int64,
     stop: Int64,
-    class: String
+    class: String,
 }
 
 // The records only a generator reads.
@@ -244,7 +244,7 @@ type AnnotationInfo = {
     module: String,
     member: String,
     value: String,
-    origin: Origin
+    origin: Origin,
 }
 
 // `moduleCode(p)`: `moduleInterface(p)` with each type a generator writes
@@ -321,17 +321,31 @@ protocol Scoped {}
 protocol Show {
     /// The value as text, as `print` writes it.
     fn toString(self) -> String
+
     // As the source writes the value: `Point { x: 1, y: 2 }`, and a type
     // with no field by its name.
     derive toString {
-        start(name, tag, count, named) => if count == 0 { name } else { name + (if named { " { " } else { "(" }) }
-        field(text, x, name, at, of, named) => if named { text + (if at > 0 { ", " } else { "" }) + name + ": " + x::Show.toString() } else { text + (if at > 0 { ", " } else { "" }) + x::Show.toString() }
-        finish(text, count, named) => if count == 0 { text } else { text + (if named { " }" } else { ")" }) }
+        start(name, tag, count, named) => if count == 0 {
+            name
+        } else {
+            name + (if named { " { " } else { "(" })
+        }
+        field(text, x, name, at, of, named) => if named {
+            text + (if at > 0 { ", " } else { "" }) + name + ": " + x::Show.toString()
+        } else {
+            text + (if at > 0 { ", " } else { "" }) + x::Show.toString()
+        }
+        finish(text, count, named) => if count == 0 {
+            text
+        } else {
+            text + (if named { " }" } else { ")" })
+        }
     }
 }
 
 protocol Hashable: Eq {
     fn hash(self) -> UInt64
+
     // FNV-1a's offset mixed with the variant's index, and its step over
     // each field's hash.
     derive hash {
@@ -384,6 +398,7 @@ protocol Eq {
     fn eq(self, other: Self) -> Bool
     operator a == b => a.eq(b)
     operator a != b => !a.eq(b)
+
     // Field by field, stopping at the first that differs.
     derive eq {
         start => true

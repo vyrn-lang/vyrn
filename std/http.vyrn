@@ -107,7 +107,12 @@ impl Request {
 impl Response {
     /// A response whose body is the UTF-8 bytes of `body`.
     fn text(code: Int64, contentType: HeaderValue, body: String) -> Response {
-        return Response { status: code, contentType: contentType.copy(), headers: [], body: bytes(body) }
+        return Response {
+            status: code,
+            contentType: contentType.copy(),
+            headers: [],
+            body: bytes(body),
+        }
     }
 
     /// A response whose body is `body`, such as a file's bytes.
@@ -153,7 +158,9 @@ impl Response {
 }
 
 test "a header list repeats a name and is read in any case" {
-    let r = Response.text(200, "text/plain", "ok").with("Set-Cookie", "a=1").with("Set-Cookie", "b=2")
+    let r = Response.text(200, "text/plain", "ok")
+        .with("Set-Cookie", "a=1")
+        .with("Set-Cookie", "b=2")
     assertEq(r.headers.length, 2)
     assertEq(r.header("set-cookie") ?? "", "a=1")
     assertEq(r.header("etag") ?? "none", "none")
@@ -165,8 +172,16 @@ test "a header list repeats a name and is read in any case" {
 test "a body is bytes, and text only where it is UTF-8" {
     let r = Response.bytes(200, "image/png", [137, 80, 0])
     assertEq(r.body.length, 3)
-    assert(match r.bodyText() { Ok(_) => false, Err(_) => true })
-    let q = Request { method: "POST", path: "/", headers: ["accept": "text/html"], body: bytes("caf\u{e9}") }
+    assert(match r.bodyText() {
+        Ok(_) => false,
+        Err(_) => true,
+    })
+    let q = Request {
+        method: "POST",
+        path: "/",
+        headers: ["accept": "text/html"],
+        body: bytes("caf\u{e9}"),
+    }
     assertEq(q.bodyText() ?? "", "caf\u{e9}")
     assertEq(q.header("Accept") ?? "", "text/html")
 }

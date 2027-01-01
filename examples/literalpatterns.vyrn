@@ -14,7 +14,10 @@ type Shape = Dot | Sized | Named
 
 /// No `_`: the type lists its values.
 fn verb(m: Method) -> String {
-    return match m { "GET" => "read", "POST" => "write" }
+    return match m {
+        "GET" => "read",
+        "POST" => "write",
+    }
 }
 
 fn count(n: Int64) -> String {
@@ -45,16 +48,26 @@ fn key(n: Int64) -> String {
 
 /// The scrutinee is made here and released on every path.
 fn next(n: Int64) -> String {
-    return match key(n) { "k0" => "first", _ => key(n + 1) }
+    return match key(n) {
+        "k0" => "first",
+        _ => key(n + 1),
+    }
 }
 
 /// An arm may hand on the value the `match` reads.
 fn orDefault(s: consume String) -> String {
-    return match s { "" => "default", _ => s }
+    return match s {
+        "" => "default",
+        _ => s,
+    }
 }
 
 fn edge(b: UInt64) -> String {
-    return match b { 0 => "min", 18446744073709551615 => "max", _ => "between" }
+    return match b {
+        0 => "min",
+        18446744073709551615 => "max",
+        _ => "between",
+    }
 }
 
 fn four(o: Option<Int64>) -> Bool {
@@ -65,7 +78,16 @@ fn four(o: Option<Int64>) -> Bool {
 fn main() -> Int64 {
     print("\{verb("GET")} \{verb("POST")}")
     for n in [0, 2, 9, -1] { print(count(n)) }
-    for s in [Dot, Sized(0), Sized(2), Sized(9), Named("a", true), Named("a", false), Named("b", true), Named("c", false)] {
+    for s in [
+        Dot,
+        Sized(0),
+        Sized(2),
+        Sized(9),
+        Named("a", true),
+        Named("a", false),
+        Named("b", true),
+        Named("c", false),
+    ] {
         print(shape(s))
     }
     print("\{next(0)} \{next(3)}")
@@ -77,7 +99,10 @@ fn main() -> Int64 {
         _ => { print("other") }
     }
     if let "k1" = key(1) { print("one") }
-    let size: fn(Int64) -> String = n -> match n { 1 => "one", _ => "more" }
+    let size: fn(Int64) -> String = n -> match n {
+        1 => "one",
+        _ => "more",
+    }
     print("\{size(1)} \{size(2)}")
     return 0
 }

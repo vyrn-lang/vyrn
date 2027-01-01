@@ -1,6 +1,8 @@
 import { print } from "std/io"
 import { syntax } from "std/generator/syntax"
-import { parseInput, Sum, SumOp, SumValue, Value, ValueNum, ValueParen } from syntax("./sums.syntax")
+import {
+    parseInput, Sum, SumOp, SumValue, Value, ValueNum, ValueParen,
+} from syntax("./sums.syntax")
 
 fn answer(sum: Sum) -> Int64 {
     return match sum {

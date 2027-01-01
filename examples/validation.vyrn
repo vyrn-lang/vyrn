@@ -7,13 +7,28 @@ type Person = { name: String, age: Int64 }
 fn validatePerson(name: String, age: Int64) -> Validation<Person> {
     let mut issues: Array<Issue> = []
     if name.byteLength == 0 {
-        issues.push(Issue { path: "name", rule: "name.required", values: [:], text: Some("Name is required") })
+        issues.push(Issue {
+            path: "name",
+            rule: "name.required",
+            values: [:],
+            text: Some("Name is required"),
+        })
     }
     if age < 0 {
-        issues.push(Issue { path: "age", rule: "age.min", values: [:], text: Some("Age must be at least 0") })
+        issues.push(Issue {
+            path: "age",
+            rule: "age.min",
+            values: [:],
+            text: Some("Age must be at least 0"),
+        })
     }
     if age > 150 {
-        issues.push(Issue { path: "age", rule: "age.max", values: [:], text: Some("Age is implausible") })
+        issues.push(Issue {
+            path: "age",
+            rule: "age.max",
+            values: [:],
+            text: Some("Age is implausible"),
+        })
     }
     if issues.length > 0 {
         return Invalid(issues)

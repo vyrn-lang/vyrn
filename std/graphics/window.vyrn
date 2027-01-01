@@ -51,16 +51,38 @@ extern "window" fn vyrn_window_tell(id: Int64, what: Int32) -> Float64
 extern "window" fn vyrn_window_title(id: Int64, title: String) -> Bool
 extern "window" fn vyrn_window_full(id: Int64, on: Bool) -> Bool
 extern "window" fn vyrn_window_typing(id: Int64, on: Bool) -> Bool
-extern "window" fn vyrn_window_caret(id: Int64, x: Float64, y: Float64, w: Float64, h: Float64) -> Bool
+extern "window" fn vyrn_window_caret(
+    id: Int64,
+    x: Float64,
+    y: Float64,
+    w: Float64,
+    h: Float64,
+) -> Bool
 extern "window" fn vyrn_window_icon(id: Int64, pixels: Array<UInt32>, w: Int32, h: Int32) -> Bool
-extern "window" fn vyrn_window_next(wait: Int64, words: modify Array<Int64>, at: modify Array<Float64>) -> Int32
+extern "window" fn vyrn_window_next(
+    wait: Int64,
+    words: modify Array<Int64>,
+    at: modify Array<Float64>,
+) -> Int32
 extern "window" fn vyrn_window_text() -> Array<UInt8>
 extern "window" fn vyrn_window_path(i: Int64) -> Array<UInt8>
 extern "window" fn vyrn_window_pads() -> Bool
 extern "window" fn vyrn_window_rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool
 extern "window" fn vyrn_window_tilts(pad: Int64, on: Bool) -> Bool
-extern "window" fn vyrn_window_ask(id: Int64, what: Int32, kinds: String, at: String, many: Bool) -> Bool
-extern "window" fn vyrn_window_tray(pixels: Array<UInt32>, w: Int32, h: Int32, tip: String, entries: String) -> Bool
+extern "window" fn vyrn_window_ask(
+    id: Int64,
+    what: Int32,
+    kinds: String,
+    at: String,
+    many: Bool,
+) -> Bool
+extern "window" fn vyrn_window_tray(
+    pixels: Array<UInt32>,
+    w: Int32,
+    h: Int32,
+    tip: String,
+    entries: String,
+) -> Bool
 extern "window" fn vyrn_window_tray_menu(entries: String) -> Bool
 extern "window" fn vyrn_window_tray_end()
 extern "window" fn vyrn_window_cursor(shape: Int32) -> Bool
@@ -112,15 +134,26 @@ export type Focused = { export on: Bool }
 export type Themed = { export dark: Bool }
 
 /// The keys that change what others do. `system` is the Windows key, or Command on a Mac.
-export type Modifiers = { export shift: Bool, export control: Bool, export alt: Bool, export system: Bool }
+export type Modifiers = {
+    export shift: Bool,
+    export control: Bool,
+    export alt: Bool,
+    export system: Bool,
+}
 
 /// The place of a key, by what a US keyboard has there. These are the names of `KeyboardEvent.code`,
 /// and `"Unidentified"` is any other key. A comparison with a name that is not here does not compile.
-export type KeyPlace = String where value =~ "Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|(Control|Shift|Alt|Meta)(Left|Right)|Enter|Escape|Backspace|Tab|Space|Minus|Equal|Bracket(Left|Right)|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|CapsLock|PrintScreen|ScrollLock|Pause|Insert|Home|PageUp|Delete|End|PageDown|NumLock|Numpad([0-9]|Divide|Multiply|Subtract|Add|Enter|Decimal|Equal)|IntlBackslash|ContextMenu|Power|Unidentified"
+export type KeyPlace = String
+    where value =~ "Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Arrow(Left|Right|Up|Down)|(Control|Shift|Alt|Meta)(Left|Right)|Enter|Escape|Backspace|Tab|Space|Minus|Equal|Bracket(Left|Right)|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|CapsLock|PrintScreen|ScrollLock|Pause|Insert|Home|PageUp|Delete|End|PageDown|NumLock|Numpad([0-9]|Divide|Multiply|Subtract|Add|Enter|Decimal|Equal)|IntlBackslash|ContextMenu|Power|Unidentified"
 
 /// A key went down. `key` is what it means to this user, `"a"`, `"?"` or `"ArrowLeft"`, and `code` is
 /// its place. `again` is true for a key that is held.
-export type KeyDown = { export key: String, export code: KeyPlace, export with: Modifiers, export again: Bool }
+export type KeyDown = {
+    export key: String,
+    export code: KeyPlace,
+    export with: Modifiers,
+    export again: Bool,
+}
 
 /// A key went up.
 export type KeyUp = { export key: String, export code: KeyPlace, export with: Modifiers }
@@ -141,7 +174,13 @@ export type PointerKind = Mouse | Finger | Pen
 
 /// A mouse, a finger or a pen at a place. Each finger has an `id` of its own while it is down.
 /// `pressure` is 0 to 1, and 0.5 for a pressed button.
-export type Pointer = { export kind: PointerKind, export id: Int64, export x: Float64, export y: Float64, export pressure: Float64 }
+export type Pointer = {
+    export kind: PointerKind,
+    export id: Int64,
+    export x: Float64,
+    export y: Float64,
+    export pressure: Float64,
+}
 
 export type PointerMoved = { export pointer: Pointer }
 
@@ -155,7 +194,12 @@ export type PointerUp = { export pointer: Pointer, export button: Int64, export 
 export type PointerLeft = { export pointer: Pointer }
 
 /// The user scrolled at a place by lines to the right and down. A touchpad gives parts of a line.
-export type Scrolled = { export x: Float64, export y: Float64, export right: Float64, export down: Float64 }
+export type Scrolled = {
+    export x: Float64,
+    export y: Float64,
+    export right: Float64,
+    export down: Float64,
+}
 
 /// The user dropped the file of `path` on the window. A folder is one too.
 export type FileDropped = { export path: String, export x: Float64, export y: Float64 }
@@ -169,7 +213,8 @@ export type PadRemoved = { export pad: Int64 }
 
 /// A button of a gamepad, by its place on a pad of any maker. The four on the right are `"south"`,
 /// `"east"`, `"west"` and `"north"`, which are A, B, X and Y of an Xbox pad.
-export type PadButton = String where value =~ "south|east|west|north|back|guide|start|(left|right)-(stick|shoulder)|up|down|left|right|share|(left|right)-paddle-[12]|touchpad|other"
+export type PadButton = String
+    where value =~ "south|east|west|north|back|guide|start|(left|right)-(stick|shoulder)|up|down|left|right|share|(left|right)-paddle-[12]|touchpad|other"
 
 /// A direction of a stick, or a trigger.
 export type PadAxis = String where value =~ "(left|right)-[xy]|(left|right)-trigger|other"
@@ -182,13 +227,30 @@ export type PadPressed = { export pad: Int64, export button: PadButton, export d
 export type PadMoved = { export pad: Int64, export axis: PadAxis, export to: Float64 }
 
 /// A finger on the touchpad of a gamepad, at parts of its width and height.
-export type PadTouched = { export pad: Int64, export finger: Int64, export down: Bool, export x: Float64, export y: Float64, export pressure: Float64 }
+export type PadTouched = {
+    export pad: Int64,
+    export finger: Int64,
+    export down: Bool,
+    export x: Float64,
+    export y: Float64,
+    export pressure: Float64,
+}
 
 /// How a gamepad turns, in radians a second around its three axes.
-export type PadTurned = { export pad: Int64, export x: Float64, export y: Float64, export z: Float64 }
+export type PadTurned = {
+    export pad: Int64,
+    export x: Float64,
+    export y: Float64,
+    export z: Float64,
+}
 
 /// What pushes a gamepad along its three axes, in meters a second squared, gravity included.
-export type PadPushed = { export pad: Int64, export x: Float64, export y: Float64, export z: Float64 }
+export type PadPushed = {
+    export pad: Int64,
+    export x: Float64,
+    export y: Float64,
+    export z: Float64,
+}
 
 /// The answer to `askFiles`, `askSave` or `askFolder`: an empty list if the user cancelled.
 export type FilesChosen = { export paths: Array<String> }
@@ -199,9 +261,31 @@ export type NoFileDialog = {}
 /// The user chose the entry at place `entry` of the tray's menu. `on` is whether it is checked now.
 export type TrayChosen = { export entry: Int64, export on: Bool }
 
-export type WindowInput = Closed | Resized | Focused | Themed | KeyDown | KeyUp | Typed | Composing | PointerMoved
-| PointerDown | PointerUp | PointerLeft | Scrolled | FileDropped | TextDropped | PadAdded | PadRemoved | PadPressed
-| PadMoved | PadTouched | PadTurned | PadPushed | FilesChosen | NoFileDialog | TrayChosen
+export type WindowInput = Closed
+    | Resized
+    | Focused
+    | Themed
+    | KeyDown
+    | KeyUp
+    | Typed
+    | Composing
+    | PointerMoved
+    | PointerDown
+    | PointerUp
+    | PointerLeft
+    | Scrolled
+    | FileDropped
+    | TextDropped
+    | PadAdded
+    | PadRemoved
+    | PadPressed
+    | PadMoved
+    | PadTouched
+    | PadTurned
+    | PadPushed
+    | FilesChosen
+    | NoFileDialog
+    | TrayChosen
 
 /// What happened, and in which window: its `id()`, or 0 for the whole program.
 export type WindowEvent = { export window: Int64, export what: WindowInput }
@@ -216,17 +300,22 @@ export type TrayEntry = { export label: String, export checked: Option<Bool>, ex
 
 /// The names of `PadPressed` in SDL's order.
 let buttons: Array<PadButton> = [
-    "south", "east", "west", "north", "back", "guide", "start", "left-stick", "right-stick", "left-shoulder",
-    "right-shoulder", "up", "down", "left", "right", "share", "right-paddle-1", "left-paddle-1", "right-paddle-2",
+    "south", "east", "west", "north", "back", "guide", "start", "left-stick", "right-stick",
+    "left-shoulder",
+    "right-shoulder", "up", "down", "left", "right", "share", "right-paddle-1", "left-paddle-1",
+    "right-paddle-2",
     "left-paddle-2", "touchpad",
 ]
 
 /// The names of `PadMoved` in SDL's order.
-let axes: Array<PadAxis> = ["left-x", "left-y", "right-x", "right-y", "left-trigger", "right-trigger"]
+let axes: Array<PadAxis> = [
+    "left-x", "left-y", "right-x", "right-y", "left-trigger", "right-trigger",
+]
 
 /// The values of `PointerShape` in SDL's order.
 let shapes: Array<String> = [
-    "default", "text", "wait", "crosshair", "progress", "nwse-resize", "nesw-resize", "ew-resize", "ns-resize",
+    "default", "text", "wait", "crosshair", "progress", "nwse-resize", "nesw-resize", "ew-resize",
+    "ns-resize",
     "move", "not-allowed", "pointer",
 ]
 
@@ -249,7 +338,10 @@ export to "std/graphics/scene" fn keepWindow(id: Int64, on: Bool) { vyrn_window_
 /// How many pixels the inside of the window `id` is wide and high.
 export to "std/graphics/scene" fn pixelsOf(id: Int64) -> (Int64, Int64) {
     let scale = vyrn_window_tell(id, 2)
-    return (Int64(vyrn_window_tell(id, 0) * scale + 0.5), Int64(vyrn_window_tell(id, 1) * scale + 0.5))
+    return (
+        Int64(vyrn_window_tell(id, 0) * scale + 0.5),
+        Int64(vyrn_window_tell(id, 1) * scale + 0.5)
+    )
 }
 
 /// How bright white is on the screen of the window `id`, and how many times brighter it can be. Both
@@ -263,7 +355,12 @@ export to "std/graphics/scene" fn windowReason() -> String { return why() }
 
 impl Window {
     /// A window titled `title`, whose inside is `wide` by `high` units. The window appears with its first picture.
-    fn open(title: String, wide: Int64 where value > 0, high: Int64 where value > 0, resizable: Bool = true) -> Result<Window, WindowError> {
+    fn open(
+        title: String,
+        wide: Int64 where value > 0,
+        high: Int64 where value > 0,
+        resizable: Bool = true,
+    ) -> Result<Window, WindowError> {
         let ready = vyrn_window_start()
         if ready == 0 {
             return Err(NoWindowLibrary {})
@@ -373,7 +470,12 @@ impl Owned for Tray {
 impl Tray {
     /// Shows an icon of `0xAARRGGBB` pixels in rows of `wide`, with `tip` for a pointer that rests on
     /// it and a menu of `entries`. On Linux it needs GTK 3 and the library of app indicators.
-    fn open(pixels: Array<UInt32>, wide: Int64 where value > 0, tip: String, entries: Array<TrayEntry>) -> Result<Tray, WindowError> {
+    fn open(
+        pixels: Array<UInt32>,
+        wide: Int64 where value > 0,
+        tip: String,
+        entries: Array<TrayEntry>,
+    ) -> Result<Tray, WindowError> {
         let ready = vyrn_window_start()
         if ready == 0 {
             return Err(NoWindowLibrary {})
@@ -381,14 +483,22 @@ impl Tray {
         if ready < 0 {
             return Err(NoScreen { why: why() })
         }
-        if !vyrn_window_tray(pixels, Int32(wide), Int32(pixels.length / wide), tip, marked(entries)) {
+        if !vyrn_window_tray(
+            pixels,
+            Int32(wide),
+            Int32(pixels.length / wide),
+            tip,
+            marked(entries),
+        ) {
             return Err(WindowRefused { why: why() })
         }
         return Ok(Tray { shown: true })
     }
 
     /// Gives the menu other entries.
-    fn setEntries(self, entries: Array<TrayEntry>) -> Bool { return vyrn_window_tray_menu(marked(entries)) }
+    fn setEntries(self, entries: Array<TrayEntry>) -> Bool {
+        return vyrn_window_tray_menu(marked(entries))
+    }
 }
 
 /// Adds gamepads to `windowEvents` from here on, first a `PadAdded` for each connected one.
@@ -401,7 +511,9 @@ export fn rumble(pad: Int64, heavy: Float64, light: Float64, time: Duration) -> 
 
 /// Turns the events `PadTurned` and `PadPushed` of gamepad `pad` on or off. It is false for a pad
 /// without motion sensors.
-export fn setMotion(pad: Int64, on: Bool) -> Bool { return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on) }
+export fn setMotion(pad: Int64, on: Bool) -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on)
+}
 
 /// What happened in the program's windows since the last call. If nothing did, it waits for up
 /// to `within`, and without one until something does. Of moves and sizes that follow each other
@@ -457,15 +569,35 @@ fn replaces(next: WindowEvent, last: WindowEvent) -> Bool {
 
 /// The event of `kind` (`window.h`).
 fn inputOf(kind: Int64, words: Array<Int64>, at: Array<Float64>) -> WindowInput {
-    let text = if kind >= 5 && kind <= 8 || kind >= 14 && kind <= 16 { String.fromBytesOr(vyrn_window_text(), "") } else { "" }
-    let pointer = Pointer { kind: if words[2] == 0 { Mouse {} } else if words[2] == 1 { Finger {} } else { Pen {} }, id: words[1], x: at[0], y: at[1], pressure: at[2] }
-    let with = Modifiers { shift: words[3] & 1 != 0, control: words[3] & 2 != 0, alt: words[3] & 4 != 0, system: words[3] & 8 != 0 }
+    let text = if kind >= 5 && kind <= 8 || kind >= 14 && kind <= 16 {
+        String.fromBytesOr(vyrn_window_text(), "")
+    } else {
+        ""
+    }
+    let pointer = Pointer {
+        kind: if words[2] == 0 { Mouse {} } else if words[2] == 1 { Finger {} } else { Pen {} },
+        id: words[1],
+        x: at[0],
+        y: at[1],
+        pressure: at[2],
+    }
+    let with = Modifiers {
+        shift: words[3] & 1 != 0,
+        control: words[3] & 2 != 0,
+        alt: words[3] & 4 != 0,
+        system: words[3] & 8 != 0,
+    }
     return match kind {
         1 => Closed {},
         2 => Resized { wide: at[0], high: at[1], scale: at[2] },
         3 => Focused { on: words[1] != 0 },
         4 => Themed { dark: words[1] != 0 },
-        5 => KeyDown { key: keyOf(words[1], text), code: codeOf(words[1]), with: with, again: words[4] != 0 },
+        5 => KeyDown {
+            key: keyOf(words[1], text),
+            code: codeOf(words[1]),
+            with: with,
+            again: words[4] != 0,
+        },
         6 => KeyUp { key: keyOf(words[1], text), code: codeOf(words[1]), with: with },
         7 => Typed { text: text },
         8 => Composing { text: text },
@@ -478,9 +610,20 @@ fn inputOf(kind: Int64, words: Array<Int64>, at: Array<Float64>) -> WindowInput 
         15 => TextDropped { text: text, x: at[0], y: at[1] },
         16 => PadAdded { pad: words[1], name: text },
         17 => PadRemoved { pad: words[1] },
-        18 => PadPressed { pad: words[1], button: named(buttons, words[2]) ?? "other", down: words[3] != 0 },
+        18 => PadPressed {
+            pad: words[1],
+            button: named(buttons, words[2]) ?? "other",
+            down: words[3] != 0,
+        },
         19 => PadMoved { pad: words[1], axis: named(axes, words[2]) ?? "other", to: at[0] },
-        20 => PadTouched { pad: words[1], finger: words[2], down: words[3] != 0, x: at[0], y: at[1], pressure: at[2] },
+        20 => PadTouched {
+            pad: words[1],
+            finger: words[2],
+            down: words[3] != 0,
+            x: at[0],
+            y: at[1],
+            pressure: at[2],
+        },
         21 => tilted(words, at),
         22 => if words[1] < 0 { NoFileDialog {} } else { FilesChosen { paths: chosen(words[1]) } },
         _ => TrayChosen { entry: words[1], on: words[2] != 0 },
@@ -516,19 +659,24 @@ let places: Array<KeyPlace> = [
     "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL",
     "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX",
     "KeyY", "KeyZ", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8",
-    "Digit9", "Digit0", "Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal", "BracketLeft",
+    "Digit9", "Digit0", "Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal",
+    "BracketLeft",
     "BracketRight", "Backslash", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period",
     "Slash", "CapsLock", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
     "PrintScreen", "ScrollLock", "Pause", "Insert", "Home", "PageUp", "Delete", "End", "PageDown",
     "ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "NumLock", "NumpadDivide", "NumpadMultiply",
-    "NumpadSubtract", "NumpadAdd", "NumpadEnter", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5",
+    "NumpadSubtract", "NumpadAdd", "NumpadEnter", "Numpad1", "Numpad2", "Numpad3", "Numpad4",
+    "Numpad5",
     "Numpad6", "Numpad7", "Numpad8", "Numpad9", "Numpad0", "NumpadDecimal", "IntlBackslash",
     "ContextMenu", "Power", "NumpadEqual", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20",
     "F21", "F22", "F23", "F24",
 ]
 
 /// The keys from usage 224 on.
-let sides: Array<KeyPlace> = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight"]
+let sides: Array<KeyPlace> = [
+    "ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight",
+    "MetaRight",
+]
 
 /// The place of the key of USB usage `usage`.
 fn codeOf(usage: Int64) -> KeyPlace {
@@ -546,13 +694,17 @@ fn keyOf(usage: Int64, text: String) -> String {
         return code.replace("Left", "").replace("Right", "")
     }
     if usage >= 84 && usage < 100 || usage == 103 {
-        return ["/", "*", "-", "+", "Enter", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", "", "", "", "="][usage - 84]
+        return [
+            "/", "*", "-", "+", "Enter", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", "",
+            "", "", "=",
+        ][usage - 84]
     }
     return code
 }
 
 /// The shape of a pointer, by its name in CSS.
-export type PointerShape = String where value =~ "default|text|wait|crosshair|progress|nwse-resize|nesw-resize|ew-resize|ns-resize|move|not-allowed|pointer"
+export type PointerShape = String
+    where value =~ "default|text|wait|crosshair|progress|nwse-resize|nesw-resize|ew-resize|ns-resize|move|not-allowed|pointer"
 
 /// Gives the pointer the shape `shape`.
 export fn setPointerShape(shape: PointerShape) -> Bool {
@@ -579,16 +731,28 @@ export fn pastedText() -> String {
 
 test "a gamepad, a dialog and the tray arrive as events" {
     let none = [0.0, 0.0, 0.0]
-    assertEq("\{inputOf(18, [0, 3, 9, 1], none)}", "PadPressed { pad: 3, button: left-shoulder, down: true }")
-    assertEq("\{inputOf(18, [0, 3, 25, 0], none)}", "PadPressed { pad: 3, button: other, down: false }")
-    assertEq("\{inputOf(19, [0, 3, 5, 0], [0.5, 0.0, 0.0])}", "PadMoved { pad: 3, axis: right-trigger, to: 0.5 }")
+    assertEq(
+        "\{inputOf(18, [0, 3, 9, 1], none)}",
+        "PadPressed { pad: 3, button: left-shoulder, down: true }",
+    )
+    assertEq(
+        "\{inputOf(18, [0, 3, 25, 0], none)}",
+        "PadPressed { pad: 3, button: other, down: false }",
+    )
+    assertEq(
+        "\{inputOf(19, [0, 3, 5, 0], [0.5, 0.0, 0.0])}",
+        "PadMoved { pad: 3, axis: right-trigger, to: 0.5 }",
+    )
     assertEq("\{inputOf(21, [0, 3, 1, 0], none)}", "PadTurned { pad: 3, x: 0.0, y: 0.0, z: 0.0 }")
     assertEq("\{inputOf(22, [2, -1, 0, 0], none)}", "NoFileDialog")
     assertEq("\{inputOf(23, [0, 3, 1, 0], none)}", "TrayChosen { entry: 3, on: true }")
 }
 
 test "names with a tab or an end of line stay one entry" {
-    assertEq(listed([FileKind { name: "All\tfiles", endings: ["png", "jpg"] }]), "All files\tpng;jpg\n")
+    assertEq(
+        listed([FileKind { name: "All\tfiles", endings: ["png", "jpg"] }]),
+        "All files\tpng;jpg\n",
+    )
     let on = TrayEntry { label: "Sound\non", checked: Some(true), enabled: true }
     let rule = TrayEntry { label: "", checked: None, enabled: true }
     let grey = TrayEntry { label: "Quit", checked: None, enabled: false }

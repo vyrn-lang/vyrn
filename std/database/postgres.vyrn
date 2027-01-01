@@ -31,14 +31,16 @@ import { base64DecodeBytes, base64Encode } from "std/encoding"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/sockets"
 import {
-    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
+    SqlOffline,
     SqlQuery, SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/database/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/database/pool"
 import { join, timeout } from "std/task"
 import { monotonic } from "std/time"
 import {
-    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire, parseAddress, textOf,
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
+    parseAddress, textOf,
 } from "std/database/connection"
 
 /// One message of the server: its kind and where its body stands in `came`.
@@ -46,7 +48,10 @@ type Message = { kind: UInt8, from: Int64, to: Int64 }
 
 /// `r`, whose failure is one of the database.
 fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
-    return match r { Ok(x) => Ok(x), Err(e) => Err(SqlOffline(e.toString())) }
+    return match r {
+        Ok(x) => Ok(x),
+        Err(e) => Err(SqlOffline(e.toString())),
+    }
 }
 
 fn putInt32(out: modify Array<UInt8>, n: Int64) {
@@ -143,7 +148,7 @@ fn refusal(b: Array<UInt8>, m: Message) -> SqlError {
             'D' => {
                 detail = s
             }
-            _ => {}
+            _ => {},
         }
     }
     if detail != "" {
@@ -203,7 +208,15 @@ fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
             return SqlFloat(x)
         }
         let huge = 1.0e308 * 10.0
-        return SqlFloat(if s == "Infinity" { huge } else if s == "-Infinity" { 0.0 - huge } else { huge - huge })
+        return SqlFloat(
+            if s == "Infinity" {
+                huge
+            } else if s == "-Infinity" {
+                0.0 - huge
+            } else {
+                huge - huge
+            },
+        )
     }
     return SqlText(s)
 }
@@ -404,7 +417,10 @@ fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
         return Err(SqlRefused { code: "22021", why: "the SQL holds a zero byte" })
     }
     if q.values.length > 65535 {
-        return Err(SqlRefused { code: "54000", why: "the query sends \{q.values.length} values, and 65535 is the most" })
+        return Err(SqlRefused {
+            code: "54000",
+            why: "the query sends \{q.values.length} values, and 65535 is the most",
+        })
     }
     let outside = line.state == 'I'
     let key = keyOf(q, text)
@@ -472,7 +488,12 @@ fn saltedOnce(password: String, salt: Array<UInt8>, turns: Int64) -> Array<UInt8
 /// signature that the server has to know.
 type Proof = { says: String, server: Array<UInt8> }
 
-fn proof(user: String, password: String, nonce: String, challenge: String) -> Result<Proof, SqlError> {
+fn proof(
+    user: String,
+    password: String,
+    nonce: String,
+    challenge: String,
+) -> Result<Proof, SqlError> {
     let mut joint = ""
     let mut salt: Array<UInt8> = []
     let mut turns = 0
@@ -486,7 +507,11 @@ fn proof(user: String, password: String, nonce: String, challenge: String) -> Re
         }
     }
     // A server that asks for more turns than any sets only holds the client up.
-    if !joint.startsWith(nonce) || joint.byteLength == nonce.byteLength || salt.length == 0 || turns < 1 || turns > 1000000 {
+    if !joint.startsWith(nonce)
+            || joint.byteLength == nonce.byteLength
+            || salt.length == 0
+            || turns < 1
+            || turns > 1000000 {
         return Err(SqlOffline("the server's login message is not SCRAM-SHA-256"))
     }
     let salted = saltedOnce(password, salt, turns)
@@ -541,7 +566,9 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
             3 => {
                 let open = !isLocal(p.host) && !line.wire.isEncrypted()
                 if open {
-                    return Err(SqlOffline("the server asks for the password itself, and the connection is not encrypted"))
+                    return Err(SqlOffline(
+                        "the server asks for the password itself, and the connection is not encrypted",
+                    ))
                 }
                 putText(out, p.password)
             }
@@ -567,7 +594,11 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
             }
             12 => {
                 let said = textOf(line.came.bytes, m.from + 4, m.to)
-                let shown = if said.startsWith("v=") { base64DecodeBytes(said.substring(2)) ?? [] } else { [] }
+                let shown = if said.startsWith("v=") {
+                    base64DecodeBytes(said.substring(2)) ?? []
+                } else {
+                    []
+                }
                 if server.length == 0 || !timingSafeEqual(shown, server) {
                     return Err(SqlOffline("the server did not prove that it knows the password"))
                 }
@@ -576,7 +607,9 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
             }
             _ => {
                 let way = if kind == 5 { "MD5" } else { "way number \{kind}" }
-                return Err(SqlOffline("the server asks for a login by \{way}, and this driver knows SCRAM-SHA-256 and a password"))
+                return Err(SqlOffline(
+                    "the server asks for a login by \{way}, and this driver knows SCRAM-SHA-256 and a password",
+                ))
             }
         }
         ended(out, at)
@@ -589,7 +622,13 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
 fn entered(p: consume Place) -> Result<Line, SqlError> {
     let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
     let wire = await secured(online(await openWire(at, p.port))?, p)?
-    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: Duration.nanos(0) }
+    let mut line = Line {
+        wire: wire,
+        came: Inbox.empty(),
+        known: [:],
+        state: 0,
+        used: Duration.nanos(0),
+    }
     let mut out: Array<UInt8> = []
     putInt32(out, 0)
     putInt32(out, 196608)
@@ -622,7 +661,9 @@ fn secured(wire: consume any Wire, p: Place) -> Result<any Wire, SqlError> {
         return online(await wire.encrypted(p.host, p.roots))
     }
     if p.encrypted == "always" {
-        return Err(SqlOffline("the server at \{p.host} does not encrypt; add `?sslmode=disable` to the address to send everything in the open"))
+        return Err(SqlOffline(
+            "the server at \{p.host} does not encrypt; add `?sslmode=disable` to the address to send everything in the open",
+        ))
     }
     return Ok(wire)
 }
@@ -634,9 +675,15 @@ fn placed(address: String, roots: String) -> Result<Place, String> {
     if a.user == "" {
         return Err("the address names no user before its `@`")
     }
-    let site = match a.asks["host"] { Some(h) => h.copy(), None => a.host.copy() }
+    let site = match a.asks["host"] {
+        Some(h) => h.copy(),
+        None => a.host.copy(),
+    }
     let host = if site == "" { "localhost" } else { site }
-    let mode = match a.asks["sslmode"] { Some(m) => m.copy(), None => "" }
+    let mode = match a.asks["sslmode"] {
+        Some(m) => m.copy(),
+        None => "",
+    }
     let Some(encrypted) = encryptedBy(mode, host) else {
         return Err("the address has the unknown sslmode `\{mode}`")
     }
@@ -662,7 +709,10 @@ impl Speaks for Postgres {
     }
 
     fn enter(consume self, place: consume Place) -> Result<Line, Fault> {
-        return match await entered(place) { Ok(l) => Ok(l), Err(e) => Err(faultOf(e)) }
+        return match await entered(place) {
+            Ok(l) => Ok(l),
+            Err(e) => Err(faultOf(e)),
+        }
     }
 
     fn works(self, line: modify Line) -> Bool {
@@ -728,18 +778,42 @@ impl Database for Postgres {
 test "a login proves the password as RFC 7677 shows" {
     let nonce = "rOprNGfwEbeRWgbNEkqO"
     let joint = nonce + "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
-    let p = proof("user", "pencil", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
+    let p = proof(
+        "user",
+        "pencil",
+        nonce,
+        "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+    ) ?? Proof { says: "", server: [] }
     assertEq(p.says, "c=biws,r=\{joint},p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=")
     assertEq(base64Encode(p.server), "6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=")
     // A server that answers another client's number, or adds nothing to it.
-    assert(!proof("user", "pencil", nonce, "r=x\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
-    assert(!proof("user", "pencil", nonce, "r=\{nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess())
+    assert(
+        !proof(
+            "user",
+            "pencil",
+            nonce,
+            "r=x\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+        ).isSuccess(),
+    )
+    assert(
+        !proof("user", "pencil", nonce, "r=\{nonce},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096").isSuccess(),
+    )
     // The next login with this salt takes the kept hash, and another password none of it.
     assertEq(salteds.length, 1)
-    let again = proof("user", "pencil", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
+    let again = proof(
+        "user",
+        "pencil",
+        nonce,
+        "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+    ) ?? Proof { says: "", server: [] }
     assertEq(again.says, p.says)
     assertEq(salteds.length, 1)
-    let other = proof("user", "pen", nonce, "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096") ?? Proof { says: "", server: [] }
+    let other = proof(
+        "user",
+        "pen",
+        nonce,
+        "r=\{joint},s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096",
+    ) ?? Proof { says: "", server: [] }
     assert(other.says != p.says)
     assertEq(salteds.length, 2)
 }
@@ -752,10 +826,19 @@ fn shown(address: String) -> String {
 }
 
 test "an address names the place" {
-    assertEq(shown("postgres://ada:p%40ss:w@db.example:6000/app"), "ada|p@ss:w|db.example|6000|app|always")
+    assertEq(
+        shown("postgres://ada:p%40ss:w@db.example:6000/app"),
+        "ada|p@ss:w|db.example|6000|app|always",
+    )
     assertEq(shown("postgresql://ada@localhost"), "ada||localhost|5432|ada|never")
-    assertEq(shown("postgres://ada@[::1]:6000/app?x=1&sslmode=prefer"), "ada||::1|6000|app|possible")
-    assertEq(shown("postgres://ada@/app?host=/run/postgresql"), "ada||/run/postgresql|5432|app|never")
+    assertEq(
+        shown("postgres://ada@[::1]:6000/app?x=1&sslmode=prefer"),
+        "ada||::1|6000|app|possible",
+    )
+    assertEq(
+        shown("postgres://ada@/app?host=/run/postgresql"),
+        "ada||/run/postgresql|5432|app|never",
+    )
     assertEq(shown("postgres://ada@h/app?sslmode=disable"), "ada||h|5432|app|never")
     assertEq(shown("postgres://h/app"), "the address names no user before its `@`")
 }

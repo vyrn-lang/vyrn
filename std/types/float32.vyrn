@@ -18,7 +18,16 @@ impl Float32 {
 }
 
 test "single precision rounds once, not twice" {
-    assertEq(match Float32.parse("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
-    assertEq(match Float32.parse("1e40") { Some(v) => v.toString(), None => "None" }, "inf")
-    assertEq(match Float32.parse("1e-50") { Some(v) => v.toString(), None => "None" }, "0.0")
+    assertEq(match Float32.parse("0.1") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "0.1")
+    assertEq(match Float32.parse("1e40") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "inf")
+    assertEq(match Float32.parse("1e-50") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "0.0")
 }

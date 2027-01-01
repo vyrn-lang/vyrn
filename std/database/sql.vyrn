@@ -166,7 +166,11 @@ impl SqlQuery {
 /// `items` with a comma between each two, for `IN (\{listed(ids)})` or a list
 /// of columns. An empty list is `NULL`, which `IN` finds nothing in.
 export fn listed<T: ToSql>(items: Array<T>) -> SqlQuery {
-    let mut out = SqlQuery { text: if items.length == 0 { "NULL" } else { "" }, places: [], values: [] }
+    let mut out = SqlQuery {
+        text: if items.length == 0 { "NULL" } else { "" },
+        places: [],
+        values: [],
+    }
     for i in 0..items.length {
         if i > 0 {
             out.text = out.text + ", "
@@ -328,15 +332,26 @@ export type Rows = {
 
 /// The answer of a database: `cells` holds each row's values, one row after
 /// another, as many as there are `columns`.
-export to "std/database/sqlite", "std/database/postgres", "std/database/mysql" fn answered(columns: consume Array<String>, cells: consume Array<SqlValue>, changed: Int64) -> Rows {
+export to "std/database/sqlite", "std/database/postgres", "std/database/mysql" fn answered(
+    columns: consume Array<String>,
+    cells: consume Array<SqlValue>,
+    changed: Int64,
+) -> Rows {
     return Rows { columns: columns, cells: cells, changed: changed }
 }
 
 /// The refusal, with the database's `code`, of a query whose SQL has `places` for a
 /// value where its holes give `values`: a place that the text writes itself would
 /// take the value of the next hole, and a hole inside quotes gives none.
-export to "std/database/sqlite", "std/database/mysql" fn misplaced(code: consume String, places: Int64, values: Int64) -> SqlError {
-    return SqlRefused { code: code, why: "the SQL has a place for \{places} values and holes for \{values}: write each value as a hole, outside quotes, and no `?`" }
+export to "std/database/sqlite", "std/database/mysql" fn misplaced(
+    code: consume String,
+    places: Int64,
+    values: Int64,
+) -> SqlError {
+    return SqlRefused {
+        code: code,
+        why: "the SQL has a place for \{places} values and holes for \{values}: write each value as a hole, outside quotes, and no `?`",
+    }
 }
 
 impl Length for Rows {
@@ -495,7 +510,9 @@ gen fn takeOf(t: TypeCode, node: Int64, iface: ModuleInterface) -> Code {
 /// ```
 export gen fn row(t: TypeCode, iface: ModuleInterface) -> Code {
     if t.info.schema.base != "record" {
-        panic("std/database/sql: `@row` sits on `\{t.info.name}`, which is no record type. Its fields are the columns, so annotate a record.")
+        panic(
+            "std/database/sql: `@row` sits on `\{t.info.name}`, which is no record type. Its fields are the columns, so annotate a record.",
+        )
     }
     let n = name(t.info.name)
     let mut names: Array<Code> = []
@@ -526,8 +543,14 @@ test "a value stays out of the text" {
     // PostgreSQL reads a `$1` of the text as the first hole again.
     assertEq(sql"SELECT $1 + \{1}".marked("$", true), "SELECT $1 + $1")
     let both = sql"\{q} OR \{true} LIMIT \{Some(3)}"
-    assertEq(both.marked("?", true), "SELECT * FROM users WHERE name = ?1 AND age >= ?2 OR ?3 LIMIT ?4")
-    assertEq(sql"\{sqlName("a\"b")} IN (\{listed([1, 2])})".marked("?", true), "\"a\"\"b\" IN (?1, ?2)")
+    assertEq(
+        both.marked("?", true),
+        "SELECT * FROM users WHERE name = ?1 AND age >= ?2 OR ?3 LIMIT ?4",
+    )
+    assertEq(
+        sql"\{sqlName("a\"b")} IN (\{listed([1, 2])})".marked("?", true),
+        "\"a\"\"b\" IN (?1, ?2)",
+    )
 }
 
 fn people() -> Rows {
@@ -543,13 +566,17 @@ impl FromRow for Person {
     fn columns() -> Array<String> {
         return ["id", "email"]
     }
+
     fn fromRow(r: modify RowReader) -> Result<Person, SqlError> {
         return Ok(Person { id: r.take<Int64>()?, email: r.take<Option<String>>()? })
     }
 }
 
 fn said<T>(r: consume Result<T, SqlError>) -> String {
-    return match r { Ok(_) => "", Err(e) => e.toString() }
+    return match r {
+        Ok(_) => "",
+        Err(e) => e.toString(),
+    }
 }
 
 test "rows are read by the names of their columns" {
@@ -562,6 +589,12 @@ test "rows are read by the names of their columns" {
 }
 
 test "an answer of another shape says so" {
-    assertEq(said(answered(["id"], [SqlInt(7)], 0).records<Person>()), "the query answers no column `email`")
-    assertEq(said(answered(["n"], [SqlText("7")], 0).value<Int64>()), "column `n`: text is not an Int64")
+    assertEq(
+        said(answered(["id"], [SqlInt(7)], 0).records<Person>()),
+        "the query answers no column `email`",
+    )
+    assertEq(
+        said(answered(["n"], [SqlText("7")], 0).value<Int64>()),
+        "column `n`: text is not an Int64",
+    )
 }

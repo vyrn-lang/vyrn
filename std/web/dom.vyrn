@@ -62,7 +62,12 @@ fn firedBy(report: String) -> Fired {
             path.push(i)
         }
     }
-    return Fired { event: reportText(parts, "event"), path: path, bubbles: isSet(parts, "bubbles"), parts: parts }
+    return Fired {
+        event: reportText(parts, "event"),
+        path: path,
+        bubbles: isSet(parts, "bubbles"),
+        parts: parts,
+    }
 }
 
 /// Makes `next` the view and returns the ops that take the page to it, as JSON. A
@@ -167,14 +172,23 @@ fn hear(what: String) {
 
 test "an event climbs from its element, and `stopEvent` and `preventDefault` say how it ends" {
     heard = ""
-    let ops = patchView(el("div", [on("input", onInput(e -> hear("div \{e.value}"))), on("focus", onPlain(() -> hear("focus")))], [
-        el("p", [on("input", onInput(e -> hear("a \{e.value}")))], [text("a")]),
-        el("p", [on("input", onInput(e -> {
-            stopEvent()
-            preventDefault()
-            hear("b")
-        }))], [text("b")]),
-    ]))
+    let ops = patchView(
+        el(
+            "div",
+            [
+                on("input", onInput(e -> hear("div \{e.value}"))),
+                on("focus", onPlain(() -> hear("focus"))),
+            ],
+            [
+                el("p", [on("input", onInput(e -> hear("a \{e.value}")))], [text("a")]),
+                el("p", [on("input", onInput(e -> {
+                    stopEvent()
+                    preventDefault()
+                    hear("b")
+                }))], [text("b")]),
+            ],
+        ),
+    )
     assert(ops.startsWith("[{\"OpReplace\":[[],{\"El\":[\"div\",[{\"On\":\"input\"},"))
     assertEq(fireEvent("event=input&path=0&bubbles=true&value=x"), false)
     assertEq(heard, "a x;div x;")
@@ -191,7 +205,14 @@ test "an event climbs from its element, and `stopEvent` and `preventDefault` say
 
 test "a subscription runs under the name the host got" {
     heard = ""
-    assertEq(subscribeTo([every(Duration.millis(10), () -> hear("tick")), keydown("Escape", e -> hear(e.key)), every(Duration.millis(10), () -> hear("tock"))]), "[\"every:10\",\"keydown:Escape\",\"every:10\"]")
+    assertEq(
+        subscribeTo([
+            every(Duration.millis(10), () -> hear("tick")),
+            keydown("Escape", e -> hear(e.key)),
+            every(Duration.millis(10), () -> hear("tock")),
+        ]),
+        "[\"every:10\",\"keydown:Escape\",\"every:10\"]",
+    )
     assertEq(fireEvent("event=every%3A10&path="), false)
     assertEq(fireEvent("event=keydown%3AEscape&path=&key=Escape"), false)
     assertEq(heard, "tick;tock;Escape;")

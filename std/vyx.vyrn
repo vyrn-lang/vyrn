@@ -310,7 +310,11 @@ fn vyxFind(ba: Array<UInt8>, needle: Array<UInt8>, from: Int64) -> Int64 {
 }
 
 /// The index of the LAST occurrence of `needle` in `ba` at or after `from`, or -1.
-export to "./vyx.editor" fn vyxFindLast(ba: Array<UInt8>, needle: Array<UInt8>, from: Int64) -> Int64 {
+export to "./vyx.editor" fn vyxFindLast(
+    ba: Array<UInt8>,
+    needle: Array<UInt8>,
+    from: Int64,
+) -> Int64 {
     let mut found = 0 - 1
     let mut at = vyxFind(ba, needle, from)
     while at >= 0 {
@@ -377,7 +381,11 @@ export to "std/vyx/hints" fn vyxAttrText(a: vx.VyxAttr) -> String {
 export to "std/vyx/hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxSpan {
     return match a.value {
         Some(v) => vyxSpanAt(ba, v.start + 1, v.end - 1),
-        None => VyxSpan { text: "", line: vyxLineAt(ba, a.name.start), col: vyxColAt(ba, a.name.start) },
+        None => VyxSpan {
+            text: "",
+            line: vyxLineAt(ba, a.name.start),
+            col: vyxColAt(ba, a.name.start),
+        },
     }
 }
 
@@ -396,11 +404,24 @@ type VNFill = { slot: String, node: Array<VyxFlow> }
 
 type VNHole = {}
 
-type VNElem = { tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64 }
+type VNElem = {
+    tag: String,
+    isComp: Bool,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+}
 
 type VNIf = { conds: Array<VyxSpan>, bodies: Array<VyxBody>, elseBody: VyxBody, hasElse: Bool }
 
-type VNFor = { binder: String, iter: VyxSpan, key: VyxSpan, body: Array<VyxFlow>, line: Int64, col: Int64 }
+type VNFor = {
+    binder: String,
+    iter: VyxSpan,
+    key: VyxSpan,
+    body: Array<VyxFlow>,
+    line: Int64,
+    col: Int64,
+}
 
 /// The control flow of a template, which the grouping pass makes of the written tree
 /// and the emitter walks: the tree holds a `v-if` chain as siblings, and a directive as
@@ -525,6 +546,7 @@ fn vyxFaultCol(o: vx.VyxOutline, ba: Array<UInt8>, line: Int64, col: Int64) -> I
     }
     return 1
 }
+
 /// A finding at `line` and `col` of `file`.
 fn vyxErrAt(file: String, line: Int64, col: Int64, message: String) -> VyxErr {
     return VyxErr { file: Some(file.copy()), line: line, col: col, message: message.copy() }
@@ -535,7 +557,13 @@ fn vyxErrAt(file: String, line: Int64, col: Int64, message: String) -> VyxErr {
 export to "./vyx.editor" fn vyxOutlineOf(source: String) -> vx.VyxOutline {
     return match vx.parseVyxOutline(source) {
         Ok(outline) => outline,
-        Err(errors) => vx.VyxOutline { script: None, template: None, style: None, start: 0, end: 0 },
+        Err(errors) => vx.VyxOutline {
+            script: None,
+            template: None,
+            style: None,
+            start: 0,
+            end: 0,
+        },
     }
 }
 
@@ -607,7 +635,11 @@ fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
                 match kids.close {
                     Some(c) => {
                         if c.name.text != e.tag.text {
-                            return Some(vyxRow(src.path, line, vx.TagMismatch(e.tag.text.copy(), c.name.text.copy())))
+                            return Some(vyxRow(
+                                src.path,
+                                line,
+                                vx.TagMismatch(e.tag.text.copy(), c.name.text.copy()),
+                            ))
                         }
                     }
                     None => {
@@ -629,7 +661,14 @@ fn vyxDir(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
     for a in attrs {
         if vyxEvt(a) == false && a.name.text == name {
             let v = vyxAttrValue(ba, a)
-            return VyxDir { found: true, value: consume v.text, dyn: vyxDyn(a), bare: vyxBare(a), line: v.line, col: v.col }
+            return VyxDir {
+                found: true,
+                value: consume v.text,
+                dyn: vyxDyn(a),
+                bare: vyxBare(a),
+                line: v.line,
+                col: v.col,
+            }
         }
     }
     return VyxDir { found: false, value: "", dyn: false, bare: false, line: 0, col: 0 }
@@ -637,11 +676,19 @@ fn vyxDir(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
 
 /// `attrs` without the structural directives, without `key` when `dropKey` and
 /// without `slot` when `dropSlot`.
-fn vyxStripDirectives(attrs: Array<vx.VyxAttr>, dropKey: Bool, dropSlot: Bool) -> Array<vx.VyxAttr> {
+fn vyxStripDirectives(
+    attrs: Array<vx.VyxAttr>,
+    dropKey: Bool,
+    dropSlot: Bool,
+) -> Array<vx.VyxAttr> {
     let mut out: Array<vx.VyxAttr> = []
     for a in attrs {
         let n = a.name.text
-        let structural = n == "v-if" || n == "v-else-if" || n == "v-else" || n == "v-for" || n == "v-html"
+        let structural = n == "v-if"
+            || n == "v-else-if"
+            || n == "v-else"
+            || n == "v-for"
+            || n == "v-html"
         let isKey = dropKey && vyxEvt(a) == false && n == "key"
         let isSlot = dropSlot && vyxEvt(a) == false && n == "slot"
         if structural == false && isKey == false && isSlot == false {
@@ -670,15 +717,30 @@ gen fn vyxParseForHead(header: String, srcFile: String, line: Int64) -> VyxForHd
         i = i + 1
     }
     if i + 1 >= ba.length || ba[i] != 'i' || ba[i + 1] != 'n' {
-        return VyxForHdr { var: "", iter: "", iterAt: 0, errs: [vyxRow(srcFile, line, vx.VforNoIn)] }
+        return VyxForHdr {
+            var: "",
+            iter: "",
+            iterAt: 0,
+            errs: [vyxRow(srcFile, line, vx.VforNoIn)],
+        }
     }
     if i + 2 < ba.length && vyxIsWs(ba[i + 2]) == false {
-        return VyxForHdr { var: "", iter: "", iterAt: 0, errs: [vyxRow(srcFile, line, vx.VforRunsIn)] }
+        return VyxForHdr {
+            var: "",
+            iter: "",
+            iterAt: 0,
+            errs: [vyxRow(srcFile, line, vx.VforRunsIn)],
+        }
     }
     let iterAt = vyxSkipWs(ba, i + 2, ba.length)
     let iter = vyxSlice(ba, i + 2, ba.length).trim()
     if varName.byteLength == 0 || iter.byteLength == 0 {
-        return VyxForHdr { var: varName, iter: iter, iterAt: iterAt, errs: [vyxRow(srcFile, line, vx.VforEmpty)] }
+        return VyxForHdr {
+            var: varName,
+            iter: iter,
+            iterAt: iterAt,
+            errs: [vyxRow(srcFile, line, vx.VforEmpty)],
+        }
     }
     return VyxForHdr { var: varName, iter: iter, iterAt: iterAt, errs: [] }
 }
@@ -693,13 +755,31 @@ type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 /// module's name for the type a component's code calls `State`, `""` without a `state`
 /// block. What fills a slot in `again` renders more than once, so each use copies it.
 /// `own` are the declarations of the component `comp` the module spells [`vyxOwnName`].
-type VyxSource = { path: String, bytes: Array<UInt8>, scope: String, names: Array<String>, state: String, again: Array<String>, own: Array<String>, comp: String }
+type VyxSource = {
+    path: String,
+    bytes: Array<UInt8>,
+    scope: String,
+    names: Array<String>,
+    state: String,
+    again: Array<String>,
+    own: Array<String>,
+    comp: String,
+}
 
 /// `src` with `more` readable too.
 fn vyxReading(src: VyxSource, more: Array<String>) -> VyxSource {
     let mut names = src.names.copy()
     names.append(more.copy())
-    return VyxSource { path: src.path.copy(), bytes: src.bytes.copy(), scope: src.scope.copy(), names: names, state: src.state.copy(), again: src.again.copy(), own: src.own.copy(), comp: src.comp.copy() }
+    return VyxSource {
+        path: src.path.copy(),
+        bytes: src.bytes.copy(),
+        scope: src.scope.copy(),
+        names: names,
+        state: src.state.copy(),
+        again: src.again.copy(),
+        own: src.own.copy(),
+        comp: src.comp.copy(),
+    }
 }
 
 /// The text a run `raw` renders: each whitespace run collapsed to one space, one space
@@ -748,12 +828,21 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
         }
         let mut errs = fallback.errs.copy()
         if named.found && (named.dyn || vyxIsIdentifier(named.value) == false) {
-            errs.push(vyxErrAt(src.path, named.line, named.col, "a slot's name is one identifier, written as `name=\"title\"`"))
+            errs.push(vyxErrAt(
+                src.path,
+                named.line,
+                named.col,
+                "a slot's name is one identifier, written as `name=\"title\"`",
+            ))
         }
         for a in e.attrs {
             let n = a.name.text
             if n != "slot" && n != "name" && ["v-if", "v-else-if", "v-else"].includes(n) == false {
-                errs.push(vyxErr(src.path, vyxAttrValue(src.bytes, a).line, "`<slot/>` is replaced by what fills it, so it takes a `name` and a `v-if` chain, not `\{n}`"))
+                errs.push(vyxErr(
+                    src.path,
+                    vyxAttrValue(src.bytes, a).line,
+                    "`<slot/>` is replaced by what fills it, so it takes a `name` and a `v-if` chain, not `\{n}`",
+                ))
             }
         }
         return VyxOne { node: VNSlot(consume named.value, consume fallback.nodes), errs: errs }
@@ -764,7 +853,11 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
     let mut childNodes: Array<VyxFlow> = []
     let mut errs: Array<VyxErr> = []
     if vhtml.found {
-        childNodes = [VNRaw(VyxSpan { text: consume vhtml.value, line: vhtml.line, col: vhtml.col })]
+        childNodes = [VNRaw(VyxSpan {
+            text: consume vhtml.value,
+            line: vhtml.line,
+            col: vhtml.col,
+        })]
     } else if let Some(kids) = e.body {
         let g = vyxGroupNodes(kids.nodes, src, isComp, vyxIsCall(tag))
         childNodes = consume g.nodes
@@ -776,7 +869,11 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
     let vfor = vyxDir(src.bytes, e.attrs, "v-for")
     for a in e.attrs {
         if tag == "template" && ["v-for", "v-if", "v-else-if", "v-else"].includes(a.name.text) {
-            errs.push(vyxErr(src.path, line, "`<template>` is an element here, and a browser shows nothing it holds \u{2014} put `\{a.name.text}` on each element inside it"))
+            errs.push(vyxErr(
+                src.path,
+                line,
+                "`<template>` is an element here, and a browser shows nothing it holds \u{2014} put `\{a.name.text}` on each element inside it",
+            ))
         }
     }
     if vfor.found {
@@ -786,12 +883,30 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
         }
         let h = vyxParseForHead(vfor.value, src.path, vfor.line)
         errs = vyxCat(errs, h.errs)
-        let elem: VyxFlow = VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, true, inComp), childNodes, line)
+        let elem: VyxFlow = VNElem(
+            tag.copy(),
+            isComp,
+            vyxStripDirectives(e.attrs, true, inComp),
+            childNodes,
+            line,
+        )
         let iter = vyxSpanIn(vfor.value, vfor.line, vfor.col, h.iterAt, h.iter)
         let keySpan = VyxSpan { text: consume key.value, line: key.line, col: key.col }
-        return VyxOne { node: VNFor(h.var.copy(), iter, keySpan, [elem], vfor.line, vfor.col), errs: errs }
+        return VyxOne {
+            node: VNFor(h.var.copy(), iter, keySpan, [elem], vfor.line, vfor.col),
+            errs: errs,
+        }
     }
-    return VyxOne { node: VNElem(tag.copy(), isComp, vyxStripDirectives(e.attrs, false, inComp), childNodes, line), errs: errs }
+    return VyxOne {
+        node: VNElem(
+            tag.copy(),
+            isComp,
+            vyxStripDirectives(e.attrs, false, inComp),
+            childNodes,
+            line,
+        ),
+        errs: errs,
+    }
 }
 
 /// Whether `n` ends an open `v-if` chain: whitespace and a chained directive do not.
@@ -799,7 +914,9 @@ fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
     return match n {
         vx.VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
         vx.VyxNodeVyxInterp(x) => true,
-        vx.VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found || (vyxDir(ba, e.attrs, "v-else-if").found == false && vyxDir(ba, e.attrs, "v-else").found == false),
+        vx.VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found
+            || (vyxDir(ba, e.attrs, "v-else-if").found == false
+                && vyxDir(ba, e.attrs, "v-else").found == false),
     }
 }
 
@@ -841,7 +958,11 @@ gen fn vyxPairs(file: String, code: VyxSpan, errs: modify Array<VyxErr>) {
     if lone >= 0 {
         let t = toks[lone]
         let at = vyxSpanIn(code.text, code.line, code.col, t.start, t.text)
-        let why = if vyxCloser(t.text) == "" { "closes no bracket of this code" } else { "is never closed in this code" }
+        let why = if vyxCloser(t.text) == "" {
+            "closes no bracket of this code"
+        } else {
+            "is never closed in this code"
+        }
         errs.push(vyxErrAt(file, at.line, at.col, "`\{t.text}` \{why}"))
     }
 }
@@ -851,7 +972,12 @@ gen fn vyxPairs(file: String, code: VyxSpan, errs: modify Array<VyxErr>) {
 /// running accumulator: a head opens it, `v-else-if` appends, `v-else` closes it, and
 /// any other node or the end flushes it. A node with a `slot` attribute that stands
 /// directly `inComp`, a component's tag, is a `VNFill`.
-gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool, inCall: Bool) -> VyxGroup {
+gen fn vyxGroupNodes(
+    nodes: Array<vx.VyxNode>,
+    src: VyxSource,
+    inComp: Bool,
+    inCall: Bool,
+) -> VyxGroup {
     let mut out: Array<VyxFlow> = []
     let mut errs: Array<VyxErr> = []
     let mut conds: Array<VyxSpan> = []
@@ -874,7 +1000,11 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool, inC
             }
             vx.VyxNodeVyxInterp(x) => {
                 let at = x.expr.start
-                let code = VyxSpan { text: x.expr.text.copy(), line: vyxLineAt(src.bytes, at), col: vyxColAt(src.bytes, at) }
+                let code = VyxSpan {
+                    text: x.expr.text.copy(),
+                    line: vyxLineAt(src.bytes, at),
+                    col: vyxColAt(src.bytes, at),
+                }
                 vyxPairs(src.path, code, errs)
                 out.push(VNInterp(code))
             }
@@ -891,10 +1021,19 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool, inC
                 let fills = vyxDir(src.bytes, e.attrs, "slot")
                 let into = if inComp { fills.value.copy() } else { "" }
                 if inComp && fills.found && (fills.dyn || vyxIsIdentifier(fills.value) == false) {
-                    errs.push(vyxErrAt(src.path, fills.line, fills.col, "`slot` names the slot this fills, written as `slot=\"title\"`"))
+                    errs.push(vyxErrAt(
+                        src.path,
+                        fills.line,
+                        fills.col,
+                        "`slot` names the slot this fills, written as `slot=\"title\"`",
+                    ))
                 }
                 if conds.length > 0 && into != slot {
-                    errs.push(vyxErr(src.path, line, "this branch fills another slot than its `v-if` \u{2014} give every branch the same `slot`, or write two `v-if`s"))
+                    errs.push(vyxErr(
+                        src.path,
+                        line,
+                        "this branch fills another slot than its `v-if` \u{2014} give every branch the same `slot`, or write two `v-if`s",
+                    ))
                 }
                 if head.found {
                     conds.push(VyxSpan { text: consume head.value, line: head.line, col: head.col })
@@ -906,7 +1045,11 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool, inC
                     if conds.length == 0 {
                         errs.push(vyxRow(src.path, line, vx.ElseIfOrphan))
                     } else {
-                        conds.push(VyxSpan { text: consume chained.value, line: chained.line, col: chained.col })
+                        conds.push(VyxSpan {
+                            text: consume chained.value,
+                            line: chained.line,
+                            col: chained.col,
+                        })
                         let p = vyxProcessElem(e, src, inComp, inCall)
                         errs = vyxCat(errs, p.errs)
                         bodies.push(VyxBody { nodes: [consume p.node] })
@@ -917,7 +1060,10 @@ gen fn vyxGroupNodes(nodes: Array<vx.VyxNode>, src: VyxSource, inComp: Bool, inC
                     } else {
                         let p = vyxProcessElem(e, src, inComp, inCall)
                         errs = vyxCat(errs, p.errs)
-                        out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [consume p.node] }, true)))
+                        out.push(vyxFill(
+                            slot,
+                            VNIf(conds, bodies, VyxBody { nodes: [consume p.node] }, true),
+                        ))
                         conds = []
                         bodies = []
                     }
@@ -949,7 +1095,11 @@ fn vyxFill(slot: String, node: consume VyxFlow) -> VyxFlow {
 }
 
 /// One `props` or `params` entry, `name: Type`, and the default of `name: Type = expr`.
-export to "./vyx.editor" type VyxProp = { export name: VyxSpan, export ty: VyxSpan, dflt: Option<VyxSpan> }
+export to "./vyx.editor" type VyxProp = {
+    export name: VyxSpan,
+    export ty: VyxSpan,
+    dflt: Option<VyxSpan>,
+}
 
 /// The parsed `<script>` section: its `props` (or a page's `params`) entries and the
 /// file line of that block's word, 0 for none; the entries of its `state` block, each
@@ -991,7 +1141,15 @@ type VyxFn = {
 /// One import declaration. `names` are a selective import's entries, each at the byte
 /// offsets `[starts[i], ends[i])` of the span; `alias` is a namespace import's name and
 /// `spec` its source, the dedup and conflict key.
-type VyxImport = { span: VyxSpan, ns: Bool, names: Array<String>, starts: Array<Int64>, ends: Array<Int64>, alias: String, spec: String }
+type VyxImport = {
+    span: VyxSpan,
+    ns: Bool,
+    names: Array<String>,
+    starts: Array<Int64>,
+    ends: Array<Int64>,
+    alias: String,
+    spec: String,
+}
 
 /// A statement-leading `word` at depth 0 of a script, at offsets of the script: the
 /// word, its `{` (-1 when none follows) and just past its `}`.
@@ -1016,7 +1174,10 @@ gen fn vyxBlocksOf(script: String, word: String) -> Array<VyxBlock> {
                 out.push(VyxBlock { at: openWord, open: openBrace, stop: t.start + 1 })
                 openWord = 0 - 1
             }
-        } else if depth == 0 && t.kind == "ident" && t.text == word && (i == 0 || toks[i - 1].line < t.line) {
+        } else if depth == 0
+                && t.kind == "ident"
+                && t.text == word
+                && (i == 0 || toks[i - 1].line < t.line) {
             if i + 1 < toks.length && toks[i + 1].kind == "punct" && toks[i + 1].text == "{" {
                 openWord = t.start
                 openBrace = toks[i + 1].start
@@ -1082,11 +1243,21 @@ gen fn vyxParseScript(script: String, srcFile: String) -> VyxScript {
 /// The entries of the block `ba[open, stop)`, read as a record type. A block that does
 /// not read as one is one entry, whose text the compile of the generated type refuses
 /// where the author wrote it; with no `:` at all, its entries cannot be named.
-gen fn vyxParseProps(ba: Array<UInt8>, open: Int64, stop: Int64, kw: String, srcFile: String) -> VyxScript {
+gen fn vyxParseProps(
+    ba: Array<UInt8>,
+    open: Int64,
+    stop: Int64,
+    kw: String,
+    srcFile: String,
+) -> VyxScript {
     let defaults = vyxDefaults(vyxSlice(ba, open, stop))
     if defaults.length > 0 && kw == "params" {
         let line = vyxLineAt(ba, open + defaults[0].at)
-        return vyxScriptErr(vyxErr(srcFile, line, "a `\{kw}` entry has a default \u{2014} only a component's prop takes one, because the URL gives every `\{kw}` entry"))
+        return vyxScriptErr(vyxErr(
+            srcFile,
+            line,
+            "a `\{kw}` entry has a default \u{2014} only a component's prop takes one, because the URL gives every `\{kw}` entry",
+        ))
     }
     let mut plain = bytes(vyxSlice(ba, open, stop))
     for d in defaults {
@@ -1109,16 +1280,28 @@ gen fn vyxParseProps(ba: Array<UInt8>, open: Int64, stop: Int64, kw: String, src
                     dflt = Some(vyxSpanAt(ba, open + d.at + 1, open + d.stop))
                 }
             }
-            props.push(VyxProp { name: vyxSpanAt(ba, open + f.start, colon), ty: vyxSpanAt(ba, colon + 1, open + f.stop), dflt: dflt })
+            props.push(VyxProp {
+                name: vyxSpanAt(ba, open + f.start, colon),
+                ty: vyxSpanAt(ba, colon + 1, open + f.stop),
+                dflt: dflt,
+            })
         }
     } else {
         let close = if ba[stop - 1] == '}' { stop - 1 } else { stop }
         if vyxEntryLacksColon(vyxSlice(ba, open + 1, close)) {
-            return vyxScriptErr(vyxErr(srcFile, 0, "a `\{kw}` entry reads `name: Type`, and this one has no `:`"))
+            return vyxScriptErr(vyxErr(
+                srcFile,
+                0,
+                "a `\{kw}` entry reads `name: Type`, and this one has no `:`",
+            ))
         }
         let colon = vyxFind(ba, bytes(":"), open)
         if colon >= 0 && colon < close {
-            props.push(VyxProp { name: vyxSpanAt(ba, open + 1, colon), ty: vyxSpanAt(ba, colon + 1, close), dflt: None })
+            props.push(VyxProp {
+                name: vyxSpanAt(ba, open + 1, colon),
+                ty: vyxSpanAt(ba, colon + 1, close),
+                dflt: None,
+            })
         }
     }
     return vyxNoScript(props, [])
@@ -1168,9 +1351,11 @@ gen fn vyxEntryLacksColon(body: String) -> Bool {
             colon = false
         } else {
             entry = true
-            if t.kind == "punct" && (t.text == "<" || t.text == "(" || t.text == "[" || t.text == "{") {
+            if t.kind == "punct"
+                    && (t.text == "<" || t.text == "(" || t.text == "[" || t.text == "{") {
                 depth = depth + 1
-            } else if t.kind == "punct" && (t.text == ">" || t.text == ")" || t.text == "]" || t.text == "}") {
+            } else if t.kind == "punct"
+                    && (t.text == ">" || t.text == ")" || t.text == "]" || t.text == "}") {
                 depth = depth - 1
             } else if t.kind == "punct" && t.text == ">>" {
                 depth = depth - 2
@@ -1184,7 +1369,16 @@ gen fn vyxEntryLacksColon(body: String) -> Bool {
 
 /// A script holding `props` and `errs` alone.
 fn vyxNoScript(props: Array<VyxProp>, errs: Array<VyxErr>) -> VyxScript {
-    return VyxScript { props: props.copy(), blockLine: 0, state: [], imports: [], fns: [], decls: [], helperLines: [], errs: errs.copy() }
+    return VyxScript {
+        props: props.copy(),
+        blockLine: 0,
+        state: [],
+        imports: [],
+        fns: [],
+        decls: [],
+        helperLines: [],
+        errs: errs.copy(),
+    }
 }
 
 /// The import node `i` of `nodes`, read from text at offset `base` of `ba`.
@@ -1208,12 +1402,26 @@ gen fn vyxImportOf(ba: Array<UInt8>, base: Int64, nodes: Array<VyrnNode>, i: Int
         }
     }
     let span = vyxSpanAt(ba, base + n.start, base + n.stop)
-    return VyxImport { span: span, ns: names.length == 0, names: names, starts: starts, ends: ends, alias: alias, spec: spec }
+    return VyxImport {
+        span: span,
+        ns: names.length == 0,
+        names: names,
+        starts: starts,
+        ends: ends,
+        alias: alias,
+        spec: spec,
+    }
 }
 
 /// The function node `i` of `nodes`, read from text at offset `base` of `ba`, whose
 /// text starts at node `whole`: its `export`, or itself.
-gen fn vyxFnOf(ba: Array<UInt8>, base: Int64, nodes: Array<VyrnNode>, i: Int64, whole: Int64) -> VyxFn {
+gen fn vyxFnOf(
+    ba: Array<UInt8>,
+    base: Int64,
+    nodes: Array<VyrnNode>,
+    i: Int64,
+    whole: Int64,
+) -> VyxFn {
     let n = nodes[whole]
     let start = base + n.start
     let stop = base + n.stop
@@ -1251,10 +1459,25 @@ gen fn vyxFnOf(ba: Array<UInt8>, base: Int64, nodes: Array<VyrnNode>, i: Int64, 
                 bodyAt = base + kid.start + 1
                 bodyTo = base + kid.stop - 1
             }
-            _ => {}
+            _ => {},
         }
     }
-    return VyxFn { name: name, exported: i != whole, start: start, stop: stop, line: vyxLineAt(ba, start), col: vyxColAt(ba, start), lastLine: vyxLineAt(ba, stop - 1), paramsAt: paramsAt, paramsTo: paramsTo, paramTypes: types, ret: ret, retAt: retAt, bodyAt: bodyAt, bodyTo: bodyTo }
+    return VyxFn {
+        name: name,
+        exported: i != whole,
+        start: start,
+        stop: stop,
+        line: vyxLineAt(ba, start),
+        col: vyxColAt(ba, start),
+        lastLine: vyxLineAt(ba, stop - 1),
+        paramsAt: paramsAt,
+        paramsTo: paramsTo,
+        paramTypes: types,
+        ret: ret,
+        retAt: retAt,
+        bodyAt: bodyAt,
+        bodyTo: bodyTo,
+    }
 }
 
 /// The index of the function `name` in `fns`, or -1.
@@ -1274,7 +1497,13 @@ fn vyxFnIndex(fns: Array<VyxFn>, name: String) -> Int64 {
 /// block, then with both blanked, what the compiler reads as an import or a plain
 /// function, and every other line as a helper line. The compile of the generated module
 /// refuses a helper line that is no Vyrn.
-export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64, sEnd: Int64, kw: String, srcFile: String) -> VyxScript {
+export to "./vyx.editor" gen fn vyxParseScriptAt(
+    ba: Array<UInt8>,
+    sStart: Int64,
+    sEnd: Int64,
+    kw: String,
+    srcFile: String,
+) -> VyxScript {
     let script = vyxSlice(ba, sStart, sEnd)
     let mut blank = bytes(script)
     let mut out = vyxNoScript([], [])
@@ -1282,12 +1511,26 @@ export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64
         let blocks = vyxBlocksOf(script, word)
         if blocks.length > 0 {
             if blocks[0].open < 0 {
-                return vyxScriptErr(vyxErr(srcFile, 0, "the `\{word}` block is not closed \u{2014} write `\{word} { name: Type, \u{2026} }`"))
+                return vyxScriptErr(vyxErr(
+                    srcFile,
+                    0,
+                    "the `\{word}` block is not closed \u{2014} write `\{word} { name: Type, \u{2026} }`",
+                ))
             }
             if blocks.length > 1 {
-                return vyxScriptErr(vyxErr(srcFile, 0, "this component declares `\{word}` more than once \u{2014} one component has one `\{word}` block"))
+                return vyxScriptErr(vyxErr(
+                    srcFile,
+                    0,
+                    "this component declares `\{word}` more than once \u{2014} one component has one `\{word}` block",
+                ))
             }
-            let parsed = vyxParseProps(ba, sStart + blocks[0].open, sStart + blocks[0].stop, word, srcFile)
+            let parsed = vyxParseProps(
+                ba,
+                sStart + blocks[0].open,
+                sStart + blocks[0].stop,
+                word,
+                srcFile,
+            )
             if parsed.errs.length > 0 {
                 return parsed
             }
@@ -1297,11 +1540,19 @@ export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64
             } else {
                 for e in parsed.props {
                     if isNone(e.dflt) {
-                        return vyxScriptErr(vyxErr(srcFile, e.name.line, "`\{e.name.text}` has no starting value \u{2014} a `state` entry reads `name: Type = value`"))
+                        return vyxScriptErr(vyxErr(
+                            srcFile,
+                            e.name.line,
+                            "`\{e.name.text}` has no starting value \u{2014} a `state` entry reads `name: Type = value`",
+                        ))
                     }
                 }
                 if vyxHasProp(out.props, "state") {
-                    return vyxScriptErr(vyxErr(srcFile, vyxLineAt(ba, sStart + blocks[0].at), "a `\{kw}` entry is named `state`, which is what the code of a component with a `state` block calls that block"))
+                    return vyxScriptErr(vyxErr(
+                        srcFile,
+                        vyxLineAt(ba, sStart + blocks[0].at),
+                        "a `\{kw}` entry is named `state`, which is what the code of a component with a `state` block calls that block",
+                    ))
                 }
                 out.state = parsed.props.copy()
             }
@@ -1316,11 +1567,19 @@ export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64
         for k in nodes[nodes.length - 1].kids {
             let toks = lex(vyxSlice(blank, nodes[k].start, nodes[k].stop))
             if toks.length > 1 && toks[0].text == "let" && toks[1].text == "mut" {
-                return vyxScriptErr(vyxErr(srcFile, vyxLineAt(ba, sStart + nodes[k].start + toks[0].start), "`let mut` is one variable for every copy of this component, and for every request on a server \u{2014} declare it in a `state { name: Type = value }` block, or in a module the script imports"))
+                return vyxScriptErr(vyxErr(
+                    srcFile,
+                    vyxLineAt(ba, sStart + nodes[k].start + toks[0].start),
+                    "`let mut` is one variable for every copy of this component, and for every request on a server \u{2014} declare it in a `state { name: Type = value }` block, or in a module the script imports",
+                ))
             }
             if nodes[k].kids.length > 0 {
                 let d = nodes[k].kids[nodes[k].kids.length - 1]
-                let inner = if nodes[d].rule == "Export" { nodes[d].kids[nodes[d].kids.length - 1] } else { d }
+                let inner = if nodes[d].rule == "Export" {
+                    nodes[d].kids[nodes[d].kids.length - 1]
+                } else {
+                    d
+                }
                 if nodes[inner].rule == "Import" {
                     imports.push(vyxImportOf(ba, sStart, nodes, inner))
                     vyxBlank(blank, nodes[inner].start, nodes[inner].stop)
@@ -1345,7 +1604,11 @@ export to "./vyx.editor" gen fn vyxParseScriptAt(ba: Array<UInt8>, sStart: Int64
             while j <= lineEnd {
                 if j == lineEnd || blank[j] != ba[sStart + j] {
                     if vyxSkipWs(blank, from, j) < j {
-                        helperLines.push(VyxSpan { text: vyxSlice(blank, from, j), line: vyxLineAt(ba, sStart + from), col: vyxColAt(ba, sStart + from) })
+                        helperLines.push(VyxSpan {
+                            text: vyxSlice(blank, from, j),
+                            line: vyxLineAt(ba, sStart + from),
+                            col: vyxColAt(ba, sStart + from),
+                        })
                     }
                     from = j + 1
                 }
@@ -1403,7 +1666,12 @@ type VyxComp = {
 
 /// Adds the names of the slots `nodes` hold at any depth to `out`, each once,
 /// and to `again` those with a second place or a place in a loop, as `looped` says.
-fn vyxSlotsIn(nodes: Array<VyxFlow>, looped: Bool, out: modify Array<String>, again: modify Array<String>) {
+fn vyxSlotsIn(
+    nodes: Array<VyxFlow>,
+    looped: Bool,
+    out: modify Array<String>,
+    again: modify Array<String>,
+) {
     for n in nodes {
         match n {
             VNHole => {}
@@ -1427,7 +1695,7 @@ fn vyxSlotsIn(nodes: Array<VyxFlow>, looped: Bool, out: modify Array<String>, ag
             VNFor(v, it, k, body, l, c) => { vyxSlotsIn(body, true, out, again) }
             VNText(s) => {}
             VNInterp(x) => {}
-            VNRaw(x) => {}
+            VNRaw(x) => {},
         }
     }
 }
@@ -1517,7 +1785,19 @@ export gen fn vyxParseTemplate(source: String) -> VyxTemplate {
 /// The nodes of the template of `file`, read from `source`, or the first fault a
 /// compile would raise in them.
 gen fn vyxTemplateOf(file: consume vx.VyxFile, source: String) -> VyxTemplate {
-    let grouped = vyxGroupFile(file, VyxSource { path: "", bytes: bytes(source), scope: "", names: [], state: "", again: [], own: [], comp: "" })
+    let grouped = vyxGroupFile(
+        file,
+        VyxSource {
+            path: "",
+            bytes: bytes(source),
+            scope: "",
+            names: [],
+            state: "",
+            again: [],
+            own: [],
+            comp: "",
+        },
+    )
     if grouped.errs.length > 0 {
         return VyxTemplate { nodes: [], err: grouped.errs[0].message.copy() }
     }
@@ -1537,7 +1817,11 @@ fn vyxSectionFault(o: vx.VyxOutline, source: String, srcPath: String) -> Array<V
     }
     let template: Array<VyxErr> = match o.template {
         None => [vyxRow(srcPath, 0, vx.NoTemplate)],
-        Some(t) => if vyxTemplateUnclosed(o) { [vyxRow(srcPath, vyxLineAt(ba, t.start), vx.TemplateUnclosed)] } else { [] },
+        Some(t) => if vyxTemplateUnclosed(o) {
+            [vyxRow(srcPath, vyxLineAt(ba, t.start), vx.TemplateUnclosed)]
+        } else {
+            []
+        },
     }
     if template.length > 0 {
         return template
@@ -1609,7 +1893,16 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     if vyxIsIdentifier(fnName) == false {
         // `My-Widget.vyx` or `404.vyx` would emit an invalid fn name, a lexer
         // error far from the cause.
-        return vyxCompErr(compName, fnName, srcPath, [vyxErr(srcPath, 0, "`\{compName}.vyx` does not spell a legal view-function name \u{2014} a component file's stem is one identifier (letters, digits or `_`, not digit-first), so rename the file")])
+        return vyxCompErr(
+            compName,
+            fnName,
+            srcPath,
+            [vyxErr(
+                srcPath,
+                0,
+                "`\{compName}.vyx` does not spell a legal view-function name \u{2014} a component file's stem is one identifier (letters, digits or `_`, not digit-first), so rename the file",
+            )],
+        )
     }
 
     let outline = vyxOutlineOf(source)
@@ -1623,7 +1916,16 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
         script = vyxParseScriptAt(ba, part.body.start, part.body.end, kw, srcPath)
         let bad = vyxImportsFirstViolation(script)
         if bad > 0 {
-            return vyxCompErr(compName, fnName, srcPath, [vyxErr(srcPath, bad, "an `import` sits after the `\{kw}` block \u{2014} every import goes at the top of `<script>`")])
+            return vyxCompErr(
+                compName,
+                fnName,
+                srcPath,
+                [vyxErr(
+                    srcPath,
+                    bad,
+                    "an `import` sits after the `\{kw}` block \u{2014} every import goes at the top of `<script>`",
+                )],
+            )
         }
         if script.errs.length > 0 {
             return vyxCompErr(compName, fnName, srcPath, script.errs)
@@ -1632,7 +1934,29 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
 
     let read = match vx.parseVyxFile(source) {
         Ok(file) => vyxReadFile(file, ba, srcPath),
-        Err(errors) => VyxRead { grouped: VyxGroup { nodes: [], errs: [vyxErrAt(srcPath, errors[0].line, vyxFaultCol(outline, ba, errors[0].line, errors[0].col), vyxSay(errors[0].row))] }, src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", names: [], state: "", again: [], own: [], comp: "" }, css: "", classes: [] },
+        Err(errors) => VyxRead {
+            grouped: VyxGroup {
+                nodes: [],
+                errs: [vyxErrAt(
+                    srcPath,
+                    errors[0].line,
+                    vyxFaultCol(outline, ba, errors[0].line, errors[0].col),
+                    vyxSay(errors[0].row),
+                )],
+            },
+            src: VyxSource {
+                path: srcPath.copy(),
+                bytes: [],
+                scope: "",
+                names: [],
+                state: "",
+                again: [],
+                own: [],
+                comp: "",
+            },
+            css: "",
+            classes: [],
+        },
     }
     if read.grouped.errs.length > 0 {
         return vyxCompErr(compName, fnName, srcPath, read.grouped.errs)
@@ -1643,7 +1967,12 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
         return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, 0, vx.NoElement)])
     }
     if roots.length > 1 {
-        return vyxCompErr(compName, fnName, srcPath, [vyxRow(srcPath, vyxRootLine(roots), vx.ManyRoots)])
+        return vyxCompErr(
+            compName,
+            fnName,
+            srcPath,
+            [vyxRow(srcPath, vyxRootLine(roots), vx.ManyRoots)],
+        )
     }
     // A lone non-whitespace text run is no element either.
     let rootIsText = match roots[0] {
@@ -1675,7 +2004,17 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     if script.state.length > 0 {
         src.state = compName + "State"
     }
-    return VyxComp { name: compName.copy(), fnName: fnName, src: src, script: script, root: root, slots: slots, css: read.css.copy(), classes: read.classes.copy(), errs: [] }
+    return VyxComp {
+        name: compName.copy(),
+        fnName: fnName,
+        src: src,
+        script: script,
+        root: root,
+        slots: slots,
+        css: read.css.copy(),
+        classes: read.classes.copy(),
+        errs: [],
+    }
 }
 
 /// The control flow of `file`, once each element closed under its own name. A close
@@ -1688,7 +2027,10 @@ gen fn vyxGroupFile(file: vx.VyxFile, src: VyxSource) -> VyxGroup {
         }
         if let Some(stray) = section.body.stray {
             let line = vyxLineAt(src.bytes, stray.start)
-            return VyxGroup { nodes: [], errs: [vyxRow(src.path, line, vx.StrayClose(stray.name.text.copy()))] }
+            return VyxGroup {
+                nodes: [],
+                errs: [vyxRow(src.path, line, vx.StrayClose(stray.name.text.copy()))],
+            }
         }
         return vyxGroupNodes(section.body.nodes, src, false, false)
     }
@@ -1715,12 +2057,27 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
         let key = appPath(srcPath)
         scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1a(key))), 0, 8)
         css = "/* " + key + " */\n" + vyxScopeItems(st.body.items, ba, scope)
-        classes.push(VyxClassUse { name: "<style>", file: srcPath.copy(), line: vyxLineAt(ba, st.start), col: 1, kind: "class-block" })
+        classes.push(VyxClassUse {
+            name: "<style>",
+            file: srcPath.copy(),
+            line: vyxLineAt(ba, st.start),
+            col: 1,
+            kind: "class-block",
+        })
         if let Some(t) = file.template {
             vyxClassUses(t.body.nodes, ba, srcPath, classes)
         }
     }
-    let src = VyxSource { path: srcPath.copy(), bytes: ba.copy(), scope: scope, names: [], state: "", again: [], own: [], comp: "" }
+    let src = VyxSource {
+        path: srcPath.copy(),
+        bytes: ba.copy(),
+        scope: scope,
+        names: [],
+        state: "",
+        again: [],
+        own: [],
+        comp: "",
+    }
     return VyxRead { grouped: vyxGroupFile(file, src), src: src, css: css, classes: classes }
 }
 
@@ -1728,20 +2085,33 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
 /// place in `path`: a `.<class>` row for each word of a static `class` and of a
 /// `:class` that is one string literal, and a `:class` row for any other `:class`,
 /// whose classes are built at run time. `vyrn_frontend::classes` warns from them.
-fn vyxClassUses(nodes: Array<vx.VyxNode>, ba: Array<UInt8>, path: String, out: modify Array<VyxClassUse>) {
+fn vyxClassUses(
+    nodes: Array<vx.VyxNode>,
+    ba: Array<UInt8>,
+    path: String,
+    out: modify Array<VyxClassUse>,
+) {
     for n in nodes {
         if let vx.VyxNodeVyxElem(e) = n {
             for a in e.attrs {
                 if a.name.text == "class" && vyxEvt(a) == false {
                     let v = vyxAttrValue(ba, a)
                     let vb = bytes(v.text)
-                    let literal = vb.length >= 2 && vb[0] == '"' && vyxFind(vb, [vb[0]], 1) == vb.length - 1
+                    let literal = vb.length >= 2
+                        && vb[0] == '"'
+                        && vyxFind(vb, [vb[0]], 1) == vb.length - 1
                     if vyxDyn(a) == false {
                         vyxClassWords(v, 0, vb.length, path, out)
                     } else if literal {
                         vyxClassWords(v, 1, vb.length - 1, path, out)
                     } else {
-                        out.push(VyxClassUse { name: ":class", file: path.copy(), line: v.line, col: v.col, kind: "class-dynamic" })
+                        out.push(VyxClassUse {
+                            name: ":class",
+                            file: path.copy(),
+                            line: v.line,
+                            col: v.col,
+                            kind: "class-dynamic",
+                        })
                     }
                 }
             }
@@ -1767,7 +2137,13 @@ fn vyxClassWords(v: VyxSpan, from: Int64, to: Int64, path: String, out: modify A
         }
         if i > start {
             let word = vyxSlice(vb, start, i)
-            out.push(VyxClassUse { name: "." + word, file: path.copy(), line: v.line, col: v.col + start, kind: "class" })
+            out.push(VyxClassUse {
+                name: "." + word,
+                file: path.copy(),
+                line: v.line,
+                col: v.col + start,
+                kind: "class",
+            })
         }
     }
 }
@@ -1920,7 +2296,8 @@ fn vyxUnwrapGlobals(s: String) -> String {
     while g >= 0 {
         let open = g + 8
         let mut close = open
-        while close < ba.length && (ba[close] != ')' || vyxCssDepth(ba, close) != 1 + vyxCssDepth(ba, g)) {
+        while close < ba.length
+                && (ba[close] != ')' || vyxCssDepth(ba, close) != 1 + vyxCssDepth(ba, g)) {
             close = close + 1
         }
         out = out + vyxSlice(ba, from, g) + vyxSlice(ba, open, close)
@@ -1975,7 +2352,11 @@ gen fn vyxCssImports(pulls: Array<VyxCssPull>) -> Code {
     let mut k = 0
     for p in pulls {
         let semi = if p.imp.span.text.endsWith(";") { 1 } else { 0 }
-        let spec = vyxCopyTail(p.path, p.imp, p.imp.span.text.byteLength - p.imp.spec.byteLength - semi)
+        let spec = vyxCopyTail(
+            p.path,
+            p.imp,
+            p.imp.span.text.byteLength - p.imp.spec.byteLength - semi,
+        )
         out.push(vyrn"import { vyxCss as \{name("vyxCss" + k.toString())} } from \{spec}")
         k = k + 1
     }
@@ -2020,6 +2401,7 @@ gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Arra
         }
         """
 }
+
 /// The top-level nodes except whitespace-only text. Every one counts toward
 /// the one-root rule, so a stray word is a diagnostic, not dropped content.
 fn vyxElementRoots(nodes: consume Array<VyxFlow>) -> Array<VyxFlow> {
@@ -2059,7 +2441,26 @@ fn vyxRootLine(roots: Array<VyxFlow>) -> Int64 {
 }
 
 fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>) -> VyxComp {
-    return VyxComp { name: name.copy(), fnName: fnName.copy(), src: VyxSource { path: srcPath.copy(), bytes: [], scope: "", names: [], state: "", again: [], own: [], comp: "" }, script: vyxNoScript([], []), root: VNText(""), slots: [], css: "", classes: [], errs: errs.copy() }
+    return VyxComp {
+        name: name.copy(),
+        fnName: fnName.copy(),
+        src: VyxSource {
+            path: srcPath.copy(),
+            bytes: [],
+            scope: "",
+            names: [],
+            state: "",
+            again: [],
+            own: [],
+            comp: "",
+        },
+        script: vyxNoScript([], []),
+        root: VNText(""),
+        slots: [],
+        css: "",
+        classes: [],
+        errs: errs.copy(),
+    }
 }
 
 /// `s`, copied from `src` where it stands, one line at a time: a copy maps its first
@@ -2133,7 +2534,9 @@ gen fn vyxEdits(src: VyxSource, text: String) -> Array<VyxEdit> {
         let after = if i + 1 < toks.length { toks[i + 1].text.copy() } else { "" }
         if t.kind == "punct" && (t.text == "(" || t.text == "[" || t.text == "{") {
             open.push(t.text.copy())
-        } else if t.kind == "punct" && (t.text == ")" || t.text == "]" || t.text == "}") && open.length > 0 {
+        } else if t.kind == "punct"
+                && (t.text == ")" || t.text == "]" || t.text == "}")
+                && open.length > 0 {
             open.pop()
         } else if t.kind == "template" {
             // A token of a template string holds its text, and the code in its holes is
@@ -2141,11 +2544,19 @@ gen fn vyxEdits(src: VyxSource, text: String) -> Array<VyxEdit> {
             let stop = if i + 1 < toks.length { toks[i + 1].start } else { ba.length }
             for h in vyxHoles(ba, t.start, stop) {
                 for e in vyxEdits(src, vyxSlice(ba, h.start, h.stop)) {
-                    out.push(VyxEdit { at: e.at + h.start, stop: e.stop + h.start, to: e.to.copy() })
+                    out.push(VyxEdit {
+                        at: e.at + h.start,
+                        stop: e.stop + h.start,
+                        to: e.to.copy(),
+                    })
                 }
             }
         } else if t.kind == "ident" && before != "." {
-            let label = after == ":" && open.length > 0 && open[open.length - 1] == "{" && before != "let" && before != "mut"
+            let label = after == ":"
+                && open.length > 0
+                && open[open.length - 1] == "{"
+                && before != "let"
+                && before != "mut"
             let to = if t.text == "State" && src.state != "" {
                 src.state.copy()
             } else if src.own.includes(t.text) && src.names.includes(t.text) == false {
@@ -2202,7 +2613,13 @@ fn vyxHoles(ba: Array<UInt8>, from: Int64, stop: Int64) -> Array<VyxHole> {
 /// in `imported`, then those of other folders in `shared`. When `themed`, every `class`
 /// goes through `vyxTheme.cls(...)` instead of `Cls(...)`.
 /// `placed` holds the tags of those whose view takes its place.
-type VyxRegistry = { imported: Array<String>, comps: Array<VyxComp>, shared: Array<VyxShared>, themed: Bool, placed: Array<String> }
+type VyxRegistry = {
+    imported: Array<String>,
+    comps: Array<VyxComp>,
+    shared: Array<VyxShared>,
+    themed: Bool,
+    placed: Array<String>,
+}
 
 /// A component of another folder: the `tag` that calls it, `Tone` for one of a folder of
 /// [`vyxNearFolders`] and `base.Tone` for one of the module a script imports as `base`,
@@ -2234,7 +2651,10 @@ gen fn vyxKitOf(own: String, dir: String, theme: String = "") -> VyxKit {
 /// The folders a tag without a namespace is looked for in, in order, each under the name
 /// its module is imported as: the program's own, then the kit.
 fn vyxNearFolders(kit: VyxKit) -> Array<VyxFolder> {
-    let all: Array<VyxFolder> = [VyxFolder { alias: "vyxOwn", dir: kit.own.copy() }, VyxFolder { alias: "vyxKit", dir: kit.dir.copy() }]
+    let all: Array<VyxFolder> = [
+        VyxFolder { alias: "vyxOwn", dir: kit.own.copy() },
+        VyxFolder { alias: "vyxKit", dir: kit.dir.copy() },
+    ]
     return all.filter(f -> f.dir != "")
 }
 
@@ -2246,7 +2666,10 @@ fn vyxFoldersOf(c: VyxComp) -> Array<VyxFolder> {
         let ba = bytes(imp.spec)
         let arg = vyxCallArg(ba, 0)
         if imp.ns && imp.spec.startsWith("\"") == false && arg.stop >= 0 {
-            out.push(VyxFolder { alias: imp.alias.copy(), dir: vyxBeside(c.src.path, vyxSlice(ba, arg.open + 1, arg.stop)) })
+            out.push(VyxFolder {
+                alias: imp.alias.copy(),
+                dir: vyxBeside(c.src.path, vyxSlice(ba, arg.open + 1, arg.stop)),
+            })
         }
     }
     return out
@@ -2254,7 +2677,11 @@ fn vyxFoldersOf(c: VyxComp) -> Array<VyxFolder> {
 
 /// The folders the script of `<name>.vyx` in `dir`, whose text is `source`, imports as a
 /// namespace, for a tool that follows its tags.
-export to "std/vyx/hints" gen fn vyxFolders(source: String, dir: String, name: String) -> Array<VyxFolder> {
+export to "std/vyx/hints" gen fn vyxFolders(
+    source: String,
+    dir: String,
+    name: String,
+) -> Array<VyxFolder> {
     return vyxFoldersOf(vyxCompileComponent(name, source, dir))
 }
 
@@ -2265,7 +2692,10 @@ export to "std/vyx/hints" type VyxTag = { export ns: String, export name: String
 export to "std/vyx/hints" fn vyxTagOf(tag: String) -> VyxTag {
     let ba = bytes(tag)
     let dot = vyxFind(ba, bytes("."), 0)
-    return VyxTag { ns: if dot < 0 { "" } else { vyxSlice(ba, 0, dot) }, name: vyxSlice(ba, dot + 1, ba.length) }
+    return VyxTag {
+        ns: if dot < 0 { "" } else { vyxSlice(ba, 0, dot) },
+        name: vyxSlice(ba, dot + 1, ba.length),
+    }
 }
 
 /// Whether the folder `dir` has the component `name`. Windows and macOS open a file under
@@ -2278,7 +2708,11 @@ gen fn vyxHolds(dir: String, name: String) -> Bool {
 /// and a plain one that no sibling file and no import answers, which the first folder of
 /// [`vyxNearFolders`] that has the file does. Only those files are read. A tag no file
 /// answers is left to the call, which refuses it.
-gen fn vyxSharedComps(comps: Array<VyxComp>, kit: VyxKit, errs: modify Array<VyxErr>) -> Array<VyxShared> {
+gen fn vyxSharedComps(
+    comps: Array<VyxComp>,
+    kit: VyxKit,
+    errs: modify Array<VyxErr>,
+) -> Array<VyxShared> {
     let mut out: Array<VyxShared> = []
     let mut folders: Array<VyxFolder> = []
     let mut tags: Array<String> = []
@@ -2305,7 +2739,12 @@ gen fn vyxSharedComps(comps: Array<VyxComp>, kit: VyxKit, errs: modify Array<Vyx
                 for e in comp.errs {
                     errs.push(e.copy())
                 }
-                out.push(VyxShared { tag: tag.copy(), from: f.alias.copy(), dir: f.dir.copy(), comp: comp })
+                out.push(VyxShared {
+                    tag: tag.copy(),
+                    from: f.alias.copy(),
+                    dir: f.dir.copy(),
+                    comp: comp,
+                })
                 break
             }
         }
@@ -2350,7 +2789,7 @@ fn vyxTagsOf(n: VyxFlow, out: modify Array<String>) {
         VNFor(v, it, k, body, l, c) => { vyxTagsIn(body, out) }
         VNText(s) => {}
         VNInterp(x) => {}
-        VNRaw(x) => {}
+        VNRaw(x) => {},
     }
 }
 
@@ -2410,7 +2849,13 @@ gen fn vyxSharedPlaced(shared: Array<VyxShared>, kit: VyxKit) -> Array<String> {
                 for tag in tags {
                     let t = vyxTagOf(tag)
                     let beyond = t.ns == "" && dir == kit.own && !vyxHolds(dir, t.name)
-                    let there = if beyond { kit.dir.copy() } else if t.ns == "" { dir.copy() } else { vyxFolderOf(folders, t.ns) }
+                    let there = if beyond {
+                        kit.dir.copy()
+                    } else if t.ns == "" {
+                        dir.copy()
+                    } else {
+                        vyxFolderOf(folders, t.ns)
+                    }
                     calls.push(there + "/" + t.name + ".vyx")
                     dirs.push(there)
                     names.push(t.name.copy())
@@ -2424,7 +2869,8 @@ gen fn vyxSharedPlaced(shared: Array<VyxShared>, kit: VyxKit) -> Array<String> {
     while grew {
         grew = false
         for r in all {
-            if placed.includes(r.path) == false && (r.state || r.calls.any(p -> placed.includes(p))) {
+            if placed.includes(r.path) == false
+                    && (r.state || r.calls.any(p -> placed.includes(p))) {
                 placed.push(r.path.copy())
                 grew = true
             }
@@ -2451,7 +2897,15 @@ fn vyxLookup(comps: Array<VyxComp>, name: String) -> Int64 {
     return 0 - 1
 }
 
-gen fn vyxEmitChildren(nodes: Array<VyxFlow>, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitChildren(
+    nodes: Array<VyxFlow>,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let mut stmts: Array<Code> = []
     let mut j = 0
     for n in nodes {
@@ -2461,23 +2915,86 @@ gen fn vyxEmitChildren(nodes: Array<VyxFlow>, acc: String, path: String, reg: Vy
     return join(stmts, vyrn"\n")
 }
 
-gen fn vyxEmitPush(n: VyxFlow, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitPush(
+    n: VyxFlow,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let a = name(acc)
     return match n {
         VNText(s) => vyrn"\{a}.push(vyxHtml.text(\{s}))",
-        VNInterp(x) => at(vyrn"\{a}.push(vyxHtml.text((\{vyxCopyScript(src, x)}).toString()))", src.path, x.line, x.col),
-        VNRaw(x) => at(vyrn"\{a}.push(Raw((\{vyxCopyScript(src, x)}).copy()))", src.path, x.line, x.col),
+        VNInterp(x) => at(
+            vyrn"\{a}.push(vyxHtml.text((\{vyxCopyScript(src, x)}).toString()))",
+            src.path,
+            x.line,
+            x.col,
+        ),
+        VNRaw(x) => at(
+            vyrn"\{a}.push(Raw((\{vyxCopyScript(src, x)}).copy()))",
+            src.path,
+            x.line,
+            x.col,
+        ),
         VNSlot(slot, fallback) => vyxSlotPush(slot, fallback, acc, path, reg, src, errs, imports),
         VNFill(slot, node) => vyxEmitChildren(node, acc, path, reg, src, errs, imports),
         VNHole => vyrn"\{a}.push(vyxAttr.hole())",
-        VNElem(tag, isComp, attrs, kids, l) => vyxEmitElem(tag, isComp, attrs, kids, l, acc, path, reg, src, errs, imports),
-        VNIf(conds, bodies, els, has) => vyxEmitIf(conds, bodies, els, has, acc, path, reg, src, errs, imports),
-        VNFor(v, it, k, body, l, c) => vyxEmitFor(v, it, k, body, l, c, acc, path, reg, src, errs, imports),
+        VNElem(tag, isComp, attrs, kids, l) => vyxEmitElem(
+            tag,
+            isComp,
+            attrs,
+            kids,
+            l,
+            acc,
+            path,
+            reg,
+            src,
+            errs,
+            imports,
+        ),
+        VNIf(conds, bodies, els, has) => vyxEmitIf(
+            conds,
+            bodies,
+            els,
+            has,
+            acc,
+            path,
+            reg,
+            src,
+            errs,
+            imports,
+        ),
+        VNFor(v, it, k, body, l, c) => vyxEmitFor(
+            v,
+            it,
+            k,
+            body,
+            l,
+            c,
+            acc,
+            path,
+            reg,
+            src,
+            errs,
+            imports,
+        ),
     }
 }
 
 /// `<slot>`: what fills it moves into `acc`, a copy when it renders again, or its fallback when nothing does.
-gen fn vyxSlotPush(slot: String, fallback: Array<VyxFlow>, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxSlotPush(
+    slot: String,
+    fallback: Array<VyxFlow>,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let filled = name(vyxSlotParam(slot))
     let into = name(acc)
     let splice = if src.again.includes(slot) {
@@ -2505,7 +3022,19 @@ gen fn vyxSlotPush(slot: String, fallback: Array<VyxFlow>, acc: String, path: St
         """
 }
 
-gen fn vyxEmitElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitElem(
+    tag: String,
+    isComp: Bool,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     if vyxIsCall(tag) {
         return vyxEmitCall(tag, attrs, kids, line, acc, path, reg, src, errs, imports)
     }
@@ -2535,15 +3064,36 @@ gen fn vyxEmitElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Ar
 /// function that puts the text of the message's tag in the child's hole, or the child
 /// alone if it has none. The call of a tag without children gives text, and the call of
 /// one with children gives content.
-gen fn vyxEmitCall(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitCall(
+    tag: String,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let mut args: Array<Code> = []
     for a in attrs {
         let n = a.name.text
         let v = vyxAttrValue(src.bytes, a)
         if vyxEvt(a) || vyxIsIdentifier(n) == false {
-            errs.push(vyxErr(src.path, v.line, "`<\{tag}>` is a call, and `\{n}` names none of its arguments \u{2014} an argument is written as `:count=\"n\"` or `name=\"text\"`"))
+            errs.push(vyxErr(
+                src.path,
+                v.line,
+                "`<\{tag}>` is a call, and `\{n}` names none of its arguments \u{2014} an argument is written as `:count=\"n\"` or `name=\"text\"`",
+            ))
         } else {
-            let value = if vyxDyn(a) { vyxCopyScript(src, v) } else if vyxBare(a) { vyrn"true" } else { vyrn"\{v.text}" }
+            let value = if vyxDyn(a) {
+                vyxCopyScript(src, v)
+            } else if vyxBare(a) {
+                vyrn"true"
+            } else {
+                vyrn"\{v.text}"
+            }
             args.push(at(vyrn"\{name(n)}: \{value}", src.path, v.line, v.col))
         }
     }
@@ -2556,7 +3106,15 @@ gen fn vyxEmitCall(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
             if let VNElem(_, _, _, inner, at0) = node[0] {
                 let held = "k" + path + "_" + slot
                 stmts.push(vyrn"let mut \{name(held)}: Array<Html> = []")
-                stmts.push(vyxEmitPush(node[0], held, path + "_" + j.toString(), reg, src, errs, imports))
+                stmts.push(vyxEmitPush(
+                    node[0],
+                    held,
+                    path + "_" + j.toString(),
+                    reg,
+                    src,
+                    errs,
+                    imports,
+                ))
                 let give = if vyxHoled(inner) {
                     vyrn"(vyxText: Array<Html>) -> vyxAttr.withText(\{name(held)}[0], vyxText)"
                 } else {
@@ -2564,14 +3122,27 @@ gen fn vyxEmitCall(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
                 }
                 args.push(at(vyrn"\{name(slot)}: \{give}", src.path, at0, 1))
             } else {
-                errs.push(vyxErr(src.path, line, "the child of `<\{tag}>` for `\{slot}` has a `v-if` or a `v-for`, and the text of a tag goes to one element \u{2014} put it on an element inside that child"))
+                errs.push(vyxErr(
+                    src.path,
+                    line,
+                    "the child of `<\{tag}>` for `\{slot}` has a `v-if` or a `v-for`, and the text of a tag goes to one element \u{2014} put it on an element inside that child",
+                ))
             }
         } else if vyxOwnText(n).trimAscii().byteLength > 0 {
-            errs.push(vyxErr(src.path, line, "`<\{tag}>` is a call, so each of its children names the argument it is, as in `<a slot=\"link\" href=\"/\"></a>`"))
+            errs.push(vyxErr(
+                src.path,
+                line,
+                "`<\{tag}>` is a call, so each of its children names the argument it is, as in `<a slot=\"link\" href=\"/\"></a>`",
+            ))
         }
         j = j + 1
     }
-    let call = vyxCompCall(at(vyrn"\{vyxViewName(vyxTagOf(tag).ns, vyxTagOf(tag).name)}", src.path, line, 1), args, false, vyrn"")
+    let call = vyxCompCall(
+        at(vyrn"\{vyxViewName(vyxTagOf(tag).ns, vyxTagOf(tag).name)}", src.path, line, 1),
+        args,
+        false,
+        vyrn"",
+    )
     if filled {
         stmts.push(vyrn"""
             for vyxCh in \{call} {
@@ -2598,10 +3169,34 @@ fn vyxHoled(kids: Array<VyxFlow>) -> Bool {
 /// The call of a component as an expression of type `Html`, resolving props by name against the component's
 /// declaration and passing `<slot/>` content when it accepts children. Each
 /// argument shows its errors at its attribute. What must run before it joins `pre`.
-gen fn vyxCompExpr(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, reg: VyxRegistry, src: VyxSource, pre: modify Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxCompExpr(
+    tag: String,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let own = vyxLookup(reg.comps, tag)
     if own >= 0 {
-        return vyxCallOf(reg.comps[own], "", tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+        return vyxCallOf(
+            reg.comps[own],
+            "",
+            tag,
+            attrs,
+            kids,
+            line,
+            path,
+            reg,
+            src,
+            pre,
+            errs,
+            imports,
+        )
     }
     // No sibling `.vyx` answers the tag; an imported name is a provider.
     if reg.imported.includes(tag) {
@@ -2609,7 +3204,20 @@ gen fn vyxCompExpr(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
     }
     for s in reg.shared {
         if s.tag == tag {
-            return vyxCallOf(s.comp, s.from, tag, attrs, kids, line, path, reg, src, pre, errs, imports)
+            return vyxCallOf(
+                s.comp,
+                s.from,
+                tag,
+                attrs,
+                kids,
+                line,
+                path,
+                reg,
+                src,
+                pre,
+                errs,
+                imports,
+            )
         }
     }
     let t = vyxTagOf(tag)
@@ -2624,7 +3232,20 @@ gen fn vyxCompExpr(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, 
 
 /// The call of `comp` as `<tag>` wrote it, in the module imported as `from`, or in this
 /// one when that is `""`.
-gen fn vyxCallOf(comp: VyxComp, from: String, tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, reg: VyxRegistry, src: VyxSource, pre: modify Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxCallOf(
+    comp: VyxComp,
+    from: String,
+    tag: String,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let mut args: Array<Code> = []
     let takesPlace = reg.placed.includes(tag)
     if takesPlace {
@@ -2636,19 +3257,39 @@ gen fn vyxCallOf(comp: VyxComp, from: String, tag: String, attrs: Array<vx.VyxAt
         let ev = vyxEventAt(attrs, pn)
         if ev >= 0 {
             if p.ty.text.startsWith("fn(") == false || av.found {
-                errs.push(vyxErr(src.path, vyxAttrValue(src.bytes, attrs[ev]).line, "`@\{attrs[ev].name.text}` gives `<\{tag}>` its prop `\{pn}`, which \{if av.found { "`:\{pn}` gives it too" } else { "holds no function" }}"))
+                errs.push(vyxErr(
+                    src.path,
+                    vyxAttrValue(src.bytes, attrs[ev]).line,
+                    "`@\{attrs[ev].name.text}` gives `<\{tag}>` its prop `\{pn}`, which \{if av.found { "`:\{pn}` gives it too" } else { "holds no function" }}",
+                ))
             }
-            args.push(vyxEventCode(attrs[ev], src, p.ty.text.startsWith("fn()") == false, "k" + path + "_" + pn, pre, errs))
+            args.push(vyxEventCode(
+                attrs[ev],
+                src,
+                p.ty.text.startsWith("fn()") == false,
+                "k" + path + "_" + pn,
+                pre,
+                errs,
+            ))
         } else if av.found == false {
             if let Some(d) = p.dflt {
                 let dflt = vyxViewName(from, vyxDefaultFn(comp.fnName, pn))
                 args.push(vyrn"\{dflt}()")
             } else {
-                errs.push(vyxErr(src.path, line, "`<\{tag}>` is given no `\{pn}`, which its `props` block declares without a default"))
+                errs.push(vyxErr(
+                    src.path,
+                    line,
+                    "`<\{tag}>` is given no `\{pn}`, which its `props` block declares without a default",
+                ))
                 args.push(vyrn"vyxHtml.empty()")
             }
         } else if av.dyn {
-            args.push(at(vyxCopyScript(src, VyxSpan { text: av.value.copy(), line: av.line, col: av.col }), src.path, av.line, av.col))
+            args.push(at(
+                vyxCopyScript(src, VyxSpan { text: av.value.copy(), line: av.line, col: av.col }),
+                src.path,
+                av.line,
+                av.col,
+            ))
         } else if av.bare {
             args.push(at(vyrn"true", src.path, av.line, av.col))
         } else {
@@ -2664,19 +3305,31 @@ gen fn vyxCallOf(comp: VyxComp, from: String, tag: String, attrs: Array<vx.VyxAt
             if vyxEvt(a) || n == "class" || n.contains("-") {
                 passed.push(a.copy())
             } else {
-                errs.push(vyxErr(src.path, vyxAttrValue(src.bytes, a).line, "`<\{tag}>` has no prop `\{n}` \u{2014} its `props` block decides what it takes"))
+                errs.push(vyxErr(
+                    src.path,
+                    vyxAttrValue(src.bytes, a).line,
+                    "`<\{tag}>` has no prop `\{n}` \u{2014} its `props` block decides what it takes",
+                ))
             }
         }
     }
     let wraps = passed.length > 0 || src.scope != ""
     let outer = if wraps { vyxEmitAttrs(passed, reg, src, "k" + path, pre, errs) } else { vyrn"" }
     if vyxChildText(kids).byteLength > 0 && comp.slots.includes("") == false {
-        errs.push(vyxErr(src.path, line, "`<\{tag}>` is given children, and its `<template>` has no `<slot/>` to put them in"))
+        errs.push(vyxErr(
+            src.path,
+            line,
+            "`<\{tag}>` is given children, and its `<template>` has no `<slot/>` to put them in",
+        ))
     }
     for n in kids {
         let slot = vyxFills(n)
         if slot != "" && comp.slots.includes(slot) == false {
-            errs.push(vyxErr(src.path, line, "`<\{tag}>` has no slot `\{slot}` \u{2014} its `<template>` names a slot as `<slot name=\"\{slot}\"/>`"))
+            errs.push(vyxErr(
+                src.path,
+                line,
+                "`<\{tag}>` has no slot `\{slot}` \u{2014} its `<template>` names a slot as `<slot name=\"\{slot}\"/>`",
+            ))
         }
     }
     for slot in comp.slots {
@@ -2685,7 +3338,15 @@ gen fn vyxCallOf(comp: VyxComp, from: String, tag: String, attrs: Array<vx.VyxAt
         let mut j = 0
         for n in kids {
             if vyxFills(n) == slot {
-                stmts.push(vyxEmitPush(n, filled, path + "_" + j.toString(), reg, src, errs, imports))
+                stmts.push(vyxEmitPush(
+                    n,
+                    filled,
+                    path + "_" + j.toString(),
+                    reg,
+                    src,
+                    errs,
+                    imports,
+                ))
             }
             j = j + 1
         }
@@ -2770,19 +3431,40 @@ fn vyxHasProp(props: Array<VyxProp>, name: String) -> Bool {
 /// `:attr`, `@event` and children are refused at their own line: an expression
 /// cannot be a generator argument, and a provider's tree comes from its
 /// attributes.
-gen fn vyxEmitProvider(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, path: String, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitProvider(
+    tag: String,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+    path: String,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let before = errs.length
     for a in attrs {
         let at = vyxAttrValue(src.bytes, a).line
         let n = a.name.text
         if vyxEvt(a) {
-            errs.push(vyxErr(src.path, at, "`<\{tag}>` is a generation-time provider, and `@\{n}` binds a handler \u{2014} a provider's attributes become constant arguments to a generator, so a provider tag takes static attributes only"))
+            errs.push(vyxErr(
+                src.path,
+                at,
+                "`<\{tag}>` is a generation-time provider, and `@\{n}` binds a handler \u{2014} a provider's attributes become constant arguments to a generator, so a provider tag takes static attributes only",
+            ))
         } else if vyxDyn(a) {
-            errs.push(vyxErr(src.path, at, "`<\{tag}>` is a generation-time provider, and `:\{n}` binds an expression \u{2014} a provider's attributes become constant arguments to a generator, so write `\{n}=\"\u{2026}\"` as a static attribute, or wrap `<\{tag}>` in a sibling `.vyx` component that computes it"))
+            errs.push(vyxErr(
+                src.path,
+                at,
+                "`<\{tag}>` is a generation-time provider, and `:\{n}` binds an expression \u{2014} a provider's attributes become constant arguments to a generator, so write `\{n}=\"\u{2026}\"` as a static attribute, or wrap `<\{tag}>` in a sibling `.vyx` component that computes it",
+            ))
         }
     }
     if kids.length > 0 {
-        errs.push(vyxErr(src.path, line, "`<\{tag}>` is given children, and it is a generation-time provider \u{2014} a provider's tree comes from its attributes alone, so it takes none"))
+        errs.push(vyxErr(
+            src.path,
+            line,
+            "`<\{tag}>` is given children, and it is a generation-time provider \u{2014} a provider's tree comes from its attributes alone, so it takes none",
+        ))
     }
     if errs.length > before {
         return vyrn"vyxHtml.empty()"
@@ -2791,7 +3473,12 @@ gen fn vyxEmitProvider(tag: String, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlo
     // always 1. Its import shows a loader error at the tag.
     let ns = name(vyxProvNs(src.path, path))
     let json = vyxProvAttrs(src.bytes, attrs)
-    imports.push(at(vyrn"import * as \{ns} from \{name(tag)}(\{json}, \{src.path}, \{line}, 1)", src.path, line, 1))
+    imports.push(at(
+        vyrn"import * as \{ns} from \{name(tag)}(\{json}, \{src.path}, \{line}, 1)",
+        src.path,
+        line,
+        1,
+    ))
     return vyrn"\{ns}.provide()"
 }
 
@@ -2856,12 +3543,31 @@ fn vyxOwnText(n: VyxFlow) -> String {
 /// into `acc`. Without a `v-else`, no branch taken pushes `empty()`, so the
 /// siblings after it keep their places and their DOM nodes. Each condition shows
 /// its errors at its own `.vyx` column.
-gen fn vyxEmitIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody, has: Bool, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitIf(
+    conds: Array<VyxSpan>,
+    bodies: Array<VyxBody>,
+    els: VyxBody,
+    has: Bool,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let mut arms: Array<Code> = []
     let mut bi = 0
     while bi < conds.length {
         let bacc = "k" + path + "_b" + bi.toString()
-        let inner = vyxEmitChildren(bodies[bi].nodes, bacc, path + "_b" + bi.toString(), reg, src, errs, imports)
+        let inner = vyxEmitChildren(
+            bodies[bi].nodes,
+            bacc,
+            path + "_b" + bi.toString(),
+            reg,
+            src,
+            errs,
+            imports,
+        )
         let cond = at(vyxCopyScript(src, conds[bi]), src.path, conds[bi].line, conds[bi].col)
         arms.push(arm(cond, vyxBranch(bacc, inner, acc)))
         bi = bi + 1
@@ -2888,19 +3594,42 @@ gen fn vyxBranch(bacc: String, inner: Code, acc: String) -> Code {
 /// Emits a `v-for` loop: each iteration fills a fresh accumulator, spliced into
 /// `acc` with a `Key`. The iterable and the key show their errors at their own
 /// `.vyx` positions; the variable is the header's first word.
-gen fn vyxEmitFor(v: String, it: VyxSpan, key: VyxSpan, body: Array<VyxFlow>, line: Int64, col: Int64, acc: String, path: String, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitFor(
+    v: String,
+    it: VyxSpan,
+    key: VyxSpan,
+    body: Array<VyxFlow>,
+    line: Int64,
+    col: Int64,
+    acc: String,
+    path: String,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let facc = name("k" + path + "_f")
     let within = vyxReading(src, [v.copy()])
     let inner = vyxEmitChildren(body, "k" + path + "_f", path + "_f", reg, within, errs, imports)
     let each = codeAt(src.path, line, col, v)
     let iter = at(vyxCopyScript(src, it), src.path, it.line, it.col)
-    let push = at(vyrn"\{name(acc)}.push(vyxHtml.keyed((\{vyxCopyScript(within, key)}).toString(), vyxN))", src.path, key.line, key.col)
+    let push = at(
+        vyrn"\{name(acc)}.push(vyxHtml.keyed((\{vyxCopyScript(within, key)}).toString(), vyxN))",
+        src.path,
+        key.line,
+        key.col,
+    )
     let mut tags: Array<String> = []
     vyxTagsIn(body, tags)
     let mut place = vyrn""
     for t in tags {
         if reg.placed.includes(t) {
-            place = at(vyrn"let vyxAt = vyxState.rowPlace(vyxAt, (\{vyxCopyScript(within, key)}).toString())", src.path, key.line, key.col)
+            place = at(
+                vyrn"let vyxAt = vyxState.rowPlace(vyxAt, (\{vyxCopyScript(within, key)}).toString())",
+                src.path,
+                key.line,
+                key.col,
+            )
         }
     }
     return vyrn"""
@@ -2921,7 +3650,14 @@ gen fn vyxEmitFor(v: String, it: VyxSpan, key: VyxSpan, body: Array<VyxFlow>, li
 /// from `clsBase`; static attributes stay inline in the list it returns. A bound
 /// attribute may leave itself out, so from the first one on the list is built in `pre`
 /// by `std/html/attributes`, and what it returns is that list's name.
-gen fn vyxEmitAttrs(attrs: Array<vx.VyxAttr>, reg: VyxRegistry, src: VyxSource, clsBase: String, pre: modify Array<Code>, errs: modify Array<VyxErr>) -> Code {
+gen fn vyxEmitAttrs(
+    attrs: Array<vx.VyxAttr>,
+    reg: VyxRegistry,
+    src: VyxSource,
+    clsBase: String,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+) -> Code {
     let mut parts: Array<Code> = []
     let list = name(clsBase + "_at")
     let mut building = false
@@ -2940,7 +3676,12 @@ gen fn vyxEmitAttrs(attrs: Array<vx.VyxAttr>, reg: VyxRegistry, src: VyxSource, 
             pre.push(at(vyrn"let \{slot}: Attr = vyxTheme.cls(\{cv})", src.path, v.line, v.col))
             parts.push(vyrn"\{slot}")
         } else if n == "class" && dyn {
-            pre.push(at(vyrn"let \{slot}: Attr = Cls((\{vyxCopyScript(src, v)}).copy())", src.path, v.line, v.col))
+            pre.push(at(
+                vyrn"let \{slot}: Attr = Cls((\{vyxCopyScript(src, v)}).copy())",
+                src.path,
+                v.line,
+                v.col,
+            ))
             parts.push(vyrn"\{slot}")
         } else if n == "class" {
             // At the value, so the editor maps a class token into the call.
@@ -2950,7 +3691,12 @@ gen fn vyxEmitAttrs(attrs: Array<vx.VyxAttr>, reg: VyxRegistry, src: VyxSource, 
             parts = []
             building = true
             let bind = if isHtmlFlag(n) { vyrn"vyxAttr.bindFlag" } else { vyrn"vyxAttr.bindAttr" }
-            pre.push(at(vyrn"\{bind}(\{list}, \{n}, (\{vyxCopyScript(src, v)}))", src.path, v.line, v.col))
+            pre.push(at(
+                vyrn"\{bind}(\{list}, \{n}, (\{vyxCopyScript(src, v)}))",
+                src.path,
+                v.line,
+                v.col,
+            ))
         } else {
             parts.push(vyrn"A(\{n}, \{v.text})")
         }
@@ -2979,11 +3725,21 @@ gen fn vyxListPush(list: Name, building: Bool, parts: Array<Code>, pre: modify A
 
 /// Emits `@event="code"` as `On(event, handler)`, for which `std/html/events` has the
 /// constructor of the event's kind. The handler is bound to `slot` in `pre`.
-gen fn vyxEmitEvent(a: vx.VyxAttr, src: VyxSource, slot: String, pre: modify Array<Code>, errs: modify Array<VyxErr>) -> Code {
+gen fn vyxEmitEvent(
+    a: vx.VyxAttr,
+    src: VyxSource,
+    slot: String,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+) -> Code {
     let n = a.name.text
     let kind = htmlEventKind(n)
     if kind == "" {
-        errs.push(vyxErr(src.path, vyxAttrValue(src.bytes, a).line, "`@\{n}` is no event a browser sends, and no prop `\{vyxEventProp(n)}` takes it"))
+        errs.push(vyxErr(
+            src.path,
+            vyxAttrValue(src.bytes, a).line,
+            "`@\{n}` is no event a browser sends, and no prop `\{vyxEventProp(n)}` takes it",
+        ))
         return vyrn""
     }
     let run = vyxEventCode(a, src, kind != "Plain", slot, pre, errs)
@@ -2994,13 +3750,29 @@ gen fn vyxEmitEvent(a: vx.VyxAttr, src: VyxSource, slot: String, pre: modify Arr
 /// The function that runs the code of the event attribute `a`, which reads the event as
 /// `event` when it `takes` one. It outlives the view, and a prop or a loop variable is
 /// only lent to the view, so `pre` copies each one the code names.
-gen fn vyxEventCode(a: vx.VyxAttr, src: VyxSource, takes: Bool, slot: String, pre: modify Array<Code>, errs: modify Array<VyxErr>) -> Code {
+gen fn vyxEventCode(
+    a: vx.VyxAttr,
+    src: VyxSource,
+    takes: Bool,
+    slot: String,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+) -> Code {
     let code = vyxAttrValue(src.bytes, a)
     let n = a.name.text
     if code.text == "" {
-        errs.push(vyxErr(src.path, code.line, "`@\{n}` runs nothing \u{2014} write the code to run, as in `@\{n}=\"save()\"`"))
+        errs.push(vyxErr(
+            src.path,
+            code.line,
+            "`@\{n}` runs nothing \u{2014} write the code to run, as in `@\{n}=\"save()\"`",
+        ))
     } else if vyxIsIdentifier(code.text) {
-        errs.push(vyxErrAt(src.path, code.line, code.col, "`@\{n}` names `\{code.text}` and does not call it \u{2014} write `@\{n}=\"\{code.text}()\"`"))
+        errs.push(vyxErrAt(
+            src.path,
+            code.line,
+            code.col,
+            "`@\{n}` names `\{code.text}` and does not call it \u{2014} write `@\{n}=\"\{code.text}()\"`",
+        ))
     }
     let mut lines: Array<Code> = []
     for v in src.names {
@@ -3085,7 +3857,12 @@ gen fn vyxStateLet(c: VyxComp) -> Code {
     for e in c.script.state {
         if let Some(d) = e.dflt {
             let first = name("vyxFirst_" + e.name.text)
-            lets.push(at(vyrn"let \{first}: \{vyxCopyScript(c.src, e.ty)} = \{vyxCopyScript(c.src, d)}", c.src.path, d.line, d.col))
+            lets.push(at(
+                vyrn"let \{first}: \{vyxCopyScript(c.src, e.ty)} = \{vyxCopyScript(c.src, d)}",
+                c.src.path,
+                d.line,
+                d.col,
+            ))
             fields.push(vyrn"\{name(e.name.text)}: \{first}.copy()")
         }
     }
@@ -3261,7 +4038,10 @@ gen fn vyxCopyTail(src: String, imp: VyxImport, from: Int64) -> Code {
     }
     let mut out = vyrn""
     let mut at = from
-    let mut arg = vyxCallArg(ba, ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 }))
+    let mut arg = vyxCallArg(
+        ba,
+        ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 }),
+    )
     while arg.stop >= 0 {
         let path = vyxSlice(ba, arg.open + 1, arg.stop)
         let joined = vyxBeside(src, path)
@@ -3279,19 +4059,33 @@ type VyxQuotes = { open: Int64, stop: Int64 }
 
 fn vyxCallArg(ba: Array<UInt8>, from: Int64) -> VyxQuotes {
     let open = vyxFind(ba, bytes("\""), from)
-    return VyxQuotes { open: open, stop: if open < 0 { -1 } else { vyxFind(ba, bytes("\""), open + 1) } }
+    return VyxQuotes {
+        open: open,
+        stop: if open < 0 { -1 } else { vyxFind(ba, bytes("\""), open + 1) },
+    }
 }
 
 /// `path` as the module written for the file `src` reaches it: beside `src` when relative.
 fn vyxBeside(src: String, path: String) -> String {
-    return if path.startsWith("./") || path.startsWith("../") { vyxDirOf(src) + "/" + path } else { path.copy() }
+    return if path.startsWith("./") || path.startsWith("../") {
+        vyxDirOf(src) + "/" + path
+    } else {
+        path.copy()
+    }
 }
 
 /// A component's view: `fn name(<props>, <extra>, children: Array<Html>) ->
 /// Html`, its props copied from the `.vyx`, the synthesized parameters `extra`
 /// after them, and one parameter per slot of its template. A component with a place has
 /// it as the first parameter of `name_at`, and `name` is the one at the file's own.
-gen fn vyxEmitComponent(comp: VyxComp, reg: VyxRegistry, extra: Array<String>, extraTypes: Array<Code>, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitComponent(
+    comp: VyxComp,
+    reg: VyxRegistry,
+    extra: Array<String>,
+    extraTypes: Array<Code>,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let mut params: Array<Code> = []
     for p in comp.script.props {
         params.push(vyrn"\{vyxCopy(comp.src.path, p.name)}: \{vyxCopyScript(comp.src, p.ty)}")
@@ -3359,11 +4153,32 @@ gen fn vyxEmitComponent(comp: VyxComp, reg: VyxRegistry, extra: Array<String>, e
         """
 }
 
-gen fn vyxEmitRoot(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitRoot(
+    root: VyxFlow,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     return match root {
-        VNElem(tag, isComp, attrs, kids, l) => vyxEmitRootElem(tag, isComp, attrs, kids, l, reg, src, errs, imports),
+        VNElem(tag, isComp, attrs, kids, l) => vyxEmitRootElem(
+            tag,
+            isComp,
+            attrs,
+            kids,
+            l,
+            reg,
+            src,
+            errs,
+            imports,
+        ),
         VNText(s) => vyrn"return vyxHtml.text(\{s})",
-        VNInterp(x) => at(vyrn"return vyxHtml.text((\{vyxCopyScript(src, x)}).toString())", src.path, x.line, x.col),
+        VNInterp(x) => at(
+            vyrn"return vyxHtml.text((\{vyxCopyScript(src, x)}).toString())",
+            src.path,
+            x.line,
+            x.col,
+        ),
         VNRaw(x) => at(vyrn"return Raw(\{vyxCopyScript(src, x)})", src.path, x.line, x.col),
         VNSlot(slot, fallback) => vyxEmitRootWrap(root, reg, src, errs, imports),
         VNFill(slot, node) => vyrn"",
@@ -3377,9 +4192,23 @@ gen fn vyxEmitRoot(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify
     }
 }
 
-gen fn vyxEmitRootElem(tag: String, isComp: Bool, attrs: Array<vx.VyxAttr>, kids: Array<VyxFlow>, line: Int64, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitRootElem(
+    tag: String,
+    isComp: Bool,
+    attrs: Array<vx.VyxAttr>,
+    kids: Array<VyxFlow>,
+    line: Int64,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     if vyxIsCall(tag) {
-        errs.push(vyxErr(src.path, line, "`<\{tag}>` is a call, and a component's view is exactly one element \u{2014} write it inside one"))
+        errs.push(vyxErr(
+            src.path,
+            line,
+            "`<\{tag}>` is a call, and a component's view is exactly one element \u{2014} write it inside one",
+        ))
         return vyrn"return vyxHtml.empty()"
     }
     if isComp {
@@ -3411,7 +4240,15 @@ fn vyxOneEach(bodies: Array<VyxBody>, els: VyxBody) -> Bool {
 }
 
 /// A root that is a `v-if` with a `v-else`: each branch returns its own element.
-gen fn vyxEmitRootIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitRootIf(
+    conds: Array<VyxSpan>,
+    bodies: Array<VyxBody>,
+    els: VyxBody,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let mut arms: Array<Code> = []
     let mut i = 0
     while i < conds.length {
@@ -3424,7 +4261,13 @@ gen fn vyxEmitRootIf(conds: Array<VyxSpan>, bodies: Array<VyxBody>, els: VyxBody
 
 /// A root that may be no element or several (a `v-if` with no `v-else`, a `v-for` or a
 /// `<slot/>`), pushed into a `<div>` wrapper.
-gen fn vyxEmitRootWrap(root: VyxFlow, reg: VyxRegistry, src: VyxSource, errs: modify Array<VyxErr>, imports: modify Array<Code>) -> Code {
+gen fn vyxEmitRootWrap(
+    root: VyxFlow,
+    reg: VyxRegistry,
+    src: VyxSource,
+    errs: modify Array<VyxErr>,
+    imports: modify Array<Code>,
+) -> Code {
     let pushed = vyxEmitPush(root, "kr", "r", reg, src, errs, imports)
     return vyrn"""
         let mut kr: Array<Html> = []
@@ -3479,14 +4322,28 @@ fn vyxNameApart(comps: modify Array<VyxComp>) {
 /// functions that `accessors` names go under a private name, because the module exports
 /// its own of that name. `skip` names imports the module leaves out.
 /// A finding goes to `errs`, and the result is then incomplete.
-gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<String>, extraTypes: Array<Code>, accessors: Array<String>, skip: Array<String>, errs: modify Array<VyxErr>) -> Code {
+gen fn vyxBuildModule(
+    set: consume Array<VyxComp>,
+    kit: VyxKit,
+    extra: Array<String>,
+    extraTypes: Array<Code>,
+    accessors: Array<String>,
+    skip: Array<String>,
+    errs: modify Array<VyxErr>,
+) -> Code {
     let mut comps = set
     vyxNameApart(comps)
     // The registry takes the components: `VyxFlow` has no `copy`.
     let shared = vyxSharedComps(comps, kit, errs)
     let themed = kit.theme != ""
     let placed = vyxPlaced(comps, vyxSharedPlaced(shared, kit))
-    let reg = VyxRegistry { imported: vyxImportedNames(comps), comps: comps, shared: shared, themed: themed, placed: placed }
+    let reg = VyxRegistry {
+        imported: vyxImportedNames(comps),
+        comps: comps,
+        shared: shared,
+        themed: themed,
+        placed: placed,
+    }
     for e in vyxImportConflicts(reg.comps) {
         errs.push(e.copy())
     }
@@ -3497,7 +4354,11 @@ gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<Str
     for n in vyxHtmlNames() {
         own.push(vyrn"\{name(n)}")
     }
-    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/html/attributes\"", vyrn"import * as vyxHtml from \"std/html\""]
+    let mut top: Array<Code> = [
+        vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"",
+        vyrn"import * as vyxAttr from \"std/html/attributes\"",
+        vyrn"import * as vyxHtml from \"std/html\"",
+    ]
     // A set with no `@` has no event, and its module loads no event code.
     let mut events = false
     for c in reg.comps {
@@ -3521,7 +4382,11 @@ gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<Str
         if reg.shared.any(s -> s.from == f.alias) {
             // As a script would write it, so the two are one module.
             let own = f.alias == "vyxOwn"
-            let mut args = [f.dir.copy(), if own { kit.dir.copy() } else { "" }, if own { "" } else { kit.theme.copy() }]
+            let mut args = [
+                f.dir.copy(),
+                if own { kit.dir.copy() } else { "" },
+                if own { "" } else { kit.theme.copy() },
+            ]
             while args[args.length - 1] == "" {
                 args.pop()
             }
@@ -3561,14 +4426,22 @@ gen fn vyxClassMap(comps: Array<VyxComp>, themed: Bool) -> Code {
     let mut rows: Array<Symbol> = []
     for c in comps {
         for r in c.classes {
-            rows.push(symbol(r.name, Origin { file: r.file.copy(), line: r.line, col: r.col, name: "" }, [strField("kind", r.kind)]))
+            rows.push(symbol(
+                r.name,
+                Origin { file: r.file.copy(), line: r.line, col: r.col, name: "" },
+                [strField("kind", r.kind)],
+            ))
         }
     }
     if rows.length == 0 {
         return vyrn""
     }
     if themed {
-        rows.push(symbol("vyxTheme", Origin { file: "", line: 0, col: 0, name: "" }, [strField("kind", "class-theme")]))
+        rows.push(symbol(
+            "vyxTheme",
+            Origin { file: "", line: 0, col: 0, name: "" },
+            [strField("kind", "class-theme")],
+        ))
     }
     return symbolMapFn("vyxClasses(" + comps[0].src.path + ")", rows)
 }
@@ -3703,7 +4576,17 @@ fn vyxCompNames(comps: Array<VyxComp>) -> Array<String> {
 /// component props carry no refinement; `uncodable`, `retUncodable` and
 /// `mutates` stay empty because `Component` is checked for shape only.
 fn vyxNoSchema() -> Schema {
-    return Schema { name: "", base: "", doc: None, min: None, max: None, multipleOf: None, minLength: None, maxLength: None, pattern: None }
+    return Schema {
+        name: "",
+        base: "",
+        doc: None,
+        min: None,
+        max: None,
+        multipleOf: None,
+        minLength: None,
+        maxLength: None,
+        pattern: None,
+    }
 }
 
 /// An unplaced `Origin`. The checked surface is not emitted yet, so it has no
@@ -3720,12 +4603,31 @@ gen fn vyxEmittedInterface(comps: Array<VyxComp>) -> ModuleInterface {
     for c in comps {
         let mut ps: Array<ParamInfo> = []
         for p in c.script.props {
-            ps.push(ParamInfo { name: p.name.text.copy(), spelling: p.ty.text.copy(), schema: vyxNoSchema(), uncodable: "" })
+            ps.push(ParamInfo {
+                name: p.name.text.copy(),
+                spelling: p.ty.text.copy(),
+                schema: vyxNoSchema(),
+                uncodable: "",
+            })
         }
         for slot in c.slots {
-            ps.push(ParamInfo { name: vyxSlotParam(slot), spelling: "consume Array<Html>", schema: vyxNoSchema(), uncodable: "" })
+            ps.push(ParamInfo {
+                name: vyxSlotParam(slot),
+                spelling: "consume Array<Html>",
+                schema: vyxNoSchema(),
+                uncodable: "",
+            })
         }
-        fns.push(FnInfo { name: c.fnName.copy(), params: ps, ret: "Html", retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin(), annotations: [] })
+        fns.push(FnInfo {
+            name: c.fnName.copy(),
+            params: ps,
+            ret: "Html",
+            retSchema: vyxNoSchema(),
+            retUncodable: "",
+            mutates: false,
+            origin: vyxNoOrigin(),
+            annotations: [],
+        })
     }
     return ModuleInterface { functions: fns, types: [] }
 }
@@ -3734,7 +4636,12 @@ gen fn vyxEmittedInterface(comps: Array<VyxComp>) -> ModuleInterface {
 /// of `components`. The `listDir`/`readFile` calls stay
 /// in the gen bodies, because a comptime-only builtin has no native or wasm
 /// lowering.
-gen fn vyxFinish(comps: consume Array<VyxComp>, errs: Array<VyxErr>, dir: String, kit: VyxKit) -> Code {
+gen fn vyxFinish(
+    comps: consume Array<VyxComp>,
+    errs: Array<VyxErr>,
+    dir: String,
+    kit: VyxKit,
+) -> Code {
     // A read failure arrives with nothing in `comps`, so it is checked before
     // the empty-directory guard, which would bury the OS reasons.
     if errs.length > 0 {
@@ -3789,11 +4696,20 @@ gen fn vyxReadFileOf(path: String) -> VyxFileRead {
 
 /// What a caller of a component writes: its props, and the names of its slots, "" for
 /// the unnamed one. `why` is the first fault that stops its compile, "" for none.
-export type ComponentApi = { export props: Array<ComponentProp>, export slots: Array<String>, export why: String }
+export type ComponentApi = {
+    export props: Array<ComponentProp>,
+    export slots: Array<String>,
+    export why: String,
+}
 
 /// A prop, its type and its default as the script spells them. `doc` is the text of the
 /// `///` lines above it.
-export type ComponentProp = { export name: String, export ty: String, export dflt: Option<String>, export doc: String }
+export type ComponentProp = {
+    export name: String,
+    export ty: String,
+    export dflt: Option<String>,
+    export doc: String,
+}
 
 /// What the component in the `.vyx` file at `path` takes.
 export gen fn componentApi(path: String) -> ComponentApi {
@@ -3815,9 +4731,18 @@ gen fn vyxApiOf(name: String, source: String, dir: String) -> ComponentApi {
             Some(d) => Some(d.text.copy()),
             None => None,
         }
-        props.push(ComponentProp { name: p.name.text.copy(), ty: p.ty.text.copy(), dflt: dflt, doc: vyxDocAbove(lines, p.name.line) })
+        props.push(ComponentProp {
+            name: p.name.text.copy(),
+            ty: p.ty.text.copy(),
+            dflt: dflt,
+            doc: vyxDocAbove(lines, p.name.line),
+        })
     }
-    return ComponentApi { props: props, slots: comp.slots.copy(), why: if comp.errs.length > 0 { comp.errs[0].message.copy() } else { "" } }
+    return ComponentApi {
+        props: props,
+        slots: comp.slots.copy(),
+        why: if comp.errs.length > 0 { comp.errs[0].message.copy() } else { "" },
+    }
 }
 
 /// The text of the `///` lines right above the 1-based `line`, joined by spaces.
@@ -3886,7 +4811,17 @@ export gen fn components(dir: String, kit: String = "", theme: String = "") -> C
 /// arrays), its loader, the loader's return-type spelling,
 /// and whether it opts out of the layout with `layout="none"`. `err` is the
 /// message of a params or loader fault at the generator call, `""` for none.
-type VyxPageShape = { export paramNames: Array<String>, export paramTypes: Array<String>, export paramSpecs: Array<String>, export hasLoad: Bool, export loadHasParams: Bool, export loadLazy: Bool, export loadRet: String, export layoutNone: Bool, export err: String }
+type VyxPageShape = {
+    export paramNames: Array<String>,
+    export paramTypes: Array<String>,
+    export paramSpecs: Array<String>,
+    export hasLoad: Bool,
+    export loadHasParams: Bool,
+    export loadLazy: Bool,
+    export loadRet: String,
+    export layoutNone: Bool,
+    export err: String,
+}
 
 // `head` and `data` are members of the `std/web/pages:Page` contract. A `.vyx` page
 // is compiled into a module, so the accessors are read from source text, but
@@ -4039,34 +4974,70 @@ export to "std/web/pages" gen fn vyxPageInterface(source: String) -> ModuleInter
     if vyxScriptUnclosed(outline) {
         return ModuleInterface { functions: fns, types: [] }
     }
-    for f in vyxParseScriptAt(bytes(source), vyxScriptFrom(outline), vyxScriptTo(outline), "params", "").fns {
+    for f in vyxParseScriptAt(
+        bytes(source),
+        vyxScriptFrom(outline),
+        vyxScriptTo(outline),
+        "params",
+        "",
+    ).fns {
         if f.exported {
             let mut ps: Array<ParamInfo> = []
             for spelling in f.paramTypes {
-                ps.push(ParamInfo { name: "", spelling: spelling.copy(), schema: vyxNoSchema(), uncodable: "" })
+                ps.push(ParamInfo {
+                    name: "",
+                    spelling: spelling.copy(),
+                    schema: vyxNoSchema(),
+                    uncodable: "",
+                })
             }
-            fns.push(FnInfo { name: f.name.copy(), params: ps, ret: f.ret.copy(), retSchema: vyxNoSchema(), retUncodable: "", mutates: false, origin: vyxNoOrigin(), annotations: [] })
+            fns.push(FnInfo {
+                name: f.name.copy(),
+                params: ps,
+                ret: f.ret.copy(),
+                retSchema: vyxNoSchema(),
+                retUncodable: "",
+                mutates: false,
+                origin: vyxNoOrigin(),
+                annotations: [],
+            })
         }
     }
     return ModuleInterface { functions: fns, types: [] }
 }
 
 fn vyxShapeErr(err: String) -> VyxPageShape {
-    return VyxPageShape { paramNames: [], paramTypes: [], paramSpecs: [], hasLoad: false, loadHasParams: false, loadLazy: false, loadRet: "", layoutNone: false, err: err.copy() }
+    return VyxPageShape {
+        paramNames: [],
+        paramTypes: [],
+        paramSpecs: [],
+        hasLoad: false,
+        loadHasParams: false,
+        loadLazy: false,
+        loadRet: "",
+        layoutNone: false,
+        err: err.copy(),
+    }
 }
 
 /// Reflects a `.vyx` page's `<script>`: its `params` fields, the
 /// module each field's type is imported from, and its loader. `err` is
 /// set on a malformed `params` block.
-export to "std/web/pages", "std/web/pages.editor" gen fn vyxPageShape(source: String) -> VyxPageShape {
+export to "std/web/pages", "std/web/pages.editor" gen fn vyxPageShape(
+    source: String,
+) -> VyxPageShape {
     let outline = vyxOutlineOf(source)
     if vyxScriptUnclosed(outline) {
-        return vyxShapeErr("the `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`, so the page's params and loader are unknown")
+        return vyxShapeErr(
+            "the `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`, so the page's params and loader are unknown",
+        )
     }
     let ba = bytes(source)
     let sc = vyxParseScriptAt(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "params", "")
     if vyxImportsFirstViolation(sc) > 0 {
-        return vyxShapeErr("an `import` sits after the `params` block \u{2014} every import goes at the top of `<script>`")
+        return vyxShapeErr(
+            "an `import` sits after the `params` block \u{2014} every import goes at the top of `<script>`",
+        )
     }
     if sc.errs.length > 0 {
         return vyxShapeErr(sc.errs[0].message)
@@ -4088,7 +5059,17 @@ export to "std/web/pages", "std/web/pages.editor" gen fn vyxPageShape(source: St
         specs.push(from)
     }
     let layoutNone = vyxScriptLayoutNone(vyxSlice(ba, vyxScriptFrom(outline), vyxScriptTo(outline)))
-    return VyxPageShape { paramNames: names, paramTypes: types, paramSpecs: specs, hasLoad: ds.hasData, loadHasParams: ds.hasParams, loadLazy: ds.lazy, loadRet: consume ds.ret, layoutNone: layoutNone, err: consume ds.err }
+    return VyxPageShape {
+        paramNames: names,
+        paramTypes: types,
+        paramSpecs: specs,
+        hasLoad: ds.hasData,
+        loadHasParams: ds.hasParams,
+        loadLazy: ds.lazy,
+        loadRet: consume ds.ret,
+        layoutNone: layoutNone,
+        err: consume ds.err,
+    }
 }
 
 /// The private name a page's contract accessor is compiled under. The router's
@@ -4143,7 +5124,11 @@ gen fn vyxHeadImports() -> Code {
 /// `head(<sig>) -> Head`, what the page's `head(..)` accessor returns for `args`.
 /// `sig` is the router's call shape. A page without the accessor has no head.
 gen fn vyxHeadFn(hasHeadFn: Bool, sig: Code, args: Code) -> Code {
-    let own = if hasHeadFn { vyrn"\{name(vyxAccessorName("head"))}(\{args})" } else { vyrn"uiNoHead()" }
+    let own = if hasHeadFn {
+        vyrn"\{name(vyxAccessorName("head"))}(\{args})"
+    } else {
+        vyrn"uiNoHead()"
+    }
     return vyrn"""
         export fn head(\{sig}) -> UiHead {
             return \{own}
@@ -4154,7 +5139,11 @@ gen fn vyxHeadFn(hasHeadFn: Bool, sig: Code, args: Code) -> Code {
 /// `headTitle() -> String`, for the client bundle of a dataless page, so the host
 /// resolves the title with no round-trip.
 gen fn vyxHeadTitleFn(hasHeadFn: Bool, sig: Code, args: Code) -> Code {
-    let own = if hasHeadFn { vyrn"headTitleOf(\{name(vyxAccessorName("head"))}(\{args}), \"\")" } else { vyrn"\"\"" }
+    let own = if hasHeadFn {
+        vyrn"headTitleOf(\{name(vyxAccessorName("head"))}(\{args}), \"\")"
+    } else {
+        vyrn"\"\""
+    }
     return vyrn"""
         export fn headTitle(\{sig}) -> String {
             return \{own}
@@ -4198,7 +5187,11 @@ fn vyxMentions(corpus: String, name: String, called: Bool) -> Bool {
     while at >= 0 {
         let end = at + nb.length
         let before = at == 0 || vyxIsIdent(cb[at - 1]) == false
-        let after = if called { end < cb.length && cb[end] == '(' } else { end >= cb.length || vyxIsIdent(cb[end]) == false }
+        let after = if called {
+            end < cb.length && cb[end] == '('
+        } else {
+            end >= cb.length || vyxIsIdent(cb[end]) == false
+        }
         if before && after {
             return true
         }
@@ -4233,7 +5226,13 @@ fn vyxLinesWithout(lines: Array<VyxSpan>, f: VyxFn, ba: Array<UInt8>) -> Array<V
 /// helper, which would reach the browser still calling the server contract;
 /// `vyxClientHelperViolation` would refuse the page. Each cut shortens `lines`, so the
 /// walk ends.
-fn vyxStripDeadLines(lines: Array<VyxSpan>, fns: Array<VyxFn>, imports: Array<VyxImport>, keep: String, ba: Array<UInt8>) -> Array<VyxSpan> {
+fn vyxStripDeadLines(
+    lines: Array<VyxSpan>,
+    fns: Array<VyxFn>,
+    imports: Array<VyxImport>,
+    keep: String,
+    ba: Array<UInt8>,
+) -> Array<VyxSpan> {
     let others = vyxSpansText(vyxImportSpans(imports)) + " " + keep
     let mut cur = lines.copy()
     let mut cutOne = true
@@ -4256,7 +5255,11 @@ fn vyxStripDeadLines(lines: Array<VyxSpan>, fns: Array<VyxFn>, imports: Array<Vy
 /// The name of a helper imported from a relative app module and called in the page's
 /// view, which cannot run client-side; "" when the view is pure over its props. Runs
 /// after the load strip and import prune.
-gen fn vyxClientHelperViolation(imports: Array<VyxImport>, lines: Array<VyxSpan>, template: String) -> String {
+gen fn vyxClientHelperViolation(
+    imports: Array<VyxImport>,
+    lines: Array<VyxSpan>,
+    template: String,
+) -> String {
     let corpus = vyxSpansText(lines) + template
     for imp in imports {
         if imp.spec.startsWith("\"./") || imp.spec.startsWith("\"../") {
@@ -4311,7 +5314,12 @@ fn vyxCodeOf(lines: Array<VyxSpan>) -> String {
 /// `lines` is what remains with `data` stripped; `extra` is more usage (template and
 /// generated types); `loadBody` is the stripped loader's source. A name the original
 /// never referenced stays, since it may serve a use the scan cannot see.
-fn vyxDeadImportNames(imports: Array<VyxImport>, lines: Array<VyxSpan>, extra: String, loadBody: String) -> Array<String> {
+fn vyxDeadImportNames(
+    imports: Array<VyxImport>,
+    lines: Array<VyxSpan>,
+    extra: String,
+    loadBody: String,
+) -> Array<String> {
     let body = vyxCodeOf(lines)
     let mut dead: Array<String> = []
     let mut k = 0
@@ -4501,19 +5509,32 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, kit: VyxKit, client: 
     let ba = bytes(source)
     let outline = vyxOutlineOf(source)
     if vyxScriptUnclosed(outline) {
-        return reportHere(Error, "this page's `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`")
+        return reportHere(
+            Error,
+            "this page's `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`",
+        )
     }
     if vyxTemplateUnclosed(outline) {
-        return reportHere(Error, "this page's `<template>` section is never closed \u{2014} an unterminated comment or unclosed element swallows the closing `</template>`")
+        return reportHere(
+            Error,
+            "this page's `<template>` section is never closed \u{2014} an unterminated comment or unclosed element swallows the closing `</template>`",
+        )
     }
     if vyxHasTemplatePart(outline) == false {
-        return reportHere(Error, "this page has no `<template>` section \u{2014} a page's view is the one element inside it")
+        return reportHere(
+            Error,
+            "this page has no `<template>` section \u{2014} a page's view is the one element inside it",
+        )
     }
     let templateBody = vyxTemplateText(outline)
     let sc = vyxParseScriptAt(ba, vyxScriptFrom(outline), vyxScriptTo(outline), "params", srcPath)
     let bad = vyxImportsFirstViolation(sc)
     if bad > 0 {
-        return vyxReports([vyxErr(srcPath, bad, "an `import` sits after the `params` block \u{2014} every import goes at the top of `<script>`")])
+        return vyxReports([vyxErr(
+            srcPath,
+            bad,
+            "an `import` sits after the `params` block \u{2014} every import goes at the top of `<script>`",
+        )])
     }
 
     let headAt = vyxFnIndex(sc.fns, "head")
@@ -4601,7 +5622,15 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, kit: VyxKit, client: 
         extraTypes.push(data)
     }
     let mut errs: Array<VyxErr> = []
-    let module = vyxBuildModule([comp], kit, extra, extraTypes, ["head", "data", "paths"], dead, errs)
+    let module = vyxBuildModule(
+        [comp],
+        kit,
+        extra,
+        extraTypes,
+        ["head", "data", "paths"],
+        dead,
+        errs,
+    )
     if errs.length > 0 {
         return vyxReports(errs)
     }
@@ -4735,13 +5764,22 @@ gen fn vyxBuildLayoutModule(source: String, srcPath: String, kit: VyxKit) -> Cod
     let ba = bytes(source)
     let outline = vyxOutlineOf(source)
     if vyxScriptUnclosed(outline) {
-        return reportHere(Error, "this layout's `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`")
+        return reportHere(
+            Error,
+            "this layout's `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`",
+        )
     }
     if vyxTemplateUnclosed(outline) {
-        return reportHere(Error, "this layout's `<template>` section is never closed \u{2014} an unterminated comment or unclosed element swallows the closing `</template>`")
+        return reportHere(
+            Error,
+            "this layout's `<template>` section is never closed \u{2014} an unterminated comment or unclosed element swallows the closing `</template>`",
+        )
     }
     if vyxHasTemplatePart(outline) == false {
-        return reportHere(Error, "this layout has no `<template>` section \u{2014} a layout's view is the one element inside it")
+        return reportHere(
+            Error,
+            "this layout has no `<template>` section \u{2014} a layout's view is the one element inside it",
+        )
     }
     let comp = vyxCompileAt(source, "UiLayoutBody", srcPath, "props")
     if comp.errs.length > 0 {
@@ -4801,13 +5839,22 @@ gen fn vyxBuildErrorModule(source: String, srcPath: String, kit: VyxKit) -> Code
     let ba = bytes(source)
     let outline = vyxOutlineOf(source)
     if vyxScriptUnclosed(outline) {
-        return reportHere(Error, "this error page's `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`")
+        return reportHere(
+            Error,
+            "this error page's `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`",
+        )
     }
     if vyxTemplateUnclosed(outline) {
-        return reportHere(Error, "this error page's `<template>` section is never closed \u{2014} an unterminated comment or unclosed element swallows the closing `</template>`")
+        return reportHere(
+            Error,
+            "this error page's `<template>` section is never closed \u{2014} an unterminated comment or unclosed element swallows the closing `</template>`",
+        )
     }
     if vyxHasTemplatePart(outline) == false {
-        return reportHere(Error, "this error page has no `<template>` section \u{2014} its view is the one element inside it")
+        return reportHere(
+            Error,
+            "this error page has no `<template>` section \u{2014} its view is the one element inside it",
+        )
     }
     let comp = vyxCompileAt(source, "UiErrorBody", srcPath, "props")
     if comp.errs.length > 0 {
@@ -4815,7 +5862,11 @@ gen fn vyxBuildErrorModule(source: String, srcPath: String, kit: VyxKit) -> Code
     }
     // The view's one parameter is the injected `error` prop.
     if comp.script.props.length > 0 {
-        return vyxReports([vyxErr(srcPath, 0, "this component declares `props` more than once \u{2014} one component has one `props` block")])
+        return vyxReports([vyxErr(
+            srcPath,
+            0,
+            "this component declares `props` more than once \u{2014} one component has one `props` block",
+        )])
     }
     let mut errs: Array<VyxErr> = []
     let module = vyxBuildModule([comp], kit, ["error"], [vyrn"PageError"], [], ["PageError"], errs)
@@ -4929,7 +5980,10 @@ test "a props block before an import is a named diagnostic (imports first)" {
     let comp = vyxCompileComponent("Bad", src, "./c")
     assert(vyxErrsSay(comp.errs, "an `import` sits after the `props` block"))
     assertEq(comp.errs[0].line, 3)
-    assert(match comp.errs[0].file { Some(f) => f == "./c/Bad.vyx", None => false })
+    assert(match comp.errs[0].file {
+        Some(f) => f == "./c/Bad.vyx",
+        None => false,
+    })
 }
 
 test "imports before a props block compile" {
@@ -4947,7 +6001,16 @@ test "a props keyword in a comment does not trip imports-first" {
 test "a .vyx page with params before an import is rejected" {
     let src = "<script>\nparams { id: String }\nimport { Paste } from \"../wire\"\n</script>\n<template><h1>{{ id }}</h1></template>"
     let outline = vyxOutlineOf(src)
-    assertEq(vyxImportsFirstViolation(vyxParseScriptAt(bytes(src), vyxScriptFrom(outline), vyxScriptTo(outline), "params", "x")), 3)
+    assertEq(
+        vyxImportsFirstViolation(vyxParseScriptAt(
+            bytes(src),
+            vyxScriptFrom(outline),
+            vyxScriptTo(outline),
+            "params",
+            "x",
+        )),
+        3,
+    )
 }
 
 test "a .vyx page with imports before params compiles" {
@@ -5073,15 +6136,27 @@ test "comments may mention props template and script freely (the CreateForm regr
     // A comment naming all three section keywords changes nothing.
     let src = "<script>\n// the props for this template's script are below\nprops { title: String }\n</script>\n<template><li>{{ title }}</li></template>"
     let withComment = vyxCompileComponent("C", src, "./c")
-    let bare = vyxCompileComponent("C", "<script>\nprops { title: String }\n</script>\n<template><li>{{ title }}</li></template>", "./c")
+    let bare = vyxCompileComponent(
+        "C",
+        "<script>\nprops { title: String }\n</script>\n<template><li>{{ title }}</li></template>",
+        "./c",
+    )
     assertEq(withComment.errs.length, 0)
     assertEq(withComment.script.props.length, 1)
     assertEq(withComment.script.props[0].name.text, "title")
 }
 
 test "a same-name-different-spec import conflict names both files" {
-    let a = vyxCompileComponent("A", "<script>import { t } from \"../one\"</script><template><li>{{ t }}</li></template>", "./w")
-    let b = vyxCompileComponent("B", "<script>import { t } from \"../two\"</script><template><li>{{ t }}</li></template>", "./w")
+    let a = vyxCompileComponent(
+        "A",
+        "<script>import { t } from \"../one\"</script><template><li>{{ t }}</li></template>",
+        "./w",
+    )
+    let b = vyxCompileComponent(
+        "B",
+        "<script>import { t } from \"../two\"</script><template><li>{{ t }}</li></template>",
+        "./w",
+    )
     let errs = vyxImportConflicts([a, b])
     assert(vyxErrsSay(errs, "both import `t`"))
     assert(vyxErrsSay(errs, "./w/A.vyx"))
@@ -5102,7 +6177,12 @@ test "a .vyx page shape reports its params and its data query" {
 
 test "an attribute starting a non-identifier byte is a named diagnostic, not a hang" {
     // Each shape once scanned zero bytes per iteration and never finished.
-    let triggers = ["<template><div #app>x</div></template>", "<template><button @click.stop=\"go()\">x</button></template>", "<template><a href=\"/x\",rel=\"y\">x</a></template>", "<template><li *ngIf>x</li></template>"]
+    let triggers = [
+        "<template><div #app>x</div></template>",
+        "<template><button @click.stop=\"go()\">x</button></template>",
+        "<template><a href=\"/x\",rel=\"y\">x</a></template>",
+        "<template><li *ngIf>x</li></template>",
+    ]
     for src in triggers {
         let comp = vyxCompileComponent("Bad", src, "./c")
         assert(vyxErrsSay(comp.errs, "an attribute name is expected"))
@@ -5154,7 +6234,11 @@ test "a close tag that closes nothing is refused, not the end of the template" {
 }
 
 gen fn sampleApi() -> ComponentApi {
-    return vyxApiOf("Row", "<script>\nprops {\n    /// The text, `a: b`.\n    /// Shown first.\n    label: String,\n    open: Bool = f(1, 2),\n}\n</script>\n<template>\n<p>{{ label }}<slot name=\"end\"/><slot/></p>\n</template>\n", ".")
+    return vyxApiOf(
+        "Row",
+        "<script>\nprops {\n    /// The text, `a: b`.\n    /// Shown first.\n    label: String,\n    open: Bool = f(1, 2),\n}\n</script>\n<template>\n<p>{{ label }}<slot name=\"end\"/><slot/></p>\n</template>\n",
+        ".",
+    )
 }
 
 test "a component's props carry the comments above them, and its slots their names" {

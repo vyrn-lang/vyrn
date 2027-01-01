@@ -38,7 +38,9 @@ fn withoutDanglingJoiner(text: String) -> String {
     while out.byteLength > 0 {
         if out.endsWith("—") {
             out = out.substring(0, out.byteLength - 3).trimEnd()
-        } else if out[out.byteLength - 1] == ',' || out[out.byteLength - 1] == ';' || out[out.byteLength - 1] == ':' {
+        } else if out[out.byteLength - 1] == ','
+                || out[out.byteLength - 1] == ';'
+                || out[out.byteLength - 1] == ':' {
             out = out.substring(0, out.byteLength - 1).trimEnd()
         } else {
             return out.copy()
@@ -146,7 +148,10 @@ test "no two rows share a title or a blurb" {
 }
 
 test "a derived blurb is plain text, and short enough to be read whole" {
-    assertEq(blurbFrom("the <code>Stream&lt;T&gt;</code> combinators, written in Vyrn.", ""), "the Stream<T> combinators, written in Vyrn.")
+    assertEq(
+        blurbFrom("the <code>Stream&lt;T&gt;</code> combinators, written in Vyrn.", ""),
+        "the Stream<T> combinators, written in Vyrn.",
+    )
     assertEq(decodeEntities("a &amp;lt; b"), "a &lt; b")
     assertEq(blurbFrom("a > b <em>c</em>", ""), "a > b c")
 }
@@ -166,7 +171,10 @@ test "a long sentence is cut where a reader would stop, not where the byte count
     assert(short.contains(stem))
     assert(stem[stem.byteLength - 1] != ' ')
     assert(stem[stem.byteLength - 1] != ',')
-    assertEq(withoutDanglingJoiner("every other task — tests, docs —"), "every other task — tests, docs")
+    assertEq(
+        withoutDanglingJoiner("every other task — tests, docs —"),
+        "every other task — tests, docs",
+    )
     assertEq(withoutDanglingJoiner("a sentence."), "a sentence.")
 }
 

@@ -15,19 +15,23 @@ type Group = { name: String, parts: Array<any Widget> }
 
 impl Widget for Label {
     fn draw(self) -> String { return self.text.copy() }
+
     fn resize(modify self, by: Int64) -> Int64 {
         for _ in 0..by { self.text += "." }
         return self.text.byteLength
     }
+
     fn end(consume self) -> String { return consume self.text }
 }
 
 impl Widget for Bar {
     fn draw(self) -> String { return "bar \{self.done}" }
+
     fn resize(modify self, by: Int64) -> Int64 {
         self.done += by
         return self.done
     }
+
     fn end(consume self) -> String { return "bar" }
 }
 
@@ -38,6 +42,7 @@ impl Widget for Group {
         for p in self.parts { out += "\{p.draw()};" }
         return out + ")"
     }
+
     fn resize(modify self, by: Int64) -> Int64 {
         let mut most = 0
         for i in 0..self.parts.length {
@@ -46,16 +51,19 @@ impl Widget for Group {
         }
         return most
     }
+
     fn end(consume self) -> String { return consume self.name }
 }
 
 // A number is a widget too: a value of any type enters, not only a record.
 impl Widget for Int64 {
     fn draw(self) -> String { return "\{self}" }
+
     fn resize(modify self, by: Int64) -> Int64 {
         self += by
         return self
     }
+
     fn end(consume self) -> String { return "number" }
 }
 

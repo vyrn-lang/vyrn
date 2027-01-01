@@ -60,7 +60,12 @@ export fn issue(path: String, rule: String, text: String) -> Issue {
 // What the generated code calls.
 
 /// Adds the failed `rule` at `path` to `iss`.
-export fn pushRule(iss: modify Array<Issue>, path: String, rule: String, values: consume Map<String, Int64>) -> Unit {
+export fn pushRule(
+    iss: modify Array<Issue>,
+    path: String,
+    rule: String,
+    values: consume Map<String, Int64>,
+) -> Unit {
     iss.push(Issue { path: path.copy(), rule: rule.copy(), values: values, text: None })
 }
 
@@ -80,7 +85,12 @@ export fn pushCheck(
 export fn issuesOf(out: Array<RuleCheck>) -> Array<Issue> {
     let mut iss: Array<Issue> = []
     for c in out {
-        iss.push(Issue { path: c.path.copy(), rule: c.rule.copy(), values: c.values.copy(), text: None })
+        iss.push(Issue {
+            path: c.path.copy(),
+            rule: c.rule.copy(),
+            values: c.values.copy(),
+            text: None,
+        })
     }
     return iss
 }
@@ -185,7 +195,10 @@ gen fn listed(t: TypeArg, i: Int64, path: Code) -> Code {
 /// Whether `s` is an identifier.
 gen fn isPlain(s: String) -> Bool {
     for b in bytes(s) {
-        let word = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        let word = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '_'
         if !word {
             return false
         }
@@ -270,7 +283,11 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
             """
     }
     if n.kind == "map" {
-        let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
+        let key = if t.nodes[n.args[0]].shape.kind == "String" {
+            vyrn"k"
+        } else {
+            vyrn"k.toString()"
+        }
         return vyrn"""
             let mut m: Map<\{t.nodes[n.args[0]].code}, \{t.nodes[n.args[1]].code}> = [:]
             for k in v.keys() {

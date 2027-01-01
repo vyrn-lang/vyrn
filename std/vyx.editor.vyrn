@@ -3,7 +3,10 @@
 /// No program links this module, so a program that uses `std/vyx` pays
 /// nothing for it. A tool finds it beside `std/vyx` by its name.
 
-import { vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf, vyxParseScriptAt, vyxLineAt, vyxColAt } from "std/vyx"
+import {
+    vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf,
+    vyxParseScriptAt, vyxLineAt, vyxColAt,
+} from "std/vyx"
 import { join } from "std/generator/code"
 import { htmlNames } from "std/html/specification"
 import { htmlEventNames } from htmlNames()
@@ -107,12 +110,22 @@ gen fn vyxCursorIn(open: Option<vx.VyxOpenTag>, ba: Array<UInt8>, at: Int64) -> 
     if let Some(o) = open {
         if let Some(w) = o.word {
             let kind = if w.text.startsWith("@") { "event" } else { "attr" }
-            return VyxCursor { kind: kind, tag: o.tag.text.copy(), prefix: w.text.copy(), from: vyxCharColAt(ba, w.start) }
+            return VyxCursor {
+                kind: kind,
+                tag: o.tag.text.copy(),
+                prefix: w.text.copy(),
+                from: vyxCharColAt(ba, w.start),
+            }
         }
         // A `<` the cursor splits from `/` or `!` opens a close tag or a comment.
         let split = o.tag.start == at && at < ba.length && (ba[at] == '/' || ba[at] == '!')
         if o.tag.end == at && split == false {
-            return VyxCursor { kind: "tag", tag: "", prefix: o.tag.text.copy(), from: vyxCharColAt(ba, o.tag.start) }
+            return VyxCursor {
+                kind: "tag",
+                tag: "",
+                prefix: o.tag.text.copy(),
+                from: vyxCharColAt(ba, o.tag.start),
+            }
         }
     }
     return vyxNoCursor()
@@ -134,19 +147,44 @@ gen fn vyxDirectives() -> Array<Array<String>> {
 
 /// The element names offered after `<`.
 gen fn vyxElementNames() -> Array<String> {
-    return ["div", "span", "p", "a", "ul", "ol", "li", "section", "header", "footer", "nav", "main", "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "button", "input", "label", "select", "option", "textarea", "form", "img", "table", "thead", "tbody", "tr", "td", "th", "pre", "code", "strong", "em"]
+    return [
+        "div", "span", "p", "a", "ul", "ol", "li", "section", "header", "footer", "nav", "main",
+        "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "button", "input", "label",
+        "select", "option", "textarea", "form", "img", "table", "thead", "tbody", "tr", "td", "th",
+        "pre", "code", "strong", "em",
+    ]
 }
 
 /// The attributes offered on every element.
 gen fn vyxGlobalAttrs() -> Array<String> {
-    return ["id", "class", "style", "title", "hidden", "tabindex", "role", "lang", "dir", "draggable", "contenteditable", "spellcheck", "accesskey", "aria-label", "aria-hidden", "data-"]
+    return [
+        "id",
+        "class",
+        "style",
+        "title",
+        "hidden",
+        "tabindex",
+        "role",
+        "lang",
+        "dir",
+        "draggable",
+        "contenteditable",
+        "spellcheck",
+        "accesskey",
+        "aria-label",
+        "aria-hidden",
+        "data-",
+    ]
 }
 
 /// The attributes element `tag` adds to the global ones.
 gen fn vyxElementAttrs(tag: String) -> Array<String> {
     return match tag {
         "a" => ["href", "target", "rel", "download"],
-        "input" => ["type", "value", "name", "placeholder", "checked", "disabled", "readonly", "required", "min", "max", "step", "pattern", "autocomplete"],
+        "input" => [
+            "type", "value", "name", "placeholder", "checked", "disabled", "readonly", "required",
+            "min", "max", "step", "pattern", "autocomplete",
+        ],
         "textarea" => ["value", "placeholder", "rows", "cols", "disabled", "readonly", "required"],
         "select" => ["value", "name", "disabled", "required", "multiple"],
         "option" => ["value", "selected", "disabled"],

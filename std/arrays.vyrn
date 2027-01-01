@@ -94,7 +94,8 @@ fn pushed<T>(ys: consume Array<T>, y: consume T) -> Array<T> {
 
 impl<N: UInt32> Mappable for BoundedArray<_, N> {
     /// Applies `f` to every element, collecting the results into a new array.
-    fn map<A, B>(self: BoundedArray<A, N>, f: fn(A) -> B) -> BoundedArray<B, N> where value.length == self.length {
+    fn map<A, B>(self: BoundedArray<A, N>, f: fn(A) -> B) -> BoundedArray<B, N>
+            where value.length == self.length {
         let mut out: BoundedArray<B, N> = []
         for x in self {
             out.push(f(x))
@@ -145,7 +146,11 @@ impl Zip for Validation<_> {
 
     /// `Valid(f(a, b))` if both are `Valid`; otherwise every issue of
     /// both, `self`'s first.
-    fn zipWith<A, B, C>(consume self: Validation<A>, other: consume Validation<B>, f: fn(A, B) -> C) -> Validation<C> {
+    fn zipWith<A, B, C>(
+        consume self: Validation<A>,
+        other: consume Validation<B>,
+        f: fn(A, B) -> C
+    ) -> Validation<C> {
         match self {
             Valid(a) => {
                 return match other {
@@ -411,7 +416,10 @@ test "sortBy takes a key of any ordered type and keeps ties in order" {
     let words: Array<String> = ["pear", "fig", "apple", "kiwi", "date"]
     assertEq(String.join(words.sortBy(w -> w.copy()), " "), "apple date fig kiwi pear")
     assertEq(String.join(words.sortBy(w -> w.byteLength), " "), "fig pear kiwi date apple")
-    assertEq(String.join(words.sortBy(w -> 0.5 - Float64(w.byteLength)), " "), "apple pear kiwi date fig")
+    assertEq(
+        String.join(words.sortBy(w -> 0.5 - Float64(w.byteLength)), " "),
+        "apple pear kiwi date fig",
+    )
 }
 
 test "slice, insertAt and removeAt keep the order" {

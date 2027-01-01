@@ -20,7 +20,13 @@ export gen fn branch(param: String, key: String, value: Code) -> Code {
 
 /// `export fn fnName(param: String) -> ret`: one branch per key, then
 /// `fallback`.
-export gen fn lookup(fnName: String, param: String, ret: Code, branches: Array<Code>, fallback: Code) -> Code {
+export gen fn lookup(
+    fnName: String,
+    param: String,
+    ret: Code,
+    branches: Array<Code>,
+    fallback: Code,
+) -> Code {
     let body = join(branches, vyrn"\n")
     return vyrn"""
         export fn \{name(fnName)}(\{name(param)}: String) -> \{ret} {
@@ -41,8 +47,12 @@ export fn documentedStems(dir: String) -> Array<String> {
     let mut out: Array<String> = []
     for name in moduleStems(dir) {
         let spec = "std/" + name
-        let closed = ("\n" + (readFile(dir + "/" + name + ".vyrn") ?? "")).contains("\nexport module to ")
-        if !closed && spec != "std/types/builtins" && spec != "std/types/array-protocols" && !spec.contains(".") {
+        let closed = ("\n"
+            + (readFile(dir + "/" + name + ".vyrn") ?? "")).contains("\nexport module to ")
+        if !closed
+                && spec != "std/types/builtins"
+                && spec != "std/types/array-protocols"
+                && !spec.contains(".") {
             out.push(name.copy())
         }
     }
@@ -89,5 +99,8 @@ test "a list holds each string as a literal" {
 }
 
 test "a lookup is a Vyrn function with one branch per key" {
-    assertEq(sampleLookup(), "export fn f(m: String) -> Int64 {\n    if m == \"json\" { return [] }\n    return 0\n}")
+    assertEq(
+        sampleLookup(),
+        "export fn f(m: String) -> Int64 {\n    if m == \"json\" { return [] }\n    return 0\n}",
+    )
 }

@@ -24,16 +24,39 @@ import { assertEq } from "std/assert"
 /// if there is none), and the width with the sign.
 type Format = { m: Int64, emin: Int64, maxcode: Int64, infcode: Int64, nancode: Int64, bits: Int64 }
 
-fn f16() -> Format { return Format { m: 10, emin: -14, maxcode: 31743, infcode: 31744, nancode: 32256, bits: 16 } }
-fn bf16() -> Format { return Format { m: 7, emin: -126, maxcode: 32639, infcode: 32640, nancode: 32704, bits: 16 } }
-fn e4m3() -> Format { return Format { m: 3, emin: -6, maxcode: 126, infcode: -1, nancode: 127, bits: 8 } }
-fn e5m2() -> Format { return Format { m: 2, emin: -14, maxcode: 123, infcode: 124, nancode: 126, bits: 8 } }
-fn e3m2() -> Format { return Format { m: 2, emin: -2, maxcode: 31, infcode: -1, nancode: -1, bits: 6 } }
-fn e2m3() -> Format { return Format { m: 3, emin: 0, maxcode: 31, infcode: -1, nancode: -1, bits: 6 } }
-fn e2m1() -> Format { return Format { m: 1, emin: 0, maxcode: 7, infcode: -1, nancode: -1, bits: 4 } }
+fn f16() -> Format {
+    return Format { m: 10, emin: -14, maxcode: 31743, infcode: 31744, nancode: 32256, bits: 16 }
+}
+
+fn bf16() -> Format {
+    return Format { m: 7, emin: -126, maxcode: 32639, infcode: 32640, nancode: 32704, bits: 16 }
+}
+
+fn e4m3() -> Format {
+    return Format { m: 3, emin: -6, maxcode: 126, infcode: -1, nancode: 127, bits: 8 }
+}
+
+fn e5m2() -> Format {
+    return Format { m: 2, emin: -14, maxcode: 123, infcode: 124, nancode: 126, bits: 8 }
+}
+
+fn e3m2() -> Format {
+    return Format { m: 2, emin: -2, maxcode: 31, infcode: -1, nancode: -1, bits: 6 }
+}
+
+fn e2m3() -> Format {
+    return Format { m: 3, emin: 0, maxcode: 31, infcode: -1, nancode: -1, bits: 6 }
+}
+
+fn e2m1() -> Format {
+    return Format { m: 1, emin: 0, maxcode: 7, infcode: -1, nancode: -1, bits: 4 }
+}
+
 // The MXINT8 magnitude, 1 integer and 6 fraction bits, is a format whose
 // values all sit below its least normal exponent.
-fn int8() -> Format { return Format { m: 6, emin: 0, maxcode: 127, infcode: -1, nancode: -1, bits: 8 } }
+fn int8() -> Format {
+    return Format { m: 6, emin: 0, maxcode: 127, infcode: -1, nancode: -1, bits: 8 }
+}
 
 /// The magnitude code `f` gives a value past its largest finite one: that
 /// value when `sat` or if `f` has neither infinity nor NaN, else infinity,
@@ -399,7 +422,16 @@ export type E4M3 = { codes: Array<UInt8, 32> }
 
 impl MxElements for E4M3 {
     fn format() -> Format { return e4m3() }
-    fn zeros() -> E4M3 { return E4M3 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+
+    fn zeros() -> E4M3 {
+        return E4M3 {
+            codes: [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0,
+            ],
+        }
+    }
+
     fn element(self, i: Int64) -> Float32 { return decode(Int64(self.codes[i]), e4m3()) }
     fn setCode(modify self, i: Int64, c: Int64) { self.codes[i] = UInt8(c) }
 }
@@ -409,7 +441,16 @@ export type E5M2 = { codes: Array<UInt8, 32> }
 
 impl MxElements for E5M2 {
     fn format() -> Format { return e5m2() }
-    fn zeros() -> E5M2 { return E5M2 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+
+    fn zeros() -> E5M2 {
+        return E5M2 {
+            codes: [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0,
+            ],
+        }
+    }
+
     fn element(self, i: Int64) -> Float32 { return decode(Int64(self.codes[i]), e5m2()) }
     fn setCode(modify self, i: Int64, c: Int64) { self.codes[i] = UInt8(c) }
 }
@@ -419,7 +460,13 @@ export type E2M3 = { codes: Array<UInt8, 24> }
 
 impl MxElements for E2M3 {
     fn format() -> Format { return e2m3() }
-    fn zeros() -> E2M3 { return E2M3 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+
+    fn zeros() -> E2M3 {
+        return E2M3 {
+            codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        }
+    }
+
     fn element(self, i: Int64) -> Float32 { return decode(code6(self.codes, i), e2m3()) }
     fn setCode(modify self, i: Int64, c: Int64) { setCode6(self.codes, i, c) }
 }
@@ -429,7 +476,13 @@ export type E3M2 = { codes: Array<UInt8, 24> }
 
 impl MxElements for E3M2 {
     fn format() -> Format { return e3m2() }
-    fn zeros() -> E3M2 { return E3M2 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+
+    fn zeros() -> E3M2 {
+        return E3M2 {
+            codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        }
+    }
+
     fn element(self, i: Int64) -> Float32 { return decode(code6(self.codes, i), e3m2()) }
     fn setCode(modify self, i: Int64, c: Int64) { setCode6(self.codes, i, c) }
 }
@@ -442,6 +495,7 @@ impl MxElements for E2M1 {
     fn format() -> Format { return e2m1() }
     fn zeros() -> E2M1 { return E2M1 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
     fn element(self, i: Int64) -> Float32 { return decode(nibble(self.codes[i >> 1], i), e2m1()) }
+
     fn setCode(modify self, i: Int64, c: Int64) {
         self.codes[i >> 1] = self.codes[i >> 1] | UInt8(c << ((i & 1) * 4))
     }
@@ -453,8 +507,18 @@ export type Fixed8 = { codes: Array<Int8, 32> }
 
 impl MxElements for Fixed8 {
     fn format() -> Format { return int8() }
-    fn zeros() -> Fixed8 { return Fixed8 { codes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+
+    fn zeros() -> Fixed8 {
+        return Fixed8 {
+            codes: [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0,
+            ],
+        }
+    }
+
     fn element(self, i: Int64) -> Float32 { return Float32(self.codes[i]) * 0.015625 }
+
     fn setCode(modify self, i: Int64, c: Int64) {
         self.codes[i] = if c > 127 { Int8(128 - c) } else { Int8(c) }
     }
@@ -535,7 +599,22 @@ test "the converter gives the hashes of its exhaustively checked C twin" {
     // conv.c of the storage-format research prints these hashes; its twin of
     // `narrow` equals a double-precision reference on all 2^32 inputs.
     let fs = [f16(), bf16(), e4m3(), e5m2(), e3m2(), e2m3(), e2m1()]
-    let want: Array<UInt64> = [12853757198298801328, 6762975106080347177, 1198544221508843811, 7711425281147426490, 3084433108247641546, 7862088063869177370, 6531189329021267061, 3892039697000696120, 17960121474085949224, 17960121474085949224, 17316665191283368571, 17316665191283368571, 16440487813967975805, 16440487813967975805]
+    let want: Array<UInt64> = [
+        12853757198298801328,
+        6762975106080347177,
+        1198544221508843811,
+        7711425281147426490,
+        3084433108247641546,
+        7862088063869177370,
+        6531189329021267061,
+        3892039697000696120,
+        17960121474085949224,
+        17960121474085949224,
+        17316665191283368571,
+        17316665191283368571,
+        16440487813967975805,
+        16440487813967975805,
+    ]
     let mut i = 0
     while i < 7 {
         assertEq(strideHash(fs[i], false), want[2 * i])
@@ -611,7 +690,10 @@ test "the scalar formats round, overflow and keep a NaN's class" {
 }
 
 test "an MX block shares the scale of its largest magnitude" {
-    let mut xs: Array<Float32, 32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut xs: Array<Float32, 32> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
     xs[0] = 1.0
     xs[1] = -0.5
     xs[30] = 3.0
@@ -646,7 +728,9 @@ test "an MX block shares the scale of its largest magnitude" {
 }
 
 test "an NVFP4 block scales by its largest magnitude over 6" {
-    let mut xs: Array<Float32, 16> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let mut xs: Array<Float32, 16> = [
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
     xs[0] = 12.0
     xs[1] = -1.0
     xs[15] = 4.0
@@ -668,4 +752,5 @@ test "Int4 values pack two to a byte and wrap" {
     assertEq(int4At(packed, 3), -1)
     assertEq(int4At(packed, 4), -7)
 }
+
 import { float32Bits, float32FromBits } from "std/numbers"

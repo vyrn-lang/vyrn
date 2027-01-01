@@ -3,14 +3,22 @@ import { Request, Response } from "std/http"
 import { wholeWords } from "./app/code"
 import { pagesStatic } from "std/web/pages"
 import { examplesJson } from "./app/play"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdFolderModule, hrefDocsStdModule, hrefExplorePackage } from pagesStatic("./app/routes", "./app/parts", "std/components")
+import {
+    route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath,
+    hrefDocsStdFolderModule, hrefDocsStdModule, hrefExplorePackage,
+} from pagesStatic("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
-import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/web/static-site"
+import {
+    StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic,
+    FileText, FileCopy,
+} from "std/web/static-site"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { pageSheet, siteSheet } from "./app/theme"
 import { kitSheet } from "./app/kit"
-import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
+import {
+    historyIsFixture, historyPath, historyCommand, releaseRows, historyError,
+} from "./app/history"
 import { releaseTag } from "./app/repo"
 import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
 import { apiModules, apiEntries, apiHref, apiPath } from "./app/docs"
@@ -31,7 +39,12 @@ fn documentRequest(path: String) -> Request {
 }
 
 fn dataRequest(path: String) -> Request {
-    return Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] }
+    return Request {
+        method: "GET",
+        path: path.copy(),
+        headers: ["accept": "application/json"],
+        body: [],
+    }
 }
 
 fn titleOf(html: String) -> String {
@@ -57,7 +70,14 @@ fn siteFiles() -> Array<StaticFile> {
     let mut out: Array<StaticFile> = [
         written(feedName(), feedXml()),
         // `scripts/site-cards.mjs` photographs this page and deletes it.
-        written("cards.html", cardSheet(publishedCards(), readFile("site/card.css") ?? "", readFile("site/card.js") ?? "")),
+        written(
+            "cards.html",
+            cardSheet(
+                publishedCards(),
+                readFile("site/card.css") ?? "",
+                readFile("site/card.js") ?? "",
+            ),
+        ),
     ]
     for t in installTargets() {
         out.push(copied(t.script, t.script))
@@ -138,7 +158,15 @@ fn wholeRoute(req: Request) -> Response {
 }
 
 fn site() -> StaticSite {
-    return StaticSite { route: wholeRoute, paths: pagePaths(), origin: Some(siteOrigin()), files: siteFiles(), assets: siteAssets(), moved: moved(), stateful: [playPath()] }
+    return StaticSite {
+        route: wholeRoute,
+        paths: pagePaths(),
+        origin: Some(siteOrigin()),
+        files: siteFiles(),
+        assets: siteAssets(),
+        moved: moved(),
+        stateful: [playPath()],
+    }
 }
 
 test "the export finds nothing wrong with the site" {
@@ -163,7 +191,9 @@ fn missingHistory() -> Bool {
     }
     print("FAIL \{historyPath()}: not there, so the velocity charts would be five made-up days.")
     print("     Run: \{historyCommand()}")
-    print("     The site workflow runs it before this program, from a checkout with fetch-depth: 0.")
+    print(
+        "     The site workflow runs it before this program, from a checkout with fetch-depth: 0.",
+    )
     return true
 }
 
@@ -209,7 +239,9 @@ fn main() -> Int64 {
     if problems.length > 0 {
         return 1
     }
-    print("exported \{made.paths.length} page(s) and \{made.files.length + made.assets.length} file(s) to \{outDir}")
+    print(
+        "exported \{made.paths.length} page(s) and \{made.files.length + made.assets.length} file(s) to \{outDir}",
+    )
     return 0
 }
 
@@ -230,7 +262,10 @@ fn attrValues(html: String, name: String) -> Array<String> {
 test "every reference link points at the route the router generated" {
     for m in apiModules() {
         let routed = match m.name.indexOf("/") {
-            Some(at) => hrefDocsStdFolderModule(m.name.substring(0, at), m.name.substring(at + 1, m.name.byteLength)),
+            Some(at) => hrefDocsStdFolderModule(
+                m.name.substring(0, at),
+                m.name.substring(at + 1, m.name.byteLength),
+            ),
             None => hrefDocsStdModule(m.name),
         }
         assertEq(apiHref(m.name), staticHref(routed))
@@ -290,7 +325,11 @@ test "every page carries the theme control, and carries it without a flash" {
         let doc = renderedBody(path)
         let head = doc.split("<body")[0]
         let mark = "<meta charset=\"utf-8\">"
-        assert(doc.split("</title>\n")[1].startsWith("<meta name=\"color-scheme\" content=\"light dark\"><meta name=\"theme-color\""))
+        assert(
+            doc.split("</title>\n")[1].startsWith(
+                "<meta name=\"color-scheme\" content=\"light dark\"><meta name=\"theme-color\"",
+            ),
+        )
         let beforeSheet = doc.split("<link rel=\"stylesheet\"")[0]
         assert(beforeSheet.contains("<script>try{var r=document.documentElement"))
         assertEq(countOf(beforeSheet, "name=\"color-scheme\""), 1)
@@ -419,7 +458,9 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         assert(doc.contains("<meta property=\"og:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta property=\"og:description\" content=\"\{blurb}\">"))
         assert(doc.contains("<meta name=\"twitter:card\" content=\"summary_large_image\">"))
-        assert(doc.contains("<meta property=\"og:image\" content=\"\{imageUrl(publishedCard(path))}\">"))
+        assert(doc.contains(
+            "<meta property=\"og:image\" content=\"\{imageUrl(publishedCard(path))}\">",
+        ))
         assert(plateOf(path).body.byteLength > 0)
         assert(doc.contains("<meta name=\"twitter:title\" content=\"\{title}\">"))
         assert(doc.contains("<meta name=\"twitter:description\" content=\"\{blurb}\">"))
@@ -428,8 +469,12 @@ test "every page says what it is to a crawler, and no two pages say the same" {
         assert(blurb.byteLength >= blurbFloor())
         assert(blurb.byteLength <= blurbLimit())
         if kind == "article" {
-            assert(doc.contains("<meta property=\"article:section\" content=\"\{articleSection(path, kind)}\">"))
-            assert(doc.contains("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"TechArticle\""))
+            assert(doc.contains(
+                "<meta property=\"article:section\" content=\"\{articleSection(path, kind)}\">",
+            ))
+            assert(doc.contains(
+                "<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"TechArticle\"",
+            ))
         }
         for was in blurbs {
             assert(was != blurb)
@@ -458,10 +503,19 @@ test "a title fits a search result, and the site name is only in the tab" {
         assert(title.byteLength <= ceiling)
     }
     assertEq(withoutSiteName("std/json \u{2014} Vyrn"), "std/json")
-    assertEq(withoutSiteName("Ownership, consume, regions \u{2014} the Vyrn guide"), "Ownership, consume, regions")
-    assertEq(withoutSiteName("Routes, RPC and the dev server \u{2014} Vyrn docs"), "Routes, RPC and the dev server")
+    assertEq(
+        withoutSiteName("Ownership, consume, regions \u{2014} the Vyrn guide"),
+        "Ownership, consume, regions",
+    )
+    assertEq(
+        withoutSiteName("Routes, RPC and the dev server \u{2014} Vyrn docs"),
+        "Routes, RPC and the dev server",
+    )
     assertEq(withoutSiteName("examples/bin \u{2014} the Vyrn registry"), "examples/bin")
-    assertEq(withoutSiteName("Vyrn \u{2014} a systems language with the expressiveness of TypeScript"), "Vyrn \u{2014} a systems language with the expressiveness of TypeScript")
+    assertEq(
+        withoutSiteName("Vyrn \u{2014} a systems language with the expressiveness of TypeScript"),
+        "Vyrn \u{2014} a systems language with the expressiveness of TypeScript",
+    )
     assertEq(withoutSiteName("Nothing to drop"), "Nothing to drop")
 }
 
@@ -510,7 +564,13 @@ test "every playground link carries base64url and nothing else" {
                 let code = href.substring(13, href.byteLength)
                 assert(code.byteLength > 0)
                 for b in bytes(code) {
-                    assert((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_')
+                    assert(
+                        (b >= 'A' && b <= 'Z')
+                            || (b >= 'a' && b <= 'z')
+                            || (b >= '0' && b <= '9')
+                            || b == '-'
+                            || b == '_',
+                    )
                 }
                 links = links + 1
             }

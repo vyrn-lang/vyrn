@@ -25,12 +25,22 @@ fn handle(req: Request) -> Response {
     if let Some(name) = sent["name"] {
         return Response.text(200, "text/plain", "hello again, \{name}")
     }
-    return Response.text(200, "text/plain", "hello").with("Set-Cookie", cookie("name", "ada").lasting(Duration.hours(1)).line())
+    return Response.text(200, "text/plain", "hello").with(
+        "Set-Cookie",
+        cookie("name", "ada").lasting(Duration.hours(1)).line(),
+    )
 }
 
 fn show(path: String, headers: Map<String, String>, body: Array<UInt8>) {
-    let r = handle(Request { method: "GET", path: path.copy(), headers: headers.copy(), body: body.copy() })
-    print("\{path} -> \{r.status} \{r.contentType}, \{r.body.length} bytes: \{r.bodyText() ?? "not text"}")
+    let r = handle(Request {
+        method: "GET",
+        path: path.copy(),
+        headers: headers.copy(),
+        body: body.copy(),
+    })
+    print(
+        "\{path} -> \{r.status} \{r.contentType}, \{r.body.length} bytes: \{r.bodyText() ?? "not text"}",
+    )
     for h in r.headers {
         print("  \{h.name}: \{h.value}")
     }

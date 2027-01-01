@@ -26,7 +26,10 @@
 /// whose text holds `Save`. A quoted value may hold any text but its quote. A function that
 /// needs one element fails the test where the selector finds none or several.
 
-import { A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, cls, el, empty, markupString, on, text, toHtmlString } from "std/html"
+import {
+    A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, cls, el, empty, markupString, on,
+    text, toHtmlString,
+} from "std/html"
 import { fireEvent, patchView, preventDefault } from "std/web/dom"
 import { SubmitEvent, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit } from "std/html/events"
 import { urlEncode } from "std/encoding"
@@ -200,7 +203,12 @@ export fn sendForm(selector: String, callerLine: Int64) {
 
 /// Fires the event `name` on the one element `selector` finds. `parts` are the fields the
 /// handler reads, such as `[("clientX", "3")]`.
-export fn fireOn(selector: String, name: String, parts: Array < (String, String) >, callerLine: Int64) {
+export fn fireOn(
+    selector: String,
+    name: String,
+    parts: Array<(String, String)>,
+    callerLine: Int64,
+) {
     let sent = parts.map(p -> part(p.0, p.1))
     match one(selector) {
         Ok(e) => {
@@ -216,12 +224,19 @@ fn one(selector: String) -> Result<Element, String> {
         return Ok(found[0].copy())
     }
     let page = screenHtml()
-    let cut = if page.byteLength > shownBytes { "\{page.substring(0, shownBytes)} .." } else { page.copy() }
+    let cut = if page.byteLength > shownBytes {
+        "\{page.substring(0, shownBytes)} .."
+    } else {
+        page.copy()
+    }
     return Err("`\{selector}` finds \{found.length} elements, not one, in:\n  \{cut}")
 }
 
 /// Events that stay at their element.
-let still: Array<String> = ["focus", "blur", "mouseenter", "mouseleave", "pointerenter", "pointerleave", "scroll", "load", "error", "toggle", "beforetoggle", "invalid"]
+let still: Array<String> = [
+    "focus", "blur", "mouseenter", "mouseleave", "pointerenter", "pointerleave", "scroll", "load",
+    "error", "toggle", "beforetoggle", "invalid",
+]
 
 fn part(name: String, value: String) -> String {
     return "\{name}=\{urlEncode(value)}"
@@ -230,7 +245,11 @@ fn part(name: String, value: String) -> String {
 /// Runs the handlers of `event` from `e` outwards and shows the view anew. Whether the
 /// code kept the browser from what it does on the event.
 fn send(event: String, e: Element, parts: Array<String>) -> Bool {
-    let mut report = [part("event", event), "path=\{placeOf(e)}", "bubbles=\{!still.includes(event)}"]
+    let mut report = [
+        part("event", event),
+        "path=\{placeOf(e)}",
+        "bubbles=\{!still.includes(event)}",
+    ]
     for p in parts {
         report.push(p.copy())
     }
@@ -295,7 +314,10 @@ fn changed(e: Element, value: String, on: Bool) {
 fn fill(e: Element, value: String) -> Option<String> {
     let tag = tagOf(e.node)
     let kind = kindOf(e)
-    if tag != "input" && tag != "textarea" && tag != "select" || kind == "checkbox" || kind == "radio" || kind == "submit" {
+    if tag != "input" && tag != "textarea" && tag != "select"
+            || kind == "checkbox"
+            || kind == "radio"
+            || kind == "submit" {
         return Some("nobody types into `<\{tag}>`")
     }
     if tag == "select" && !optionsOf(e).includes(value) {
@@ -345,7 +367,11 @@ fn submit(f: Element, by: Option<Element>) {
         }
         let name = said(c.node, "name") ?? ""
         if takes && name != "" && !isOff(c) {
-            let value = if kind == "checkbox" || kind == "radio" { said(c.node, "value") ?? "on" } else { held(c) }
+            let value = if kind == "checkbox" || kind == "radio" {
+                said(c.node, "value") ?? "on"
+            } else {
+                held(c)
+            }
             parts.push(part("field", "\{part("name", name)}&\{part("value", value)}"))
         }
     }
@@ -407,7 +433,11 @@ fn closest(path: Array<Int64>, tags: Array<String>) -> Option<Element> {
 /// The control a label names, or the first one in it.
 fn labelled(label: Element) -> Option<Element> {
     let name = said(label.node, "for")
-    let among = if isSome(name) { elementsIn(Element { path: [], node: now.copy() }) } else { elementsIn(label) }
+    let among = if isSome(name) {
+        elementsIn(Element { path: [], node: now.copy() })
+    } else {
+        elementsIn(label)
+    }
     for e in among {
         let control = ["input", "select", "textarea", "button"].includes(tagOf(e.node))
         if control && (isNone(name) || (said(e.node, "id") ?? "") == (name ?? "")) {
@@ -456,7 +486,7 @@ fn said(h: Html, name: String) -> Option<String> {
                         return Some(v.copy())
                     }
                 }
-                On(_, _) => {}
+                On(_, _) => {},
             }
         }
     }
@@ -533,7 +563,12 @@ fn spoken(h: Html, name: String) -> String {
 
 /// Leaves `value` in the control `e`, whose view says its own in the attribute `name`.
 fn leave(e: Element, value: String, name: String) {
-    left[placeOf(e)] = Left { path: e.path.copy(), name: name.copy(), value: value.copy(), said: spoken(e.node, name) }
+    left[placeOf(e)] = Left {
+        path: e.path.copy(),
+        name: name.copy(),
+        value: value.copy(),
+        said: spoken(e.node, name),
+    }
 }
 
 /// What the test left in `e`.
@@ -589,13 +624,21 @@ fn checked(e: Element) -> Bool {
 
 /// Adds the elements at `h` and below it that end a selector. `around` says of each step
 /// whether an element around `h` met it, and `parent` whether the one right around it did.
-fn walk(h: Html, path: Array<Int64>, steps: Array<Step>, around: Array<Bool>, parent: Array<Bool>, out: modify Array<Element>) {
+fn walk(
+    h: Html,
+    path: Array<Int64>,
+    steps: Array<Step>,
+    around: Array<Bool>,
+    parent: Array<Bool>,
+    out: modify Array<Element>,
+) {
     if let El(_, _, kids) = h {
         let mut here: Array<Bool> = []
         let mut met: Array<Bool> = []
         let mut found = false
         for i in 0..steps.length {
-            let before = steps[i].first || (if steps[i].child { parent[i - 1] } else { around[i - 1] })
+            let before = steps[i].first
+                || (if steps[i].child { parent[i - 1] } else { around[i - 1] })
             let ok = before && meets(h, steps[i])
             here.push(ok)
             met.push(ok || around[i])
@@ -716,7 +759,9 @@ fn endList(out: modify Array<Step>) {
 }
 
 fn noSelector(selector: String) {
-    panic("`\{selector}` is no selector `std/test/views` reads: it takes tags, `#id`, `.class`, `[name=value]`, `:has-text(words)`, ` `, `>` and `,`")
+    panic(
+        "`\{selector}` is no selector `std/test/views` reads: it takes tags, `#id`, `.class`, `[name=value]`, `:has-text(words)`, ` `, `>` and `,`",
+    )
 }
 
 /// The name that starts at `i`, or `""`.
@@ -729,7 +774,12 @@ fn word(selector: String, b: Array<UInt8>, i: Int64) -> String {
 }
 
 fn isNameByte(c: UInt8) -> Bool {
-    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 128
+    return c >= 'a' && c <= 'z'
+        || c >= 'A' && c <= 'Z'
+        || c >= '0' && c <= '9'
+        || c == '-'
+        || c == '_'
+        || c >= 128
 }
 
 let mut heard: Array<String> = []
@@ -755,7 +805,11 @@ fn sample() -> Html {
     return el("main", [Id("top")], [
         el("ul", [cls("list wide")], [
             el("li", [cls("row")], [text("one")]),
-            el("li", [cls("row last"), attr("data-n", "a b")], [el("b", [], [text("tw")]), text("o")]),
+            el(
+                "li",
+                [cls("row last"), attr("data-n", "a b")],
+                [el("b", [], [text("tw")]), text("o")],
+            ),
         ]),
         el("p", [], [el("b", [], [text("three")])]),
     ])
@@ -796,14 +850,43 @@ fn agree(to: Bool) {
 
 fn form() -> Html {
     return el("form", [on("submit", onSubmit(e -> sent(e)))], [
-        el("input", [attr("name", "title"), attr("value", title.copy()), on("input", onInput(e -> retitle(e.value))), on("keydown", onKey(e -> hear("key \{e.key}")))], []),
+        el(
+            "input",
+            [
+                attr("name", "title"),
+                attr("value", title.copy()),
+                on("input", onInput(e -> retitle(e.value))),
+                on("keydown", onKey(e -> hear("key \{e.key}"))),
+            ],
+            [],
+        ),
         el("label", [], [
-            el("input", [attr("type", "checkbox"), attr("name", "ok"), on("change", onInput(e -> agree(e.checked)))], []),
+            el(
+                "input",
+                [
+                    attr("type", "checkbox"),
+                    attr("name", "ok"),
+                    on("change", onInput(e -> agree(e.checked))),
+                ],
+                [],
+            ),
             text("I agree"),
         ]),
-        el("select", [attr("name", "size")], [el("option", [], [text("S")]), el("option", [attr("value", "m")], [text("M")])]),
-        el("button", [attr("name", "by"), attr("value", "main"), on("click", onMouse(_ -> hear("click")))], [el("i", [], [text("Send")])]),
-        el("button", [attr("type", "button"), attr("disabled", ""), on("click", onMouse(_ -> hear("off")))], [text("Off")]),
+        el(
+            "select",
+            [attr("name", "size")],
+            [el("option", [], [text("S")]), el("option", [attr("value", "m")], [text("M")])],
+        ),
+        el(
+            "button",
+            [attr("name", "by"), attr("value", "main"), on("click", onMouse(_ -> hear("click")))],
+            [el("i", [], [text("Send")])],
+        ),
+        el(
+            "button",
+            [attr("type", "button"), attr("disabled", ""), on("click", onMouse(_ -> hear("off")))],
+            [text("Off")],
+        ),
         el("p", [], [text(if agreed { "yes" } else { "no" })]),
     ])
 }
@@ -828,7 +911,10 @@ test "a form is filled and sent as in a browser" {
     press(at("[name=title]"), "Enter")
     click(at("[name=ok]"))
     submit(at("form"), None)
-    assertEq(String.join(heard, ";"), "click;sent Milk on m main;key Enter;sent Milk on m -;sent Milk - m -")
+    assertEq(
+        String.join(heard, ";"),
+        "click;sent Milk on m main;key Enter;sent Milk on m -;sent Milk - m -",
+    )
 }
 
 test "code may keep the browser from sending a form" {

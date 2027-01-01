@@ -15,7 +15,12 @@ export to "std/i18n" type Amount = { negative: Bool, whole: String, part: String
 /// What a plural rule reads of a number, by the letters CLDR gives them: the digits
 /// before the point (`i`), how many stand after it (`v`), and those as a number with
 /// its last zeros (`f`) and without (`t`).
-export to "std/i18n" type Operands = { export i: Int64, export v: Int64, export f: Int64, export t: Int64 }
+export to "std/i18n" type Operands = {
+    export i: Int64,
+    export v: Int64,
+    export f: Int64,
+    export t: Int64,
+}
 
 /// How a language writes digits. `digits` holds its ten, or nothing for 0 to 9.
 /// `first` and `next` are the sizes of the group at the point and of those before it,
@@ -79,7 +84,11 @@ export to "std/i18n" fn shifted(a: consume Amount, by: Int64) -> Amount {
     }
     if by > 0 {
         let part = a.part.padEnd(by, "0")
-        return Amount { negative: a.negative, whole: leading(a.whole + part.substring(0, by)), part: part.substring(by) }
+        return Amount {
+            negative: a.negative,
+            whole: leading(a.whole + part.substring(0, by)),
+            part: part.substring(by),
+        }
     }
     let whole = a.whole.padStart(1 - by, "0")
     let cut = whole.byteLength + by
@@ -164,12 +173,21 @@ fn away(kept: String, gone: String, negative: Bool, mode: String) -> Bool {
 }
 
 /// `a` with at least `least` and at most `most` digits after the point.
-export to "std/i18n" fn rounded(a: consume Amount, least: Int64, most: Int64, mode: String) -> Amount {
+export to "std/i18n" fn rounded(
+    a: consume Amount,
+    least: Int64,
+    most: Int64,
+    mode: String,
+) -> Amount {
     if !isNumber(a) {
         return a
     }
     if a.part.byteLength <= most {
-        return Amount { negative: a.negative, whole: a.whole.copy(), part: a.part.padEnd(least, "0") }
+        return Amount {
+            negative: a.negative,
+            whole: a.whole.copy(),
+            part: a.part.padEnd(least, "0"),
+        }
     }
     let whole = a.whole.byteLength
     let mut kept = a.whole + a.part.substring(0, most)
@@ -177,11 +195,20 @@ export to "std/i18n" fn rounded(a: consume Amount, least: Int64, most: Int64, mo
         kept = next(kept)
     }
     let point = kept.byteLength - most
-    return Amount { negative: a.negative, whole: kept.substring(0, point), part: trimmed(kept.substring(point), least) }
+    return Amount {
+        negative: a.negative,
+        whole: kept.substring(0, point),
+        part: trimmed(kept.substring(point), least),
+    }
 }
 
 /// `a` with at least `least` and at most `most` significant digits.
-export to "std/i18n" fn significant(a: consume Amount, least: Int64, most: Int64, mode: String) -> Amount {
+export to "std/i18n" fn significant(
+    a: consume Amount,
+    least: Int64,
+    most: Int64,
+    mode: String,
+) -> Amount {
     if !isNumber(a) {
         return a
     }
@@ -240,7 +267,11 @@ fn small(digits: String) -> Int64 {
 
 /// The digits of `a` as `m` writes them, with at least `least` before the point.
 fn grouped(a: Amount, m: Marks, least: Int64) -> String {
-    let whole = if a.whole.byteLength < least { a.whole.padStart(least, "0") } else { a.whole.copy() }
+    let whole = if a.whole.byteLength < least {
+        a.whole.padStart(least, "0")
+    } else {
+        a.whole.copy()
+    }
     let n = whole.byteLength
     let mut out = ""
     let mut from = 0
@@ -277,16 +308,28 @@ fn inScript(text: consume String, digits: String) -> String {
 }
 
 /// `n` in the script of `digits`, with at least `width` digits.
-export to "std/i18n/dates", "std/i18n" fn counted(n: Int64, width: Int64, digits: String) -> String {
+export to "std/i18n/dates", "std/i18n" fn counted(
+    n: Int64,
+    width: Int64,
+    digits: String,
+) -> String {
     return inScript(n.toString().padStart(width, "0"), digits)
 }
 
 /// `a` as a language writes it. `sign` is a name MessageFormat gives the choice of a
 /// sign: `auto`, `always`, `exceptZero`, `negative` or `never`.
-export to "std/i18n" fn written(a: Amount, m: Marks, around: Around, least: Int64, sign: String) -> String {
+export to "std/i18n" fn written(
+    a: Amount,
+    m: Marks,
+    around: Around,
+    least: Int64,
+    sign: String,
+) -> String {
     let zero = trimmed(a.whole + a.part, 0) == ""
     let digits = if isNumber(a) { grouped(a, m, least) } else { a.whole.copy() }
-    let minus = a.negative && sign != "never" && !(zero && (sign == "negative" || sign == "exceptZero"))
+    let minus = a.negative
+        && sign != "never"
+        && !(zero && (sign == "negative" || sign == "exceptZero"))
     if minus {
         return around.minusBefore + digits + around.minusAfter
     }
@@ -322,7 +365,8 @@ fn plain(figures: String, least: Int64, most: Int64, mode: String) -> String {
 
 /// The digits of `a` with no marks of a language: `-1234.5`.
 export to "std/i18n" fn shown(a: Amount) -> String {
-    return (if a.negative { "-" } else { "" }) + a.whole + (if a.part == "" { "" } else { "." + a.part })
+    return (if a.negative { "-" } else { "" }) + a.whole
+        + (if a.part == "" { "" } else { "." + a.part })
 }
 
 test "a number is read with an exponent and without" {
@@ -364,7 +408,14 @@ fn marks(first: Int64, next: Int64, from: Int64) -> Marks {
 }
 
 fn signs() -> Around {
-    return Around { before: "", after: "", minusBefore: "-", minusAfter: "", plusBefore: "+", plusAfter: "" }
+    return Around {
+        before: "",
+        after: "",
+        minusBefore: "-",
+        minusAfter: "",
+        plusBefore: "+",
+        plusAfter: "",
+    }
 }
 
 test "digits are grouped as a language groups them" {

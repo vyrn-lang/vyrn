@@ -171,7 +171,9 @@ export fn benchMeasure(name: String, body: fn() -> Unit) -> BenchResult {
 export fn benchOne(name: String, width: Int64, body: fn() -> Unit) {
     let r = benchMeasure(name, body)
     let label = "bench \"\{name}\"".padEnd(width, " ")
-    print("\{label}   min \{formatDuration(r.minNs)}   median \{formatDuration(r.medianNs)}   mean \{formatDuration(r.meanNs)}   (\{r.samples} samples \u{d7} \{r.iters} iters)")
+    print(
+        "\{label}   min \{formatDuration(r.minNs)}   median \{formatDuration(r.medianNs)}   mean \{formatDuration(r.meanNs)}   (\{r.samples} samples \u{d7} \{r.iters} iters)",
+    )
 }
 
 /// The `--json` bench report: compact, benches in
@@ -214,11 +216,28 @@ test "median and mean over a small sample" {
 
 test "benchJson emits the locked schema in stable order" {
     let results: Array<BenchResult> = [
-        BenchResult { name: "push 1000", minNs: 2070, medianNs: 2500, meanNs: 2540, samples: 383, iters: 512 },
-        BenchResult { name: "hash 1000", minNs: 3100, medianNs: 3200, meanNs: 3250, samples: 300, iters: 256 },
+        BenchResult {
+            name: "push 1000",
+            minNs: 2070,
+            medianNs: 2500,
+            meanNs: 2540,
+            samples: 383,
+            iters: 512,
+        },
+        BenchResult {
+            name: "hash 1000",
+            minNs: 3100,
+            medianNs: 3200,
+            meanNs: 3250,
+            samples: 300,
+            iters: 256,
+        },
     ]
     let out = benchJson(results, "native", "O2")
-    assertEq(out, "{\"backend\":\"native\",\"opt\":\"O2\",\"benches\":[{\"name\":\"push 1000\",\"minNs\":2070,\"medianNs\":2500,\"meanNs\":2540,\"samples\":383,\"iters\":512},{\"name\":\"hash 1000\",\"minNs\":3100,\"medianNs\":3200,\"meanNs\":3250,\"samples\":300,\"iters\":256}]}")
+    assertEq(
+        out,
+        "{\"backend\":\"native\",\"opt\":\"O2\",\"benches\":[{\"name\":\"push 1000\",\"minNs\":2070,\"medianNs\":2500,\"meanNs\":2540,\"samples\":383,\"iters\":512},{\"name\":\"hash 1000\",\"minNs\":3100,\"medianNs\":3200,\"meanNs\":3250,\"samples\":300,\"iters\":256}]}",
+    )
 }
 
 test "benchJson output round-trips through parseJson" {

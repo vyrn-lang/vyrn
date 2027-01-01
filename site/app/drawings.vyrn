@@ -15,10 +15,21 @@ export gen fn drawings(path: String, collection: String) -> Code {
 }
 
 gen fn drawingModule(icons: Array<String>, collection: String) -> Code {
-    let drawn = iconsModule(readFile(collection) ?? "", collection, String.join(icons, " "), "", 0, 0)
+    let drawn = iconsModule(
+        readFile(collection) ?? "",
+        collection,
+        String.join(icons, " "),
+        "",
+        0,
+        0,
+    )
     let mut arms: Array<Code> = []
     for icon in icons {
-        arms.push(branch("icon", icon, vyrn"toMarkup(iconAttrs(\{name(icon)}(), \"\", \"\", \"\"))"))
+        arms.push(branch(
+            "icon",
+            icon,
+            vyrn"toMarkup(iconAttrs(\{name(icon)}(), \"\", \"\", \"\"))",
+        ))
     }
     let pick = lookup("drawing", "icon", vyrn"Markup", arms, vyrn"TrustedMarkup(\"\")")
     return drawn + vyrn"""

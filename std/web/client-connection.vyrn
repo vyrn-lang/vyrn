@@ -15,7 +15,13 @@ type Port = Int64 where 0 <= value <= 65535
 
 /// Where a request goes. `authority` is the `Host` header: the host as the URL
 /// spells it, and the port if it is not the scheme's own.
-export to "std/web/http-client", "std/web/websocket-client" type Address = { export tls: Bool, export host: String, export port: Port, export authority: String, export path: String }
+export to "std/web/http-client", "std/web/websocket-client" type Address = {
+    export tls: Bool,
+    export host: String,
+    export port: Port,
+    export authority: String,
+    export path: String,
+}
 
 /// The most bytes the head of a response may take.
 export to "std/web/http-client" fn answerHeadLimit() -> Int64 {
@@ -23,12 +29,19 @@ export to "std/web/http-client" fn answerHeadLimit() -> Int64 {
 }
 
 /// What a connection said: the bytes of `held` from `at` on are not read yet.
-export to "std/web/http-client", "std/web/websocket-client" type Reader = { export wire: any Socket, export held: Array<UInt8>, export at: Int64, export heard: Bool }
+export to "std/web/http-client", "std/web/websocket-client" type Reader = {
+    export wire: any Socket,
+    export held: Array<UInt8>,
+    export at: Int64,
+    export heard: Bool,
+}
 
 /// The address `url` names, or `None` if it is not `http://` or `https://`
 /// with a host. The fragment is dropped, and a byte that no URL holds, such as a
 /// space or one of a character past ASCII, is sent as `%` and its two digits.
-export to "std/web/http-client", "std/web/websocket-client" fn addressOf(url: String) -> Option<Address> {
+export to "std/web/http-client", "std/web/websocket-client" fn addressOf(
+    url: String,
+) -> Option<Address> {
     let lower = url.substring(0, if url.byteLength < 8 { url.byteLength } else { 8 }).toAsciiLower()
     let tls = lower == "https://"
     if !tls && !lower.startsWith("http://") {
@@ -51,7 +64,11 @@ export to "std/web/http-client", "std/web/websocket-client" fn addressOf(url: St
         None => at.byteLength,
     }
     let usual = if tls { 443 } else { 80 }
-    let number = if colon + 1 < at.byteLength { lengthOf(at.substring(colon + 1, at.byteLength)) ?? -1 } else { usual }
+    let number = if colon + 1 < at.byteLength {
+        lengthOf(at.substring(colon + 1, at.byteLength)) ?? -1
+    } else {
+        usual
+    }
     let Some(port) = Port?(number) else { return None }
     let spelled = at.substring(0, colon)
     let bracketed = spelled.startsWith("[") && spelled.endsWith("]")
@@ -91,11 +108,25 @@ fn escaped(path: String) -> String {
 /// alone too.
 fn isFraming(name: String) -> Bool {
     let n = name.toAsciiLower()
-    return n == "host" || n == "connection" || n == "content-length" || n == "transfer-encoding" || n == "keep-alive" || n == "upgrade" || n == "te" || n == "trailer" || n == "expect"
+    return n == "host"
+        || n == "connection"
+        || n == "content-length"
+        || n == "transfer-encoding"
+        || n == "keep-alive"
+        || n == "upgrade"
+        || n == "te"
+        || n == "trailer"
+        || n == "expect"
 }
 
 /// The bytes of a whole request. `own` holds the lines the caller frames it with.
-export to "std/web/http-client", "std/web/websocket-client" fn requestBytes(method: String, to: Address, own: String, headers: Array<Header>, body: Array<UInt8>) -> Array<UInt8> {
+export to "std/web/http-client", "std/web/websocket-client" fn requestBytes(
+    method: String,
+    to: Address,
+    own: String,
+    headers: Array<Header>,
+    body: Array<UInt8>,
+) -> Array<UInt8> {
     let mut head = "\{method} \{to.path} HTTP/1.1\r\nHost: \{to.authority}\r\n\{own}"
     for h in headers {
         if !isFraming(h.name) {
@@ -120,7 +151,9 @@ export to "std/web/http-client", "std/web/websocket-client" fn whyOf(e: NetError
     return "unreachable"
 }
 
-export to "std/web/http-client", "std/web/websocket-client" fn openWire(to: Address) -> Result<any Socket, NoReply> {
+export to "std/web/http-client", "std/web/websocket-client" fn openWire(
+    to: Address,
+) -> Result<any Socket, NoReply> {
     if to.tls {
         return match await TlsConnection.open(to.host, to.port) {
             Ok(c) => Ok(c),
@@ -134,14 +167,19 @@ export to "std/web/http-client", "std/web/websocket-client" fn openWire(to: Addr
 }
 
 /// The next bytes of `w`, none at its end.
-export to "std/web/http-client", "std/web/websocket-client" fn hear(w: any Socket) -> Result<Array<UInt8>, NoReply> {
+export to "std/web/http-client", "std/web/websocket-client" fn hear(
+    w: any Socket,
+) -> Result<Array<UInt8>, NoReply> {
     return match await w.read(65536) {
         Ok(b) => Ok(b),
         Err(e) => Err(whyOf(e)),
     }
 }
 
-export to "std/web/http-client", "std/web/websocket-client" fn say(w: any Socket, b: Array<UInt8>) -> Result<Bool, NoReply> {
+export to "std/web/http-client", "std/web/websocket-client" fn say(
+    w: any Socket,
+    b: Array<UInt8>,
+) -> Result<Bool, NoReply> {
     return match await w.write(b) {
         Ok(_) => Ok(true),
         Err(e) => Err(whyOf(e)),
@@ -149,7 +187,9 @@ export to "std/web/http-client", "std/web/websocket-client" fn say(w: any Socket
 }
 
 /// Reads on. False at the end of what the server sends.
-export to "std/web/http-client", "std/web/websocket-client" fn readOn(r: modify Reader) -> Result<Bool, NoReply> {
+export to "std/web/http-client", "std/web/websocket-client" fn readOn(
+    r: modify Reader,
+) -> Result<Bool, NoReply> {
     let b = await hear(r.wire)?
     if b.length == 0 {
         return Ok(false)
@@ -167,7 +207,10 @@ export to "std/web/http-client", "std/web/websocket-client" fn readOn(r: modify 
 }
 
 /// The next line, of at most `most` bytes, without its end.
-export to "std/web/http-client" fn nextLine(r: modify Reader, most: Int64) -> Result<String, NoReply> {
+export to "std/web/http-client" fn nextLine(
+    r: modify Reader,
+    most: Int64,
+) -> Result<String, NoReply> {
     let mut seen = 0
     while true {
         while r.at + seen < r.held.length {
@@ -175,7 +218,11 @@ export to "std/web/http-client" fn nextLine(r: modify Reader, most: Int64) -> Re
                 let from = r.at
                 let cut = seen > 0 && r.held[from + seen - 1] == 13
                 r.at = from + seen + 1
-                return match stringFromBytes(part(r.held, from, if cut { from + seen - 1 } else { from + seen })) {
+                return match stringFromBytes(part(
+                    r.held,
+                    from,
+                    if cut { from + seen - 1 } else { from + seen },
+                )) {
                     Ok(s) => Ok(s),
                     Err(_) => Err("badResponse"),
                 }
@@ -194,7 +241,11 @@ export to "std/web/http-client" fn nextLine(r: modify Reader, most: Int64) -> Re
 
 /// Appends the next `n` bytes to `out`, which grows as they come rather than by
 /// what the server says will.
-export to "std/web/http-client", "std/web/websocket-client" fn takeBytes(r: modify Reader, n: Int64, out: modify Array<UInt8>) -> Result<Bool, NoReply> {
+export to "std/web/http-client", "std/web/websocket-client" fn takeBytes(
+    r: modify Reader,
+    n: Int64,
+    out: modify Array<UInt8>,
+) -> Result<Bool, NoReply> {
     let ready = r.held.length - r.at
     let first = if ready < n { ready } else { n }
     out.append(part(r.held, r.at, r.at + first))
@@ -220,19 +271,29 @@ export to "std/web/http-client", "std/web/websocket-client" fn takeBytes(r: modi
 
 /// The head of an answer: its status, whether it is HTTP/1.1, and its header
 /// lines, their names in lower case.
-export to "std/web/http-client", "std/web/websocket-client" type AnswerHead = { export status: Int64, export newer: Bool, export lines: Array<Header> }
+export to "std/web/http-client", "std/web/websocket-client" type AnswerHead = {
+    export status: Int64,
+    export newer: Bool,
+    export lines: Array<Header>,
+}
 
 /// The head of the answer to a request: the first that is no notice of one to
 /// come, as a 1xx but 101 is (RFC 9110, section 15.2). The notices and it take
 /// `answerHeadLimit` bytes together, so notices without end are refused.
-export to "std/web/http-client", "std/web/websocket-client" fn answerHead(r: modify Reader) -> Result<AnswerHead, NoReply> {
+export to "std/web/http-client", "std/web/websocket-client" fn answerHead(
+    r: modify Reader,
+) -> Result<AnswerHead, NoReply> {
     let mut left = answerHeadLimit()
     while true {
         let first = await headLine(r, left)?
         let Some(status) = statusOf(first) else { return Err("badResponse") }
         let lines = await headerLines(r, left)?
         if status == 101 || status >= 200 {
-            return Ok(AnswerHead { status: status, newer: first.startsWith("HTTP/1.1"), lines: lines })
+            return Ok(AnswerHead {
+                status: status,
+                newer: first.startsWith("HTTP/1.1"),
+                lines: lines,
+            })
         }
     }
     return Err("badResponse")
@@ -259,7 +320,10 @@ fn headLine(r: modify Reader, left: modify Int64) -> Result<String, NoReply> {
 
 /// The header lines up to the blank one, their names in lower case, in `left`
 /// bytes at most.
-export to "std/web/http-client" fn headerLines(r: modify Reader, left: modify Int64) -> Result<Array<Header>, NoReply> {
+export to "std/web/http-client" fn headerLines(
+    r: modify Reader,
+    left: modify Int64,
+) -> Result<Array<Header>, NoReply> {
     let mut out: Array<Header> = []
     while true {
         let line = await headLine(r, left)?
@@ -267,7 +331,12 @@ export to "std/web/http-client" fn headerLines(r: modify Reader, left: modify In
             return Ok(out)
         }
         let cut = line.indexOf(":") ?? 0
-        let Some(h) = headerOf(line.substring(0, cut).toAsciiLower(), line.substring(cut + 1, line.byteLength).trimAscii()) else { return Err("badResponse") }
+        let Some(h) = headerOf(
+            line.substring(0, cut).toAsciiLower(),
+            line.substring(cut + 1, line.byteLength).trimAscii(),
+        ) else {
+            return Err("badResponse")
+        }
         out.push(h)
     }
     return Ok(out)
@@ -275,7 +344,10 @@ export to "std/web/http-client" fn headerLines(r: modify Reader, left: modify In
 
 /// The value of the header `name`, in lower case: its lines joined by `, `, as
 /// one line would say them (RFC 9110, section 5.3).
-export to "std/web/http-client", "std/web/websocket-client" fn valueOf(lines: Array<Header>, name: String) -> Option<String> {
+export to "std/web/http-client", "std/web/websocket-client" fn valueOf(
+    lines: Array<Header>,
+    name: String,
+) -> Option<String> {
     let mut found: Option<String> = None
     for h in lines {
         if h.name == name {
@@ -289,7 +361,18 @@ export to "std/web/http-client", "std/web/websocket-client" fn valueOf(lines: Ar
 }
 
 test "a status line is HTTP/1.x and a number of three digits" {
-    let rows: Array<String> = ["HTTP/1.1 200 OK", "HTTP/1.0 404", "HTTP/1.1 204 ", "HTTP/1.1 1010 no", "HTTP/1.1 101x", "HTTP/1.1  200", "HTTP/2 200", "HTTP/1.1 099 a", "HTTP/1.1 20", ""]
+    let rows: Array<String> = [
+        "HTTP/1.1 200 OK",
+        "HTTP/1.0 404",
+        "HTTP/1.1 204 ",
+        "HTTP/1.1 1010 no",
+        "HTTP/1.1 101x",
+        "HTTP/1.1  200",
+        "HTTP/2 200",
+        "HTTP/1.1 099 a",
+        "HTTP/1.1 20",
+        "",
+    ]
     let mut seen = ""
     for row in rows {
         seen = seen + "\{statusOf(row) ?? 0} "
@@ -329,7 +412,17 @@ test "a URL names its host, port and target" {
 
 test "the client alone frames a request" {
     let Some(to) = addressOf("http://a.example/x") else { return }
-    let headers: Array<Header> = [Header { name: "Host", value: "b" }, Header { name: "x", value: "1" }, Header { name: "Content-Length", value: "9" }]
-    assertEq(String.fromBytesOr(requestBytes("GET", to, "", headers, []), "?"), "GET /x HTTP/1.1\r\nHost: a.example\r\nx: 1\r\n\r\n")
-    assertEq(String.fromBytesOr(requestBytes("POST", to, "", [], bytes("hi")), "?"), "POST /x HTTP/1.1\r\nHost: a.example\r\nContent-Length: 2\r\n\r\nhi")
+    let headers: Array<Header> = [
+        Header { name: "Host", value: "b" },
+        Header { name: "x", value: "1" },
+        Header { name: "Content-Length", value: "9" },
+    ]
+    assertEq(
+        String.fromBytesOr(requestBytes("GET", to, "", headers, []), "?"),
+        "GET /x HTTP/1.1\r\nHost: a.example\r\nx: 1\r\n\r\n",
+    )
+    assertEq(
+        String.fromBytesOr(requestBytes("POST", to, "", [], bytes("hi")), "?"),
+        "POST /x HTTP/1.1\r\nHost: a.example\r\nContent-Length: 2\r\n\r\nhi",
+    )
 }

@@ -86,12 +86,25 @@ fn weight(accept: String, coding: String) -> Float64 {
 /// Whether data of the content type `kind` is text, which compresses well.
 fn isText(kind: String) -> Bool {
     let name = kind.split(";")[0].trimAscii().toAsciiLower()
-    return name.startsWith("text/") || name.endsWith("+json") || name.endsWith("+xml") || ["application/json", "application/javascript", "application/xml", "application/wasm"].includes(name)
+    return name.startsWith("text/")
+        || name.endsWith("+json")
+        || name.endsWith("+xml")
+        || [
+            "application/json",
+            "application/javascript",
+            "application/xml",
+            "application/wasm",
+        ].includes(name)
 }
 
 /// The headers and the size `compressed` gives `r` for a client that takes `accept`.
 fn sent(accept: String, r: consume Response) -> String {
-    let req = Request { method: "GET", path: "/", headers: ["accept-encoding": accept.copy()], body: [] }
+    let req = Request {
+        method: "GET",
+        path: "/",
+        headers: ["accept-encoding": accept.copy()],
+        body: [],
+    }
     let out = compressed(req, r)
     let coding = out.header("content-encoding") ?? "-"
     let vary = out.header("vary") ?? "-"
@@ -100,11 +113,18 @@ fn sent(accept: String, r: consume Response) -> String {
 }
 
 test "a response is compressed for a client that takes it" {
-    let page = Response.text(200, "text/html; charset=utf-8", "<p>".repeat(1000)).with("ETag", "\"a\"")
+    let page = Response.text(
+        200,
+        "text/html; charset=utf-8",
+        "<p>".repeat(1000),
+    ).with("ETag", "\"a\"")
     assertEq(sent("deflate, gzip;q=0.5", page.copy()), "gzip Accept-Encoding W/\"a\" true")
     assertEq(sent("gzip, deflate, br, zstd", page.copy()), "zstd Accept-Encoding W/\"a\" true")
     assertEq(sent("gzip, zstd;q=0.9", page.copy()), "gzip Accept-Encoding W/\"a\" true")
-    assertEq(sent("*", page.copy().with("Vary", "Cookie")), "zstd Cookie, Accept-Encoding W/\"a\" true")
+    assertEq(
+        sent("*", page.copy().with("Vary", "Cookie")),
+        "zstd Cookie, Accept-Encoding W/\"a\" true",
+    )
     assertEq(sent("br, gzip;q=0, zstd;q=0, *", page.copy()), "- Accept-Encoding \"a\" false")
     assertEq(sent("gzip", page.copy().with("Content-Encoding", "br")), "br - \"a\" false")
     assertEq(sent("gzip", Response.text(200, "image/png", "x".repeat(2000))), "- - - false")

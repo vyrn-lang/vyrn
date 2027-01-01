@@ -17,7 +17,11 @@ export intrinsic fn fromArray<T>(xs: consume Array<T>) -> Stream<T>
 /// A stream that pulls from `step` with the cursor `slot` and `gen`, which
 /// `unfold` makes. The third argument of `step` is true once, when the stream
 /// closes.
-intrinsic fn fromStep<T>(slot: Int64, gen: Int64, step: consume fn(Int64, Int64, Bool) -> Option<T>) -> Stream<T>
+intrinsic fn fromStep<T>(
+    slot: Int64,
+    gen: Int64,
+    step: consume fn(Int64, Int64, Bool) -> Option<T>,
+) -> Stream<T>
 
 /// Moves a stream into a box of its own and returns the box's address. It says
 /// nothing of `T`, so a call anywhere but here could read the stream at any type.

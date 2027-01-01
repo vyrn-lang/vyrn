@@ -628,7 +628,15 @@ export fn f64Str(x: Float64) -> String {
 /// calls it to build no `String` for each.
 export fn appendFloat64(out: modify Array<UInt8>, x: Float64) -> Unit {
     let b = float64Bits(x)
-    shortest(out, (b >> 63) != 0, b & 4503599627370495, Int64((b >> 52) & 2047), 4503599627370496, 1075, 2047)
+    shortest(
+        out,
+        (b >> 63) != 0,
+        b & 4503599627370495,
+        Int64((b >> 52) & 2047),
+        4503599627370496,
+        1075,
+        2047,
+    )
 }
 
 /// The shortest decimal that `Float32.parse` reads back as `x`, written as

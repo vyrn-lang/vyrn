@@ -40,7 +40,11 @@ fn main() -> Int64 {
     for w in seen {
         print(w)
     }
-    let cells: Array<Cell> = [Cell { row: 1, col: 2 }, Cell { row: 2, col: 1 }, Cell { row: 1, col: 2 }]
+    let cells: Array<Cell> = [
+        Cell { row: 1, col: 2 },
+        Cell { row: 2, col: 1 },
+        Cell { row: 1, col: 2 },
+    ]
     for e in tallied(cells).entries() {
         print("\{e.key.row},\{e.key.col}: \{e.value}")
     }

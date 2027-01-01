@@ -95,7 +95,17 @@ fn gqlIsRecord(name: String, iface: ModuleInterface) -> Bool {
 /// The GraphQL scalar for a Vyrn primitive, or "".
 fn gqlPrim(spelling: String) -> String {
     let s = spelling.trimAscii()
-    return if isIntegerKind(s) { "Int" } else if isFloatKind(s) { "Float" } else if s == "String" { "String" } else if s == "Bool" { "Boolean" } else { "" }
+    return if isIntegerKind(s) {
+        "Int"
+    } else if isFloatKind(s) {
+        "Float"
+    } else if s == "String" {
+        "String"
+    } else if s == "Bool" {
+        "Boolean"
+    } else {
+        ""
+    }
 }
 
 /// A GraphQL type reference, with `!` markers, in output or input position, of the
@@ -110,7 +120,13 @@ gen fn gqlRef(spelling: String, inputCtx: Bool, iface: ModuleInterface) -> Strin
 
 /// [`gqlRef`] of node `i` of `nodes`, read from `src`. `Option<T>` is the one nullable
 /// form. A type's first node is its name, and its arguments follow.
-gen fn gqlNodeRef(src: String, nodes: Array<VyrnNode>, i: Int64, inputCtx: Bool, iface: ModuleInterface) -> String {
+gen fn gqlNodeRef(
+    src: String,
+    nodes: Array<VyrnNode>,
+    i: Int64,
+    inputCtx: Bool,
+    iface: ModuleInterface,
+) -> String {
     let n = nodes[i]
     let s = src.slice(n.start, n.stop) ?? ""
     if s.startsWith("Option<") {
@@ -220,7 +236,11 @@ gen fn gqlMembers(t: TypeInfo, iface: ModuleInterface) -> Array<GqlMember> {
     if root.kind == "record" {
         for m in root.members {
             let ty = t.shape[m.args[0]].spelling
-            out.push(GqlMember { name: m.name.copy(), ref: gqlRef(ty, false, iface), inputRef: gqlRef(ty, true, iface) })
+            out.push(GqlMember {
+                name: m.name.copy(),
+                ref: gqlRef(ty, false, iface),
+                inputRef: gqlRef(ty, true, iface),
+            })
         }
     }
     let mut anyPayload = false
@@ -426,7 +446,8 @@ export gen fn sdl(contract: String) -> Code {
     doc = doc + "# (base + constraint in the description); Map => the JSON scalar;\n"
     doc = doc + "# unions of records (incl. Result) => tagged objects (one nullable\n"
     doc = doc + "# field per record); a `mut fn` => Mutation, else Query.\n"
-    doc = doc + "\"\"\"An arbitrary JSON value \u{2014} the wire form of a Vyrn Map<String, V>.\"\"\"\n"
+    doc = doc
+        + "\"\"\"An arbitrary JSON value \u{2014} the wire form of a Vyrn Map<String, V>.\"\"\"\n"
     doc = doc + "scalar JSON\n"
 
     // Every name the document defines; a repeat is reported (`gqlDefine`).
@@ -705,7 +726,7 @@ fn gqlCheckSel(
     }
     if hasSubs && schema(ty, "") == "" {
         return "Field `" + field + "` must not have a selection since type `" + ty
-        + "` has no subfields."
+            + "` has no subfields."
     }
     return ""
 }
@@ -1057,7 +1078,11 @@ fn gqlValidateSel(
 }
 
 /// The first fault among the root selections, or "".
-fn gqlValidate(rootType: String, sels: Array<GqlSel>, schema: fn(String, String) -> String) -> String {
+fn gqlValidate(
+    rootType: String,
+    sels: Array<GqlSel>,
+    schema: fn(String, String) -> String,
+) -> String {
     for s in sels {
         let bad = gqlValidateSel(rootType, s, true, schema)
         if bad != "" {
@@ -1270,7 +1295,8 @@ gen fn gqlSchemaTable(iface: ModuleInterface) -> Code {
     if queries.length == 0 {
         queries.push(gqlPlaceholderMember())
     }
-    let mut body = gqlSchemaArm("Query", queries) + gqlSchemaArm("Mutation", gqlRootMembers(iface, "mutation"))
+    let mut body = gqlSchemaArm("Query", queries)
+        + gqlSchemaArm("Mutation", gqlRootMembers(iface, "mutation"))
     for t in iface.types {
         let ms = gqlMembers(t, iface)
         // A zero-field record is an object (its body is `_placeholder`); a leaf has no arm.
@@ -1491,7 +1517,11 @@ test "a query nested past gqlMaxDepth is an err, not a trap" {
     assertEq(gqlParseQuery(gqlNestedSel(2000)).err, "nesting deeper than 128 levels")
     assertEq(gqlParseQuery(gqlNestedSel(128)).err, "")
     // An argument value shares the depth budget.
-    assert(gqlParseQuery("{ a(input: " + gqlListNest(200) + ") { b } }").err.contains("nesting deeper than 128 levels"))
+    assert(
+        gqlParseQuery("{ a(input: " + gqlListNest(200) + ") { b } }").err.contains(
+            "nesting deeper than 128 levels",
+        ),
+    )
 }
 
 /// A list value nested `n` deep.
@@ -1512,8 +1542,14 @@ fn gqlListNest(n: Int64) -> String {
 
 test "gqlParseQuery refuses what it cannot mean rather than dropping it" {
     assert(gqlParseQuery("{ byId(input: $x) { title } }").err.contains("variable `$x`"))
-    assert(gqlParseQuery("query Q($id: Int) { byId { title } }").err.contains("variable definitions"))
-    assert(gqlParseQuery("{ byId(input: {id: 1) }").err.contains("expected a field name in an input object"))
+    assert(
+        gqlParseQuery("query Q($id: Int) { byId { title } }").err.contains("variable definitions"),
+    )
+    assert(
+        gqlParseQuery("{ byId(input: {id: 1) }").err.contains(
+            "expected a field name in an input object",
+        ),
+    )
     assert(gqlParseQuery("{ byId(input: {id: 1").err.contains("unterminated input object"))
     assert(gqlParseQuery("{ browse { title }").err.contains("unterminated selection set"))
     assert(gqlParseQuery("").err.contains("no query"))
@@ -1549,8 +1585,8 @@ test "gqlProject reports a member the schema does not declare \u{2014} M1's firs
     assertEq(
         gqlTestProject("{ browse { books { shelved } } }"),
         "{\"value\":{\"books\":[{\"shelved\":null}]},\"errors\":[{\"message\":"
-        + "\"Cannot query field `shelved` on type `Book`.\",\"path\":[\"books\",0,\"shelved\"]}],"
-        + "\"climbing\":false}",
+            + "\"Cannot query field `shelved` on type `Book`.\",\"path\":[\"books\",0,\"shelved\"]}],"
+            + "\"climbing\":false}",
     )
 }
 
@@ -1560,8 +1596,8 @@ test "gqlProject refuses a selection on a scalar \u{2014} M1's second hole" {
     assertEq(
         gqlTestProject("{ browse { books { title { nope } } } }"),
         "{\"value\":null,\"errors\":[{\"message\":\"Field `title` must not have a selection "
-        + "since type `Title` has no subfields.\",\"path\":[\"books\",0,\"title\"]}],"
-        + "\"climbing\":true}",
+            + "since type `Title` has no subfields.\",\"path\":[\"books\",0,\"title\"]}],"
+            + "\"climbing\":true}",
     )
 }
 
@@ -1570,8 +1606,8 @@ test "a null stops at the nearest NULLABLE ancestor and the siblings survive" {
     assertEq(
         gqlTestProject("{ browse { books { title, rating { nope } } } }"),
         "{\"value\":{\"books\":[{\"title\":\"SICP\",\"rating\":null}]},\"errors\":[{\"message\":"
-        + "\"Field `rating` must not have a selection since type `Stars` has no subfields.\","
-        + "\"path\":[\"books\",0,\"rating\"]}],\"climbing\":false}",
+            + "\"Field `rating` must not have a selection since type `Stars` has no subfields.\","
+            + "\"path\":[\"books\",0,\"rating\"]}],\"climbing\":false}",
     )
 }
 
@@ -1579,7 +1615,7 @@ test "gqlProject refuses an argument written where the schema declares none" {
     assertEq(
         gqlTestProject("{ browse { books(first: 2) { title } } }"),
         "{\"value\":null,\"errors\":[{\"message\":\"Unknown argument `first` on field `books`.\","
-        + "\"path\":[\"books\"]}],\"climbing\":true}",
+            + "\"path\":[\"books\"]}],\"climbing\":true}",
     )
 }
 
@@ -1650,10 +1686,15 @@ test "validation descends: a typo two levels down refuses before any resolver ru
     let r = gqlAnswer("{ browse { books { nope } } }", gqlSpyResolve, gqlExecTestSchema)
     assert((r.bodyText() ?? "").contains("Cannot query field `nope` on type `Book`."))
     assert((r.bodyText() ?? "").contains("RAN") == false)
-    let deep = gqlAnswer("{ browse { books(first: 2) { title } } }", gqlSpyResolve, gqlExecTestSchema)
+    let deep = gqlAnswer(
+        "{ browse { books(first: 2) { title } } }",
+        gqlSpyResolve,
+        gqlExecTestSchema,
+    )
     assert((deep.bodyText() ?? "").contains("Unknown argument `first` on field `books`."))
     assert((deep.bodyText() ?? "").contains("RAN") == false)
 }
+
 test "a valid operation still reaches its resolvers" {
     // The fault is the spy's, at the field's own path: execution still runs.
     let r = gqlAnswer("mutation { dropAll }", gqlSpyResolve, gqlExecTestSchema)

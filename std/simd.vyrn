@@ -10,11 +10,11 @@
 /// `Simd<UInt8, 32>`, `Simd<Float64, 8>`. An instruction computes with 16 bytes,
 /// so an operation on 32 is two and one on 64 is four.
 export intrinsic type Simd<T, N: UInt32>
-where sizeOf<T>() * N == 16 || sizeOf<T>() * N == 32 || sizeOf<T>() * N == 64
+    where sizeOf<T>() * N == 16 || sizeOf<T>() * N == 32 || sizeOf<T>() * N == 64
 
 /// What comparing two vectors of `N` lanes gives: one answer for each lane.
 export intrinsic type SimdMask<N: UInt32>
-where N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64
+    where N == 2 || N == 4 || N == 8 || N == 16 || N == 32 || N == 64
 
 impl<T, N: UInt32> Simd<T, N> {
     /// Lane `k`, counted from 0.

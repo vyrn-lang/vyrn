@@ -8,7 +8,9 @@ export type PasteId = String where 1 <= value.byteLength <= 16
 export type Title = String where short: value.byteLength <= 80
 
 /// The paste body: non-empty, capped so a runaway paste can't bloat the store.
-export type Body = String where filled: value.byteLength >= 1 where short: value.byteLength <= 100000
+export type Body = String
+    where filled: value.byteLength >= 1
+    where short: value.byteLength <= 100000
 
 /// The syntax label — a small finite set; anything else fails validation.
 export type Lang = String
@@ -26,7 +28,13 @@ export type Lang = String
 export type Created = Int64 where value >= 0
 
 /// A stored paste. Every field is validated on every decode boundary.
-export type Paste = { export id: PasteId, export title: Title, export body: Body, export lang: Lang, export created: Created }
+export type Paste = {
+    export id: PasteId,
+    export title: Title,
+    export body: Body,
+    export lang: Lang,
+    export created: Created,
+}
 
 // ---- request / response shapes ----------------------------------------------
 

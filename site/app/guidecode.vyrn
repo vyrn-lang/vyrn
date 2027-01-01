@@ -4,7 +4,13 @@ import { assertEq } from "std/assert"
 import { listDir, readFile } from "std/files"
 import { isSome } from "std/option"
 
-type Block = { id: String, src: String, names: Array<String>, recorded: Option<String>, playable: Bool }
+type Block = {
+    id: String,
+    src: String,
+    names: Array<String>,
+    recorded: Option<String>,
+    playable: Bool,
+}
 
 export type Imports = { export uses: Array<String>, names: Array<String>, standalone: Bool }
 
@@ -83,7 +89,11 @@ gen fn callsOf(toks: Array<Token>) -> Array<String> {
     while i + 2 < toks.length {
         if toks[i].text == "." && toks[i + 1].kind == "ident" && toks[i + 2].text == "(" {
             let of = toks[i - 1]
-            let owner = if of.kind == "ident" && isUpper(bytes(of.text)[0]) { of.text.copy() } else { "" }
+            let owner = if of.kind == "ident" && isUpper(bytes(of.text)[0]) {
+                of.text.copy()
+            } else {
+                ""
+            }
             out.push(owner + "." + toks[i + 1].text)
         }
         i = i + 1

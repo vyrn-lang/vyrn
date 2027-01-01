@@ -19,7 +19,10 @@
 /// moves the cursor to the end, so every later reader sees the end of input,
 /// refuses nothing more, and returns.
 
-import { Json, JsonField, JsonNumber, JsonReader, NumberScan, numberFault, numberOf, scanNumber, emit, emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
+import {
+    Json, JsonField, JsonNumber, JsonReader, NumberScan, numberFault, numberOf, scanNumber, emit,
+    emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj,
+} from "std/json"
 import { fnv1a } from "std/hash"
 import { assert, assertEq, panic } from "std/assert"
 
@@ -436,13 +439,25 @@ export fn readJsonColon(p: modify JsonReader) -> Unit {
 /// Reads what follows an object member's value and answers whether another
 /// member follows, the cursor on its key.
 export fn nextJsonMember(p: modify JsonReader) -> Bool {
-    return next(p, '}', "trailing comma before '}'", "unterminated object", "expected ',' or '}' in object")
+    return next(
+        p,
+        '}',
+        "trailing comma before '}'",
+        "unterminated object",
+        "expected ',' or '}' in object",
+    )
 }
 
 /// Reads what follows an array element and answers whether another element
 /// follows, the cursor on it.
 export fn nextJsonItem(p: modify JsonReader) -> Bool {
-    return next(p, ']', "trailing comma before ']'", "unterminated array", "expected ',' or ']' in array")
+    return next(
+        p,
+        ']',
+        "trailing comma before ']'",
+        "unterminated array",
+        "expected ',' or ']' in array",
+    )
 }
 
 fn next(p: modify JsonReader, close: Int64, trailing: String, open: String, other: String) -> Bool {
@@ -836,6 +851,7 @@ test "nesting at maxDepth parses, and re-emits" {
     assertEq(emit(parseOr(nest("[", "", "]", 128))), nest("[", "", "]", 128))
     assertEq(parseErr(nest("{\"a\":", "1", "}", 128)), "")
 }
+
 import { stringFromBytes } from "std/text"
 
 test "a duplicate key is refused in a small object and in a large one" {

@@ -1,6 +1,7 @@
 import { print } from "std/io"
 import {
-    appendFile, copyFile, createDir, exists, FileError, fileInfo, fsyncFile, listDir, readFile, removeDir, removeFile, renameFile, writeFile,
+    appendFile, copyFile, createDir, exists, FileError, fileInfo, fsyncFile, listDir, readFile,
+    removeDir, removeFile, renameFile, writeFile,
 } from "std/files"
 
 // Creating, appending to, copying, inspecting and removing files and
@@ -26,12 +27,22 @@ fn main() -> Int64 {
     show("append", appendFile("data/ops/deep/log.txt", "two\n".bytes()))
     show("copy", copyFile("data/ops/deep/log.txt", "data/ops/deep/copy.txt"))
     show("append", appendFile("data/ops/deep/log.txt", "three\n"))
-    print(match readFile("data/ops/deep/log.txt") { Ok(s) => s, Err(why) => "\{why}" })
-    print(match readFile("data/ops/deep/copy.txt") { Ok(s) => s, Err(why) => "\{why}" })
+    print(match readFile("data/ops/deep/log.txt") {
+        Ok(s) => s,
+        Err(why) => "\{why}",
+    })
+    print(match readFile("data/ops/deep/copy.txt") {
+        Ok(s) => s,
+        Err(why) => "\{why}",
+    })
     for p in ["data/ops/deep/log.txt", "data/ops", "data/ops/none"] {
         print(match fileInfo(p) {
             // A directory's size is the file system's own.
-            Ok(i) => if i.isDir { "\{p}: a directory, \{i.modifiedMs > 0}" } else { "\{p}: \{i.size} bytes, \{i.modifiedMs > 0}" },
+            Ok(i) => if i.isDir {
+                "\{p}: a directory, \{i.modifiedMs > 0}"
+            } else {
+                "\{p}: \{i.size} bytes, \{i.modifiedMs > 0}"
+            },
             Err(why) => "\{why}",
         })
     }
@@ -45,9 +56,18 @@ fn main() -> Int64 {
     show("copy to a directory", copyFile("data/ops/deep/log.txt", "data/ops/deep"))
     show("flush a directory", fsyncFile("data/ops/deep"))
     show("a file in place of a directory", renameFile("data/ops/deep/log.txt", "data/ops/deep"))
-    print(match readFile("data/ops/deep") { Ok(s) => s, Err(why) => "read a directory: \{why}" })
-    print(match listDir("data/ops/deep/log.txt") { Ok(es) => "\{es.length}", Err(why) => "list a file: \{why}" })
-    print(match listDir("data/ops/none") { Ok(es) => "\{es.length}", Err(why) => "list nothing: \{why}" })
+    print(match readFile("data/ops/deep") {
+        Ok(s) => s,
+        Err(why) => "read a directory: \{why}",
+    })
+    print(match listDir("data/ops/deep/log.txt") {
+        Ok(es) => "\{es.length}",
+        Err(why) => "list a file: \{why}",
+    })
+    print(match listDir("data/ops/none") {
+        Ok(es) => "\{es.length}",
+        Err(why) => "list nothing: \{why}",
+    })
     show("copy nothing", copyFile("data/ops/none", "data/ops/other"))
     show("outside", createDir("../../../../../../../ops"))
     show("remove", removeFile("data/ops/deep/log.txt"))

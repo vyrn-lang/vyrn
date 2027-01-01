@@ -127,7 +127,11 @@ fn urlForm(b: Array<UInt8>, most: Int64) -> Result<Form, NotForm> {
                 return Err(tooMany(most))
             }
             let cut = pair.indexOf("=") ?? pair.byteLength
-            let value = if cut < pair.byteLength { pair.substring(cut + 1, pair.byteLength) } else { "" }
+            let value = if cut < pair.byteLength {
+                pair.substring(cut + 1, pair.byteLength)
+            } else {
+                ""
+            }
             let Some(n) = urlDecode(pair.substring(0, cut).replace("+", " ")) else {
                 return Err(broken("a bad escape"))
             }
@@ -197,7 +201,12 @@ fn take(form: modify Form, head: String, content: consume Array<UInt8>) -> Resul
     }
     if let Some(name) = parameter(place, "name") {
         if let Some(file) = parameter(place, "filename") {
-            form.files.push(FormFile { name: name, fileName: file, contentType: kind, content: content })
+            form.files.push(FormFile {
+                name: name,
+                fileName: file,
+                contentType: kind,
+                content: content,
+            })
             return Ok(true)
         }
         let Ok(text) = stringFromBytes(content) else {
@@ -229,7 +238,9 @@ fn parameter(s: String, name: String) -> Option<String> {
                 let value = piece.substring(cut + 1, piece.byteLength).trimAscii()
                 if value.startsWith("\"") && value.endsWith("\"") && value.byteLength > 1 {
                     let inner = value.substring(1, value.byteLength - 1).replace("\\\"", "\"")
-                    return Some(inner.replace("%22", "\"").replace("%0D", "\r").replace("%0A", "\n"))
+                    return Some(
+                        inner.replace("%22", "\"").replace("%0D", "\r").replace("%0A", "\n"),
+                    )
                 }
                 return Some(value)
             }
@@ -278,7 +289,12 @@ fn slice(b: Array<UInt8>, from: Int64, to: Int64) -> Array<UInt8> {
 
 /// A request that posts `body` as `kind`.
 fn posted(kind: String, body: String) -> Request {
-    return Request { method: "POST", path: "/", headers: ["content-type": kind.copy()], body: bytes(body) }
+    return Request {
+        method: "POST",
+        path: "/",
+        headers: ["content-type": kind.copy()],
+        body: bytes(body),
+    }
 }
 
 /// The fields of `req`'s form in one line, or why it has none.
@@ -316,7 +332,10 @@ test "a form with files" {
 test "an empty form, an empty part and an empty file input" {
     let kind = "multipart/form-data; boundary=x"
     assertEq(said(posted(kind, "--x--\r\n")), "")
-    let none = posted(kind, "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--x--\r\n")
+    let none = posted(
+        kind,
+        "--x\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--x--\r\n",
+    )
     assertEq(said(none), "t=|f::application/octet-stream:0")
     match formOf(none) {
         Ok(form) => {
@@ -335,7 +354,10 @@ test "a form of too many fields is refused" {
     let one = "--x\r\nContent-Disposition: form-data; name=a\r\n\r\n\r\n"
     assertEq(said(posted(mark, one.repeat(1000) + "--x--")).byteLength, 2999)
     assertEq(said(posted(mark, one.repeat(1001) + "--x--")), "413 a form of more than 1000 fields")
-    assertEq(said(posted(mark, "--x\r\n" + "a\r\n".repeat(3000) + "\r\n\r\n--x--")), "400 bad form: the headers of a part are too long")
+    assertEq(
+        said(posted(mark, "--x\r\n" + "a\r\n".repeat(3000) + "\r\n\r\n--x--")),
+        "400 bad form: the headers of a part are too long",
+    )
 }
 
 test "a broken form is refused" {
@@ -343,6 +365,12 @@ test "a broken form is refused" {
     assertEq(said(posted("multipart/form-data", "")), "400 bad form: no boundary")
     assertEq(said(posted(kind, "hello")), "400 bad form: no part")
     assertEq(said(posted(kind, "--xy\r\n\r\n\r\n--x--")), "400 bad form: text after a boundary")
-    assertEq(said(posted(kind, "--x\r\nContent-Disposition: form-data; name=a\r\n\r\nhalf")), "400 bad form: a part with no end")
-    assertEq(said(posted(kind, "--x\r\nContent-Type: a/b\r\n\r\nv\r\n--x--")), "400 bad form: a part with no name")
+    assertEq(
+        said(posted(kind, "--x\r\nContent-Disposition: form-data; name=a\r\n\r\nhalf")),
+        "400 bad form: a part with no end",
+    )
+    assertEq(
+        said(posted(kind, "--x\r\nContent-Type: a/b\r\n\r\nv\r\n--x--")),
+        "400 bad form: a part with no name",
+    )
 }

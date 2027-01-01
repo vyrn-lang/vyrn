@@ -11,7 +11,9 @@
 /// strict spelling. An unquoted key is an ASCII identifier (`$`, `_`, letters,
 /// digits); quote any other key.
 
-import { Json, JsonField, emit, jsonEq, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
+import {
+    Json, JsonField, emit, jsonEq, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj,
+} from "std/json"
 import { assert, assertEq } from "std/assert"
 
 type P5 = { src: Array<UInt8>, n: Int64, pos: Int64, line: Int64, col: Int64 }
@@ -190,7 +192,10 @@ fn parseString5(p: modify P5, q: Int64) -> Result<String, String> {
             }
         }
         if b == '\n' || b == '\r' {
-            return Err(errAt(p, "unescaped line break in string (JSON5 continues a line with a trailing backslash)"))
+            return Err(errAt(
+                p,
+                "unescaped line break in string (JSON5 continues a line with a trailing backslash)",
+            ))
         }
         if b == '\\' {
             step(p)
@@ -328,13 +333,19 @@ fn parseNumber5(p: modify P5) -> Result<Json, String> {
     }
     if cur(p) == 'I' {
         if eatWord(p, "Infinity") {
-            return Err(errAt(p, "Infinity has no strict-JSON spelling, and this tree re-emits strict JSON"))
+            return Err(errAt(
+                p,
+                "Infinity has no strict-JSON spelling, and this tree re-emits strict JSON",
+            ))
         }
         return Err(errAt(p, "invalid number"))
     }
     if cur(p) == 'N' {
         if eatWord(p, "NaN") {
-            return Err(errAt(p, "NaN has no strict-JSON spelling, and this tree re-emits strict JSON"))
+            return Err(errAt(
+                p,
+                "NaN has no strict-JSON spelling, and this tree re-emits strict JSON",
+            ))
         }
         return Err(errAt(p, "invalid number"))
     }
@@ -349,7 +360,10 @@ fn parseNumber5(p: modify P5) -> Result<Json, String> {
         while isHex(cur(p)) {
             let d = hexVal(cur(p))
             if v > (9223372036854775807 - d) / 16 {
-                return Err(errAt(p, "hex literal is past Int64, so it has no exact decimal spelling"))
+                return Err(errAt(
+                    p,
+                    "hex literal is past Int64, so it has no exact decimal spelling",
+                ))
             }
             v = v * 16 + d
             step(p)
@@ -521,7 +535,7 @@ fn parseValue5(p: modify P5, depth: Int64) -> Result<Json, String> {
         '+' | '-' | '.' | '0'..='9' | 'I' | 'N' => {
             return parseNumber5(p)
         }
-        _ => {}
+        _ => {},
     }
     return Err(errAt(p, "invalid value"))
 }
@@ -557,7 +571,10 @@ fn parseErr(src: String) -> String {
 
 test "comments, trailing commas, unquoted keys, single quotes" {
     let src = "// a config\n{\n  name: 'shelf', // inline\n  ports: [80, 443,],\n  /* block\n     comment */\n  deep: { 'single': true, },\n}"
-    assertEq(emit(parsed(src)), "{\"name\":\"shelf\",\"ports\":[80,443],\"deep\":{\"single\":true}}")
+    assertEq(
+        emit(parsed(src)),
+        "{\"name\":\"shelf\",\"ports\":[80,443],\"deep\":{\"single\":true}}",
+    )
 }
 
 test "numbers normalize to their strict spelling" {
@@ -615,4 +632,5 @@ test "a NUL escape decodes" {
     assertEq(emit(parsed("['\\0', '\\x00', \"\\u0000\"]")), "[\"\\u0000\",\"\\u0000\",\"\\u0000\"]")
     assert(parseErr("'\\01'") != "parsed")
 }
+
 import { stringFromBytes } from "std/text"

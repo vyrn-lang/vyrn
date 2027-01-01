@@ -22,14 +22,18 @@ import { assert, assertEq } from "std/assert"
 import { base64Encode } from "std/encoding"
 import { FetchError, errorOf } from "std/fetch"
 import { NoReply, inbound, lists, messageFrames, part } from "std/web/http-messages"
-import { Address, Reader, addressOf, answerHead, openWire, requestBytes, say, valueOf } from "std/web/client-connection"
+import {
+    Address, Reader, addressOf, answerHead, openWire, requestBytes, say, valueOf,
+} from "std/web/client-connection"
 import { Header, headerOf } from "std/http"
 import { Input, Output, Socket } from "std/sockets"
 import { isSome } from "std/option"
 import { randomSeed } from "std/random"
 import { timeout } from "std/task"
 import { acceptOf } from "std/web/websocket-accept"
-import { WebSocket, socketBegin, socketGone, socketHears, socketOver, socketSays } from "std/web/websocket"
+import {
+    WebSocket, socketBegin, socketGone, socketHears, socketOver, socketSays,
+} from "std/web/websocket"
 
 /// Opens a WebSocket to `url`, `ws://` or `wss://`, and waits for the handshake.
 /// `headers` go with its request, such as an `Authorization` or a
@@ -67,7 +71,9 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
     await say(r.wire, requestBytes("GET", to, own, asked, []))?
     let head = await answerHead(r)?
-    if head.status != 101 || !head.newer || !agrees(head.lines, key, valueOf(asked, "sec-websocket-protocol") ?? "") {
+    if head.status != 101
+            || !head.newer
+            || !agrees(head.lines, key, valueOf(asked, "sec-websocket-protocol") ?? "") {
         return Err("badResponse")
     }
     let w = socketBegin(0, false)
@@ -83,10 +89,12 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
 /// WebSocket, answers the key, and names no extension, and no protocol that is
 /// not one of `protocols`.
 fn agrees(lines: Array<Header>, key: String, protocols: String) -> Bool {
-    if (valueOf(lines, "upgrade") ?? "").toAsciiLower() != "websocket" || !lists(valueOf(lines, "connection") ?? "", "upgrade") {
+    if (valueOf(lines, "upgrade") ?? "").toAsciiLower() != "websocket"
+            || !lists(valueOf(lines, "connection") ?? "", "upgrade") {
         return false
     }
-    if (valueOf(lines, "sec-websocket-accept") ?? "") != acceptOf(key) || isSome(valueOf(lines, "sec-websocket-extensions")) {
+    if (valueOf(lines, "sec-websocket-accept") ?? "") != acceptOf(key)
+            || isSome(valueOf(lines, "sec-websocket-extensions")) {
         return false
     }
     let Some(chosen) = valueOf(lines, "sec-websocket-protocol") else { return true }
@@ -103,7 +111,10 @@ fn agrees(lines: Array<Header>, key: String, protocols: String) -> Bool {
 fn httpUrl(url: String) -> Option<String> {
     let lower = url.substring(0, if url.byteLength < 6 { url.byteLength } else { 6 }).toAsciiLower()
     if lower.startsWith("ws://") || lower == "wss://" {
-        return Some("http" + lower.substring(2, lower.byteLength) + url.substring(lower.byteLength, url.byteLength))
+        return Some(
+            "http" + lower.substring(2, lower.byteLength)
+                + url.substring(lower.byteLength, url.byteLength),
+        )
     }
     return None
 }
@@ -215,14 +226,33 @@ test "a handshake is taken only as it was asked for" {
         ["connection", "Upgrade"],
         ["upgrade", "h2c", "connection", "Upgrade"],
         ["upgrade", "websocket"],
-        ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-extensions", "permessage-deflate"],
+        [
+            "upgrade",
+            "websocket",
+            "connection",
+            "Upgrade",
+            "sec-websocket-extensions",
+            "permessage-deflate",
+        ],
         ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-protocol", "c"],
-        ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-protocol", "a", "sec-websocket-protocol", "b"],
+        [
+            "upgrade",
+            "websocket",
+            "connection",
+            "Upgrade",
+            "sec-websocket-protocol",
+            "a",
+            "sec-websocket-protocol",
+            "b",
+        ],
         ["upgrade", "websocket", "connection", "Upgrade", "sec-websocket-accept", acceptOf(key)],
     ]
     let mut seen = ""
     for row in rows {
-        let mut lines: Array<Header> = [Header { name: "sec-websocket-accept", value: "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" }]
+        let mut lines: Array<Header> = [Header {
+            name: "sec-websocket-accept",
+            value: "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+        }]
         for i in 0..row.length / 2 {
             if let Some(h) = headerOf(row[2 * i], row[2 * i + 1]) {
                 lines.push(h)

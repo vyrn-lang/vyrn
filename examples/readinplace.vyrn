@@ -66,7 +66,11 @@ fn both(m: Map<Bool, String>) -> Bool {
     let mut t = false
     let mut f = false
     for k in m {
-        if k { t = true } else { f = true }
+        if k {
+            t = true
+        } else {
+            f = true
+        }
     }
     return t && f
 }
@@ -197,7 +201,9 @@ fn main() -> Int64 {
     m.remove("k1")
     print("\{total(m)} \{placeOf(m, "k27")} \{placeOf(m, "none")} \{untilLong(m)}")
     print("\{atPlace(m, 2)} \{sum([4: "a", 5: "b"])}")
-    print("\{sumSmall([200: "a", 100: "b"])} \{spread([-5: "a", 7: "b"])} \{both([true: "a"])} \{sumRuled([4: "a", 5: "b"])}")
+    print(
+        "\{sumSmall([200: "a", 100: "b"])} \{spread([-5: "a", 7: "b"])} \{both([true: "a"])} \{sumRuled([4: "a", 5: "b"])}",
+    )
     let mut xs = ["a\{m.length}", "bcd"]
     print("\{lengths(xs)} \{handed(xs)} \{about(P { name: "it\{m.length}", tags: xs.copy() })}")
     let mut by: Map<Int64, Int64> = [:]

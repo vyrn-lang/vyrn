@@ -274,7 +274,7 @@ fn input(i: Int64, bits: Int64) -> Int64 {
         5 => 3,
         6 => least - 65,
         7 => -65,
-        _ => i * 7046029254386353131 >> 7
+        _ => i * 7046029254386353131 >> 7,
     }
 }
 
@@ -289,13 +289,17 @@ fn float(i: Int64) -> Float32 {
         5 => 0x7f7fffff,
         6 => 0xbf800001,
         7 => 0x4b7fffff,
-        _ => UInt32((i * 2654435769 & 0x81ffffff) | 0x3e000000)
+        _ => UInt32((i * 2654435769 & 0x81ffffff) | 0x3e000000),
     })
 }
 
 /// The `i`th `Float32` with a subnormal as each second one.
 fn small(i: Int64) -> Float32 {
-    return if i % 2 == 0 { float32FromBits(UInt32(i * 104729 % 8388608)) } else { float32FromBits(UInt32(0x807fffff - i * 7919)) }
+    return if i % 2 == 0 {
+        float32FromBits(UInt32(i * 104729 % 8388608))
+    } else {
+        float32FromBits(UInt32(0x807fffff - i * 7919))
+    }
 }
 
 /// The elements a kernel reads in turn `turn`: 100, 1 or none.
@@ -310,7 +314,12 @@ fn list<T>(n: Int64, f: fn(Int64) -> T) -> Array<T> {
 }
 
 /// Adds to `wrong` the first lane of `f` whose result on `dev` is not the CPU's.
-fn compare<T: Eq, D: Kernels>(dev: D, name: String, wrong: modify Array<String>, f: fn(Int64) -> T effects trap) {
+fn compare<T: Eq, D: Kernels>(
+    dev: D,
+    name: String,
+    wrong: modify Array<String>,
+    f: fn(Int64) -> T effects trap,
+) {
     let got = await dev.fill(runs(), f)
     for i in 0..runs() {
         if i >= got.length || got[i] != f(i) {
@@ -326,7 +335,12 @@ fn bits(x: Float32) -> UInt32 {
 }
 
 /// [`compare`] for a kernel that makes a `Float32`.
-fn compareFloats<D: Kernels>(dev: D, name: String, wrong: modify Array<String>, f: fn(Int64) -> Float32 effects trap) {
+fn compareFloats<D: Kernels>(
+    dev: D,
+    name: String,
+    wrong: modify Array<String>,
+    f: fn(Int64) -> Float32 effects trap,
+) {
     let got = await dev.fill(runs(), f)
     for i in 0..runs() {
         if i >= got.length || bits(got[i]) != bits(f(i)) {
@@ -400,7 +414,13 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         await compare(dev, "differs", wrong, i -> differs(words, others, i32 + Int32(i)))
         await compare(dev, "holds", wrong, i -> holds(flags, turn < 3, first + i))
         await compare(dev, "guarded", wrong, i -> guarded(words, turn > 9, i))
-        let w = Window { on: turn % 2 == 0, by: a32, xs: words.copy(), low: list(n, i -> UInt8(i * 3)), start: turn }
+        let w = Window {
+            on: turn % 2 == 0,
+            by: a32,
+            xs: words.copy(),
+            low: list(n, i -> UInt8(i * 3)),
+            start: turn,
+        }
         await compare(dev, "seen", wrong, i -> seen(w, i))
         let shapes = list(runs(), i -> shape(i + a64))
         await compare(dev, "shape", wrong, i -> shape(i + a64))
@@ -423,7 +443,12 @@ export fn floatKernels<D: Kernels>(dev: D) -> Array<String> {
         await compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, far + Int32(i)))
         await compareFloats(dev, "around", wrong, i -> around(a, b, first + i))
         await compareFloats(dev, "pick", wrong, i -> pick(xs, first + i))
-        await compareFloats(dev, "unsigned", wrong, i -> unsigned(a, UInt64(input(turn + 2, 64)) + UInt64(i)))
+        await compareFloats(
+            dev,
+            "unsigned",
+            wrong,
+            i -> unsigned(a, UInt64(input(turn + 2, 64)) + UInt64(i)),
+        )
         await compareFloats(dev, "largest", wrong, i -> largest(xs, far + Int32(i)))
         await compare(dev, "ordered", wrong, i -> ordered(xs, a, first + i))
         await compare(dev, "escape", wrong, i -> escape(a, far + Int32(i)))
@@ -474,7 +499,12 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
         longs[i] = longs[i] - 5
         flags[i] = i % 2 == 1
     }
-    differ("a store of UInt8", wrong, bytes, list(n, i -> if i % 3 != 0 { UInt8(i * 7) } else { UInt8(i) }))
+    differ(
+        "a store of UInt8",
+        wrong,
+        bytes,
+        list(n, i -> if i % 3 != 0 { UInt8(i * 7) } else { UInt8(i) }),
+    )
     differ("a store of Int16", wrong, halves, list(n, i -> Int16(i) * Int16(i)))
     differ("a store of UInt32", wrong, words, list(n, i -> UInt32(i) ^ 0xffff0000))
     differ("a store of Int64", wrong, longs, list(n, i -> i - 5))
@@ -482,12 +512,20 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
 
     let mut shapes = list(n, i -> shape(i))
     await parallel i in dev.lanes(n) {
-        if i % 4 == 0 { shapes[i] = turned(shapes[i], i) } else { shapes[i].inner.low ^= 255 }
+        if i % 4 == 0 {
+            shapes[i] = turned(shapes[i], i)
+        } else {
+            shapes[i].inner.low ^= 255
+        }
         shapes[i].tag -= 9
     }
     let mut want = list(n, i -> shape(i))
     for i in 0..n {
-        if i % 4 == 0 { want[i] = turned(want[i], i) } else { want[i].inner.low ^= 255 }
+        if i % 4 == 0 {
+            want[i] = turned(want[i], i)
+        } else {
+            want[i].inner.low ^= 255
+        }
         want[i].tag -= 9
     }
     differ("a store of a record", wrong, shapes, want)

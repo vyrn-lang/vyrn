@@ -1,6 +1,7 @@
 import { print } from "std/io"
 import {
-    appendFile, copyFile, createDir, exists, fileInfo, fsyncFile, FileError, listDir, readFile, readFileBytes,
+    appendFile, copyFile, createDir, exists, fileInfo, fsyncFile, FileError, listDir, readFile,
+    readFileBytes,
     removeDir, removeFile, renameFile, writeFile,
 } from "std/files"
 

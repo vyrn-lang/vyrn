@@ -297,13 +297,31 @@ test "hex is two lowercase digits a byte, and reads either case back" {
     assertEq(hexEncode("Hi"), "4869")
     // A multi-byte character is encoded as its UTF-8 bytes, not its code point.
     assertEq(hexEncode("\u{e9}"), "c3a9")
-    assertEq(match hexDecode("4869") { Some(s) => s, None => "None" }, "Hi")
-    assertEq(match hexDecode("C3A9") { Some(s) => s, None => "None" }, "\u{e9}")
-    assertEq(match hexDecode("") { Some(s) => s, None => "None" }, "")
+    assertEq(match hexDecode("4869") {
+        Some(s) => s,
+        None => "None",
+    }, "Hi")
+    assertEq(match hexDecode("C3A9") {
+        Some(s) => s,
+        None => "None",
+    }, "\u{e9}")
+    assertEq(match hexDecode("") {
+        Some(s) => s,
+        None => "None",
+    }, "")
     // Odd length, a non-hex digit, and bytes that are not text.
-    assertEq(match hexDecode("486") { Some(s) => s, None => "None" }, "None")
-    assertEq(match hexDecode("zz") { Some(s) => s, None => "None" }, "None")
-    assertEq(match hexDecode("80") { Some(s) => s, None => "None" }, "None")
+    assertEq(match hexDecode("486") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match hexDecode("zz") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match hexDecode("80") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
 }
 
 test "base64 pads at all three residues, and refuses misplaced padding" {
@@ -315,15 +333,36 @@ test "base64 pads at all three residues, and refuses misplaced padding" {
     // The two alphabet entries above 61, which a naive table gets wrong.
     assertEq(base64Encode("~~~"), "fn5+")
     assertEq(base64Encode("\u{ff}\u{ff}"), "w7/Dvw==")
-    assertEq(match base64Decode("SGVsbG8=") { Some(s) => s, None => "None" }, "Hello")
-    assertEq(match base64Decode("") { Some(s) => s, None => "None" }, "")
+    assertEq(match base64Decode("SGVsbG8=") {
+        Some(s) => s,
+        None => "None",
+    }, "Hello")
+    assertEq(match base64Decode("") {
+        Some(s) => s,
+        None => "None",
+    }, "")
     // Length not a multiple of four, a digit outside the alphabet, `=X`, padding
     // before the last group, and a group whose bytes are not UTF-8.
-    assertEq(match base64Decode("QQ=") { Some(s) => s, None => "None" }, "None")
-    assertEq(match base64Decode("QQ*=") { Some(s) => s, None => "None" }, "None")
-    assertEq(match base64Decode("Q=QQ") { Some(s) => s, None => "None" }, "None")
-    assertEq(match base64Decode("QQ==QQ==") { Some(s) => s, None => "None" }, "None")
-    assertEq(match base64Decode("////") { Some(s) => s, None => "None" }, "None")
+    assertEq(match base64Decode("QQ=") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match base64Decode("QQ*=") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match base64Decode("Q=QQ") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match base64Decode("QQ==QQ==") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match base64Decode("////") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
 }
 
 test "URL base64 has no digit a URL reads" {
@@ -333,7 +372,10 @@ test "URL base64 has no digit a URL reads" {
         assertEq(base64UrlEncode(base64UrlDecode(text) ?? [0]), text)
     }
     for bad in ["+__-", "/w", "_w==", "_", "_w ", "_ww_w"] {
-        assert(match base64UrlDecode(bad) { Some(_) => false, None => true })
+        assert(match base64UrlDecode(bad) {
+            Some(_) => false,
+            None => true,
+        })
     }
 }
 
@@ -343,18 +385,49 @@ test "percent-encoding keeps the unreserved set and nothing else" {
     // `+` is a reserved character here, not a space.
     assertEq(urlEncode("a+b"), "a%2Bb")
     assertEq(urlEncode("\u{e9}"), "%C3%A9")
-    assertEq(match urlDecode("%C3%A9") { Some(s) => s, None => "None" }, "\u{e9}")
-    assertEq(match urlDecode("%c3%a9") { Some(s) => s, None => "None" }, "\u{e9}")
-    assertEq(match urlDecode("a+b") { Some(s) => s, None => "None" }, "a+b")
-    assertEq(match urlDecode("%") { Some(s) => s, None => "None" }, "None")
-    assertEq(match urlDecode("%4") { Some(s) => s, None => "None" }, "None")
-    assertEq(match urlDecode("%zz") { Some(s) => s, None => "None" }, "None")
-    assertEq(match urlDecode("%80") { Some(s) => s, None => "None" }, "None")
+    assertEq(match urlDecode("%C3%A9") {
+        Some(s) => s,
+        None => "None",
+    }, "\u{e9}")
+    assertEq(match urlDecode("%c3%a9") {
+        Some(s) => s,
+        None => "None",
+    }, "\u{e9}")
+    assertEq(match urlDecode("a+b") {
+        Some(s) => s,
+        None => "None",
+    }, "a+b")
+    assertEq(match urlDecode("%") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match urlDecode("%4") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match urlDecode("%zz") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
+    assertEq(match urlDecode("%80") {
+        Some(s) => s,
+        None => "None",
+    }, "None")
 }
 
 test "a decoded NUL is a String's byte" {
-    assertEq(match hexDecode("004100") { Some(s) => s, None => "None" }, "\u{0}A\u{0}")
-    assertEq(match base64Decode("AA==") { Some(s) => s, None => "None" }, "\u{0}")
-    assertEq(match urlDecode("a%00b") { Some(s) => s, None => "None" }, "a\u{0}b")
+    assertEq(match hexDecode("004100") {
+        Some(s) => s,
+        None => "None",
+    }, "\u{0}A\u{0}")
+    assertEq(match base64Decode("AA==") {
+        Some(s) => s,
+        None => "None",
+    }, "\u{0}")
+    assertEq(match urlDecode("a%00b") {
+        Some(s) => s,
+        None => "None",
+    }, "a\u{0}b")
 }
+
 import { stringFromBytes } from "std/text"

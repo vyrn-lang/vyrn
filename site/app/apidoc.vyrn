@@ -7,7 +7,13 @@ import { readFile } from "std/files"
 
 type Entry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
 
-type Mod = { name: String, doc: String, entries: Array<Entry>, tests: Array<String>, internal: Bool }
+type Mod = {
+    name: String,
+    doc: String,
+    entries: Array<Entry>,
+    tests: Array<String>,
+    internal: Bool,
+}
 
 gen fn offsetOf(starts: Array<Int64>, t: Token) -> Int64 {
     return starts[t.line - 1] + t.col - 1
@@ -40,7 +46,10 @@ gen fn sigEnd(toks: Array<Token>, from: Int64, head: String) -> Int64 {
                 return i + 1
             }
         }
-        if depth == 0 && i > from && t.col == 1 && (head == "type" || head == "fn" && t.kind != "punct") {
+        if depth == 0
+                && i > from
+                && t.col == 1
+                && (head == "type" || head == "fn" && t.kind != "punct") {
             return i
         }
         i = i + 1
@@ -69,7 +78,13 @@ fn trimTail(s: String) -> String {
     return String.join(out, "\n")
 }
 
-gen fn declAt(src: String, toks: Array<Token>, starts: Array<Int64>, i: Int64, doc: String) -> Entry {
+gen fn declAt(
+    src: String,
+    toks: Array<Token>,
+    starts: Array<Int64>,
+    i: Int64,
+    doc: String,
+) -> Entry {
     let none = Entry { name: "", kind: "", sig: "", doc: "", line: 0 }
     if i + 2 >= toks.length {
         return none
@@ -170,7 +185,13 @@ gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
                 let e = declAt(src, toks, starts, at, doc)
                 if e.kind.byteLength > 0 {
                     let name = if member { owner + "." + e.name } else { e.name.copy() }
-                    out.push(Entry { name: name, kind: e.kind.copy(), sig: e.sig.copy(), doc: e.doc.copy(), line: e.line })
+                    out.push(Entry {
+                        name: name,
+                        kind: e.kind.copy(),
+                        sig: e.sig.copy(),
+                        doc: e.doc.copy(),
+                        line: e.line,
+                    })
                 }
             }
             docBuf = []
@@ -253,7 +274,11 @@ fn linked(line: String, names: Array<String>) -> String {
             out = out + "[`" + p
         } else {
             let name = p.substring(0, end)
-            out = out + (if names.includes(name) { "[`" + name + "`](#e-" + name + ")" } else { "`" + name + "`" }) + p.substring(end + 2, p.byteLength)
+            out = out + (if names.includes(name) {
+                "[`" + name + "`](#e-" + name + ")"
+            } else {
+                "`" + name + "`"
+            }) + p.substring(end + 2, p.byteLength)
         }
         i = i + 1
     }
@@ -324,7 +349,9 @@ export gen fn apiDocs(stdDir: String) -> Code {
         let mut es: Array<Code> = []
         for e in m.entries {
             let doc = docMarkdown(e.doc, exported)
-            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{e.sig}, doc: \{doc}, line: \{e.line} }")
+            es.push(
+                vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{e.sig}, doc: \{doc}, line: \{e.line} }",
+            )
         }
         let entries = join(es, vyrn", ")
         entryLists.push(branch("m", m.name, vyrn"[\{entries}]"))
@@ -366,7 +393,10 @@ test "a doc link to an export links its entry, and any other reads as code" {
 }
 
 test "a doc comment keeps its code as written and links the text around it" {
-    assertEq(docMarkdown("[`x`]\n```vyrn\n  [`x`]\n```\n[`x`]", ["x"]), "[`x`](#e-x)\n```vyrn\n  [`x`]\n```\n[`x`](#e-x)")
+    assertEq(
+        docMarkdown("[`x`]\n```vyrn\n  [`x`]\n```\n[`x`]", ["x"]),
+        "[`x`](#e-x)\n```vyrn\n  [`x`]\n```\n[`x`](#e-x)",
+    )
 }
 
 test "the summary is the first sentence of the first paragraph" {

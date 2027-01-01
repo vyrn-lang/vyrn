@@ -11,27 +11,35 @@ fn make(n: Int64) -> Array<String> {
     for i in 0..n { out.push("item \{i} of a list") }
     return out
 }
+
 // Three in a row.
 //= `mappedTwice` replaces this code: 1 loop and 1 array fewer
 fn chain(xs: Array<String>, k: String) -> Array<String> {
     return mapped(mapped(mapped(xs, x -> x + k), y -> y + "!"), z -> "<\{z}>")
 }
+
 // The array is a temporary.
 //= `anyMapped` replaces this code: 1 loop and 1 array fewer
 fn temp(k: Int64) -> Bool {
     return anyOf(mapped(make(k), x -> x + "\{k}"), s -> s.byteLength > 20)
 }
+
 // It prints, so the lines keep their order.
 //= `anyMapped` is not used: this code reads or writes what other code sees
 fn prints(xs: Array<Int64>) -> Bool {
-    let ys = mapped(xs, x -> { print("f \{x}") return x + 1 })
+    let ys = mapped(xs, x -> {
+        print("f \{x}")
+        return x + 1
+    })
     return anyOf(ys, y -> y > 2)
 }
+
 // It may fail at an element the short way never reaches.
 //= `anyMapped` is not used: this code may fail
 fn fails(xs: Array<Int64>, d: Int64) -> Bool {
     return anyOf(mapped(xs, x -> 10 / (x - d)), y -> y > 2)
 }
+
 // The array has another use.
 fn keeps(xs: Array<Int64>) -> Int64 {
     let ys = mapped(xs, x -> x + 1)
@@ -39,6 +47,7 @@ fn keeps(xs: Array<Int64>) -> Int64 {
     if a { return ys.length }
     return 0
 }
+
 // What is read changes in between.
 fn changes(start: Array<Int64>) -> Bool {
     let mut xs = start.copy()
@@ -46,6 +55,7 @@ fn changes(start: Array<Int64>) -> Bool {
     xs.push(100)
     return anyOf(ys, y -> y > 50)
 }
+
 // A captured value changes in between.
 fn moves(xs: Array<Int64>) -> Bool {
     let mut k = 1
@@ -53,6 +63,7 @@ fn moves(xs: Array<Int64>) -> Bool {
     k = 100
     return anyOf(ys, y -> y > 50 + k)
 }
+
 // The value a lambda captures owns memory.
 //= `anyMapped` replaces this code: 1 loop and 1 array fewer
 fn captured(xs: Array<String>) -> Bool {
@@ -60,6 +71,7 @@ fn captured(xs: Array<String>) -> Bool {
     let ys = mapped(xs, x -> x + tail)
     return anyOf(ys, y -> y == "item 1 of a list" + tail)
 }
+
 // The function changes from turn to turn.
 //= `anyMapped` replaces this code: 1 loop and 1 array fewer
 fn inLoop(xs: Array<String>) -> Int64 {
@@ -70,24 +82,33 @@ fn inLoop(xs: Array<String>) -> Int64 {
     }
     return n
 }
+
 // A caller's function may print, so nothing is known of it here.
 fn both(xs: Array<Int64>, f: fn(Int64) -> Int64) -> Bool {
     return anyOf(mapped(xs, f), y -> y > 3)
 }
+
 // Its own `==` takes texts of one length as equal, and no theorem says that this is lawful.
 type Loose = { text: String }
+
 impl Eq for Loose {
     fn eq(self, other: Loose) -> Bool { return self.text.byteLength == other.text.byteLength }
 }
+
 // `Int64` keeps the laws of `==` that the theorem uses.
 //= `renamedTwice` replaces this code: 1 loop and 1 array fewer
 fn plain(xs: Array<Int64>) -> Array<Int64> {
     return renamed(renamed(xs, x -> x + 1), x -> x * 2)
 }
+
 // `Loose` does not keep them.
 fn loose(xs: Array<Loose>) -> Array<Loose> {
-    return renamed(renamed(xs, x -> Loose { text: x.text + "a" }), x -> Loose { text: x.text + "b" })
+    return renamed(
+        renamed(xs, x -> Loose { text: x.text + "a" }),
+        x -> Loose { text: x.text + "b" },
+    )
 }
+
 fn main() -> Int64 {
     let xs = make(3)
     for s in chain(xs, "?") { print(s) }

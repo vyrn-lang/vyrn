@@ -74,22 +74,53 @@ export fn onPlain(run: consume fn()) -> EventHandler {
 
 /// A handler of a pointer's event.
 export fn onMouse(run: consume fn(MouseEvent)) -> EventHandler {
-    return EventHandler { run: d -> run(MouseEvent { button: wholeOf(d, "button"), clientX: wholeOf(d, "clientX"), clientY: wholeOf(d, "clientY"), altKey: isSet(d, "altKey"), ctrlKey: isSet(d, "ctrlKey"), metaKey: isSet(d, "metaKey"), shiftKey: isSet(d, "shiftKey") }) }
+    return EventHandler {
+        run: d -> run(MouseEvent {
+            button: wholeOf(d, "button"),
+            clientX: wholeOf(d, "clientX"),
+            clientY: wholeOf(d, "clientY"),
+            altKey: isSet(d, "altKey"),
+            ctrlKey: isSet(d, "ctrlKey"),
+            metaKey: isSet(d, "metaKey"),
+            shiftKey: isSet(d, "shiftKey"),
+        }),
+    }
 }
 
 /// A handler of `wheel`.
 export fn onWheel(run: consume fn(WheelEvent)) -> EventHandler {
-    return EventHandler { run: d -> run(WheelEvent { deltaX: wholeOf(d, "deltaX"), deltaY: wholeOf(d, "deltaY"), altKey: isSet(d, "altKey"), ctrlKey: isSet(d, "ctrlKey"), metaKey: isSet(d, "metaKey"), shiftKey: isSet(d, "shiftKey") }) }
+    return EventHandler {
+        run: d -> run(WheelEvent {
+            deltaX: wholeOf(d, "deltaX"),
+            deltaY: wholeOf(d, "deltaY"),
+            altKey: isSet(d, "altKey"),
+            ctrlKey: isSet(d, "ctrlKey"),
+            metaKey: isSet(d, "metaKey"),
+            shiftKey: isSet(d, "shiftKey"),
+        }),
+    }
 }
 
 /// A handler of a key's event.
 export fn onKey(run: consume fn(KeyEvent)) -> EventHandler {
-    return EventHandler { run: d -> run(KeyEvent { key: reportText(d, "key"), code: reportText(d, "code"), repeat: isSet(d, "repeat"), altKey: isSet(d, "altKey"), ctrlKey: isSet(d, "ctrlKey"), metaKey: isSet(d, "metaKey"), shiftKey: isSet(d, "shiftKey") }) }
+    return EventHandler {
+        run: d -> run(KeyEvent {
+            key: reportText(d, "key"),
+            code: reportText(d, "code"),
+            repeat: isSet(d, "repeat"),
+            altKey: isSet(d, "altKey"),
+            ctrlKey: isSet(d, "ctrlKey"),
+            metaKey: isSet(d, "metaKey"),
+            shiftKey: isSet(d, "shiftKey"),
+        }),
+    }
 }
 
 /// A handler of `input` and `change`.
 export fn onInput(run: consume fn(InputEvent)) -> EventHandler {
-    return EventHandler { run: d -> run(InputEvent { value: reportText(d, "value"), checked: isSet(d, "checked") }) }
+    return EventHandler {
+        run: d -> run(InputEvent { value: reportText(d, "value"), checked: isSet(d, "checked") }),
+    }
 }
 
 /// A handler of `submit`.
@@ -171,6 +202,9 @@ test "a handler reads the fields of its kind" {
         assertEq(fieldOf(e, "c") ?? "none", "none")
     }), form)
     let key = "key=%26&clientX=-3&shiftKey=true".split("&")
-    runHandler(onKey(e -> assertEq("\{e.key} \{e.code} \{e.shiftKey} \{e.altKey}", "&  true false")), key)
+    runHandler(
+        onKey(e -> assertEq("\{e.key} \{e.code} \{e.shiftKey} \{e.altKey}", "&  true false")),
+        key,
+    )
     runHandler(onMouse(e -> assertEq("\{e.clientX} \{e.clientY}", "-3 0")), key)
 }

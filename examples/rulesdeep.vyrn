@@ -99,7 +99,9 @@ fn main() -> Int64 {
     }
     match fromJson<All>(toJson(v)) {
         Valid(a) => print("valid"),
-        Invalid(is) => { for i in is { print("\{i.path} \{i.message()}") } }
+        Invalid(is) => {
+            for i in is { print("\{i.path} \{i.message()}") }
+        }
     }
     return 0
 }

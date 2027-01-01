@@ -143,6 +143,7 @@ fn onListBooks(res: api.RpcReply<api.BookList>) {
         Failed(why) => setIssues(why),
     }
 }
+
 fn setBooks(l: api.BookList) {
     books = l.books.copy()
 }
@@ -158,12 +159,14 @@ fn onGetBook(res: api.RpcReply<api.BookResult>) {
         Failed(why) => setDetailStatus(why),
     }
 }
+
 fn showDetail(r: api.BookResult) {
     match r {
         Ok(b) => fillDetail(b),
         Err(why) => setDetailStatus(why),
     }
 }
+
 fn fillDetail(b: api.Book) {
     detailTitle = b.title.copy()
     detailUrl = b.url.copy()
@@ -171,6 +174,7 @@ fn fillDetail(b: api.Book) {
     detailTags = tagsText(b.tags)
     detailStatus = ""
 }
+
 fn setDetailStatus(s: String) {
     detailStatus = s.copy()
 }
@@ -182,12 +186,14 @@ fn onAddBook(res: api.RpcReply<api.BookResult>) {
         Failed(why) => setIssues(why),
     }
 }
+
 fn afterAdd(r: api.BookResult) {
     match r {
         Ok(b) => addSucceeded(),
         Err(why) => setIssues(why),
     }
 }
+
 fn addSucceeded() {
     draftTitle = ""
     draftUrl = ""
@@ -203,12 +209,14 @@ fn onDeleteBook(res: api.RpcReply<api.DeleteResult>) {
         Failed(why) => setIssues(why),
     }
 }
+
 fn afterDelete(r: api.DeleteResult) {
     match r {
         Ok(done) => refetchClear(),
         Err(why) => setIssues(why),
     }
 }
+
 fn refetchClear() {
     confirmId = -1
     issues = ""
@@ -222,6 +230,7 @@ fn onRateBook(res: api.RpcReply<api.BookResult>) {
         Failed(why) => setIssues(why),
     }
 }
+
 fn afterRate(r: api.BookResult) {
     match r {
         Ok(b) => refetch(),
@@ -258,9 +267,11 @@ export fn openDetail(id: Int64) {
 export fn setDraftTitle(value: String) {
     draftTitle = value.copy()
 }
+
 export fn setDraftUrl(value: String) {
     draftUrl = value.copy()
 }
+
 export fn setDraftTags(value: String) {
     draftTags = value.copy()
 }
@@ -270,7 +281,11 @@ export fn setDraftTags(value: String) {
 /// stub (a real server round trip); Invalid => surface the Issues in the UI.
 export fn submitAdd() {
     // A record literal takes what it is given, and nothing takes module state.
-    let raw = RawAdd { title: draftTitle.copy(), url: draftUrl.copy(), tags: splitTrim(draftTags, ",") }
+    let raw = RawAdd {
+        title: draftTitle.copy(),
+        url: draftUrl.copy(),
+        tags: splitTrim(draftTags, ","),
+    }
     match fromJson<api.AddBookReq>(toJson(raw)) {
         Valid(req) => api.booksAdd(req, onAddBook),
         Invalid(iss) => setIssues(renderIssues(iss)),
@@ -280,9 +295,11 @@ export fn submitAdd() {
 export fn askDelete(id: Int64) {
     confirmId = id
 }
+
 export fn cancelDelete() {
     confirmId = -1
 }
+
 export fn confirmDelete(id: Int64) {
     api.booksDel(api.IdReq { id: id }, onDeleteBook)
 }
@@ -291,6 +308,7 @@ export fn confirmDelete(id: Int64) {
 export fn cycleRate(id: Int64) {
     api.booksRate(api.RateReq { id: id, rating: nextRating(id) }, onRateBook)
 }
+
 fn nextRating(id: Int64) -> Int64 {
     for b in books {
         if b.id == id {
@@ -315,6 +333,7 @@ export fn showIssues(body: String) {
 export fn setFilter(name: String) {
     filter = name.copy()
 }
+
 export fn clearFilter() {
     filter = ""
 }
@@ -332,10 +351,22 @@ export fn inDetail() -> Bool {
     return mode == "detail"
 }
 
-export type Detail = { export title: String, export url: String, export rating: Int64, export tags: String, export status: String }
+export type Detail = {
+    export title: String,
+    export url: String,
+    export rating: Int64,
+    export tags: String,
+    export status: String,
+}
 
 export fn detail() -> Detail {
-    return Detail { title: detailTitle.copy(), url: detailUrl.copy(), rating: detailRating, tags: detailTags.copy(), status: detailStatus.copy() }
+    return Detail {
+        title: detailTitle.copy(),
+        url: detailUrl.copy(),
+        rating: detailRating,
+        tags: detailTags.copy(),
+        status: detailStatus.copy(),
+    }
 }
 
 export type Draft = { export title: String, export url: String, export tags: String }

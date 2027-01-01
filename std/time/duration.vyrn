@@ -96,7 +96,11 @@ impl Mul for Duration {
 
     fn mul(self, other: Int64) -> Duration {
         let ns = self.ns * other
-        return whole(ns, other == -1 && ns == self.ns && ns != 0 || other != 0 && other != -1 && ns / other != self.ns)
+        return whole(
+            ns,
+            other == -1 && ns == self.ns && ns != 0
+                || other != 0 && other != -1 && ns / other != self.ns,
+        )
     }
 }
 

@@ -1,6 +1,8 @@
 // UTF-8 strings and the hex, base64 and URL encodings.
 
-import { base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode } from "std/encoding"
+import {
+    base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode,
+} from "std/encoding"
 import { print } from "std/io"
 
 fn charCount(s: String) -> Int64 {

@@ -58,7 +58,12 @@ fn main() -> Int64 {
         Some(r) => print("GET /graphql -> \{r.status} \{r.bodyText() ?? ""}"),
         None => print("GET /graphql -> unrouted"),
     }
-    match graphqlHandle(Request { method: "POST", path: "/_/books/browse", headers: [:], body: [] }) {
+    match graphqlHandle(Request {
+        method: "POST",
+        path: "/_/books/browse",
+        headers: [:],
+        body: [],
+    }) {
         Some(r) => print("POST /_/books/browse -> \{r.status}"),
         None => print("POST /_/books/browse -> unrouted (not our path)"),
     }
@@ -95,7 +100,12 @@ fn topResolve(root: String, field: String, args: Array<JsonField>) -> Result<Jso
 }
 
 fn reply(body: String) -> String {
-    let r = graphqlHandle(Request { method: "POST", path: "/graphql", headers: [:], body: bytes(body) })
+    let r = graphqlHandle(Request {
+        method: "POST",
+        path: "/graphql",
+        headers: [:],
+        body: bytes(body),
+    })
     return match consume r {
         Some(res) => res.bodyText() ?? "",
         None => "",
@@ -127,7 +137,9 @@ test "one invalid root field refuses the whole document before any of it answers
 
 test "a selection below a scalar field is refused before the list is walked" {
     let body = reply("{ browse { books { title { nope } } } }")
-    assert(body.contains("\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\""))
+    assert(body.contains(
+        "\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\"",
+    ))
     assert(body.contains("\"path\"") == false)
     assert(body.contains("\"data\"") == false)
 }
@@ -155,7 +167,7 @@ test "an argument reaches the procedure and the right record comes back" {
     assertEq(
         reply("{ byId(id: 1) { Ok { title } } }"),
         "{\"errors\":[{\"message\":\"Unknown argument `id` on field `byId`.\","
-        + "\"path\":[\"byId\"]}],\"data\":{\"byId\":null}}",
+            + "\"path\":[\"byId\"]}],\"data\":{\"byId\":null}}",
     )
 }
 
@@ -174,5 +186,7 @@ test "an undeclared member field is refused against the type graph, not the valu
 
 test "a selection on a scalar is refused — M1's second hole" {
     let body = reply("{ browse { books { title { nope } } } }")
-    assert(body.contains("\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\""))
+    assert(body.contains(
+        "\"message\":\"Field `title` must not have a selection since type `Title` has no subfields.\"",
+    ))
 }

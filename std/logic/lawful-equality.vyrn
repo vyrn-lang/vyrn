@@ -145,7 +145,7 @@ impl<T: Eq> LawfulEq for List<T> {
             Cons(x, t), ih => intro(b) cases b {
                 Nil => simp(List.eq),
                 Cons(y, u) => simp(List.eq) intro(h) cases h {
-                    intro(l, r) => rw(l, ih)
+                    intro(l, r) => rw(l, ih),
                 },
             },
         }

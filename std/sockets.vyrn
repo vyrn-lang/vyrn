@@ -31,7 +31,9 @@
 
 import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
-import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/runtime/host-fields"
+import {
+    Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked,
+} from "std/runtime/host-fields"
 import { join, timeout } from "std/task"
 
 /// Sends the host one packed operation of the program's sockets and waits for
@@ -63,7 +65,14 @@ export type NotTrusted = { export why: String }
 export type NetworkFault = { export why: String }
 
 /// Why an operation on a socket failed.
-export type NetError = HostNotFound | ConnectionRefused | ConnectionClosed | AddressInUse | AddressDenied | NoRoute | NotTrusted | NetworkFault
+export type NetError = HostNotFound
+    | ConnectionRefused
+    | ConnectionClosed
+    | AddressInUse
+    | AddressDenied
+    | NoRoute
+    | NotTrusted
+    | NetworkFault
 
 impl Show for NetError {
     fn toString(self) -> String {
@@ -260,7 +269,11 @@ impl Connection {
         while i < all.length {
             let t = fork opened(all[i].copy(), port)
             i = i + 1
-            let got = if i < all.length { await timeout(addressLimit(), t) } else { Some(await join(t)) }
+            let got = if i < all.length {
+                await timeout(addressLimit(), t)
+            } else {
+                Some(await join(t))
+            }
             match consume got {
                 Some(r) => {
                     match consume r {
@@ -286,7 +299,11 @@ impl Input for Connection {
         return await readFrom(self.socket.id, most)
     }
 
-    fn readWithin(self, limit: Duration, most: ReadLimit) -> Result<Option<Array<UInt8>>, NetError> {
+    fn readWithin(
+        self,
+        limit: Duration,
+        most: ReadLimit
+    ) -> Result<Option<Array<UInt8>>, NetError> {
         return within(await timeout(limit, fork readFrom(self.socket.id, most)))
     }
 
@@ -311,7 +328,10 @@ impl Socket for Connection {
         let mut c = self
         let id = c.socket.id
         c.socket.side = Side(1)
-        return Directions { input: PlainInput { socket: consume c.socket }, output: PlainOutput { socket: Held { id: id, side: 2 } } }
+        return Directions {
+            input: PlainInput { socket: consume c.socket },
+            output: PlainOutput { socket: Held { id: id, side: 2 } },
+        }
     }
 }
 
@@ -324,7 +344,11 @@ impl Input for PlainInput {
         return await readFrom(self.socket.id, most)
     }
 
-    fn readWithin(self, limit: Duration, most: ReadLimit) -> Result<Option<Array<UInt8>>, NetError> {
+    fn readWithin(
+        self,
+        limit: Duration,
+        most: ReadLimit
+    ) -> Result<Option<Array<UInt8>>, NetError> {
         return within(await timeout(limit, fork readFrom(self.socket.id, most)))
     }
 
@@ -366,7 +390,11 @@ impl Listener {
     /// The next connection, waited for.
     fn accept(self) -> Result<Connection, NetError> {
         let f = await askNumber("accept", self.socket.id, [])?
-        return Ok(Connection { socket: held(numberAt(f, 1)), peerHost: fieldText(f, 2), peerPort: numberAt(f, 3) })
+        return Ok(Connection {
+            socket: held(numberAt(f, 1)),
+            peerHost: fieldText(f, 2),
+            peerPort: numberAt(f, 3),
+        })
     }
 }
 
@@ -389,7 +417,8 @@ impl Datagrams {
     /// Sends `b` to `port` at the address `host`, which `lookupHost` finds for a
     /// name. `Ok` says that it left, not that it arrived.
     fn send(self, host: String, port: Int64, b: Array<UInt8>) -> Result<Bool, NetError> {
-        let to = field("send") + field(self.socket.id.toString()) + field(host) + field(port.toString())
+        let to = field("send") + field(self.socket.id.toString()) + field(host)
+            + field(port.toString())
         netReply(await askSocket(to, b.copy()))?
         return Ok(true)
     }
@@ -441,9 +470,19 @@ test "a timer beside a socket takes its time" {
         let port = l.port
         let t = fork greeted(l)
         if let Ok(c) = await Connection.open("127.0.0.1", port) {
-            assert(match await c.readWithin(Duration.millis(5), 10) { Ok(None) => true, Ok(Some(_)) => false, Err(_) => false })
-            assert(match await c.write(bytes("hi")) { Ok(_) => true, Err(_) => false })
-            assertEq(match await join(t) { Ok(b) => b.length, Err(_) => -1 }, 2)
+            assert(match await c.readWithin(Duration.millis(5), 10) {
+                Ok(None) => true,
+                Ok(Some(_)) => false,
+                Err(_) => false,
+            })
+            assert(match await c.write(bytes("hi")) {
+                Ok(_) => true,
+                Err(_) => false,
+            })
+            assertEq(match await join(t) {
+                Ok(b) => b.length,
+                Err(_) => -1,
+            }, 2)
             return
         }
     }

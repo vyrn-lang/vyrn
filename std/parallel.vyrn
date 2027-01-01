@@ -2,7 +2,8 @@
 
 import { free, malloc } from "std/runtime"
 import {
-    Addr, UAddr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt, memorySize,
+    Addr, UAddr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt,
+    memorySize,
     partAt, regionWord, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { assert, panic } from "std/assert"
@@ -65,7 +66,8 @@ intrinsic fn runTurns(at: Addr, by: Addr) -> Addr
 
 /// The value of the block at `at`, which was filled in a memory where each
 /// block lay `by` bytes lower. Frees that block; the value owns the others.
-intrinsic fn blockMoved<T>(at: Addr, by: Addr) -> T effects alloc
+intrinsic fn blockMoved<T>(at: Addr, by: Addr) -> T
+    effects alloc
 
 // The allocator's words an image sets aside: a free list per class, the arena's
 // words (`std/runtime`) and the open buffer of a region (`std/allocators`). With them at zero each new block comes from
@@ -178,7 +180,12 @@ export to "std/parallel/turns" fn landing(id: Int32, n: Addr) -> Landed {
 /// Starts `work` of the elements of `xs` from `lo` up to `hi` on a worker. The
 /// caller holds `setAside` around the call, so what this frame releases as it
 /// ends goes with the image.
-fn start<T, B>(xs: Array<T>, lo: Int64, hi: Int64, work: fn(Array<T>) -> B effects alloc + trap + unbounded) -> Int32 {
+fn start<T, B>(
+    xs: Array<T>,
+    lo: Int64,
+    hi: Int64,
+    work: fn(Array<T>) -> B effects alloc + trap + unbounded,
+) -> Int32 {
     let like: Option<fn() -> Addr> = None
     let root = blockFor(like)
     let piece = part(xs, lo, hi)
@@ -245,7 +252,11 @@ fn part<T>(xs: Array<T>, lo: Int64, hi: Int64) -> Array<T> {
 
 /// `work` of each run of `size` elements of `xs`, in order; the last run may be
 /// shorter. Each run and each result is copied once to a worker and once back.
-export fn parallelRuns<T, B>(xs: Array<T>, size: Int64, work: fn(Array<T>) -> B effects alloc + trap + unbounded) -> Array<B> {
+export fn parallelRuns<T, B>(
+    xs: Array<T>,
+    size: Int64,
+    work: fn(Array<T>) -> B effects alloc + trap + unbounded,
+) -> Array<B> {
     if size < 1 {
         panic("a run of no elements")
     }
@@ -300,7 +311,10 @@ fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> A
 }
 
 /// `f` of each element of `xs`, in order.
-export fn parallelMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded) -> Array<R> {
+export fn parallelMap<T, R>(
+    xs: Array<T>,
+    f: fn(T) -> R effects alloc + trap + unbounded,
+) -> Array<R> {
     if hands() == 1 {
         return each(xs, f)
     }
@@ -317,7 +331,10 @@ export fn parallelMap<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap + u
 
 /// The elements of `xs` that `keep` holds of, in order. Only its answers come
 /// back from a worker; the elements are copied from `xs`.
-export fn parallelFilter<T>(xs: Array<T>, keep: fn(T) -> Bool effects alloc + trap + unbounded) -> Array<T> {
+export fn parallelFilter<T>(
+    xs: Array<T>,
+    keep: fn(T) -> Bool effects alloc + trap + unbounded,
+) -> Array<T> {
     let kept = parallelMap(xs, keep)
     let mut out: Array<T> = []
     let mut i: Int64 = 0
@@ -343,7 +360,12 @@ fn fold<T>(xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unboun
 /// folded from `zero` by `f` in turn. So the order of the calls depends on
 /// `size` and the length alone, and a rounding `f` gives one answer on every
 /// host. For an associative `f` with `f(zero, x) == x` it is the fold of `xs`.
-export fn parallelReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+export fn parallelReduce<T>(
+    xs: Array<T>,
+    size: Int64,
+    zero: T,
+    f: fn(T, T) -> T effects alloc + trap + unbounded,
+) -> T {
     return fold(parallelRuns(xs, size, run -> fold(run, zero, f)), zero, f)
 }
 
@@ -351,7 +373,10 @@ export fn parallelReduce<T>(xs: Array<T>, size: Int64, zero: T, f: fn(T, T) -> T
 export type Pair<A, B> = { export first: A, export second: B }
 
 /// `a()` and `b()`, at the same time if the host has workers.
-export fn parallelBoth<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> B effects alloc + trap + unbounded) -> Pair<A, B> {
+export fn parallelBoth<A, B>(
+    a: fn() -> A effects alloc + trap + unbounded,
+    b: fn() -> B effects alloc + trap + unbounded,
+) -> Pair<A, B> {
     let mut id: Int32 = 0
     if hands() > 1 {
         let saved = setAside()

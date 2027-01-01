@@ -10,7 +10,13 @@
 // texts stand before the module, a comment each, in hexadecimal. A byte 1 in one is where the
 // value goes.
 
-import { Action, Again, And, Binary, BinaryOp, Bits, BoolKind, ByArray, ByPlace, ByValue, Call, CheckedCode, Const, Convert, Count, Cycle, Equal, Fail, Float32Kind, If, IntKind, Join, Kind, Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Ones, Or, Plus, Quotient, Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Store, Times, Trailing, Translation, Unary, UnaryOp, Unequal, Value, Xor, refused, translation } from "std/generator/checked-code"
+import {
+    Action, Again, And, Binary, BinaryOp, Bits, BoolKind, ByArray, ByPlace, ByValue, Call,
+    CheckedCode, Const, Convert, Count, Cycle, Equal, Fail, Float32Kind, If, IntKind, Join, Kind,
+    Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Ones, Or, Plus, Quotient,
+    Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Store, Times, Trailing, Translation,
+    Unary, UnaryOp, Unequal, Value, Xor, refused, translation,
+} from "std/generator/checked-code"
 
 // The lanes of one group, the groups in one row of a dispatch, and the buffers every device binds.
 fn GROUP() -> Int64 { return 64 }
@@ -66,9 +72,27 @@ fn divideSigned(a: vec2<u32>, b: vec2<u32>) -> vec4<u32> {
 
 type Buffer = { name: String, element: Layout, slot: Int64, atomic: Bool }
 
-type Module = { globals: String, functions: String, texts: Map<String, Int64>, made: Map<String, Int64>, failing: Map<Int64, Bool>, structs: Map<String, Bool>, buffers: Array<Buffer>, count: Int64 }
+type Module = {
+    globals: String,
+    functions: String,
+    texts: Map<String, Int64>,
+    made: Map<String, Int64>,
+    failing: Map<Int64, Bool>,
+    structs: Map<String, Bool>,
+    buffers: Array<Buffer>,
+    count: Int64,
+}
 
-type Frame = { at: Int64, results: Array<Kind>, values: Array<Value>, places: Map<Int64, Bool>, arrays: Array<Int64>, out: String, temps: Int64, fails: Bool }
+type Frame = {
+    at: Int64,
+    results: Array<Kind>,
+    values: Array<Value>,
+    places: Map<Int64, Bool>,
+    arrays: Array<Int64>,
+    out: String,
+    temps: Int64,
+    fails: Bool,
+}
 
 fn bitsOf(kind: Kind) -> Int64 {
     return match kind {
@@ -103,11 +127,27 @@ fn word() -> Kind {
 }
 
 fn typeOf(kind: Kind) -> String {
-    return if isBool(kind) { "bool" } else if isLong(kind) { "vec2<u32>" } else if signed(kind) { "i32" } else { "u32" }
+    return if isBool(kind) {
+        "bool"
+    } else if isLong(kind) {
+        "vec2<u32>"
+    } else if signed(kind) {
+        "i32"
+    } else {
+        "u32"
+    }
 }
 
 fn letter(kind: Kind) -> String {
-    return if isBool(kind) { "b" } else if isLong(kind) { "w" } else if signed(kind) { "i" } else { "u" }
+    return if isBool(kind) {
+        "b"
+    } else if isLong(kind) {
+        "w"
+    } else if signed(kind) {
+        "i"
+    } else {
+        "u"
+    }
 }
 
 /// The type of what a function with `results` answers.
@@ -130,7 +170,15 @@ fn answers(m: modify Module, results: Array<Kind>) -> String {
 
 /// `v` of an integer kind as a word.
 fn asWord(v: String, kind: Kind) -> String {
-    return if isBool(kind) { "u32(\{v})" } else if isLong(kind) { "\{v}.x" } else if signed(kind) { "bitcast<u32>(\{v})" } else { v.copy() }
+    return if isBool(kind) {
+        "u32(\{v})"
+    } else if isLong(kind) {
+        "\{v}.x"
+    } else if signed(kind) {
+        "bitcast<u32>(\{v})"
+    } else {
+        v.copy()
+    }
 }
 
 /// The value of `kind` whose bits are the low ones of the word `v`.
@@ -140,14 +188,24 @@ fn ofWord(v: String, kind: Kind) -> String {
         return "((\{v} & 255u) != 0u)"
     }
     if signed(kind) {
-        return if bits == 32 { "bitcast<i32>(\{v})" } else { "((bitcast<i32>(\{v}) << \{32 - bits}u) >> \{32 - bits}u)" }
+        return if bits == 32 {
+            "bitcast<i32>(\{v})"
+        } else {
+            "((bitcast<i32>(\{v}) << \{32 - bits}u) >> \{32 - bits}u)"
+        }
     }
     return if bits == 32 { v.copy() } else { "(\{v} & \{(1 << bits) - 1}u)" }
 }
 
 fn constant(kind: Kind, n: Int64) -> String {
     let low = "\{n & 0xffffffff}u"
-    return if isLong(kind) { "vec2<u32>(\{low}, \{n >> 32 & 0xffffffff}u)" } else if isBool(kind) { if n == 1 { "true" } else { "false" } } else { ofWord(low, kind) }
+    return if isLong(kind) {
+        "vec2<u32>(\{low}, \{n >> 32 & 0xffffffff}u)"
+    } else if isBool(kind) {
+        if n == 1 { "true" } else { "false" }
+    } else {
+        ofWord(low, kind)
+    }
 }
 
 fn converted(v: String, from: Kind, to: Kind) -> String {
@@ -205,7 +263,11 @@ fn binary(op: BinaryOp, kind: Kind, a: String, b: String) -> String {
     }
     let shifts = sign == "<<" || sign == ">>"
     let v = "(\{a} \{sign} \{if shifts { by } else { b }})"
-    return if compares || isBool(kind) || bitsOf(kind) == 32 { v } else { ofWord(asWord(v, kind), kind) }
+    return if compares || isBool(kind) || bitsOf(kind) == 32 {
+        v
+    } else {
+        ofWord(asWord(v, kind), kind)
+    }
 }
 
 /// How many bits of `a` the operation `op` counts.
@@ -213,7 +275,8 @@ fn counted(op: UnaryOp, kind: Kind, a: String) -> String {
     let bits = bitsOf(kind)
     if bits == 64 {
         let n = match op {
-            Leading => "select(countLeadingZeros(\{a}.y), 32u + countLeadingZeros(\{a}.x), \{a}.y == 0u)",
+            Leading =>
+                "select(countLeadingZeros(\{a}.y), 32u + countLeadingZeros(\{a}.x), \{a}.y == 0u)",
             Trailing => "select(countTrailingZeros(\{a}.x), 32u + countTrailingZeros(\{a}.y), \{a}.x == 0u)",
             Ones => "(countOneBits(\{a}.x) + countOneBits(\{a}.y))",
             Negate => a.copy(),
@@ -237,7 +300,13 @@ fn counted(op: UnaryOp, kind: Kind, a: String) -> String {
 fn unary(op: UnaryOp, kind: Kind, a: String) -> String {
     return match op {
         Root => a.copy(),
-        Not => if isBool(kind) { "!\{a}" } else if bitsOf(kind) < 32 { ofWord("~\{asWord(a, kind)}", kind) } else { "~\{a}" },
+        Not => if isBool(kind) {
+            "!\{a}"
+        } else if bitsOf(kind) < 32 {
+            ofWord("~\{asWord(a, kind)}", kind)
+        } else {
+            "~\{a}"
+        },
         Leading => counted(op, kind, a),
         Trailing => counted(op, kind, a),
         Ones => counted(op, kind, a),
@@ -252,7 +321,11 @@ impl Buffer {
     }
 
     fn write(self, at: String, v: String) -> String {
-        return if self.atomic { "atomicStore(&\{self.name}[\{at}], \{v});\n" } else { "\{self.name}[\{at}] = \{v};\n" }
+        return if self.atomic {
+            "atomicStore(&\{self.name}[\{at}], \{v});\n"
+        } else {
+            "\{self.name}[\{at}] = \{v};\n"
+        }
     }
 }
 
@@ -270,12 +343,22 @@ impl Frame {
     }
 
     fn make(modify self, to: Int64, v: String) {
-        self.out += if self.values[to].once { "let v\{to} = \{v};\n" } else { "\{self.read(to)} = \{v};\n" }
+        self.out += if self.values[to].once {
+            "let v\{to} = \{v};\n"
+        } else {
+            "\{self.read(to)} = \{v};\n"
+        }
     }
 
     fn leave(modify self) {
         self.fails = true
-        self.out += if self.results.length == 0 { "return;\n" } else if self.results.length == 1 { "return \{typeOf(self.results[0])}();\n" } else { "return \{structName(self.results)}();\n" }
+        self.out += if self.results.length == 0 {
+            "return;\n"
+        } else if self.results.length == 1 {
+            "return \{typeOf(self.results[0])}();\n"
+        } else {
+            "return \{structName(self.results)}();\n"
+        }
     }
 
     /// The word that holds part `part` of element `at`, and how far up in it the part starts.
@@ -353,13 +436,26 @@ impl Frame {
         self.out += "loop { let was = atomicLoad(&\{b.name}[\{place}]); if (atomicCompareExchangeWeak(&\{b.name}[\{place}], was, (was & ~\{own}) | ((was + \{moved}) & \{own})).exchanged) { break; } }\n"
     }
 
-    fn call(modify self, m: modify Module, code: CheckedCode, callee: Int64, to: Array<Int64>, given: Array<Int64>) {
+    fn call(
+        modify self,
+        m: modify Module,
+        code: CheckedCode,
+        callee: Int64,
+        to: Array<Int64>,
+        given: Array<Int64>
+    ) {
         let mut buffers: Array<Int64> = []
         let mut args = ""
         for i in 0..given.length {
             match code.fns[callee].params[i] {
                 ByArray(_, _) => { buffers.push(self.arrays[given[i]]) }
-                ByPlace(_) => { args += if self.places[given[i]] ?? false { "v\{given[i]}, " } else { "&v\{given[i]}, " } }
+                ByPlace(_) => {
+                    args += if self.places[given[i]] ?? false {
+                        "v\{given[i]}, "
+                    } else {
+                        "&v\{given[i]}, "
+                    }
+                }
                 ByValue(_) => { args += self.read(given[i]) + ", " }
             }
         }
@@ -386,16 +482,31 @@ impl Frame {
         match does {
             Const(to, bits) => { self.make(to, constant(self.values[to].kind, bits)) }
             Unary(op, to, a) => { self.make(to, unary(op, self.values[a].kind, self.read(a))) }
-            Binary(op, to, a, b) => { self.make(to, binary(op, self.values[a].kind, self.read(a), self.read(b))) }
-            Convert(to, a) => { self.make(to, converted(self.read(a), self.values[a].kind, self.values[to].kind)) }
+            Binary(op, to, a, b) => {
+                self.make(to, binary(op, self.values[a].kind, self.read(a), self.read(b)))
+            }
+            Convert(to, a) => {
+                self.make(to, converted(self.read(a), self.values[a].kind, self.values[to].kind))
+            }
             Bits(to, a) => { self.make(to, self.read(a)) }
-            Count(to, array) => { self.make(to, "vec2<u32>(slots.at[\{2 * m.buffers[self.arrays[array]].slot}], 0u)") }
+            Count(to, array) => {
+                self.make(to, "vec2<u32>(slots.at[\{2 * m.buffers[self.arrays[array]].slot}], 0u)")
+            }
             Load(to, array, at, part) => {
                 let v = self.load(m.buffers[self.arrays[array]], "\{self.read(at)}.x", part)
                 self.make(to, v)
             }
-            Store(array, at, part, value) => { self.store(m.buffers[self.arrays[array]], "\{self.read(at)}.x", part, self.read(value)) }
-            Join(op, array, at, value) => { self.join(m.buffers[self.arrays[array]], op, "\{self.read(at)}.x", self.read(value)) }
+            Store(array, at, part, value) => {
+                self.store(
+                    m.buffers[self.arrays[array]],
+                    "\{self.read(at)}.x",
+                    part,
+                    self.read(value),
+                )
+            }
+            Join(op, array, at, value) => {
+                self.join(m.buffers[self.arrays[array]], op, "\{self.read(at)}.x", self.read(value))
+            }
             Set(to, a) => { self.make(to, self.read(a)) }
             Call(callee, to, args) => { self.call(m, code, callee, to, args) }
             If(holds, then, other) => {
@@ -424,7 +535,11 @@ impl Frame {
                 for v in values {
                     parts += if parts == "" { self.read(v) } else { ", " + self.read(v) }
                 }
-                self.out += if values.length > 1 { "return \{structName(self.results)}(\{parts});\n" } else { "return \{parts};\n" }
+                self.out += if values.length > 1 {
+                    "return \{structName(self.results)}(\{parts});\n"
+                } else {
+                    "return \{parts};\n"
+                }
                 return false
             }
             Fail(text, number, rest) => {
@@ -488,7 +603,16 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
     if let Some(had) = m.made[key] {
         return had
     }
-    let mut f = Frame { at: at, results: code.fns[at].results.copy(), values: code.fns[at].values.copy(), places: [:], arrays: buffers.copy(), out: "", temps: 0, fails: false }
+    let mut f = Frame {
+        at: at,
+        results: code.fns[at].results.copy(),
+        values: code.fns[at].values.copy(),
+        places: [:],
+        arrays: buffers.copy(),
+        out: "",
+        temps: 0,
+        fails: false,
+    }
     let mut params = ""
     let mut given: Map<Int64, Bool> = [:]
     for p in code.fns[at].params {
@@ -527,7 +651,13 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
 }
 
 /// Marks in `totals` each array of the entry that function `at` joins a value to.
-fn findTotals(code: CheckedCode, at: Int64, arrays: Array<Int64>, rows: Array<Row>, totals: modify Map<Int64, Bool>) {
+fn findTotals(
+    code: CheckedCode,
+    at: Int64,
+    arrays: Array<Int64>,
+    rows: Array<Row>,
+    totals: modify Map<Int64, Bool>,
+) {
     for r in rows {
         if let Join(_, array, _, _) = r.does {
             totals[arrays[array]] = true
@@ -565,16 +695,30 @@ fn bind(m: modify Module, element: Layout, slot: Int64, writes: Bool, total: Boo
 
 /// Slot `i` as a value of `kind`.
 fn slot(i: Int64, kind: Kind) -> String {
-    return if isLong(kind) { "vec2<u32>(slots.at[\{2 * i}], slots.at[\{2 * i + 1}])" } else { ofWord("slots.at[\{2 * i}]", kind) }
+    return if isLong(kind) {
+        "vec2<u32>(slots.at[\{2 * i}], slots.at[\{2 * i + 1}])"
+    } else {
+        ofWord("slots.at[\{2 * i}]", kind)
+    }
 }
 
 /// The module of WGSL that runs `code` once a lane, or no bytes if a program opens its GPU for
 /// floats, which WGSL does not promise to round as the CPU does.
 export gen fn wgsl(code: CheckedCode) -> Translation {
-    if code.given.length > 0 && !(code.given[0].kind == "record" && code.given[0].members.length == 0) {
+    if code.given.length > 0
+            && !(code.given[0].kind == "record" && code.given[0].members.length == 0) {
         return translation([])
     }
-    let mut m = Module { globals: "", functions: "", texts: [:], made: [:], failing: [:], structs: [:], buffers: [], count: 0 }
+    let mut m = Module {
+        globals: "",
+        functions: "",
+        texts: [:],
+        made: [:],
+        failing: [:],
+        structs: [:],
+        buffers: [],
+        count: 0,
+    }
     let count = code.fns[0].params.length - 1
     m.globals = "struct Slots { at: array<u32, \{2 * count + 4}>, first: atomic<u32>, text: u32, number: vec2<u32> }\n@group(0) @binding(0) var<storage, read_write> slots: Slots;\nvar<private> failed: bool;\nvar<private> failedText: u32;\nvar<private> failedNumber: vec2<u32>;\n"
     if let Some(element) = code.answer {
@@ -596,16 +740,33 @@ export gen fn wgsl(code: CheckedCode) -> Translation {
         }
     }
     if m.buffers.length + 1 > MOST_BUFFERS() {
-        return refused(0, 0, "\{buffers.length} arrays, and a kernel of a web page binds at most \{MOST_BUFFERS() - 1 - results}")
+        return refused(
+            0,
+            0,
+            "\{buffers.length} arrays, and a kernel of a web page binds at most \{MOST_BUFFERS() - 1 - results}",
+        )
     }
     let callee = written(m, code, 0, buffers)
-    let mut f = Frame { at: 0, results: [], values: [], places: [:], arrays: [], out: "", temps: 0, fails: false }
+    let mut f = Frame {
+        at: 0,
+        results: [],
+        values: [],
+        places: [:],
+        arrays: [],
+        out: "",
+        temps: 0,
+        fails: false,
+    }
     let mut args = ""
     for i in 0..count + 1 {
         if let ByValue(v) = code.fns[0].params[i] {
             let kind = code.fns[0].values[v].kind.copy()
             let given = slot(i, kind)
-            args += if i == count { binary(Plus {}, kind, given, converted("lane", word(), kind)) } else { given }
+            args += if i == count {
+                binary(Plus {}, kind, given, converted("lane", word(), kind))
+            } else {
+                given
+            }
             args += ", "
         }
     }
@@ -617,7 +778,12 @@ export gen fn wgsl(code: CheckedCode) -> Translation {
     }
     if let Some(element) = code.answer {
         for i in 0..element.parts.length {
-            f.store(m.buffers[0], "lane", i, if element.parts.length == 1 { "v" } else { "v.a\{i}" })
+            f.store(
+                m.buffers[0],
+                "lane",
+                i,
+                if element.parts.length == 1 { "v" } else { "v.a\{i}" },
+            )
         }
     }
     let main = "@compute @workgroup_size(\{GROUP()}) fn main(@builtin(global_invocation_id) id: vec3<u32>) {\nlet lane = id.y * \{ROW() * GROUP()}u + id.x;\nif (lane >= slots.at[\{2 * count + 2}]) { return; }\n\{f.out}}\n"

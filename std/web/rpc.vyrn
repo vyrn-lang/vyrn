@@ -289,7 +289,11 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
         let cap = f.info.name.toAsciiUpperFirst()
         out = out + rpcHandlerFn(f, cap, vyrn"\{name(f.info.name)}")
         let lead = if i > 0 { "," } else { "" }
-        entries = entries + rpcSchemaEntry(lead + "{\"name\":\"" + f.info.name + "\",\"request\":", f, m.iface)
+        entries = entries + rpcSchemaEntry(
+            lead + "{\"name\":\"" + f.info.name + "\",\"request\":",
+            f,
+            m.iface,
+        )
         arms = arms + rpcRouterArm("/rpc/" + f.info.name, cap)
         i = i + 1
     }
@@ -484,7 +488,8 @@ export gen fn rpcInProcess(contract: String) -> Code {
 
 gen fn rpcInProcessModule(m: ModuleCode, contract: String) -> Code {
     // Shared with the wire client, so the stubs stay interchangeable.
-    let mut out = importBlock(m.iface, contract, procImports(m.iface, true)) + vyrn"\n" + rpcReplyTypes()
+    let mut out = importBlock(m.iface, contract, procImports(m.iface, true)) + vyrn"\n"
+        + rpcReplyTypes()
     for f in m.functions {
         let real = name(f.info.name + "__real")
         out = out + rpcInProcStub(f, name(f.info.name), vyrn"\{real}")
@@ -690,7 +695,11 @@ gen fn rpcTypeCollision(mods: Array<RpcModule>) -> Option<Code> {
         for t in iface.types {
             let prior = rpcDefinedAs(defs, t.name)
             if prior.name == "" {
-                defs.push(RpcDef { name: t.name.copy(), source: t.source.copy(), from: t.origin.file.copy() })
+                defs.push(RpcDef {
+                    name: t.name.copy(),
+                    source: t.source.copy(),
+                    from: t.origin.file.copy(),
+                })
             } else if prior.source != t.source {
                 return Some(report(
                     Error,
@@ -897,7 +906,12 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
             out = out + rpcHandlerFn(f, cap, vyrn"\{ns}.\{name(f.info.name)}")
             syms.push(rpcProcSymbol("rpcHandle" + cap, f.info, cfg, m.rel))
             let lead = if i > 0 { "," } else { "" }
-            entries = entries + rpcSchemaEntry(lead + "{\"path\":\"" + path + "\",\"name\":\"" + m.rel + "/" + f.info.name + "\",\"request\":", f, mc.iface)
+            entries = entries + rpcSchemaEntry(
+                lead + "{\"path\":\"" + path + "\",\"name\":\"" + m.rel + "/" + f.info.name
+                    + "\",\"request\":",
+                f,
+                mc.iface,
+            )
             arms = arms + rpcRouterArm(path, cap)
             i = i + 1
         }
@@ -905,7 +919,8 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
     }
     // The registry is once per process, as the contract form's; only one of the
     // two reaches a generated module, so the name is shared.
-    return out + rpcSchemaFn(entries) + rpcRouterFn(cfg.prefix, arms) + symbolMapFn("rpc(" + dir + ")", syms)
+    return out + rpcSchemaFn(entries) + rpcRouterFn(cfg.prefix, arms)
+        + symbolMapFn("rpc(" + dir + ")", syms)
 }
 
 /// The calling side of an api directory. It reads interfaces, re-emits types and
@@ -933,12 +948,19 @@ gen fn rpcDirClient(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
             }
         }
     }
-    out = out + rpcClientPrelude(vyrn"extern fn vyrnRpcCall(proc: String, path: String, body: String) -> Int64")
+    out = out + rpcClientPrelude(
+        vyrn"extern fn vyrnRpcCall(proc: String, path: String, body: String) -> Int64",
+    )
     for m in mods {
         let mc = moduleCode(m.modPath)
         for f in mc.functions {
             let qual = rpcQualified(m.rel, f.info.name)
-            out = out + rpcClientFns(f, qual.toAsciiUpperFirst(), qual, Some(rpcPathFor(cfg, m.rel, f.info.name)))
+            out = out + rpcClientFns(
+                f,
+                qual.toAsciiUpperFirst(),
+                qual,
+                Some(rpcPathFor(cfg, m.rel, f.info.name)),
+            )
             syms.push(rpcProcSymbol(qual, f.info, cfg, m.rel))
         }
     }
@@ -963,7 +985,11 @@ gen fn rpcDirInProcess(mods: Array<RpcModule>) -> Code {
         let mc = moduleCode(m.modPath)
         let ns = name(rpcNs(mi))
         for f in mc.functions {
-            out = out + rpcInProcStub(f, name(rpcQualified(m.rel, f.info.name)), vyrn"\{ns}.\{name(f.info.name)}")
+            out = out + rpcInProcStub(
+                f,
+                name(rpcQualified(m.rel, f.info.name)),
+                vyrn"\{ns}.\{name(f.info.name)}",
+            )
         }
         mi = mi + 1
     }

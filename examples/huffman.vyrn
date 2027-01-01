@@ -52,7 +52,11 @@ fn plant(data: Array<UInt8>) -> Tree {
         }
         let count = a.count + b.count
         let first = if a.first < b.first { a.first } else { b.first }
-        heap.push(Weighted { count: count, first: first, tree: Fork(consume a.tree, consume b.tree) })
+        heap.push(Weighted {
+            count: count,
+            first: first,
+            tree: Fork(consume a.tree, consume b.tree),
+        })
     }
     return Leaf(0)
 }

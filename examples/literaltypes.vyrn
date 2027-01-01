@@ -6,7 +6,7 @@ type Method = "GET" | "POST"
 
 type Circle = { kind: "circle", r: Int64 }
 
-type Reply = { status: 200 | 404 | -1, cached: Option < true > }
+type Reply = { status: 200 | 404 | -1, cached: Option<true> }
 
 fn asks(m: Method) -> Bool {
     return m == "GET"

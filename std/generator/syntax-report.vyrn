@@ -94,4 +94,5 @@ gen fn syntaxEntry(b: Array<UInt8>, key: Array<UInt8>) -> Int64 {
     }
     return -1
 }
+
 import { stringFromBytes } from "std/text"

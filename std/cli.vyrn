@@ -381,7 +381,8 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
         if let Some(s) = cliOptShort(t, f.name) {
             if used.includes(s) {
                 panic(
-                    "std/cli: field `" + f.name + "` of `" + t.name + "` names the short letter `" + s + "`, which `-h` or another field already takes.",
+                    "std/cli: field `" + f.name + "` of `" + t.name + "` names the short letter `"
+                        + s + "`, which `-h` or another field already takes.",
                 )
             }
             used.push(s.copy())
@@ -414,13 +415,15 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
         if node.kind == "array" {
             if let Some(_) = cliOptShort(t, f.name) {
                 panic(
-                    "std/cli: field `" + f.name + "` of `" + t.name + "` takes the positional arguments, which have no short letter. Remove its `@Opt`.",
+                    "std/cli: field `" + f.name + "` of `" + t.name
+                        + "` takes the positional arguments, which have no short letter. Remove its `@Opt`.",
                 )
             }
             frees = frees + 1
             if frees > 1 {
                 panic(
-                    "std/cli: `" + t.name + "` has more than one `Array` field, so which one takes the positional arguments is not written anywhere. Keep one.",
+                    "std/cli: `" + t.name
+                        + "` has more than one `Array` field, so which one takes the positional arguments is not written anywhere. Keep one.",
                 )
             }
             out.push(
@@ -441,7 +444,8 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
             let flag = inner.kind == "Bool"
             if flag && optional {
                 panic(
-                    "std/cli: field `" + f.name + "` of `" + t.name + "` is `Option<Bool>`. A flag is present or it is not, so `Bool` says all of it.",
+                    "std/cli: field `" + f.name + "` of `" + t.name
+                        + "` is `Option<Bool>`. A flag is present or it is not, so `Bool` says all of it.",
                 )
             }
             if let Some(d) = f.doc {
@@ -694,7 +698,8 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
 export gen fn cli(t: TypeCode, iface: ModuleInterface) -> Code {
     if t.info.schema.base != "record" {
         panic(
-            "std/cli: `@cli` sits on `" + t.info.name + "`, which is no record type. Its fields are the options, so annotate a record.",
+            "std/cli: `@cli` sits on `" + t.info.name
+                + "`, which is no record type. Its fields are the options, so annotate a record.",
         )
     }
     // The import of this module's helpers is quote text, so it is judged as
@@ -718,15 +723,24 @@ fn twoOpts() -> Array<CliOpt> {
 test "readArgv takes the next token, the inline form, and the short name" {
     let a = readArgv(twoOpts(), ["--port", "8080", "-v"])
     assertEq(a.issues.length, 0)
-    assert(match cliValue(a, "port") { Some(v) => v == "8080", None => false })
+    assert(match cliValue(a, "port") {
+        Some(v) => v == "8080",
+        None => false,
+    })
     assert(cliFlag(a, "verbose"))
     let b = readArgv(twoOpts(), ["--port=80", "-p", "90"])
-    assert(match cliValue(b, "port") { Some(v) => v == "80", None => false })
+    assert(match cliValue(b, "port") {
+        Some(v) => v == "80",
+        None => false,
+    })
 }
 
 test "a spec makes a dash-leading value a value" {
     let a = readArgv(twoOpts(), ["--port", "-1"])
-    assert(match cliValue(a, "port") { Some(v) => v == "-1", None => false })
+    assert(match cliValue(a, "port") {
+        Some(v) => v == "-1",
+        None => false,
+    })
 }
 
 test "an unknown option is an Issue, in the library's own words" {
@@ -759,7 +773,10 @@ test "the terminator ends option parsing" {
 
 test "the first occurrence wins" {
     let a = readArgv(twoOpts(), ["--port", "1", "--port", "2"])
-    assert(match cliValue(a, "port") { Some(v) => v == "1", None => false })
+    assert(match cliValue(a, "port") {
+        Some(v) => v == "1",
+        None => false,
+    })
 }
 
 test "wantsHelp reads argv, not the spec" {

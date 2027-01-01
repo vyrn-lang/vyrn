@@ -27,7 +27,12 @@ export fn inDocs(path: String) -> Bool {
 export fn areaRows(path: String) -> Array<AreaRow> {
     let mut out: Array<AreaRow> = []
     for a in areas() {
-        out.push(AreaRow { href: staticHref(a.path), label: a.label.copy(), icon: drawing(a.icon), here: if covers(a.path, path) { "true" } else { "" } })
+        out.push(AreaRow {
+            href: staticHref(a.path),
+            label: a.label.copy(),
+            icon: drawing(a.icon),
+            here: if covers(a.path, path) { "true" } else { "" },
+        })
     }
     return out
 }
@@ -45,14 +50,28 @@ export fn areaTree(area: String, here: String) -> Array<NavNode> {
             for m in g.modules {
                 rows.push(leaf(apiHref(m), "std/" + m, here == apiPath(m)))
             }
-            out.push(NavNode { label: g.name.copy(), icon: Some(drawing(g.icon)), href: "#" + g.name, current: false, open: true, children: rows })
+            out.push(NavNode {
+                label: g.name.copy(),
+                icon: Some(drawing(g.icon)),
+                href: "#" + g.name,
+                current: false,
+                open: true,
+                children: rows,
+            })
         }
     }
     return out
 }
 
 fn leaf(href: String, label: String, current: Bool) -> NavNode {
-    return NavNode { label: label.copy(), icon: None, href: href.copy(), current: current, open: false, children: [] }
+    return NavNode {
+        label: label.copy(),
+        icon: None,
+        href: href.copy(),
+        current: current,
+        open: false,
+        children: [],
+    }
 }
 
 /// A page as a list of its group names it.
@@ -62,12 +81,20 @@ export type GroupPage = { export path: String, export label: String, export desc
 export fn groupPages(area: String, group: String) -> Array<GroupPage> {
     let mut out: Array<GroupPage> = []
     for p in groupChapters(area, group) {
-        out.push(GroupPage { path: p.path.copy(), label: p.header.title.copy(), description: p.header.description.copy() })
+        out.push(GroupPage {
+            path: p.path.copy(),
+            label: p.header.title.copy(),
+            description: p.header.description.copy(),
+        })
     }
     for row in pageRows() {
         if let Some(place) = row.place {
             if place.group == group && covers(area, row.path) {
-                out.push(GroupPage { path: row.path.copy(), label: place.label.copy(), description: row.description.copy() })
+                out.push(GroupPage {
+                    path: row.path.copy(),
+                    label: place.label.copy(),
+                    description: row.description.copy(),
+                })
             }
         }
     }
@@ -153,7 +180,10 @@ test "the pager walks the sidebar end to end" {
         let mut before = ""
         for g in tree {
             for r in g.children {
-                let at = neighbours(areaTree(a.path, r.href.substring(0, r.href.byteLength - ".html".byteLength)))
+                let at = neighbours(areaTree(
+                    a.path,
+                    r.href.substring(0, r.href.byteLength - ".html".byteLength),
+                ))
                 assertEq(hrefOf(at.prev), before)
                 before = r.href.copy()
             }
@@ -165,7 +195,15 @@ test "the pager walks the sidebar end to end" {
 }
 
 test "a documentation page sits in one area, and any other page in none" {
-    for path in ["/docs", "/docs/std/json", "/docs/graph", "/guide/values", "/web/views", "/tooling/editors", "/benchmarks"] {
+    for path in [
+        "/docs",
+        "/docs/std/json",
+        "/docs/graph",
+        "/guide/values",
+        "/web/views",
+        "/tooling/editors",
+        "/benchmarks",
+    ] {
         assert(inDocs(path))
         let mut marked = 0
         for row in areaRows(path) {

@@ -79,23 +79,30 @@ export fn kitSheet() -> String {
 
 fn demoHtml(id: String, marks: String) -> String {
     let mut out = "<div class=\"plate block\">"
-    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + blob("site/demos/" + id + ".vyx") + "\">site/demos/" + id + ".vyx</a></div>"
+    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\""
+        + blob("site/demos/" + id + ".vyx") + "\">site/demos/" + id + ".vyx</a></div>"
     if let Some(view) = demoView(id) {
         out = out + "<div class=\"demo\">" + markupString(toMarkup(view)) + "</div>"
     }
-    return out + "<pre class=\"code\">" + markupString(codeMarkup("vyx", demoSource(id).trimEnd())) + marks + "</pre></div>"
+    return out + "<pre class=\"code\">" + markupString(codeMarkup("vyx", demoSource(id).trimEnd()))
+        + marks + "</pre></div>"
 }
 
 fn partHtml(key: String, part: Part) -> String {
-    let mut out = "<h3 class=\"part\"><a href=\"" + blob("std/" + key + ".vyx") + "\"><code>&lt;" + part.name + "&gt;</code></a></h3>"
+    let mut out = "<h3 class=\"part\"><a href=\"" + blob("std/" + key + ".vyx") + "\"><code>&lt;"
+        + part.name + "&gt;</code></a></h3>"
     if part.props.length > 0 {
-        out = out + "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Props of " + part.name + "\"><table class=\"props\"><thead><tr><th scope=\"col\">Prop</th><th scope=\"col\">Type</th><th scope=\"col\">Default</th><th scope=\"col\">What it is</th></tr></thead><tbody>"
+        out = out + "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Props of "
+            + part.name
+            + "\"><table class=\"props\"><thead><tr><th scope=\"col\">Prop</th><th scope=\"col\">Type</th><th scope=\"col\">Default</th><th scope=\"col\">What it is</th></tr></thead><tbody>"
         for p in part.props {
             let dflt = match p.dflt {
                 Some(text) => "<code>" + escapeText(text) + "</code>",
                 None => "required",
             }
-            out = out + "<tr><th scope=\"row\"><code>" + p.name + "</code></th><td><code>" + typeHtml(p.ty) + "</code></td><td>" + dflt + "</td><td>" + lineHtml(p.doc, siteLink) + "</td></tr>"
+            out = out + "<tr><th scope=\"row\"><code>" + p.name + "</code></th><td><code>"
+                + typeHtml(p.ty) + "</code></td><td>" + dflt + "</td><td>"
+                + lineHtml(p.doc, siteLink) + "</td></tr>"
         }
         out = out + "</tbody></table></div>"
     }
@@ -139,7 +146,10 @@ fn typeHtml(ty: String) -> String {
     for module in kitModules() {
         for e in apiEntries(module) {
             if wordsIn(ty).includes(e.name) {
-                out = out.replace(e.name, "<a href=\"" + apiHref(module) + "#e-" + e.name + "\">" + e.name + "</a>")
+                out = out.replace(
+                    e.name,
+                    "<a href=\"" + apiHref(module) + "#e-" + e.name + "\">" + e.name + "</a>",
+                )
             }
         }
     }
@@ -183,11 +193,20 @@ test "every prop of every component says what it is" {
 }
 
 test "a type links the record it names" {
-    assertEq(typeHtml("Array<Tab>"), "Array&lt;<a href=\"/docs/std/components.html#e-Tab\">Tab</a>&gt;")
+    assertEq(
+        typeHtml("Array<Tab>"),
+        "Array&lt;<a href=\"/docs/std/components.html#e-Tab\">Tab</a>&gt;",
+    )
     assertEq(typeHtml("String"), "String")
 }
 
 test "a component says what stands inside its tag" {
-    assertEq(takes(Part { name: "A", props: [], slots: [] }), "It has no props. It takes no content.")
-    assertEq(takes(Part { name: "A", props: [], slots: ["", "end"] }), "It takes content. Named slots: `end`.")
+    assertEq(
+        takes(Part { name: "A", props: [], slots: [] }),
+        "It has no props. It takes no content.",
+    )
+    assertEq(
+        takes(Part { name: "A", props: [], slots: ["", "end"] }),
+        "It takes content. Named slots: `end`.",
+    )
 }

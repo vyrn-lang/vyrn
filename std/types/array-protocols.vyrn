@@ -21,7 +21,9 @@ protocol Resizable {
         where self.length == old(self.length) - 1
             || old(self.length) == 0 && self.length == old(self.length)
         where value == Some(y)
-            ==> self.length == old(self.length) - 1 && all(k in 0..self.length, self[k] == old(self)[k]) && y == old(self)[self.length]
+            ==> self.length == old(self.length) - 1
+                && all(k in 0..self.length, self[k] == old(self)[k])
+                && y == old(self)[self.length]
         where value == None ==> self.length == 0
 
     /// Removes the element at `i` and returns it. The last element takes its place,

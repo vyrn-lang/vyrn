@@ -11,6 +11,7 @@ export type Set<K: Hashable> = { items: Map<K, Bool> }
 /// `s.has(k)` answers whether the set holds `k`.
 impl<K: Hashable> Contains for Set<K> {
     type Key = K
+
     fn has(self, k: K) -> Bool {
         return self.items.has(k)
     }
@@ -19,6 +20,7 @@ impl<K: Hashable> Contains for Set<K> {
 /// `let s: Set<Int64> = [3, 1, 3]` holds 3 and 1.
 impl<K: Hashable> FromItems for Set<K> {
     type Item = K
+
     fn fromItems<N: UInt32>(items: consume Array<K, N>) -> Set<K> {
         let mut out: Set<K> = Set { items: [:] }
         for k in consume items {
@@ -40,6 +42,7 @@ impl<K: Hashable> Iterate for Set<K> {
     fn size(self) -> Int64 {
         return self.items.length
     }
+
     fn nth(self, i: Int64) -> read K {
         return self.items.nth(i)
     }

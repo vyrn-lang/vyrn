@@ -34,7 +34,10 @@ fn runChain(x: Int64) -> Int64 {
     let mut hit = 0 - 1
     for m in chain {
         if hit < 0 {
-            hit = match m(x) { Some(r) => r, None => hit }
+            hit = match m(x) {
+                Some(r) => r,
+                None => hit,
+            }
         }
     }
     return hit
@@ -73,7 +76,10 @@ fn main() -> Int64 {
     print(plus(1) + minus(1)) // 101 + -99 = 2
 
     let maybe: Option<Transform> = Some(x -> x * x)
-    let squared = match maybe { Some(f) => f(9), None => 0 }
+    let squared = match maybe {
+        Some(f) => f(9),
+        None => 0,
+    }
     print(squared) // 81
 
     let bumped = apply([1, 2, 3], add7)

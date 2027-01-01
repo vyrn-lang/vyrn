@@ -59,7 +59,10 @@ fn next(n: modify Int64) -> Int64 {
 let mut held: Array<Card> = []
 
 fn main() -> Int64 {
-    let mut b = Board { cards: [Card { count: 1, label: "a" }, Card { count: 5, label: "b" }], rows: [[1, 2], [3]] }
+    let mut b = Board {
+        cards: [Card { count: 1, label: "a" }, Card { count: 5, label: "b" }],
+        rows: [[1, 2], [3]],
+    }
     print(b.cards[1].grow(2)) // 7
     growAll(b.cards)
     shout(b.cards[0].label)

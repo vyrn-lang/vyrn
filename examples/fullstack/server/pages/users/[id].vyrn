@@ -30,7 +30,12 @@ export fn data() -> ParamQuery<Params, Validation<Data>> {
 
 fn fetchUser(p: Params) -> Validation<Data> {
     if p.id == 42 {
-        return Invalid([Issue { path: "id", rule: "user.notFound", values: [:], text: Some("no user with id \{p.id}") }])
+        return Invalid([Issue {
+            path: "id",
+            rule: "user.notFound",
+            values: [:],
+            text: Some("no user with id \{p.id}"),
+        }])
     }
     let u = byId(GetUserReq { id: p.id })
     return Valid(Data { name: consume u.name, age: u.age })

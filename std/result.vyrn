@@ -30,7 +30,11 @@ impl<E> Zip for Result<_, E> {
     }
 
     /// `Ok(f(a, b))` if both are `Ok`, and otherwise the first `Err`.
-    fn zipWith<A, B, C>(consume self: Result<A, E>, other: consume Result<B, E>, f: fn(A, B) -> C) -> Result<C, E> {
+    fn zipWith<A, B, C>(
+        consume self: Result<A, E>,
+        other: consume Result<B, E>,
+        f: fn(A, B) -> C
+    ) -> Result<C, E> {
         return match self {
             Ok(a) => match other {
                 Ok(b) => Ok(f(a, b)),

@@ -30,6 +30,7 @@ impl Parse for String {
     fn parse(s: String) -> Option<String> {
         return Some(s.copy())
     }
+
     fn expects() -> String {
         return "text"
     }
@@ -39,6 +40,7 @@ impl Parse for Bool {
     fn parse(s: String) -> Option<Bool> {
         return if s == "true" { Some(true) } else if s == "false" { Some(false) } else { None }
     }
+
     fn expects() -> String {
         return "`true` or `false`"
     }
@@ -49,6 +51,7 @@ impl<N: UInt32> Parse for Int<N> {
         let Some(n) = signed(s, 0, s.byteLength, Int64(N)) else { return None }
         return Some(Int<N>(n))
     }
+
     fn expects() -> String {
         return signedRange(Int64(N))
     }
@@ -59,6 +62,7 @@ impl<N: UInt32> Parse for UInt<N> {
         let Some(n) = unsigned(s, Int64(N)) else { return None }
         return Some(UInt<N>(n))
     }
+
     fn expects() -> String {
         return unsignedRange(Int64(N))
     }
@@ -90,6 +94,7 @@ impl Parse for Float64 {
     fn parse(s: String) -> Option<Float64> {
         return Float64.parse(s)
     }
+
     fn expects() -> String {
         return "a number"
     }
@@ -99,6 +104,7 @@ impl Parse for Float32 {
     fn parse(s: String) -> Option<Float32> {
         return Float32.parse(s)
     }
+
     fn expects() -> String {
         return "a number"
     }
@@ -107,12 +113,19 @@ impl Parse for Float32 {
 test "an integer of any size takes its own range and no more" {
     assert(signed("-5", 0, 2, 64) == Some(-5) && signed("9223372036854775808", 0, 19, 64) == None)
     assert(signed("-128", 0, 4, 8) == Some(-128) && signed("128", 0, 3, 8) == None)
-    assert((unsigned("4294967295", 32) ?? 0) == 4294967295 && (unsigned("4294967296", 32) ?? 7) == 7)
-    assert((unsigned("18446744073709551615", 64) ?? 0) == UInt64(0) - 1 && (unsigned("-1", 64) ?? 7) == 7)
+    assert(
+        (unsigned("4294967295", 32) ?? 0) == 4294967295 && (unsigned("4294967296", 32) ?? 7) == 7,
+    )
+    assert(
+        (unsigned("18446744073709551615", 64) ?? 0) == UInt64(0) - 1
+            && (unsigned("-1", 64) ?? 7) == 7,
+    )
 }
 
 test "a refusal names the range of the size" {
-    assert(signedRange(64) == "a whole number" && unsignedRange(64) == "a whole number of at least 0")
+    assert(
+        signedRange(64) == "a whole number" && unsignedRange(64) == "a whole number of at least 0",
+    )
     assert(signedRange(8) == "a whole number from -128 to 127")
     assert(unsignedRange(32) == "a whole number from 0 to 4294967295")
 }

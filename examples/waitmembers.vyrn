@@ -19,6 +19,7 @@ impl Handler for Slow {
         await sleep(Duration.millis(self.ms))
         return "slow \{path}"
     }
+
     fn last(consume self) -> String {
         await sleep(Duration.millis(self.ms))
         return "slow ends"
@@ -38,6 +39,7 @@ impl Handler for Chain {
         for s in self.steps { out += " \{await s.handle(path)}" }
         return out
     }
+
     fn last(consume self) -> String {
         await sleep(Duration.millis(1))
         return consume self.name

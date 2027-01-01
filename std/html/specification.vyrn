@@ -51,7 +51,9 @@ export type HtmlSpec = {
 export fn htmlSpec() -> HtmlSpec {
     return match fromJson<HtmlSpec>(embedded()) {
         Valid(s) => s,
-        Invalid(issues) => panic("htmlspec: std/html/specification.json: \{issues[0].path}: \{issues[0].message()}"),
+        Invalid(issues) => panic(
+            "htmlspec: std/html/specification.json: \{issues[0].path}: \{issues[0].message()}",
+        ),
     }
 }
 
@@ -103,7 +105,18 @@ export fn specFlag(flag: Option<Bool>) -> Bool {
 export fn htmlElement(spec: HtmlSpec, tag: String) -> HtmlElement {
     return match spec.elements[tag] {
         Some(e) => e.copy(),
-        None => HtmlElement { is: None, void: None, removed: None, opaque: None, operable: None, holds: None, never: None, within: None, attrs: None, removedAttrs: None },
+        None => HtmlElement {
+            is: None,
+            void: None,
+            removed: None,
+            opaque: None,
+            operable: None,
+            holds: None,
+            never: None,
+            within: None,
+            attrs: None,
+            removedAttrs: None,
+        },
     }
 }
 

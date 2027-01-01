@@ -23,7 +23,9 @@ import { panic } from "std/assert"
 import { Handle, Slots } from "std/collections/slots"
 import { Bell, runningTask, sleep } from "std/task"
 import { Request } from "std/http"
-import { CloseCode, closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame } from "std/web/http-messages"
+import {
+    CloseCode, closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame,
+} from "std/web/http-messages"
 import { isNone, isSome } from "std/option"
 import { stringFromBytes } from "std/text"
 import { assert, assertEq } from "std/assert"
@@ -297,7 +299,12 @@ fn leaves(h: Handle<Line>, topic: String) {
 /// server writes the handler's response, the handshake, and then starts it.
 /// `std/web/live-routes`'s `ws` is the one to call.
 export fn openSocket(talk: Talk, req: Request, ps: Map<String, String>) {
-    openings.push(Opening { task: runningTask(), talk: talk.copy(), request: req.copy(), params: ps.copy() })
+    openings.push(Opening {
+        task: runningTask(),
+        talk: talk.copy(),
+        request: req.copy(),
+        params: ps.copy(),
+    })
 }
 
 /// Whether the handler that task `task` ran asked for a socket.
@@ -564,7 +571,10 @@ fn codeOf(w: WebSocket) -> Int64 {
 /// The text of the next message, or "-" if the socket is closed.
 fn heardText(w: WebSocket) -> String {
     return match await w.receive() {
-        Some(m) => match m { TextMessage(t) => t, BytesMessage(b) => "\{b.length} bytes" },
+        Some(m) => match m {
+            TextMessage(t) => t,
+            BytesMessage(b) => "\{b.length} bytes",
+        },
         None => "-",
     }
 }
@@ -611,7 +621,21 @@ test "a client that breaks the protocol is closed with the code that says so" {
 }
 
 test "a close is answered with its code, or with what is wrong with it" {
-    let cases: Array<Array<UInt8>> = [[], [3], [0, 0], [3, 232], [3, 236], [3, 237], [3, 238], [3, 247], [7, 208], [19, 135], [19, 136], [3, 232, 111, 107], [3, 232, 255]]
+    let cases: Array<Array<UInt8>> = [
+        [],
+        [3],
+        [0, 0],
+        [3, 232],
+        [3, 236],
+        [3, 237],
+        [3, 238],
+        [3, 247],
+        [7, 208],
+        [19, 135],
+        [19, 136],
+        [3, 232, 111, 107],
+        [3, 232, 255],
+    ]
     let want = [1000, 1002, 1002, 1000, 1002, 1002, 1002, 1002, 1002, 4999, 1002, 1000, 1007]
     for i in 0..cases.length {
         let w = socketBegin(0, true)
@@ -653,6 +677,9 @@ test "a client that answers no ping is gone at the second beat" {
     assertEq(codeOf(w), 0)
     socketsBeat()
     assertEq(codeOf(w), 1006)
-    assert(match await socketSays(w) { Some(_) => false, None => true })
+    assert(match await socketSays(w) {
+        Some(_) => false,
+        None => true,
+    })
     socketEnd(w)
 }

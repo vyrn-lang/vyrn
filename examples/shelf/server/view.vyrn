@@ -4,7 +4,10 @@
 /// server-render the live list.
 import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 import { i18n } from "std/i18n"
-import { setLocale, locale, Locale, En, Uk, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty, tShelfTags, transKey, t } from i18n("../strings")
+import {
+    setLocale, locale, Locale, En, Uk, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty,
+    tShelfTags, transKey, t,
+} from i18n("../strings")
 import { utilityCss } from "std/web/utility-css"
 import * as theme from utilityCss("../theme.json")
 import { Book, BookList, TagCounts } from "../shared/wire"
@@ -32,7 +35,11 @@ fn bookRow(b: Book) -> Html {
     }
     return el("li", [Cls("book")], [
         el("a", [A("href", b.url.copy())], [text(b.title.copy())]),
-        el("a", [A("href", "/books/\{b.id}"), A("data-nav", "prefetch"), Cls("detail")], [text("details →")]),
+        el(
+            "a",
+            [A("href", "/books/\{b.id}"), A("data-nav", "prefetch"), Cls("detail")],
+            [text("details →")],
+        ),
         el("span", [Cls("rating")], [text(rating)]),
         el("span", [Cls("tags")], tagKids),
     ])
@@ -88,11 +95,35 @@ export fn aboutPage() -> Html {
     setLocale(saved)
     return el("main", [], [
         el("h2", [], [text("About")]),
-        el("p", [], [text("Shelf is a tiny dogfood app exercising the whole Vyrn UI stack: std/html, std/web/pages pages, std/web/rpc, std/i18n, and Map on the wire.")]),
+        el(
+            "p",
+            [],
+            [text(
+                "Shelf is a tiny dogfood app exercising the whole Vyrn UI stack: std/html, std/web/pages pages, std/web/rpc, std/i18n, and Map on the wire.",
+            )],
+        ),
         el("h3", [], [text("CLDR plurals")]),
-        el("p", [Cls("sub")], [text("The same message for counts 1 / 2 / 5 — English has two forms, Ukrainian has three (one / few / many).")]),
+        el(
+            "p",
+            [Cls("sub")],
+            [text(
+                "The same message for counts 1 / 2 / 5 — English has two forms, Ukrainian has three (one / few / many).",
+            )],
+        ),
         el("table", [Cls("plurals")], [
-            el("thead", [], [el("tr", [], [el("th", [], [text("locale")]), el("th", [], [text("n")]), el("th", [], [text("message")])])]),
+            el(
+                "thead",
+                [],
+                [el(
+                    "tr",
+                    [],
+                    [
+                        el("th", [], [text("locale")]),
+                        el("th", [], [text("n")]),
+                        el("th", [], [text("message")]),
+                    ],
+                )],
+            ),
             el("tbody", [], [
                 en1, en2, en5,
                 uk1, uk2, uk5,

@@ -26,7 +26,9 @@ test "the compiled components render the expected SSR string" {
     assert(html.contains("<section class=\"panel\" data-v-8c3f0d8f=\"\">"))
     assert(html.contains("<h2 class=\"title\" data-v-8c3f0d8f=\"\">Inventory</h2>"))
     assert(html.contains("<hr class=\"sep\"/>"))
-    assert(html.contains("<ul class=\"listing\"><li class=\"row\" data-v-5f903c28=\"\" data-key=\"1\">"))
+    assert(html.contains(
+        "<ul class=\"listing\"><li class=\"row\" data-v-5f903c28=\"\" data-key=\"1\">",
+    ))
     assert(html.contains("data-key=\"2\""))
     assert(html.contains("data-key=\"3\""))
     assert(html.contains("lots (9)"))

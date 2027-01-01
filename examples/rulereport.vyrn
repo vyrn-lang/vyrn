@@ -10,7 +10,15 @@ type Password = String
 
 type Tag = String where value.byteLength < 4
 
-type Draft = { name: String, age: Int64, seats: Int64, from: Int64, until: Int64, password: Option<String>, tags: Array<String> }
+type Draft = {
+    name: String,
+    age: Int64,
+    seats: Int64,
+    from: Int64,
+    until: Int64,
+    password: Option<String>,
+    tags: Array<String>,
+}
 
 type SignUp = {
     name: String where filled: value.byteLength > 0,
@@ -39,12 +47,28 @@ fn list(cs: Array<RuleCheck>) -> Unit {
 }
 
 fn main() -> Int64 {
-    let draft = Draft { name: "", age: 12, seats: 9, from: 5, until: 1, password: Some("short1"), tags: ["a", "longer"] }
+    let draft = Draft {
+        name: "",
+        age: 12,
+        seats: 9,
+        from: 5,
+        until: 1,
+        password: Some("short1"),
+        tags: ["a", "longer"],
+    }
     match validate<SignUp>(draft) {
         Valid(f) => print(f.name),
         Invalid(issues) => show(issues),
     }
-    let good = Draft { name: "Ann", age: 20, seats: 2, from: 1, until: 5, password: None, tags: ["a"] }
+    let good = Draft {
+        name: "Ann",
+        age: 20,
+        seats: 2,
+        from: 1,
+        until: 5,
+        password: None,
+        tags: ["a"],
+    }
     match validate<SignUp>(good) {
         Valid(f) => print("valid \{f.name} \{f.tags.length}"),
         Invalid(issues) => show(issues),
@@ -52,7 +76,9 @@ fn main() -> Int64 {
     list(checkRules<SignUp>(draft))
     list(rulesOf<SignUp>())
     list(checkRules<Password>("abcdefghijklmnop"))
-    match fromJson<SignUp>("{\"name\":\"\",\"age\":\"x\",\"seats\":0,\"from\":5,\"until\":1,\"tags\":[\"abcdef\"]}") {
+    match fromJson<SignUp>(
+        "{\"name\":\"\",\"age\":\"x\",\"seats\":0,\"from\":5,\"until\":1,\"tags\":[\"abcdef\"]}",
+    ) {
         Valid(f) => print(f.name),
         Invalid(issues) => show(issues),
     }

@@ -44,15 +44,18 @@ fn onPastesCreate(res: api.RpcReply<api.PasteResult>) {
         Failed(msg) => setIssues(oneIssue(msg)),
     }
 }
+
 fn afterCreate(r: api.PasteResult) {
     match r {
         Ok(p) => goToPaste(p),
         Err(why) => setIssues(oneIssue(why)),
     }
 }
+
 fn goToPaste(p: api.Paste) {
     navTarget = "/p/\{p.id}"
 }
+
 fn setIssues(s: Array<Issue>) {
     issues = s.copy()
 }
@@ -62,9 +65,11 @@ fn setIssues(s: Array<Issue>) {
 export fn setDraftTitle(value: String) {
     draftTitle = value.copy()
 }
+
 export fn setDraftBody(value: String) {
     draftBody = value.copy()
 }
+
 export fn setDraftLang(value: String) {
     draftLang = value.copy()
 }

@@ -8,4 +8,5 @@ export fn loadNote(path: String) -> String {
         Err(e) => "\{e}",
     }
 }
+
 import { readFile } from "std/files"

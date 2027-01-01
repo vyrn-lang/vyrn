@@ -19,7 +19,15 @@ export fn themeNodes() -> Array<Html> {
 }
 
 fn paperMeta(scheme: String, colour: String) -> Html {
-    return el("meta", [A("name", "theme-color"), A("media", "(prefers-color-scheme: \{scheme})"), A("content", colour.copy())], [])
+    return el(
+        "meta",
+        [
+            A("name", "theme-color"),
+            A("media", "(prefers-color-scheme: \{scheme})"),
+            A("content", colour.copy()),
+        ],
+        [],
+    )
 }
 
 let mut boot = ""
@@ -145,8 +153,14 @@ test "the published stylesheet keeps every rule and none of the prose" {
     assertEq(stripCssComments("/* why */\n.a { color: red }\n"), ".a { color: red }\n")
     assertEq(stripCssComments(".a { /* why */ color: red }\n"), ".a {  color: red }\n")
     // A `/*` inside a string is not a comment.
-    assertEq(stripCssComments(".a::before { content: \"/*\" }\n"), ".a::before { content: \"/*\" }\n")
-    assertEq(stripCssComments(".a::before { content: '*/' }\n/* g */\n.b { top: 0 }\n"), ".a::before { content: '*/' }\n.b { top: 0 }\n")
+    assertEq(
+        stripCssComments(".a::before { content: \"/*\" }\n"),
+        ".a::before { content: \"/*\" }\n",
+    )
+    assertEq(
+        stripCssComments(".a::before { content: '*/' }\n/* g */\n.b { top: 0 }\n"),
+        ".a::before { content: '*/' }\n.b { top: 0 }\n",
+    )
     // An unterminated comment drops the rest of the sheet and does not trap.
     assertEq(stripCssComments(".a { color: red }\n/* merge artifact"), ".a { color: red }\n")
 

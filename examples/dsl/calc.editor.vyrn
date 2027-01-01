@@ -46,7 +46,13 @@ gen fn unknownAccounts(path: String, text: String, l: ledger.Ledger) -> Code {
         let name = x.account.text.text
         if !isAccount(name) {
             let at = placeOf(text, x.account.start)
-            out = out + report(Error, path, at.line, at.col, "the ledger knows no account `\{name}`")
+            out = out + report(
+                Error,
+                path,
+                at.line,
+                at.col,
+                "the ledger knows no account `\{name}`",
+            )
         }
     }
     return out

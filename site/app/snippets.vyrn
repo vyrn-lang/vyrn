@@ -15,11 +15,17 @@ export fn vyrnSource(id: String) -> String {
 }
 
 test "the capability words are tinted, because they are the argument" {
-    assertEq(hlLines("capRead")[0], "<span class=\"k\">fn</span> <span class=\"f\">seatCount</span>(t: <span class=\"k\">read</span> <span class=\"t\">Ticket</span>) -&gt; <span class=\"t\">Int64</span> {")
+    assertEq(
+        hlLines("capRead")[0],
+        "<span class=\"k\">fn</span> <span class=\"f\">seatCount</span>(t: <span class=\"k\">read</span> <span class=\"t\">Ticket</span>) -&gt; <span class=\"t\">Int64</span> {",
+    )
 }
 
 test "a Vyrn snippet comes back coloured by the compiler's own lexer" {
     let lines = hlLines("runme")
     assert(lines.length > 5)
-    assertEq(lines[0], "<span class=\"k\">type</span> <span class=\"t\">Age</span> = <span class=\"t\">Int64</span> <span class=\"k\">where</span> value &gt;= <span class=\"n\">18</span>")
+    assertEq(
+        lines[0],
+        "<span class=\"k\">type</span> <span class=\"t\">Age</span> = <span class=\"t\">Int64</span> <span class=\"k\">where</span> value &gt;= <span class=\"n\">18</span>",
+    )
 }

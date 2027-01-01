@@ -201,7 +201,11 @@ export type FileInfo = {
 /// What is at `p`.
 export fn fileInfo(p: String) -> Result<FileInfo, FileError> {
     return match statFile(p) {
-        Ok(w) => Ok(FileInfo { isDir: w[0] == 3, size: Int64(w[1]), modifiedMs: Int64(w[2] / 1000000) }),
+        Ok(w) => Ok(FileInfo {
+            isDir: w[0] == 3,
+            size: Int64(w[1]),
+            modifiedMs: Int64(w[2] / 1000000),
+        }),
         Err(errno) => Err(failed(errno, "read", p)),
     }
 }
@@ -226,7 +230,10 @@ export fn listDir(p: String) -> Result<Array<DirEntry>, FileError> {
             let mut out: Array<DirEntry> = []
             for n in names {
                 let isDir = n.endsWith("/")
-                out.push(DirEntry { name: if isDir { n.substring(0, n.byteLength - 1) } else { n.copy() }, isDir: isDir })
+                out.push(DirEntry {
+                    name: if isDir { n.substring(0, n.byteLength - 1) } else { n.copy() },
+                    isDir: isDir,
+                })
             }
             return Ok(out.sortBy(e -> e.name.copy()))
         }

@@ -23,9 +23,13 @@ fn main() -> Int64 {
         print("a character it lacks is glyph \{font.glyph(0x5a)}")
         for (size, shift) in [(1e300, 0.0), (0.0 / 0.0, 0.0), (14.0, 1e19), (14.0, 0.0 / 0.0)] {
             let d = font.draw(a, size, shift)
-            print("A at \{size}, moved by \{shift}: \{d.w} by \{d.h} pixels, \{d.ink.length} of ink")
+            print(
+                "A at \{size}, moved by \{shift}: \{d.w} by \{d.h} pixels, \{d.ink.length} of ink",
+            )
         }
-        print("the first 200 bytes alone: \{match Font.read(cut) { Some(_) => "a font", None => "no font" }}")
+        print(
+            "the first 200 bytes alone: \{match Font.read(cut) { Some(_) => "a font", None => "no font" }}",
+        )
         let text = "AVO OVA-VOVA\nOOOOOO"
         let p = Paragraph.of(text, font)
         for width in [40.0, 80.0] {

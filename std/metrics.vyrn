@@ -60,7 +60,13 @@ fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>)
             return i
         }
     }
-    metrics.push(Metric { name: name.copy(), kind: kind.copy(), help: help.copy(), bounds: bounds.copy(), series: [:] })
+    metrics.push(Metric {
+        name: name.copy(),
+        kind: kind.copy(),
+        help: help.copy(),
+        bounds: bounds.copy(),
+        series: [:],
+    })
     return metrics.length - 1
 }
 
@@ -164,7 +170,10 @@ impl Histogram {
 fn labelText(labels: Labels) -> String {
     let mut out: Array<String> = []
     for name in sort<Asc<String>>(labels.keys()) {
-        let v = (labels[name] ?? "").replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        let v = (labels[name] ?? "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
         out.push("\{name}=\"\{v}\"")
     }
     return String.join(out, ",")
@@ -187,7 +196,8 @@ fn histogram(name: String, labels: String, bounds: Array<Float64>, s: Series) ->
         let bound = if i < bounds.length { bounds[i].toString() } else { "+Inf" }
         out = out + sample(name + "_bucket", "\{labels}\{comma}le=\"\{bound}\"", n.toString())
     }
-    return out + sample(name + "_sum", labels, s.value.toString()) + sample(name + "_count", labels, n.toString())
+    return out + sample(name + "_sum", labels, s.value.toString())
+        + sample(name + "_count", labels, n.toString())
 }
 
 /// Every metric that has a number in the text form, in the order of declaration.
@@ -199,7 +209,12 @@ export fn metricsText() -> String {
         }
         for labels in m.series.keys() {
             if let Some(s) = m.series[labels] {
-                out = out + if m.kind == "histogram" { histogram(m.name, labels, m.bounds, s) } else { sample(m.name, labels, s.value.toString()) }
+                out = out
+                    + if m.kind == "histogram" {
+                        histogram(m.name, labels, m.bounds, s)
+                    } else {
+                        sample(m.name, labels, s.value.toString())
+                    }
             }
         }
     }
@@ -214,21 +229,36 @@ fn heading(name: String, kind: String, help: String) -> String {
 /// What the server of this program keeps of its requests, in the text form.
 fn serverText() -> String {
     let s = serverStats()
-    let mut out = heading("http_connections", "gauge", "Open connections") + sample("http_connections", "", s.connections.toString())
-    out = out + heading("http_requests_active", "gauge", "Requests whose handler runs") + sample("http_requests_active", "", s.active.toString())
+    let mut out = heading("http_connections", "gauge", "Open connections")
+        + sample("http_connections", "", s.connections.toString())
+    out = out + heading("http_requests_active", "gauge", "Requests whose handler runs")
+        + sample("http_requests_active", "", s.active.toString())
     out = out + heading("http_requests_total", "counter", "Requests answered")
     for status in s.answered.keys() {
-        out = out + sample("http_requests_total", "code=\"\{status}\"", (s.answered[status] ?? 0).toString())
+        out = out + sample(
+            "http_requests_total",
+            "code=\"\{status}\"",
+            (s.answered[status] ?? 0).toString(),
+        )
     }
     let seconds = Float64(s.time.toNanos()) / 1000000000.0
-    out = out + heading("http_handler_seconds", "summary", "Time from a request to its handler's answer")
-    return out + sample("http_handler_seconds_sum", "", seconds.toString()) + sample("http_handler_seconds_count", "", s.handled.toString())
+    out = out + heading(
+        "http_handler_seconds",
+        "summary",
+        "Time from a request to its handler's answer",
+    )
+    return out + sample("http_handler_seconds_sum", "", seconds.toString())
+        + sample("http_handler_seconds_count", "", s.handled.toString())
 }
 
 /// The answer to a request for the metrics: those of the server, then the
 /// program's own.
 export fn metricsPage() -> Response {
-    return Response.text(200, "text/plain; version=0.0.4; charset=utf-8", serverText() + metricsText())
+    return Response.text(
+        200,
+        "text/plain; version=0.0.4; charset=utf-8",
+        serverText() + metricsText(),
+    )
 }
 
 test "each kind has its text" {
@@ -248,7 +278,10 @@ test "each kind has its text" {
     let text = metricsText()
     let two = 2.0
     let three = 3.0
-    assertEq(text.substring(0, text.indexOf("# HELP wait") ?? 0), "# HELP jobs_total Jobs\\ndone\n# TYPE jobs_total counter\njobs_total{at=\"x\",kind=\"a\\\"b\"} \{two}\njobs_total 2.5\n# HELP depth Jobs that wait\n# TYPE depth gauge\ndepth \{three}\n")
+    assertEq(
+        text.substring(0, text.indexOf("# HELP wait") ?? 0),
+        "# HELP jobs_total Jobs\\ndone\n# TYPE jobs_total counter\njobs_total{at=\"x\",kind=\"a\\\"b\"} \{two}\njobs_total 2.5\n# HELP depth Jobs that wait\n# TYPE depth gauge\ndepth \{three}\n",
+    )
     let lines = text.lines()
     let from = lines.length - 17
     assertEq(lines[from], "wait_seconds_bucket{q=\"1\",le=\"0.1\"} 0")

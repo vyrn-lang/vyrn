@@ -19,7 +19,7 @@ type Break = { shown: Int64, next: Int64, must: Bool }
 /// width and every size.
 export type Paragraph = {
     at: Array<Int64>, starts: Array<Int64>, ends: Array<Int64>, joined: Array<Bool>,
-    breaks: Array<Break>, perEm: Int64
+    breaks: Array<Break>, perEm: Int64,
 }
 
 /// The bytes from `from` up to `to` of the text, and how wide they are in pixels. The spaces
@@ -30,7 +30,14 @@ impl Paragraph {
     /// Measures `text` in `font`.
     fn of(text: String, font: Font) -> Paragraph {
         let chars = decodeUtf8(text.bytes()) ?? []
-        let mut p = Paragraph { at: [], starts: [], ends: [], joined: [], breaks: [], perEm: font.perEm }
+        let mut p = Paragraph {
+            at: [],
+            starts: [],
+            ends: [],
+            joined: [],
+            breaks: [],
+            perEm: font.perEm,
+        }
         let mut byte = 0
         let mut pen = 0
         let mut last = 0
@@ -62,7 +69,9 @@ impl Paragraph {
             if c == 10 {
                 p.breaks.push(Break { shown: shown, next: i + 1, must: true })
                 shown = i + 1
-            } else if next != 10 && !blank(next) && mayBreak(before, c, next) { p.breaks.push(Break { shown: shown, next: i + 1, must: false }) }
+            } else if next != 10 && !blank(next) && mayBreak(before, c, next) {
+                p.breaks.push(Break { shown: shown, next: i + 1, must: false })
+            }
         }
         p.breaks.push(Break { shown: shown, next: chars.length, must: true })
         return p
@@ -92,7 +101,13 @@ impl Paragraph {
         }
         let scale = size / Float64(self.perEm)
         let units = width / scale
-        let most = if !(units > 0.0) { 0 } else if units > 1e15 { 1000000000000000 } else { Int64(units) }
+        let most = if !(units > 0.0) {
+            0
+        } else if units > 1e15 {
+            1000000000000000
+        } else {
+            Int64(units)
+        }
         let mut start = 0
         let mut k = 0
         while k < self.breaks.length {
@@ -136,13 +151,20 @@ fn blank(c: Int64) -> Bool { return c == 32 || c == 9 || c == 13 }
 
 /// Whether `c` stays with the character before it: an accent, or a part of an emoji.
 fn joins(c: Int64) -> Bool {
-    return (c >= 0x300 && c < 0x370) || c == 0x200d || (c >= 0xfe00 && c < 0xfe10) || (c >= 0x1f3fb && c < 0x1f400)
+    return (c >= 0x300 && c < 0x370)
+        || c == 0x200d
+        || (c >= 0xfe00 && c < 0xfe10)
+        || (c >= 0x1f3fb && c < 0x1f400)
 }
 
 /// Whether `c` is an emoji or of a script written without spaces between words.
 fn stands(c: Int64) -> Bool {
-    return (c >= 0x2e80 && c < 0xa4d0) || (c >= 0xac00 && c < 0xd7b0) || (c >= 0xf900 && c < 0xfb00)
-    || (c >= 0xff00 && c < 0xffe7) || (c >= 0x1f300 && c < 0x1fb00) || (c >= 0x20000 && c < 0x40000)
+    return (c >= 0x2e80 && c < 0xa4d0)
+        || (c >= 0xac00 && c < 0xd7b0)
+        || (c >= 0xf900 && c < 0xfb00)
+        || (c >= 0xff00 && c < 0xffe7)
+        || (c >= 0x1f300 && c < 0x1fb00)
+        || (c >= 0x20000 && c < 0x40000)
 }
 
 fn letter(c: Int64) -> Bool {
@@ -155,14 +177,18 @@ fn digit(c: Int64) -> Bool {
 
 /// The marks that open a quote or a bracket: `( [ {`, the double and the corner ones.
 let OPENS: Array<Int64> = [
-    0x28, 0x5b, 0x7b, 0x2018, 0x201c, 0x3008, 0x300a, 0x300c, 0x300e, 0x3010, 0x3014, 0xff08, 0xff3b, 0xff5b,
+    0x28, 0x5b, 0x7b, 0x2018, 0x201c, 0x3008, 0x300a, 0x300c, 0x300e, 0x3010, 0x3014, 0xff08,
+    0xff3b, 0xff5b,
 ]
 
 /// The marks no line starts with: closing ones, stops, and the small and long kana.
 let CLOSES: Array<Int64> = [
-    0x21, 0x29, 0x2c, 0x2e, 0x3a, 0x3b, 0x3f, 0x5d, 0x7d, 0x2019, 0x201d, 0x2026, 0x3001, 0x3002, 0x3005, 0x3009,
-    0x300b, 0x300d, 0x300f, 0x3011, 0x3015, 0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087,
-    0x30a1, 0x30a3, 0x30a5, 0x30a7, 0x30a9, 0x30c3, 0x30e3, 0x30e5, 0x30e7, 0x30fb, 0x30fc, 0xff01, 0xff09, 0xff0c,
+    0x21, 0x29, 0x2c, 0x2e, 0x3a, 0x3b, 0x3f, 0x5d, 0x7d, 0x2019, 0x201d, 0x2026, 0x3001, 0x3002,
+    0x3005, 0x3009,
+    0x300b, 0x300d, 0x300f, 0x3011, 0x3015, 0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083,
+    0x3085, 0x3087,
+    0x30a1, 0x30a3, 0x30a5, 0x30a7, 0x30a9, 0x30c3, 0x30e3, 0x30e5, 0x30e7, 0x30fb, 0x30fc, 0xff01,
+    0xff09, 0xff0c,
     0xff0e, 0xff1a, 0xff1b, 0xff1f, 0xff3d, 0xff5d,
 ]
 
@@ -179,7 +205,8 @@ fn mayBreak(before: Int64, c: Int64, next: Int64) -> Bool {
         return false
     }
     if c == 0x2d || c == 0x2010 {
-        return !blank(before) && (letter(next) || (digit(next) && (letter(before) || digit(before))))
+        return !blank(before)
+            && (letter(next) || (digit(next) && (letter(before) || digit(before))))
     }
     if c == 0x3f {
         return letter(next) || digit(next)
@@ -205,8 +232,12 @@ test "a line ends between words and characters, not inside a number or before a 
 test "a cut that reaches the end of a word takes its line end" {
     // "W\nxy" with every character 10 wide.
     let p = Paragraph {
-        at: [0, 1, 2, 3, 4], starts: [0, 10, 10, 20], ends: [10, 10, 20, 30], joined: [false, false, false, false],
-        breaks: [Break { shown: 1, next: 2, must: true }, Break { shown: 4, next: 4, must: true }], perEm: 1
+        at: [0, 1, 2, 3, 4],
+        starts: [0, 10, 10, 20],
+        ends: [10, 10, 20, 30],
+        joined: [false, false, false, false],
+        breaks: [Break { shown: 1, next: 2, must: true }, Break { shown: 4, next: 4, must: true }],
+        perEm: 1,
     }
     assertEq(p.lines(5.0, 1.0).map(l -> l.from * 10 + l.to), [1, 23, 34])
     assertEq(p.lines(20.0, 1.0).map(l -> l.from * 10 + l.to), [1, 24])

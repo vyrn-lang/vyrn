@@ -12,7 +12,11 @@ type Levels = Int64 where 0 <= value <= 5
 /// The look of a text whose `#` is `under` levels below the page's title. `address(target, image)` is
 /// the address of a link's target, or of an image's. A block of code names its language.
 fn siteLook(address: fn(String, Bool) -> String, under: Levels) -> MarkdownLook {
-    return MarkdownLook { address: address.copy(), code: (lang, text) -> codeHtml(lang, text), under: under }
+    return MarkdownLook {
+        address: address.copy(),
+        code: (lang, text) -> codeHtml(lang, text),
+        under: under,
+    }
 }
 
 fn codeHtml(lang: String, text: String) -> String {
@@ -22,7 +26,10 @@ fn codeHtml(lang: String, text: String) -> String {
 /// `md` as HTML. A table scrolls on its own, so a narrow screen keeps the page's width.
 export fn pageHtml(md: String, address: fn(String, Bool) -> String, under: Levels = 1) -> String {
     // The text's own `<` is escaped, so these tags are the ones that std/markdown writes.
-    return markdownHtml(md, siteLook(address, under)).replace("<table>", "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table>").replace("</table>", "</table></div>")
+    return markdownHtml(md, siteLook(address, under)).replace(
+        "<table>",
+        "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table>",
+    ).replace("</table>", "</table></div>")
 }
 
 /// One paragraph's `text` as HTML, without its `<p>`.
@@ -42,19 +49,35 @@ fn readmeUrl(dir: String, target: String, raw: Bool) -> String {
     if target.contains(":") || target.startsWith("#") {
         return target.copy()
     }
-    let path = if target.startsWith("/") { target.substring(1, target.byteLength) } else { dir + "/" + target }
+    let path = if target.startsWith("/") {
+        target.substring(1, target.byteLength)
+    } else {
+        dir + "/" + target
+    }
     return if raw { ghRaw("main", path) } else { openHref(ghBlob(path)) }
 }
 
 test "a README has its headings under the page's title, and its code in colour" {
-    assertEq(readmeHtml("# shelf\n\nA **book** list.\n\n```vyrn\nlet a = 1\n```\n", "x"), "<h2>shelf</h2><p>A <strong>book</strong> list.</p><pre class=\"code\"><span class=\"k\">let</span> a = <span class=\"n\">1</span></pre>")
+    assertEq(
+        readmeHtml("# shelf\n\nA **book** list.\n\n```vyrn\nlet a = 1\n```\n", "x"),
+        "<h2>shelf</h2><p>A <strong>book</strong> list.</p><pre class=\"code\"><span class=\"k\">let</span> a = <span class=\"n\">1</span></pre>",
+    )
 }
 
 test "a table scrolls on its own" {
-    assertEq(readmeHtml("| A |\n|---|\n| `<table>` |\n", "x"), "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table><thead><tr><th>A</th></tr></thead><tbody><tr><td><code>&lt;table&gt;</code></td></tr></tbody></table></div>")
+    assertEq(
+        readmeHtml("| A |\n|---|\n| `<table>` |\n", "x"),
+        "<div class=\"scroller\" role=\"region\" tabindex=\"0\" aria-label=\"Table\"><table><thead><tr><th>A</th></tr></thead><tbody><tr><td><code>&lt;table&gt;</code></td></tr></tbody></table></div>",
+    )
 }
 
 test "a relative link opens an example in the playground and a file on GitHub, and an image loads raw" {
-    assertEq(readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"), "<p><a href=\"/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>")
-    assertEq(readmeHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d"), "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>")
+    assertEq(
+        readmeHtml("[run](server.vyrn) ![shot](img/a.png)", "examples/bin"),
+        "<p><a href=\"/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/bin/server.vyrn\">run</a> <img src=\"https://raw.githubusercontent.com/vyrn-lang/vyrn/main/examples/bin/img/a.png\" alt=\"shot\"></p>",
+    )
+    assertEq(
+        readmeHtml("[guide](https://vyrn.dev/guide) [up](#top) [root](/docs/std.md)", "d"),
+        "<p><a href=\"https://vyrn.dev/guide\">guide</a> <a href=\"#top\">up</a> <a href=\"https://github.com/vyrn-lang/vyrn/blob/main/docs/std.md\">root</a></p>",
+    )
 }

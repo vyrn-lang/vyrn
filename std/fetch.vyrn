@@ -246,12 +246,24 @@ test "a redirect's reference is read from the URL that gave it" {
 }
 
 test "a redirect keeps or drops the body, and drops secrets at another origin" {
-    let headers: Array<Header> = [Header { name: "Authorization", value: "k" }, Header { name: "Content-Type", value: "a/b" }, Header { name: "x", value: "1" }]
-    let post = FetchRequest { method: "POST", url: "http://a.example/", headers: headers, body: bytes("hi") }
+    let headers: Array<Header> = [
+        Header { name: "Authorization", value: "k" },
+        Header { name: "Content-Type", value: "a/b" },
+        Header { name: "x", value: "1" },
+    ]
+    let post = FetchRequest {
+        method: "POST",
+        url: "http://a.example/",
+        headers: headers,
+        body: bytes("hi"),
+    }
     let mut seen = ""
     for status in [200, 302, 303, 307] {
         for to in ["/next", "http://b.example/"] {
-            match redirected(post, Response.text(status, "a/b", "").with("location", HeaderValue(to))) {
+            match redirected(
+                post,
+                Response.text(status, "a/b", "").with("location", HeaderValue(to)),
+            ) {
                 Some(n) => {
                     seen = seen + "\{n.method}\{n.body.length}\{n.headers.length} "
                 },

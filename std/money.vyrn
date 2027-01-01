@@ -26,6 +26,7 @@ impl Priced for Money {
     fn amount(self) -> String {
         return self.amount.toString()
     }
+
     fn currency(self) -> String {
         return self.currency.copy()
     }

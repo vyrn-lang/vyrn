@@ -7,7 +7,7 @@ protocol Owned {
 }
 
 type Ring = {
-    label: String
+    label: String,
 }
 
 impl Owned for Ring {

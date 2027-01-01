@@ -113,10 +113,16 @@ fn argsOf(spelling: String) -> Array<String> {
         } else if b[j] == '>' {
             depth = depth - 1
             if depth == 0 {
-                out.push((spelling.slice(start, j) ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")).trimAscii())
+                out.push(
+                    (spelling.slice(start, j)
+                        ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")).trimAscii(),
+                )
             }
         } else if b[j] == ',' && depth == 1 {
-            out.push((spelling.slice(start, j) ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")).trimAscii())
+            out.push(
+                (spelling.slice(start, j)
+                    ?? panic("argsOf: the cut is at an ASCII `<`, `>` or `,`")).trimAscii(),
+            )
             start = j + 1
         }
         j = j + 1

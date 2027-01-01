@@ -27,7 +27,8 @@ type Program = { ops: Array<UInt8>, jumps: Array<Int64> }
 
 fn source(depth: Int64) -> String {
     let alphabet = ">++[<+++++++++++++>-]<[[>+>+<<-]>[<+>-]++++++++[>++++++++<-]>.[-]<<>++++++++++"
-    return alphabet + "[>++++++++++".repeat(depth) + "[-]<-]" + "<-]".repeat(depth - 1) + "<-]++++++++++."
+    return alphabet + "[>++++++++++".repeat(depth) + "[-]<-]" + "<-]".repeat(depth - 1)
+        + "<-]++++++++++."
 }
 
 fn compile(text: String) -> Program {
@@ -74,7 +75,7 @@ fn run(p: Program) -> UInt32 {
                 }
             }
             '.' => { result = (result << 2) + UInt32(tape.cells[tape.at]) }
-            _ => {}
+            _ => {},
         }
         pc += 1
     }

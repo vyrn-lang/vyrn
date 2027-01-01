@@ -4,7 +4,9 @@ import { panic } from "std/assert"
 import { Duration } from "std/time/duration"
 import { components } from "std/vyx"
 import { counters, form, list } from components("./components")
-import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/web/dom"
+import {
+    Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo,
+} from "std/web/dom"
 import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/html/events"
 import { EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty } from "std/html"
 import { heard, note } from "./log"
@@ -72,7 +74,9 @@ fn noting(event: String, what: consume String) -> EventHandler {
     return match event {
         "keydown" => onKey(e -> note("\{what} \{e.key} \{e.ctrlKey}")),
         "input" | "change" => onInput(e -> note("\{what} \{e.value} \{e.checked}")),
-        "submit" => onSubmit(e -> note("\{what} \{fieldOf(e, "name") ?? "none"} \{e.fields.length}")),
+        "submit" => onSubmit(e -> note(
+            "\{what} \{fieldOf(e, "name") ?? "none"} \{e.fields.length}",
+        )),
         "toggle" => onToggle(e -> note("\{what} \{e.open}")),
         "click" => onMouse(_ -> {
             note(what)
@@ -138,7 +142,13 @@ export extern fn vyrnEvent(event: String) -> Bool {
 
 export extern fn vyrnSubs() -> String {
     let none: Array<Sub> = []
-    return subscribeTo(if listening { [every(Duration.millis(5), () -> note("tick")), keydown("Escape", e -> note(e.key))] } else { none })
+    return subscribeTo(
+        if listening {
+            [every(Duration.millis(5), () -> note("tick")), keydown("Escape", e -> note(e.key))]
+        } else {
+            none
+        },
+    )
 }
 
 fn main() -> Int64 {

@@ -25,7 +25,9 @@
 /// An attribute that HTML reads by its presence, such as `disabled`, takes a `Bool`
 /// only, because `disabled="false"` disables.
 
-import { EventHandler, Html, Attr, toHtmlString, Cls, Id, A, On, Key, Empty, Text, Raw, El } from "std/html"
+import {
+    EventHandler, Html, Attr, toHtmlString, Cls, Id, A, On, Key, Empty, Text, Raw, El,
+} from "std/html"
 import { onPlain } from "std/html/events"
 import { assertEq } from "std/assert"
 
@@ -198,7 +200,10 @@ test "a value prints as its text, and None leaves the attribute out" {
     bindAttr(out, "aria-current", Some("page"))
     bindAttr(out, "data-tone", calm)
     bindAttr(out, "data-tone", loud)
-    assertEq(printed(out), "<i title=\"a\" title=\"\" width=\"3\" aria-expanded=\"false\" aria-current=\"page\" data-tone=\"loud\"></i>")
+    assertEq(
+        printed(out),
+        "<i title=\"a\" title=\"\" width=\"3\" aria-expanded=\"false\" aria-current=\"page\" data-tone=\"loud\"></i>",
+    )
 }
 
 test "a flag is there or it is not" {
@@ -210,8 +215,24 @@ test "a flag is there or it is not" {
 
 test "a caller's class joins, its attribute replaces, and its event adds" {
     let own: Html = El("a", [Cls("btn"), A("title", "x"), On("click", onPlain(() -> {}))], [])
-    let out = adorn(own, [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", onPlain(() -> {}))])
-    assertEq(toHtmlString(out), toHtmlString(El("a", [Cls("btn wide"), A("title", "y"), On("click", onPlain(() -> {})), A("data-k", "1"), On("click", onPlain(() -> {}))], [])))
+    let out = adorn(
+        own,
+        [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", onPlain(() -> {}))],
+    )
+    assertEq(
+        toHtmlString(out),
+        toHtmlString(El(
+            "a",
+            [
+                Cls("btn wide"),
+                A("title", "y"),
+                On("click", onPlain(() -> {})),
+                A("data-k", "1"),
+                On("click", onPlain(() -> {})),
+            ],
+            [],
+        )),
+    )
     assertEq(toHtmlString(adorn(Text("t"), [Cls("x")])), "t")
 }
 

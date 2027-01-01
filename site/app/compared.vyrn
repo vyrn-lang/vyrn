@@ -14,9 +14,15 @@ export gen fn compared(dir: String) -> Code {
         if entry.endsWith(".md") {
             let mut sides: Array<Code> = []
             for s in sidesOf(readFile(dir + "/" + entry) ?? "") {
-                sides.push(vyrn"Snippet { id: \{s.lang}, label: \{s.label}, html: codeMarkup(\{s.lang}, \{s.src.trimEnd()}) }")
+                sides.push(
+                    vyrn"Snippet { id: \{s.lang}, label: \{s.label}, html: codeMarkup(\{s.lang}, \{s.src.trimEnd()}) }",
+                )
             }
-            arms.push(branch("name", entry.substring(0, entry.byteLength - 3), vyrn"[\{join(sides, vyrn", ")}]"))
+            arms.push(branch(
+                "name",
+                entry.substring(0, entry.byteLength - 3),
+                vyrn"[\{join(sides, vyrn", ")}]",
+            ))
         }
     }
     let pick = lookup("comparison", "name", vyrn"Array<Snippet>", arms, vyrn"[]")
@@ -39,7 +45,11 @@ fn sidesOf(md: String) -> Array<Side> {
             label = line.substring(3, line.byteLength)
         } else if line.startsWith("```") {
             if lang != "" {
-                out.push(Side { lang: lang.copy(), label: label.copy(), src: String.join(held, "\n") + "\n" })
+                out.push(Side {
+                    lang: lang.copy(),
+                    label: label.copy(),
+                    src: String.join(held, "\n") + "\n",
+                })
             }
             lang = if lang == "" { line.substring(3, line.byteLength) } else { "" }
             held = []
@@ -51,7 +61,9 @@ fn sidesOf(md: String) -> Array<Side> {
 }
 
 test "a comparison is one program a heading" {
-    let sides = sidesOf("## Vyrn\n\n```vyrn\nlet x = 1\n\n## y\n```\n\n## Go\n\n```go\nx := 1\n```\n")
+    let sides = sidesOf(
+        "## Vyrn\n\n```vyrn\nlet x = 1\n\n## y\n```\n\n## Go\n\n```go\nx := 1\n```\n",
+    )
     assertEq(sides.length, 2)
     assertEq(sides[0].src, "let x = 1\n\n## y\n")
     assertEq(sides[1].label, "Go")

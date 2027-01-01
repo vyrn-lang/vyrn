@@ -34,8 +34,14 @@ fn main() -> Int64 {
     print(unwrapOr(safeDiv(10, 2), 0 - 1)) // 5
     print(unwrapOr(safeDiv(10, 0), 0 - 1)) // -1
 
-    let ok = match agePlus(30, 5) { Ok(v) => v, Err(e) => 0 - e } // 35
-    let bad = match agePlus(10, 5) { Ok(v) => v, Err(e) => 0 - e } // -10
+    let ok = match agePlus(30, 5) {
+        Ok(v) => v,
+        Err(e) => 0 - e,
+    } // 35
+    let bad = match agePlus(10, 5) {
+        Ok(v) => v,
+        Err(e) => 0 - e,
+    } // -10
     print(ok)
     print(bad)
     return 0

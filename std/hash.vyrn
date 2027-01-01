@@ -82,7 +82,10 @@ export fn sha1(data: Array<UInt8>) -> Array<UInt8> {
         let mut t = 0
         while t < 16 {
             let p = off + t * 4
-            w[t] = (UInt32(msg[p]) << 24) | (UInt32(msg[p + 1]) << 16) | (UInt32(msg[p + 2]) << 8) | UInt32(msg[p + 3])
+            w[t] = (UInt32(msg[p]) << 24)
+                | (UInt32(msg[p + 1]) << 16)
+                | (UInt32(msg[p + 2]) << 8)
+                | UInt32(msg[p + 3])
             t = t + 1
         }
         while t < 80 {
@@ -160,6 +163,7 @@ test "sha1Hex matches the published vectors" {
     assertEq(sha1Hex("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d")
     assertEq(sha1Hex(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709")
 }
+
 import { stringFromBytes } from "std/text"
 
 test "a built-in key's hash, called by name, is the mix its map uses" {

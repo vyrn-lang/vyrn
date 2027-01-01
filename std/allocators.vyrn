@@ -208,7 +208,11 @@ export fn abandon(r: Addr) {
 
 /// `ask` may only allocate, trap and loop: an allocation has no other effect a caller
 /// could see.
-fn start(a: Addr, room: Int64, ask: consume fn(Addr, Int32, Int64, Int64) -> Int64 effects alloc + trap + unbounded) {
+fn start(
+    a: Addr,
+    room: Int64,
+    ask: consume fn(Addr, Int32, Int64, Int64) -> Int64 effects alloc + trap + unbounded,
+) {
     let was = loadAddr(regionWord())
     if (was & 255) >= 64 {
         panic("region nesting exceeds 64")
@@ -229,7 +233,11 @@ fn start(a: Addr, room: Int64, ask: consume fn(Addr, Int32, Int64, Int64) -> Int
     store32At(r, "Region.open", 1)
     storeAddrAt(r, "Region.units", units)
     storeAddrAt(r, "Region.block", block)
-    store32At(r, "Region.orElse", if UAddr(was) < 256 || load32At(was & -256, "Region.orElse") == 0 { 0 } else { 2 })
+    store32At(
+        r,
+        "Region.orElse",
+        if UAddr(was) < 256 || load32At(was & -256, "Region.orElse") == 0 { 0 } else { 2 },
+    )
     storeAddrAt(r, "Region.end", block + Addr(bits + room * 16) + 256 + fieldBytes("Region") + 16)
     storeAddr(regionWord(), r | ((was & 255) + 1))
 }

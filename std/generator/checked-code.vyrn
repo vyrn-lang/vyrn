@@ -74,7 +74,20 @@ export type LessEqual = {}
 /// An operation on two values of one kind. An integer result wraps to its kind, a `Float32`
 /// one is rounded to nearest even, and each from `Equal` on makes a `Bool`. A comparison with a
 /// NaN is false, and `Unequal` is true. `a > b` is `Less` of `b` and `a`.
-export type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual
+export type BinaryOp = Plus
+    | Minus
+    | Times
+    | Quotient
+    | Remainder
+    | And
+    | Or
+    | Xor
+    | ShiftLeft
+    | ShiftRight
+    | Equal
+    | Unequal
+    | Less
+    | LessEqual
 
 export type Negate = {}
 
@@ -117,11 +130,21 @@ export type Count = { export to: Int64, export array: Int64 }
 export type Load = { export to: Int64, export array: Int64, export at: Int64, export part: Int64 }
 
 /// Stores `value` as part `part` of element `at`, which no other run of the entry reads or stores.
-export type Store = { export array: Int64, export at: Int64, export part: Int64, export value: Int64 }
+export type Store = {
+    export array: Int64,
+    export at: Int64,
+    export part: Int64,
+    export value: Int64,
+}
 
 /// Stores element `at` joined with `value` by `op`, in one step: other runs of the entry may
 /// join a value to it at the same time. The element is one integer.
-export type Join = { export op: BinaryOp, export array: Int64, export at: Int64, export value: Int64 }
+export type Join = {
+    export op: BinaryOp,
+    export array: Int64,
+    export at: Int64,
+    export value: Int64,
+}
 
 /// Sets `to`, which is not `once`, to what `a` holds.
 export type Set = { export to: Int64, export a: Int64 }
@@ -144,7 +167,23 @@ export type Return = { export values: Array<Int64> }
 /// if there is one, in decimal, and then `rest`.
 export type Fail = { export text: String, export number: Option<Int64>, export rest: String }
 
-export type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
+export type Action = Const
+    | Unary
+    | Binary
+    | Convert
+    | Bits
+    | Count
+    | Load
+    | Store
+    | Join
+    | Set
+    | Call
+    | If
+    | Cycle
+    | Leave
+    | Again
+    | Return
+    | Fail
 
 /// One step and the source line it comes from. A `Leave`, an `Again`, a `Return` and a `Fail`
 /// are the last row of their block, and so is an `If` or a `Cycle` no path leaves at its end.
@@ -155,14 +194,25 @@ export type Row = { export line: Int64, export does: Action }
 /// file in the project's folder, so `./std/math.vyrn` is not std's. A translator may write a machine's
 /// own instruction for a call, if `name` and `file` name a function the machine has: the rows are
 /// what the program computes without that machine, and the two may round differently.
-export type Func = { export name: String, export file: String, export results: Array<Kind>, export params: Array<Param>, export values: Array<Value>, export rows: Array<Row> }
+export type Func = {
+    export name: String,
+    export file: String,
+    export results: Array<Kind>,
+    export params: Array<Param>,
+    export values: Array<Value>,
+    export rows: Array<Row>,
+}
 
 /// The functions a function calls and itself, the entry, at 0. The entry's parameters are what it
 /// captures and then its own. `answer` says how an array holds what the entry answers, a part for
 /// each result, and is `None` if it answers nothing. `given` is the type `T` of
 /// `translated<T>(f, with)` first, and then the types in it, or is empty if the call names none.
 /// A tuple is a node of kind `tuple`.
-export type CheckedCode = { export fns: Array<Func>, export answer: Option<Layout>, export given: Array<TypeNode> }
+export type CheckedCode = {
+    export fns: Array<Func>,
+    export answer: Option<Layout>,
+    export given: Array<TypeNode>,
+}
 
 /// What a translator answers.
 export type Translation = { export text: String }
@@ -176,12 +226,19 @@ export type Machine = { export name: String }
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 /// `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
 /// `CheckedCode.given`, such as what a device was opened for.
-export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap + lane, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+export intrinsic fn translated<T, A, R>(
+    f: fn(A) -> R effects trap + lane,
+    with: fn(CheckedCode) -> Translation,
+) -> Array<UInt8>
+    effects alloc
 
 /// Whether the translator `with` takes `f`, a function of any parameters. Only a `where` clause asks
 /// it, through a function of the library that has `with`, and the compiler answers while the
 /// program compiles.
-export intrinsic fn translates<T, A>(f: A effects trap, with: fn(CheckedCode) -> Translation) -> Bool
+export intrinsic fn translates<T, A>(
+    f: A effects trap,
+    with: fn(CheckedCode) -> Translation,
+) -> Bool
 
 fn digit(n: UInt8) -> UInt8 {
     return if n > 9 { n + 87 } else { n + '0' }

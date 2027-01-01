@@ -1,7 +1,10 @@
 /// The pictures of `site/pictures.von`, as HTML in the site's own colours and as Markdown.
 import { von } from "std/content"
 import { document } from von("../pictures.von")
-import { Bar, Bars, BarSet, Box, Flow, HeapBlock, Life, Line, Lives, Picture, Shape, Stage, Store, Stores } from "./shape"
+import {
+    Bar, Bars, BarSet, Box, Flow, HeapBlock, Life, Line, Lives, Picture, Shape, Stage, Store,
+    Stores,
+} from "./shape"
 import { lineHtml, pageHtml } from "./markdown"
 import { siteLink } from "./say"
 import { escapeHtml } from "./code"
@@ -59,13 +62,19 @@ fn millis(micros: Int64) -> String {
 fn barsHtml(sets: Array<BarSet>) -> String {
     let mut out = "<div class=\"pic-bars\">"
     for s in sets {
-        out = out + "<div class=\"set\"><p>\{lineHtml(s.label, siteLink)}</p>\{barList(s.bars)}</div>"
+        out = out
+            + "<div class=\"set\"><p>\{lineHtml(s.label, siteLink)}</p>\{barList(s.bars)}</div>"
     }
     return out + "</div>"
 }
 
 /// A bar: how long it is, the text at its end, and whether it is Vyrn's.
-export type Amount = { export label: String, export size: Int64, export text: String, export own: Bool }
+export type Amount = {
+    export label: String,
+    export size: Int64,
+    export text: String,
+    export own: Bool,
+}
 
 /// One set of bars without a label.
 export fn barsOf(bars: Array<Amount>) -> String {
@@ -73,7 +82,12 @@ export fn barsOf(bars: Array<Amount>) -> String {
 }
 
 fn barList(bars: Array<Bar>) -> String {
-    return amountList(bars.map(b -> Amount { label: b.label.copy(), size: b.micros, text: millis(b.micros), own: false }))
+    return amountList(bars.map(b -> Amount {
+        label: b.label.copy(),
+        size: b.micros,
+        text: millis(b.micros),
+        own: false,
+    }))
 }
 
 /// The smallest amount has the accent.
@@ -88,9 +102,16 @@ fn amountList(bars: Array<Amount>) -> String {
     }
     let mut out = "<ul>"
     for bar in bars {
-        let best = if bar.own { " class=\"own\"" } else if bar.size == least { " class=\"best\"" } else { "" }
+        let best = if bar.own {
+            " class=\"own\""
+        } else if bar.size == least {
+            " class=\"best\""
+        } else {
+            ""
+        }
         let share = toFixed(Float64(bar.size) / Float64(most), 4)
-        out = out + "<li\{best}><span>\{escapeHtml(bar.label)}</span><span class=\"track\"><i style=\"--w:\{share}\"></i><b>\{bar.text}</b></span></li>"
+        out = out
+            + "<li\{best}><span>\{escapeHtml(bar.label)}</span><span class=\"track\"><i style=\"--w:\{share}\"></i><b>\{bar.text}</b></span></li>"
     }
     return out + "</ul>"
 }
@@ -115,7 +136,8 @@ fn livesHtml(steps: Array<Line>, lives: Array<Life>) -> String {
     }
     let mut column = 2
     for v in lives {
-        out = out + "<span class=\"life\" style=\"grid-area:\{v.from}/\{column}/\{v.to + 1}/\{column + 1}\"><b>\{escapeHtml(v.name)}</b><i>\{escapeHtml(v.end)}</i></span>"
+        out = out
+            + "<span class=\"life\" style=\"grid-area:\{v.from}/\{column}/\{v.to + 1}/\{column + 1}\"><b>\{escapeHtml(v.name)}</b><i>\{escapeHtml(v.end)}</i></span>"
         column = column + 1
     }
     return out + "</div>"
@@ -124,7 +146,8 @@ fn livesHtml(steps: Array<Line>, lives: Array<Life>) -> String {
 fn livesText(steps: Array<Line>, lives: Array<Life>) -> String {
     let mut out = ""
     for v in lives {
-        out = out + "- `\{v.name}`: from \{steps[v.from - 1]} to \{steps[v.to - 1]}, then \{v.end}\n"
+        out = out
+            + "- `\{v.name}`: from \{steps[v.from - 1]} to \{steps[v.to - 1]}, then \{v.end}\n"
     }
     return out
 }
@@ -153,7 +176,9 @@ fn flowText(stages: Array<Stage>) -> String {
     let mut out = ""
     let mut n = 1
     for s in stages {
-        let boxes = s.boxes.map(b -> if b.text.byteLength > 0 { "\{b.name} (\{b.text})" } else { b.name.toString() })
+        let boxes = s.boxes.map(
+            b -> if b.text.byteLength > 0 { "\{b.name} (\{b.text})" } else { b.name.toString() },
+        )
         let by = if s.by.byteLength > 0 { "\{s.by} to " } else { "" }
         out = out + "\{n}. \{by}\{String.join(boxes, " or ")}\n"
         n = n + 1
@@ -173,9 +198,11 @@ fn cellsHtml(cells: Array<Line>, class: String) -> String {
 fn storesHtml(rows: Array<Store>) -> String {
     let mut out = "<div class=\"sr-only\">\{pageHtml(storesText(rows), siteLink)}</div>"
     out = out + "<div class=\"pic-stores\" aria-hidden=\"true\">"
-    out = out + "<p class=\"head\"><span>Type</span><span>In the variable</span><span>On the heap</span></p>"
+    out = out
+        + "<p class=\"head\"><span>Type</span><span>In the variable</span><span>On the heap</span></p>"
     for r in rows {
-        out = out + "<div class=\"store\"><b>\{lineHtml(r.name, siteLink)}</b>\{cellsHtml(r.cells, "own")}<span class=\"blocks\">"
+        out = out
+            + "<div class=\"store\"><b>\{lineHtml(r.name, siteLink)}</b>\{cellsHtml(r.cells, "own")}<span class=\"blocks\">"
         for b in r.blocks {
             out = out + cellsHtml(b.cells, "heap")
         }

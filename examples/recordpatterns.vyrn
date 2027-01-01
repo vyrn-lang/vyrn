@@ -69,7 +69,9 @@ fn main() -> Int64 {
     let User { name, age: years } = u
     print("\{name} \{years} \{u.name}")
     print("\{about(u)}, \{about(user(2))}, \{about(User { name: "z", mail: None, age: 3 })}")
-    print("\{describe(Circle { r: 0, label: "c" })}, \{describe(Circle { r: 2, label: "ring" })}, \{describe(Square { w: 4 })}")
+    print(
+        "\{describe(Circle { r: 0, label: "c" })}, \{describe(Circle { r: 2, label: "ring" })}, \{describe(Square { w: 4 })}",
+    )
     let Pair { first, second } = swap(Pair { first: "l\{years}", second: 7 })
     print("\{first} \{second}")
     print(nameOf(user(5)))

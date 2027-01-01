@@ -27,7 +27,10 @@
 
 // A `.vyx` page's routing shape comes from `std/vyx`, and the router imports
 // it through a nested `vyxPage(...)` generator import.
-import { vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDataFormHasParams, vyxDataFormIsLazy } from "std/vyx"
+import {
+    vyxPageShape, vyxPageInterface, vyxQueryDataType, vyxDataRunner, vyxDataFormHasParams,
+    vyxDataFormIsLazy,
+} from "std/vyx"
 import { el, empty, document, Html, Attr, A, El } from "std/html"
 import { checkContract, matchedMember } from "std/generator/contract"
 import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
@@ -131,8 +134,19 @@ fn attrOf(n: Html, key: String) -> String {
 }
 
 test "a sheet is linked before the first of a head, or last" {
-    let of = sheetBefore(Head { title: None, root: [], nodes: [meta("a", "b"), stylesheet("/x.css"), stylesheet("/y.css")] }, "/v.css")
-    assert(of.nodes.length == 4 && attrOf(of.nodes[1], "href") == "/v.css" && attrOf(of.nodes[2], "href") == "/x.css")
+    let of = sheetBefore(
+        Head {
+            title: None,
+            root: [],
+            nodes: [meta("a", "b"), stylesheet("/x.css"), stylesheet("/y.css")],
+        },
+        "/v.css",
+    )
+    assert(
+        of.nodes.length == 4
+            && attrOf(of.nodes[1], "href") == "/v.css"
+            && attrOf(of.nodes[2], "href") == "/x.css",
+    )
     let alone = sheetBefore(Head { title: None, root: [], nodes: [meta("a", "b")] }, "/v.css")
     assert(alone.nodes.length == 2 && attrOf(alone.nodes[1], "href") == "/v.css")
 }
@@ -254,8 +268,7 @@ export fn noQuery() -> Query<Unit> {
     return query(uiNoData)
 }
 
-fn uiNoData() -> Unit {
-}
+fn uiNoData() -> Unit {}
 
 /// The default for a page without `paths`.
 export fn noPaths() -> Array<Unit> {
@@ -344,13 +357,20 @@ export to "./pages" fn uiWantsData(req: Request) -> Bool {
 }
 
 /// `props` and `params` are already JSON; `page` and `title` are encoded here.
-export to "./pages" fn uiPayload(page: String, title: String, props: String, params: String) -> String {
-    return "{\"page\":" + toJson(page) + ",\"title\":" + toJson(title) + ",\"props\":" + props + ",\"params\":" + params + "}"
+export to "./pages" fn uiPayload(
+    page: String,
+    title: String,
+    props: String,
+    params: String,
+) -> String {
+    return "{\"page\":" + toJson(page) + ",\"title\":" + toJson(title) + ",\"props\":" + props
+        + ",\"params\":" + params + "}"
 }
 
 /// The `@error` payload a client renders on a load miss.
 export to "./pages" fn uiErrorPayload(status: Int64, props: String) -> String {
-    return "{\"page\":\"@error\",\"status\":" + status.toString() + ",\"title\":\"Error\",\"props\":" + props + "}"
+    return "{\"page\":\"@error\",\"status\":" + status.toString()
+        + ",\"title\":\"Error\",\"props\":" + props + "}"
 }
 
 /// A data fetch always answers 200; the payload says what to render. `vary:
@@ -394,9 +414,20 @@ gen fn uiRegexEscapeLit(seg: String) -> String {
     let ba = bytes(seg)
     let mut out: Array<UInt8> = []
     for b in ba {
-        if b == '.' || b == '\\' || b == '(' || b == ')' || b == '[' || b == ']'
-        || b == '{' || b == '}' || b == '|' || b == '*' || b == '+' || b == '?'
-        || b == '^' || b == '$' {
+        if b == '.'
+                || b == '\\'
+                || b == '('
+                || b == ')'
+                || b == '['
+                || b == ']'
+                || b == '{'
+                || b == '}'
+                || b == '|'
+                || b == '*'
+                || b == '+'
+                || b == '?'
+                || b == '^'
+                || b == '$' {
             out.push('\\')
             out.push(b)
         } else {
@@ -568,7 +599,9 @@ gen fn uiStaticHelperName(segs: Array<String>) -> String {
 gen fn uiDynHelperName(segs: Array<String>) -> String {
     let mut out = "href"
     for s in segs {
-        out = out + uiSegIdent(if uiIsDynSeg(s) { uiDynName(s) } else { s.copy() }).toAsciiUpperFirst()
+        out = out + uiSegIdent(
+            if uiIsDynSeg(s) { uiDynName(s) } else { s.copy() },
+        ).toAsciiUpperFirst()
     }
     return out
 }
@@ -595,7 +628,11 @@ gen fn uiDynHelperBody(segs: Array<String>, dynTypes: Array<UiRouteType>) -> Cod
         run = run + "/"
         if uiIsDynSeg(s) {
             let v = name(uiDynName(s))
-            let value = if isIntegerKind(dynTypes[k].read) { vyrn"\{v}" } else { vyrn"urlEncode(\{v}.toString())" }
+            let value = if isIntegerKind(dynTypes[k].read) {
+                vyrn"\{v}"
+            } else {
+                vyrn"urlEncode(\{v}.toString())"
+            }
             terms.push(vyrn"\{run}")
             terms.push(vyrn"\"\\{\{value}}\"")
             run = ""
@@ -628,7 +665,11 @@ gen fn uiRouteTypeIn(iface: ModuleInterface, spelling: String) -> UiRouteType {
             // lower case.
             let kind = t.shape[0].kind
             let scalar = kind[0] >= 'A' && kind[0] <= 'Z'
-            return UiRouteType { spelling: spelling.copy(), module: t.module.copy(), read: if scalar { kind.copy() } else { spelling.copy() } }
+            return UiRouteType {
+                spelling: spelling.copy(),
+                module: t.module.copy(),
+                read: if scalar { kind.copy() } else { spelling.copy() },
+            }
         }
     }
     return uiRouteType(spelling, "")
@@ -646,7 +687,11 @@ gen fn uiRouteInts(dyns: Array<String>) -> Array<UiRouteType> {
 /// Parameter `k` of page `n` as generated code writes its type.
 gen fn uiParamType(p: UiPageInfo, n: Int64, k: Int64) -> Name {
     let t = p.dynTypes[k]
-    return if t.module == "" { name(t.spelling) } else { name("uiType" + n.toString() + "_" + k.toString()) }
+    return if t.module == "" {
+        name(t.spelling)
+    } else {
+        name("uiType" + n.toString() + "_" + k.toString())
+    }
 }
 
 /// The imports [`uiParamType`]'s names come from.
@@ -1031,7 +1076,13 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
 
     let loadRet = if hasData { vyxQueryDataType(uiFnRet(iface, "data")) } else { "" }
     let loadKind = if hasLoad {
-        if loadRet.startsWith("Result<") { "result" } else if loadRet.startsWith("Validation<") { "validation" } else { "plain" }
+        if loadRet.startsWith("Result<") {
+            "result"
+        } else if loadRet.startsWith("Validation<") {
+            "validation"
+        } else {
+            "plain"
+        }
     } else {
         ""
     }
@@ -1081,13 +1132,23 @@ gen fn uiReadDirOf(dir: String) -> UiDirRead {
 
 /// [`uiInspectPage`] for a `.vyx` page. `modPath` is the
 /// file path without `.vyx`.
-gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<String>) -> UiPageInfo {
+gen fn uiInspectVyxPage(
+    modPath: String,
+    segs: Array<String>,
+    dirPrefix: Array<String>,
+) -> UiPageInfo {
     let srcPath = modPath + ".vyx"
     let dyns = uiDynNamesOf(segs)
     let read = uiReadVyx(srcPath)
     if read.err != "" {
         // Compiling `""` instead would reflect a page with no params and no loader.
-        return uiPageErr(modPath, segs, dirPrefix, dyns, [uiPageErrAt(srcPath, "std/web/pages cannot read `\{srcPath}`: \{read.err}")])
+        return uiPageErr(
+            modPath,
+            segs,
+            dirPrefix,
+            dyns,
+            [uiPageErrAt(srcPath, "std/web/pages cannot read `\{srcPath}`: \{read.err}")],
+        )
     }
     let src = read.src
     let shape = vyxPageShape(src)
@@ -1103,7 +1164,13 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
     let loadLazy = hasLoad && shape.loadLazy
     let loadHasParams = hasLoad && shape.loadHasParams
     let loadKind = if hasLoad {
-        if shape.loadRet.startsWith("Result<") { "result" } else if shape.loadRet.startsWith("Validation<") { "validation" } else { "plain" }
+        if shape.loadRet.startsWith("Result<") {
+            "result"
+        } else if shape.loadRet.startsWith("Validation<") {
+            "validation"
+        } else {
+            "plain"
+        }
     } else {
         ""
     }
@@ -1130,7 +1197,10 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
             let mut ti = 0
             while ti < shape.paramNames.length {
                 if shape.paramNames[ti] == dyns[di] && uiIsTypeName(shape.paramTypes[ti]) {
-                    dynTypes[di] = uiRouteType(shape.paramTypes[ti], uiBeside(modPath, shape.paramSpecs[ti]))
+                    dynTypes[di] = uiRouteType(
+                        shape.paramTypes[ti],
+                        uiBeside(modPath, shape.paramSpecs[ti]),
+                    )
                 }
                 ti = ti + 1
             }
@@ -1198,7 +1268,13 @@ gen fn uiInspectVyxPage(modPath: String, segs: Array<String>, dirPrefix: Array<S
 }
 
 /// A `UiPageInfo` carrying only errors.
-gen fn uiPageErr(modPath: String, segs: Array<String>, dirPrefix: Array<String>, dyns: Array<String>, errs: Array<UiErr>) -> UiPageInfo {
+gen fn uiPageErr(
+    modPath: String,
+    segs: Array<String>,
+    dirPrefix: Array<String>,
+    dyns: Array<String>,
+    errs: Array<UiErr>,
+) -> UiPageInfo {
     let mut dynTypes = uiRouteInts(dyns)
     return UiPageInfo {
         modPath: modPath.copy(),
@@ -1228,7 +1304,12 @@ type UiChrome = { modPath: String, dirPrefix: Array<String> }
 
 /// Pages plus the `layout.vyx`/`error.vyx` chrome, which are not routes. `errs`
 /// names each directory that could not be listed, with the OS reason.
-type UiScan = { pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, errs: Array<UiErr> }
+type UiScan = {
+    pages: Array<UiPageInfo>,
+    layouts: Array<UiChrome>,
+    errors: Array<UiChrome>,
+    errs: Array<UiErr>,
+}
 
 /// Scans `dir` and its subdirectories, `prefix` being the route segments so far.
 gen fn uiScanAll(dir: String, prefix: Array<String>) -> UiScan {
@@ -1309,7 +1390,8 @@ gen fn uiLayoutChain(p: UiPageInfo, layouts: Array<UiChrome>) -> Array<Int64> {
     while want <= maxLen {
         let mut i = 0
         while i < layouts.length {
-            if uiIsPrefixOf(layouts[i].dirPrefix, p.dirPrefix) && layouts[i].dirPrefix.length == want {
+            if uiIsPrefixOf(layouts[i].dirPrefix, p.dirPrefix)
+                    && layouts[i].dirPrefix.length == want {
                 idxs.push(i)
             }
             i = i + 1
@@ -1479,15 +1561,23 @@ gen fn uiNs(prefix: String, n: Int64) -> Name {
 
 /// The `try`/`render` pair for page `n`. `at` shows a type error in this
 /// derived glue at line 1 of the page file.
-gen fn uiEmitRoute(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64, sheet: Bool) -> Code {
-    let glue = uiEmitTryFn(p, n, "uiTry", "uiRender") + uiEmitRender(p, n, layoutIdxs, errorIdx, sheet)
+gen fn uiEmitRoute(
+    p: UiPageInfo,
+    n: Int64,
+    layoutIdxs: Array<Int64>,
+    errorIdx: Int64,
+    sheet: Bool,
+) -> Code {
+    let glue = uiEmitTryFn(p, n, "uiTry", "uiRender")
+        + uiEmitRender(p, n, layoutIdxs, errorIdx, sheet)
     return at(glue, p.modPath + (if p.isVyx { ".vyx" } else { ".vyrn" }), 1, 1)
 }
 
 /// The data-channel `uiTryData<n>`/`uiRenderData<n>` pair,
 /// emitted only for client-renderable `.vyx` pages.
 gen fn uiEmitDataRoute(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64) -> Code {
-    let glue = uiEmitTryFn(p, n, "uiTryData", "uiRenderData") + uiEmitDataRender(p, n, layoutIdxs, errorIdx)
+    let glue = uiEmitTryFn(p, n, "uiTryData", "uiRenderData")
+        + uiEmitDataRender(p, n, layoutIdxs, errorIdx)
     return at(glue, p.modPath + (if p.isVyx { ".vyx" } else { ".vyrn" }), 1, 1)
 }
 
@@ -1542,7 +1632,13 @@ fn uiSegNeedsDecode(s: String) -> Bool {
     let mut i = 0
     while i < b.length {
         let c = b[i]
-        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~'
+        let plain = (c >= 'a' && c <= 'z')
+            || (c >= 'A' && c <= 'Z')
+            || (c >= '0' && c <= '9')
+            || c == '-'
+            || c == '_'
+            || c == '.'
+            || c == '~'
         if plain == false {
             return true
         }
@@ -1665,7 +1761,14 @@ gen fn uiUnderLayouts(path: Code, rest: Code, layoutIdxs: Array<Int64>) -> Code 
 /// The `text/html` reply of `p`. A page that also answers JSON at its URL varies on
 /// `Accept`, as [`uiDataResponse`] does. With `sheet`, the head links `/vyx.css` before
 /// its own sheets ([`uiVyxRuntime`]).
-gen fn uiDocResponse(p: UiPageInfo, status: Code, title: String, head: Code, body: Code, sheet: Bool) -> Code {
+gen fn uiDocResponse(
+    p: UiPageInfo,
+    status: Code,
+    title: String,
+    head: Code,
+    body: Code,
+    sheet: Bool,
+) -> Code {
     let linked = if sheet { vyrn"uiVyxHead(\{head})" } else { head }
     let page = vyrn"uiDocument(\{status}, \{linked}, \{title}, \{body})"
     return if uiClientRenderable(p) { vyrn"\{page}.with(\"Vary\", \"Accept\")" } else { page }
@@ -1687,10 +1790,27 @@ gen fn uiUsesErrDoc(p: UiPageInfo, errorIdx: Int64) -> Bool {
 
 /// Renders a `PageError` at its status through the nearest `error.vyx`, or a
 /// built-in body, inside the page's layouts.
-gen fn uiEmitErrDoc(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64, sheet: Bool) -> Code {
-    let inner = if errorIdx >= 0 { vyrn"\{uiNs("uiErrPg", errorIdx)}.errorPage(uiPe)" } else { vyrn"uiRoutePageError(uiPe)" }
+gen fn uiEmitErrDoc(
+    p: UiPageInfo,
+    n: Int64,
+    layoutIdxs: Array<Int64>,
+    errorIdx: Int64,
+    sheet: Bool,
+) -> Code {
+    let inner = if errorIdx >= 0 {
+        vyrn"\{uiNs("uiErrPg", errorIdx)}.errorPage(uiPe)"
+    } else {
+        vyrn"uiRoutePageError(uiPe)"
+    }
     let head = uiThroughLayouts(vyrn"noHead()", "head", layoutIdxs)
-    let doc = uiDocResponse(p, vyrn"uiPe.status", "Error", head, uiThroughLayouts(inner, "layout", layoutIdxs), sheet)
+    let doc = uiDocResponse(
+        p,
+        vyrn"uiPe.status",
+        "Error",
+        head,
+        uiThroughLayouts(inner, "layout", layoutIdxs),
+        sheet,
+    )
     let params = uiUnderLayouts(vyrn"uiPath: String", vyrn"uiPe: PageError", layoutIdxs)
     return vyrn"""
         fn \{uiNs("uiErrDoc", n)}(\{params}) -> Response {
@@ -1747,7 +1867,13 @@ gen fn uiMatchLoad(p: UiPageInfo, load: Code, success: Code, failure: Code) -> C
 /// the page's `Params` when the route has dynamic segments. A foreign `Params`
 /// is built through its `uiParams<n>` alias.
 /// Under a layout it binds `uiPath` too.
-gen fn uiRenderFn(p: UiPageInfo, n: Int64, fnName: String, layoutIdxs: Array<Int64>, tail: Code) -> Code {
+gen fn uiRenderFn(
+    p: UiPageInfo,
+    n: Int64,
+    fnName: String,
+    layoutIdxs: Array<Int64>,
+    tail: Code,
+) -> Code {
     let mut params: Array<Code> = []
     let mut ai = 0
     while ai < p.dynNames.length {
@@ -1756,14 +1882,22 @@ gen fn uiRenderFn(p: UiPageInfo, n: Int64, fnName: String, layoutIdxs: Array<Int
     }
     let mut body = tail
     if layoutIdxs.length > 0 {
-        let args = if p.dynNames.length > 0 { join(uiDynArgs(p.dynNames), vyrn", ") } else { vyrn"" }
+        let args = if p.dynNames.length > 0 {
+            join(uiDynArgs(p.dynNames), vyrn", ")
+        } else {
+            vyrn""
+        }
         body = vyrn"""
             let uiPath = \{name(uiHelperNameOf(p))}(\{args})
 
             """ + body
     }
     if p.dynNames.length > 0 {
-        let ctor = if p.paramsModule != "" { vyrn"\{uiNs("uiParams", n)}" } else { vyrn"\{uiNs("p", n)}.Params" }
+        let ctor = if p.paramsModule != "" {
+            vyrn"\{uiNs("uiParams", n)}"
+        } else {
+            vyrn"\{uiNs("p", n)}.Params"
+        }
         body = vyrn"""
             let p = \{ctor} { \{uiParamFieldInits(p.segs)} }
 
@@ -1779,11 +1913,21 @@ gen fn uiRenderFn(p: UiPageInfo, n: Int64, fnName: String, layoutIdxs: Array<Int
 
 /// `uiRender<n>`: the page in its layouts with its head threaded, and the
 /// page's `uiErrDoc<n>` after it when a load failure renders one.
-gen fn uiEmitRender(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64, sheet: Bool) -> Code {
+gen fn uiEmitRender(
+    p: UiPageInfo,
+    n: Int64,
+    layoutIdxs: Array<Int64>,
+    errorIdx: Int64,
+    sheet: Bool,
+) -> Code {
     let ns = uiNs("p", n)
     let bound = p.dynNames.length > 0
     if p.hasRespond {
-        let respond = if bound { vyrn"return \{ns}.respond(p)" } else { vyrn"return \{ns}.respond()" }
+        let respond = if bound {
+            vyrn"return \{ns}.respond(p)"
+        } else {
+            vyrn"return \{ns}.respond()"
+        }
         return uiRenderFn(p, n, "uiRender", [], respond)
     }
     let success = uiSuccessResponse(p, ns, layoutIdxs, sheet)
@@ -1797,7 +1941,13 @@ gen fn uiEmitRender(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx:
     } else {
         uiDocResponse(p, vyrn"422", "Error", vyrn"noHead()", vyrn"uiRouteError(issues)", sheet)
     }
-    let out = uiRenderFn(p, n, "uiRender", layoutIdxs, uiMatchLoad(p, uiLoadCall(p, ns, bound), success, failure))
+    let out = uiRenderFn(
+        p,
+        n,
+        "uiRender",
+        layoutIdxs,
+        uiMatchLoad(p, uiLoadCall(p, ns, bound), success, failure),
+    )
     if uiUsesErrDoc(p, errorIdx) {
         return out + uiEmitErrDoc(p, n, layoutIdxs, errorIdx, sheet)
     }
@@ -1816,7 +1966,12 @@ gen fn uiDataSuccessBody(p: UiPageInfo, ns: Name, layoutIdxs: Array<Int64>) -> C
 }
 
 /// `uiRenderData<n>`; never for a `respond` page.
-gen fn uiEmitDataRender(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, errorIdx: Int64) -> Code {
+gen fn uiEmitDataRender(
+    p: UiPageInfo,
+    n: Int64,
+    layoutIdxs: Array<Int64>,
+    errorIdx: Int64,
+) -> Code {
     let ns = uiNs("p", n)
     let success = uiDataSuccessBody(p, ns, layoutIdxs)
     if p.hasLoad == false {
@@ -1824,8 +1979,18 @@ gen fn uiEmitDataRender(p: UiPageInfo, n: Int64, layoutIdxs: Array<Int64>, error
     }
     // The issue list stays on the document channel.
     let unloaded = "{\"status\":422,\"message\":\"Unable to load this page\"}"
-    let failure = if p.loadKind == "result" { vyrn"uiErrorResponseOf(uiPe)" } else { vyrn"uiDataResponse(uiErrorPayload(422, \{unloaded}))" }
-    return uiRenderFn(p, n, "uiRenderData", layoutIdxs, uiMatchLoad(p, uiLoadCall(p, ns, p.dynNames.length > 0), success, failure))
+    let failure = if p.loadKind == "result" {
+        vyrn"uiErrorResponseOf(uiPe)"
+    } else {
+        vyrn"uiDataResponse(uiErrorPayload(422, \{unloaded}))"
+    }
+    return uiRenderFn(
+        p,
+        n,
+        "uiRenderData",
+        layoutIdxs,
+        uiMatchLoad(p, uiLoadCall(p, ns, p.dynNames.length > 0), success, failure),
+    )
 }
 
 /// `id: v0, slug: v1`.
@@ -1932,7 +2097,11 @@ gen fn uiAnyVyx(pages: Array<UiPageInfo>) -> Bool {
 }
 
 /// The `std/vyx` generators the router's imports call; empty when it calls none.
-gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>) -> Code {
+gen fn uiVyxGenImports(
+    pages: Array<UiPageInfo>,
+    layouts: Array<UiChrome>,
+    errors: Array<UiChrome>,
+) -> Code {
     let mut gens: Array<Code> = []
     if uiAnyVyx(pages) {
         gens.push(vyrn"vyxPage")
@@ -1955,7 +2124,13 @@ gen fn uiVyxGenImports(pages: Array<UiPageInfo>, layouts: Array<UiChrome>, error
 /// The router module. With a `kit`, `.vyx` pages, layouts and error pages call its
 /// components and check their classes against its theme.
 /// `call` names the generator call, which slugs the module's symbol map.
-gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiChrome>, errors: Array<UiChrome>, kit: UiKit) -> Code {
+gen fn uiBuildModule(
+    call: String,
+    pages: Array<UiPageInfo>,
+    layouts: Array<UiChrome>,
+    errors: Array<UiChrome>,
+    kit: UiKit,
+) -> Code {
     let mut out = vyrn"""
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
         import { noHead, uiDocument } from "std/web/pages"
@@ -1973,12 +2148,22 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
     }
     let mut li = 0
     while li < layouts.length {
-        out = out + uiGenImport(uiNs("uiLay", li), name("vyxLayout"), layouts[li].modPath + ".vyx", kit)
+        out = out + uiGenImport(
+            uiNs("uiLay", li),
+            name("vyxLayout"),
+            layouts[li].modPath + ".vyx",
+            kit,
+        )
         li = li + 1
     }
     let mut ei = 0
     while ei < errors.length {
-        out = out + uiGenImport(uiNs("uiErrPg", ei), name("vyxError"), errors[ei].modPath + ".vyx", kit)
+        out = out + uiGenImport(
+            uiNs("uiErrPg", ei),
+            name("vyxError"),
+            errors[ei].modPath + ".vyx",
+            kit,
+        )
         ei = ei + 1
     }
 
@@ -2062,14 +2247,25 @@ gen fn uiBuildModule(call: String, pages: Array<UiPageInfo>, layouts: Array<UiCh
     }
     i = 0
     while i < pages.length {
-        out = out + uiEmitRoute(pages[i], i, uiLayoutChain(pages[i], layouts), uiErrorIndex(pages[i], errors), sheet)
+        out = out + uiEmitRoute(
+            pages[i],
+            i,
+            uiLayoutChain(pages[i], layouts),
+            uiErrorIndex(pages[i], errors),
+            sheet,
+        )
         i = i + 1
     }
     // The data channel, for client-renderable pages only.
     i = 0
     while i < pages.length {
         if uiClientRenderable(pages[i]) {
-            out = out + uiEmitDataRoute(pages[i], i, uiLayoutChain(pages[i], layouts), uiErrorIndex(pages[i], errors))
+            out = out + uiEmitDataRoute(
+                pages[i],
+                i,
+                uiLayoutChain(pages[i], layouts),
+                uiErrorIndex(pages[i], errors),
+            )
         }
         i = i + 1
     }
@@ -2270,7 +2466,9 @@ fn uiDispatchOrder(pages: Array<UiPageInfo>) -> Array<Int64> {
 /// empty when the tree builds.
 gen fn uiFindings(dir: String, scan: UiScan) -> Array<UiErr> {
     if scan.pages.length == 0 && scan.errs.length == 0 {
-        return [uiErrHere("no page modules under `\{dir}` \u{2014} a page is a `.vyrn` or `.vyx` file in that directory, and its path is its route")]
+        return [uiErrHere(
+            "no page modules under `\{dir}` \u{2014} a page is a `.vyrn` or `.vyx` file in that directory, and its path is its route",
+        )]
     }
     let mut errs = scan.errs.copy()
     for p in scan.pages {
@@ -2321,7 +2519,11 @@ gen fn uiRouterOf(call: String, dir: String, scan: UiScan, kit: UiKit, client: B
 /// path of every page, a dynamic page's from its `paths()`. A dynamic page
 /// without one is refused.
 export gen fn pagesStatic(dir: String, own: String = "", kit: String = "") -> Code {
-    return uiStaticRouter("pagesStatic(" + dir + ")", dir, UiKit { own: own.copy(), dir: kit.copy() })
+    return uiStaticRouter(
+        "pagesStatic(" + dir + ")",
+        dir,
+        UiKit { own: own.copy(), dir: kit.copy() },
+    )
 }
 
 gen fn uiStaticRouter(call: String, dir: String, kit: UiKit) -> Code {
@@ -2585,7 +2787,12 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
     let mut i = 0
     while i < pages.length {
         if uiClientRenderable(pages[i]) {
-            out = out + uiGenImport(uiNs("p", i), name("vyxPageClient"), pages[i].modPath + ".vyx", kit)
+            out = out + uiGenImport(
+                uiNs("p", i),
+                name("vyxPageClient"),
+                pages[i].modPath + ".vyx",
+                kit,
+            )
         }
         i = i + 1
     }
@@ -2645,7 +2852,12 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
 
 /// The client page bundle for `dir`, with `own` and `kit` as [`pages`] takes them.
 export gen fn pagesClient(dir: String, own: String = "", kit: String = "") -> Code {
-    return uiRouter("pagesClient(" + dir + ")", dir, UiKit { own: own.copy(), dir: kit.copy() }, true)
+    return uiRouter(
+        "pagesClient(" + dir + ")",
+        dir,
+        UiKit { own: own.copy(), dir: kit.copy() },
+        true,
+    )
 }
 
 /// The text of [`uiDynHelperBody`], for a test.
@@ -2663,8 +2875,14 @@ test "route segments and dynamic detection" {
     assertEq(uiCollisionKey(["users", "[id]"]), "/users/:")
     assert(uiIsDynSeg("[id]"))
     assertEq(uiDynName("[id]"), "id")
-    assertEq(uiRoutePathBranch(["users", "[id]"], [uiRouteType("Int64", "")]), "/users/(0|-?[1-9][0-9]*)")
-    assertEq(uiRoutePathBranch(["p", "[id]"], [uiRouteType("String", "")]), "/p/([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+")
+    assertEq(
+        uiRoutePathBranch(["users", "[id]"], [uiRouteType("Int64", "")]),
+        "/users/(0|-?[1-9][0-9]*)",
+    )
+    assertEq(
+        uiRoutePathBranch(["p", "[id]"], [uiRouteType("String", "")]),
+        "/p/([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+",
+    )
     assertEq(uiRoutePathBranch([], []), "/")
     assertEq(uiWirePatternOf(["users", "[id]"]), "/users/{id}")
     assertEq(uiWirePatternOf(["raw", "[id]"]), "/raw/{id}")
@@ -2699,7 +2917,10 @@ test "typed-URL helper names and bodies" {
     assertEq(uiDynHelperName(["users", "[id]"]), "hrefUsersId")
     assertEq(uiDynHelperName(["[area]", "[page]"]), "hrefAreaPage")
     assertEq(uiHelperBodyText(["users", "[id]"], "Int64"), "\"/users/\" + \"\\{id}\"")
-    assertEq(uiHelperBodyText(["tags", "[name]"], "String"), "\"/tags/\" + \"\\{urlEncode(name.toString())}\"")
+    assertEq(
+        uiHelperBodyText(["tags", "[name]"], "String"),
+        "\"/tags/\" + \"\\{urlEncode(name.toString())}\"",
+    )
 }
 
 test "a slug converts to an identifier, and an alphanumeric slug is unchanged" {
@@ -2735,8 +2956,48 @@ test "uiStem and route mapping" {
 test "dispatch order answers a static route before a catch-all at the same depth" {
     // `[slug].vyx` often lists before `about.vyx`; listing order would let it
     // shadow /about.
-    let about = UiPageInfo { modPath: "routes/about", segs: ["about"], urlPattern: "/about", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
-    let catchAll = UiPageInfo { modPath: "routes/[slug]", segs: ["[slug]"], urlPattern: "/:slug", dynNames: ["slug"], dynTypes: [uiRouteType("String", "")], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: true, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
+    let about = UiPageInfo {
+        modPath: "routes/about",
+        segs: ["about"],
+        urlPattern: "/about",
+        dynNames: [],
+        dynTypes: [],
+        hasLoad: false,
+        hasData: false,
+        dataRunner: "",
+        loadHasParams: false,
+        loadLazy: false,
+        hasRespond: false,
+        isVyx: true,
+        pageArity: 0,
+        paramsModule: "",
+        dirPrefix: [],
+        loadKind: "",
+        layoutNone: false,
+        hasPaths: false,
+        errs: [],
+    }
+    let catchAll = UiPageInfo {
+        modPath: "routes/[slug]",
+        segs: ["[slug]"],
+        urlPattern: "/:slug",
+        dynNames: ["slug"],
+        dynTypes: [uiRouteType("String", "")],
+        hasLoad: false,
+        hasData: false,
+        dataRunner: "",
+        loadHasParams: false,
+        loadLazy: false,
+        hasRespond: false,
+        isVyx: true,
+        pageArity: 0,
+        paramsModule: "",
+        dirPrefix: [],
+        loadKind: "",
+        layoutNone: false,
+        hasPaths: false,
+        errs: [],
+    }
     let order = uiDispatchOrder([catchAll, about])
     assertEq(order.length, 2)
     assertEq(order[0], 1)
@@ -2749,9 +3010,36 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
     assert(uiSegNeedsDecode("my-page") == false)
     assert(uiSegNeedsDecode("my page"))
     assert(uiSegNeedsDecode("caf\u{e9}"))
-    let p = UiPageInfo { modPath: "routes/my page", segs: ["about", "my page"], urlPattern: "/about/my page", dynNames: [], dynTypes: [], hasLoad: false, hasData: false, dataRunner: "", loadHasParams: false, loadLazy: false, hasRespond: false, isVyx: false, pageArity: 0, paramsModule: "", dirPrefix: [], loadKind: "", layoutNone: false, hasPaths: false, errs: [] }
+    let p = UiPageInfo {
+        modPath: "routes/my page",
+        segs: ["about", "my page"],
+        urlPattern: "/about/my page",
+        dynNames: [],
+        dynTypes: [],
+        hasLoad: false,
+        hasData: false,
+        dataRunner: "",
+        loadHasParams: false,
+        loadLazy: false,
+        hasRespond: false,
+        isVyx: false,
+        pageArity: 0,
+        paramsModule: "",
+        dirPrefix: [],
+        loadKind: "",
+        layoutNone: false,
+        hasPaths: false,
+        errs: [],
+    }
     let out = uiTryFnText(p)
-    assert(match out.indexOf("if segs[0] != ") { Some(_) => true, None => false })
-    assert(match out.indexOf("urlDecode(segs[1])") { Some(_) => true, None => false })
+    assert(match out.indexOf("if segs[0] != ") {
+        Some(_) => true,
+        None => false,
+    })
+    assert(match out.indexOf("urlDecode(segs[1])") {
+        Some(_) => true,
+        None => false,
+    })
 }
+
 import { stringFromBytes } from "std/text"

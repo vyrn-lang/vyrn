@@ -8,14 +8,22 @@ export type Day = { date: String, commits: Int64, prs: Int64 }
 
 export type Release = { export tag: String, export date: String }
 
-export type DataFile = { export fields: Array<JsonField>, export fixture: Bool, export error: String }
+export type DataFile = {
+    export fields: Array<JsonField>,
+    export fixture: Bool,
+    export error: String,
+}
 
 export fn readData(path: String, fixture: String) -> DataFile {
     let real = textOf(path)
     let src = if real.byteLength > 0 { real.copy() } else { textOf(fixture) }
     return match parseJson(src) {
         Ok(j) => DataFile { fields: fieldsOf(j), fixture: real.byteLength == 0, error: "" },
-        Err(why) => DataFile { fields: [], fixture: real.byteLength == 0, error: if src.byteLength == 0 { "" } else { why.copy() } },
+        Err(why) => DataFile {
+            fields: [],
+            fixture: real.byteLength == 0,
+            error: if src.byteLength == 0 { "" } else { why.copy() },
+        },
     }
 }
 
@@ -61,7 +69,11 @@ fn loadHistory() {
     corrupt = data.error.copy()
     for d in itemsOf(fieldAt(data.fields, "days")) {
         let f = fieldsOf(d)
-        dayRows.push(Day { date: tagOf(fieldAt(f, "d")), commits: numberAt(f, "c"), prs: numberAt(f, "p") })
+        dayRows.push(Day {
+            date: tagOf(fieldAt(f, "d")),
+            commits: numberAt(f, "c"),
+            prs: numberAt(f, "p"),
+        })
     }
     releases = releasesIn(data.fields)
     let tests = fieldsOf(fieldAt(data.fields, "tests"))

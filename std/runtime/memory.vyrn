@@ -128,7 +128,8 @@ export intrinsic fn utf8Table() -> Addr
 
 /// The trap primitive: `len` bytes at `msg` to
 /// descriptor 2, then `proc_exit(1)`. It does not return.
-export intrinsic fn trap(msg: Addr, len: Addr) effects trap
+export intrinsic fn trap(msg: Addr, len: Addr)
+    effects trap
 
 // Each host import is one `wasi_snapshot_preview1` import with the witx
 // signature: `Int32` for `i32`, `Int64` for `i64`, a pointer as an `Addr`
@@ -141,7 +142,8 @@ export intrinsic fn trap(msg: Addr, len: Addr) effects trap
 // (`readFileGen`, `listDirGen`).
 
 /// `fd_write(fd, iovs, iovsLen, nwritten) -> errno`.
-export intrinsic fn fdWrite(fd: Int32, iovs: Addr, iovsLen: Int32, nwritten: Addr) -> Int32 effects trap
+export intrinsic fn fdWrite(fd: Int32, iovs: Addr, iovsLen: Int32, nwritten: Addr) -> Int32
+    effects trap
 
 /// `fd_read(fd, iovs, iovsLen, nread) -> errno`.
 export intrinsic fn fdRead(fd: Int32, iovs: Addr, iovsLen: Int32, nread: Addr) -> Int32 effects trap
@@ -154,10 +156,29 @@ export intrinsic fn procExit(code: Int32) effects trap
 
 /// `path_open(dirFd, dirFlags, path, pathLen, oflags, rightsBase,
 /// rightsInheriting, fdFlags, out) -> errno`, the descriptor written at `out`.
-export intrinsic fn pathOpen(dirFd: Int32, dirFlags: Int32, path: Addr, pathLen: Int32, oflags: Int32, rightsBase: Int64, rightsInheriting: Int64, fdFlags: Int32, out: Addr) -> Int32 effects trap
+export intrinsic fn pathOpen(
+    dirFd: Int32,
+    dirFlags: Int32,
+    path: Addr,
+    pathLen: Int32,
+    oflags: Int32,
+    rightsBase: Int64,
+    rightsInheriting: Int64,
+    fdFlags: Int32,
+    out: Addr,
+) -> Int32
+    effects trap
 
 /// `path_rename(fd, from, fromLen, toFd, to, toLen) -> errno`.
-export intrinsic fn pathRename(fd: Int32, from: Addr, fromLen: Int32, toFd: Int32, to: Addr, toLen: Int32) -> Int32 effects trap
+export intrinsic fn pathRename(
+    fd: Int32,
+    from: Addr,
+    fromLen: Int32,
+    toFd: Int32,
+    to: Addr,
+    toLen: Int32,
+) -> Int32
+    effects trap
 
 /// `path_create_directory(fd, path, pathLen) -> errno`.
 export intrinsic fn pathCreateDirectory(fd: Int32, path: Addr, pathLen: Int32) -> Int32 effects trap
@@ -170,7 +191,14 @@ export intrinsic fn pathUnlinkFile(fd: Int32, path: Addr, pathLen: Int32) -> Int
 
 /// `path_filestat_get(fd, flags, path, pathLen, out) -> errno`: the 64-byte
 /// filestat at `out`. Flag 1 follows a symbolic link.
-export intrinsic fn pathFilestatGet(fd: Int32, flags: Int32, path: Addr, pathLen: Int32, out: Addr) -> Int32 effects trap
+export intrinsic fn pathFilestatGet(
+    fd: Int32,
+    flags: Int32,
+    path: Addr,
+    pathLen: Int32,
+    out: Addr,
+) -> Int32
+    effects trap
 
 /// `fd_sync(fd) -> errno`.
 export intrinsic fn fdSync(fd: Int32) -> Int32 effects trap
@@ -198,7 +226,8 @@ export intrinsic fn clockTimeGet(id: Int32, precision: Int64, out: Addr) -> Int3
 export intrinsic fn randomGet(buf: Addr, len: Int32) -> Int32 effects trap
 
 /// `fd_readdir(fd, buf, len, cookie, used) -> errno`.
-export intrinsic fn fdReaddir(fd: Int32, buf: Addr, len: Int32, cookie: Int64, used: Addr) -> Int32 effects trap
+export intrinsic fn fdReaddir(fd: Int32, buf: Addr, len: Int32, cookie: Int64, used: Addr) -> Int32
+    effects trap
 
 /// `vyrn_gen.read(path, mode) -> (status << 32) | len`: the resource at
 /// `path` resolved, mediated, recorded and stashed by the generator host.

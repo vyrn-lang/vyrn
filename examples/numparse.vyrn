@@ -39,13 +39,34 @@ fn main() -> Int64 {
     print(bitsOf("1e")) // None
     print(bitsOf("1.2.3")) // None
 
-    print(match Float32.parse("0.1") { Some(v) => v.toString(), None => "None" }) // 0.1
-    print(match Float32.parse("1e40") { Some(v) => v.toString(), None => "None" }) // inf
-    print(match Float32.parse("1e-50") { Some(v) => v.toString(), None => "None" }) // 0.0
+    print(match Float32.parse("0.1") {
+        Some(v) => v.toString(),
+        None => "None",
+    }) // 0.1
+    print(match Float32.parse("1e40") {
+        Some(v) => v.toString(),
+        None => "None",
+    }) // inf
+    print(match Float32.parse("1e-50") {
+        Some(v) => v.toString(),
+        None => "None",
+    }) // 0.0
 
-    print(match Int64.parse("-9223372036854775808") { Some(v) => v.toString(), None => "None" })
-    print(match Int64.parse("9223372036854775808") { Some(v) => v.toString(), None => "None" })
-    print(match UInt64.parse("18446744073709551615") { Some(v) => v.toString(), None => "None" })
-    print(match UInt64.parse("18446744073709551616") { Some(v) => v.toString(), None => "None" })
+    print(match Int64.parse("-9223372036854775808") {
+        Some(v) => v.toString(),
+        None => "None",
+    })
+    print(match Int64.parse("9223372036854775808") {
+        Some(v) => v.toString(),
+        None => "None",
+    })
+    print(match UInt64.parse("18446744073709551615") {
+        Some(v) => v.toString(),
+        None => "None",
+    })
+    print(match UInt64.parse("18446744073709551616") {
+        Some(v) => v.toString(),
+        None => "None",
+    })
     return 0
 }

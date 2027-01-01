@@ -71,7 +71,8 @@ impl<K, V> Index for Map<K, V> {
 /// `k`, and holds every other key exactly if it held it before.
 impl<K, V> IndexStore for Map<K, V> {
     intrinsic fn atSet(modify self, k: K) -> modify V
-        where K: LawfulHash => self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
+        where K: LawfulHash => self.has(k) && forall j: K, j != k
+            ==> self.has(j) == old(self).has(j)
 }
 
 /// `for k in m` walks a snapshot of the keys in the map's order, as
@@ -397,6 +398,7 @@ impl FromNat for Float32 {
 impl FromNat for Float64 {
     intrinsic fn fromNat(n: Nat) -> Float64
 }
+
 /// A stream must be consumed, forwarded or released on every path, and its
 /// release closes it: `drop s` is `s.close()`, and so is `s.release()`.
 impl<T> MustUse for Stream<T> {}

@@ -8,18 +8,38 @@ export type Path = String where value.byteLength > 0 && value[0] == '/'
 
 export type Line = String where value.byteLength > 0
 
-export type Site = { export origin: SiteAddress, export description: Line, export install: Array<InstallTarget>, export menu: Array<MenuRow>, export areas: Array<Area>, export pages: Array<PageRow>, export moved: Array<Moved> }
+export type Site = {
+    export origin: SiteAddress,
+    export description: Line,
+    export install: Array<InstallTarget>,
+    export menu: Array<MenuRow>,
+    export areas: Array<Area>,
+    export pages: Array<PageRow>,
+    export moved: Array<Moved>,
+}
 
 /// A row of the masthead's menu.
 export type MenuRow = { export path: Path, export label: Line }
 
 /// A section of the documentation: the pages under its path.
-export type Area = { export path: Path, export label: Line, export icon: Line, export shelf: Option<Shelf>, export groups: Array<Group> }
+export type Area = {
+    export path: Path,
+    export label: Line,
+    export icon: Line,
+    export shelf: Option<Shelf>,
+    export groups: Array<Group>,
+}
 
 /// An area with Markdown pages: the heading of its sidebar, what one page is called,
 /// what ends a page's title, and what its landing page says before the list of pages
 /// and after it.
-export type Shelf = { export heading: Line, export unit: Line, export suffix: Line, export intro: Line, export notes: Array<Note> }
+export type Shelf = {
+    export heading: Line,
+    export unit: Line,
+    export suffix: Line,
+    export intro: Line,
+    export notes: Array<Note>,
+}
 
 /// A section of a landing page. Its `text` is Markdown, as a shelf's `intro` is; both
 /// may hold `{pages}`, the number of pages of the area, and `{programs}`, the number
@@ -31,13 +51,24 @@ export type Note = { export heading: Line, export text: Line }
 export type Group = { export name: Line, export icon: Line, export modules: Array<String> }
 
 /// A page written as a component. `landing` gives it the larger display type.
-export type PageRow = { export path: Path, export title: Line, export description: Line, export landing: Bool, export place: Option<Place> }
+export type PageRow = {
+    export path: Path,
+    export title: Line,
+    export description: Line,
+    export landing: Bool,
+    export place: Option<Place>,
+}
 
 /// Where a page written as a component stands in its area's sidebar.
 export type Place = { export group: Line, export label: Line }
 
 /// The header of a Markdown page. `order` places it in its group.
-export type PageHeader = { export title: Line, export description: Line, export group: Line, export order: Order }
+export type PageHeader = {
+    export title: Line,
+    export description: Line,
+    export group: Line,
+    export order: Order,
+}
 
 export type Order = Int64 where value >= 1
 
@@ -46,26 +77,56 @@ export type SiteAddress = String where value.byteLength > 0 && value[value.byteL
 
 /// The installer of one kind of system: the file of the repository and the command that
 /// runs it, where `{origin}` is the site's address.
-export type InstallTarget = { export id: Line, export name: Line, export script: Line, export cmd: Line }
+export type InstallTarget = {
+    export id: Line,
+    export name: Line,
+    export script: Line,
+    export cmd: Line,
+}
 
 /// `site/why.von`: the page's sections in order, the words on a parameter, and what
 /// the language leaves out.
-export type WhyPage = { export parts: Array<Part>, export capabilities: Array<Capability>, export nonGoals: Array<NonGoal> }
+export type WhyPage = {
+    export parts: Array<Part>,
+    export capabilities: Array<Capability>,
+    export nonGoals: Array<NonGoal>,
+}
 
 export type Part = { export id: Line, export label: Line }
 
-export type Capability = { export id: Line, export word: Line, export means: Line, export refuses: Line, export snippet: Line }
+export type Capability = {
+    export id: Line,
+    export word: Line,
+    export means: Line,
+    export refuses: Line,
+    export snippet: Line,
+}
 
 export type NonGoal = { export what: Line, export why: Line }
 
 /// `site/home.von`: the main page. `opening` names the refused program whose number a
 /// reader changes, and `engines` names those of `site/bench.von` that the charts of a
 /// `Charted` group compare. `own` is the one of them that the page is about.
-export type HomePage = { export opening: Line, export groups: Array<Feature>, export engines: Array<Line>, export own: Line, export racks: Array<Rack>, export doors: Array<Door> }
+export type HomePage = {
+    export opening: Line,
+    export groups: Array<Feature>,
+    export engines: Array<Line>,
+    export own: Line,
+    export racks: Array<Rack>,
+    export doors: Array<Door>,
+}
 
 /// A group of key features: what it shows, and links. `label` is its name, `hue` its colour
 /// in degrees, and `text` Markdown.
-export type Feature = { export id: Line, export label: Line, export hue: Hue, export heading: Line, export text: Line, export shows: Shows, export items: Array<Door> }
+export type Feature = {
+    export id: Line,
+    export label: Line,
+    export hue: Hue,
+    export heading: Line,
+    export text: Line,
+    export shows: Shows,
+    export items: Array<Door>,
+}
 
 export type Hue = Int64 where 0 <= value < 360
 
@@ -79,9 +140,23 @@ export type Charted = {}
 
 /// A tab with a program and a drawing of it. `note` is Markdown, and empty for a program
 /// with words of its own.
-export type Try = { export label: Line, export code: Shown, export note: String, export drawing: Drawing }
+export type Try = {
+    export label: Line,
+    export code: Shown,
+    export note: String,
+    export drawing: Drawing,
+}
 
-export type Drawing = Bare | Gate | Columns | Odds | Figures | Board | Lanes | Parsed | Browser | Grid
+export type Drawing = Bare
+    | Gate
+    | Columns
+    | Odds
+    | Figures
+    | Board
+    | Lanes
+    | Parsed
+    | Browser
+    | Grid
 
 /// No drawing: the program itself moves.
 export type Bare = {}
@@ -140,7 +215,13 @@ export type Moving = "owned" | "watched"
 /// The program stands at the line that starts with `at`, after it printed `printed` lines.
 /// `tag` stands behind the line that starts with `by`, and is empty if there is none.
 /// `note` is Markdown.
-export type Step = { export at: Line, export printed: Count, export tag: String, export by: Line, export note: Line }
+export type Step = {
+    export at: Line,
+    export printed: Count,
+    export tag: String,
+    export by: Line,
+    export note: Line,
+}
 
 /// A program of `site/home/` with the marks an editor shows in it, recorded beside it in
 /// `.marks.json`.
@@ -164,17 +245,35 @@ export type Door = { export label: Line, export text: String, export path: Path 
 
 /// `site/bench.von`: the record the page reads, the file of every record, the engines
 /// and the programs.
-export type BenchPage = { export record: Line, export history: Line, export engines: Array<Engine>, export groups: Array<BenchGroup> }
+export type BenchPage = {
+    export record: Line,
+    export history: Line,
+    export engines: Array<Engine>,
+    export groups: Array<BenchGroup>,
+}
 
 export type Engine = { export key: Line, export name: Line, export tone: Line }
 
 /// Programs of one origin, under a heading of their own. `id` is the section's anchor.
 /// `credit` says who wrote them and under which licence, and links to `source`.
-export type BenchGroup = { export id: Line, export name: Line, export intro: Line, export credit: Line, export source: Line, export programs: Array<BenchProgram> }
+export type BenchGroup = {
+    export id: Line,
+    export name: Line,
+    export intro: Line,
+    export credit: Line,
+    export source: Line,
+    export programs: Array<BenchProgram>,
+}
 
 /// `page` is where its origin describes it. `cause` says why Vyrn is off the engine it is
 /// held against, under `label`; both are empty when there is nothing to explain.
-export type BenchProgram = { export key: Line, export name: Line, export page: Line, export label: String, export cause: String }
+export type BenchProgram = {
+    export key: Line,
+    export name: Line,
+    export page: Line,
+    export label: String,
+    export cause: String,
+}
 
 /// `site/pictures.von`: the pictures of the documentation. A page shows one with a link to
 /// `pictures.von#<id>`, whose label is the caption.
@@ -216,6 +315,10 @@ export type Stores = { export rows: Array<Store> }
 
 /// `cells` are the parts inside the variable. A part of `blocks` is reached from the block
 /// before it, and the first from the variable. Every cell is Markdown.
-export type Store = { export name: Line, export cells: Array<Line>, export blocks: Array<HeapBlock> }
+export type Store = {
+    export name: Line,
+    export cells: Array<Line>,
+    export blocks: Array<HeapBlock>,
+}
 
 export type HeapBlock = { export cells: Array<Line> }

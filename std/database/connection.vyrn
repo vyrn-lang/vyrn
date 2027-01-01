@@ -42,13 +42,23 @@ impl Wire for TlsConnection {
 
 /// Connects to `port` of `host`, or to the Unix socket at `host` if that is a
 /// path.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn openWire(host: String, port: Int64) -> Result<any Wire, NetError> {
-    let c = if host.startsWith("/") { await Connection.openPath(host) } else { await Connection.open(host, port) }
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn openWire(
+    host: String,
+    port: Int64,
+) -> Result<any Wire, NetError> {
+    let c = if host.startsWith("/") {
+        await Connection.openPath(host)
+    } else {
+        await Connection.open(host, port)
+    }
     return Ok(c?)
 }
 
 /// What a server sent: `bytes` holds it, read up to `at`.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Inbox = { export bytes: Array<UInt8>, export at: Int64 }
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Inbox = {
+    export bytes: Array<UInt8>,
+    export at: Int64,
+}
 
 impl Inbox {
     fn empty() -> Inbox {
@@ -74,12 +84,18 @@ impl Inbox {
 }
 
 /// The bytes of `b` from `from` to `to` as text, or "" if the bytes are not UTF-8.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn textOf(b: Array<UInt8>, from: Int64, to: Int64) -> String {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn textOf(
+    b: Array<UInt8>,
+    from: Int64,
+    to: Int64,
+) -> String {
     return String.fromBytesOr(b.slice(from, to), "")
 }
 
 /// Whether `host` is this machine, or the path of a Unix socket.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn isLocal(host: String) -> Bool {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn isLocal(
+    host: String,
+) -> Bool {
     return host == "localhost" || host == "::1" || host.startsWith("127.") || host.startsWith("/")
 }
 
@@ -98,7 +114,10 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 /// How a connection to `host` is encrypted if the address says `mode`, in the
 /// words of PostgreSQL or of MySQL, or `None` if it says something else. With
 /// no mode, only a connection to this machine is not.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn encryptedBy(mode: String, host: String) -> Option<Encrypted> {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn encryptedBy(
+    mode: String,
+    host: String,
+) -> Option<Encrypted> {
     if host.startsWith("/") {
         return Some("never")
     }
@@ -112,7 +131,10 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 }
 
 /// Reads `address`, whose scheme is one of `schemes`, or says what is wrong.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn parseAddress(address: String, schemes: Array<String>) -> Result<Address, String> {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn parseAddress(
+    address: String,
+    schemes: Array<String>,
+) -> Result<Address, String> {
     let sep = address.indexOf("://") ?? 0
     let scheme = address.substring(0, sep)
     if !schemes.includes(scheme) {
@@ -147,7 +169,11 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     return Ok(Address {
         scheme: scheme,
         user: unescaped(login.substring(0, colon))?,
-        password: if colon < login.byteLength { unescaped(login.substring(colon + 1))? } else { "" },
+        password: if colon < login.byteLength {
+            unescaped(login.substring(colon + 1))?
+        } else {
+            ""
+        },
         host: if bracketed { host.substring(1, host.byteLength - 1) } else { unescaped(host)? },
         port: port,
         path: if slash < main.byteLength { unescaped(main.substring(slash + 1))? } else { "" },
@@ -166,7 +192,10 @@ fn unescaped(s: String) -> Result<String, String> {
 }
 
 /// Whether a connection is encrypted: never, where the server can, or always.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Encrypted = "never" | "possible" | "always"
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Encrypted =
+    "never"
+        | "possible"
+        | "always"
 
 /// Where a database is and who asks.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Place = {
@@ -193,7 +222,10 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 
 /// Why no connection was made: the server's code, or "" if no server
 /// answered.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Fault = { export code: String, export why: String }
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Fault = {
+    export code: String,
+    export why: String,
+}
 
 /// A database whose connections a pool keeps.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" protocol Speaks {
@@ -211,13 +243,18 @@ type Pool = { place: Result<Place, String>, seats: Permits, idle: Array<Line>, c
 let mut pools: Array<Pool> = []
 
 /// A pool of at most `most` connections to `place`, by its number.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn newPool(place: consume Result<Place, String>, most: Int64 where value >= 1) -> Int64 {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn newPool(
+    place: consume Result<Place, String>,
+    most: Int64 where value >= 1,
+) -> Int64 {
     pools.push(Pool { place: place, seats: permits(most), idle: [], closed: false })
     return pools.length - 1
 }
 
 /// Waits until `pool` may open one more connection.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn seatIn(pool: Int64) -> Result<Permit, Fault> {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn seatIn(
+    pool: Int64,
+) -> Result<Permit, Fault> {
     if pools[pool].closed {
         return Err(Fault { code: "", why: "the database was closed" })
     }
@@ -232,7 +269,10 @@ fn restLimit() -> Duration {
 
 /// Takes a connection of `db` that works, or makes one. The caller holds a
 /// permit. `me` is `db`, for the task that connects.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn lineOf<S: Speaks>(db: S, me: consume S) -> Result<Line, Fault> {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn lineOf<S: Speaks>(
+    db: S,
+    me: consume S,
+) -> Result<Line, Fault> {
     let pool = db.pool()
     while pools[pool].idle.length > 0 {
         let Some(l) = pools[pool].idle.pop() else {
@@ -250,7 +290,10 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 }
 
 /// A new connection to `db`, which its pool does not know.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn enterApart<S: Speaks>(db: S, me: consume S) -> Result<Line, Fault> {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn enterApart<S: Speaks>(
+    db: S,
+    me: consume S,
+) -> Result<Line, Fault> {
     let place = placeOf(db.pool())?
     let site = "\{place.host}:\{place.port}"
     return match await timeout(Duration.seconds(10), fork me.enter(place)) {
@@ -260,12 +303,18 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 }
 
 fn placeOf(pool: Int64) -> Result<Place, Fault> {
-    return match pools[pool].place { Ok(p) => Ok(p.copy()), Err(why) => Err(Fault { code: "", why: why.copy() }) }
+    return match pools[pool].place {
+        Ok(p) => Ok(p.copy()),
+        Err(why) => Err(Fault { code: "", why: why.copy() }),
+    }
 }
 
 /// Keeps `line` for the next query, unless its last answer was cut off or it is
 /// in the middle of something.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn keep(pool: Int64, line: consume Line) {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn keep(
+    pool: Int64,
+    line: consume Line,
+) {
     if line.state == 'I' && !pools[pool].closed {
         let mut l = line
         l.used = monotonic()
@@ -275,7 +324,9 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 
 /// Closes the connections that no query uses, and each other one when its query
 /// ends. A query after it is refused.
-export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn closePool(pool: Int64) {
+export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn closePool(
+    pool: Int64,
+) {
     pools[pool].closed = true
     pools[pool].idle.clear()
 }
@@ -288,7 +339,10 @@ fn shown(address: String) -> String {
 }
 
 test "an address is read part by part" {
-    assertEq(shown("db://ada:p%40ss:w@db.example:6000/app?y&x=1%2F2"), "db|ada|p@ss:w|db.example|6000|app|1/2")
+    assertEq(
+        shown("db://ada:p%40ss:w@db.example:6000/app?y&x=1%2F2"),
+        "db|ada|p@ss:w|db.example|6000|app|1/2",
+    )
     assertEq(shown("dbs://[::1]"), "dbs|||::1|0||")
     assertEq(shown("db://:secret@[::1]:7/3"), "db||secret|::1|7|3|")
     assertEq(shown("db://h:x/app"), "the address has no port number after its `:`")

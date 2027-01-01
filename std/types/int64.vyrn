@@ -37,7 +37,7 @@ export intrinsic type Int64
 
 /// A signed integer of `N` bits: `Int<64>` is `Int64`.
 export intrinsic type Int<N: UInt32>
-where N == 8 || N == 16 || N == 32 || N == 64
+    where N == 8 || N == 16 || N == 32 || N == 64
 
 /// The methods of every signed integer, each at the operand's size.
 impl<N: UInt32> Int<N> {

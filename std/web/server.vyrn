@@ -30,12 +30,20 @@
 import { Duration } from "std/time/duration"
 import { args } from "std/env"
 import { Request, Response } from "std/http"
-import { CloseCode, RequestHead, Refused, foreign, headEnd, headLimit, headTooLarge, malformed, parseHead, part, responseBytes, streamBytes } from "std/web/http-messages"
+import {
+    CloseCode, RequestHead, Refused, foreign, headEnd, headLimit, headTooLarge, malformed,
+    parseHead, part, responseBytes, streamBytes,
+} from "std/web/http-messages"
 import { NetError, askSocket, lookupHost, netReply } from "std/sockets"
 import { Fields, field, fieldBytes, fieldText } from "std/runtime/host-fields"
-import { ClientAddress, answerBegin, answerClient, answerEnd, answerNext, answerStreams } from "std/web/stream-answer"
+import {
+    ClientAddress, answerBegin, answerClient, answerEnd, answerNext, answerStreams,
+} from "std/web/stream-answer"
 import { exit, stopSignal } from "std/process"
-import { WebSocket, asksSocket, closeSockets, dropOpening, runTalk, socketBegin, socketEnd, socketGone, socketHears, socketSays, socketsBeat } from "std/web/websocket"
+import {
+    WebSocket, asksSocket, closeSockets, dropOpening, runTalk, socketBegin, socketEnd, socketGone,
+    socketHears, socketSays, socketsBeat,
+} from "std/web/websocket"
 import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
 import { print, printError } from "std/io"
 import { stringFromBytes } from "std/text"
@@ -65,18 +73,40 @@ export type Limits = {
 /// idle connection, since a proxy in front often keeps one for 60, and 10 for the
 /// stop.
 export fn usualLimits() -> Limits {
-    return Limits { body: 8388608, request: Duration.seconds(30), idle: Duration.seconds(65), stop: Duration.seconds(10) }
+    return Limits {
+        body: 8388608,
+        request: Duration.seconds(30),
+        idle: Duration.seconds(65),
+        stop: Duration.seconds(10),
+    }
 }
 
 /// What the server knows for every connection: the handler, its limits, whether
 /// only this machine reaches it, whether the host answers some requests itself,
 /// and what the host appends to each HTML page, "" for nothing. Only `vyrn dev`
 /// does either.
-type Server = { run: fn(Request) -> Response, limits: Limits, local: Bool, front: Bool, tail: String }
+type Server = {
+    run: fn(Request) -> Response,
+    limits: Limits,
+    local: Bool,
+    front: Bool,
+    tail: String,
+}
 
 /// The server of this program. It is module state because a task that `fork`
 /// starts takes no function value.
-let mut server: Server = Server { run: req -> Response.bytes(503, "", []), limits: Limits { body: 0, request: Duration.nanos(0), idle: Duration.nanos(0), stop: Duration.nanos(0) }, local: true, front: false, tail: "" }
+let mut server: Server = Server {
+    run: req -> Response.bytes(503, "", []),
+    limits: Limits {
+        body: 0,
+        request: Duration.nanos(0),
+        idle: Duration.nanos(0),
+        stop: Duration.nanos(0),
+    },
+    local: true,
+    front: false,
+    tail: "",
+}
 
 /// A connection: the client's address, the task that reads and answers its
 /// requests, whether that one waits for the next request, and the task that runs
@@ -124,14 +154,23 @@ export fn serverStats() -> ServerStats {
             active = if h.handler != 0 { active + 1 } else { active }
         }
     }
-    return ServerStats { connections: held.length, active: active, answered: answered.copy(), handled: handled, time: spent.copy() }
+    return ServerStats {
+        connections: held.length,
+        active: active,
+        answered: answered.copy(),
+        handled: handled,
+        time: spent.copy(),
+    }
 }
 
 /// The bytes that came on connection `c`: none once the client sends no more.
 /// `begins` says that they are a request's first, which the host counts and
 /// answers itself if a rebuild ends this server before it does.
 fn receive(c: consume String, begins: Bool) -> Array<UInt8> {
-    let f = await askSocket(field("read") + field(c) + field(""), bytes(if begins { "request" } else { "" }))
+    let f = await askSocket(
+        field("read") + field(c) + field(""),
+        bytes(if begins { "request" } else { "" }),
+    )
     return if fieldText(f, 0) == "ok" { fieldBytes(f, 1) } else { [] }
 }
 
@@ -163,7 +202,11 @@ export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
 /// `serve` with limits of the program's own, such as a larger body for uploads. A
 /// limit of no time for a request or an idle connection is refused as an address
 /// it cannot listen at is.
-export fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64 {
+export fn serveWithin(
+    handler: consume fn(Request) -> Response,
+    at: Listen,
+    limits: Limits,
+) -> Int64 {
     let none = Duration.nanos(0)
     if limits.request <= none || limits.idle <= none {
         printError("error: a server's limits `request` and `idle` must be longer than \{none}")
@@ -183,7 +226,13 @@ export fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limi
 /// program is asked to stop.
 fn answerAll(handler: consume fn(Request) -> Response, at: Listen, limits: Limits, on: Fields) {
     let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
-    server = Server { run: handler, limits: limits.copy(), local: local, front: fieldText(on, 3) == "front", tail: fieldText(on, 4) }
+    server = Server {
+        run: handler,
+        limits: limits.copy(),
+        local: local,
+        front: fieldText(on, 3) == "front",
+        tail: fieldText(on, 4),
+    }
     if fieldText(on, 3) == "" {
         printError("listening on http://\{at.host}:\{fieldText(on, 2)}")
     }
@@ -204,7 +253,10 @@ fn accepting(door: consume String) {
     while true {
         let c = await askSocket(field("accept"), bytes(door))
         if fieldText(c, 0) == "ok" {
-            let t = fork connection(fieldText(c, 1), ClientAddress { host: fieldText(c, 2), port: Int64.parse(fieldText(c, 3)) ?? 0 })
+            let t = fork connection(
+                fieldText(c, 1),
+                ClientAddress { host: fieldText(c, 2), port: Int64.parse(fieldText(c, 3)) ?? 0 },
+            )
             drop t
         }
     }
@@ -264,8 +316,17 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
     match parseServe(argv) {
         Valid(s) => {
             let usual = usualLimits()
-            let limits = Limits { body: s.maxBody ?? usual.body, request: usual.request.copy(), idle: usual.idle.copy(), stop: usual.stop.copy() }
-            let code = await serveWithin(handler, Listen { host: consume s.host ?? "127.0.0.1", port: s.port ?? 8080 }, limits)
+            let limits = Limits {
+                body: s.maxBody ?? usual.body,
+                request: usual.request.copy(),
+                idle: usual.idle.copy(),
+                stop: usual.stop.copy(),
+            }
+            let code = await serveWithin(
+                handler,
+                Listen { host: consume s.host ?? "127.0.0.1", port: s.port ?? 8080 },
+                limits,
+            )
             // The program is the server: a task a handler left running ends with it.
             exit(code)
         }
@@ -313,14 +374,24 @@ fn connection(c: consume String, client: consume ClientAddress) {
 /// for the next one if `idle`.
 fn talks(c: String, idle: Bool) {
     if let Some(h) = held[c] {
-        held[c.copy()] = Held { client: h.client.copy(), talk: runningTask(), idle: idle, handler: 0 }
+        held[c.copy()] = Held {
+            client: h.client.copy(),
+            talk: runningTask(),
+            idle: idle,
+            handler: 0,
+        }
     }
 }
 
 /// Reads the next request of connection `c`, which starts with the bytes `sent`,
 /// and answers it. The client has `limit` to start one. Answers
 /// the bytes that came after the request, or `None` if the connection ends.
-fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Duration) -> Option<Array<UInt8>> {
+fn converse(
+    c: consume String,
+    id: Int64,
+    sent: consume Array<UInt8>,
+    limit: Duration,
+) -> Option<Array<UInt8>> {
     let mut first = sent
     talks(c, first.length == 0)
     if first.length == 0 {
@@ -340,7 +411,10 @@ fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Dur
             },
             Err(r) => {
                 answers("\{r.method} \{r.path} ->", r.status, "")
-                await send(c, responseBytes(Response.text(r.status, "text/plain", r.why), "GET", false))
+                await send(
+                    c,
+                    responseBytes(Response.text(r.status, "text/plain", r.why), "GET", false),
+                )
             },
         }
     }
@@ -383,7 +457,12 @@ fn readRequest(c: consume String, sent: consume Array<UInt8>) -> Result<Whole, R
 fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Whole, Refused> {
     return match parseHead(text) {
         Ok(head) => if head.length > server.limits.body {
-            Err(Refused { status: 413, why: "request body too large", method: head.method.copy(), path: head.path.copy() })
+            Err(Refused {
+                status: 413,
+                why: "request body too large",
+                method: head.method.copy(),
+                path: head.path.copy(),
+            })
         } else {
             await readRest(c, head, b, at)
         },
@@ -392,13 +471,19 @@ fn readBody(c: String, text: String, b: Array<UInt8>, at: Int64) -> Result<Whole
 }
 
 /// The request of `head`, whose body starts at byte `at` of `b`.
-fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) -> Result<Whole, Refused> {
+fn readRest(
+    c: String,
+    head: consume RequestHead,
+    b: Array<UInt8>,
+    at: Int64,
+) -> Result<Whole, Refused> {
     let end = if b.length - at < head.length { b.length } else { at + head.length }
     let mut body = part(b, at, end)
     let mut rest = part(b, end, b.length)
     // A client that asks first sends no body until it hears this (RFC 9110,
     // section 10.1.1).
-    if body.length < head.length && (head.headers["expect"] ?? "").toAsciiLower() == "100-continue" {
+    if body.length < head.length
+            && (head.headers["expect"] ?? "").toAsciiLower() == "100-continue" {
         await send(c, bytes("HTTP/1.1 100 Continue\r\n\r\n"))
     }
     while body.length < head.length {
@@ -414,14 +499,28 @@ fn readRest(c: String, head: consume RequestHead, b: Array<UInt8>, at: Int64) ->
             body.append(more)
         }
     }
-    return Ok(Whole { request: Request { method: consume head.method, path: consume head.path, headers: consume head.headers, body: body }, keeps: head.keeps, rest: rest })
+    return Ok(Whole {
+        request: Request {
+            method: consume head.method,
+            path: consume head.path,
+            headers: consume head.headers,
+            body: body,
+        },
+        keeps: head.keeps,
+        rest: rest,
+    })
 }
 
 /// The running task runs the program's code for request `id` of connection `c`.
 fn handles(c: String, id: Int64) {
     if let Some(h) = held[c] {
         answerBegin(id, h.client)
-        held[c.copy()] = Held { client: h.client.copy(), talk: h.talk, idle: false, handler: runningTask() }
+        held[c.copy()] = Held {
+            client: h.client.copy(),
+            talk: h.talk,
+            idle: false,
+            handler: runningTask(),
+        }
     }
 }
 
@@ -463,7 +562,15 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     if server.local {
         if let Some(why) = foreign(req.headers) {
             answers(line, 403, " (\{why})")
-            return await send(c, responseBytes(Response.text(403, "text/plain", "cross-origin request refused"), method, keeps)) && keeps
+            return await send(
+                c,
+                responseBytes(
+                    Response.text(403, "text/plain", "cross-origin request refused"),
+                    method,
+                    keeps,
+                ),
+            )
+                && keeps
         }
     }
     if server.front {
@@ -472,7 +579,11 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
             return false
         }
         if fieldText(f, 0) == "ok" {
-            let r = Response.bytes(Int64.parse(fieldText(f, 1)) ?? 500, fieldText(f, 2), fieldBytes(f, 3))
+            let r = Response.bytes(
+                Int64.parse(fieldText(f, 1)) ?? 500,
+                fieldText(f, 2),
+                fieldBytes(f, 3),
+            )
             answers(line, r.status, " (static)")
             return await send(c, responseBytes(tailed(r, server.tail), method, keeps)) && keeps
         }
@@ -482,7 +593,10 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
     let got = await settled(t)
     handled = handled + 1
     spent = spent + monotonic() - from
-    let by = match held[c] { Some(h) => h.handler, None => 0 }
+    let by = match held[c] {
+        Some(h) => h.handler,
+        None => 0,
+    }
     talks(c, false)
     let stays = keeps && !stopping
     if let Some(r) = got {
@@ -500,7 +614,11 @@ fn respond(c: String, id: Int64, req: consume Request, keeps: Bool) -> Bool {
         answers(line, r.status, "")
         return await send(c, responseBytes(tailed(r, server.tail), method, stays)) && stays
     }
-    let failed = if stopping { Response.text(503, "text/plain", "the server stopped") } else { Response.text(500, "text/plain", "internal error") }
+    let failed = if stopping {
+        Response.text(503, "text/plain", "the server stopped")
+    } else {
+        Response.text(500, "text/plain", "internal error")
+    }
     answers(line, failed.status, "")
     return await send(c, responseBytes(failed, method, stays)) && stays
 }
@@ -571,7 +689,10 @@ fn socket(c: String, id: Int64, by: Int64, r: Response) {
     let mouth = fork says(c.copy(), client.copy())
     let t = fork speaks(c.copy(), id, by, client.copy())
     let ended = await settled(t)
-    client.close(match ended { Some(_) => code, None => 1011 })
+    client.close(match ended {
+        Some(_) => code,
+        None => 1011,
+    })
     // A client that takes nothing more is not waited for.
     await timeout(server.limits.stop, mouth)
     cancel(ears)

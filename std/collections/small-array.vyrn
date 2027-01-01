@@ -13,6 +13,7 @@ export type SmallArray<T, N: UInt32> = { near: BoundedArray<T, N>, far: Array<T>
 /// `let xs: SmallArray<Int64, 4> = [1, 2]`.
 impl<T, N: UInt32> FromItems for SmallArray<T, N> {
     type Item = T
+
     fn fromItems<M: UInt32>(items: consume Array<T, M>) -> SmallArray<T, N> {
         if M <= N {
             return SmallArray { near: bounded(items), far: [] }
@@ -38,6 +39,7 @@ impl<T, N: UInt32> Iterate for SmallArray<T, N> {
     fn size(self) -> Int64 {
         return if self.far.length == 0 { self.near.length } else { self.far.length }
     }
+
     fn nth(self, i: Int64) -> read T {
         return if self.far.length == 0 { self.near[i] } else { self.far[i] }
     }

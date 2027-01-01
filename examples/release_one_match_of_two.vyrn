@@ -18,7 +18,11 @@ fn made(i: Int64) -> Part {
 
 fn kind(p: consume Part, ask: Bool) -> String {
     let said = if ask {
-        match p { Maybe(_) => "maybe", Named(_) => "named", Empty => "empty" }
+        match p {
+            Maybe(_) => "maybe",
+            Named(_) => "named",
+            Empty => "empty",
+        }
     } else {
         "not asked"
     }

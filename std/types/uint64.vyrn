@@ -9,7 +9,7 @@ export intrinsic type UInt64
 
 /// An unsigned integer of `N` bits: `UInt<64>` is `UInt64`.
 export intrinsic type UInt<N: UInt32>
-where N == 8 || N == 16 || N == 32 || N == 64
+    where N == 8 || N == 16 || N == 32 || N == 64
 
 impl UInt64 {
     /// `s` as a decimal number: digits and nothing else. `None` for any other

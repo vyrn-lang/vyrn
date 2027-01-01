@@ -321,7 +321,12 @@ fn markLast(lines: modify Array<String>, whole: Bool) {
 /// The changes from the text `before` to the text `after` of the file `name`, with `around`
 /// lines before and after each. A file with no text before is new, and one with none after
 /// is deleted.
-export fn fileDiff(name: String, before: String, after: String, around: Int64 where value >= 0 = 3) -> FileDiff {
+export fn fileDiff(
+    name: String,
+    before: String,
+    after: String,
+    around: Int64 where value >= 0 = 3,
+) -> FileDiff {
     let mut oldLines = linesOf(before)
     let mut newLines = linesOf(after)
     let oldCut = isCut(before)
@@ -337,9 +342,28 @@ export fn fileDiff(name: String, before: String, after: String, around: Int64 wh
         oldLines = linesOf(before)
         newLines = linesOf(after)
     }
-    let change: FileChange = if before == after { "same" } else if before == "" { "added" } else if after == "" { "deleted" } else { "modified" }
+    let change: FileChange = if before == after {
+        "same"
+    } else if before == "" {
+        "added"
+    } else if after == "" {
+        "deleted"
+    } else {
+        "modified"
+    }
     let hunks = hunksOf(rows, around)
-    return FileDiff { name: name.copy(), was: name.copy(), change: change, binary: false, oldLines: oldLines, newLines: newLines, oldCut: oldCut, newCut: newCut, rows: rows, hunks: hunks }
+    return FileDiff {
+        name: name.copy(),
+        was: name.copy(),
+        change: change,
+        binary: false,
+        oldLines: oldLines,
+        newLines: newLines,
+        oldCut: oldCut,
+        newCut: newCut,
+        rows: rows,
+        hunks: hunks,
+    }
 }
 
 /// The hunks of `rows`: each change with `around` rows before and after it. Two that touch are one.
@@ -354,7 +378,14 @@ export fn hunksOf(rows: Array<DiffRow>, around: Int64 where value >= 0) -> Array
             if out.length > 0 && from == end {
                 out[out.length - 1].to = to
             } else {
-                out.push(Hunk { from: from, to: to, oldFirst: rows[from].old + 1, newFirst: rows[from].new + 1, skipped: from - end, heading: "" })
+                out.push(Hunk {
+                    from: from,
+                    to: to,
+                    oldFirst: rows[from].old + 1,
+                    newFirst: rows[from].new + 1,
+                    skipped: from - end,
+                    heading: "",
+                })
             }
             end = to
         }
@@ -392,7 +423,10 @@ export fn splitRows(d: FileDiff, h: Hunk) -> Array<SplitRow> {
             }
             let mut n = 0
             while gone + n < new || new + n < i {
-                out.push(SplitRow { left: if gone + n < new { gone + n } else { 0 - 1 }, right: if new + n < i { new + n } else { 0 - 1 } })
+                out.push(SplitRow {
+                    left: if gone + n < new { gone + n } else { 0 - 1 },
+                    right: if new + n < i { new + n } else { 0 - 1 },
+                })
                 n = n + 1
             }
         }
@@ -426,7 +460,11 @@ export fn withoutHunk(d: FileDiff, h: Hunk) -> String {
 export type WordMarks = { export old: Array<Mark>, export new: Array<Mark> }
 
 fn isWordByte(b: UInt8) -> Bool {
-    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128
+    return (b >= 'a' && b <= 'z')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= '0' && b <= '9')
+        || b == '_'
+        || b >= 128
 }
 
 /// The words of `s`, its runs of blanks, and each other byte alone.
@@ -491,7 +529,11 @@ fn marksOf(words: Array<String>, changed: Array<Bool>) -> Array<Mark> {
         let next = at + w.byteLength
         if changed[i] {
             let last = out.length - 1
-            let joins = last >= 0 && (out[last].stop == at || i > 0 && words[i - 1].startsWith(" ") && out[last].stop == at - words[i - 1].byteLength)
+            let joins = last >= 0
+                && (out[last].stop == at
+                    || i > 0
+                        && words[i - 1].startsWith(" ")
+                        && out[last].stop == at - words[i - 1].byteLength)
             if joins {
                 out[last].stop = next
             } else {
@@ -522,22 +564,41 @@ export fn patchText(d: FileDiff) -> String {
             let r = d.rows[i]
             old = old + if r.sign == '+' { 0 } else { 1 }
             new = new + if r.sign == '-' { 0 } else { 1 }
-            body = body + if r.sign == '-' { "-" + d.oldLines[r.old] } else if r.sign == '+' { "+" + d.newLines[r.new] } else { " " + d.newLines[r.new] } + "\n"
-            let cut = if r.sign == '-' { d.oldCut && r.old == d.oldLines.length - 1 } else { d.newCut && r.new == d.newLines.length - 1 }
+            body = body
+                + if r.sign == '-' {
+                    "-" + d.oldLines[r.old]
+                } else if r.sign == '+' {
+                    "+" + d.newLines[r.new]
+                } else {
+                    " " + d.newLines[r.new]
+                }
+                + "\n"
+            let cut = if r.sign == '-' {
+                d.oldCut && r.old == d.oldLines.length - 1
+            } else {
+                d.newCut && r.new == d.newLines.length - 1
+            }
             if cut {
                 body = body + "\\ No newline at end of file\n"
             }
             i = i + 1
         }
         let heading = if h.heading == "" { "" } else { " " + h.heading }
-        out = out + "@@ -" + patchPlace(h.oldFirst, old) + " +" + patchPlace(h.newFirst, new) + " @@" + heading + "\n" + body
+        out = out + "@@ -" + patchPlace(h.oldFirst, old) + " +" + patchPlace(h.newFirst, new)
+            + " @@" + heading + "\n" + body
     }
     return out
 }
 
 /// Where a side of a hunk stands: `3,7`, `3` for one line, and the line before for none.
 fn patchPlace(first: Int64, count: Int64) -> String {
-    return if count == 1 { "\{first}" } else if count == 0 { "\{first - 1},0" } else { "\{first},\{count}" }
+    return if count == 1 {
+        "\{first}"
+    } else if count == 0 {
+        "\{first - 1},0"
+    } else {
+        "\{first},\{count}"
+    }
 }
 
 /// The numbers after `mark` in a hunk's line, `-3,7` as 3 and 7, or None.
@@ -546,7 +607,11 @@ fn placeOf(line: String, mark: String) -> Option<Mark> {
         let rest = line.substring(at + 2, line.byteLength)
         let word = rest.substring(0, rest.indexOf(" ") ?? rest.byteLength)
         let comma = word.indexOf(",") ?? word.byteLength
-        let count = if comma < word.byteLength { word.substring(comma + 1, word.byteLength) } else { "1" }
+        let count = if comma < word.byteLength {
+            word.substring(comma + 1, word.byteLength)
+        } else {
+            "1"
+        }
         if let Some(first) = Int64.parse(word.substring(0, comma)) {
             if let Some(n) = Int64.parse(count) {
                 return Some(Mark { start: if n == 0 { first + 1 } else { first }, stop: n })
@@ -560,7 +625,11 @@ fn placeOf(line: String, mark: String) -> Option<Mark> {
 fn patchName(line: String) -> String {
     let rest = line.substring(4, line.byteLength)
     let name = unquoted(rest.substring(0, rest.indexOf("\t") ?? rest.byteLength).trimEnd())
-    return if name.startsWith("a/") || name.startsWith("b/") { name.substring(2, name.byteLength) } else { name }
+    return if name.startsWith("a/") || name.startsWith("b/") {
+        name.substring(2, name.byteLength)
+    } else {
+        name
+    }
 }
 
 /// A name git put in quotes, without them. In quotes, git writes a byte of a letter such as
@@ -580,7 +649,10 @@ fn unquoted(name: String) -> String {
         }
         let b = name[i + 1]
         if b >= '0' && b <= '3' && i + 3 < stop {
-            out.push(UInt8((Int64(b) - 48) * 64 + (Int64(name[i + 2]) - 48 & 7) * 8 + (Int64(name[i + 3]) - 48 & 7)))
+            out.push(UInt8(
+                (Int64(b) - 48) * 64 + (Int64(name[i + 2]) - 48 & 7) * 8
+                    + (Int64(name[i + 3]) - 48 & 7),
+            ))
             i = i + 4
         } else {
             out.push(if b == 't' { 9 } else if b == 'n' { 10 } else { b })
@@ -591,7 +663,18 @@ fn unquoted(name: String) -> String {
 }
 
 fn noDiff(name: String) -> FileDiff {
-    return FileDiff { name: name.copy(), was: name.copy(), change: "modified", binary: false, oldLines: [], newLines: [], oldCut: false, newCut: false, rows: [], hunks: [] }
+    return FileDiff {
+        name: name.copy(),
+        was: name.copy(),
+        change: "modified",
+        binary: false,
+        oldLines: [],
+        newLines: [],
+        oldCut: false,
+        newCut: false,
+        rows: [],
+        hunks: [],
+    }
 }
 
 /// The name in `diff --git a/x b/x`, which names a file whose patch has no `+++` line.
@@ -619,7 +702,11 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
     let mut git = false
     let mut before = ""
     for raw in text.split("\n") {
-        let line = if raw.endsWith("\r") { raw.substring(0, raw.byteLength - 1) } else { raw.copy() }
+        let line = if raw.endsWith("\r") {
+            raw.substring(0, raw.byteLength - 1)
+        } else {
+            raw.copy()
+        }
         if line.startsWith("\\ ") && d.rows.length > 0 {
             let sign = d.rows[d.rows.length - 1].sign
             d.oldCut = d.oldCut || sign != '+'
@@ -691,7 +778,14 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                         let rest = line.substring(3, line.byteLength)
                         let end = rest.indexOf("@@") ?? rest.byteLength - 2
                         let at = d.rows.length
-                        d.hunks.push(Hunk { from: at, to: at, oldFirst: a.start, newFirst: b.start, skipped: a.start - next, heading: rest.substring(end + 2, rest.byteLength).trim() })
+                        d.hunks.push(Hunk {
+                            from: at,
+                            to: at,
+                            oldFirst: a.start,
+                            newFirst: b.start,
+                            skipped: a.start - next,
+                            heading: rest.substring(end + 2, rest.byteLength).trim(),
+                        })
                         next = a.start + a.stop
                         old = a.stop
                         new = b.stop
@@ -739,7 +833,13 @@ fn wrongIn(d: FileDiff, before: String, after: String) -> String {
             return "a row pairs two lines that differ"
         }
     }
-    return if String.join(a, "\n") != String.join(d.oldLines, "\n") { "the old text" } else if String.join(b, "\n") != String.join(d.newLines, "\n") { "the new text" } else { "" }
+    return if String.join(a, "\n") != String.join(d.oldLines, "\n") {
+        "the old text"
+    } else if String.join(b, "\n") != String.join(d.newLines, "\n") {
+        "the new text"
+    } else {
+        ""
+    }
 }
 
 fn signs(before: String, after: String) -> String {
@@ -844,7 +944,10 @@ test "a newline at the end of a text is part of its last line" {
     assertEq(d.hunks.length, 2)
     assertEq(withoutHunk(d, d.hunks[0]), "a\nb\nc\nd\n")
     assertEq(withoutHunk(d, d.hunks[1]), "x\nb\nc\nd")
-    assertEq(patchText(d), "--- a/t\n+++ b/t\n@@ -1 +1 @@\n-a\n+x\n@@ -4 +4 @@\n-d\n\\ No newline at end of file\n+d\n")
+    assertEq(
+        patchText(d),
+        "--- a/t\n+++ b/t\n@@ -1 +1 @@\n-a\n+x\n@@ -4 +4 @@\n-d\n\\ No newline at end of file\n+d\n",
+    )
     let read = patchFiles(patchText(d))
     assertEq(read[0].oldCut && !read[0].newCut, true)
     assertEq(patchText(read[0]), patchText(d))
@@ -868,9 +971,18 @@ fn words(a: String, b: String) -> String {
 }
 
 test "a changed line marks its words, and one that shares little marks none" {
-    assertEq(words("function getZig() {", "function getRust() {"), "function [getZig]() { > function [getRust]() {")
-    assertEq(words("say a b now please", "say c d now please"), "say [a b] now please > say [c d] now please")
-    assertEq(words("completely other", "nothing alike at all"), "completely other > nothing alike at all")
+    assertEq(
+        words("function getZig() {", "function getRust() {"),
+        "function [getZig]() { > function [getRust]() {",
+    )
+    assertEq(
+        words("say a b now please", "say c d now please"),
+        "say [a b] now please > say [c d] now please",
+    )
+    assertEq(
+        words("completely other", "nothing alike at all"),
+        "completely other > nothing alike at all",
+    )
     assertEq(words("", "x"), " > x")
 }
 
@@ -884,21 +996,37 @@ test "split rows stand side by side" {
 }
 
 test "a patch is read back as it was written" {
-    let d = fileDiff("src/a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n--- x\n", "0\n1\n2\n3\n4\n5\n6\n7\n8\n+++ y\n")
-    let read = patchFiles("From: someone\n\n" + patchText(d) + patchText(fileDiff("b", "", "new\n")) + patchText(fileDiff("c", "old\n", "")))
+    let d = fileDiff(
+        "src/a.txt",
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n--- x\n",
+        "0\n1\n2\n3\n4\n5\n6\n7\n8\n+++ y\n",
+    )
+    let read = patchFiles(
+        "From: someone\n\n" + patchText(d) + patchText(fileDiff("b", "", "new\n"))
+            + patchText(fileDiff("c", "old\n", "")),
+    )
     assertEq(read.length, 3)
     assertEq(patchText(read[0]), patchText(d))
     assertEq(read[0].hunks[1].skipped, d.hunks[1].skipped)
-    assertEq("\{read[1].name} \{read[1].change} \{read[2].name} \{read[2].change}", "b added c deleted")
+    assertEq(
+        "\{read[1].name} \{read[1].change} \{read[2].name} \{read[2].change}",
+        "b added c deleted",
+    )
 }
 
 test "git's own lines say what became of a file" {
     let git = "diff --git a/old name.txt b/new name.txt\nsimilarity index 100%\nrename from old name.txt\nrename to new name.txt\ndiff --git a/x.png b/x.png\nnew file mode 100644\nBinary files /dev/null and b/x.png differ\ndiff --git a/m b/m\nindex 1..2 100644\n--- a/m\n+++ b/m\n@@ -1 +1,2 @@ fn f()\n-a\n\\ No newline at end of file\n+a\n+b\n"
     let read = patchFiles(git)
     assertEq(read.length, 3)
-    assertEq("\{read[0].was} > \{read[0].name} \{read[0].change}", "old name.txt > new name.txt renamed")
+    assertEq(
+        "\{read[0].was} > \{read[0].name} \{read[0].change}",
+        "old name.txt > new name.txt renamed",
+    )
     assertEq("\{read[1].name} \{read[1].change} \{read[1].binary}", "x.png added true")
-    assertEq("\{read[2].name} \{read[2].change} \{read[2].hunks[0].heading} \{countOf(read[2], '+')}", "m modified fn f() 2")
+    assertEq(
+        "\{read[2].name} \{read[2].change} \{read[2].hunks[0].heading} \{countOf(read[2], '+')}",
+        "m modified fn f() 2",
+    )
 }
 
 test "text that is no patch has no files, and one cut short keeps what it has" {
@@ -910,7 +1038,12 @@ test "text that is no patch has no files, and one cut short keeps what it has" {
 }
 
 test "a header that names nothing, and a letter where a sign belongs, are read past" {
-    for text in ["diff --git \"\"", "diff --git ", "diff --git \u{e9}", "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n\u{e9}\n"] {
+    for text in [
+        "diff --git \"\"",
+        "diff --git ",
+        "diff --git \u{e9}",
+        "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n\u{e9}\n",
+    ] {
         assertEq(patchFiles(text).length, 1)
     }
     assertEq(patchFiles("diff --git \"a/\\303\\251 x\" \"b/\\303\\251 x\"\n")[0].name, "\u{e9} x")

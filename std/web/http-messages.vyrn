@@ -74,7 +74,12 @@ export fn parseHead(text: String) -> Result<RequestHead, Refused> {
         return Err(malformed())
     }
     if words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0" {
-        return Err(Refused { status: 505, why: "this server speaks HTTP/1.1", method: words[0].copy(), path: words[1].copy() })
+        return Err(Refused {
+            status: 505,
+            why: "this server speaks HTTP/1.1",
+            method: words[0].copy(),
+            path: words[1].copy(),
+        })
     }
     let mut headers: Map<String, String> = [:]
     let mut i = 1
@@ -95,18 +100,32 @@ export fn parseHead(text: String) -> Result<RequestHead, Refused> {
         i = i + 1
     }
     if headers.has("transfer-encoding") {
-        return Err(Refused { status: 501, why: "transfer-encoding is not supported", method: words[0].copy(), path: words[1].copy() })
+        return Err(Refused {
+            status: 501,
+            why: "transfer-encoding is not supported",
+            method: words[0].copy(),
+            path: words[1].copy(),
+        })
     }
     if let Some(length) = lengthOf(headers["content-length"] ?? "0") {
         let keeps = words[2] == "HTTP/1.1" && !lists(headers["connection"] ?? "", "close")
-        return Ok(RequestHead { method: words[0].copy(), path: words[1].copy(), headers: headers, length: length, keeps: keeps })
+        return Ok(RequestHead {
+            method: words[0].copy(),
+            path: words[1].copy(),
+            headers: headers,
+            length: length,
+            keeps: keeps,
+        })
     }
     return Err(malformed())
 }
 
 /// Whether the header value `s`, a list with commas, holds the option `option`,
 /// in lower case: `close` in `Connection` (RFC 9112, section 9.6), for one.
-export to "std/web/http-client", "std/web/websocket-client" fn lists(s: String, option: String) -> Bool {
+export to "std/web/http-client", "std/web/websocket-client" fn lists(
+    s: String,
+    option: String,
+) -> Bool {
     for one in s.split(",") {
         if one.trimAscii().toAsciiLower() == option {
             return true
@@ -126,7 +145,9 @@ fn addHeader(headers: modify Map<String, String>, name: consume String, value: c
 
 /// The number a `Content-Length` spells: digits alone, so `+5`, ` 5` and two
 /// lengths joined with a comma are none.
-export to "std/web/http-client", "std/web/client-connection", "std/web/websocket-client" fn lengthOf(s: String) -> Option<Int64> {
+export to "std/web/http-client", "std/web/client-connection", "std/web/websocket-client" fn lengthOf(
+    s: String,
+) -> Option<Int64> {
     if s == "" || s.byteLength > 18 || !bytes(s).all(c -> c >= 48 && c <= 57) {
         return None
     }
@@ -182,7 +203,10 @@ export fn reason(status: Int64) -> String {
 /// `Connection` is its handler's.
 fn serverLine(name: String, code: Int64) -> Bool {
     let n = name.toAsciiLower()
-    return n == "content-type" || n == "content-length" || n == "transfer-encoding" || n == "connection" && code != 101
+    return n == "content-type"
+        || n == "content-length"
+        || n == "transfer-encoding"
+        || n == "connection" && code != 101
 }
 
 /// The status line of `r`, its content type and its headers, each line ended,
@@ -280,7 +304,11 @@ export fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Arr
     let mut at: Int64 = 0
     while at < whole.length {
         let end = if whole.length - at < limit { whole.length } else { at + limit }
-        out.append(frame(if at == 0 { opcode } else { 0 }, end == whole.length, part(whole, at, end)))
+        out.append(frame(
+            if at == 0 { opcode } else { 0 },
+            end == whole.length,
+            part(whole, at, end),
+        ))
         at = end
     }
     return out
@@ -300,7 +328,12 @@ export fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8> {
 
 /// A frame that came on a WebSocket: its opcode, whether it ends its
 /// message, its payload unmasked, and the byte it ends before.
-export type Frame = { export opcode: UInt8, export last: Bool, export payload: Array<UInt8>, export end: Int64 }
+export type Frame = {
+    export opcode: UInt8,
+    export last: Bool,
+    export payload: Array<UInt8>,
+    export end: Int64,
+}
 
 /// The most bytes one message that comes may have.
 export fn messageLimit() -> Int64 {
@@ -350,7 +383,12 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
         return Ok(None)
     }
     if !masked {
-        return Ok(Some(Frame { opcode: opcode, last: kind > 127, payload: part(b, start, start + n), end: start + n }))
+        return Ok(Some(Frame {
+            opcode: opcode,
+            last: kind > 127,
+            payload: part(b, start, start + n),
+            end: start + n,
+        }))
     }
     let mut payload: Array<UInt8> = []
     payload.reserve(n)
@@ -400,7 +438,9 @@ fn authority(origin: String) -> String {
 }
 
 test "a request head is its line and its headers" {
-    let raw = bytes("POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc")
+    let raw = bytes(
+        "POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc",
+    )
     let end = headEnd(raw, 0) ?? -1
     let text = String.fromBytesOr(part(raw, 0, end), "")
     match parseHead(text) {
@@ -455,21 +495,37 @@ test "a request two readers may read apart is refused" {
 }
 
 test "a response says its length, and a HEAD has no body" {
-    let r = Response.text(200, "text/plain", "hey").with("Set-Cookie", "a=1").with("Set-Cookie", "b=2")
+    let r = Response.text(200, "text/plain", "hey")
+        .with("Set-Cookie", "a=1")
+        .with("Set-Cookie", "b=2")
     assertEq(
         String.fromBytesOr(responseBytes(r, "GET", false), ""),
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
-    assert(String.fromBytesOr(responseBytes(r, "HEAD", false), "").endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"))
+    assert(
+        String.fromBytesOr(responseBytes(r, "HEAD", false), "")
+            .endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"),
+    )
     let none = Response.bytes(204, "", [])
-    assertEq(String.fromBytesOr(responseBytes(none, "GET", false), ""), "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-    assertEq(String.fromBytesOr(responseBytes(Response.text(304, "", "x"), "GET", true), ""), "HTTP/1.1 304 Not Modified\r\n\r\n")
-    assert(String.fromBytesOr(responseBytes(r, "GET", true), "").endsWith("Content-Length: 3\r\n\r\nhey"))
+    assertEq(
+        String.fromBytesOr(responseBytes(none, "GET", false), ""),
+        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+    )
+    assertEq(
+        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), "GET", true), ""),
+        "HTTP/1.1 304 Not Modified\r\n\r\n",
+    )
+    assert(
+        String.fromBytesOr(responseBytes(r, "GET", true), "")
+            .endsWith("Content-Length: 3\r\n\r\nhey"),
+    )
 }
 
 test "only the server writes the lines that frame a response" {
-    let r = Response.text(200, "text/plain", "hey").with("Content-Length", "999").with("transfer-encoding", "chunked")
-    .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
+    let r = Response.text(200, "text/plain", "hey")
+        .with("Content-Length", "999")
+        .with("transfer-encoding", "chunked")
+        .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
     let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
     assertEq(
         String.fromBytesOr(responseBytes(r, "GET", false), ""),
@@ -479,7 +535,10 @@ test "only the server writes the lines that frame a response" {
         String.fromBytesOr(streamBytes(r), ""),
         "HTTP/1.1 200 OK\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
     )
-    let up = Response.text(101, "", "").with("Upgrade", "websocket").with("Connection", "Upgrade").with("Content-Length", "2")
+    let up = Response.text(101, "", "")
+        .with("Upgrade", "websocket")
+        .with("Connection", "Upgrade")
+        .with("Content-Length", "2")
     assertEq(
         String.fromBytesOr(streamBytes(up), ""),
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
@@ -501,11 +560,17 @@ test "a message is one frame, or frames of the limit" {
 }
 
 fn framed(b: Array<UInt8>, from: Int64) -> Option<Frame> {
-    return match inbound(b, from, true) { Ok(f) => f, Err(_) => None }
+    return match inbound(b, from, true) {
+        Ok(f) => f,
+        Err(_) => None,
+    }
 }
 
 fn refused(b: Array<UInt8>) -> Int64 {
-    return match inbound(b, 0, true) { Ok(_) => 0, Err(code) => code }
+    return match inbound(b, 0, true) {
+        Ok(_) => 0,
+        Err(code) => code,
+    }
 }
 
 test "a client's frame is unmasked, waited for, or refused" {
@@ -518,7 +583,10 @@ test "a client's frame is unmasked, waited for, or refused" {
     } else {
         assert(false)
     }
-    assert(match framed([129, 130, 1, 2, 3, 4, 105], 0) { Some(_) => false, None => true })
+    assert(match framed([129, 130, 1, 2, 3, 4, 105], 0) {
+        Some(_) => false,
+        None => true,
+    })
     assertEq(refused([129, 130, 1, 2, 3, 4, 105]), 0)
     // Not masked, a bit no extension named, an unknown opcode, and a ping in
     // two frames or too long.

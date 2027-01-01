@@ -14,7 +14,10 @@ fn signature() -> Array<UInt8> { return [137, 80, 78, 71, 13, 10, 26, 10] }
 
 /// The number in the four bytes at `at`, which the caller checked are there.
 fn wordAt(data: Array<UInt8>, at: Int64) -> Int64 {
-    return Int64(data[at]) << 24 | Int64(data[at + 1]) << 16 | Int64(data[at + 2]) << 8 | Int64(data[at + 3])
+    return Int64(data[at]) << 24
+        | Int64(data[at + 1]) << 16
+        | Int64(data[at + 2]) << 8
+        | Int64(data[at + 3])
 }
 
 /// What the first chunk states.
@@ -24,7 +27,13 @@ fn headOf(data: Array<UInt8>) -> Option<Head> {
     if data.length != 13 {
         return None
     }
-    let head = Head { wide: wordAt(data, 0), high: wordAt(data, 4), depth: Int64(data[8]), color: Int64(data[9]), passes: data[12] == 1 }
+    let head = Head {
+        wide: wordAt(data, 0),
+        high: wordAt(data, 4),
+        depth: Int64(data[8]),
+        color: Int64(data[9]),
+        passes: data[12] == 1,
+    }
     let small = head.depth == 1 || head.depth == 2 || head.depth == 4
     let deep = head.depth == 8 || head.depth == 16
     let fits = match head.color {
@@ -136,7 +145,13 @@ fn pixelAt(raw: Array<UInt8>, at: Int64, x: Int64, head: Head, side: Side) -> Op
     let colored = head.color & 2 != 0
     let green = if colored { partAt(raw, at, n + 1, head.depth) } else { gray }
     let blue = if colored { partAt(raw, at, n + 2, head.depth) } else { gray }
-    let alpha = if head.color >= 4 { partAt(raw, at, n + head.parts() - 1, head.depth) } else if cleared(raw, at, n, head, side) { 0 } else { 255 }
+    let alpha = if head.color >= 4 {
+        partAt(raw, at, n + head.parts() - 1, head.depth)
+    } else if cleared(raw, at, n, head, side) {
+        0
+    } else {
+        255
+    }
     return Some(UInt32(alpha << 24 | gray << 16 | green << 8 | blue))
 }
 
@@ -147,7 +162,11 @@ fn cleared(raw: Array<UInt8>, at: Int64, n: Int64, head: Head, side: Side) -> Bo
     }
     for k in 0..head.parts() {
         let want = Int64(side.clear[2 * k]) << 8 | Int64(side.clear[2 * k + 1])
-        let got = if head.depth == 16 { Int64(raw[at + 2 * (n + k)]) << 8 | Int64(raw[at + 2 * (n + k) + 1]) } else { partAt(raw, at, n + k, head.depth) }
+        let got = if head.depth == 16 {
+            Int64(raw[at + 2 * (n + k)]) << 8 | Int64(raw[at + 2 * (n + k) + 1])
+        } else {
+            partAt(raw, at, n + k, head.depth)
+        }
         if got != want {
             return false
         }
@@ -157,7 +176,10 @@ fn cleared(raw: Array<UInt8>, at: Int64, n: Int64, head: Head, side: Side) -> Bo
 
 /// Reads a PNG of at most `most` pixels. A small file can hold a large picture, so choose `most` for
 /// files from outside.
-export fn readPng(data: Array<UInt8>, most: Int64 where value >= 0 = 67108864) -> Result<Png, InflateError> {
+export fn readPng(
+    data: Array<UInt8>,
+    most: Int64 where value >= 0 = 67108864,
+) -> Result<Png, InflateError> {
     let start = signature()
     if data.length < 8 || data.slice(0, 8) != start {
         return Err(Damaged)
@@ -185,7 +207,12 @@ export fn readPng(data: Array<UInt8>, most: Int64 where value >= 0 = 67108864) -
         }
         if name == 0x504c_5445 {
             for i in 0..len / 3 {
-                side.palette.push(0xff00_0000 | UInt32(body[3 * i]) << 16 | UInt32(body[3 * i + 1]) << 8 | UInt32(body[3 * i + 2]))
+                side.palette.push(
+                    0xff00_0000
+                        | UInt32(body[3 * i]) << 16
+                        | UInt32(body[3 * i + 1]) << 8
+                        | UInt32(body[3 * i + 2]),
+                )
             }
         }
         if name == 0x7452_4e53 {
@@ -287,7 +314,9 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
         for x in 0..across {
             let v = pixels[y * across + x]
             for shift in [16, 8, 0, 24] {
-                raw.push(UInt8(Int64(v >> UInt32(shift) & 255) - Int64(left >> UInt32(shift) & 255) & 255))
+                raw.push(UInt8(
+                    Int64(v >> UInt32(shift) & 255) - Int64(left >> UInt32(shift) & 255) & 255,
+                ))
             }
             left = v
         }

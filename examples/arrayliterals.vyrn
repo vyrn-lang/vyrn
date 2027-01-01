@@ -7,6 +7,7 @@ type Stack<T> = { items: Array<T>, most: Int64 }
 
 impl<T> FromItems for Stack<T> {
     type Item = T
+
     fn fromItems<N: UInt32>(items: consume Array<T, N>) -> Stack<T> {
         let mut all: Array<T> = []
         for x in consume items {

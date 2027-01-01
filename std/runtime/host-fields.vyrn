@@ -98,6 +98,12 @@ test "fields pack and unpack" {
     } else {
         assert(false)
     }
-    assert(match unpacked(bytes("5:abc")) { None => true, Some(_) => false })
-    assert(match unpacked(bytes("x")) { None => true, Some(_) => false })
+    assert(match unpacked(bytes("5:abc")) {
+        None => true,
+        Some(_) => false,
+    })
+    assert(match unpacked(bytes("x")) {
+        None => true,
+        Some(_) => false,
+    })
 }

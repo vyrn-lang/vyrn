@@ -43,13 +43,22 @@ let waitAt = 12
 intrinsic fn arrayAsk<T>(xs: Array<T>, work: consume Array<Int64>) -> Array<Int64> effects device
 
 /// `arrayAsk` with the table that asks `what` of `xs`.
-export to "std/gpu/kernels", "std/parallel/turns" fn askHost<T>(xs: Array<T>, what: Int64, how: Int64) -> Array<Int64> {
+export to "std/gpu/kernels", "std/parallel/turns" fn askHost<T>(
+    xs: Array<T>,
+    what: Int64,
+    how: Int64,
+) -> Array<Int64> {
     return arrayAsk(xs, asked(what, how))
 }
 
 /// `arrayAsk` with the table that asks for element `i` of `xs`, which has `n`, in the program's
 /// memory. `again` is whether the program waited for it before.
-export to "std/gpu/kernels" fn askElement<T>(xs: Array<T>, i: Int64, n: Int64, again: Bool) -> Array<Int64> {
+export to "std/gpu/kernels" fn askElement<T>(
+    xs: Array<T>,
+    i: Int64,
+    n: Int64,
+    again: Bool,
+) -> Array<Int64> {
     let mut work = asked(askNext, if again { 1 } else { 0 })
     work[countAt] = n
     work[elementAt] = i

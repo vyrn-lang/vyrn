@@ -109,7 +109,11 @@ fn stemOf(path: String) -> Option<String> {
 /// empty, `.` or `..`, or holds a zero byte or the `\` that divides a path on Windows.
 fn isFileName(name: String) -> Bool {
     for part in name.split("/") {
-        if part == "" || part == "." || part == ".." || part.contains("\\") || part.contains("\u{0}") {
+        if part == ""
+                || part == "."
+                || part == ".."
+                || part.contains("\\")
+                || part.contains("\u{0}") {
             return false
         }
     }
@@ -126,7 +130,12 @@ export fn staticRoot(path: String) -> String {
 type AttrAt = { tag: String, name: String, from: Int64, to: Int64 }
 
 fn isNameByte(b: UInt8) -> Bool {
-    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == ':'
+    return (b >= 'a' && b <= 'z')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= '0' && b <= '9')
+        || b == '-'
+        || b == '_'
+        || b == ':'
 }
 
 fn isGap(b: UInt8) -> Bool {
@@ -260,7 +269,13 @@ type PageFacts = {
 }
 
 fn factsOf(path: String, html: String) -> PageFacts {
-    let mut facts = PageFacts { path: path.copy(), title: titleOf(html), description: "", ids: [], links: [] }
+    let mut facts = PageFacts {
+        path: path.copy(),
+        title: titleOf(html),
+        description: "",
+        ids: [],
+        links: [],
+    }
     let mut meta = ""
     for a in attrsOf(html, "\"") {
         let value = html.substring(a.from, a.to)
@@ -290,7 +305,11 @@ fn titleOf(html: String) -> String {
 
 /// Every link of `pages` that leads to no file of `names` or to no element of
 /// the page it names. A page of `stateful` keeps its state in the fragment.
-fn linkProblems(pages: Array<PageFacts>, names: Array<String>, stateful: Array<String>) -> Array<String> {
+fn linkProblems(
+    pages: Array<PageFacts>,
+    names: Array<String>,
+    stateful: Array<String>,
+) -> Array<String> {
     let mut at: Map<String, Int64> = [:]
     let mut i = 0
     while i < pages.length {
@@ -373,7 +392,12 @@ type StaticOutput = { files: Array<StaticFile>, problems: Array<String> }
 
 /// Adds `f`, which `by` makes, to `out`. A name that leaves the directory, or that
 /// another output of `made` has, is a problem and no file.
-fn put(out: modify StaticOutput, made: modify Map<String, String>, f: consume StaticFile, by: String) -> Bool {
+fn put(
+    out: modify StaticOutput,
+    made: modify Map<String, String>,
+    f: consume StaticFile,
+    by: String,
+) -> Bool {
     if !isFileName(f.name) {
         out.problems.push("\{by}: `\{f.name}` is no file under the site's directory")
         return false
@@ -454,16 +478,31 @@ fn outputOf(site: StaticSite) -> StaticOutput {
             out.problems.push("\{path}: no file under the site's directory can have that path")
             continue
         }
-        let doc = route(Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] })
+        let doc = route(Request {
+            method: "GET",
+            path: path.copy(),
+            headers: ["accept": "text/html"],
+            body: [],
+        })
         if doc.status != 200 {
             out.problems.push("\{path}: the page answers \{doc.status}")
             continue
         }
         let html = textOf(doc, out, path)
-        let data = route(Request { method: "GET", path: path.copy(), headers: ["accept": "application/json"], body: [] })
+        let data = route(Request {
+            method: "GET",
+            path: path.copy(),
+            headers: ["accept": "application/json"],
+            body: [],
+        })
         let has = data.status == 200 && data.contentType == "application/json"
         read.push(factsOf(path, html))
-        texts.push(PageText { path: path.copy(), stem: stem, html: html, data: if has { textOf(data, out, path) } else { "" } })
+        texts.push(PageText {
+            path: path.copy(),
+            stem: stem,
+            html: html,
+            data: if has { textOf(data, out, path) } else { "" },
+        })
     }
     let mut assets = site.assets.copy()
     for f in servedFiles(site, read) {
@@ -484,18 +523,40 @@ fn outputOf(site: StaticSite) -> StaticOutput {
     for t in texts {
         let facts = read[i].copy()
         i = i + 1
-        if !put(out, made, StaticFile { name: t.stem + ".html", body: FileText(relativeTo(t.html, t.path, places, "\"")) }, t.path) {
+        if !put(
+            out,
+            made,
+            StaticFile {
+                name: t.stem + ".html",
+                body: FileText(relativeTo(t.html, t.path, places, "\"")),
+            },
+            t.path,
+        ) {
             continue
         }
         pages.push(facts)
         if t.data != "" {
-            put(out, made, StaticFile { name: t.stem + ".data.json", body: FileText(relativeTo(t.data, t.path, places, "\\\"")) }, t.path)
+            put(
+                out,
+                made,
+                StaticFile {
+                    name: t.stem + ".data.json",
+                    body: FileText(relativeTo(t.data, t.path, places, "\\\"")),
+                },
+                t.path,
+            )
         }
     }
     for f in site.files {
         // A document among the files loads the assets too.
         let body = match f.body {
-            FileText(text) => FileText(if f.name.endsWith(".html") { relativeTo(text, "/" + f.name, places, "\"") } else { text.copy() }),
+            FileText(text) => FileText(
+                if f.name.endsWith(".html") {
+                    relativeTo(text, "/" + f.name, places, "\"")
+                } else {
+                    text.copy()
+                },
+            ),
             FileBytes(bytes) => FileBytes(bytes.copy()),
             FileCopy(from) => FileCopy(from.copy()),
         }
@@ -510,14 +571,32 @@ fn outputOf(site: StaticSite) -> StaticOutput {
         } else if !site.paths.includes(m.to) {
             out.problems.push("\{m.from}: moved to `\{m.to}`, which is no page of the site")
         } else if let Some(stem) = stemOf(m.from) {
-            let target = route(Request { method: "GET", path: m.to.copy(), headers: ["accept": "text/html"], body: [] })
-            put(out, made, StaticFile { name: stem + ".html", body: FileText(movedDocument(m, textOf(target, out, m.from))) }, m.from)
+            let target = route(Request {
+                method: "GET",
+                path: m.to.copy(),
+                headers: ["accept": "text/html"],
+                body: [],
+            })
+            put(
+                out,
+                made,
+                StaticFile {
+                    name: stem + ".html",
+                    body: FileText(movedDocument(m, textOf(target, out, m.from))),
+                },
+                m.from,
+            )
         } else {
             out.problems.push("\{m.from}: no file under the site's directory can have that path")
         }
     }
     if let Some(origin) = site.origin {
-        put(out, made, StaticFile { name: "sitemap.xml", body: FileText(sitemapOf(origin, pages)) }, "the sitemap")
+        put(
+            out,
+            made,
+            StaticFile { name: "sitemap.xml", body: FileText(sitemapOf(origin, pages)) },
+            "the sitemap",
+        )
     }
     let mut names: Array<String> = []
     for f in out.files {
@@ -586,10 +665,18 @@ fn servedFiles(site: StaticSite, pages: Array<PageFacts>) -> Array<StaticFile> {
                 continue
             }
             asked[target.copy()] = true
-            let served = route(Request { method: "GET", path: target.copy(), headers: [:], body: [] })
+            let served = route(Request {
+                method: "GET",
+                path: target.copy(),
+                headers: [:],
+                body: [],
+            })
             let kind: String = served.contentType.copy()
             if served.status == 200 && !kind.startsWith("text/html") {
-                out.push(StaticFile { name: target.substring(1, target.byteLength), body: FileBytes(served.body.copy()) })
+                out.push(StaticFile {
+                    name: target.substring(1, target.byteLength),
+                    body: FileBytes(served.body.copy()),
+                })
             }
         }
     }
@@ -667,24 +754,38 @@ test "a file has the decoded name of its page, and its address keeps the encoded
 }
 
 test "a path that would leave the directory is a problem and writes nothing" {
-    for path in ["/p/..%2Fq", "/p/..", "/p/%2E%2E", "/p/%2e/q", "/p/a%2Fb", "/p/..%5Cq", "/p/a%00", "/p//q", "/p/%4", "/p/%FF"] {
+    for path in [
+        "/p/..%2Fq", "/p/..", "/p/%2E%2E", "/p/%2e/q", "/p/a%2Fb", "/p/..%5Cq", "/p/a%00", "/p//q",
+        "/p/%4", "/p/%FF",
+    ] {
         let mut site = demoSite([path.copy()])
         site.moved = []
         let made = outputOf(site)
         assertEq(made.files.length, 3)
-        assertEq(String.join(made.problems, "\n"), "\{path}: no file under the site's directory can have that path")
+        assertEq(
+            String.join(made.problems, "\n"),
+            "\{path}: no file under the site's directory can have that path",
+        )
     }
     let mut site = demoSite(["/a"])
     site.moved = [Moved { from: "/old/..", to: "/a" }]
     site.files = [StaticFile { name: "../out.css", body: FileText("p {}") }]
     let made = outputOf(site)
     assertEq(made.files.length, 4)
-    assertEq(String.join(made.problems, "\n"), "files: `../out.css` is no file under the site's directory\n/old/..: no file under the site's directory can have that path")
+    assertEq(
+        String.join(made.problems, "\n"),
+        "files: `../out.css` is no file under the site's directory\n/old/..: no file under the site's directory can have that path",
+    )
 }
 
 test "two outputs of one name are a problem, and the first is kept" {
     let mut site = demoSite(["/a", "/%61"])
-    site.files = [StaticFile { name: "a.data.json", body: FileText("{}") }, StaticFile { name: "b.css", body: FileText("p {}") }, StaticFile { name: "b.css", body: FileText("q {}") }, StaticFile { name: "sitemap.xml", body: FileText("<x/>") }]
+    site.files = [
+        StaticFile { name: "a.data.json", body: FileText("{}") },
+        StaticFile { name: "b.css", body: FileText("p {}") },
+        StaticFile { name: "b.css", body: FileText("q {}") },
+        StaticFile { name: "sitemap.xml", body: FileText("<x/>") },
+    ]
     assertEq(String.join(outputOf(site).problems, "\n"), String.join([
         "/%61: `a.html` is written for /a already",
         "files: `a.data.json` is written for /a already",
@@ -696,20 +797,44 @@ test "two outputs of one name are a problem, and the first is kept" {
 }
 
 test "an address from the root is written from its page" {
-    let paths: Map<String, String> = ["/docs": "docs.html", "/guide/values": "guide/values.html", "/b.js": "assets/1/b.js"]
+    let paths: Map<String, String> = [
+        "/docs": "docs.html",
+        "/guide/values": "guide/values.html",
+        "/b.js": "assets/1/b.js",
+    ]
     assertEq(relativeTo("<a href=\"/docs\">", "/", paths, "\""), "<a href=\"docs.html\">")
-    assertEq(relativeTo("<a href=\"/docs?q=1#a\">", "/guide/values", paths, "\""), "<a href=\"../docs.html?q=1#a\">")
-    assertEq(relativeTo("<link href=\"/a.css\"><script src=\"/b.js\">", "/guide/values", paths, "\""), "<link href=\"../a.css\"><script src=\"../assets/1/b.js\">")
+    assertEq(
+        relativeTo("<a href=\"/docs?q=1#a\">", "/guide/values", paths, "\""),
+        "<a href=\"../docs.html?q=1#a\">",
+    )
+    assertEq(
+        relativeTo("<link href=\"/a.css\"><script src=\"/b.js\">", "/guide/values", paths, "\""),
+        "<link href=\"../a.css\"><script src=\"../assets/1/b.js\">",
+    )
     assertEq(relativeTo("<a href=\"/\">", "/docs", paths, "\""), "<a href=\"./\">")
     assertEq(relativeTo("<a href=\"/\">", "/guide/values", paths, "\""), "<a href=\"../\">")
-    for kept in ["<a href=\"#x\">", "<a href=\"https://x/y\">", "<a href=\"//x/y\">", "<a data-key=\"/docs\">", "<p>set href=\"/docs\" there</p>", "<script>a = \"<a href=\"/docs\">\"</script>"] {
+    for kept in [
+        "<a href=\"#x\">",
+        "<a href=\"https://x/y\">",
+        "<a href=\"//x/y\">",
+        "<a data-key=\"/docs\">",
+        "<p>set href=\"/docs\" there</p>",
+        "<script>a = \"<a href=\"/docs\">\"</script>",
+    ] {
         assertEq(relativeTo(kept, "/guide/values", paths, "\""), kept)
     }
-    assertEq(relativeTo("{\"p\":\"<a href=\\\"/docs\\\">\"}", "/guide/values", paths, "\\\""), "{\"p\":\"<a href=\\\"../docs.html\\\">\"}")
+    assertEq(
+        relativeTo("{\"p\":\"<a href=\\\"/docs\\\">\"}", "/guide/values", paths, "\\\""),
+        "{\"p\":\"<a href=\\\"../docs.html\\\">\"}",
+    )
 }
 
 fn demoPage(title: String, body: String) -> Response {
-    return Response.text(200, "text/html", "<!doctype html><title>\{title}</title><meta name=\"description\" content=\"About \{title}\">\{body}")
+    return Response.text(
+        200,
+        "text/html",
+        "<!doctype html><title>\{title}</title><meta name=\"description\" content=\"About \{title}\">\{body}",
+    )
 }
 
 fn demoRoute(req: Request) -> Response {
@@ -717,14 +842,20 @@ fn demoRoute(req: Request) -> Response {
         return Response.text(200, "application/json", "{}")
     }
     return match req.path {
-        "/" => demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/own.css\">o</a><a href=\"/play#c=1\">p</a>"),
+        "/" => demoPage(
+            "Home",
+            "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/own.css\">o</a><a href=\"/play#c=1\">p</a>",
+        ),
         "/own.css" => Response.text(200, "text/css", "b {}"),
         "/index" => demoPage("Index", ""),
         "/p/a%20b" => demoPage("P", "<a href=\"/p/a%20b\">self</a>"),
         "/a" | "/%61" => demoPage("A", "<h2 id=\"one\">One</h2><a href=\"#one\">1</a>"),
         "/play" => demoPage("Play", "<a href=\"/\">home</a>"),
         "/bytes" => Response.bytes(200, "text/html", [255]),
-        "/bad" => demoPage("A", "<a href=\"/nope\">n</a><a href=\"/a#two\">2</a><a href=\"#three\">3</a>"),
+        "/bad" => demoPage(
+            "A",
+            "<a href=\"/nope\">n</a><a href=\"/a#two\">2</a><a href=\"#three\">3</a>",
+        ),
         _ => Response.text(404, "text/html", ""),
     }
 }
@@ -750,9 +881,13 @@ test "a sound site has its pages, its data, its files and a sitemap" {
     }
     let version = names[7].substring(0, 24)
     assert(version.startsWith("assets/"))
-    assertEq(String.join(names, " "), "index.html index.data.json a.html a.data.json play.html play.data.json a.txt \{version}a.css \{version}own.css old/a.html sitemap.xml")
+    assertEq(
+        String.join(names, " "),
+        "index.html index.data.json a.html a.data.json play.html play.data.json a.txt \{version}a.css \{version}own.css old/a.html sitemap.xml",
+    )
     assert(match made.files[10].body {
-        FileText(xml) => xml.contains("<loc>https://x.test/s/</loc>") && xml.contains("<loc>https://x.test/s/a.html</loc>"),
+        FileText(xml) => xml.contains("<loc>https://x.test/s/</loc>")
+            && xml.contains("<loc>https://x.test/s/a.html</loc>"),
         FileBytes(_) => false,
         FileCopy(_) => false,
     })
@@ -780,12 +915,20 @@ test "an address that moved sends its reader on, and shows its target's tags" {
         FileBytes(_) => "",
         FileCopy(_) => "",
     }
-    for part in ["<title>A</title>", "content=\"About A\"", "content=\"0; url=../a.html\"", "<link rel=\"canonical\" href=\"../a.html\">"] {
+    for part in [
+        "<title>A</title>",
+        "content=\"About A\"",
+        "content=\"0; url=../a.html\"",
+        "<link rel=\"canonical\" href=\"../a.html\">",
+    ] {
         assert(doc.contains(part))
     }
     let mut site = demoSite(["/", "/a", "/play"])
     site.moved = [Moved { from: "/a", to: "/" }, Moved { from: "/b", to: "/c" }]
-    assertEq(String.join(outputOf(site).problems, "\n"), "/a: the page is there, and its address is said to have moved\n/b: moved to `/c`, which is no page of the site")
+    assertEq(
+        String.join(outputOf(site).problems, "\n"),
+        "/a: the page is there, and its address is said to have moved\n/b: moved to `/c`, which is no page of the site",
+    )
 }
 
 test "a site is told what is wrong with it" {

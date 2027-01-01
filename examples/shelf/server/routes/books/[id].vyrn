@@ -21,14 +21,29 @@ export fn data() -> ParamQuery<Params, Validation<Data>> {
 
 fn fetchBook(p: Params) -> Validation<Data> {
     if p.id == 999 {
-        return Invalid([Issue { path: "id", rule: "book.reserved", values: [:], text: Some("id 999 is reserved and cannot be shown") }])
+        return Invalid([Issue {
+            path: "id",
+            rule: "book.reserved",
+            values: [:],
+            text: Some("id 999 is reserved and cannot be shown"),
+        }])
     }
     if p.id < 0 {
-        return Invalid([Issue { path: "id", rule: "book.notFound", values: [:], text: Some("no book with id \{p.id}") }])
+        return Invalid([Issue {
+            path: "id",
+            rule: "book.notFound",
+            values: [:],
+            text: Some("no book with id \{p.id}"),
+        }])
     }
     return match byId(IdReq { id: p.id }) {
         Ok(b) => Valid(Data { found: b }),
-        Err(why) => Invalid([Issue { path: "id", rule: "book.notFound", values: [:], text: Some(why) }]),
+        Err(why) => Invalid([Issue {
+            path: "id",
+            rule: "book.notFound",
+            values: [:],
+            text: Some(why),
+        }]),
     }
 }
 

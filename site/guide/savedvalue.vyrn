@@ -1,4 +1,6 @@
-import { writeAtomic, loadFile, LoadResult, Missing, Unreadable, Corrupt, Loaded } from "std/files/safe-writes"
+import {
+    writeAtomic, loadFile, LoadResult, Missing, Unreadable, Corrupt, Loaded,
+} from "std/files/safe-writes"
 import { writeFile, removeFile } from "std/files"
 import { print } from "std/io"
 

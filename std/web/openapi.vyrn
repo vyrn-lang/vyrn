@@ -110,12 +110,17 @@ fn oaRequestSchema(spelling: String, typeNames: Array<String>) -> String {
 fn oaPathValue(f: FnInfo, iface: ModuleInterface) -> String {
     let mut body = "{\"post\":{\"operationId\":\"" + f.name + "\","
     if f.params.length == 1 {
-        body = body + "\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":"
-        + oaRequestSchema(f.params[0].spelling, oaTypeNames(iface)) + "}}},"
+        body = body
+            + "\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":"
+            + oaRequestSchema(f.params[0].spelling, oaTypeNames(iface)) + "}}},"
     }
     body = body + "\"responses\":{"
-    body = body + "\"200\":{\"description\":\"success\",\"content\":{\"application/json\":{\"schema\":" + oaResponseSchema(f, iface) + "}}},"
-    body = body + "\"422\":{\"description\":\"request validation failed\",\"content\":{\"application/json\":{\"schema\":" + oaIssuesSchema() + "}}}"
+    body = body
+        + "\"200\":{\"description\":\"success\",\"content\":{\"application/json\":{\"schema\":"
+        + oaResponseSchema(f, iface) + "}}},"
+    body = body
+        + "\"422\":{\"description\":\"request validation failed\",\"content\":{\"application/json\":{\"schema\":"
+        + oaIssuesSchema() + "}}}"
     body = body + "}}}"
     return body
 }

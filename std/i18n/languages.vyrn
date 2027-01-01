@@ -191,7 +191,11 @@ gen fn fixed(words: Array<String>) -> String {
     if words[0] != "e" {
         return ""
     }
-    return if (words[2].split(",")[0].split("..")[0] == "0") == (words[1] == "=") { "true" } else { "false" }
+    return if (words[2].split(",")[0].split("..")[0] == "0") == (words[1] == "=") {
+        "true"
+    } else {
+        "false"
+    }
 }
 
 /// A relation of a plural rule, `i % 10 = 2..4`, as a condition over the operands `o`.
@@ -257,7 +261,13 @@ export to "std/i18n" gen fn categories(l: Language, section: String) -> Array<St
 }
 
 /// The name of a function that gives the plural category of a number in `l`.
-export to "std/i18n" gen fn categoryFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, func: String, opts: Array<Opt>) -> Name {
+export to "std/i18n" gen fn categoryFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    l: Language,
+    func: String,
+    opts: Array<Opt>,
+) -> Name {
     let section = if option(opts, "select", "plural") == "ordinal" { "ordinal" } else { "plural" }
     let mut tests: Array<Code> = []
     for r in table(l, section) {
@@ -284,7 +294,11 @@ export to "std/i18n" gen fn categoryFn(keys: modify Array<String>, decls: modify
 }
 
 /// The name of a function that gives a number as the exact keys of a `.match` write it.
-export to "std/i18n" gen fn exactFn(keys: modify Array<String>, decls: modify Array<Code>, func: String) -> Name {
+export to "std/i18n" gen fn exactFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    func: String,
+) -> Name {
     let value = if func == "integer" {
         vyrn"__num.rounded(__num.amount(x), 0, 0, \"halfExpand\")"
     } else if func == "percent" {
@@ -292,7 +306,10 @@ export to "std/i18n" gen fn exactFn(keys: modify Array<String>, decls: modify Ar
     } else {
         vyrn"__num.amount(x)"
     }
-    let f = sharedName(keys, "exact \{if func == "integer" || func == "percent" { func.copy() } else { "" }}")
+    let f = sharedName(
+        keys,
+        "exact \{if func == "integer" || func == "percent" { func.copy() } else { "" }}",
+    )
     if decls.length < keys.length {
         decls.push(vyrn"""
             fn \{f}(x: String) -> String {
@@ -309,7 +326,11 @@ export to "std/i18n" gen fn exactFn(keys: modify Array<String>, decls: modify Ar
 /// the number of places a price has if it is known when the program runs.
 gen fn roundedCode(func: String, opts: Array<Opt>, digits: Code) -> Code {
     let mode = option(opts, "roundingMode", "halfExpand")
-    let value = if func == "percent" { vyrn"__num.shifted(__num.amount(x), 2)" } else { vyrn"__num.amount(x)" }
+    let value = if func == "percent" {
+        vyrn"__num.shifted(__num.amount(x), 2)"
+    } else {
+        vyrn"__num.amount(x)"
+    }
     let mut out = vyrn""
     if has(opts, "minimumSignificantDigits") || has(opts, "maximumSignificantDigits") {
         let least = count(opts, "minimumSignificantDigits", 1)
@@ -320,11 +341,16 @@ gen fn roundedCode(func: String, opts: Array<Opt>, digits: Code) -> Code {
     } else {
         let whole = func == "integer" || func == "percent"
         let given = count(opts, "fractionDigits", -1)
-        let most = count(opts, "maximumFractionDigits", if given >= 0 { given } else if whole { 0 } else { 3 })
+        let most = count(
+            opts,
+            "maximumFractionDigits",
+            if given >= 0 { given } else if whole { 0 } else { 3 },
+        )
         let least = count(opts, "minimumFractionDigits", if given >= 0 { given } else { 0 })
         // A minimum alone raises the maximum, and a maximum alone lowers the minimum.
         let top = if least > most && !has(opts, "maximumFractionDigits") { least } else { most }
-        out = vyrn"__num.rounded(\{value}, \{if least > top { top } else { least }}, \{top}, \{mode})"
+        out =
+            vyrn"__num.rounded(\{value}, \{if least > top { top } else { least }}, \{top}, \{mode})"
     }
     if option(opts, "trailingZeroDisplay", "auto") == "stripIfInteger" {
         return vyrn"__num.stripped(\{out})"
@@ -346,7 +372,13 @@ gen fn marksCode(l: Language, func: String, pattern: String, opts: Array<Opt>) -
     let n = groups.length
     let first = if use == "never" || n < 2 { 0 } else { places(groups[n - 1]) }
     let next = if n > 2 { places(groups[n - 2]) } else { first }
-    let from = if use == "always" { 1 } else if use == "min2" { 2 } else { Int64.parse(said(l, "number", "grouped from")) ?? 1 }
+    let from = if use == "always" {
+        1
+    } else if use == "min2" {
+        2
+    } else {
+        Int64.parse(said(l, "number", "grouped from")) ?? 1
+    }
     let own = if func == "currency" { "currency " } else { "" }
     return vyrn"__num.grouping(\{said(l, "number", "digits")}, \{said(l, "number", own + "decimal")}, \{said(l, "number", own + "group")}, \{first}, \{next}, \{from})"
 }
@@ -361,7 +393,8 @@ gen fn sidesOf(pattern: String) -> Sides {
         start = start + 1
     }
     let mut end = start
-    while end < ba.length && (ba[end] == '#' || ba[end] == '0' || ba[end] == ',' || ba[end] == '.') {
+    while end < ba.length
+            && (ba[end] == '#' || ba[end] == '0' || ba[end] == ',' || ba[end] == '.') {
         end = end + 1
     }
     return Sides { before: pattern.substring(0, start), after: pattern.substring(end) }
@@ -390,10 +423,18 @@ gen fn aroundCode(l: Language, pattern: String) -> Code {
     let minus = said(l, "number", "minus")
     let plus = said(l, "number", "plus")
     let given = forms.length > 1
-    let signed = if given { sidesOf(forms[1]) } else { Sides { before: "-" + plain.before, after: plain.after.copy() } }
+    let signed = if given {
+        sidesOf(forms[1])
+    } else {
+        Sides { before: "-" + plain.before, after: plain.after.copy() }
+    }
     // Brackets stand for a minus alone, so a plus stands in front of the plain form.
     let bare = given && !forms[1].contains("-")
-    let plusForm = if bare { Sides { before: "-" + plain.before, after: plain.after.copy() } } else { signed.copy() }
+    let plusForm = if bare {
+        Sides { before: "-" + plain.before, after: plain.after.copy() }
+    } else {
+        signed.copy()
+    }
     return vyrn"""
         __num.Around {
             before: \{sideCode(l, plain.before, "")},
@@ -407,8 +448,18 @@ gen fn aroundCode(l: Language, pattern: String) -> Code {
 }
 
 /// The name of a function that writes a `:number`, an `:integer` or a `:percent`.
-export to "std/i18n" gen fn numberFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, func: String, opts: Array<Opt>) -> Name {
-    let pattern = if func == "percent" { said(l, "number", "percent") } else { said(l, "number", "plain") }
+export to "std/i18n" gen fn numberFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    l: Language,
+    func: String,
+    opts: Array<Opt>,
+) -> Name {
+    let pattern = if func == "percent" {
+        said(l, "number", "percent")
+    } else {
+        said(l, "number", "plain")
+    }
     let least = count(opts, "minimumIntegerDigits", 1)
     let sign = option(opts, "signDisplay", "auto")
     let value = roundedCode(func, opts, vyrn"")
@@ -428,12 +479,20 @@ export to "std/i18n" gen fn numberFn(keys: modify Array<String>, decls: modify A
 type Placed = { pattern: String, before: Bool, gap: String }
 
 gen fn placed(l: Language, opts: Array<Opt>) -> Placed {
-    let style = if option(opts, "currencySign", "standard") == "accounting" { "accounting" } else { "currency" }
+    let style = if option(opts, "currencySign", "standard") == "accounting" {
+        "accounting"
+    } else {
+        "currency"
+    }
     let pattern = said(l, "number", style)
     let spaced = said(l, "number", style + " by letters")
     let sign = "\u{a4}"
     let before = (pattern.indexOf(sign) ?? 0) < (pattern.indexOf("#") ?? 0)
-    let side = (p: String) -> if before { sidesOf(p.split(sign)[1]).before } else { sidesOf(p.split(sign)[0]).after }
+    let side = (p: String) -> if before {
+        sidesOf(p.split(sign)[1]).before
+    } else {
+        sidesOf(p.split(sign)[0]).after
+    }
     // A locale with no pattern for letters has a no-break space there.
     let gap = if side(pattern) != "" {
         ""
@@ -483,7 +542,12 @@ gen fn withoutSymbol(pattern: String) -> String {
 
 /// The name of a function that writes a price. It takes the currency's letters beside
 /// the number if no option names them.
-export to "std/i18n" gen fn currencyFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, opts: Array<Opt>) -> Name {
+export to "std/i18n" gen fn currencyFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    l: Language,
+    opts: Array<Opt>,
+) -> Name {
     let display = option(opts, "currencyDisplay", "symbol")
     let code = option(opts, "currency", "").toAsciiUpper()
     let mut p = placed(l, opts)
@@ -526,7 +590,14 @@ export to "std/i18n" gen fn currencyFn(keys: modify Array<String>, decls: modify
     return f
 }
 
-gen fn symbolFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, known: Array<Opt>, p: Placed, display: String) -> Name {
+gen fn symbolFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    l: Language,
+    known: Array<Opt>,
+    p: Placed,
+    display: String,
+) -> Name {
     let mut tests: Array<Code> = []
     for o in known {
         tests.push(vyrn"""
@@ -556,7 +627,11 @@ gen fn symbolFn(keys: modify Array<String>, decls: modify Array<Code>, l: Langua
 
 /// The name of a function that gives the places of a currency: two, unless ISO 4217
 /// gives it another number.
-gen fn placesFn(keys: modify Array<String>, decls: modify Array<Code>, fractions: Array<Opt>) -> Name {
+gen fn placesFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    fractions: Array<Opt>,
+) -> Name {
     let mut tests: Array<Code> = []
     let mut done: Array<String> = []
     for o in fractions {
@@ -623,7 +698,9 @@ gen fn piecesOf(pattern: String) -> Array<Piece> {
             i = j
         } else {
             let mut j = i
-            while j < ba.length && ba[j] != '\'' && !(ba[j] >= 'a' && ba[j] <= 'z' || ba[j] >= 'A' && ba[j] <= 'Z') {
+            while j < ba.length
+                    && ba[j] != '\''
+                    && !(ba[j] >= 'a' && ba[j] <= 'z' || ba[j] >= 'A' && ba[j] <= 'Z') {
                 j = j + 1
             }
             text = text + pattern.substring(i, j)
@@ -653,7 +730,11 @@ gen fn fieldCode(l: Language, letters: String) -> Code {
     let width = letters.byteLength
     let c = letters.substring(0, 1)
     if c == "y" {
-        return if width == 2 { vyrn"__day.shortYear(day.year, \{digits})" } else { vyrn"__num.counted(day.year, 1, \{digits})" }
+        return if width == 2 {
+            vyrn"__day.shortYear(day.year, \{digits})"
+        } else {
+            vyrn"__num.counted(day.year, 1, \{digits})"
+        }
     }
     if c == "d" {
         return vyrn"__num.counted(day.day, \{width}, \{digits})"
@@ -698,7 +779,11 @@ gen fn patternOf(l: Language, func: String, opts: Array<Opt>) -> String {
         return date
     }
     let precision = option(opts, if both { "timePrecision" } else { "precision" }, "minute")
-    let twelveHours = option(opts, "hour12", if said(l, "clock", "hours") == "12" { "true" } else { "false" }) == "true"
+    let twelveHours = option(
+        opts,
+        "hour12",
+        if said(l, "clock", "hours") == "12" { "true" } else { "false" },
+    ) == "true"
     let time = said(l, "time", precision + (if twelveHours { " 12" } else { "" }))
     if !both {
         return time
@@ -716,7 +801,13 @@ gen fn patternOf(l: Language, func: String, opts: Array<Opt>) -> String {
 
 /// The name of a function that writes a date or a time. It takes the value as `:date`
 /// does, a `Civil`, or as `:time` and `:datetime` do, a `DateTime`.
-export to "std/i18n" gen fn dateFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, func: String, opts: Array<Opt>) -> Name {
+export to "std/i18n" gen fn dateFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    l: Language,
+    func: String,
+    opts: Array<Opt>,
+) -> Name {
     let pattern = patternOf(l, func, opts)
     let mut parts: Array<Code> = []
     for p in piecesOf(pattern) {
@@ -732,19 +823,19 @@ export to "std/i18n" gen fn dateFn(keys: modify Array<String>, decls: modify Arr
                 }
                 """
         } else if func == "time" {
-                vyrn"""
+            vyrn"""
                 fn \{f}(at: DateTime) -> String {
                     return \{text}
                 }
                 """
-            } else {
-                vyrn"""
+        } else {
+            vyrn"""
                 fn \{f}(at: DateTime) -> String {
                     let day = at.date.copy()
                     return \{text}
                 }
                 """
-            })
+        })
     }
     return f
 }
@@ -758,7 +849,11 @@ gen fn between(l: Language, place: String) -> String {
 }
 
 /// The name of a function that joins a list as `l` does.
-export to "std/i18n" gen fn listFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language) -> Name {
+export to "std/i18n" gen fn listFn(
+    keys: modify Array<String>,
+    decls: modify Array<Code>,
+    l: Language,
+) -> Name {
     let f = sharedName(keys, "list \{l.tag}")
     if decls.length < keys.length {
         decls.push(vyrn"""
@@ -796,7 +891,8 @@ export to "std/i18n" gen fn optionValues(func: String, name: String) -> String {
 
 /// The options of `:func` with their values.
 export to "std/i18n" gen fn optionsOf(func: String) -> Array<Opt> {
-    let fields = "weekday day-weekday month-day month-day-weekday year-month-day year-month-day-weekday"
+    let fields =
+        "weekday day-weekday month-day month-day-weekday year-month-day year-month-day-weekday"
     // The functions that have an option, its name and its values.
     let rows = [
         ["number integer", "select", "plural ordinal exact"],
@@ -810,7 +906,11 @@ export to "std/i18n" gen fn optionsOf(func: String) -> Array<Opt> {
         ["number integer percent currency", "maximumSignificantDigits", "digits"],
         ["number integer currency", "minimumIntegerDigits", "digits"],
         ["number percent currency", "trailingZeroDisplay", "auto stripIfInteger"],
-        ["number percent currency", "roundingMode", "ceil floor expand trunc halfCeil halfFloor halfExpand halfTrunc halfEven"],
+        [
+            "number percent currency",
+            "roundingMode",
+            "ceil floor expand trunc halfCeil halfFloor halfExpand halfTrunc halfEven",
+        ],
         ["number integer percent", "signDisplay", "auto always exceptZero negative never"],
         ["number integer percent currency", "useGrouping", "auto always never min2"],
         ["date", "fields", fields],
@@ -847,7 +947,10 @@ export to "std/i18n" gen fn optionTakes(values: String, value: String) -> Bool {
 
 /// The functions written for one use of a value, as text.
 gen fn written(func: String, opts: Array<Opt>) -> String {
-    let l = languageOf("xx", "{\"number\": {\"digits\": \"\", \"decimal\": \",\", \"group\": \".\", \"currency decimal\": \",\", \"currency group\": \" \", \"plain\": \"#,##,##0.###\", \"currency\": \"#,##0.00 \u{a4}\", \"minus\": \"-\", \"plus\": \"+\", \"grouped from\": \"2\"}, \"symbol\": {\"EUR\": \"\u{20ac}\"}, \"date\": {\"year-month-day medium\": \"d 'de' MMM\"}, \"names\": {\"MMM\": [\"ene\", \"feb\"]}, \"plural\": {\"one\": \"i = 1 and v = 0\", \"few\": \"n % 10 = 2..4,7 and n % 100 != 12\"}}")
+    let l = languageOf(
+        "xx",
+        "{\"number\": {\"digits\": \"\", \"decimal\": \",\", \"group\": \".\", \"currency decimal\": \",\", \"currency group\": \" \", \"plain\": \"#,##,##0.###\", \"currency\": \"#,##0.00 \u{a4}\", \"minus\": \"-\", \"plus\": \"+\", \"grouped from\": \"2\"}, \"symbol\": {\"EUR\": \"\u{20ac}\"}, \"date\": {\"year-month-day medium\": \"d 'de' MMM\"}, \"names\": {\"MMM\": [\"ene\", \"feb\"]}, \"plural\": {\"one\": \"i = 1 and v = 0\", \"few\": \"n % 10 = 2..4,7 and n % 100 != 12\"}}",
+    )
     let mut keys: Array<String> = []
     let mut decls: Array<Code> = []
     let _ = if func == "currency" {

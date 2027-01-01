@@ -7,7 +7,10 @@ import { Renderer, View, solid } from "std/graphics/scene"
 import { Vec3, vec3 } from "std/graphics/vector"
 import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/graphics/window"
 import { Game, newGame, step } from "./game"
-import { Sky, flame, flameCorner, grid, groundCorner, nearness, rockCorner, rockJoins, rockSize, shipCorner, stone, sunward } from "./shaders"
+import {
+    Sky, flame, flameCorner, grid, groundCorner, nearness, rockCorner, rockJoins, rockSize,
+    shipCorner, stone, sunward,
+} from "./shaders"
 
 /// The corners of the ship, three for each triangle.
 fn hull() -> Array<Vec3> {
@@ -28,7 +31,7 @@ fn input(game: modify Game, what: WindowInput) {
                     game = newGame(24)
                 }
             }
-            _ => {}
+            _ => {},
         }
     }
     if let KeyUp(_, code, _) = what {
@@ -56,12 +59,18 @@ fn main() -> Int64 {
     }
     let Ok(renderer) = made else { return 1 }
     let Ok(shadows) = renderer.target(2048, 2048) else { return 1 }
-    let Ok(rockShadows) = renderer.patches(rockSize, rockJoins, rockCorner, nearness) else { return 1 }
-    let Ok(shipShadow) = renderer.pipeline(shipCorner, nearness, solid().bothSides()) else { return 1 }
+    let Ok(rockShadows) = renderer.patches(rockSize, rockJoins, rockCorner, nearness) else {
+        return 1
+    }
+    let Ok(shipShadow) = renderer.pipeline(shipCorner, nearness, solid().bothSides()) else {
+        return 1
+    }
     let Ok(rocks) = renderer.patches(rockSize, rockJoins, rockCorner, stone) else { return 1 }
     let Ok(ship) = renderer.pipeline(shipCorner, stone) else { return 1 }
     let Ok(ground) = renderer.pipeline(groundCorner, grid) else { return 1 }
-    let Ok(fire) = renderer.pipeline(flameCorner, flame, solid().glowing().bothSides()) else { return 1 }
+    let Ok(fire) = renderer.pipeline(flameCorner, flame, solid().glowing().bothSides()) else {
+        return 1
+    }
 
     let mut game = newGame(24)
     let mut flown: Float32 = 0.0
@@ -81,8 +90,21 @@ fn main() -> Int64 {
             flown += frame.step * 6.0
         }
 
-        let sun = View.flat(vec3(0.0, 4.0, 0.0) + sunward() * 20.0, vec3(0.0, 4.0, 0.0), vec3(0.0, 1.0, 0.0), 22.0, 26.0, 40.0)
-        let view = View.from(vec3(0.0, -7.0, 4.5), vec3(0.0, 3.0, 0.0), vec3(0.0, 0.0, 1.0), 50.0, frame.ratio())
+        let sun = View.flat(
+            vec3(0.0, 4.0, 0.0) + sunward() * 20.0,
+            vec3(0.0, 4.0, 0.0),
+            vec3(0.0, 1.0, 0.0),
+            22.0,
+            26.0,
+            40.0,
+        )
+        let view = View.from(
+            vec3(0.0, -7.0, 4.5),
+            vec3(0.0, 3.0, 0.0),
+            vec3(0.0, 0.0, 1.0),
+            50.0,
+            frame.ratio(),
+        )
         let mut sky = Sky {
             view: sun,
             sun: sun,

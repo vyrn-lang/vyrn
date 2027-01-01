@@ -31,12 +31,16 @@ export fn decodeUtf8(b: Array<UInt8>) -> Option<Array<UInt32>> {
                 out.push(((b0 & 31) << 6) | (UInt32(b[i + 1]) & 63))
             }
             3 => {
-                out.push(((b0 & 15) << 12) | ((UInt32(b[i + 1]) & 63) << 6) | (UInt32(b[i + 2]) & 63))
+                out.push(
+                    ((b0 & 15) << 12) | ((UInt32(b[i + 1]) & 63) << 6) | (UInt32(b[i + 2]) & 63),
+                )
             }
             _ => {
                 out.push(
-                    ((b0 & 7) << 18) | ((UInt32(b[i + 1]) & 63) << 12) | ((UInt32(b[i + 2]) & 63) << 6)
-                    | (UInt32(b[i + 3]) & 63),
+                    ((b0 & 7) << 18)
+                        | ((UInt32(b[i + 1]) & 63) << 12)
+                        | ((UInt32(b[i + 2]) & 63) << 6)
+                        | (UInt32(b[i + 3]) & 63),
                 )
             }
         }
@@ -85,7 +89,7 @@ export fn utf8Width(b: Array<UInt8>, i: Int64 where 0 <= value < b.length) -> In
         241..=243 => {
             w = 4
         }
-        _ => {}
+        _ => {},
     }
     if w == 0 || i + w > b.length {
         return 0
@@ -177,17 +181,32 @@ export fn showCps(a: Array<UInt32>) -> String {
 }
 
 test "every malformed shape the validator distinguishes is refused" {
-    assertEq(match decodeUtf8(['\xc0', '\xaf']) { Some(cs) => "?", None => "reject" }, "reject")
-    assertEq(match decodeUtf8(['\x80']) { Some(cs) => "?", None => "reject" }, "reject")
+    assertEq(match decodeUtf8(['\xc0', '\xaf']) {
+        Some(cs) => "?",
+        None => "reject",
+    }, "reject")
+    assertEq(match decodeUtf8(['\x80']) {
+        Some(cs) => "?",
+        None => "reject",
+    }, "reject")
     assertEq(
-        match decodeUtf8(['\xed', '\xa0', '\x80']) { Some(cs) => "?", None => "reject" },
+        match decodeUtf8(['\xed', '\xa0', '\x80']) {
+            Some(cs) => "?",
+            None => "reject",
+        },
         "reject",
     )
     assertEq(
-        match decodeUtf8(['\xf5', '\x80', '\x80', '\x80']) { Some(cs) => "?", None => "reject" },
+        match decodeUtf8(['\xf5', '\x80', '\x80', '\x80']) {
+            Some(cs) => "?",
+            None => "reject",
+        },
         "reject",
     )
-    assertEq(match decodeUtf8(['\xe2', '\x82']) { Some(cs) => "?", None => "reject" }, "reject")
+    assertEq(match decodeUtf8(['\xe2', '\x82']) {
+        Some(cs) => "?",
+        None => "reject",
+    }, "reject")
     // The last legal codepoint, and the first illegal one one above it.
     assertEq(
         match decodeUtf8(['\xf4', '\x8f', '\xbf', '\xbf']) {
@@ -197,15 +216,24 @@ test "every malformed shape the validator distinguishes is refused" {
         "1114111",
     )
     assertEq(
-        match decodeUtf8(['\xf4', '\x90', '\x80', '\x80']) { Some(cs) => "?", None => "reject" },
+        match decodeUtf8(['\xf4', '\x90', '\x80', '\x80']) {
+            Some(cs) => "?",
+            None => "reject",
+        },
         "reject",
     )
     assertEq(
-        match decodeUtf8(['h', '\x00', 'i']) { Some(cs) => showCps(cs), None => "reject" },
+        match decodeUtf8(['h', '\x00', 'i']) {
+            Some(cs) => showCps(cs),
+            None => "reject",
+        },
         "104,0,105",
     )
     assertEq(
-        match stringFromBytes(['h', '\x00', 'i']) { Ok(s) => s.byteLength.toString(), Err(e) => e },
+        match stringFromBytes(['h', '\x00', 'i']) {
+            Ok(s) => s.byteLength.toString(),
+            Err(e) => e,
+        },
         "3",
     )
 }

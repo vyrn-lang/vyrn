@@ -103,7 +103,12 @@ export fn tagOf(v: Json) -> String {
 }
 
 /// `json.type`: `expected <what>, found <kind>`.
-export fn pushType(iss: modify Array<Issue>, path: String, expected: String, found: String) -> Unit {
+export fn pushType(
+    iss: modify Array<Issue>,
+    path: String,
+    expected: String,
+    found: String,
+) -> Unit {
     iss.push(issue(path, "json.type", "expected " + expected + ", found " + found))
 }
 
@@ -317,14 +322,25 @@ export fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: I
 }
 
 fn copyIssue(x: Issue) -> Issue {
-    return Issue { path: x.path.copy(), rule: x.rule.copy(), values: x.values.copy(), text: x.text.copy() }
+    return Issue {
+        path: x.path.copy(),
+        rule: x.rule.copy(),
+        values: x.values.copy(),
+        text: x.text.copy(),
+    }
 }
 
 // The readers of a scalar. An integer of any size is read by its family's, `dInt` or
 // `dUInt`, with its bits; any other kind by the one of its name ([`jsonRead`]).
 // None is generic: a program gets them ready made, and a generic body it builds itself.
 
-export fn dString(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String> {
+export fn dString(
+    p: modify JsonReader,
+    path: String,
+    seg: String,
+    idx: Int64,
+    iss: modify Array<Issue>,
+) -> Array<String> {
     let mut out: Array<String> = []
     if expect(p, path, seg, idx, iss, '"', "string") {
         out.push(jr.readJsonString(p))
@@ -332,7 +348,13 @@ export fn dString(p: modify JsonReader, path: String, seg: String, idx: Int64, i
     return out
 }
 
-export fn dBool(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Bool> {
+export fn dBool(
+    p: modify JsonReader,
+    path: String,
+    seg: String,
+    idx: Int64,
+    iss: modify Array<Issue>,
+) -> Array<Bool> {
     let mut out: Array<Bool> = []
     if expect(p, path, seg, idx, iss, 't', "boolean") {
         out.push(jr.readJsonKeyword(p))
@@ -401,7 +423,13 @@ export fn dUInt(
 
 /// A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
 /// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
-export fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float64> {
+export fn dFloat64(
+    p: modify JsonReader,
+    path: String,
+    seg: String,
+    idx: Int64,
+    iss: modify Array<Issue>,
+) -> Array<Float64> {
     let mut out: Array<Float64> = []
     if expect(p, path, seg, idx, iss, '0', "number") {
         out.push(jr.readJsonNumber(p).toFloat64())
@@ -409,7 +437,13 @@ export fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, 
     return out
 }
 
-export fn dFloat32(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float32> {
+export fn dFloat32(
+    p: modify JsonReader,
+    path: String,
+    seg: String,
+    idx: Int64,
+    iss: modify Array<Issue>,
+) -> Array<Float32> {
     let mut out: Array<Float32> = []
     if expect(p, path, seg, idx, iss, '0', "number") == false {
         return out
@@ -439,7 +473,12 @@ export fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int6
     return []
 }
 
-export fn keyUInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64> {
+export fn keyUInt(
+    key: String,
+    path: String,
+    iss: modify Array<Issue>,
+    bits: Int64,
+) -> Array<UInt64> {
     if let Some(n) = digits(key, 0, key.byteLength, topUInt(bits)) {
         if n.toString() == key {
             return [n]
@@ -539,7 +578,10 @@ gen fn jsonDecoder(t: TypeArg, i: Int64) -> Name {
 
 gen fn isName(s: String) -> Bool {
     for b in bytes(s) {
-        let word = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        let word = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '_'
         if !word {
             return false
         }

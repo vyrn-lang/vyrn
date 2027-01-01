@@ -6,7 +6,14 @@
 
 /// Values of type `V`, each found by its key of type `K`. A loop goes over
 /// the keys in the order they were added.
-export intrinsic type Map<K, V> { keys: Addr, vals: Addr, len: Int64, cap: Int32, idx: Addr, used: Int32 }
+export intrinsic type Map<K, V> {
+    keys: Addr,
+    vals: Addr,
+    len: Int64,
+    cap: Int32,
+    idx: Addr,
+    used: Int32,
+}
 
 import { Key } from "std/map/known-keys"
 import { panic } from "std/assert"
@@ -21,7 +28,8 @@ impl<K, V> Map<K, V> {
     /// the map had `k`. The other entries keep their
     /// order.
     intrinsic fn remove(modify self, k: K) -> Bool
-        where K: LawfulHash => !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
+        where K: LawfulHash => !self.has(k) && forall j: K, j != k
+            ==> self.has(j) == old(self).has(j)
 
     // The items of `keys` are those a walk of the map meets, so a loop that only reads the
     // copy walks the map in place.
@@ -29,10 +37,10 @@ impl<K, V> Map<K, V> {
     /// added.
     intrinsic fn keys(self) -> Array<K>
         where K: LawfulHash => value.length == self.length
-            && all(i in 0..value.length, value[i] == self.nth(i))
-            && all(i in 0..value.length, self.has(value[i]))
-            && forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
-
+                && all(i in 0..value.length, value[i] == self.nth(i))
+                && all(i in 0..value.length, self.has(value[i]))
+                && forall j: K, self.has(j)
+            ==> any(i in 0..value.length, value[i] == j)
 }
 
 impl<K: Hashable, V> Map<K, V> {
@@ -85,7 +93,8 @@ impl Map<String, Int64> {
 
 impl<K: Hashable> Mappable for Map<K, _> {
     /// Applies `f` to every value, keeping each key and the map's order.
-    fn map<A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> where K: LawfulHash => forall j: K, self.has(j) ==> value.has(j) {
+    fn map<A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B>
+            where K: LawfulHash => forall j: K, self.has(j) ==> value.has(j) {
         let mut out: Map<K, B> = [:]
         for k in self {
             if let Some(v) = self[k] {

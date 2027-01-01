@@ -50,7 +50,13 @@ export type HintPolicy = { codes: Array<String>, levels: Array<String> }
 /// One rule's finding in an input file: the rule's `code`, its severity if the project
 /// does not set one, the 1-based `line` and `col` it anchors at, and what
 /// is wrong.
-export type Finding = { export code: String, export dflt: Severity, export line: Int64, export col: Int64, export message: String }
+export type Finding = {
+    export code: String,
+    export dflt: Severity,
+    export line: Int64,
+    export col: Int64,
+    export message: String,
+}
 
 /// The empty policy: no override, every rule at its default severity.
 export fn noPolicy() -> HintPolicy {
@@ -116,13 +122,23 @@ export fn levelOf(p: HintPolicy, code: String, dflt: Severity) -> String {
 /// `p` gives it: a finding whose rule is off, or whose line `src` waives, earns
 /// none. `src` is the text of the file the findings are in; the waiver markers
 /// are read from it.
-export to "std/vyx/hints" gen fn earned(p: HintPolicy, src: String, findings: Array<Finding>) -> Array<Finding> {
+export to "std/vyx/hints" gen fn earned(
+    p: HintPolicy,
+    src: String,
+    findings: Array<Finding>,
+) -> Array<Finding> {
     let mut out: Array<Finding> = []
     for f in findings {
         let level = levelOf(p, f.code, f.dflt)
         if level != "off" && waived(src, f.line, f.code) == false {
             let severity = if level == "error" { Error } else { Warning }
-            out.push(Finding { code: f.code.copy(), dflt: severity, line: f.line, col: f.col, message: f.message.copy() })
+            out.push(Finding {
+                code: f.code.copy(),
+                dflt: severity,
+                line: f.line,
+                col: f.col,
+                message: f.message.copy(),
+            })
         }
     }
     return out
@@ -147,7 +163,8 @@ export to "std/vyx/hints" gen fn findingsText(findings: Array<Finding>, file: St
             Warning => "warning",
             Error => "error",
         }
-        out = out + "\{severity} \{file}:\{f.line.toString()}:\{f.col.toString()} \{f.code}: \{f.message}\n"
+        out = out
+            + "\{severity} \{file}:\{f.line.toString()}:\{f.col.toString()} \{f.code}: \{f.message}\n"
     }
     return out
 }
@@ -260,7 +277,9 @@ export fn unusedWaivers(p: HintPolicy, src: String, findings: Array<Finding>) ->
 /// line below it, the lines a marker at `line` waives.
 fn covers(p: HintPolicy, findings: Array<Finding>, code: String, line: Int64) -> Bool {
     for f in findings {
-        if f.code == code && (f.line == line || f.line == line + 1) && levelOf(p, code, f.dflt) != "off" {
+        if f.code == code
+                && (f.line == line || f.line == line + 1)
+                && levelOf(p, code, f.dflt) != "off" {
             return true
         }
     }
@@ -299,8 +318,12 @@ fn continuesCode(line: String, at: Int64) -> Bool {
         return false
     }
     let b = line[at]
-    return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-    || b == '/' || b == '-' || b == '_'
+    return (b >= 'a' && b <= 'z')
+        || (b >= 'A' && b <= 'Z')
+        || (b >= '0' && b <= '9')
+        || b == '/'
+        || b == '-'
+        || b == '_'
 }
 
 /// The text of 1-based `line` in `src`, or `""` past the end. The bounds come
@@ -381,7 +404,13 @@ test "a malformed config is refused, never a silent no-op" {
 /// The text of the one report `p` lets `code` at `line`, `col` earn in `src`,
 /// which a test can read.
 gen fn reportText(p: HintPolicy, src: String, code: String, line: Int64, col: Int64) -> String {
-    let found: Array<Finding> = [Finding { code: code.copy(), dflt: Warning, line: line, col: col, message: "say why" }]
+    let found: Array<Finding> = [Finding {
+        code: code.copy(),
+        dflt: Warning,
+        line: line,
+        col: col,
+        message: "say why",
+    }]
     return findingsText(earned(p, src, found), "f.vyx")
 }
 
@@ -405,7 +434,13 @@ test "a marker is unused unless a finding of its code that is on sits on its lin
     assertEq(unusedWaivers(noPolicy(), src, at).length, 0)
     let off = policyOr("{\"hints\": {\"a/b\": \"off\"}}")
     assertEq(unusedWaivers(off, src, at)[0].line, 1)
-    let elsewhere: Array<Finding> = [Finding { code: "a/b", dflt: Warning, line: 3, col: 1, message: "m" }]
+    let elsewhere: Array<Finding> = [Finding {
+        code: "a/b",
+        dflt: Warning,
+        line: 3,
+        col: 1,
+        message: "m",
+    }]
     assertEq(unusedWaivers(noPolicy(), src, elsewhere)[0].code, "hint/unused-waiver")
 }
 

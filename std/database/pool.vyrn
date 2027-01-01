@@ -10,7 +10,11 @@ import { Fault, Line, Place, Speaks, keep, lineOf, seatIn } from "std/database/c
 
 /// Which queries a value of a database runs: those of its pool, or those of
 /// transaction `change`, which is the `depth`th inside another.
-export to "std/database/postgres", "std/database/mysql" type Seat = { export pool: Int64, export change: Int64, depth: Int64 }
+export to "std/database/postgres", "std/database/mysql" type Seat = {
+    export pool: Int64,
+    export change: Int64,
+    depth: Int64,
+}
 
 /// The seat of a database whose pool is `pool`.
 export to "std/database/postgres", "std/database/mysql" fn seatOf(pool: Int64) -> Seat {
@@ -36,11 +40,18 @@ export to "std/database/postgres", "std/database/mysql" fn faultOf(e: consume Sq
 }
 
 fn errorOf(f: consume Fault) -> SqlError {
-    return if f.code == "" { SqlOffline(consume f.why) } else { SqlRefused { code: consume f.code, why: consume f.why } }
+    return if f.code == "" {
+        SqlOffline(consume f.why)
+    } else {
+        SqlRefused { code: consume f.code, why: consume f.why }
+    }
 }
 
 fn held<T>(r: consume Result<T, Fault>) -> Result<T, SqlError> {
-    return match r { Ok(x) => Ok(x), Err(f) => Err(errorOf(f)) }
+    return match r {
+        Ok(x) => Ok(x),
+        Err(f) => Err(errorOf(f)),
+    }
 }
 
 /// A transaction that runs: its connection, and none while one of its queries
@@ -75,7 +86,10 @@ impl Owned for Change {
 }
 
 /// Runs one statement.
-export to "std/database/postgres", "std/database/mysql" fn queried<S: Speaks + SpeaksSql>(db: S, q: SqlQuery) -> Result<Rows, SqlError> {
+export to "std/database/postgres", "std/database/mysql" fn queried<S: Speaks + SpeaksSql>(
+    db: S,
+    q: SqlQuery,
+) -> Result<Rows, SqlError> {
     let seat = db.seat()
     if seat.change != 0 {
         let mut line = taken(seat.change)?
@@ -91,14 +105,20 @@ export to "std/database/postgres", "std/database/mysql" fn queried<S: Speaks + S
     let r = await db.ask(line, q)
     // A `BEGIN` of its own would leave its transaction to the next query.
     if line.state != 'I' && line.state != 0 {
-        return Err(SqlRefused { code: "25001", why: "a query began a transaction; use `transaction`, which ends it" })
+        return Err(SqlRefused {
+            code: "25001",
+            why: "a query began a transaction; use `transaction`, which ends it",
+        })
     }
     keep(seat.pool, line)
     return r
 }
 
 /// Runs `work` as one change, or as a part of the change that `db` is in.
-export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + SpeaksSql, T>(db: S, work: fn(S) -> Result<T, SqlError>) -> Result<T, SqlError> {
+export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + SpeaksSql, T>(
+    db: S,
+    work: fn(S) -> Result<T, SqlError>,
+) -> Result<T, SqlError> {
     let seat = db.seat()
     if seat.change != 0 {
         return await partOf(db, work)
@@ -115,7 +135,10 @@ export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + S
     // PostgreSQL answers a COMMIT of a failed transaction by undoing it, and
     // calls that no error.
     let failed = end.state == 'E'
-    let closed = await db.ask(end, if done.isSuccess() && !failed { sql"COMMIT" } else { sql"ROLLBACK" })
+    let closed = await db.ask(
+        end,
+        if done.isSuccess() && !failed { sql"COMMIT" } else { sql"ROLLBACK" },
+    )
     keep(seat.pool, end)
     if done.isSuccess() {
         if let Err(e) = closed {
@@ -129,11 +152,17 @@ export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + S
 }
 
 fn undone() -> SqlError {
-    return SqlRefused { code: "25P02", why: "a query of the transaction failed, so none of it holds" }
+    return SqlRefused {
+        code: "25P02",
+        why: "a query of the transaction failed, so none of it holds",
+    }
 }
 
 /// A transaction inside the one `db` is in.
-fn partOf<S: Speaks + SpeaksSql, T>(db: S, work: fn(S) -> Result<T, SqlError>) -> Result<T, SqlError> {
+fn partOf<S: Speaks + SpeaksSql, T>(
+    db: S,
+    work: fn(S) -> Result<T, SqlError>,
+) -> Result<T, SqlError> {
     let seat = db.seat()
     let depth = seat.depth
     let inner = db.seated(Seat { pool: seat.pool, change: seat.change, depth: depth + 1 })
@@ -172,6 +201,9 @@ fn taken(number: Int64) -> Result<Line, SqlError> {
     }
     return match changes[i].line.pop() {
         Some(l) => Ok(l),
-        None => Err(SqlRefused { code: "25001", why: "another query of the transaction has not ended" }),
+        None => Err(SqlRefused {
+            code: "25001",
+            why: "another query of the transaction has not ended",
+        }),
     }
 }

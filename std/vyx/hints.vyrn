@@ -31,8 +31,13 @@
 /// intent would fire when unsure.
 
 import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
-import { Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy } from "std/generator/hint-levels"
-import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent, vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate } from "std/vyx"
+import {
+    Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy,
+} from "std/generator/hint-levels"
+import {
+    vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent,
+    vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate,
+} from "std/vyx"
 import { syntax } from "std/generator/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/generator/code"
@@ -62,11 +67,17 @@ export gen fn vyxHints(dir: String, kit: String = "", config: String = "") -> Co
     if config != "" {
         let text = readFile(config) ?? ""
         if text == "" {
-            return reportHere(Error, "vyx-hints: cannot read the hints config `\{config}`") + vhModule(0)
+            return reportHere(
+                Error,
+                "vyx-hints: cannot read the hints config `\{config}`",
+            ) + vhModule(0)
         }
         let pol = vhPolicy(text)
         if pol.err != "" {
-            return reportHere(Error, "vyx-hints: `\{config}` is not a usable hints config \u{2014} \{pol.err}") + vhModule(0)
+            return reportHere(
+                Error,
+                "vyx-hints: `\{config}` is not a usable hints config \u{2014} \{pol.err}",
+            ) + vhModule(0)
         }
         policy = pol.policy
     }
@@ -92,7 +103,14 @@ type VhFileRead = { src: String, err: String }
 /// returns how many it checked; each file's reports join `out`. `set` holds the trees
 /// of the folder `kit`, whose components the ones here call too, and holds them again
 /// when this returns. An unreadable directory or component is an error, not a silent zero.
-gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Int64 {
+gen fn vhScan(
+    p: HintPolicy,
+    spec: HtmlSpec,
+    dir: String,
+    kit: String,
+    set: modify Array<VhTree>,
+    out: modify Array<Code>,
+) -> Int64 {
     let first = set.length
     let below = vhReadAll(spec, dir, kit, set, out)
     let mut checked = 0
@@ -114,7 +132,13 @@ gen fn vhScan(p: HintPolicy, spec: HtmlSpec, dir: String, kit: String, set: modi
 }
 
 /// [`vhRead`], and the same for each folder a script it reads imports, at any depth.
-gen fn vhReadAll(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
+gen fn vhReadAll(
+    spec: HtmlSpec,
+    dir: String,
+    kit: String,
+    set: modify Array<VhTree>,
+    out: modify Array<Code>,
+) -> Array<String> {
     let mut i = set.length
     let below = vhRead(spec, dir, kit, set, out)
     while i < set.length {
@@ -130,7 +154,13 @@ gen fn vhReadAll(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhT
 
 /// Adds the tree of every `.vyx` file in `dir` to `set`, and returns the directories in
 /// it. A plain tag there calls a file of `kit` if no sibling answers, unless `kit` is `""`.
-gen fn vhRead(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree>, out: modify Array<Code>) -> Array<String> {
+gen fn vhRead(
+    spec: HtmlSpec,
+    dir: String,
+    kit: String,
+    set: modify Array<VhTree>,
+    out: modify Array<Code>,
+) -> Array<String> {
     let mut below: Array<String> = []
     let listed = match listDir(dir) {
         Ok(ns) => VhDirRead { names: ns, err: "" },
@@ -151,9 +181,14 @@ gen fn vhRead(spec: HtmlSpec, dir: String, kit: String, set: modify Array<VhTree
                 Err(e) => VhFileRead { src: "", err: "\{e}" },
             }
             if got.err != "" {
-                out.push(reportHere(Error, "vyx-hints: cannot read the component `\{path}`: \{got.err}"))
+                out.push(reportHere(
+                    Error,
+                    "vyx-hints: cannot read the component `\{path}`: \{got.err}",
+                ))
             } else {
-                let tag = name.slice(0, name.byteLength - 4) ?? panic("vhRead: the cut is before the name's own ASCII `.vyx`")
+                let tag = name.slice(0, name.byteLength - 4) ?? panic(
+                    "vhRead: the cut is before the name's own ASCII `.vyx`",
+                )
                 set.push(vhTree(spec, tag, dir, got.src, kit))
             }
         }
@@ -204,7 +239,16 @@ gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) 
 /// nodes that name their first child and next sibling by index, -1 for none. `top`
 /// is the first root, and `folders` are those its tags name, the kit's as `""`. A template that does not parse is empty: the compile already
 /// fails with a better message, and advice about half a tree would bury it.
-type VhTree = { tag: String, dir: String, folders: Array<VyxFolder>, path: String, src: String, ast: VyxTemplate, nodes: Array<VhNode>, top: Int64 }
+type VhTree = {
+    tag: String,
+    dir: String,
+    folders: Array<VyxFolder>,
+    path: String,
+    src: String,
+    ast: VyxTemplate,
+    nodes: Array<VhNode>,
+    top: Int64,
+}
 
 /// One tag of a template and what HTML says of it. `id` is its static id, `cond` says
 /// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
@@ -242,7 +286,15 @@ type VhAt = { tree: Int64, frame: Int64, site: Int64, loop: Bool, cond: Bool }
 type VhFrame = { kid: Int64, text: Bool, from: VhAt }
 
 /// An element the walk is inside. `site` is the node of the checked file it comes from.
-type VhOpen = { tag: String, by: String, site: Int64, known: Bool, passes: Bool, holds: Array<String>, never: Array<String> }
+type VhOpen = {
+    tag: String,
+    by: String,
+    site: Int64,
+    known: Bool,
+    passes: Bool,
+    holds: Array<String>,
+    never: Array<String>,
+}
 
 /// A static id the walk passed and the node of the checked file it comes from.
 type VhId = { id: String, site: Int64 }
@@ -258,18 +310,36 @@ gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String
     if kit != "" {
         folders.push(VyxFolder { alias: "", dir: kit.copy() })
     }
-    return VhTree { tag: tag.copy(), dir: dir.copy(), folders: folders, path: path, src: src.copy(), ast: consume t, nodes: nodes, top: top }
+    return VhTree {
+        tag: tag.copy(),
+        dir: dir.copy(),
+        folders: folders,
+        path: path,
+        src: src.copy(),
+        ast: consume t,
+        nodes: nodes,
+        top: top,
+    }
 }
 
 /// Adds the elements of `from` to `out` and returns the first one's index. HTML says
 /// nothing of an element inside an opaque one, which `opaque` marks.
-fn vhPlant(spec: HtmlSpec, from: Array<vx.VyxNode>, ba: Array<UInt8>, opaque: Bool, out: modify Array<VhNode>) -> Int64 {
+fn vhPlant(
+    spec: HtmlSpec,
+    from: Array<vx.VyxNode>,
+    ba: Array<UInt8>,
+    opaque: Bool,
+    out: modify Array<VhNode>,
+) -> Int64 {
     let mut first = -1
     let mut last = -1
     for n in from {
         if let vx.VyxNodeVyxElem(e) = n {
             let i = out.length
-            let at = VhMark { line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)), col: vhAnchorCol(ba, e.attrs) }
+            let at = VhMark {
+                line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)),
+                col: vhAnchorCol(ba, e.attrs),
+            }
             let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
             out.push(VhNode {
                 tag: e.tag.text.copy(),
@@ -282,7 +352,9 @@ fn vhPlant(spec: HtmlSpec, from: Array<vx.VyxNode>, ba: Array<UInt8>, opaque: Bo
                 idAt: vhMarkOf(ba, e.attrs, "id", at),
                 at: at,
                 is: vhCategories(vhListOf(el.is), e.attrs),
-                known: opaque == false && specFlag(el.opaque) == false && spec.elements.has(e.tag.text),
+                known: opaque == false
+                    && specFlag(el.opaque) == false
+                    && spec.elements.has(e.tag.text),
                 holds: vhListOf(el.holds),
                 never: vhListOf(el.never),
                 within: vhListOf(el.within),
@@ -318,7 +390,8 @@ fn vhCategories(is: Array<String>, attrs: Array<vx.VyxAttr>) -> Array<String> {
     let mut out: Array<String> = []
     for c in is {
         let words = c.split(" ")
-        let holds = words.length < 3 || (if words[1] == "if" { vhHas(attrs, words[2]) } else { vhRulesOut(attrs, words[2]) })
+        let holds = words.length < 3
+            || (if words[1] == "if" { vhHas(attrs, words[2]) } else { vhRulesOut(attrs, words[2]) })
         if holds {
             out.push("@" + words[0])
         }
@@ -389,7 +462,16 @@ fn vhCalling(callee: Int64, at: VhAt, frames: Array<VhFrame>) -> Bool {
 /// by its own when none does. `only` limits the siblings to those that fill one slot. A finding is
 /// raised in the file that puts its two elements together, and only there: a fault
 /// inside one component is that component's.
-fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open: modify Array<VhOpen>, frames: modify Array<VhFrame>, ids: modify Array<VhId>, out: modify Array<Finding>) {
+fn vhWalk(
+    set: Array<VhTree>,
+    first: Int64,
+    only: Option<String>,
+    at: VhAt,
+    open: modify Array<VhOpen>,
+    frames: modify Array<VhFrame>,
+    ids: modify Array<VhId>,
+    out: modify Array<Finding>,
+) {
     let mut i = first
     while i >= 0 {
         let n = set[at.tree].nodes[i].copy()
@@ -426,7 +508,13 @@ fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open
         } else if callee >= 0 {
             if vhCalling(callee, at, frames) == false {
                 frames.push(VhFrame { kid: n.kid, text: n.text, from: here.copy() })
-                let inner = VhAt { tree: callee, frame: frames.length - 1, site: site, loop: here.loop, cond: here.cond }
+                let inner = VhAt {
+                    tree: callee,
+                    frame: frames.length - 1,
+                    site: site,
+                    loop: here.loop,
+                    cond: here.cond,
+                }
                 vhWalk(set, set[callee].top, None, inner, open, frames, ids, out)
                 frames.pop()
             }
@@ -445,7 +533,13 @@ fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open
             let root = if frames.length == 0 { at.tree } else { frames[0].from.tree }
             if said != "" {
                 let mark = set[root].nodes[site].at
-                out.push(Finding { code: "html/content-model", dflt: Error, line: mark.line, col: mark.col, message: said })
+                out.push(Finding {
+                    code: "html/content-model",
+                    dflt: Error,
+                    line: mark.line,
+                    col: mark.col,
+                    message: said,
+                })
             }
             if n.id != "" {
                 let mark = if at.site < 0 { n.idAt } else { set[root].nodes[site].at }
@@ -507,7 +601,10 @@ fn vhMisplaced(n: VhNode, mine: VhOpen, open: Array<VhOpen>) -> String {
     }
     let parent = open.length - 1
     if n.within.length > 0 {
-        if open[parent].known && open[parent].passes == false && open[parent].site != mine.site && n.within.includes(open[parent].tag) == false {
+        if open[parent].known
+                && open[parent].passes == false
+                && open[parent].site != mine.site
+                && n.within.includes(open[parent].tag) == false {
             return "\{vhShown(mine)} stands in \{vhShown(open[parent])}, and HTML allows it only in \{vhList(n.within)}; a browser moves it or drops its tag"
         }
         return ""
@@ -521,7 +618,10 @@ fn vhMisplaced(n: VhNode, mine: VhOpen, open: Array<VhOpen>) -> String {
     while p >= 0 && open[p].passes {
         p = p - 1
     }
-    if p >= 0 && open[p].holds.length > 0 && open[p].site != mine.site && vhNames(open[p].holds, n) == false {
+    if p >= 0
+            && open[p].holds.length > 0
+            && open[p].site != mine.site
+            && vhNames(open[p].holds, n) == false {
         return "\{vhShown(open[p])} may not hold \{vhShown(mine)}; it holds \{vhList(open[p].holds)}, and a browser that reads the page builds another tree"
     }
     for o in open {
@@ -540,7 +640,11 @@ fn vhList(names: Array<String>) -> String {
         if i > 0 {
             out = out + (if i == names.length - 1 { " or " } else { ", " })
         }
-        out = out + (if names[i].startsWith("@") { vhSlice(names[i], 1, names[i].byteLength) + " content" } else { "`<\{names[i]}>`" })
+        out = out + (if names[i].startsWith("@") {
+            vhSlice(names[i], 1, names[i].byteLength) + " content"
+        } else {
+            "`<\{names[i]}>`"
+        })
         i = i + 1
     }
     return out
@@ -549,7 +653,14 @@ fn vhList(names: Array<String>) -> String {
 /// Reports the static id `id` of `mine` if the page may render it more than once:
 /// a `v-for` repeats it, or another node of the checked file has it and no condition
 /// guards either.
-fn vhIdOnce(id: String, mine: VhOpen, at: VhAt, mark: VhMark, ids: modify Array<VhId>, out: modify Array<Finding>) {
+fn vhIdOnce(
+    id: String,
+    mine: VhOpen,
+    at: VhAt,
+    mark: VhMark,
+    ids: modify Array<VhId>,
+    out: modify Array<Finding>,
+) {
     let mut why = if at.loop { "a `v-for` renders it once per row" } else { "" }
     if at.cond == false {
         for x in ids {
@@ -614,7 +725,19 @@ fn vhElem(
     // A component call renders markup its tag name does not reveal; its own
     // file is checked on its own terms, so only its children are walked.
     if isComp == false {
-        vhElemRules(tag, attrs, kids, spec, lineAt(ba, e.start), ba, inLabel, inForm, inForeign, inCall, out)
+        vhElemRules(
+            tag,
+            attrs,
+            kids,
+            spec,
+            lineAt(ba, e.start),
+            ba,
+            inLabel,
+            inForm,
+            inForeign,
+            inCall,
+            out,
+        )
     }
     vhNodes(
         kids,
@@ -676,7 +799,9 @@ fn vhElemRules(
     for a in attrs {
         let v = vyxAttrValue(ba, a)
         // sec/inline-handler. `@click` runs the view's own code and needs no `script-src 'unsafe-inline'`.
-        if vyxEvt(a) == false && a.name.text.startsWith("on") && spec.events.has(vhEventOf(a.name.text)) {
+        if vyxEvt(a) == false
+                && a.name.text.startsWith("on")
+                && spec.events.has(vhEventOf(a.name.text)) {
             out.push(Finding {
                 code: "sec/inline-handler",
                 dflt: Error,
@@ -734,7 +859,9 @@ fn vhElemRules(
         }
         // a11y/aria-name. The ARIA vocabulary is closed, so an unknown `aria*`
         // name is a typo, and browsers ignore it silently. Bound names count too.
-        if vyxEvt(a) == false && a.name.text.startsWith("aria") && spec.aria.includes(a.name.text) == false {
+        if vyxEvt(a) == false
+                && a.name.text.startsWith("aria")
+                && spec.aria.includes(a.name.text) == false {
             out.push(Finding {
                 code: "a11y/aria-name",
                 dflt: Warning,
@@ -760,20 +887,19 @@ fn vhElemRules(
         // misplacement. Asked only on tags the element table knows; a warning,
         // like `html/element-name`.
         if vyxEvt(a) == false
-        && inForeign == false
-        && tag != "svg"
-        && tag != "math"
-        && tag.contains("-") == false
-        && known
-        && a.name.text.startsWith("v-") == false
-        && a.name.text != "key"
-        && a.name.text.startsWith("data-") == false
-        && a.name.text.startsWith("aria") == false
-        && a.name.text != "role"
-        && spec.attrs.includes(a.name.text) == false
-        && specHas(el.attrs, a.name.text) == false
-        && specHas(el.removedAttrs, a.name.text) == false
-        {
+                && inForeign == false
+                && tag != "svg"
+                && tag != "math"
+                && tag.contains("-") == false
+                && known
+                && a.name.text.startsWith("v-") == false
+                && a.name.text != "key"
+                && a.name.text.startsWith("data-") == false
+                && a.name.text.startsWith("aria") == false
+                && a.name.text != "role"
+                && spec.attrs.includes(a.name.text) == false
+                && specHas(el.attrs, a.name.text) == false
+                && specHas(el.removedAttrs, a.name.text) == false {
             out.push(Finding {
                 code: "html/attr-name",
                 dflt: Warning,
@@ -860,8 +986,7 @@ fn vhElemRules(
     // it has no name.
     if vhIsNameable(tag, attrs) && inLabel == false {
         if vhHasAny(attrs, "aria-label", "aria-labelledby", "title") == false
-        && vhHas(attrs, "id") == false
-        {
+                && vhHas(attrs, "id") == false {
             out.push(Finding {
                 code: "a11y/input-label",
                 dflt: Warning,
@@ -940,8 +1065,14 @@ fn vhNeedsAlt(tag: String, attrs: Array<vx.VyxAttr>) -> Bool {
 
 /// Elements whose accessible name comes from their own content.
 fn vhNamedByContent(tag: String) -> Bool {
-    return tag == "button" || tag == "a" || tag == "h1" || tag == "h2" || tag == "h3"
-    || tag == "h4" || tag == "h5" || tag == "h6"
+    return tag == "button"
+        || tag == "a"
+        || tag == "h1"
+        || tag == "h2"
+        || tag == "h3"
+        || tag == "h4"
+        || tag == "h5"
+        || tag == "h6"
 }
 
 /// Form controls that carry their own name, minus the ones named some other way:
@@ -973,9 +1104,9 @@ fn vhSriUrlAttr(tag: String, attrs: Array<vx.VyxAttr>) -> String {
     if tag == "script" && vhIsExternalUrl(vhValue(attrs, "src")) {
         return "src"
     }
-    if tag == "link" && vhValue(attrs, "rel") == "stylesheet"
-    && vhIsExternalUrl(vhValue(attrs, "href"))
-    {
+    if tag == "link"
+            && vhValue(attrs, "rel") == "stylesheet"
+            && vhIsExternalUrl(vhValue(attrs, "href")) {
         return "href"
     }
     return ""
@@ -1061,9 +1192,9 @@ fn vhEntityIn(s: String) -> String {
             if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '#' {
                 let mut e = i + 2
                 while e < n
-                && ((s[e] >= 'a' && s[e] <= 'z') || (s[e] >= 'A' && s[e] <= 'Z')
-                    || (s[e] >= '0' && s[e] <= '9'))
-                {
+                        && ((s[e] >= 'a' && s[e] <= 'z')
+                            || (s[e] >= 'A' && s[e] <= 'Z')
+                            || (s[e] >= '0' && s[e] <= '9')) {
                     e = e + 1
                 }
                 if e < n && s[e] == ';' && e > i + 1 {
@@ -1198,8 +1329,15 @@ gen fn fires(markup: String, code: String) -> Bool {
 
 test "img without alt fires; alt=\"\" and :alt do not" {
     assert(fires("<img src=\"/a.png\" width=\"1\" height=\"1\"/>", "a11y/img-alt"))
-    assert(fires("<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\"/>", "a11y/img-alt") == false)
-    assert(fires("<img src=\"/a.png\" :alt=\"cap\" width=\"1\" height=\"1\"/>", "a11y/img-alt") == false)
+    assert(
+        fires("<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\"/>", "a11y/img-alt") == false,
+    )
+    assert(
+        fires(
+            "<img src=\"/a.png\" :alt=\"cap\" width=\"1\" height=\"1\"/>",
+            "a11y/img-alt",
+        ) == false,
+    )
     assert(fires("<area shape=\"rect\"/>", "a11y/img-alt"))
     assert(fires("<input type=\"image\" src=\"/go.png\"/>", "a11y/img-alt"))
     assert(fires("<div>x</div>", "a11y/img-alt") == false)
@@ -1208,15 +1346,30 @@ test "img without alt fires; alt=\"\" and :alt do not" {
 test "an unsized image fires; a sized one does not" {
     assert(fires("<img src=\"/a.png\" alt=\"\"/>", "perf/img-size"))
     assert(fires("<img src=\"/a.png\" alt=\"\" width=\"16\"/>", "perf/img-size"))
-    assert(fires("<img src=\"/a.png\" alt=\"\" width=\"16\" height=\"16\"/>", "perf/img-size") == false)
-    assert(fires("<img src=\"/a.png\" alt=\"\" :width=\"w\" :height=\"h\"/>", "perf/img-size") == false)
+    assert(
+        fires(
+            "<img src=\"/a.png\" alt=\"\" width=\"16\" height=\"16\"/>",
+            "perf/img-size",
+        ) == false,
+    )
+    assert(
+        fires(
+            "<img src=\"/a.png\" alt=\"\" :width=\"w\" :height=\"h\"/>",
+            "perf/img-size",
+        ) == false,
+    )
 }
 
 test "a click handler on a non-interactive element fires unless it is made reachable" {
     assert(fires("<div @click=\"go()\">x</div>", "a11y/click-target"))
     assert(fires("<button @click=\"go()\">x</button>", "a11y/click-target") == false)
     assert(fires("<a @click=\"go()\" href=\"/x\">x</a>", "a11y/click-target") == false)
-    assert(fires("<div @click=\"go()\" role=\"button\" tabindex=\"0\">x</div>", "a11y/click-target") == false)
+    assert(
+        fires(
+            "<div @click=\"go()\" role=\"button\" tabindex=\"0\">x</div>",
+            "a11y/click-target",
+        ) == false,
+    )
     assert(fires("<div>x</div>", "a11y/click-target") == false)
 }
 
@@ -1224,7 +1377,12 @@ test "an inline on* handler is an error; @click and data- attributes are not" {
     let out = checkOf("<div onclick=\"go()\">x</div>")
     assert(out.contains("error T.vyx:2:15 sec/inline-handler:"))
     assert(out.contains("write `@click`"))
-    assert(fires("<div @click=\"go()\" role=\"button\" tabindex=\"0\">x</div>", "sec/inline-handler") == false)
+    assert(
+        fires(
+            "<div @click=\"go()\" role=\"button\" tabindex=\"0\">x</div>",
+            "sec/inline-handler",
+        ) == false,
+    )
     assert(fires("<div data-nav=\"prefetch\">x</div>", "sec/inline-handler") == false)
     assert(fires("<ol start=\"2\"><li>x</li></ol>", "sec/inline-handler") == false)
     // `once` begins with `on` and is not a handler.
@@ -1232,7 +1390,9 @@ test "an inline on* handler is an error; @click and data- attributes are not" {
 }
 
 test "a literal javascript: URL is an error; http, relative and dynamic are not" {
-    assert(checkOf("<a href=\"javascript:go()\">x</a>").contains("error T.vyx:2:10 sec/unsafe-url:"))
+    assert(
+        checkOf("<a href=\"javascript:go()\">x</a>").contains("error T.vyx:2:10 sec/unsafe-url:"),
+    )
     assert(fires("<a href=\"JavaScript:go()\">x</a>", "sec/unsafe-url"))
     assert(fires("<a href=\"java\tscript:go()\">x</a>", "sec/unsafe-url"))
     assert(fires("<a href=\"/p/1\">x</a>", "sec/unsafe-url") == false)
@@ -1253,25 +1413,43 @@ test "a positive tabindex fires; 0 and -1 do not" {
 }
 
 test "a static id inside a v-for fires; outside one, or bound, it does not" {
-    assert(fires("<ul><li v-for=\"r in rows\" :key=\"r.id\"><b id=\"row\">x</b></li></ul>", "a11y/dup-id"))
+    assert(fires(
+        "<ul><li v-for=\"r in rows\" :key=\"r.id\"><b id=\"row\">x</b></li></ul>",
+        "a11y/dup-id",
+    ))
     assert(fires("<ul><li v-for=\"r in rows\" :key=\"r.id\" id=\"row\">x</li></ul>", "a11y/dup-id"))
-    assert(fires("<ul><li v-for=\"r in rows\" :key=\"r.id\"><b :id=\"r.id\">x</b></li></ul>", "a11y/dup-id") == false)
+    assert(
+        fires(
+            "<ul><li v-for=\"r in rows\" :key=\"r.id\"><b :id=\"r.id\">x</b></li></ul>",
+            "a11y/dup-id",
+        ) == false,
+    )
     assert(fires("<ul><li><b id=\"row\">x</b></li></ul>", "a11y/dup-id") == false)
 }
 
 test "the same id twice on a page fires, unless a condition guards one" {
     assert(fires("<div><b id=\"x\">1</b><i id=\"x\">2</i></div>", "a11y/dup-id"))
-    assert(fires("<div><b v-if=\"on\" id=\"x\">1</b><i v-else id=\"x\">2</i></div>", "a11y/dup-id") == false)
+    assert(
+        fires(
+            "<div><b v-if=\"on\" id=\"x\">1</b><i v-else id=\"x\">2</i></div>",
+            "a11y/dup-id",
+        ) == false,
+    )
 }
 
 test "an element where HTML does not allow it fires; its allowed places do not" {
     assert(fires("<p>a<div>b</div></p>", "html/content-model"))
     assert(fires("<p>a<b>b</b></p>", "html/content-model") == false)
     assert(fires("<table><tr><td>1</td></tr></table>", "html/content-model"))
-    assert(fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "html/content-model") == false)
+    assert(
+        fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "html/content-model") == false,
+    )
     assert(fires("<div><li>x</li></div>", "html/content-model"))
     assert(fires("<ul><li>x</li></ul>", "html/content-model") == false)
-    assert(fires("<button type=\"button\"><b><a href=\"/x\">x</a></b></button>", "html/content-model"))
+    assert(fires(
+        "<button type=\"button\"><b><a href=\"/x\">x</a></b></button>",
+        "html/content-model",
+    ))
     assert(fires("<button type=\"button\"><b><a>x</a></b></button>", "html/content-model") == false)
 }
 
@@ -1281,13 +1459,26 @@ test "a transparent element holds what its parent may hold" {
 }
 
 test "a hidden input is not interactive, and a bound type is not judged" {
-    assert(fires("<a href=\"/x\"><input type=\"text\" aria-label=\"q\"/></a>", "html/content-model"))
+    assert(fires(
+        "<a href=\"/x\"><input type=\"text\" aria-label=\"q\"/></a>",
+        "html/content-model",
+    ))
     assert(fires("<a href=\"/x\"><input type=\"hidden\"/></a>", "html/content-model") == false)
-    assert(fires("<a href=\"/x\"><input :type=\"kind\" aria-label=\"q\"/></a>", "html/content-model") == false)
+    assert(
+        fires(
+            "<a href=\"/x\"><input :type=\"kind\" aria-label=\"q\"/></a>",
+            "html/content-model",
+        ) == false,
+    )
 }
 
 test "the content of svg follows no HTML rule" {
-    assert(fires("<p><svg><title>t</title><a href=\"/x\"><g/></a></svg></p>", "html/content-model") == false)
+    assert(
+        fires(
+            "<p><svg><title>t</title><a href=\"/x\"><g/></a></svg></p>",
+            "html/content-model",
+        ) == false,
+    )
 }
 
 /// The reports for `Page.vyx` holding `page`, beside a `Part.vyx` holding `part`.
@@ -1301,27 +1492,55 @@ gen fn paired(part: String, page: String, dir: String, script: String) -> String
     let spec = htmlSpec()
     let mut set: Array<VhTree> = []
     set.push(vhTree(spec, "Part", dir, "<template>\n" + part + "\n</template>\n", ""))
-    set.push(vhTree(spec, "Page", ".", script + "<template>\n" + page + "\n</template>\n", if dir == "." || script != "" { "" } else { dir.copy() }))
-    return findingsText(earned(noPolicy(), set[1].src, vhFindings(noPolicy(), spec, set, 1)), "Page.vyx")
+    set.push(vhTree(
+        spec,
+        "Page",
+        ".",
+        script + "<template>\n" + page + "\n</template>\n",
+        if dir == "." || script != "" { "" } else { dir.copy() },
+    ))
+    return findingsText(
+        earned(noPolicy(), set[1].src, vhFindings(noPolicy(), spec, set, 1)),
+        "Page.vyx",
+    )
 }
 
 test "a component is judged where it is placed, and its slot where it is written" {
     let button = "<button type=\"button\"><slot/></button>"
-    assert(beside(button, "<a href=\"/x\"><Part>go</Part></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
-    assert(beside(button, "<Part><a href=\"/x\">go</a></Part>").contains("`<a>` is inside `<button>` (from `<Part>`)"))
+    assert(
+        beside(button, "<a href=\"/x\"><Part>go</Part></a>").contains(
+            "`<button>` (from `<Part>`) is inside `<a>`",
+        ),
+    )
+    assert(
+        beside(button, "<Part><a href=\"/x\">go</a></Part>").contains(
+            "`<a>` is inside `<button>` (from `<Part>`)",
+        ),
+    )
     assert(beside(button, "<div><Part>go</Part></div>") == "")
 }
 
 test "a component of the kit is judged like a sibling" {
     let button = "<button type=\"button\"><slot/></button>"
-    assert(paired(button, "<a href=\"/x\"><Part>go</Part></a>", "kit", "").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(
+        paired(button, "<a href=\"/x\"><Part>go</Part></a>", "kit", "").contains(
+            "`<button>` (from `<Part>`) is inside `<a>`",
+        ),
+    )
     assert(paired(button, "<div><Part>go</Part></div>", "kit", "") == "")
 }
 
 test "a component of an imported folder is judged by the tag that names it" {
     let button = "<button type=\"button\"><slot/></button>"
     let script = "<script>\nimport * as base from components(\"./kit\")\n</script>\n"
-    assert(paired(button, "<a href=\"/x\"><base.Part>go</base.Part></a>", "././kit", script).contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(
+        paired(
+            button,
+            "<a href=\"/x\"><base.Part>go</base.Part></a>",
+            "././kit",
+            script,
+        ).contains("`<button>` (from `<Part>`) is inside `<a>`"),
+    )
     assert(paired(button, "<a href=\"/x\"><Part>go</Part></a>", "././kit", script) == "")
 }
 
@@ -1332,18 +1551,37 @@ test "a fault inside a component is reported in its own file only" {
 test "a component's static id fires where the page repeats the component" {
     let field = "<b id=\"f\">x</b>"
     assert(beside(field, "<div><Part/><Part/></div>").contains("a11y/dup-id"))
-    assert(beside(field, "<ul><li v-for=\"r in rows\" :key=\"r\"><Part/></li></ul>").contains("a11y/dup-id"))
+    assert(
+        beside(
+            field,
+            "<ul><li v-for=\"r in rows\" :key=\"r\"><Part/></li></ul>",
+        ).contains("a11y/dup-id"),
+    )
     assert(beside(field, "<div><Part/></div>") == "")
 }
 
 test "a child is judged in the slot it fills, and a fallback where it stands" {
     let part = "<section><p><slot name=\"line\"/></p><slot><li>none</li></slot></section>"
     assert(beside(part, "<Part><b slot=\"line\">x</b><div>y</div></Part>") == "")
-    assert(beside(part, "<Part><div slot=\"line\">x</div></Part>").contains("`<p>` (from `<Part>`) may not hold `<div>`"))
+    assert(
+        beside(part, "<Part><div slot=\"line\">x</div></Part>").contains(
+            "`<p>` (from `<Part>`) may not hold `<div>`",
+        ),
+    )
     assert(beside("<b><slot><div>none</div></slot></b>", "<p><Part>x</Part></p>") == "")
     assert(beside("<b><slot><div>none</div></slot></b>", "<p><Part/></p>") == "")
-    assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part>x</Part></a>") == "")
-    assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part/></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
+    assert(
+        beside(
+            "<i><slot><button type=\"button\">b</button></slot></i>",
+            "<a href=\"/x\"><Part>x</Part></a>",
+        ) == "",
+    )
+    assert(
+        beside(
+            "<i><slot><button type=\"button\">b</button></slot></i>",
+            "<a href=\"/x\"><Part/></a>",
+        ).contains("`<button>` (from `<Part>`) is inside `<a>`"),
+    )
     assert(fires(part, "html/content-model"))
 }
 
@@ -1352,7 +1590,10 @@ test "the children of a call are judged where the call stands, and its text name
     assert(fires("<p>" + link + "</p>", "html/content-model") == false)
     assert(fires("<button>" + link + "</button>", "html/content-model"))
     assert(fires("<p>" + link + "</p>", "a11y/control-name") == false)
-    assert(fires("<p><base.Card><a slot=\"terms\" href=\"/terms\"></a></base.Card></p>", "a11y/control-name"))
+    assert(fires(
+        "<p><base.Card><a slot=\"terms\" href=\"/terms\"></a></base.Card></p>",
+        "a11y/control-name",
+    ))
 }
 
 test "a component that calls itself is walked once" {
@@ -1361,14 +1602,24 @@ test "a component that calls itself is walked once" {
 
 test "target=_blank without noreferrer fires" {
     assert(fires("<a href=\"/x\" target=\"_blank\">x</a>", "sec/blank-target"))
-    assert(fires("<a href=\"/x\" target=\"_blank\" rel=\"noopener noreferrer\">x</a>", "sec/blank-target") == false)
+    assert(
+        fires(
+            "<a href=\"/x\" target=\"_blank\" rel=\"noopener noreferrer\">x</a>",
+            "sec/blank-target",
+        ) == false,
+    )
     assert(fires("<a href=\"/x\" target=\"_self\">x</a>", "sec/blank-target") == false)
 }
 
 test "an empty control fires; content or an aria-label names it" {
     assert(fires("<button @click=\"go()\"></button>", "a11y/control-name"))
     assert(fires("<button @click=\"go()\">  </button>", "a11y/control-name"))
-    assert(fires("<button @click=\"go()\" aria-label=\"close\"></button>", "a11y/control-name") == false)
+    assert(
+        fires(
+            "<button @click=\"go()\" aria-label=\"close\"></button>",
+            "a11y/control-name",
+        ) == false,
+    )
     assert(fires("<button @click=\"go()\">ok</button>", "a11y/control-name") == false)
     assert(fires("<button @click=\"go()\">{{ label }}</button>", "a11y/control-name") == false)
     assert(fires("<button @click=\"go()\"><span>ok</span></button>", "a11y/control-name") == false)
@@ -1388,7 +1639,12 @@ test "an unlabelled input fires; a wrapping label, an id or an aria-label names 
 
 test "a handler button inside a form fires unless it names its type" {
     assert(fires("<form><button @click=\"add()\">add</button></form>", "a11y/button-type"))
-    assert(fires("<form><button type=\"button\" @click=\"add()\">add</button></form>", "a11y/button-type") == false)
+    assert(
+        fires(
+            "<form><button type=\"button\" @click=\"add()\">add</button></form>",
+            "a11y/button-type",
+        ) == false,
+    )
     assert(fires("<form><button>submit</button></form>", "a11y/button-type") == false)
     assert(fires("<div><button @click=\"add()\">add</button></div>", "a11y/button-type") == false)
 }
@@ -1408,9 +1664,24 @@ test "autoplay fires on audio and video only" {
 
 test "a th without scope fires; col, row and a bound scope do not" {
     assert(fires("<table><thead><tr><th>Name</th></tr></thead></table>", "a11y/th-scope"))
-    assert(fires("<table><thead><tr><th scope=\"col\">Name</th></tr></thead></table>", "a11y/th-scope") == false)
-    assert(fires("<table><tbody><tr><th scope=\"row\">N</th><td>1</td></tr></tbody></table>", "a11y/th-scope") == false)
-    assert(fires("<table><thead><tr><th :scope=\"kind\">N</th></tr></thead></table>", "a11y/th-scope") == false)
+    assert(
+        fires(
+            "<table><thead><tr><th scope=\"col\">Name</th></tr></thead></table>",
+            "a11y/th-scope",
+        ) == false,
+    )
+    assert(
+        fires(
+            "<table><tbody><tr><th scope=\"row\">N</th><td>1</td></tr></tbody></table>",
+            "a11y/th-scope",
+        ) == false,
+    )
+    assert(
+        fires(
+            "<table><thead><tr><th :scope=\"kind\">N</th></tr></thead></table>",
+            "a11y/th-scope",
+        ) == false,
+    )
     assert(fires("<table><tbody><tr><td>1</td></tr></tbody></table>", "a11y/th-scope") == false)
 }
 
@@ -1422,8 +1693,16 @@ test "an input without type fires; any type, static or bound, does not" {
 }
 
 test "content inside a void element fires; a self-closed void does not" {
-    assert(fires("<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\">cap</img>", "html/void-content"))
-    assert(fires("<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\"/>", "html/void-content") == false)
+    assert(fires(
+        "<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\">cap</img>",
+        "html/void-content",
+    ))
+    assert(
+        fires(
+            "<img src=\"/a.png\" alt=\"\" width=\"1\" height=\"1\"/>",
+            "html/void-content",
+        ) == false,
+    )
     assert(fires("<br></br>", "html/void-content") == false)
     assert(fires("<span>x</span>", "html/void-content") == false)
 }
@@ -1432,10 +1711,17 @@ test "an external script or sheet without integrity fires; a local one does not"
     assert(fires("<script src=\"https://cdn.test/a.js\"></script>", "sec/require-sri"))
     assert(fires("<script src=\"//cdn.test/a.js\"></script>", "sec/require-sri"))
     assert(fires("<link rel=\"stylesheet\" href=\"https://cdn.test/a.css\"/>", "sec/require-sri"))
-    assert(fires("<script src=\"https://cdn.test/a.js\" integrity=\"sha384-x\"></script>", "sec/require-sri") == false)
+    assert(
+        fires(
+            "<script src=\"https://cdn.test/a.js\" integrity=\"sha384-x\"></script>",
+            "sec/require-sri",
+        ) == false,
+    )
     assert(fires("<script src=\"/app.js\"></script>", "sec/require-sri") == false)
     assert(fires("<link rel=\"stylesheet\" href=\"/style.css\"/>", "sec/require-sri") == false)
-    assert(fires("<link rel=\"icon\" href=\"https://cdn.test/a.png\"/>", "sec/require-sri") == false)
+    assert(
+        fires("<link rel=\"icon\" href=\"https://cdn.test/a.png\"/>", "sec/require-sri") == false,
+    )
     assert(fires("<script :src=\"url\"></script>", "sec/require-sri") == false)
 }
 
@@ -1450,7 +1736,12 @@ test "an attribute foreign to its element fires; every owned space does not" {
     assert(fires("<li :key=\"r.id\">x</li>", "html/attr-name") == false)
     assert(fires("<div data-track=\"x\">x</div>", "html/attr-name") == false)
     assert(fires("<div role=\"note\" aria-label=\"n\">x</div>", "html/attr-name") == false)
-    assert(fires("<svg viewBox=\"0 0 4 4\"><path d=\"M0 0\" fill=\"none\"/></svg>", "html/attr-name") == false)
+    assert(
+        fires(
+            "<svg viewBox=\"0 0 4 4\"><path d=\"M0 0\" fill=\"none\"/></svg>",
+            "html/attr-name",
+        ) == false,
+    )
     assert(fires("<my-thing whatever=\"x\">x</my-thing>", "html/attr-name") == false)
     // An unknown ELEMENT is `html/element-name`'s report, not this rule's.
     assert(fires("<buton type=\"button\">x</buton>", "html/attr-name") == false)
@@ -1486,7 +1777,13 @@ test "a waiver that waives nothing fires; one that earns its keep does not" {
     assert(stale.contains("hint/unused-waiver"))
     assert(stale.contains("waives nothing here"))
     // A template with no marker never pays the audit pass, and says nothing.
-    assert(checkText(noPolicy(), "<template>\n<div>x</div>\n</template>\n", "T.vyx").contains("unused-waiver") == false)
+    assert(
+        checkText(
+            noPolicy(),
+            "<template>\n<div>x</div>\n</template>\n",
+            "T.vyx",
+        ).contains("unused-waiver") == false,
+    )
     // A marker may vouch for a marker: the audit rule is waivable like any other.
     let vouched = checkText(
         noPolicy(),
@@ -1509,7 +1806,10 @@ test "a misspelled aria attribute fires; the vocabulary and bound values do not"
 
 test "a removed attribute fires on its element and nowhere else" {
     assert(fires("<td align=\"left\">x</td>", "html/deprecated-attr"))
-    assert(fires("<table cellpadding=\"0\"><tbody><tr><td>x</td></tr></tbody></table>", "html/deprecated-attr"))
+    assert(fires(
+        "<table cellpadding=\"0\"><tbody><tr><td>x</td></tr></tbody></table>",
+        "html/deprecated-attr",
+    ))
     assert(fires("<span align=\"left\">x</span>", "html/deprecated-attr") == false)
     assert(fires("<td>x</td>", "html/deprecated-attr") == false)
     // `scope` is removed on `<td>` and required on `<th>`.
@@ -1544,7 +1844,10 @@ test "a component call is not an HTML element" {
 }
 
 test "configuration turns a rule off and moves another to error" {
-    let p = match policyOf("{\"hints\": {\"perf/img-size\": \"off\", \"a11y/img-alt\": \"error\"}}", "hints") {
+    let p = match policyOf(
+        "{\"hints\": {\"perf/img-size\": \"off\", \"a11y/img-alt\": \"error\"}}",
+        "hints",
+    ) {
         Ok(v) => v,
         Err(e) => noPolicy(),
     }

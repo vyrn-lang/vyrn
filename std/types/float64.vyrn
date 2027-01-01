@@ -26,51 +26,108 @@ test "parse reads a plus and a point with digits on one side" {
 }
 
 test "floats round to the nearest double, ties to even" {
-    assertEq(match Float64.parse("1.5") { Some(v) => v.toString(), None => "None" }, "1.5")
-    assertEq(match Float64.parse("-0.5") { Some(v) => v.toString(), None => "None" }, "-0.5")
-    assertEq(match Float64.parse("0") { Some(v) => v.toString(), None => "None" }, "0.0")
-    assertEq(match Float64.parse("-0") { Some(v) => v.toString(), None => "None" }, "-0.0")
-    assertEq(match Float64.parse("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
+    assertEq(match Float64.parse("1.5") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "1.5")
+    assertEq(match Float64.parse("-0.5") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "-0.5")
+    assertEq(match Float64.parse("0") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "0.0")
+    assertEq(match Float64.parse("-0") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "-0.0")
+    assertEq(match Float64.parse("0.1") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "0.1")
     assertEq(
-        match Float64.parse("123456789.123456789") { Some(v) => v.toString(), None => "None" },
+        match Float64.parse("123456789.123456789") {
+            Some(v) => v.toString(),
+            None => "None",
+        },
         "123456789.12345679",
     )
     assertEq(
-        match Float64.parse("1e3") { Some(v) => v.toString(), None => "None" },
+        match Float64.parse("1e3") {
+            Some(v) => v.toString(),
+            None => "None",
+        },
         "1000.0",
     )
     assertEq(
-        match Float64.parse("-2.5E-1") { Some(v) => v.toString(), None => "None" },
+        match Float64.parse("-2.5E-1") {
+            Some(v) => v.toString(),
+            None => "None",
+        },
         "-0.25",
     )
-    assertEq(match Float64.parse("1e400") { Some(v) => v.toString(), None => "None" }, "inf")
-    assertEq(match Float64.parse("-1e400") { Some(v) => v.toString(), None => "None" }, "-inf")
-    assertEq(match Float64.parse("1e-400") { Some(v) => v.toString(), None => "None" }, "0.0")
-    assertEq(match Float64.parse("x") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match Float64.parse("") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match Float64.parse("1.2.3") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match Float64.parse("1e") { Some(v) => v.toString(), None => "None" }, "None")
+    assertEq(match Float64.parse("1e400") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "inf")
+    assertEq(match Float64.parse("-1e400") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "-inf")
+    assertEq(match Float64.parse("1e-400") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "0.0")
+    assertEq(match Float64.parse("x") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "None")
+    assertEq(match Float64.parse("") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "None")
+    assertEq(match Float64.parse("1.2.3") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "None")
+    assertEq(match Float64.parse("1e") {
+        Some(v) => v.toString(),
+        None => "None",
+    }, "None")
 }
 
 /// The bit patterns: a rounding bug shows in the last mantissa bit.
 test "the mantissa bits are the correctly rounded ones" {
     assertEq(
-        match Float64.parse("0.1") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("0.1") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4591870180066957722",
     )
     // A tie between two doubles: ties-to-even decides it, and round-half-up
     // gets the last bit wrong.
     assertEq(
-        match Float64.parse("9007199254740993") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("9007199254740993") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4845873199050653696",
     )
     assertEq(
-        match Float64.parse("9007199254740995") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("9007199254740995") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4845873199050653698",
     )
     // The smallest subnormal, and half of it, which rounds to zero (to even).
     assertEq(
-        match Float64.parse("5e-324") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("5e-324") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "1",
     )
     assertEq(
@@ -89,7 +146,10 @@ test "the mantissa bits are the correctly rounded ones" {
         "9218868437227405311",
     )
     assertEq(
-        match Float64.parse("1.8e308") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("1.8e308") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "9218868437227405312",
     )
 }
@@ -99,28 +159,46 @@ test "the mantissa bits are the correctly rounded ones" {
 /// case on the wrong path still fails if its answer is wrong.
 test "the fast path is the correctly rounded one, at its borders" {
     assertEq(
-        match Float64.parse("12345.678") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("12345.678") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4668012722585352536",
     )
     assertEq(
-        match Float64.parse("0.3") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("0.3") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4599075939470750515",
     )
     // 22 is the last exact power of ten, 23 the first inexact one.
     assertEq(
-        match Float64.parse("1e22") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("1e22") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4936209963552724370",
     )
     assertEq(
-        match Float64.parse("1e23") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("1e23") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4950912855330343670",
     )
     assertEq(
-        match Float64.parse("1e-22") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("1e-22") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4277919505920253670",
     )
     assertEq(
-        match Float64.parse("1e-23") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("1e-23") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4262707295203537489",
     )
     assertEq(
@@ -140,33 +218,54 @@ test "the fast path is the correctly rounded one, at its borders" {
     // The integer path's ends: 19 digits at `e27` and `e-26` take it, one step
     // past them the digit path does. Rust's `str::parse` gives the patterns.
     assertEq(
-        match Float64.parse("9999999999999999999e27") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("9999999999999999999e27") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "5295114571585172422",
     )
     assertEq(
-        match Float64.parse("9999999999999999999e28") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("9999999999999999999e28") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "5310170741700075612",
     )
     assertEq(
-        match Float64.parse("9999999999999999999e-26") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("9999999999999999999e-26") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4502148214488346440",
     )
     assertEq(
-        match Float64.parse("9999999999999999999e-27") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("9999999999999999999e-27") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4487126258331716666",
     )
     // Ties the division resolves: 2^52 + 0.5 goes to even, 2^52 + 1.5 up.
     assertEq(
-        match Float64.parse("45035996273704965e-1") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("45035996273704965e-1") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4841369599423283200",
     )
     assertEq(
-        match Float64.parse("45035996273704967e-1") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("45035996273704967e-1") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "4841369599423283201",
     )
     // Negation is exact: the bit pattern is the positive one with the sign bit.
     assertEq(
-        match Float64.parse("-12345.678") { Some(v) => float64Bits(v).toString(), None => "None" },
+        match Float64.parse("-12345.678") {
+            Some(v) => float64Bits(v).toString(),
+            None => "None",
+        },
         "13891384759440128344",
     )
 }

@@ -13,7 +13,10 @@ export module to "std/fetch"
 import { Duration } from "std/time/duration"
 import { assertEq } from "std/assert"
 import { NoReply, lengthOf, lists, part } from "std/web/http-messages"
-import { Address, Reader, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire, readOn, requestBytes, say, takeBytes, valueOf } from "std/web/client-connection"
+import {
+    Address, Reader, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire,
+    readOn, requestBytes, say, takeBytes, valueOf,
+} from "std/web/client-connection"
 import { Socket } from "std/sockets"
 import { Header, HeaderValue, Response, headerOf } from "std/http"
 import { isNone } from "std/option"
@@ -36,7 +39,12 @@ fn idleMost() -> Int64 {
 
 /// Sends the request once, on an open connection if one exists,
 /// and waits for the whole response.
-export fn exchange(method: String, url: String, headers: Array<Header>, body: Array<UInt8>) -> Result<Response, NoReply> {
+export fn exchange(
+    method: String,
+    url: String,
+    headers: Array<Header>,
+    body: Array<UInt8>,
+) -> Result<Response, NoReply> {
     let Some(to) = addressOf(url) else { return Err("badUrl") }
     let Some(_) = headerOf(method, "") else { return Err("badUrl") }
     let origin = "\{to.tls} \{to.authority.toAsciiLower()}"
@@ -63,7 +71,12 @@ export fn exchange(method: String, url: String, headers: Array<Header>, body: Ar
 /// Whether the request may be sent twice, because twice does what once does
 /// (RFC 9110, section 9.2.2).
 fn isRepeatable(method: String) -> Bool {
-    return method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PUT" || method == "DELETE" || method == "TRACE"
+    return method == "GET"
+        || method == "HEAD"
+        || method == "OPTIONS"
+        || method == "PUT"
+        || method == "DELETE"
+        || method == "TRACE"
 }
 
 /// Whether `w`, which waited, is open and silent. One that ended has its end to
@@ -134,7 +147,9 @@ fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<A
     let coding = valueOf(said, "transfer-encoding")
     // Two lengths may be one answer smuggled into another: the coding is the one
     // that holds, and nothing after it is trusted (RFC 9112, section 6.3).
-    let mut stays = head.newer && !lists(valueOf(said, "connection") ?? "", "close") && (isNone(coding) || isNone(length))
+    let mut stays = head.newer
+        && !lists(valueOf(said, "connection") ?? "", "close")
+        && (isNone(coding) || isNone(length))
     let mut body: Array<UInt8> = []
     if method == "HEAD" || status == 204 || status == 304 {
         // The head is all of it (RFC 9112, section 6.3).
@@ -159,7 +174,10 @@ fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<A
             headers.push(h)
         }
     }
-    return Ok(Answer { response: Response { status: status, contentType: kind, headers: headers, body: body }, stays: stays })
+    return Ok(Answer {
+        response: Response { status: status, contentType: kind, headers: headers, body: body },
+        stays: stays,
+    })
 }
 
 /// A `chunked` body: each chunk's size in hexadecimal and its bytes, up to the
@@ -167,7 +185,11 @@ fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<A
 fn takeChunks(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoReply> {
     while true {
         let line = await nextLine(r, 4096)?
-        let Some(n) = hexOf(line.substring(0, line.indexOf(";") ?? line.byteLength).trimAscii()) else { return Err("badResponse") }
+        let Some(n) = hexOf(
+            line.substring(0, line.indexOf(";") ?? line.byteLength).trimAscii(),
+        ) else {
+            return Err("badResponse")
+        }
         if n == 0 {
             let mut left = answerHeadLimit()
             await headerLines(r, left)?
@@ -200,7 +222,13 @@ fn hexOf(s: String) -> Option<Int64> {
     }
     let mut n = 0
     for b in bytes(s.toAsciiLower()) {
-        let d = if b >= '0' && b <= '9' { Int64(b) - 48 } else if b >= 'a' && b <= 'f' { Int64(b) - 87 } else { -1 }
+        let d = if b >= '0' && b <= '9' {
+            Int64(b) - 48
+        } else if b >= 'a' && b <= 'f' {
+            Int64(b) - 87
+        } else {
+            -1
+        }
         if d < 0 {
             return None
         }
@@ -242,7 +270,13 @@ test "a chunk's size is hexadecimal" {
 }
 
 test "the lines of one name are one, but for each cookie" {
-    let lines: Array<Header> = [Header { name: "vary", value: "b" }, Header { name: "set-cookie", value: "s" }, Header { name: "set-cookie", value: "t" }, Header { name: "age", value: "1" }, Header { name: "vary", value: "a" }]
+    let lines: Array<Header> = [
+        Header { name: "vary", value: "b" },
+        Header { name: "set-cookie", value: "s" },
+        Header { name: "set-cookie", value: "t" },
+        Header { name: "age", value: "1" },
+        Header { name: "vary", value: "a" },
+    ]
     let mut seen = ""
     for h in combined(lines) {
         seen = seen + "\{h.name}=\{h.value};"

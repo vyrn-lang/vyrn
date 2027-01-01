@@ -144,11 +144,19 @@ test "a cookie is closed to scripts and other sites unless it says so" {
     open.domain = CookieScope("example.com")
     assertEq(open.line(), "theme=dark; Path=/; Domain=example.com; Max-Age=60; SameSite=Lax")
     open.sameSite = CrossSite
-    assertEq(open.line(), "theme=dark; Path=/; Domain=example.com; Max-Age=60; Secure; SameSite=None")
+    assertEq(
+        open.line(),
+        "theme=dark; Path=/; Domain=example.com; Max-Age=60; Secure; SameSite=None",
+    )
 }
 
 test "the first cookie of a name stands" {
-    let req = Request { method: "GET", path: "/", headers: ["cookie": "a=1; b=x=y; a=2; c"], body: [] }
+    let req = Request {
+        method: "GET",
+        path: "/",
+        headers: ["cookie": "a=1; b=x=y; a=2; c"],
+        body: [],
+    }
     let sent = cookies(req)
     assertEq(sent.length, 2)
     assertEq(sent["a"] ?? "", "1")

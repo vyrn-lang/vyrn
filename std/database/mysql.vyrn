@@ -34,18 +34,23 @@ import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
 import { Connection, Listener, NetError } from "std/sockets"
 import { float64Bits, float64FromBits } from "std/numbers"
 import {
-    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
+    SqlOffline,
     SqlQuery, SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
 } from "std/database/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/database/pool"
 import { join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
-    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire, parseAddress, textOf,
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
+    parseAddress, textOf,
 } from "std/database/connection"
 
 fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
-    return match r { Ok(x) => Ok(x), Err(e) => Err(SqlOffline(e.toString())) }
+    return match r {
+        Ok(x) => Ok(x),
+        Err(e) => Err(SqlOffline(e.toString())),
+    }
 }
 
 fn strange() -> SqlError {
@@ -165,7 +170,12 @@ fn next(line: modify Line) -> Result<Message, SqlError> {
 /// Reads the length at `m.at` and moves past it. -1 stands for `NULL`.
 fn length(b: Array<UInt8>, m: modify Message) -> Int64 {
     let first = intAt(b, m.at, 1)
-    let size = match first { 252 => 2, 253 => 3, 254 => 8, _ => 0 }
+    let size = match first {
+        252 => 2,
+        253 => 3,
+        254 => 8,
+        _ => 0,
+    }
     let n = if first < 251 { first } else if first == 251 { -1 } else { intAt(b, m.at + 1, size) }
     m.at = m.at + 1 + size
     return n
@@ -280,7 +290,11 @@ fn dateText(b: Array<UInt8>, i: Int64, size: Int64, c: Column) -> String {
     if c.kind == 10 {
         return date
     }
-    let at = if size >= 7 { clock(intAt(b, i + 4, 1), intAt(b, i + 5, 1), intAt(b, i + 6, 1)) } else { "00:00:00" }
+    let at = if size >= 7 {
+        clock(intAt(b, i + 4, 1), intAt(b, i + 5, 1), intAt(b, i + 6, 1))
+    } else {
+        "00:00:00"
+    }
     return "\{date} \{at}\{fraction(if size >= 11 { intAt(b, i + 7, 4) } else { 0 }, c.decimals)}"
 }
 
@@ -292,13 +306,25 @@ fn clock(hours: Int64, minutes: Int64, seconds: Int64) -> String {
 fn timeText(b: Array<UInt8>, i: Int64, size: Int64, c: Column) -> String {
     let sign = if size >= 8 && intAt(b, i, 1) == 1 { "-" } else { "" }
     let hours = if size >= 8 { intAt(b, i + 1, 4) * 24 + intAt(b, i + 5, 1) } else { 0 }
-    let at = if size >= 8 { clock(hours, intAt(b, i + 6, 1), intAt(b, i + 7, 1)) } else { "00:00:00" }
+    let at = if size >= 8 {
+        clock(hours, intAt(b, i + 6, 1), intAt(b, i + 7, 1))
+    } else {
+        "00:00:00"
+    }
     return "\{sign}\{at}\{fraction(if size >= 12 { intAt(b, i + 8, 4) } else { 0 }, c.decimals)}"
 }
 
 /// How many bytes an integer of type `kind` has, or 0 if it is none.
 fn integerSize(kind: Int64) -> Int64 {
-    return match kind { 1 => 1, 2 => 2, 13 => 2, 3 => 4, 9 => 4, 8 => 8, _ => 0 }
+    return match kind {
+        1 => 1,
+        2 => 2,
+        13 => 2,
+        3 => 4,
+        9 => 4,
+        8 => 8,
+        _ => 0,
+    }
 }
 
 /// `n`, whose `size` bytes were read without their sign.
@@ -369,7 +395,10 @@ fn stringValue(b: consume Array<UInt8>, c: Column) -> SqlValue {
     if holdsBytes(c) {
         return SqlBytes(b)
     }
-    return match stringFromBytes(b) { Ok(s) => SqlText(s), Err(_) => SqlBytes(b) }
+    return match stringFromBytes(b) {
+        Ok(s) => SqlText(s),
+        Err(_) => SqlBytes(b),
+    }
 }
 
 /// Reads the value of column `c` as a statement that is not prepared answers
@@ -459,7 +488,13 @@ fn answer(line: modify Line, out: Array<UInt8>, prepared: Bool) -> Result<Rows, 
 }
 
 /// Adds the values of the row `r` to `cells`.
-fn readRow(b: Array<UInt8>, r: modify Message, columns: Array<Column>, prepared: Bool, cells: modify Array<SqlValue>) {
+fn readRow(
+    b: Array<UInt8>,
+    r: modify Message,
+    columns: Array<Column>,
+    prepared: Bool,
+    cells: modify Array<SqlValue>,
+) {
     if !prepared {
         for c in columns {
             cells.push(textValue(b, r, c))
@@ -486,7 +521,12 @@ fn mostKnown() -> Int64 {
 
 /// Prepares `text`, which `values` fill, and answers the number the server gave it.
 /// `known` keeps it under `key`.
-fn prepared(line: modify Line, text: String, key: String, values: Int64) -> Result<Int64, SqlError> {
+fn prepared(
+    line: modify Line,
+    text: String,
+    key: String,
+    values: Int64,
+) -> Result<Int64, SqlError> {
     let mut out: Array<UInt8> = []
     if line.known.length >= mostKnown() {
         for known in line.known.keys() {
@@ -595,7 +635,10 @@ fn hasCode(e: SqlError, code: String) -> Bool {
 fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     let text = q.marked("?", false)
     if q.values.length > 65535 {
-        return Err(SqlRefused { code: "1390", why: "the query sends \{q.values.length} values, and 65535 is the most" })
+        return Err(SqlRefused {
+            code: "1390",
+            why: "the query sends \{q.values.length} values, and 65535 is the most",
+        })
     }
     // One text may come with values and, by mistake, without.
     let key = "\{q.values.length} \{text}"
@@ -667,7 +710,12 @@ fn greeted(line: modify Line) -> Result<Greeting, SqlError> {
     if can & 16777216 == 0 || can & 524288 == 0 {
         return Err(SqlOffline("the server is older than MySQL 5.7 or MariaDB 10.2"))
     }
-    return Ok(Greeting { nonce: nonce, method: textAt(b, second + 13), encrypts: can & 2048 != 0, number: m.number })
+    return Ok(Greeting {
+        nonce: nonce,
+        method: textAt(b, second + 13),
+        encrypts: can & 2048 != 0,
+        number: m.number,
+    })
 }
 
 fn sha1(b: Array<UInt8>) -> Array<UInt8> {
@@ -699,9 +747,15 @@ fn proof(method: String, password: String, nonce: Array<UInt8>) -> Result<Array<
     }
     let p = bytes(password)
     return match method {
-        "caching_sha2_password" => Ok(mixed(sha256(p), sha256(joined(sha256(sha256(p)), nonce.copy())))),
+        "caching_sha2_password" => Ok(mixed(
+            sha256(p),
+            sha256(joined(sha256(sha256(p)), nonce.copy())),
+        )),
         "mysql_native_password" => Ok(mixed(sha1(p), sha1(joined(nonce.copy(), sha1(sha1(p)))))),
-        _ => Err(SqlRefused { code: "2059", why: "the server wants the login method `\{method}`, which std/database/mysql does not know" }),
+        _ => Err(SqlRefused {
+            code: "2059",
+            why: "the server wants the login method `\{method}`, which std/database/mysql does not know",
+        }),
     }
 }
 
@@ -748,13 +802,19 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
             used: Duration.nanos(0),
         }
     } else if p.encrypted == "always" {
-        return Err(SqlOffline("the server at \{p.host} does not encrypt; add `?ssl-mode=disabled` to the address to send everything in the open"))
+        return Err(SqlOffline(
+            "the server at \{p.host} does not encrypt; add `?ssl-mode=disabled` to the address to send everything in the open",
+        ))
     }
     let mut login: Array<UInt8> = []
     putHead(login, can)
     putText(login, p.user)
     // A method this driver does not know may still not be the user's own.
-    let method = if hello.method == "mysql_native_password" { "mysql_native_password" } else { "caching_sha2_password" }
+    let method = if hello.method == "mysql_native_password" {
+        "mysql_native_password"
+    } else {
+        "caching_sha2_password"
+    }
     putBytes(login, proof(method, p.password, hello.nonce)?)
     putText(login, p.database)
     putText(login, method)
@@ -777,7 +837,12 @@ fn putHead(out: modify Array<UInt8>, can: Int64) {
 }
 
 /// Answers what the server asks until the login ends.
-fn admitted(line: modify Line, p: Place, first: String, given: Array<UInt8>) -> Result<Bool, SqlError> {
+fn admitted(
+    line: modify Line,
+    p: Place,
+    first: String,
+    given: Array<UInt8>,
+) -> Result<Bool, SqlError> {
     let mut method = first.copy()
     let mut nonce = given.copy()
     while true {
@@ -815,7 +880,10 @@ fn admitted(line: modify Line, p: Place, first: String, given: Array<UInt8>) -> 
             continue
         }
         if !isLocal(p.host) {
-            return Err(SqlRefused { code: "2061", why: "the server wants the password itself, which goes only over an encrypted connection; drop `ssl-mode` from the address" })
+            return Err(SqlRefused {
+                code: "2061",
+                why: "the server wants the password itself, which goes only over an encrypted connection; drop `ssl-mode` from the address",
+            })
         }
         await say(line, m.number, [2])?
         let k = await next(line)?
@@ -983,11 +1051,17 @@ fn placed(address: String, roots: String) -> Result<Place, String> {
     if a.path == "" {
         return Err("the address names no database after its host")
     }
-    let site = match a.asks["socket"] { Some(s) => s.copy(), None => a.host.copy() }
+    let site = match a.asks["socket"] {
+        Some(s) => s.copy(),
+        None => a.host.copy(),
+    }
     let host = if site == "" { "localhost" } else { site }
     let mode = match a.asks["ssl-mode"] {
         Some(m) => m.copy(),
-        None => match a.asks["sslmode"] { Some(m) => m.copy(), None => "" },
+        None => match a.asks["sslmode"] {
+            Some(m) => m.copy(),
+            None => "",
+        },
     }
     let Some(encrypted) = encryptedBy(mode, host) else {
         return Err("the address has the unknown ssl-mode `\{mode}`")
@@ -1014,7 +1088,10 @@ impl Speaks for MySql {
     }
 
     fn enter(consume self, place: consume Place) -> Result<Line, Fault> {
-        return match await entered(place) { Ok(l) => Ok(l), Err(e) => Err(faultOf(e)) }
+        return match await entered(place) {
+            Ok(l) => Ok(l),
+            Err(e) => Err(faultOf(e)),
+        }
     }
 
     fn works(self, line: modify Line) -> Bool {
@@ -1088,8 +1165,14 @@ fn place(address: String) -> String {
 test "an address names the place" {
     assertEq(place("mysql://ada:p%40ss@127.0.0.1/app"), "127.0.0.1 3306 ada p@ss app never")
     assertEq(place("mariadb://ada@db.example:3307/app"), "db.example 3307 ada  app always")
-    assertEq(place("mysql://ada@db.example/app?ssl-mode=PREFERRED"), "db.example 3306 ada  app possible")
-    assertEq(place("mysql://ada@h/app?socket=/run/mysqld.sock"), "/run/mysqld.sock 3306 ada  app never")
+    assertEq(
+        place("mysql://ada@db.example/app?ssl-mode=PREFERRED"),
+        "db.example 3306 ada  app possible",
+    )
+    assertEq(
+        place("mysql://ada@h/app?socket=/run/mysqld.sock"),
+        "/run/mysqld.sock 3306 ada  app never",
+    )
     assertEq(place("mysql://ada@h/app?ssl-mode=x"), "the address has the unknown ssl-mode `x`")
     assertEq(place("mysql://ada@h"), "the address names no database after its host")
     assertEq(place("mysql://h/app"), "the address names no user before its `@`")
@@ -1119,7 +1202,10 @@ test "a login proves the password in each way" {
         -----END PUBLIC KEY-----
         """) ?? []
     let closed = sealed(key, joined(bytes("secret"), [0]), nonce)
-    assertEq(hexEncode(sha256(closed)), "d65f14b00d7bffdf6ac5cc00cc783e2d473f315764fc10ededf2cdd399d7bc0d")
+    assertEq(
+        hexEncode(sha256(closed)),
+        "d65f14b00d7bffdf6ac5cc00cc783e2d473f315764fc10ededf2cdd399d7bc0d",
+    )
     assert(!keyOf("not a key").isSuccess())
 }
 
@@ -1136,7 +1222,13 @@ fn shownValue(v: SqlValue) -> String {
 
 fn read(kind: Int64, unsigned: Bool, decimals: Int64, b: Array<UInt8>) -> String {
     let mut m = Message { at: 0, end: b.length, number: 0 }
-    let c = Column { name: "c", kind: kind, unsigned: unsigned, binary: kind == 252, decimals: decimals }
+    let c = Column {
+        name: "c",
+        kind: kind,
+        unsigned: unsigned,
+        binary: kind == 252,
+        decimals: decimals,
+    }
     return shownValue(valueOf(b, m, c))
 }
 
@@ -1151,7 +1243,10 @@ test "a column's bytes are read as its type" {
     assertEq(read(10, false, 0, [4, 232, 7, 2, 3]), "'2024-02-03'")
     assertEq(read(10, false, 0, [0]), "'0000-00-00'")
     assertEq(read(12, false, 0, [4, 232, 7, 2, 3]), "'2024-02-03 00:00:00'")
-    assertEq(read(12, false, 3, [11, 232, 7, 2, 3, 4, 5, 6, 8, 10, 12, 0]), "'2024-02-03 04:05:06.789'")
+    assertEq(
+        read(12, false, 3, [11, 232, 7, 2, 3, 4, 5, 6, 8, 10, 12, 0]),
+        "'2024-02-03 04:05:06.789'",
+    )
     assertEq(read(11, false, 0, [8, 1, 4, 0, 0, 0, 4, 2, 3]), "'-100:02:03'")
     assertEq(read(253, false, 0, [2, 195, 169]), "'é'")
     assertEq(read(253, false, 0, [2, 195, 40]), "xc328")
@@ -1218,10 +1313,24 @@ fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
     await c.read(65536)?
     await dripped(c, packets(1, [[0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], columnOf("?", 253)]))?
     await c.read(65536)?
-    await dripped(c, packets(1, [[0, 7, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0], columnOf("?", 253), columnOf("a", 8), columnOf("b", 253)]))?
+    await dripped(
+        c,
+        packets(
+            1,
+            [
+                [0, 7, 0, 0, 0, 2, 0, 1, 0, 0, 0, 0],
+                columnOf("?", 253),
+                columnOf("a", 8),
+                columnOf("b", 253),
+            ],
+        ),
+    )?
     heard.append(await c.read(65536)?)
     let row: Array<UInt8> = [0, 8, 5, 0, 0, 0, 0, 0, 0, 0]
-    await dripped(c, packets(1, [[2], columnOf("a", 8), columnOf("b", 253), row, [254, 0, 0, 2, 0, 0, 0]]))?
+    await dripped(
+        c,
+        packets(1, [[2], columnOf("a", 8), columnOf("b", 253), row, [254, 0, 0, 2, 0, 0, 0]]),
+    )?
     await c.read(65536)?
     let mut no: Array<UInt8> = [255, 38, 4]
     no.append(bytes("#23000Duplicate"))
@@ -1245,7 +1354,11 @@ test "an answer in pieces, a refusal and a lost connection" {
     let port = l.port
     let server = fork served(l)
     let db = MySql.at("mysql://ada:secret@127.0.0.1:\{port}/app", 1)
-    assert(told(await db.query(sql"SELECT ?")).startsWith("the SQL has a place for 1 values and holes for 0:"))
+    assert(
+        told(await db.query(sql"SELECT ?")).startsWith(
+            "the SQL has a place for 1 values and holes for 0:",
+        ),
+    )
     let q = sql"SELECT \{"x"}"
     assertEq(told(await db.query(q)), "2 1")
     assertEq(told(await db.query(q)), "Duplicate (1062)")
