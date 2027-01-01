@@ -1395,7 +1395,8 @@ all of them.
 To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is
 Markdown. A block that is one link to a program of `site/guide/` shows that
-program and what it prints; one to a file of `site/compare/` shows the same
+program and what it prints. One to another file there, such as a `.syntax`
+grammar, shows the file. One to a file of `site/compare/` shows the same
 program in several languages. One to a `.vyx` file of `std/` shows what that
 component takes, read from the file, and one to a file of `site/demos/` shows the
 example live with its source, or the source alone when the example takes props.
