@@ -1,0 +1,126 @@
+/// Pictures, a field with several lines and a drop-down in a desktop app, without its window.
+import { print } from "std/io"
+import { AppPage, readFonts } from "std/desktop"
+import { onInput } from "std/event"
+import { Html, attr, el, on, text } from "std/html"
+import { Cpu } from "std/kernels"
+import { round } from "std/math"
+import { Png } from "std/png"
+import { Modifiers } from "std/window"
+
+let mut note = "AV AVO\nOO"
+let mut picked = "v"
+
+fn write(said: String) {
+    note = said.copy()
+}
+
+fn choose(value: String) {
+    picked = value.copy()
+}
+
+fn view() -> Html {
+    let choices = [
+        el("option", [attr("value", "a")], [text("A")]),
+        el("option", [attr("value", "v")], [text("V V")]),
+        el("option", [attr("value", "x"), attr("disabled", "")], [text("X")]),
+        el("option", [attr("value", "o")], [text("O")]),
+    ]
+    return el("main", [], [
+        el("p", [], [text("A "), el("img", [attr("src", "two.png"), attr("width", "20")], []), text(" V")]),
+        el("img", [attr("class", "round"), attr("src", "two.png")], []),
+        el("img", [attr("src", "gone.png"), attr("alt", "VOVA")], []),
+        el("textarea", [
+            attr("name", "note"), attr("rows", "2"), attr("value", note.copy()), on("input", onInput(e -> write(e.value))),
+        ], []),
+        el("select", [
+            attr("name", "pick"), attr("value", picked.copy()), on("change", onInput(e -> choose(e.value))),
+        ], choices),
+    ])
+}
+
+fn press(page: modify AppPage, key: String, with: Modifiers) {
+    page.key(key, key, with)
+    page.show(view())
+}
+
+fn near(x: Float64) -> Float64 { return round(x * 100.0) / 100.0 }
+
+fn places(page: AppPage) {
+    for (path, a) in page.areas() {
+        print("  [\{path}] \{near(a.x)}, \{near(a.y)}: \{near(a.wide)} by \{near(a.high)}")
+    }
+}
+
+fn sum(page: modify AppPage) -> UInt32 {
+    let mut out: UInt32 = 0
+    for p in page.paint(Cpu.threads()) {
+        out = out * 31 + p
+    }
+    return out
+}
+
+fn caret(page: AppPage) -> String {
+    let Some(a) = page.caret() else { return "no caret" }
+    return "the caret at \{near(a.x)}, \{near(a.y)}"
+}
+
+fn main() -> Int64 {
+    let css = ["main { font-size: 10px } p { margin: 0 } .round { width: 30px; height: 30px; border-radius: 50%; object-fit: cover } textarea { width: 40px }"]
+    let fonts = readFonts(["data/shapes.ttf"])
+    if fonts.length == 0 {
+        return 1
+    }
+    let none = Modifiers { shift: false, control: false, alt: false, system: false }
+    let shift = Modifiers { shift: true, control: false, alt: false, system: false }
+    let mut page = AppPage.of(css, fonts)
+    page.resize(120.0, 180.0)
+    page.show(view())
+    print("without its pictures \{page.missing()}: \{page.words()}")
+    // Red beside what is not seen: no dark edge comes between them.
+    page.picture("two.png", Png { wide: 4, high: 2, pixels: [0xffff0000, 0xffff0000, 0, 0, 0xffff0000, 0xffff0000, 0, 0] })
+    page.show(view())
+    print("with one, and \{page.refused()} refused")
+    places(page)
+    let all = page.areas()
+
+    let (_, field) = all[5]
+    page.click(field.x + 4.0, field.y + 4.0)
+    page.show(view())
+    print("in the first line: \{caret(page)}")
+    for key in ["End", "ArrowDown", "ArrowDown", "Home", "Enter"] {
+        press(page, key, none)
+        print("\{key}: \{note.replace("\n", "/")}, \{caret(page)}")
+    }
+    print("three lines in a field of two scroll: \{page.scroll(-5.0)}, \{caret(page)}")
+    press(page, "ArrowUp", shift)
+    press(page, "Backspace", none)
+    print("two lines are one: \{note.replace("\n", "/")}, \{caret(page)}")
+
+    press(page, "Tab", none)
+    press(page, " ", none)
+    for (label, a) in page.choices() {
+        print("offers \{label} at \{near(a.x)}, \{near(a.y)}")
+    }
+    press(page, "ArrowDown", none)
+    print("pixels with the list: \{sum(page)}")
+    press(page, "Enter", none)
+    print("chosen by keys: \{picked}, and the list is closed: \{page.choices().length == 0}")
+    page.write("v")
+    page.show(view())
+    print("chosen by a letter: \{picked}")
+
+    let (_, list) = all[6]
+    page.click(list.x + 3.0, list.y + 3.0)
+    page.show(view())
+    let offered = page.choices()
+    let (_, off) = offered[2]
+    page.click(off.x + 3.0, off.y + 3.0)
+    print("an option that is off: \{picked}")
+    let (_, first) = offered[0]
+    page.click(first.x + 3.0, first.y + 3.0)
+    page.show(view())
+    print("chosen by a click: \{picked}")
+    print("pixels without it: \{sum(page)}")
+    return 0
+}

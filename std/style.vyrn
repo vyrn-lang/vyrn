@@ -46,7 +46,7 @@ export type Style = {
     export back: Color, export ink: Color, export opacity: Float64, export shadows: Array<Shadow>, export visible: Bool,
     export outline: Float64, export outlineColor: Color, export outlineOffset: Float64,
     export size: Float64, export weight: Int64, export family: String, export line: Float64, export align: String, export underline: Bool, export strike: Bool, export nowrap: Bool,
-    export cursor: String, export touchable: Bool,
+    export cursor: String, export touchable: Bool, export fit: String,
     variables: Map<String, String>
 }
 
@@ -63,7 +63,7 @@ impl Style {
             margin: [Some(none()), Some(none()), Some(none()), Some(none())], padding: [none(), none(), none(), none()], border: [0.0, 0.0, 0.0, 0.0], borderColor: Color.of(0), radius: none(),
             position: "static", inset: [None, None, None, None], overflow: "visible",
             back: clear(), ink: Color.of(0), opacity: 1.0, shadows: [], visible: true, outline: 0.0, outlineColor: Color.of(0), outlineOffset: 0.0,
-            size: 16.0, weight: 400, family: "", line: 1.25, align: "start", underline: false, strike: false, nowrap: false, cursor: "default", touchable: true, variables: [:]
+            size: 16.0, weight: 400, family: "", line: 1.25, align: "start", underline: false, strike: false, nowrap: false, cursor: "default", touchable: true, fit: "fill", variables: [:]
         }
     }
 
@@ -1073,6 +1073,8 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         s.cursor = around.cursor.copy()
     } else if name == "pointer-events" {
         s.touchable = around.touchable
+    } else if name == "object-fit" {
+        s.fit = around.fit.copy()
     } else {
         // A list has no marks here, and a control no look of the system's.
         return name == "list-style" || name == "appearance"
@@ -1407,6 +1409,10 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
     if name == "visibility" {
         s.visible = value != "hidden"
         return oneOf(value, ["visible", "hidden"])
+    }
+    if name == "object-fit" {
+        s.fit = value.copy()
+        return oneOf(value, ["fill", "contain", "cover", "none", "scale-down"])
     }
     if name == "cursor" {
         s.cursor = value.copy()

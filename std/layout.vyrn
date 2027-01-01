@@ -21,15 +21,26 @@ export type Pointed = { export over: Option<Array<Int64>>, export focus: Option<
 /// a text how wide a space is. A padding in parts is measured by `base`, the width of the box around.
 export type Box = {
     export tag: String, export style: Style, export attrs: Array < (String, String) >, export path: Array<Int64>, export kids: Array<Int64>,
-    export text: String, export lines: Array<Line>, export face: Face, export area: Area, export content: Float64, export base: Float64, measured: Int64
+    export text: String, export lines: Array<Line>, export face: Face, export area: Area, export content: Float64, export base: Float64, measured: Int64,
+    /// How wide and high the picture in the box is by itself, or `None` if the box holds none.
+    export picture: Option<(Float64, Float64)>,
+    /// What a `select` offers.
+    export choices: Array<Offered>,
+    /// How wide a field is if its style does not say.
+    own: Float64
 }
+
+/// An `option` of a `select`. One that is `off` cannot be chosen.
+export type Offered = { export value: String, export label: String, export off: Bool, export chosen: Bool }
 
 /// A box in the order of drawing: what of the window it may color, and how much of it is seen.
 export type Shown = { export box: Int64, export clip: Area, export opacity: Float64 }
 
 /// The boxes of a view. `scrolled` says how far each element is scrolled, by its path.
 export type PlacedView = {
-    export boxes: Array<Box>, export order: Array<Shown>, export scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64>
+    export boxes: Array<Box>, export order: Array<Shown>, export scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64>,
+    /// The width and height of each picture that an `img` may name.
+    export pictures: Map<String, (Int64, Int64)>
 }
 
 /// A path as one word, such as `0.2`.
@@ -95,7 +106,7 @@ fn squeezed(text: String) -> String {
 
 /// Whether a window cannot show the element `tag` as a page does.
 fn absent(tag: String) -> Bool {
-    return tag =~ "audio|br|canvas|details|dialog|embed|iframe|img|math|meter|object|picture|pre|progress|select|svg|table|textarea|video"
+    return tag =~ "audio|br|canvas|details|dialog|embed|iframe|math|meter|object|optgroup|picture|pre|progress|svg|table|video"
 }
 
 /// What to say of an element that a window cannot show.
@@ -103,11 +114,26 @@ export fn unshown(tag: String, attrs: Array < (String, String) >) -> Option<Stri
     if absent(tag) {
         return Some("the element `\{tag}`")
     }
+    if tag == "img" && (attrOf(attrs, "src") ?? "").toLower() =~ ".*[.](jpg|jpeg|gif|webp|svg|avif|bmp|ico)" {
+        return Some("a picture that is not a PNG file")
+    }
+    if tag == "select" && (attrOf(attrs, "multiple") != None || !((attrOf(attrs, "size") ?? "") =~ "|0|1")) {
+        return Some("a `select` that shows several options at once")
+    }
     let kind = attrOf(attrs, "type") ?? ""
     if tag == "input" && !(kind =~ "|text|search|email|tel|url|password|number|checkbox|radio") {
         return Some("an `input` of type `\{kind}`")
     }
     return None
+}
+
+/// How wide a field is by itself, or 0 for another element: `cols` characters, or 12 em.
+fn fieldWidth(tag: String, attrs: Array < (String, String) >, size: Float64) -> Float64 {
+    return match tag {
+        "input" => size * 12.0,
+        "textarea" => size * 0.6 * (Float64.parse(attrOf(attrs, "cols") ?? "") ?? 20.0),
+        _ => 0.0,
+    }
 }
 
 fn inlined(display: String) -> Bool { return display.startsWith("inline") }
@@ -152,7 +178,7 @@ fn asked(size: Option<Length>, whole: Float64, rim: Float64, borderBox: Bool) ->
 }
 
 impl PlacedView {
-    fn of() -> PlacedView { return PlacedView { boxes: [], order: [], scrolled: [:], spread: [], paragraphs: [], known: [:] } }
+    fn of() -> PlacedView { return PlacedView { boxes: [], order: [], scrolled: [:], spread: [], paragraphs: [], known: [:], pictures: [:] } }
 
     /// Places `view` in a window of the size of `screen`. `sheet.refused` gains a line for each
     /// thing in it that a window cannot show.
@@ -273,9 +299,12 @@ impl PlacedView {
             }
             let me = self.boxes.length
             let face = facing(fonts, style)
-            self.boxes.push(Box { tag: tag.copy(), style: style.copy(), attrs: attrs, path: place.copy(), kids: [], text: "", lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: 0.0, base: 0.0, measured: -1 })
+            let picture = if tag == "img" { self.pictureOf(attrs) } else { None }
+            // A picture that is not there is shown as the text that stands for it.
+            let instead = if tag == "img" && picture == None { attrOf(attrs, "alt") ?? "" } else { "" }
+            self.boxes.push(Box { tag: tag.copy(), style: style.copy(), attrs: attrs, path: place.copy(), kids: [], text: "", lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: 0.0, base: 0.0, measured: -1, picture: picture, choices: [], own: fieldWidth(tag, attrs, style.size) })
             if style.display != "none" {
-                let mut said = ""
+                let mut said = instead
                 let mut elements = 0
                 for k in kids {
                     if let El(_, _, _) = k {
@@ -293,12 +322,26 @@ impl PlacedView {
                         if let Empty = kids[i] {
                             continue
                         }
+                        if tag == "textarea" {
+                            continue
+                        }
+                        if tag == "select" {
+                            self.choice(me, kids[i], sheet, face, page)
+                            continue
+                        }
                         if let Raw(_) = kids[i] {
                             sheet.refuse("markup by `v-html` in `\{tag}`")
                             continue
                         }
                     }
                     // A template writes a text for each `{{ }}`, and they are one text.
+                    if tag == "textarea" {
+                        self.boxes[me].text = if said.startsWith("\n") { said.slice(1, said.byteLength) ?? "" } else { said.copy() }
+                        said = ""
+                    }
+                    if said.trim() == "" && tag == "select" {
+                        said = ""
+                    }
                     if said != "" {
                         inside.push(self.worded(said, style, face, place, page))
                         said = ""
@@ -322,6 +365,54 @@ impl PlacedView {
         return -1
     }
 
+    /// Adds what `node` in the `select` of box `b` offers.
+    fn choice(modify self, b: Int64, node: Html, sheet: modify Sheet, face: Face, page: Canvas) {
+        let El(tag, given, kids) = node else { return }
+        let attrs = attrsOf(given)
+        if tag != "option" {
+            sheet.refuse("the element `\{tag}` in a `select`")
+            return
+        }
+        let mut said = ""
+        for k in kids {
+            if let Text(v) = k {
+                said = said + v
+            }
+        }
+        let label = squeezed(said).trim()
+        let size = self.boxes[b].style.size
+        // The mark at the right takes one and a quarter em.
+        self.boxes[b].own = bigger(self.boxes[b].own, page.span(face, label, size) + size * 1.25)
+        self.boxes[b].choices.push(Offered {
+            value: attrOf(attrs, "value") ?? label.copy(), label: label, off: attrOf(attrs, "disabled") != None, chosen: attrOf(attrs, "selected") != None
+        })
+    }
+
+    /// The size of the picture that an `img` names. Its `width` and `height` count instead of
+    /// those of the file, and one of them gives the other.
+    fn pictureOf(self, attrs: Array < (String, String) >) -> Option<(Float64, Float64)> {
+        let Some((wide, high)) = self.pictures[attrOf(attrs, "src") ?? ""] else { return None }
+        let (w, h) = (bigger(Float64(wide), 1.0), bigger(Float64(high), 1.0))
+        let across = Float64.parse(attrOf(attrs, "width") ?? "")
+        let down = Float64.parse(attrOf(attrs, "height") ?? "")
+        if let Some(a) = across {
+            return Some((a, down ?? a * h / w))
+        }
+        if let Some(d) = down {
+            return Some((d * w / h, d))
+        }
+        return Some((w, h))
+    }
+
+    /// How wide box `i` is when its picture has the height the style asks for.
+    fn pictured(self, i: Int64, wide: Float64, high: Float64) -> Float64 {
+        let edge = rim(self.boxes[i].style, 0, 2, 0.0)
+        let border = self.boxes[i].style.borderBox
+        let fixed = asked(self.boxes[i].style.height, -1.0, edge, border)
+        let whole = limited(if fixed >= 0.0 { fixed } else { high + edge }, self.boxes[i].style.minHeight, self.boxes[i].style.maxHeight, -1.0, edge, border)
+        return if high > 0.0 { bigger(whole - edge, 0.0) * wide / high } else { wide }
+    }
+
     /// The box of a text in an element of `style`.
     fn worded(modify self, said: String, around: Style, face: Face, place: Array<Int64>, page: Canvas) -> Int64 {
         let words = squeezed(said)
@@ -334,7 +425,7 @@ impl PlacedView {
         }
         let mut style = around.below()
         style.settle()
-        self.boxes.push(Box { tag: "", style: style.copy(), attrs: [], path: place.copy(), kids: [], text: words, lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: page.span(face, " ", style.size), base: 0.0, measured: measured })
+        self.boxes.push(Box { tag: "", style: style.copy(), attrs: [], path: place.copy(), kids: [], text: words, lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: page.span(face, " ", style.size), base: 0.0, measured: measured, picture: None, choices: [], own: 0.0 })
         return self.boxes.length - 1
     }
 
@@ -372,7 +463,7 @@ impl PlacedView {
                 for n in from..run.length {
                     self.flowing(run[n], words, page)
                 }
-                self.boxes.push(Box { tag: "", style: row, attrs: [], path: place.copy(), kids: words, text: "", lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: 0.0, base: 0.0, measured: -1 })
+                self.boxes.push(Box { tag: "", style: row, attrs: [], path: place.copy(), kids: words, text: "", lines: [], face: face, area: Area { x: 0.0, y: 0.0, wide: 0.0, high: 0.0 }, content: 0.0, base: 0.0, measured: -1, picture: None, choices: [], own: 0.0 })
                 out.push(self.boxes.length - 1)
             }
             run = []
@@ -447,6 +538,8 @@ impl PlacedView {
         let fixed = asked(self.boxes[i].style.width, -1.0, edge, border)
         if fixed >= 0.0 {
             wide = fixed
+        } else if let Some((w, h)) = self.boxes[i].picture {
+            wide = self.pictured(i, w, h) + edge
         } else if self.boxes[i].measured >= 0 {
             let k = self.boxes[i].measured
             if most || self.boxes[i].style.nowrap {
@@ -469,9 +562,7 @@ impl PlacedView {
             if row && n > 1 && (most || !self.boxes[i].style.wrap) {
                 wide += Float64(n - 1) * self.boxes[i].style.columnGap.px
             }
-            if self.boxes[i].tag == "input" && self.boxes[i].style.width == None {
-                wide = bigger(wide, size * 12.0)
-            }
+            wide = bigger(wide, self.boxes[i].own)
             wide += edge
         }
         return limited(wide, self.boxes[i].style.minWidth, self.boxes[i].style.maxWidth, -1.0, edge, border)
@@ -505,8 +596,14 @@ impl PlacedView {
         let inner = bigger(wide - sideways, 0.0)
         let tall = if known < 0.0 { -1.0 } else { bigger(known - upright, 0.0) }
         let mut content = if flexed(self.boxes[i].style.display) { if self.boxes[i].style.direction == "column" { self.column(i, inner, tall, page) } else { self.row(i, inner, tall, page) } } else { self.stack(i, inner, tall, page) }
-        if self.boxes[i].tag == "input" {
+        if self.boxes[i].tag == "input" || self.boxes[i].tag == "select" {
             content = bigger(content, self.boxes[i].style.line * size)
+        }
+        if self.boxes[i].tag == "textarea" {
+            content = (Float64.parse(attrOf(self.boxes[i].attrs, "rows") ?? "") ?? 2.0) * self.boxes[i].style.line * size
+        }
+        if let Some((w, h)) = self.boxes[i].picture {
+            content = if w > 0.0 { inner * h / w } else { h }
         }
         let full = if known >= 0.0 { known } else { limited(content + upright, self.boxes[i].style.minHeight, self.boxes[i].style.maxHeight, whole, upright, border) }
         // A least height is known only now, and what is centred in it moves.
@@ -545,6 +642,11 @@ impl PlacedView {
         return limited(wide, self.boxes[k].style.minWidth, self.boxes[k].style.maxWidth, inner, edge, self.boxes[k].style.borderBox)
     }
 
+    /// Whether box `k` is as wide as the block around it when its style gives no width.
+    fn fills(self, k: Int64) -> Bool {
+        return self.boxes[k].picture == None && !(self.boxes[k].tag =~ "button|input|select|textarea")
+    }
+
     /// Moves box `k` to `x`, where margins of `auto` share the `free` units beside it.
     fn aside(modify self, k: Int64, x: Float64, free: Float64, inner: Float64, how: String) {
         let left = self.boxes[k].style.margin[3] == None
@@ -560,7 +662,7 @@ impl PlacedView {
         let mut y = 0.0
         let mut last = 0.0
         for k in self.flows(i) {
-            let fill = self.boxes[k].style.own != "start"
+            let fill = self.boxes[k].style.own != "start" && self.fills(k)
             let wide = self.across(k, inner, fill)
             self.boxes[k].base = inner
             self.fit(k, wide, -1.0, tall, page)
@@ -745,6 +847,15 @@ impl PlacedView {
             self.share(line, lengths, least, inner - used, 1, 3, inner)
             let mut high = 0.0
             let mut rise = 0.0
+            let mut strut = 0.0
+            // A line of text is as high as its letters, whatever else stands in it.
+            if self.boxes[i].tag == "" {
+                let size = self.boxes[i].style.size
+                let (up, down) = lineReach(page, self.boxes[i].face, size)
+                strut = self.boxes[i].style.line * size
+                rise = floor((strut - up - down) / 2.0) + up
+                strut -= rise
+            }
             for n in 0..line.length {
                 let k = line[n]
                 self.fit(k, lengths[n], -1.0, tall, page)
@@ -755,8 +866,11 @@ impl PlacedView {
             // Boxes on one baseline may reach lower than the highest of them.
             for k in line {
                 if self.leans(k, items) == "baseline" {
-                    high = bigger(high, rise - self.baseline(k, page) + self.boxes[k].area.high)
+                    high = bigger(high, rise - self.baseline(k, page) + self.boxes[k].area.high + margin(self.boxes[k].style, 2, inner))
                 }
+            }
+            if self.boxes[i].tag == "" {
+                high = bigger(high, rise + strut)
             }
             if tall >= 0.0 && from == 0 && to == kids.length {
                 high = bigger(tall, if wrap { high } else { 0.0 })
@@ -820,6 +934,15 @@ impl PlacedView {
             let (up, down) = lineReach(page, self.boxes[i].face, size)
             return floor((self.boxes[i].style.line * size - up - down) / 2.0) + up
         }
+        if self.boxes[i].picture != None {
+            return self.boxes[i].area.high + margin(self.boxes[i].style, 2, self.boxes[i].base)
+        }
+        let kind = attrOf(self.boxes[i].attrs, "type") ?? ""
+        if self.boxes[i].tag == "select" || (self.boxes[i].tag == "input" && kind != "checkbox" && kind != "radio") {
+            // The text of a field stands in the middle of it.
+            let (up, down) = lineReach(page, self.boxes[i].face, self.boxes[i].style.size)
+            return floor((self.boxes[i].area.high - up - down) / 2.0) + up
+        }
         for k in self.boxes[i].kids {
             if self.boxes[k].style.position != "absolute" {
                 return self.boxes[k].area.y + self.baseline(k, page)
@@ -862,7 +985,8 @@ impl PlacedView {
         if self.boxes[i].style.overflow != "visible" {
             cut = common(clip, inside)
         }
-        if self.boxes[i].style.overflow == "auto" {
+        // A field with several lines scrolls its own text.
+        if self.boxes[i].style.overflow == "auto" && self.boxes[i].tag != "textarea" {
             let name = pathName(self.boxes[i].path)
             let most = bigger(self.boxes[i].content - area.high, 0.0)
             up = self.scrolled[name] ?? 0.0
@@ -895,7 +1019,7 @@ impl PlacedView {
             at.push(match self.boxes[k].style.inset[side] { Some(l) => l.within(if side % 2 == 0 { held.high } else { held.wide }), None => -1e9 })
         }
         let both = at[1] > -1e8 && at[3] > -1e8
-        let wide = self.across(k, if both { held.wide - at[1] - at[3] } else { held.wide }, both)
+        let wide = self.across(k, if both { held.wide - at[1] - at[3] } else { held.wide }, both && self.fills(k))
         let tall = if at[0] > -1e8 && at[2] > -1e8 && self.boxes[k].style.height == None { held.high - at[0] - at[2] - outside(self.boxes[k].style, 0, 2, held.wide) } else { -1.0 }
         self.boxes[k].base = held.wide
         self.fit(k, wide, tall, held.high, page)
@@ -980,7 +1104,7 @@ test "free room is shared between and around" {
 }
 
 test "what a window cannot show has a name" {
-    assertEq(unshown("img", []), Some("the element `img`"))
+    assertEq(unshown("video", []), Some("the element `video`"))
     assertEq(unshown("input", [("type", "range")]), Some("an `input` of type `range`"))
     assertEq(unshown("input", [("type", "text")]), None)
     assertEq(unshown("p", []), None)

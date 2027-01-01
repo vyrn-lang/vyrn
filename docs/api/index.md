@@ -26,6 +26,7 @@
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/desktop](std/desktop.md) — Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
+- [std/desktop-views](std/desktop-views.md) — The `.vyx` components of a desktop app, checked while the program is built.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
