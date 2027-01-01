@@ -112,7 +112,7 @@ svg.graph.lit text { fill: var(--n2); }
 svg.graph .node.near text { fill: var(--ink); }
 svg.graph .node.on text { fill: var(--accent); font-weight: 600; }
 svg.graph .node.on circle { fill-opacity: 1; }
-.switch { display: inline-flex; align-items: center; gap: var(--s1); font: var(--t-key)/1 var(--mono); color: var(--muted); cursor: pointer; }
+label.switch { display: inline-flex; align-items: center; gap: var(--s1); font: var(--t-key)/1 var(--mono); color: var(--muted); cursor: pointer; }
 .legend { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); margin: 0; padding: var(--s1) var(--s2) 0; list-style: none; font: var(--t-key)/1.4 var(--mono); color: var(--muted); }
 .legend li { display: inline-flex; align-items: center; gap: var(--s1); }
 .legend svg { width: 24px; height: 8px; }

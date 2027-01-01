@@ -1,0 +1,13 @@
+{
+  "no": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} og {1}", "2": "{0} og {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "minus": "−", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "¤ #,##0.00;(¤ #,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"NOK": "kr", "AUD": null, "BRL": null, "CAD": null, "CNY": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XAF": null, "XCD": null, "XPF": null, "XXX": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "ILS": "₪", "INR": "₹", "KRW": "₩", "PHP": "₱", "RON": "L", "TWD": "NT$", "VND": "₫", "NOK": null},
+    "date": {"weekday medium": "cccccc", "day-weekday long": "EEEE d.", "day-weekday medium": "E d.", "day-weekday short": "E dd.", "month-day long": "d. MMMM", "month-day medium": "d. MMM", "month-day short": "d.M.", "month-day-weekday long": "EEEE d MMMM", "month-day-weekday medium": "E d. MMM", "month-day-weekday short": "E dd.MM.", "year-month-day long": "d. MMMM y", "year-month-day medium": "d. MMM y", "year-month-day short": "dd.MM.y", "year-month-day-weekday long": "EEEE d. MMMM y", "year-month-day-weekday medium": "E d. MMM y", "year-month-day-weekday short": "E dd.MM.y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'kl'. {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["søn.", "man.", "tir.", "ons.", "tor.", "fre.", "lør."], "EEEE": ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"], "MMM": ["jan.", "feb.", "mars", "apr.", "mai", "juni", "juli", "aug.", "sep.", "okt.", "nov.", "des."], "MMMM": ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "desember"], "a": ["a.m.", "p.m."], "cccc": ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"], "ccccc": ["S", "M", "T", "O", "T", "F", "L"], "cccccc": ["sø.", "ma.", "ti.", "on.", "to.", "fr.", "lø."], "ccc": null}
+  }
+}

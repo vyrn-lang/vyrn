@@ -35,6 +35,7 @@ const RT_FILES: &[(&str, &str)] = &[
         include_str!("../../../std/strings.vyrn"),
     ),
     ("std/hash.vyrn", include_str!("../../../std/hash.vyrn")),
+    ("std/bytes.vyrn", include_str!("../../../std/bytes.vyrn")),
     ("std/crypto.vyrn", include_str!("../../../std/crypto.vyrn")),
     (
         "std/runtime.vyrn",

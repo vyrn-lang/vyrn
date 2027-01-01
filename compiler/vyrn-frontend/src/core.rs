@@ -2,7 +2,7 @@
 //! between the checker and an emitter reads. The passes that build, judge
 //! and emit them live in `vyrn-lower` and `vyrn-codegen`.
 
-use crate::ast::{BinOp, Capability, FnId, NodeId, Type, UnOp};
+use crate::ast::{BinOp, Capability, FnId, NodeId, NodeMap, NodeSet, Type, UnOp};
 use crate::own::{DropKind, EdgeRow, Exit, Linear};
 use crate::rules::Rule;
 
@@ -400,8 +400,25 @@ pub enum Lit {
     /// A string literal, decoded. Where the bytes land is the emitter's
     /// question; the two compiled backends answer it differently.
     Str(String),
+    /// A constant of an open instance, `N / 8`, which a clause states over its
+    /// function's const parameters. [`Lit::closed`] of an instance is an
+    /// [`Lit::Int`], so no emitted body holds one.
+    Const(crate::ast::Norm),
     /// Not a value a reader wrote, and nothing an emitter loads.
     Opaque(Opaque),
+}
+
+impl Lit {
+    /// The literal with the constants of `subst` in place of its parameters.
+    pub fn closed(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+        let Lit::Const(n) = self else { return };
+        let of = |p: &str| subst.get(p).and_then(|b| b.norm().cloned());
+        let n = n.substitute(&of);
+        *self = match n.constant().and_then(|n| i64::try_from(n).ok()) {
+            Some(n) => Lit::Int(n),
+            None => Lit::Const(n),
+        };
+    }
 }
 
 /// What a row stands on where it names no value; one producer per kind.
@@ -1349,7 +1366,9 @@ impl<'a> Iterator for Rows<'a> {
             crate::prof::visit();
             let inner = depth + u32::from(matches!(s, St::Loop { .. }));
             let at = self.1.len();
-            self.1.extend(s.lists().map(|l| (l.iter(), inner)));
+            for l in s.lists() {
+                self.1.push((l.iter(), inner));
+            }
             self.1[at..].reverse();
             return Some((s, depth));
         }
@@ -1717,13 +1736,25 @@ impl Body {
             .filter(move |(n, p)| !self.params.contains(n) || p.atoms.iter().any(written))
     }
 
-    /// This body and every lambda body under it, outermost first.
-    pub fn frames(&self) -> Vec<&Body> {
-        let mut out = vec![self];
-        for l in &self.lambdas {
-            out.extend(l.frames());
-        }
-        out
+    /// This body and every lambda body under it, outermost first. A body with no lambda
+    /// allocates nothing.
+    pub fn frames(&self) -> impl Iterator<Item = &Body> {
+        let mut open = Vec::new();
+        let mut next = Some(self);
+        std::iter::from_fn(move || {
+            let b = next.take()?;
+            if !b.lambdas.is_empty() {
+                open.push(b.lambdas.iter());
+            }
+            while let Some(top) = open.last_mut() {
+                next = top.next();
+                if next.is_some() {
+                    break;
+                }
+                open.pop();
+            }
+            Some(b)
+        })
     }
 
     /// Calls `f` on every frame in [`Body::frames`] order.
@@ -1807,6 +1838,7 @@ impl Body {
                 Lit::Float(v) => format!("lit {v:?}"),
                 Lit::Bool(v) => format!("lit {v}"),
                 Lit::Str(s) => format!("lit {s:?}"),
+                Lit::Const(n) => n.to_string(),
                 Lit::Opaque(_) => "lit".into(),
             },
         }
@@ -2039,7 +2071,7 @@ impl Body {
 pub struct Facts {
     /// The `Expr::Field` node of an unnamed receiver the core releases after
     /// the read, and the holes the release walks around.
-    pub receivers: std::collections::HashMap<NodeId, Vec<String>>,
+    pub receivers: NodeMap<Vec<String>>,
     /// `(match, arm) -> [(binder, holes, kind)]`: the payload binders the
     /// arm's body releases at its end. The kind is the binder type's release
     /// rule, which the interpreter needs; the compiled backends read the type.
@@ -2048,42 +2080,42 @@ pub struct Facts {
     /// The store statements and whether each releases its old value: a
     /// `St::Store`'s `releases` at a [`Site::Node`]. An absent site has no
     /// answer here, and a reader falls back to the plan.
-    pub stores: std::collections::HashMap<NodeId, bool>,
+    pub stores: NodeMap<bool>,
     /// The stores the core stands down at whatever the judgment says: the
     /// value hands the place back (`xs = xs.push(v)`), or the place owns no
     /// heap (`w = 2`). No emitter reads it (`stores` folds both in); the
     /// corpus test uses it to check that every plan row is either released
     /// or stood down.
-    pub stood_down: std::collections::HashSet<NodeId>,
+    pub stood_down: NodeSet,
     /// The statement-position calls whose unbound owned result the core
     /// releases: a `St::Drop` at the statement's [`Site::Node`].
-    pub discarded: std::collections::HashSet<NodeId>,
+    pub discarded: NodeSet,
     /// The `for x in consume xs` loops that release their container where the
     /// loop ends: a `St::Drop` of a `for_consume` name at the loop's
     /// [`Site::Node`]. No row names this release, and it excludes an exit row
     /// for the container.
-    pub loop_gives_back: std::collections::HashSet<NodeId>,
+    pub loop_gives_back: NodeSet,
     /// The `for` statements whose container release frees the buffer alone
     /// ([`Body::loop_buffers`]), keyed by the loop's node. The release is a
     /// placed row at the loop, or [`Facts::loop_gives_back`].
-    pub loop_buffer_only: std::collections::HashSet<NodeId>,
+    pub loop_buffer_only: NodeSet,
     /// The call-argument nodes whose temporary the caller releases after the
     /// call ([`NameInfo::arg_drop`]).
-    pub arg_drops: std::collections::HashSet<NodeId>,
+    pub arg_drops: NodeSet,
     /// Per join node, the `(name, edge, holes)` releases one edge owes
     /// because another edge took the name: a `St::Drop` at
     /// a [`Site::Edge`].
-    pub edges: std::collections::HashMap<NodeId, Vec<EdgeRow>>,
+    pub edges: NodeMap<Vec<EdgeRow>>,
     /// The receivers a callee allocated ([`NameInfo::receiver_malloc`]). An
     /// emitter still asks its own region depth.
-    pub receiver_malloc: std::collections::HashSet<NodeId>,
+    pub receiver_malloc: NodeSet,
     /// Per `match`, `if let` or `?` node: whether the construct took its
     /// scrutinee ([`St::Switch`]'s `consuming`). An absent site has no
     /// answer here.
-    pub consuming: std::collections::HashMap<NodeId, bool>,
+    pub consuming: NodeMap<bool>,
     /// The `match`, `if let` or `?` nodes that own the boxes their binders
     /// come out of ([`St::Switch`]'s `owns`, `vyrn_lower::core::Builder::owns_boxes`).
-    pub owns_scrutinee: std::collections::HashSet<NodeId>,
+    pub owns_scrutinee: NodeSet,
 }
 
 pub fn count_reads(ss: &[St], out: &mut [u32]) {

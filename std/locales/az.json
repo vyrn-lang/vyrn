@@ -1,0 +1,14 @@
+{
+  "az": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"one": "i % 10 = 1,2,5,7,8 or i % 100 = 20,50,70,80", "few": "i % 10 = 3,4 or i % 1000 = 100,200,300,400,500,600,700,800,900", "many": "i = 0 or i % 10 = 6 or i % 100 = 40,60,90"},
+    "list": {"end": "{0} və {1}", "2": "{0} və {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AZN": "₼", "THB": "฿", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "RON": "ley", "SYP": "S£", "AZN": null, "THB": null, "TWD": null},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "dd E", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd.MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd.MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd.MM.yy", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "dd.MM.yy, E"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1}/{0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["B.", "B.e.", "Ç.a.", "Ç.", "C.a.", "C.", "Ş."], "EEEE": ["Bazar", "Bazar ertəsi", "Çərşənbə axşamı", "Çərşənbə", "Cümə axşamı", "Cümə", "Şənbə"], "MMM": ["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avq", "sen", "okt", "noy", "dek"], "MMMM": ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avqust", "sentyabr", "oktyabr", "noyabr", "dekabr"], "ccc": ["B.", "B.E.", "Ç.A.", "Ç.", "C.A.", "C.", "Ş."], "cccc": ["Bazar", "Bazar ertəsi", "Çərşənbə axşamı", "Çərşənbə", "Cümə axşamı", "Cümə", "Şənbə"], "ccccc": ["7", "1", "2", "3", "4", "5", "6"]}
+  }
+}

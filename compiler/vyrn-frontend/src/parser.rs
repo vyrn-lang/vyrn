@@ -1081,6 +1081,7 @@ fn build(
         // The loader fills this once every module is linked.
         keyed: false,
         anys: Default::default(),
+        heads: Default::default(),
         words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
@@ -1116,6 +1117,7 @@ fn build(
     }
     program.keyed = b.keyed;
     program.anys = b.anys;
+    program.heads = b.heads;
     program.words = b.words;
     (program, bodies)
 }
@@ -1191,6 +1193,8 @@ struct Build<'a> {
     args: Vec<Arg>,
     /// [`Program::anys`].
     anys: std::collections::BTreeSet<String>,
+    /// [`Program::heads`].
+    heads: std::collections::BTreeSet<&'static str>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1330,6 +1334,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1354,6 +1359,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1600,6 +1606,24 @@ impl<'a> Build<'a> {
         while !self.eat(close) {
             item(self);
             self.eat(&Tok::Comma);
+        }
+    }
+
+    /// The arguments of a call up to its `)`, and the names the last ones have.
+    fn args_to_paren(&mut self, out: &mut Vec<Expr>) -> Given {
+        let mut names = Vec::new();
+        self.list_to(&Tok::RParen, |b| {
+            if matches!(b.peek(), Tok::Ident(_)) && b.peek_next() == &Tok::Colon {
+                let (line, id) = (b.line(), b.spelled());
+                let name = b.ident();
+                b.at += 1;
+                names.push(ArgName { name, line, id });
+            }
+            out.push(b.expr());
+        });
+        match names.is_empty() {
+            true => Given::InOrder,
+            false => Given::Named(names.into()),
         }
     }
 
@@ -1859,6 +1883,7 @@ impl<'a> Build<'a> {
                         name,
                         args,
                         form,
+                        given: Given::InOrder,
                         mark: Mark::Plain,
                         type_args: Vec::new(),
                         line,
@@ -3293,6 +3318,7 @@ impl<'a> Build<'a> {
                 id: Id::NEW,
                 name: crate::ast::short_name(&f.name, n + 1),
                 args: read.chain([value]).collect(),
+                given: Given::InOrder,
                 mark: Mark::Plain,
                 type_args: Vec::new(),
                 form: CallForm::Plain,
@@ -3645,6 +3671,7 @@ impl<'a> Build<'a> {
         let args = self.args.drain(from..);
         if let Some(t) = t {
             drop(args);
+            self.heads.extend(t.called_head());
             if let Some((key, _)) = t.map_of() {
                 self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }
@@ -4353,10 +4380,11 @@ impl<'a> Build<'a> {
                 let name = self.ident();
                 self.at += 1;
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 Expr::Call {
                     id,
-                    form: CallForm::Protocol(protocol),
+                    form: CallForm::Protocol(protocol.into()),
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4391,7 +4419,7 @@ impl<'a> Build<'a> {
                 }
                 // `recv.name(args)` is sugar for `name(recv, args)`.
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 // A method-form builtin ([`crate::prelude::Builtin::method`]) maps to its
                 // internal name unless the module answers to the spelling. Only a call
                 // written `recv.m(..)` asks: a node the sugar makes (`a[i]` is `@at`, a hole
@@ -4411,20 +4439,21 @@ impl<'a> Build<'a> {
                 let n = args.len() - 1;
                 let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
-                // bound.
-                let form = match args.first() {
+                // bound, so it keeps the written name.
+                let (form, name) = match args.first() {
                     Some(Expr::Var { name: f, .. }) if self.consts.has(f, true) => {
                         let Expr::Var { name: f, .. } = args.remove(0) else {
                             unreachable!("matched as a variable above")
                         };
-                        CallForm::Static(f)
+                        (CallForm::Static(f), wrote)
                     }
-                    _ if args.len() > n => CallForm::Method,
-                    _ => CallForm::Plain,
+                    _ if args.len() > n => (CallForm::Method, name),
+                    _ => (CallForm::Plain, name),
                 };
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4445,6 +4474,7 @@ impl<'a> Build<'a> {
                     name: "@at".to_string(),
                     args: vec![e, idx],
                     form: CallForm::Plain,
+                    given: Given::InOrder,
                     mark: Mark::Plain,
                     type_args: Vec::new(),
                     line,
@@ -4654,6 +4684,14 @@ impl<'a> Build<'a> {
     /// An array literal `[a, b, c]`, or a map literal `[:]` / `["k": v]`, the
     /// bracket consumed. A `:` after the first element marks a map.
     fn array_literal(&mut self, line: usize) -> Expr {
+        let e = self.bracketed(line);
+        if let Expr::MapLit { .. } = e {
+            self.heads.insert(Intrinsic::Map.name());
+        }
+        e
+    }
+
+    fn bracketed(&mut self, line: usize) -> Expr {
         // `[:]`: the empty map; its value type comes from the expected `Map` type.
         if self.eat(&Tok::Colon) {
             self.at += 1;
@@ -4752,7 +4790,7 @@ impl<'a> Build<'a> {
                 Some((id, ty)) => (id, CallForm::Method, vec![ty]),
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
-            self.exprs_to_paren(&mut args);
+            let given = self.args_to_paren(&mut args);
             let (form, name) = match vector_fn(&mut args, &name) {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
@@ -4776,6 +4814,7 @@ impl<'a> Build<'a> {
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4835,11 +4874,13 @@ impl<'a> Build<'a> {
             keyed: self.keyed,
             args: Vec::new(),
             anys: std::mem::take(&mut self.anys),
+            heads: std::mem::take(&mut self.heads),
             words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
         self.anys = std::mem::take(&mut sub.anys);
+        self.heads = std::mem::take(&mut sub.heads);
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e

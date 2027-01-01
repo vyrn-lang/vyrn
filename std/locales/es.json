@@ -1,0 +1,163 @@
+{
+  "es": {
+    "plural": {"one": "n = 1", "many": "e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5"},
+    "ordinal": {"one": "n % 10 = 1,3 and n % 100 != 11"},
+    "list": {"end": "{0} y {1}", "2": "{0} y {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "grouped from": "2", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"ESP": "₧", "THB": "฿", "AUD": null, "BRL": null, "CAD": null, "CNY": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "XAF": null, "XCD": null, "XOF": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "GBP": "£", "ILS": "₪", "INR": "₹", "KRW": "₩", "PHP": "₱", "RON": "L", "TWD": "NT$", "EGP": null, "ESP": null, "THB": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E d", "month-day long": "d' de 'MMMM", "month-day medium": "d MMM", "month-day short": "d/M", "month-day-weekday long": "EEEE, d' de 'MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, d/M", "year-month-day long": "d' de 'MMMM' de 'y", "year-month-day medium": "d MMM y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE, d' de 'MMMM' de 'y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, d/M/yy"},
+    "time": {"hour": "H", "minute": "H:mm", "minute 12": "h:mm a", "second": "H:mm:ss", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'a' 'las' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"], "EEEE": ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], "MMM": ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"], "MMMM": ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"], "a": ["a. m.", "p. m."], "ccc": ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"], "cccc": ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], "ccccc": ["D", "L", "M", "X", "J", "V", "S"]}
+  },
+  "es-419": {
+    "number": {"decimal": ".", "group": ",", "currency decimal": ".", "currency group": ",", "grouped from": "1", "percent": "#,##0%", "currency": "¤#,##0.00", "currency by letters": "¤ #,##0.00", "accounting": "¤#,##0.00", "accounting by letters": "¤ #,##0.00"},
+    "symbol": {"EUR": null, "THB": null, "USD": null, "VND": null},
+    "narrow": {"EGP": "E£", "EUR": "€", "FKP": "FK£", "SSP": "SD£", "SYP": "S£", "THB": "฿", "VEF": "BsF", "VND": "₫"},
+    "clock": {"hours": "12"},
+    "date": {"year-month-day-weekday short": "E d/M/yy"},
+    "time": {"hour": "HH", "minute": "HH:mm", "second": "HH:mm:ss"},
+    "names": {"MMM": ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"], "a": ["a.m.", "p.m."], "ccccc": ["D", "L", "M", "M", "J", "V", "S"]}
+  },
+  "es-AR": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00", "accounting": "¤ #,##0.00;(¤ #,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"ARS": "$", "USD": "US$"},
+    "narrow": {"ARS": null},
+    "clock": {"hours": ""},
+    "date": {"month-day-weekday short": "E d-M", "year-month-day-weekday short": "E, d/M/yy"},
+    "time": {"second 12": "hh:mm:ss"},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-BO": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "symbol": {"BOB": "Bs"},
+    "narrow": {"BOB": null},
+    "date": {"year-month-day medium": "d MMM' de 'y"},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-BR": {
+    "symbol": {"BRL": "R$"},
+    "narrow": {"BRL": null},
+    "clock": {"hours": ""}
+  },
+  "es-BZ": {
+    "symbol": {"BZD": "$"},
+    "narrow": {"BZD": null},
+    "clock": {"hours": ""}
+  },
+  "es-CL": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤#,##0.00;¤-#,##0.00", "currency by letters": "¤ #,##0.00;¤-#,##0.00", "accounting": "¤#,##0.00;¤-#,##0.00", "accounting by letters": "¤ #,##0.00;¤-#,##0.00"},
+    "symbol": {"CLP": "$", "USD": "US$"},
+    "narrow": {"CLP": null},
+    "clock": {"hours": ""},
+    "date": {"day-weekday medium": "E dd", "day-weekday short": "E dd", "month-day medium": "d/M", "month-day-weekday medium": "E, dd-MM", "month-day-weekday short": "E, dd-MM", "year-month-day medium": "dd-MM-y", "year-month-day short": "dd-MM-yy", "year-month-day-weekday medium": "E dd-MM-y", "year-month-day-weekday short": "E dd-MM-yy"},
+    "names": {"a": ["a. m.", "p. m."], "MMM": null}
+  },
+  "es-CO": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00", "accounting": "¤ #,##0.00"},
+    "symbol": {"COP": "$", "USD": "US$"},
+    "narrow": {"COP": null},
+    "date": {"month-day medium": "d/M", "month-day-weekday medium": "E, d/MM", "month-day-weekday short": "E, d/MM", "year-month-day medium": "d/MM/y", "year-month-day short": "d/MM/yy", "year-month-day-weekday medium": "E, d/MM/y", "year-month-day-weekday short": "E, d/MM/yy"},
+    "time": {"hour": "H", "minute": "H:mm", "second": "H:mm:ss"},
+    "names": {"a": ["a. m.", "p. m."], "ccccc": ["d", "l", "m", "m", "j", "v", "s"], "MMM": null}
+  },
+  "es-CR": {
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " "},
+    "symbol": {"CRC": "₡"},
+    "narrow": {"CRC": null},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-CU": {
+    "symbol": {"CUP": "$", "USD": "US$"},
+    "narrow": {"CUP": null}
+  },
+  "es-DO": {
+    "number": {"accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"DOP": "RD$", "USD": "US$"},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-EC": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤#,##0.00;¤-#,##0.00", "currency by letters": "¤ #,##0.00;¤-#,##0.00", "accounting": "¤#,##0.00;¤-#,##0.00", "accounting by letters": "¤ #,##0.00;¤-#,##0.00"},
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-GQ": {
+    "number": {"currency": "¤#,##0.00", "currency by letters": "¤ #,##0.00", "accounting": "¤#,##0.00", "accounting by letters": "¤ #,##0.00"},
+    "symbol": {"XAF": "FCFA"}
+  },
+  "es-GT": {
+    "symbol": {"GTQ": "Q"},
+    "narrow": {"GTQ": null},
+    "date": {"month-day medium": "d/M", "month-day-weekday medium": "E, d/MM", "month-day-weekday short": "E, d/MM", "year-month-day medium": "d/MM/y", "year-month-day short": "d/MM/yy", "year-month-day-weekday medium": "E d/MM/y", "year-month-day-weekday short": "E d/MM/yy"},
+    "names": {"a": ["a. m.", "p. m."], "MMM": null}
+  },
+  "es-HN": {
+    "symbol": {"HNL": "L"},
+    "narrow": {"HNL": null},
+    "date": {"year-month-day long": "dd' de 'MMMM' de 'y", "year-month-day-weekday long": "EEEE dd' de 'MMMM' de 'y"},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-MX": {
+    "symbol": {"MRO": "MRU", "MRU": "UM", "MXN": "$"},
+    "narrow": {"BYN": "p.", "FKP": "£", "RON": "lei", "SSP": "£", "SYP": "£", "VEF": "Bs", "MXN": null},
+    "date": {"day-weekday short": "E dd", "month-day short": "dd/MM", "month-day-weekday medium": "E d' de 'MMM", "month-day-weekday short": "E, dd/MM", "year-month-day short": "dd/MM/yy", "year-month-day-weekday medium": "E, d' de 'MMM' de 'y", "year-month-day-weekday short": "E, dd/MM/yy"}
+  },
+  "es-NI": {
+    "symbol": {"NIO": "C$"},
+    "narrow": {"NIO": null},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-PA": {
+    "symbol": {"PAB": "B/."},
+    "date": {"day-weekday medium": "E dd", "day-weekday short": "E dd", "month-day medium": "d/M", "month-day-weekday medium": "E, MM/dd", "month-day-weekday short": "E, MM/dd", "year-month-day medium": "MM/dd/y", "year-month-day short": "MM/dd/yy", "year-month-day-weekday medium": "E MM/dd/y", "year-month-day-weekday short": "E MM/dd/yy"},
+    "names": {"a": ["a. m.", "p. m."], "MMM": null}
+  },
+  "es-PE": {
+    "number": {"currency": "¤ #,##0.00", "accounting": "¤ #,##0.00"},
+    "symbol": {"PEN": "S/"},
+    "date": {"month-day-weekday short": "E, d/MM", "year-month-day short": "d/MM/yy", "year-month-day-weekday short": "E d/MM/yy"},
+    "names": {"MMM": ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic."], "MMMM": ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre"], "a": ["a. m.", "p. m."]}
+  },
+  "es-PH": {
+    "symbol": {"PHP": "₱"},
+    "narrow": {"PHP": null},
+    "clock": {"hours": "12"}
+  },
+  "es-PR": {
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null},
+    "date": {"day-weekday medium": "E dd", "day-weekday short": "E dd", "month-day medium": "d/M", "month-day-weekday medium": "E, MM/dd", "month-day-weekday short": "E, MM/dd", "year-month-day medium": "MM/dd/y", "year-month-day short": "MM/dd/yy", "year-month-day-weekday medium": "E MM/dd/y", "year-month-day-weekday short": "E MM/dd/yy"},
+    "names": {"a": ["a. m.", "p. m."], "MMM": null}
+  },
+  "es-PY": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00;¤ -#,##0.00", "currency by letters": "¤ #,##0.00;¤ -#,##0.00", "accounting": "¤ #,##0.00;¤ -#,##0.00", "accounting by letters": "¤ #,##0.00;¤ -#,##0.00"},
+    "symbol": {"PYG": "Gs."},
+    "clock": {"hours": ""},
+    "names": {"MMM": ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."], "a": ["a. m.", "p. m."]}
+  },
+  "es-SV": {
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null},
+    "names": {"a": ["a. m.", "p. m."]}
+  },
+  "es-US": {
+    "symbol": {"JPY": "¥", "USD": "$"},
+    "narrow": {"FKP": "£", "RON": "lei", "SSP": "£", "SYP": "£", "VEF": "Bs", "JPY": null, "USD": null},
+    "date": {"month-day-weekday medium": "E, d' de 'MMM", "year-month-day short": "d/M/y", "year-month-day-weekday medium": "E, d' de 'MMM' de 'y", "year-month-day-weekday short": "E, d/M/y"}
+  },
+  "es-UY": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00", "accounting": "¤ #,##0.00;(¤ #,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"USD": "US$", "UYU": "$", "UYW": "UP"},
+    "narrow": {"UYU": null},
+    "clock": {"hours": ""},
+    "names": {"MMM": ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic."], "MMMM": ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre"], "a": ["a. m.", "p. m."]}
+  },
+  "es-VE": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤#,##0.00;¤-#,##0.00", "currency by letters": "¤ #,##0.00;¤-#,##0.00", "accounting": "¤#,##0.00;¤-#,##0.00", "accounting by letters": "¤ #,##0.00;¤-#,##0.00"},
+    "symbol": {"VEF": "Bs.", "VES": "Bs.S"},
+    "narrow": {"VEF": null},
+    "names": {"MMM": ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."], "a": ["a. m.", "p. m."]}
+  }
+}

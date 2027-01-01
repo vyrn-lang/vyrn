@@ -1,0 +1,2 @@
+arguments_with_names_run_as_written.vyrn:13:0: `name.byteLength` is used here but was already consumed by `eat(..)` on line 13
+  (a `consume` parameter takes ownership; the value can't be used afterward)

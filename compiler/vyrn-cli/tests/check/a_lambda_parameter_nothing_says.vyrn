@@ -1,0 +1,22 @@
+// A lambda that writes no type for its parameter reads it from the other arguments or
+// from what the call is for. Where neither says it, the call is refused at its line.
+fn made<T>(f: fn(Array<T>) -> T, last: fn(T) -> T) -> Array<T> {
+    return [last(f([]))]
+}
+
+fn first(xs: Array<Int64>) -> Int64 {
+    return xs.length
+}
+
+fn said() -> Array<Int64> {
+    return made(xs -> first(xs), x -> x + 1)
+}
+
+fn saidLater() -> Int64 {
+    return made(xs -> first(xs), (x: Int64) -> x + 1).length
+}
+
+fn main() -> Int64 {
+    let xs = made(xs -> first(xs), x -> x + 1)
+    return xs.length
+}

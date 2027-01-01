@@ -23,6 +23,8 @@ assert	assertEq
 attr	bindAttr
 attr	bindFlag
 attr	adorn
+attr	hole
+attr	withText
 bench	minOf
 bench	mean
 bench	median
@@ -30,6 +32,12 @@ bench	formatDuration
 bench	benchMeasure
 bench	benchOne
 bench	benchJson
+bytes	numberAt
+bytes	readUInt	at: value >= 0	at: value + N / 8 <= b.length
+bytes	readUIntBig	at: value >= 0	at: value + N / 8 <= b.length
+bytes	swapped
+bytes	writeUInt	at: value >= 0	at: value + N / 8 <= b.length	-> b.length == old(b.length)
+bytes	writeUIntBig	at: value >= 0	at: value + N / 8 <= b.length	-> b.length == old(b.length)
 c	textForC
 c	bytesForC
 c	bytesFromC
@@ -111,7 +119,6 @@ crypto	timingSafeEqual
 crypto	sha256
 csrf	csrfToken
 csrf	csrfValid
-deflate	filled
 deflate	lengthsOf
 deflate	deflate
 deflate	inflate
@@ -305,6 +312,34 @@ httpwire	takeBytes
 httpwire	answerHead
 httpwire	headerLines
 httpwire	valueOf
+i18n-date	named
+i18n-date	dayOf
+i18n-date	shortYear
+i18n-date	twelve
+i18n-locale	canonical
+i18n-locale	language
+i18n-locale	languageOf
+i18n-locale	option
+i18n-locale	categories
+i18n-locale	categoryFn
+i18n-locale	exactFn
+i18n-locale	numberFn
+i18n-locale	currencyFn
+i18n-locale	dateFn
+i18n-locale	listFn
+i18n-locale	optionValues
+i18n-locale	optionsOf
+i18n-locale	optionTakes
+i18n-number	amount
+i18n-number	shifted
+i18n-number	rounded
+i18n-number	significant
+i18n-number	stripped
+i18n-number	operands
+i18n-number	counted
+i18n-number	written
+i18n-number	grouping
+i18n-number	shown
 i18n	i18n
 i18n	catalogue
 icons	icons
@@ -353,6 +388,7 @@ jsondec	fieldAt
 jsondec	elemAt
 jsondec	tagOf
 jsondec	pushType
+jsondec	pushLength
 jsondec	pushMissing
 jsondec	pushValidate
 jsondec	fieldPath
@@ -582,7 +618,6 @@ packed	noFields
 packed	fieldCount
 packed	fieldBytes
 packed	fieldText
-packed	zeros
 par	hostWorkers
 par	hostStart
 par	hostJoin
@@ -995,6 +1030,7 @@ vyx	vyxAttrText
 vyx	vyxAttrValue
 vyx	vyxOutlineOf
 vyx	vyxIsComponent
+vyx	vyxIsCall
 vyx	vyxParseScriptAt
 vyx	vyxParseTemplate
 vyx	vyxFolders

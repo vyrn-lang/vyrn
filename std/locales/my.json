@@ -1,0 +1,11 @@
+{
+  "my": {
+    "list": {"start": "{0}၊ {1}", "middle": "{0}၊ {1}", "end": "{0} နှင့် {1}", "2": "{0} နှင့် {1}"},
+    "number": {"digits": "၀၁၂၃၄၅၆၇၈၉", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤"},
+    "symbol": {"ANG": "NAf", "AWG": "Afl", "HTG": "G", "MMK": "K", "PAB": "B/.", "THB": "฿", "TTD": "TT$"},
+    "narrow": {"BBD": "Bds$", "BSD": "B$", "BYN": "р.", "MMK": null, "THB": null},
+    "date": {"day-weekday long": "d ရက် EEEE", "day-weekday medium": "d ရက် E", "day-weekday short": "dd ရက် E", "month-day short": "dd/MM", "month-day-weekday long": "MMMM d၊ EEEE", "month-day-weekday medium": "MMM d၊ E", "month-day-weekday short": "dd/MM E", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "y MMMM d၊ EEEE", "year-month-day-weekday medium": "y MMM d၊ E", "year-month-day-weekday short": "dd/MM/yy E"},
+    "time": {"hour 12": "a h", "minute": "H:mm", "minute 12": "a h:mm", "second": "H:mm:ss", "second 12": "a h:mm:ss"},
+    "names": {"E": ["တနင်္ဂနွေ", "တနင်္လာ", "အင်္ဂါ", "ဗုဒ္ဓဟူး", "ကြာသပတေး", "သောကြာ", "စနေ"], "EEEE": ["တနင်္ဂနွေ", "တနင်္လာ", "အင်္ဂါ", "ဗုဒ္ဓဟူး", "ကြာသပတေး", "သောကြာ", "စနေ"], "MMM": ["ဇန်", "ဖေ", "မတ်", "ဧ", "မေ", "ဇွန်", "ဇူ", "ဩ", "စက်", "အောက်", "နို", "ဒီ"], "MMMM": ["ဇန်နဝါရီ", "ဖေဖော်ဝါရီ", "မတ်", "ဧပြီ", "မေ", "ဇွန်", "ဇူလိုင်", "ဩဂုတ်", "စက်တင်ဘာ", "အောက်တိုဘာ", "နိုဝင်ဘာ", "ဒီဇင်ဘာ"], "a": ["နံနက်", "ညနေ"], "ccc": ["တနင်္ဂနွေ", "တနင်္လာ", "အင်္ဂါ", "ဗုဒ္ဓဟူး", "ကြာသပတေး", "သောကြာ", "စနေ"], "cccc": ["တနင်္ဂနွေ", "တနင်္လာ", "အင်္ဂါ", "ဗုဒ္ဓဟူး", "ကြာသပတေး", "သောကြာ", "စနေ"], "ccccc": ["တ", "တ", "အ", "ဗ", "က", "သ", "စ"]}
+  }
+}

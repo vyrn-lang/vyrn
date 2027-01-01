@@ -1,0 +1,19 @@
+{
+  "hr": {
+    "plural": {"one": "v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11", "few": "v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14"},
+    "list": {"end": "{0} i {1}", "2": "{0} i {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "minus": "−", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"HRK": "kn", "AUD": null, "BRL": null, "CAD": null, "CNY": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XCD": null, "XPF": null, "XXX": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "GBP": "£", "ILS": "₪", "INR": "₹", "KRW": "₩", "PHP": "₱", "RUR": "р.", "TWD": "NT$", "VND": "₫", "HRK": null},
+    "date": {"day-weekday long": "EEEE, d.", "day-weekday medium": "E, d.", "day-weekday short": "E, dd.", "month-day long": "d. MMMM", "month-day medium": "d. MMM", "month-day short": "dd. MM.", "month-day-weekday long": "EEEE, d. MMMM", "month-day-weekday medium": "E, d. MMM", "month-day-weekday short": "E, dd. MM.", "year-month-day long": "d. MMMM y.", "year-month-day medium": "d. MMM y.", "year-month-day short": "dd. MM. y.", "year-month-day-weekday long": "EEEE, d. MMMM y.", "year-month-day-weekday medium": "E, d. MMM y.", "year-month-day-weekday short": "E, dd. MM. y."},
+    "time": {"minute 12": "hh:mm a", "second 12": "hh:mm:ss a"},
+    "joined": {"long": "{1} 'u' {0}"},
+    "names": {"E": ["ned", "pon", "uto", "sri", "čet", "pet", "sub"], "EEEE": ["nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota"], "MMM": ["sij", "velj", "ožu", "tra", "svi", "lip", "srp", "kol", "ruj", "lis", "stu", "pro"], "MMMM": ["siječnja", "veljače", "ožujka", "travnja", "svibnja", "lipnja", "srpnja", "kolovoza", "rujna", "listopada", "studenoga", "prosinca"], "ccc": ["ned", "pon", "uto", "sri", "čet", "pet", "sub"], "cccc": ["nedjelja", "ponedjeljak", "utorak", "srijeda", "četvrtak", "petak", "subota"], "ccccc": ["n", "p", "u", "s", "č", "p", "s"]}
+  },
+  "hr-BA": {
+    "symbol": {"BAM": "KM"},
+    "narrow": {"BAM": null},
+    "date": {"day-weekday short": "E, d.", "year-month-day short": "d. M. yy.", "year-month-day-weekday short": "E, dd. MM. yy."},
+    "names": {"ccccc": ["N", "P", "U", "S", "Č", "P", "S"]}
+  }
+}

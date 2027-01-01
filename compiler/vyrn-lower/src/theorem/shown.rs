@@ -270,6 +270,7 @@ impl<'a> Elab<'a> {
                         name: m.to_string(),
                         args,
                         form: of,
+                        given: ast::Given::InOrder,
                         mark: ast::Mark::Plain,
                         type_args: Vec::new(),
                         line: 0,

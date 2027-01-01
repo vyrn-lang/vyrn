@@ -40,7 +40,8 @@ use vyrn_frontend::core::{
 use vyrn_frontend::gen::GenError;
 use vyrn_frontend::loader::{
     RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ABANDON, PLACES_ALLOCATE,
-    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, RUNTIME_CALLS_FOR,
+    TASK_PREFIX,
 };
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
@@ -12570,6 +12571,8 @@ impl VyrnRt {
             .iter()
             .map(|(k, ..)| *k)
             .filter(|k| !self.filled.contains(k))
+            // The sweep refuses a call of a row the loader left out.
+            .filter(|k| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == k))
             .collect();
         if missing.is_empty() {
             return Ok(());
@@ -14771,9 +14774,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Claims) => Ok(Type::Unit),
                 Some(Spec::Translates) => Ok(Type::Bool),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
-                    .clone()
-                    .ok_or_else(|| defect("a block the checker did not type", line)),
+                Some(Spec::Tasks | Spec::Blocks | Spec::Loads | Spec::Kernels | Spec::Away(_)) => {
+                    at.clone()
+                        .ok_or_else(|| defect("a block the checker did not type", line))
+                }
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
@@ -15435,6 +15439,37 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(bytes)
     }
 
+    /// `std/bytes`'s `numberAt(b, at)`: one load at the address of byte `at`, of the size of
+    /// the result type and of no alignment.
+    fn number_at(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        args: &[(Val, Capability)],
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let ty = ret.map(|t| self.cx.resolve(t));
+        let Some((ty, (bits, _))) =
+            ty.and_then(|t| Some((t.clone(), vyrn_frontend::validate::width(&t)?)))
+        else {
+            return internal("a load of no integer", line);
+        };
+        self.core_arg(m, b, "a load", args, 0, None, line)?;
+        self.core_arg(m, b, "a load", args, 1, Some(&Type::Int), line)?;
+        let at = mem_arg(arr_data_at(), 0);
+        b.ins(&Instruction::I32WrapI64)
+            .ins(&Instruction::I32Add)
+            .ins(&match bits {
+                8 => Instruction::I32Load8U(at),
+                16 => Instruction::I32Load16U(at),
+                32 => Instruction::I32Load(at),
+                64 => Instruction::I64Load(at),
+                _ => return unsupported(&format!("a load of `{ty}`"), line),
+            });
+        Ok(ty)
+    }
+
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: an `Array` with room for `n` results, filled by a
     /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
     /// check. With `keep` the results stay on the GPU, and the array is away
@@ -15927,6 +15962,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
+            Some(Spec::Loads) => return self.number_at(m, b, args, ret, line),
             Some(Spec::Translated) => return self.translated(m, b, targets, solved),
             Some(Spec::Translates) => {
                 return Err(
@@ -17915,7 +17951,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let ty = &body.names[n.index()].ty;
                 self.core_framed(ty) || self.core_unit(ty)
             }
-            Val::Lit(l) => !matches!(l, Lit::Opaque(_)),
+            Val::Lit(l) => !matches!(l, Lit::Const(_) | Lit::Opaque(_)),
         }
     }
 
@@ -19076,7 +19112,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.hole(at.0);
                     Type::string()
                 }
-                Lit::Opaque(_) => return internal("a value the row does not name", line),
+                Lit::Const(_) | Lit::Opaque(_) => {
+                    return internal("a value the row does not name", line)
+                }
             },
         };
         self.coerce(m, b, &got, want, line)
@@ -19866,6 +19904,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Blocks
+                | Spec::Loads
                 | Spec::Kernels
                 | Spec::DeviceTurns
                 | Spec::Translated
@@ -19993,7 +20032,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let t = self.cx.resolve(&body.names[n.index()].ty);
                 core_scalar(&t) || t.lanes().is_some()
             }
-            Val::Lit(l) => !matches!(l, Lit::Opaque(_) | Lit::Str(_)),
+            Val::Lit(l) => !matches!(l, Lit::Const(_) | Lit::Opaque(_) | Lit::Str(_)),
         }
     }
 }

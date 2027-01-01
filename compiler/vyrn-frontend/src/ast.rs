@@ -134,6 +134,10 @@ pub fn is_panic(name: &str) -> bool {
     name == "panic" || name == PANIC_AT
 }
 
+/// A map from nodes. Every pass asks one at every node, so it hashes quickly.
+pub type NodeMap<V> = crate::hash::QuickMap<NodeId, V>;
+pub type NodeSet = std::collections::HashSet<NodeId, crate::hash::Quickly>;
+
 /// Names one syntax node for the side tables that passes key by node.
 ///
 /// An id is the node's unit and its index in that unit. [`Program::number`]
@@ -571,6 +575,9 @@ pub struct Program {
     /// Each protocol this module's own parse wrote in an `any P`, as it spelled
     /// it; a link keeps none.
     pub anys: std::collections::BTreeSet<String>,
+    /// The name of each intrinsic type and float type this module's own parse wrote, a map
+    /// literal's `Map` included; a link keeps none.
+    pub heads: std::collections::BTreeSet<&'static str>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
@@ -1359,8 +1366,7 @@ pub struct MethodSig {
     pub type_params: Vec<TypeParam>,
     pub type_bounds: Bounds,
     pub params: Vec<Type>,
-    /// Parallel to `params`: the names the clause reads. Empty in the
-    /// prelude's tables, which hold no clause.
+    /// Parallel to `params`: the names the clause and a call read.
     pub names: Vec<String>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
@@ -2021,6 +2027,19 @@ impl Function {
     /// none, which a load keeps with the module's declarations.
     pub fn is_law(&self) -> bool {
         !self.proof.is_empty() && (self.body.written()).is_some_and(|b| b.stmts.len() <= 1)
+    }
+
+    /// The default a short function passes ([`short_name`]), and `None` for any
+    /// other function.
+    pub fn passes(&self) -> Option<&Expr> {
+        let short = self.is_short() && claimed(&self.name).is_none();
+        match self.body.written().filter(|_| short)?.stmts.first()? {
+            Stmt::Return {
+                value: Some(Expr::Call { args, .. }),
+                ..
+            } => args.last(),
+            _ => None,
+        }
     }
 
     /// Whether [`short_name`] names the function, which no source declares.
@@ -3308,6 +3327,17 @@ impl Type {
         )
     }
 
+    /// The name a program's use of this type is noted by in [`Program::heads`]: an intrinsic
+    /// constructor's or a float's.
+    pub(crate) fn called_head(&self) -> Option<&'static str> {
+        match self {
+            Type::App(Head::Intrinsic(i), _) => Some(i.name()),
+            Type::Float => Some("Float64"),
+            Type::Float32 => Some("Float32"),
+            _ => None,
+        }
+    }
+
     /// Returns the key and value types of `Map<K, V>`.
     pub fn map_of(&self) -> Option<(&Type, &Type)> {
         match self {
@@ -3943,10 +3973,41 @@ pub enum CallForm {
     Method,
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
-    Protocol(String),
+    Protocol(Name),
     /// `F.name(args)`: the static member `name` of the constructor
     /// parameter `F`'s bound. `args` are the written arguments.
     Static(String),
+}
+
+/// Which parameters a call's arguments go to, where some are written with a name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Given {
+    /// Argument `i` goes to parameter `i`.
+    #[default]
+    InOrder,
+    /// As the parser reads it: the last arguments have these names.
+    Named(Box<[ArgName]>),
+    /// As the checker leaves it: argument `i` goes to parameter `i`, and they
+    /// run in this order, which is the written one.
+    Runs(Box<[usize]>),
+}
+
+/// The name an argument is written with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArgName {
+    pub name: String,
+    pub line: usize,
+    pub id: Id,
+}
+
+impl Given {
+    /// The names the last arguments are written with.
+    pub fn names(&self) -> &[ArgName] {
+        match self {
+            Given::Named(names) => names,
+            _ => &[],
+        }
+    }
 }
 
 /// What the word before a call says of it: nothing, `await f(..)`, which waits
@@ -3998,6 +4059,7 @@ pub enum Expr {
         name: String,
         args: Vec<Expr>,
         form: CallForm,
+        given: Given,
         mark: Mark,
         /// Explicit type arguments, as in `fromJson<Shape>(s)`; usually empty.
         /// The checker seeds the solve with them and infers the rest, so a
@@ -4385,11 +4447,45 @@ impl Expr {
             name: name.into(),
             args,
             form: CallForm::Plain,
+            given: Given::InOrder,
             mark: Mark::Plain,
             type_args: Vec::new(),
             line,
             id: Id::NEW,
         }
+    }
+
+    /// This number or `Bool` as written, which a call passes for a parameter it
+    /// leaves out, as the node `id`; `None` for any other expression.
+    pub fn scalar_literal(&self, id: NodeId) -> Option<Expr> {
+        Some(match self {
+            Expr::Int(n, _) => Expr::Int(*n, Id::of(id)),
+            Expr::Float(x, _) => Expr::Float(*x, Id::of(id)),
+            Expr::Bool(b, _) => Expr::Bool(*b, Id::of(id)),
+            Expr::Unary { op, expr, line, .. } if !matches!(**expr, Expr::Unary { .. }) => {
+                Expr::Unary {
+                    op: *op,
+                    expr: Box::new(expr.scalar_literal(id)?),
+                    line: *line,
+                    id: Id::of(id),
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// The order in which the `n` arguments of this call run, as indexes; empty
+    /// where they run as they stand. A default runs after what is written.
+    pub fn runs(&self, n: usize) -> Vec<usize> {
+        let Expr::Call {
+            given: Given::Runs(runs),
+            ..
+        } = self
+        else {
+            return Vec::new();
+        };
+        let rest = (0..n).filter(|k| !runs.contains(k));
+        runs.iter().copied().chain(rest).collect()
     }
 
     /// Returns `expr.field`, with no id yet.
@@ -5695,6 +5791,8 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 self.0.push(name)
             }
             Expr::Field { field, .. } => self.0.push(field),
+            Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
+            Expr::Float(..) => self.0.push("Float64"),
             _ => {}
         }
         true
@@ -5702,9 +5800,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target. A local and a field count too, so the names hold every
-/// function and module state `b` reaches, before the link or after it: a
-/// namespace member `ns.f` is a field until the link resolves it.
+/// a store target, and the type of a map or a float literal. A local and a
+/// field count too, so the names hold every function and module state `b`
+/// reaches, before the link or after it: a namespace member `ns.f` is a field
+/// until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
     spelled_keyed(b, out, &mut |_, _| false);
 }

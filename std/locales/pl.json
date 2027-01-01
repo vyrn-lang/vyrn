@@ -1,0 +1,13 @@
+{
+  "pl": {
+    "plural": {"one": "i = 1 and v = 0", "few": "v = 0 and i % 10 = 2..4 and i % 100 != 12..14", "many": "v = 0 and i != 1 and i % 10 = 0..1 or v = 0 and i % 10 = 5..9 or v = 0 and i % 100 = 12..14"},
+    "list": {"end": "{0} i {1}", "2": "{0} i {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"PLN": "zł", "AUD": null, "CAD": null, "CNY": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XCG": null},
+    "narrow": {"GBP": "£", "ILS": "₪", "INR": "₹", "KRW": "₩", "PHP": "₱", "RON": "lej", "TWD": "NT$", "VND": "₫", "PLN": null},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd.MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd.MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "d.MM.y", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd.MM.y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["niedz.", "pon.", "wt.", "śr.", "czw.", "pt.", "sob."], "EEEE": ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"], "MMM": ["sty", "lut", "mar", "kwi", "maj", "cze", "lip", "sie", "wrz", "paź", "lis", "gru"], "MMMM": ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"], "ccc": ["niedz.", "pon.", "wt.", "śr.", "czw.", "pt.", "sob."], "cccc": ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"], "ccccc": ["N", "P", "W", "Ś", "C", "P", "S"]}
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "mn": {
+    "plural": {"one": "n = 1"},
+    "symbol": {"MNT": "₮", "THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "SEK": "кр", "MNT": null, "THB": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "dd. EEEE", "day-weekday medium": "dd. E", "day-weekday short": "dd. E", "month-day long": "MMMMын d", "month-day medium": "MMMын d", "month-day short": "MMMMM/dd", "month-day-weekday long": "MMMMын d, EEEE", "month-day-weekday medium": "MMMын d. E", "month-day-weekday short": "MMMMM/dd. E", "year-month-day long": "y оны MMMMын d", "year-month-day medium": "y оны MMMын d", "year-month-day short": "y.MM.dd", "year-month-day-weekday long": "y оны MMMMын d, EEEE гараг", "year-month-day-weekday medium": "y оны MMMын d. E", "year-month-day-weekday short": "y.MM.dd. E"},
+    "time": {"hour": "HH 'ц'", "hour 12": "h 'ц' a", "minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "names": {"E": ["Ня", "Да", "Мя", "Лх", "Пү", "Ба", "Бя"], "EEEE": ["ням", "даваа", "мягмар", "лхагва", "пүрэв", "баасан", "бямба"], "MMM": ["1-р сар", "2-р сар", "3-р сар", "4-р сар", "5-р сар", "6-р сар", "7-р сар", "8-р сар", "9-р сар", "10-р сар", "11-р сар", "12-р сар"], "MMMM": ["нэгдүгээр сар", "хоёрдугаар сар", "гуравдугаар сар", "дөрөвдүгээр сар", "тавдугаар сар", "зургаадугаар сар", "долоодугаар сар", "наймдугаар сар", "есдүгээр сар", "аравдугаар сар", "арван нэгдүгээр сар", "арван хоёрдугаар сар"], "MMMMM": ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"], "a": ["ү.ө.", "ү.х."], "ccc": ["Ня", "Да", "Мя", "Лх", "Пү", "Ба", "Бя"], "cccc": ["Ням", "Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба"], "ccccc": ["Ня", "Да", "Мя", "Лх", "Пү", "Ба", "Бя"]}
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "ga": {
+    "plural": {"one": "n = 1", "two": "n = 2", "few": "n = 3..6", "many": "n = 7..10"},
+    "ordinal": {"one": "n = 1"},
+    "list": {"end": "{0} agus {1}", "2": "{0} agus {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"JPY": "¥", "THB": "฿", "USD": "$", "XXX": null},
+    "narrow": {"RUR": "р.", "JPY": null, "THB": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE, MMMM d", "month-day-weekday medium": "E d MMM", "month-day-weekday short": "E dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E d MMM y", "year-month-day-weekday short": "E dd/MM/y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'ag' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Domh", "Luan", "Máirt", "Céad", "Déar", "Aoine", "Sath"], "EEEE": ["Dé Domhnaigh", "Dé Luain", "Dé Máirt", "Dé Céadaoin", "Déardaoin", "Dé hAoine", "Dé Sathairn"], "MMM": ["Ean", "Feabh", "Márta", "Aib", "Beal", "Meith", "Iúil", "Lún", "MFómh", "DFómh", "Samh", "Noll"], "MMMM": ["Eanáir", "Feabhra", "Márta", "Aibreán", "Bealtaine", "Meitheamh", "Iúil", "Lúnasa", "Meán Fómhair", "Deireadh Fómhair", "Samhain", "Nollaig"], "a": ["r.n.", "i.n."], "ccc": ["Domh", "Luan", "Máirt", "Céad", "Déar", "Aoine", "Sath"], "cccc": ["Dé Domhnaigh", "Dé Luain", "Dé Máirt", "Dé Céadaoin", "Déardaoin", "Dé hAoine", "Dé Sathairn"], "ccccc": ["D", "L", "M", "C", "D", "A", "S"]}
+  }
+}

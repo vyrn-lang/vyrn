@@ -19,12 +19,14 @@ use crate::effects::Waiting;
 use vyrn_frontend::ast::Bound;
 use vyrn_frontend::ast::{
     ArmBody, At, BinOp, Binder, Block, CallForm, Capability, Expr, FnId, Function, Head, Id,
-    Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, Pattern, Program,
-    Sign, SourceBody, Speech, Step, Stmt, Turns, Type, TypeDecl, UnOp, Values, TUPLE,
+    Intrinsic, Kind, LambdaBody, Literal, Mark, MethodId, MethodSig, NodeId, NodeMap, NodeSet,
+    Pattern, Program, Sign, SourceBody, Speech, Step, Stmt, Turns, Type, TypeDecl, UnOp, Values,
+    TUPLE,
 };
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::layout;
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
@@ -138,7 +140,7 @@ fn lit_ty(l: &Lit) -> Option<Type> {
         Lit::Float(_) => Type::Float,
         Lit::Bool(_) => Type::Bool,
         Lit::Str(_) => Type::string(),
-        Lit::Opaque(_) => return None,
+        Lit::Const(_) | Lit::Opaque(_) => return None,
     })
 }
 
@@ -342,8 +344,8 @@ fn borrow_root(sv: &Val, owns: bool) -> Option<Name> {
 /// A release row is not a read. The rows are derived from the take; letting
 /// a row decide the take made the answer depend on rows the placer had just
 /// added, and the second build then seeded a different take.
-fn last_owner(top: &Body) -> std::collections::HashSet<NodeId> {
-    let mut out = std::collections::HashSet::new();
+fn last_owner(top: &Body) -> NodeSet {
+    let mut out = NodeSet::default();
     for f in top.frames() {
         if f.cands.is_empty() {
             continue;
@@ -843,15 +845,27 @@ pub const COPY_FROM_PARTS: &str = "@copyFromParts";
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
+    // The rows sorted by name, and where each name's are.
+    type ByName = (
+        Vec<&'static (&'static str, Spec)>,
+        QuickMap<&'static str, std::ops::Range<usize>>,
+    );
+    static BY_NAME: std::sync::OnceLock<ByName> = std::sync::OnceLock::new();
+    let (rows, at) = BY_NAME.get_or_init(|| {
+        let mut rows: Vec<_> = builtin_rows().iter().collect();
+        rows.sort_by_key(|(n, _)| *n);
+        let mut at = QuickMap::with_capacity_and_hasher(rows.len(), Default::default());
+        for (i, (n, _)) in rows.iter().enumerate() {
+            at.entry(*n).or_insert(i..i).end = i + 1;
+        }
+        (rows, at)
+    });
+    let rows = &rows[at.get(name)?.clone()];
     let routed = vyrn_frontend::loader::routed_builtin(name, gen_host);
-    builtin_rows()
-        .iter()
-        .find(|(n, s)| {
-            *n == name
-                && routed
-                    .is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
-        })
-        .map(|(_, s)| s)
+    let answers = |s: &Spec| {
+        routed.is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
+    };
+    rows.iter().map(|(_, s)| s).find(|s| answers(s))
 }
 
 /// The shapes among `body`'s rows that no emitter reads from the core, in
@@ -1084,7 +1098,7 @@ fn build_from<'a>(
     names: &mut NameMemo,
     source: &Source<'_, 'a>,
 ) -> Result<Body, Gap> {
-    let none = std::collections::HashSet::new();
+    let none = NodeSet::default();
     let b1 = vyrn_frontend::prof::phase("placer: build: first");
     let first = seeded(program, own, proto, fns, names, source, &none)?;
     drop(b1);
@@ -1540,7 +1554,7 @@ fn fn_slot(
     args: &[Expr],
     line: usize,
     solved: &[(String, Bound)],
-    types: &HashMap<NodeId, Type>,
+    types: &NodeMap<Type>,
     decls: &HashMap<String, TypeDecl>,
     bound: &dyn Fn(&str) -> bool,
     sp: &Speech,
@@ -1702,7 +1716,7 @@ fn seeded<'a>(
     fns: &'a Fns,
     names: &mut NameMemo,
     source: &Source<'_, 'a>,
-    seed: &std::collections::HashSet<NodeId>,
+    seed: &NodeSet,
 ) -> Result<Body, Gap> {
     let mut b = Builder::new(program, own, proto, fns, names, source, seed);
     let mut out = Vec::new();
@@ -1799,14 +1813,17 @@ fn seeded<'a>(
                 true => fc::opaques(f, types, orders).unwrap_or_default(),
                 false => Vec::new(),
             };
+            // A constant no name holds, `N / 8`, is a number in each instance, and those
+            // are judged: the open body goes without the comparison.
+            let open = |c: &str| b.lookup(c);
             let mut promises = Vec::new();
             for (k, p) in f.params.iter().enumerate() {
                 let atoms: Vec<_> = match atoms.next_if(|(j, _)| *j == k) {
                     Some((_, atoms)) => (atoms.into_iter())
                         .filter_map(|a| a.with(&param))
-                        .map(|mut a| {
+                        .filter_map(|mut a| {
                             a.instance(&subst);
-                            a
+                            a.opened(&open).then_some(a)
                         })
                         .collect(),
                     None => Vec::new(),
@@ -2127,11 +2144,11 @@ struct Builder<'a> {
     /// The bounds of the function's type parameters; `None` for a body that
     /// is no function.
     bounds: Option<&'a vyrn_frontend::ast::Bounds>,
-    types: &'a HashMap<NodeId, Type>,
+    types: &'a NodeMap<Type>,
     /// The producer type of every typed expression, before the destination's
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
-    produced: &'a HashMap<NodeId, Type>,
-    solved: &'a HashMap<NodeId, Vec<(String, Bound)>>,
+    produced: &'a NodeMap<Type>,
+    solved: &'a NodeMap<Vec<(String, Bound)>>,
     placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
     consts: HashMap<String, Bound>,
@@ -2143,7 +2160,7 @@ struct Builder<'a> {
     temps: u32,
     /// The constructs this build may take their named scrutinee at, as
     /// [`last_owner`] decided over the previous build. Empty on the first.
-    seed: &'a std::collections::HashSet<NodeId>,
+    seed: &'a NodeSet,
     /// A `where` predicate's body: it sees its binds and no module state.
     closed: bool,
     /// Whether the body's types are the checker's: every body but an instance
@@ -2205,7 +2222,7 @@ impl Holds for (Arg, Capability) {
 struct Frame<'a> {
     /// The arm the call being built takes of each place an `if` picks, by the
     /// `if` ([`Builder::branches`]).
-    picked: HashMap<NodeId, &'a Expr>,
+    picked: NodeMap<&'a Expr>,
     /// The body's String accumulators ([`crate::append::append_candidates`]).
     appends: std::collections::HashSet<String>,
     /// The names the body stores into whole ([`rebound`]).
@@ -2215,7 +2232,7 @@ struct Frame<'a> {
     stmt: NodeId,
     /// The plan keys a release by the node that owns the value: a `Stmt::Let`,
     /// a parameter, or the construct that owns a temporary.
-    by_binding: HashMap<NodeId, Name>,
+    by_binding: NodeMap<Name>,
     /// An unnamed receiver minted for a field or element read, with the node
     /// that produced it, so the read can release it when the plan says the
     /// frame owns it.
@@ -2327,7 +2344,7 @@ impl<'a> Builder<'a> {
         fns: &'a Fns,
         names: &'a mut NameMemo,
         source: &Source<'a, 'a>,
-        seed: &'a std::collections::HashSet<NodeId>,
+        seed: &'a NodeSet,
     ) -> Self {
         let all = match source {
             Source::Instance(inst) => &inst.facts,
@@ -2342,7 +2359,7 @@ impl<'a> Builder<'a> {
             Source::Expr { facts, file, e, .. } => {
                 let mut mine = Vec::new();
                 vyrn_frontend::ast::node_ids(e, &mut mine);
-                let mine: std::collections::HashSet<NodeId> = mine.into_iter().collect();
+                let mine: NodeSet = mine.into_iter().collect();
                 filtered = NodeTypes {
                     exprs: facts
                         .exprs
@@ -2884,8 +2901,9 @@ impl<'a> Builder<'a> {
                     // An unnamed receiver hands back a copy.
                     return (is_place_read(recv) && !self.forces(recv)) || self.lends(recv);
                 }
-                (self.lends_name(name) && !self.copies_a_part(e))
-                    || self.hands_back_a_borrow(name, args)
+                !self.by_dot(name, args, e)
+                    && (self.lends_name(name) && !self.copies_a_part(e)
+                        || self.hands_back_a_borrow(name, args))
             }
             _ => false,
         }
@@ -5461,6 +5479,9 @@ impl<'a> Builder<'a> {
                         let ([t], []) = self.body.speech().say([&t], []);
                         let refusal = rule!(ForNeedsIterable, t);
                         self.body.mistyped.push(Said::of(*line, iter, refusal));
+                    } else {
+                        // What is wrong with the container says so itself.
+                        self.val(iter, out)?;
                     }
                     return gap("a `for` over what no loop walks", *line);
                 };
@@ -9865,6 +9886,16 @@ impl<'a> Builder<'a> {
         )))
     }
 
+    /// The row `x.toString()` is, where `x::Show.toString()` names the call: the checker
+    /// types both by it.
+    fn row_named(&self, form: &CallForm, name: &str) -> Option<String> {
+        let CallForm::Protocol(p) = form else {
+            return None;
+        };
+        prelude::protocol_named(&self.program.protocols, p)?;
+        prelude::named_row(p, name).map(str::to_string)
+    }
+
     /// The `impl Show` function a `print`, `@str` or `value` of one argument
     /// calls, where the program declares it.
     fn render_callee(&self, name: &str, args: &[Expr]) -> Option<String> {
@@ -10552,6 +10583,7 @@ impl<'a> Builder<'a> {
             }
             Expr::Call {
                 form: _,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -10581,7 +10613,8 @@ impl<'a> Builder<'a> {
             // `xs[i]` of a heapless element, a String's byte and a map entry
             // are reads, not calls.
             Expr::Call {
-                form: _,
+                form,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -10589,6 +10622,8 @@ impl<'a> Builder<'a> {
                 type_args,
                 id: _,
             } => {
+                let row = self.row_named(form, name);
+                let name = row.as_ref().unwrap_or(name);
                 // A refused call types no call over it: its own rows hold the
                 // refusal, and no finished program holds this value. A refused
                 // name ends its statement instead ([`Builder::stmt_list`]).
@@ -10611,7 +10646,7 @@ impl<'a> Builder<'a> {
                     vyrn_frontend::loader::routed_callee(name, type_args, args, |a| {
                         self.ty_of(a).ok().map(Cow::into_owned)
                     })
-                    .filter(|(f, _)| self.declared(f).is_some())
+                    .filter(|(f, _)| self.declared(f).is_some() && !self.by_dot(name, args, e))
                 {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
@@ -10622,7 +10657,8 @@ impl<'a> Builder<'a> {
                 }
                 // A render of a type the language does not render calls its
                 // `impl Show`. `print` releases the String after.
-                if let Some(f) = self.render_callee(name, args) {
+                let rendered = self.render_callee(name, args);
+                if let Some(f) = rendered.filter(|_| !self.by_dot(name, args, e)) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
                     if name == "@str" {
                         return Ok(r);
@@ -11468,6 +11504,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Whether the call `e` of `name`, which a built-in has too, is one of a protocol's
+    /// member: a dot call on a receiver whose type answers it.
+    fn by_dot(&self, name: &str, args: &[Expr], e: &Expr) -> bool {
+        matches!(e, Expr::Call { form, .. } if form.has_receiver())
+            && prelude::plain_row(name, self.program.intrinsics())
+            && (self.program.protocols.iter()).any(|p| p.methods.iter().any(|m| m.name == name))
+            && self.by_receiver(name, args, e)
+    }
+
     /// Whether the call `e` of `name` is one of a method: `recv.name(..)` is the method and
     /// `name(..)` the function, where the module reaches both and the receiver's type answers
     /// the method (`Checker::calls_method`).
@@ -11604,6 +11649,8 @@ impl<'a> Builder<'a> {
         // buffer back through the result, so the receiver is taken by the
         // call.
         let rebuilds = prelude::rebuilds(name);
+        // `x.name(..)` never means the built-in that `name(x)` calls.
+        let called_by_dot = dest.is_some_and(|d| self.by_dot(name, args, d));
         // Who the callee is decides each argument position's capability.
         let mut kind = Callee::Reserved;
         let mut member = None;
@@ -11635,6 +11682,20 @@ impl<'a> Builder<'a> {
             // The receiver's type declares it, so it comes before a built-in of the name.
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
+        } else if let Some((id, ..)) = method.as_ref().filter(|_| called_by_dot) {
+            // So does a member an impl of that type writes.
+            kind = Callee::Method;
+            let m = &self.program.functions[id.index()];
+            m.params.iter().map(|p| p.capability).collect()
+        } else if let Some((id, sig)) = (args.first().filter(|_| called_by_dot))
+            .filter(|r| !self.given(name, r))
+            .and_then(|r| self.protocol_member(name, r, via))
+        {
+            // And one a bound of its parameter names, in a generic read as written. In an
+            // instance whose type has it from the language, it is the built-in.
+            kind = Callee::Method;
+            member = Some(id);
+            sig.caps()
         } else if prelude::signature(name).is_some()
             && !(method.is_some() && dest.is_some_and(|d| self.by_receiver(name, args, d)))
         {
@@ -11806,9 +11867,6 @@ impl<'a> Builder<'a> {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.
             return self.call("@str", args, line, ret, dest, out);
-        } else if name == Role::Copy.member(0) {
-            // `x::Copy.copy()` of a type with no impl is the language's copy.
-            return self.call(COPY, args, line, ret, dest, out);
         } else {
             return gap_d("a call this slice cannot attribute", name, line);
         };
@@ -11849,8 +11907,10 @@ impl<'a> Builder<'a> {
         // A call drains its arguments' temporaries after it runs, unless its
         // result points into one of them: a lending call leaves them to the
         // call or operator above (both backends' `call` drain).
-        let lends_here = self.lends_name(name) || self.hands_back_a_borrow(name, args);
+        let lends_here =
+            !called_by_dot && (self.lends_name(name) || self.hands_back_a_borrow(name, args));
         if vyrn_frontend::movecheck::hands_back(name)
+            && !called_by_dot
             && !lends_here
             && !caps.is_empty()
             && args
@@ -11936,13 +11996,21 @@ impl<'a> Builder<'a> {
         // A lambda target's captures and a stored value follow the call's own
         // arguments, where [`specialize`] puts a forwarded target's.
         let mut forwarded = Vec::new();
+        // The parameter of each entry of `vs`, `forwarded` and `targets`: the
+        // arguments run as they are written, and a name may put one elsewhere.
+        let (mut of_vs, mut of_forwarded, mut of_targets) = (Vec::new(), Vec::new(), Vec::new());
+        let runs = dest.map_or(Vec::new(), |d| d.runs(args.len()));
+        let placed = !runs.is_empty();
         let (from, start) = (self.frame.operands.len(), out.len());
-        for (k, (a, cap)) in args.iter().zip(caps.iter()).enumerate() {
+        for at in 0..args.len() {
+            let k = runs.get(at).copied().unwrap_or(at);
+            let (a, cap) = (&args[k], &caps[k]);
             // Nothing follows the last, so it is read in place.
-            let last = k + 1 == args.len();
+            let last = at + 1 == args.len();
             let forwards = match bound.get(k) {
                 Some(Some(t @ Target::Value(_))) => {
                     targets.push(t.clone());
+                    of_targets.extend(placed.then_some(k));
                     true
                 }
                 Some(Some(t)) => {
@@ -11954,9 +12022,11 @@ impl<'a> Builder<'a> {
                                 self.operand((1, forwarded.len()), a, &v, false, out.len());
                             }
                             forwarded.push((Arg::Val(v), Capability::Read));
+                            of_forwarded.extend(placed.then_some(k));
                         }
                     }
                     targets.push(t.clone());
+                    of_targets.extend(placed.then_some(k));
                     continue;
                 }
                 _ => false,
@@ -11978,6 +12048,7 @@ impl<'a> Builder<'a> {
                 let at = self.modify_place(a, line, out)?;
                 let (slot, at, takes) = ((0, vs.len()), at.0, false);
                 vs.push((Arg::Place(at), *cap));
+                of_vs.extend(placed.then_some(k));
                 let at = out.len();
                 let e = a;
                 self.frame.operands.push(Operand { slot, at, e, takes });
@@ -12066,8 +12137,17 @@ impl<'a> Builder<'a> {
                 self.operand(slot, a, &v, cap == Capability::Consume, out.len());
             }
             to.push((Arg::Val(v), cap));
+            match forwards {
+                true => of_forwarded.extend(placed.then_some(k)),
+                false => of_vs.extend(placed.then_some(k)),
+            }
         }
         self.in_order(from, [&mut vs, &mut forwarded], out);
+        if placed {
+            by_parameter(&mut vs, &of_vs);
+            by_parameter(&mut forwarded, &of_forwarded);
+            by_parameter(&mut targets, &of_targets);
+        }
         // The function value a call goes through was read before its arguments.
         if let (Callee::Value(n), Some(a)) = (kind, args.first()) {
             let (slot, takes, mut v) = ((0, 0), false, Val::Name(n));
@@ -12221,6 +12301,13 @@ impl<'a> Builder<'a> {
         ))
     }
 
+    /// Whether the language gives the type `recv` has in this instance the member `name`.
+    fn given(&self, name: &str, recv: &Expr) -> bool {
+        let types = self.proto.types();
+        (self.ty_of(recv))
+            .is_ok_and(|t| prelude::gives(&vyrn_frontend::types::resolved(&t, types), name))
+    }
+
     /// The impl function the method `name` dispatches to on `recv`'s type,
     /// and its type arguments ([`Builder::impl_args`]): the one function the
     /// program declares under a name some protocol with that method mangles.
@@ -12241,6 +12328,9 @@ impl<'a> Builder<'a> {
             .or(via);
         let (impls, types) = (&self.program.impls, self.proto.types());
         let on = impls.read_as(&rty, types, name, bound)?;
+        // The checker refused a program's own member beside one the language gives the type,
+        // so a call that names no protocol is the language's.
+        let bound = bound.or_else(|| prelude::given_by(&self.program.protocols, &on, name));
         let operand = || Some(self.ty_of(args.get(1)?).ok()?.into_owned());
         let f = (impls.answering(&on, name, bound, operand, types)?).member(name)?;
         let rest = args[1..].iter().map(|a| self.ty_of(a).ok());
@@ -12694,6 +12784,13 @@ pub fn specialize(body: &Body, bound: &[(Name, Target)]) -> Option<Body> {
     Some(out)
 }
 
+/// Sorts `xs` by the parameter each belongs to, which `of` holds beside it.
+fn by_parameter<T>(xs: &mut Vec<T>, of: &[usize]) {
+    let mut pairs: Vec<(usize, T)> = of.iter().copied().zip(xs.drain(..)).collect();
+    pairs.sort_by_key(|(k, _)| *k);
+    xs.extend(pairs.into_iter().map(|(_, x)| x));
+}
+
 /// A higher-order call row's arguments in its instance's order. The row omits each
 /// `fn` argument and [`specialize`] appends the forwarded captures after its own;
 /// the instance takes them where the `fn` parameter stood in `types`, the callee's
@@ -13042,7 +13139,7 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> Vec<&'a str> {
 /// row of `ss`. A [`Memory::Placed`] block reads the allocator that the row
 /// before it opened, so that row's names hold through the block.
 pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
-    let mut seen: HashMap<Name, (usize, u32)> = HashMap::new();
+    let mut seen: QuickMap<Name, (usize, u32)> = QuickMap::default();
     let mut ns = Vec::new();
     for (i, s) in ss.iter().enumerate() {
         ns.clear();
@@ -13062,7 +13159,7 @@ pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
             *e = (to, e.1 + 1);
         }
     }
-    let mut end: HashMap<Name, Option<usize>> = seen
+    let mut end: QuickMap<Name, Option<usize>> = seen
         .iter()
         .map(|(&n, &(i, k))| (n, (k == occurs[n.index()]).then_some(i)))
         .collect();
@@ -14417,7 +14514,7 @@ struct Refused<'p> {
     passed: HashMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
-    seen: std::collections::HashSet<NodeId>,
+    seen: NodeSet,
     /// The declared types only a proof holds a value of.
     logic: vyrn_frontend::ast::LogicTypes<'p>,
     /// [`std_keys`].
@@ -14585,7 +14682,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     let Made::Built(Some(_), _) = &s.made else {
                         return None;
                     };
-                    let n = b.frames().len();
+                    let n = b.frames().count();
                     let frames = judged.frames[*t..*t + n].iter().map(|f| (*f).clone());
                     Some((frames.collect(), rows(*t, n)))
                 })
@@ -14795,7 +14892,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         if let Ok(b) = &mut top {
             w.fns.number(b);
             crate::world::add_callees(b, &by_name, calls.entry(s.job.id()).or_default());
-            for (f, r) in b.frames().iter().zip(&rows) {
+            for (f, r) in b.frames().zip(&rows) {
                 if let (Some(id), false) = (f.id, r.is_empty()) {
                     state.insert(id, r.clone());
                 }
@@ -14815,7 +14912,6 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         };
         let unjudged = top.as_ref().is_ok_and(|b| {
             b.frames()
-                .iter()
                 .any(|f| f.id.is_some_and(|f| own.state_callees.contains_key(&f)) && walks_state(f))
         });
         if unjudged {
@@ -14828,7 +14924,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let placed = vyrn_frontend::par::in_parallel(
         &states,
         |s| match &s.made {
-            Made::Built(_, Ok(b)) => b.frames().iter().map(|f| rows(&f.stmts).count()).sum(),
+            Made::Built(_, Ok(b)) => b.frames().map(|f| rows(&f.stmts).count()).sum(),
             _ => 0,
         },
         || (),
@@ -15714,7 +15810,7 @@ fn as_declared(
         let Some((_, rows)) = rows.filter(|(_, rows)| owes(rows)) else {
             continue;
         };
-        let mut tys: HashMap<NodeId, &Type> = HashMap::new();
+        let mut tys: NodeMap<&Type> = NodeMap::default();
         for body in top.frames() {
             for n in &body.names {
                 if let Some(b) = n.binding {

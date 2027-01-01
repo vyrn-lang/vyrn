@@ -47,7 +47,7 @@ mod world;
 
 pub use pipeline::{
     check_and_synthesize, gen_engine, gen_refusal, load, load_admitting, load_warned, refusals,
-    JUDGE, JUDGE_COST, JUDGE_PROOFS, JUDGE_ROWS,
+    without_main, JUDGE, JUDGE_COST, JUDGE_PROOFS, JUDGE_ROWS,
 };
 
 pub use world::{analyze, FnRow, Fns, World};
@@ -56,8 +56,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use vyrn_frontend::ast::{
-    Arg, BinOp, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, Program,
-    Sign, SourceBody, Stmt, Type, UnOp,
+    Arg, BinOp, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, NodeMap,
+    NodeSet, Program, Sign, SourceBody, Stmt, Type, UnOp,
 };
 use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
@@ -77,13 +77,13 @@ const VERSION: &str = "v2";
 pub struct NodeTypes<'a> {
     /// The type each expression must END UP as: the destination the checker
     /// validated it against, or [`NodeTypes::produced`] where it recorded none.
-    pub types: HashMap<NodeId, Type>,
+    pub types: NodeMap<Type>,
     /// The type each expression HAS when its code has run, before the coercion
     /// to its destination.
-    pub produced: HashMap<NodeId, Type>,
+    pub produced: NodeMap<Type>,
     /// At a generic call or a `?` on a generic `Fallible`, the type arguments
     /// the checker solved, by parameter name in the callee's order.
-    pub solved: HashMap<NodeId, Vec<(String, Bound)>>,
+    pub solved: NodeMap<Vec<(String, Bound)>>,
     /// Every expression the body holds, expansions included, in reading
     /// order, each with its line. A literal has no line of its own and takes
     /// the line of the statement or binding around it.
@@ -166,7 +166,8 @@ pub fn spell(name: &str, type_args: &[Bound]) -> String {
 /// type of its signature or body names one, so the body reads it as a hidden
 /// `Int64` argument after the written ones. Every other const parameter
 /// sets a layout or a callee's type argument, and has an instance per
-/// constant. A function that takes a `fn` value shares none, because its
+/// constant, and so does one a `where` clause of `f` names: the clause holds
+/// its number, and a check of it runs in the caller. A function that takes a `fn` value shares none, because its
 /// specializations are keyed by the solution too. A parameter passed bare to
 /// a callee's shared one stays shared: the call passes it on.
 pub fn shared_consts(recorded: &checker::Recorded, program: &Program, f: &Function) -> Vec<String> {
@@ -186,7 +187,7 @@ fn shared_in<'a>(
     let consts = (f.type_params.iter()).filter(|tp| tp.kind.int_type().is_some());
     let sig = || (f.params.iter().map(|p| &p.ty)).chain([&f.ret]);
     let mut shared: Vec<String> = consts
-        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)))
+        .filter(|tp| !sig().any(|t| names_const(t, &tp.name)) && !in_clause(f, &tp.name))
         .map(|tp| tp.name.clone())
         .collect();
     let Some(body) = f.body.written() else {
@@ -218,6 +219,19 @@ fn shared_in<'a>(
     });
     open.pop();
     shared
+}
+
+/// Whether a `where` clause of a parameter or of the result of `f` reads `n`.
+fn in_clause(f: &Function, n: &str) -> bool {
+    let mut clauses = (f.params.iter().filter_map(|p| p.clause.as_ref())).chain(&f.ret_clause);
+    clauses.any(|e| {
+        let mut found = false;
+        vyrn_frontend::ast::each_expr_in(e, &mut |x| {
+            found |= matches!(x, Expr::Var { name, .. } if name.as_str() == n);
+            !found
+        });
+        found
+    })
 }
 
 /// Whether a constant argument in `ty` names the const parameter `n`.
@@ -341,7 +355,7 @@ pub struct Lowered<'a> {
     pub predicates: NodeTypes<'a>,
     /// Every `Block` that is a lambda's body, by node, so an engine
     /// can tell those blocks apart without a second AST walk.
-    pub lambda_bodies: std::collections::HashSet<NodeId>,
+    pub lambda_bodies: NodeSet,
     /// The `test` and `bench` bodies, in declaration order. Not followed into
     /// the worklist, like [`Lowered::predicates`]: a generic only a test calls
     /// is an instantiation no backend emits.
@@ -517,7 +531,7 @@ struct Walk<'a, 'r> {
     facts: NodeTypes<'a>,
     /// `(callee, its solved type arguments by name)`, already concrete.
     calls: Vec<(String, HashMap<String, Bound>)>,
-    lambda_bodies: std::collections::HashSet<NodeId>,
+    lambda_bodies: NodeSet,
     chain: Chain,
     /// Per open expression: its recorded type, and whether it pushed a
     /// substitution onto `chain`.
@@ -1035,7 +1049,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             }
             // `schemaOf<T>()` lowers through the literal the checker expanded
             // for it, and has no arguments of its own to walk.
-            Expr::Call { name, .. } if name == "schemaOf" => {
+            Expr::Call {
+                name,
+                form: CallForm::Plain,
+                ..
+            } if name == "schemaOf" => {
                 if let Some(lit) = self.expansions.schema_at(e) {
                     facts_expr(lit, locals, self);
                 }
@@ -1101,7 +1119,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         } = e
         {
             self.dispatched(e, name, args, form);
-            if let Some((role, a)) = argument_role(name).zip(args.first()) {
+            let row = match form {
+                CallForm::Protocol(p) => vyrn_frontend::prelude::named_row(p, name),
+                _ => None,
+            };
+            if let Some((role, a)) = argument_role(row.unwrap_or(name)).zip(args.first()) {
                 self.argument_member(role, a);
             }
             // A named projection is the same site as `x[i]` under
@@ -1210,7 +1232,7 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
 struct Walked<'a> {
     facts: NodeTypes<'a>,
     calls: Vec<(String, HashMap<String, Bound>)>,
-    lambda_bodies: std::collections::HashSet<NodeId>,
+    lambda_bodies: NodeSet,
 }
 
 /// `func`'s type parameters by name, each at its argument.
@@ -1379,7 +1401,7 @@ fn build<'a>(
 
     let mut instances: Vec<Instance<'a>> = Vec::new();
     let mut unresolved: Vec<Unresolved> = Vec::new();
-    let mut lambda_bodies: std::collections::HashSet<NodeId> = Default::default();
+    let mut lambda_bodies: NodeSet = Default::default();
 
     // Module state is the second root: an initializer instantiates generics
     // like any body. It is an expression, so it has no exit to place a release

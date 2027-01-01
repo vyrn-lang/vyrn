@@ -1,0 +1,2 @@
+a_fallible_value_takes_no_argument_names.vyrn:5:17: an argument has a name only in a call of a function
+  fix: leave the name out
