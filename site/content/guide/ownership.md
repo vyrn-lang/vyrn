@@ -68,6 +68,8 @@ A type that holds something to close or unlock implements `Owned`:
 1. `fn release` Called when the owner's block ends.
 2. `return` An early `return` ends the block too, and the door is closed.
 
+A record, an array or a [union](/guide/unions.html) that holds such a value releases it as well.
+
 ## Free many values at once {#regions}
 
 The strings and arrays created inside a `region` are freed together at its closing brace, not one at a time:
