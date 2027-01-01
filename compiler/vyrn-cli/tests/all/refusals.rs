@@ -4030,6 +4030,27 @@ fn a_static_member_reads_its_impls_constant() {
     );
 }
 
+/// A tag's hole takes what `print` takes: a number `Value` has no case for was
+/// refused, with the advice to write an `impl Show` that it has.
+#[test]
+fn a_template_hole_takes_what_print_takes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_template_hole_takes_what_print_takes.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said,
+        "int 1;text kk;text kkz;bool true;text qq;text xx;\n\
+         text own;text Point { x: 1, name: qq };text [xx, y];text LOUD;int 4;\
+         text Some { value: 2 };\n\
+         int 200;int -5;text 7;text 1.5;text 2.5;\n\
+         int 4;int 4;int 3;int 3;text 1.25;text 1.25;text kk;text kk;\
+         text Point { x: 1, name: qq };text Point { x: 1, name: qq };\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// `Name?(v)` takes a type over any number, not over `Int64` alone.
 #[test]
 fn a_try_construction_takes_every_scalar_base() {

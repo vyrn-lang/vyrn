@@ -211,7 +211,7 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole takes what `print` takes: an integer that fits an `Int64` is an `IntVal`, and a value that is no integer, `String` or `Bool` is the `StrVal` of its text, so `\{1.5}` arrives as `"1.5"` and a `UInt64` as its digits. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
 A tag may take its holes as a type of its own. Where its second parameter is an `Array<T>` and the module of `T` declares `hole` in `impl T`, each hole is `T.hole(x)`, so its signature says what a hole holds. `std/sql` takes every type that implements `ToSql`:
 
