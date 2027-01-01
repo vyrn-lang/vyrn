@@ -181,6 +181,17 @@ impl Cond {
     }
 }
 
+/// A place in the code, with how many labels, jumps, symbols and cells of tables came
+/// before it.
+#[derive(Clone, Copy)]
+pub struct Mark {
+    pub at: u32,
+    pub labels: usize,
+    pub jumps: usize,
+    pub relocs: usize,
+    pub cells: usize,
+}
+
 /// A place in the code of one [`Asm`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Label(pub(crate) u32);
@@ -371,6 +382,10 @@ pub trait Target: Default + Sized {
     fn label(&mut self) -> Label;
     /// Puts `l` here.
     fn bind(&mut self, l: Label);
+    /// This place. No jump to what comes next is taken out over it.
+    fn mark(&mut self) -> Mark;
+    /// Puts `code`, which has no label and no symbol, at `mark`: all that came after moves.
+    fn insert(&mut self, mark: Mark, code: &[u8]);
     fn jmp(&mut self, to: Label);
     fn jcc(&mut self, cond: Cond, to: Label);
     /// Jumps to `to[index]`. `index` must be in range, and holds nothing after, as `room`.

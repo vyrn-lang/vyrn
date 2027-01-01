@@ -11,6 +11,8 @@
 //! [`SP`] past the end of memory, which is how a host tells this overflow from
 //! another out-of-bounds trap.
 
+mod tables;
+
 use crate::debug::{At, Func, Var};
 use std::collections::HashMap;
 use vyrn_frontend::ast::Type;
@@ -289,6 +291,8 @@ pub struct Module {
     paths: bool,
     /// Whether every line counts its runs ([`Module::count_lines`]).
     lines: bool,
+    /// Whether a long chain of tests becomes a table ([`Module::write_tables`]).
+    tables: bool,
     /// Where the statics begin.
     base: u32,
     /// The import the memory is, when it is not the module's own ([`Module::in_memory`]).
@@ -315,6 +319,7 @@ impl Module {
             site: false,
             paths: false,
             lines: false,
+            tables: false,
             base: DATA_BASE,
             memory: None,
         }
@@ -362,6 +367,12 @@ impl Module {
     /// whose lines never run. Not in a module that counts paths, which has the same memory.
     pub fn count_lines(&mut self) {
         self.lines = true;
+    }
+
+    /// Makes [`Module::finish`] write a chain of tests of one value as a jump through a table
+    /// ([`mod@tables`]).
+    pub fn write_tables(&mut self) {
+        self.tables = true;
     }
 
     /// Whether [`Module::count_lines`] was asked for.
@@ -569,7 +580,9 @@ impl Module {
                     | Instruction::ReturnCall(_)
                     | Instruction::ReturnCallIndirect { .. }
                     | Instruction::RefFunc(_) => {
-                        panic!("sweep cannot see through {ins:?}: a function index that is not a `call`")
+                        panic!(
+                            "sweep cannot see through {ins:?}: a function index that is not a `call`"
+                        )
                     }
                     _ => {}
                 }
@@ -649,7 +662,7 @@ impl Module {
                 }
                 Instruction::I32Const(at) if held(*at as u32) => return None,
                 Instruction::I64Const(at) if wide && u32::try_from(*at).is_ok_and(held) => {
-                    return None
+                    return None;
                 }
                 Instruction::MemoryGrow(_) => return None,
                 _ => {}
@@ -1028,9 +1041,12 @@ impl Module {
         let mut lines: Vec<String> = Vec::new();
         let mut debug: Vec<Func> = Vec::new();
         for (i, d) in self.bodies.into_iter().enumerate() {
-            let body = d
+            let mut body = d
                 .body
                 .unwrap_or_else(|| panic!("function {i} was reserved and never filled"));
+            if self.tables {
+                tables::write(&mut body);
+            }
             let counter = self.paths.then_some(Counter {
                 path,
                 enter,

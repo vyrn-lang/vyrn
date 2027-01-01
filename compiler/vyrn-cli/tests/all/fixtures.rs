@@ -10,7 +10,8 @@
 //! files beside the change so the diff is reviewed.
 //!
 //! Then the same of each example as `vyrn build --quick` writes it, on a machine that
-//! `vyrn-x64` writes programs for.
+//! `vyrn-x64` writes programs for: with the addresses of `std/runtime/memory`, and with ones of 64
+//! bits, which no program has by default yet.
 //!
 //! Examples run under the corpus conventions (tests/common) and are named by their
 //! bare name, so a diagnostic that quotes the path is the same in every checkout.
@@ -23,6 +24,27 @@ use std::path::PathBuf;
 
 fn expected_dir() -> PathBuf {
     examples_dir().join("expected")
+}
+
+/// Prints the sizes of the allocator's blocks, which hold addresses.
+const SHOWS_ITS_WIDTH: &str = "mallocround.vyrn";
+
+/// A copy of std in `dir` whose addresses have 64 bits.
+fn wide_std(dir: &std::path::Path) -> PathBuf {
+    let std = dir.join("std");
+    copy_dir(&examples_dir().join("../std"), &std);
+    let mem = std.join("runtime/memory.vyrn");
+    let mut text = std::fs::read_to_string(&mem).expect("read std/runtime/memory");
+    for (name, narrow, wide) in [("Addr", "Int32", "Int64"), ("UAddr", "UInt32", "UInt64")] {
+        let line = |of| format!("export type {name} = {of}\n");
+        assert!(
+            text.contains(&line(narrow)),
+            "std/runtime/memory says what {name} is"
+        );
+        text = text.replace(&line(narrow), &line(wide));
+    }
+    std::fs::write(&mem, text).expect("write std/runtime/memory");
+    std
 }
 
 #[test]
@@ -52,6 +74,7 @@ fn every_example_prints_what_was_recorded() {
     let quick = vyrn_x64::target::Arch::HERE.is_some() && !write;
     let scratch = scratch("fixtures-quick");
     let built = scratch.join("built.exe");
+    let wide = quick.then(|| wide_std(&scratch));
     let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().to_string();
     for path in &names {
         let stem = expected.join(path.file_stem().unwrap());
@@ -86,12 +109,17 @@ fn every_example_prints_what_was_recorded() {
         want[2].truncate(want[2].trim_end().len());
         let mut runs = vec![("run", said)];
         if quick {
-            let mut build = vyrn();
-            build.args(["build", "--quick"]).arg(name(path));
-            let build = (build.arg("-o").arg(&built).current_dir(&dir).output()).expect("build");
-            let notes = norm(&build.stderr);
-            runs.push((
-                "quick build",
+            let build = |wide: Option<&PathBuf>| {
+                let mut build = vyrn();
+                build.args(["build", "--quick"]).arg(name(path));
+                if let Some(std) = wide {
+                    // std's recorded proofs are of the other width.
+                    build.env("VYRN_STD", std).env("VYRN_CHECKS", "keep");
+                    build.env("HOME", &scratch).env("USERPROFILE", &scratch);
+                }
+                let build = build.arg("-o").arg(&built).current_dir(&dir).output();
+                let build = build.expect("build");
+                let notes = norm(&build.stderr);
                 // The record of a run holds what its build said, or all of a refusal.
                 match build.status.success() {
                     true => {
@@ -99,8 +127,12 @@ fn every_example_prints_what_was_recorded() {
                         [out, notes + &err, code]
                     }
                     false => [norm(&build.stdout), notes, "1".to_string()],
-                },
-            ));
+                }
+            };
+            runs.push(("quick build", build(None)));
+            if let Some(std) = wide.as_ref().filter(|_| name(path) != SHOWS_ITS_WIDTH) {
+                runs.push(("quick build of 64 bits", build(Some(std))));
+            }
         }
         let before = failures.len();
         for (how, said) in &runs {
@@ -168,4 +200,109 @@ import { assertEq } from "std/assert"
     let text = norm(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "the run:\n{text}");
     assert!(text.contains("2 passed, 0 failed"), "the run:\n{text}");
+}
+
+/// A built module jumps through a table where a run tests one constant after the other, so
+/// both give the same arm for each value: inside the table, in a gap of it, and past each end,
+/// with the bits that an index of 32 bits has no room for.
+#[test]
+fn a_match_through_a_table_takes_the_arm_the_tests_take() {
+    let dir = scratch("match-table");
+    let program = dir.join("arms.vyrn");
+    std::fs::write(
+        &program,
+        r#"import { print } from "std/io"
+
+fn named(n: Int64) -> String {
+    return match n {
+        -3 => "three below",
+        -1 => "one below",
+        0 => "none",
+        4 => "four",
+        2 => "two",
+        _ => "other",
+    }
+}
+
+fn first(ns: Array<Int64>) -> Int64 {
+    let mut passed = 0
+    for n in ns {
+        match n {
+            7 => { continue }
+            8 => { passed += 1 }
+            9 => {
+                if passed > 1 {
+                    return passed
+                }
+                passed += 10
+            }
+            10 => { break }
+            12 => {
+                match passed {
+                    0 => { passed = 5 }
+                    1 => { return 100 }
+                    2 => { break }
+                    3 => { passed = 6 }
+                    _ => { continue }
+                }
+            }
+            _ => {}
+        }
+        passed += 1
+    }
+    return -passed
+}
+
+fn kind(b: UInt8) -> Int64 {
+    let mut k = 0
+    match b {
+        0 => { k = 1 }
+        'a' => { k = 2 }
+        'b' => { k = 3 }
+        'c' => { k = 4 }
+        'e' => { k = 5 }
+        'f' => { k = 6 }
+        255 => { k = 7 }
+        _ => {}
+    }
+    return k
+}
+
+fn main() -> Int64 {
+    let top = 9223372036854775807
+    for n in [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 4294967296, 4294967298, -4294967295, top, -top - 1] {
+        print("\{n} \{named(n)}")
+    }
+    for ns in [[7, 8, 8, 9], [9, 10, 8], [12, 12], [8, 7, 12], [11, 12, 8], [8, 12], []] {
+        print("\{first(ns)}")
+    }
+    for b in 0..256 {
+        let k = kind(UInt8(b))
+        if k != 0 {
+            print("\{b} \{k}")
+        }
+    }
+    return 0
+}
+"#,
+    )
+    .expect("write the program");
+    let said = |cmd: &mut std::process::Command| {
+        let out = cmd.output().expect("run");
+        assert!(out.status.success(), "{}", norm(&out.stderr));
+        norm(&out.stdout)
+    };
+    let wat = said(vyrn().arg("emit-wat").arg(&program));
+    assert_eq!(wat.matches("br_table").count(), 3, "{wat}");
+    let run = said(vyrn().arg("run").arg(&program));
+    assert!(run.contains("4294967298 other"), "{run}");
+    if vyrn_x64::target::Arch::HERE.is_some() {
+        let built = dir.join("arms.exe");
+        said(
+            (vyrn().args(["build", "--quick"]).arg(&program))
+                .arg("-o")
+                .arg(&built),
+        );
+        assert_eq!(said(&mut std::process::Command::new(&built)), run);
+    }
 }
