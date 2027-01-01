@@ -118,6 +118,11 @@ fn releases_once(body: &Body, world: &World) -> bool {
 /// placed. It copies nothing.
 fn candidate(list: &[St], a: usize, body: &Body, pass: Pass) -> Option<(Name, usize)> {
     let out = maybe(&list[a])?;
+    // Joined, each item is released as its turn ends and not with the array, which a
+    // release that the program declares could tell.
+    if !body.names[out.index()].runs.is_empty() {
+        return None;
+    }
     let loops = read_once(list, a + 1, out, pass.leaves);
     let call = match &loops {
         Some(_) => None,

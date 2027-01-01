@@ -439,6 +439,8 @@ The pass joins two loops if
 - only the pushes, the reader and the array's release name the array,
 - neither loop reads a name that the other writes,
 - no push stands in a `region`, whose memory the reader's values would outlive,
+- no release of an item runs a function that the program declares, because each item goes
+  as its turn ends and not with the array (`examples/joinedreleases.vyrn`),
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
