@@ -516,6 +516,7 @@ pub(super) fn test_cmd(call: &Call) -> Outcome {
 
 fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
     wasmrun::warm();
+    wasmrun::warm();
     let p = Project::of(Some(path), call.flags.clone())?;
     let source = read_source(path)?;
     let doors = Doors {
