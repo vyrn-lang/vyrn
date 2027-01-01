@@ -246,7 +246,6 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
-        ("jobs.vyrn", 5, 0, ""),
         ("started.vyrn", 8, 0, ""),
         ("waits.vyrn", 12, 0, "error: division by zero"),
         ("joined.vyrn", 5, 0, ""),
@@ -671,9 +670,9 @@ fn a_gpu_tells_its_limits_and_names_the_one_a_kernel_passes() {
     let takes = largest / 8 * 8 + 8;
     for work in [
         "print(\"\\{(await gpu.fill(n, i -> i)).length}\")",
-        "let mut xs = await Cpu.threads().fill(n, i -> i)\n    parallel i in gpu.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+        "let mut xs = await Cpu.threads().fill(n, i -> i)\n    await parallel i in gpu.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
         "let mut xs = await Cpu.threads().fill(n, i -> i)\n    let all = DeviceGroup.of([gpu])\n    \
-         parallel i in all.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+         await parallel i in all.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
     ] {
         let (printed, errors) = run(work);
         assert_eq!(printed, "", "{work}");

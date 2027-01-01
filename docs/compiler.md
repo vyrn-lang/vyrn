@@ -1169,7 +1169,8 @@ text stands in the module (`Fail` of `std/fncode`, `OpString`). To name the firs
 failed, `gpu.c` runs halves of the lanes again over the arrays the kernel read (`name_check`). `fill` then
 asks the host why there is no result (`Asked::Why`) and ends with the text it writes into the
 table: what the check prints, or why no device ran the kernel. The CPU runs no lane again,
-because module state may have changed since. A failed `parallel` loop runs in order on the CPU.
+because module state may have changed since. Before it runs halves of a loop's turns again it
+gives their arrays what the program's own still hold (`restore`).
 
 With `how` 1 to 3 the intrinsic answers at once, and `came` of `std/kernels` waits. Its
 `arrayAsk(xs, work)` passes the host a table with the block of `xs` in it, and the host goes
@@ -1216,8 +1217,12 @@ array fails, and the program runs it itself, as any job that fails.
 A `parallel` loop whose device may be a `std/gpu` one is a kernel too
 (`fncode::turns`): its body as the threads' function has it (`lanes::outline`),
 with each capture a leaf of a parameter. It has no result binding. An array the
-turns write is bound for writing, the host copies it in, and copies it back if no
-lane failed. The proof that no two turns
+turns write is bound for writing, the host copies it in, and copies it back once the loop has
+ended, if no lane failed. `await parallel` is the loop and, after it, a call of `landed` in
+`std/turns`, which the parser writes. That one asks the host about the loop started last
+(`VYRN_ASKED_LAND`) and waits as `came` does. A scalar total goes to its place after that call
+(`landing` of the lowering's frame). If the task is cancelled, the release of `Running` ends the
+loop (`VYRN_ASKED_LEAVE`), and it writes nothing. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach, through the instances of
 generic functions too (`World::runners`), the intrinsic `laneTurns<F>(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with` and `F`

@@ -406,7 +406,7 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         await compare(dev, "shape", wrong, i -> shape(i + a64))
         await compare(dev, "turned", wrong, i -> turned(shapes[i], i64))
     }
-    loops(dev, wrong)
+    await loops(dev, wrong)
     return wrong
 }
 
@@ -467,7 +467,7 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     let mut words = list(n, i -> UInt32(i))
     let mut longs = list(n, i -> i)
     let mut flags = list(n, i -> false)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         if i % 3 != 0 { bytes[i] = UInt8(i * 7) }
         halves[i] = halves[i] * Int16(i)
         words[i] = words[i] ^ 0xffff0000
@@ -481,7 +481,7 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     differ("a store of Bool", wrong, flags, list(n, i -> i % 2 == 1))
 
     let mut shapes = list(n, i -> shape(i))
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         if i % 4 == 0 { shapes[i] = turned(shapes[i], i) } else { shapes[i].inner.low ^= 255 }
         shapes[i].tag -= 9
     }
@@ -499,7 +499,7 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     let mut or64 = list(3, i -> 0)
     let mut and16 = list(3, i -> UInt16(65535))
     let mut xor32 = 5
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         sum8[i % 4] += UInt8(i)
         sum16[i % 3] += Int16(i)
         sum32[i % 3] -= Int32(i)

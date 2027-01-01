@@ -42,7 +42,7 @@ fn kept<D: Kernels>(dev: D, room: Int64) -> Int64 {
             let b = dev.send(upTo(1000, turn))
             let d = dev.send(upTo(1000 + turn % 2 * 20000, 0))
             let mut c = upTo(1000, 0)
-            parallel i in dev.lanes(1000) {
+            parallel i in Cpu.threads().lanes(1000) {
                 c[i] = b[i] * 2 + d[i]
             }
             total += c[999] + d[10]

@@ -1626,6 +1626,20 @@ pub const TURNS_CALLS: [&str; 8] = [
     "turns$unrun",
 ];
 
+/// What waits for the turns of `await parallel`, which the parser writes after the loop.
+pub const TURNS_LANDED: &str = "turns$landed";
+
+/// What links `std/task`: each host operation that waits, and [`TURNS_LANDED`].
+const WAITS: [&str; crate::prelude::HOST_OPS.len() + 1] = {
+    let mut all = [TURNS_LANDED; crate::prelude::HOST_OPS.len() + 1];
+    let mut i = 0;
+    while i < crate::prelude::HOST_OPS.len() {
+        all[i] = crate::prelude::HOST_OPS[i];
+        i += 1;
+    }
+    all
+};
+
 /// The allocators a program writes, and the regions that use them.
 pub const PLACES_SPEC: &str = "std/places";
 
@@ -1787,7 +1801,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &crate::prelude::HOST_OPS,
+        desugared: &WAITS,
         always: false,
         global: true,
         entries: Entries::Named(&[
@@ -1818,7 +1832,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: TURNS_SPEC,
         prefix: "turns$",
-        desugared: &[],
+        desugared: &[TURNS_LANDED],
         always: false,
         global: true,
         entries: Entries::Named(&TURNS_CALLS),

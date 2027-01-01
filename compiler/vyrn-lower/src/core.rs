@@ -2263,8 +2263,11 @@ struct Frame<'a> {
     /// it out of a join arm frees it once per turn ([`Builder::alias_out`]).
     loop_marks: Vec<usize>,
     /// The name count when a turn of the innermost `parallel` loop around the statement being
-    /// built began.
-    at_once: Option<usize>,
+    /// built began, and whether the program waits for the turns of one around it.
+    at_once: Option<(usize, bool)>,
+    /// What gives the totals of an `await parallel` to their places, once the call after the loop
+    /// has waited for its turns.
+    landing: Vec<St>,
     /// The record names whose groups an enclosing statement list holds open
     /// across the statement being built. A nested list leaves their check to
     /// the list that holds them ([`Builder::stmt_list`]).
@@ -5423,19 +5426,21 @@ impl<'a> Builder<'a> {
                     return self.for_range(var, ends, ity, body, *line, sid, out);
                 }
                 let lanes = vyrn_frontend::types::lanes_impl(&self.program.impls, &ity);
-                if let (Turns::AtOnce, None) | (Turns::Borrow | Turns::Consume, Some(_)) =
-                    (turns, &lanes)
+                if let (Turns::AtOnce | Turns::Awaited, None)
+                | (Turns::Borrow | Turns::Consume, Some(_)) = (turns, &lanes)
                 {
                     let ([t], []) = self.body.speech().say([&ity], []);
                     let refusal = match turns {
-                        Turns::AtOnce => rule!(ParallelNeedsLanes, t),
+                        Turns::AtOnce | Turns::Awaited => rule!(ParallelNeedsLanes, t),
                         _ => rule!(ForOverLanes, t),
                     };
                     self.body.mistyped.push(Said::of(*line, iter, refusal));
                     return gap("a loop over what it does not walk", *line);
                 }
                 if let Some((_, members)) = lanes {
-                    return self.for_lanes(var, (iter, ity, members), body, *line, sid, out);
+                    let awaited = *turns == Turns::Awaited;
+                    let run = (iter, ity, members);
+                    return self.for_lanes(var, run, awaited, body, *line, sid, out);
                 }
                 // A user container's element is what its `nth` projection
                 // yields. A `for` over a map walks a snapshot of its keys, the
@@ -5757,7 +5762,13 @@ impl<'a> Builder<'a> {
                 if vyrn_frontend::loader::audit_hook(name)
                     && !vyrn_frontend::loader::audit_build(self.program.host.gen) => {}
             Stmt::Expr(e, _) if self.optional_if_let(e, sid, out)? => {}
-            Stmt::Expr(e, _) => self.discard(e, sid, out)?,
+            Stmt::Expr(e, _) => {
+                self.discard(e, sid, out)?;
+                if matches!(e, Expr::Call { name, .. } if name == vyrn_frontend::loader::TURNS_LANDED)
+                {
+                    out.append(&mut self.frame.landing);
+                }
+            }
             // The arena owns only what `direct.rs`'s `arena_route` routes into
             // it, and the closing brace is the runtime's, so the body is an
             // ordinary block here.
@@ -6816,6 +6827,7 @@ impl<'a> Builder<'a> {
         &mut self,
         var: &str,
         (iter, ity, [turns, jobs]): (&'a Expr, Type, [String; 2]),
+        awaited: bool,
         body: &'a Block,
         line: usize,
         sid: NodeId,
@@ -6832,7 +6844,16 @@ impl<'a> Builder<'a> {
         let i = self.temp(Type::Int, line);
         out.push(St::Let(i, Rhs::Val(Val::Lit(Lit::Int(0)))));
         self.drop_since(mark, out);
-        self.for_count(var, (i, n), Type::Int, body, line, sid, Some(jobs), out)
+        self.for_count(
+            var,
+            (i, n),
+            Type::Int,
+            body,
+            line,
+            sid,
+            Some((jobs, awaited)),
+            out,
+        )
     }
 
     /// The loop of [`Builder::for_range`] from the value of `i` up to that of `n`. Its
@@ -6846,7 +6867,7 @@ impl<'a> Builder<'a> {
         body: &'a Block,
         line: usize,
         sid: NodeId,
-        jobs: Option<Name>,
+        jobs: Option<(Name, bool)>,
         out: &mut Vec<St>,
     ) -> Result<(), Gap> {
         let mut l = Vec::new();
@@ -6874,8 +6895,11 @@ impl<'a> Builder<'a> {
         self.enter(var.to_string(), x);
         self.frame.walks.push(None);
         let around = self.frame.at_once;
+        // A device that runs a loop inside a turn runs the turn.
+        let waited = jobs.is_some_and(|(_, a)| a) || around.is_some_and(|(_, a)| a);
         if jobs.is_some() {
-            self.frame.at_once = self.frame.loop_marks.last().copied();
+            let mark = self.frame.loop_marks.last();
+            self.frame.at_once = mark.map(|m| (*m, waited));
         }
         let r = self.block_with(body, head, &mut l);
         self.frame.at_once = around;
@@ -6893,17 +6917,19 @@ impl<'a> Builder<'a> {
             body: l,
             site: sid,
             invariant: None,
-            lanes: jobs.map(|jobs| Lanes {
+            lanes: jobs.map(|(jobs, _)| Lanes {
+                awaited: waited,
                 turn: x,
                 counter: i,
                 count: n,
                 jobs,
             }),
         });
+        let mut give = Vec::new();
         for c in held {
             let v = self.temp(c.ty.clone(), line);
-            out.push(St::Let(v, Rhs::Read(crate::totals::element(&c))));
-            out.push(St::Store {
+            give.push(St::Let(v, Rhs::Read(crate::totals::element(&c))));
+            give.push(St::Store {
                 place: c.place,
                 value: Val::Name(v),
                 old: Old::Nothing,
@@ -6913,6 +6939,10 @@ impl<'a> Builder<'a> {
                 releases: false,
                 holes: Vec::new(),
             });
+        }
+        match jobs {
+            Some((_, true)) => self.frame.landing = give,
+            _ => out.extend(give),
         }
         self.drops_at(Exit::Scrutinee, sid, out)
     }
@@ -6930,7 +6960,7 @@ impl<'a> Builder<'a> {
             &self.body.params,
             l,
             // A loop whose turns run at once around this one holds the totals from outside it.
-            self.frame.at_once.unwrap_or(0),
+            self.frame.at_once.map_or(0, |(mark, _)| mark),
             &mut |names, said, ty| {
                 names.push(NameInfo {
                     mutable: true,

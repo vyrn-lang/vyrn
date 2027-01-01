@@ -1,8 +1,9 @@
 /// A device that runs one function over many indexes, and the CPU's threads as one.
 
 import { panic } from "std/assert"
+import { askHost, stepped } from "std/devicetable"
 import { parMap, parRuns, workers } from "std/par"
-import { runOf, textEnd, unrun } from "std/turns"
+import { runOf, unrun } from "std/turns"
 
 /// A device that computes arrays by one function of an index or an element. Each
 /// device gives the same results.
@@ -31,7 +32,8 @@ export protocol Kernels {
     /// `reduce` of an array on the device, which stays there.
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
 
-    /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn writes only
+    /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`, or
+    /// `await parallel i in dev.lanes(n)` if `dev` may be a GPU. A turn writes only
     /// its own elements of an array from outside the loop, so the turns may run at once, and
     /// the loop gives what it gives in order.
     fn lanes(self, n: Int64) -> Turns where value.count == n
@@ -106,56 +108,30 @@ intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
 /// Ends the device's hold of `xs`.
 intrinsic fn arrayForget<T>(xs: Array<T>)
 
-/// `work`, a table of words (`gpu.h`), once the hosts of the program's devices read it. The
-/// compiler writes where `xs` is into it, and the first host that answers changes it.
-intrinsic fn arrayAsk<T>(xs: Array<T>, work: consume Array<Int32>) -> Array<Int32>
-
-/// Calls a function of a C library on a thread of the host and waits for it while the program runs
-/// other tasks. `request` is 24 bytes: the function's address and its two arguments.
-intrinsic fn hostForeign(request: Array<UInt8>) -> Array<UInt8> effects waits
-
 /// An array a device holds. A kernel of that device reads it with no copy, and `a[i]`
 /// or `toArray` elsewhere first copies it back, once. It never changes, so where its
 /// elements are shows in the time alone.
 export type DeviceArray<T> = { xs: Array<T> }
 
 // The words of a table about an array, and what they ask for (`gpu.h`).
-let askedAt = 1
-let howAt = 4
 let goodAt = 11
-let waitAt = 12
 let askWhy: Int32 = 4
 let askNext: Int32 = 8
 let inMemory: Int32 = 0
 let onDevice: Int32 = 1
-
-fn asked(what: Int32, how: Int32) -> Array<Int32> {
-    let mut work: Array<Int32> = []
-    for k in 0..textEnd() {
-        work.push(0)
-    }
-    work[askedAt] = what
-    work[howAt] = how
-    return work
-}
 
 /// Waits until the device has made `xs`, or with `inMemory` can give its elements at once. False if
 /// a lane failed a check or the device was lost.
 fn came<T>(xs: Array<T>, how: Int32) -> Bool {
     // The elements of an array on the device alone have no length here.
     while xs.length < arrayCount(xs) {
-        let answer = arrayAsk(xs, asked(askNext, how))
+        let answer = askHost(xs, askNext, how)
         if answer[goodAt] == 0 {
             return false
         }
-        if answer[waitAt] == 0 && answer[waitAt + 1] == 0 {
+        if !await stepped(answer) {
             return true
         }
-        let mut request: Array<UInt8> = []
-        for k in 0..24 {
-            request.push(UInt8(answer[waitAt + k / 4] >> Int32(k % 4 * 8) & 255))
-        }
-        let done = await hostForeign(request)
     }
     return true
 }
@@ -176,7 +152,7 @@ fn taken<T>(xs: consume DeviceArray<T>) -> Array<T> {
 /// what a failed check prints, or with why the device did not run it.
 export to "std/gpu" fn finished<T>(xs: consume DeviceArray<T>, n: Int64) -> Array<T> {
     if xs.length < n || !await came(xs.xs, inMemory) {
-        unrun(arrayAsk(xs.xs, asked(askWhy, 0)))
+        unrun(askHost(xs.xs, askWhy, 0))
     }
     return taken(xs)
 }
@@ -184,7 +160,7 @@ export to "std/gpu" fn finished<T>(xs: consume DeviceArray<T>, n: Int64) -> Arra
 /// [`finished`], with the elements left on the device.
 export to "std/gpu" fn stayed<T>(xs: consume DeviceArray<T>, n: Int64) -> DeviceArray<T> {
     if xs.length < n || !await came(xs.xs, onDevice) {
-        unrun(arrayAsk(xs.xs, asked(askWhy, 0)))
+        unrun(askHost(xs.xs, askWhy, 0))
     }
     return xs
 }

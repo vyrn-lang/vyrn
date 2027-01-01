@@ -182,6 +182,13 @@ impl<'p> Fn_<'_, 'p> {
             )),
             false => Ok(false),
         };
+        if device && !lanes.awaited {
+            return Err(format!(
+                "{}a device may run the `parallel` loop of line {line}, so the program waits for \
+                 it: write `await parallel`",
+                said_file(body)
+            ));
+        }
         if !self.fn_binds.is_empty() {
             return here("the function it is in takes a function");
         }
@@ -969,8 +976,9 @@ fn said_file(b: &vyrn_frontend::core::Body) -> String {
 impl Fn_<'_, '_> {
     /// Runs the turns of `t` on a device's lanes where local `most` is below 0: -1 less the
     /// translator's number and, in the high half, the device's. Leaves the
-    /// `else` open. Where a lane fails, no array has changed, and the loop runs here in order to
-    /// the same trap.
+    /// `else` open. The lanes may still run there: `turns$landed` waits for them. Where the device
+    /// cannot start them, no array has changed, and the loop runs here in order, to the trap of a
+    /// lane that fails.
     #[allow(clippy::too_many_arguments)]
     fn on_device(
         &mut self,
@@ -1083,7 +1091,7 @@ impl Fn_<'_, '_> {
                         .ins(&Instruction::I64ShrU)
                         .ins(&Instruction::I32WrapI64);
                 },
-                &|b| _ = b.ins(&Instruction::I32Const(0)),
+                &|b| _ = b.ins(&Instruction::I32Const(HOW_LENT)),
             )?;
             self.depth -= 1;
             b.ins(&Instruction::End);

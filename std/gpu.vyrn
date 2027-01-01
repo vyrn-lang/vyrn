@@ -1,10 +1,11 @@
 /// The machine's GPU as a device, with the results the CPU gives.
 
 import { panic } from "std/assert"
+import { textEnd, textOf } from "std/devicetable"
 import { translated, CheckedCode, Translation } from "std/fncode"
 import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, finished, stayed, turnsOf, Turns } from "std/kernels"
 import { matrixProduct, spirv } from "std/spirv"
-import { textEnd, textOf, unrun } from "std/turns"
+import { unrun } from "std/turns"
 
 // `std/spirv` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. `gpu.c` runs a lane of it per element.

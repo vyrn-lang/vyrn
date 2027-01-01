@@ -105,13 +105,18 @@ enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_
    for the text that says why the last kernel did not run; to tell of a device; for the text
    `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the two words from
    `VYRN_TEXT_AT` on, the low one first; to go one step towards having the span, on the device
-   where the table's `VYRN_WORK_HOW` is `VYRN_HOW_KEEP` and else in the program's memory. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT };
+   where the table's `VYRN_WORK_HOW` is `VYRN_HOW_KEEP` and else in the program's memory; to go
+   one step towards having what the turns of a loop wrote in the program's memory, where
+   `VYRN_WORK_HOW` is the loop's number, or 0 for the one started last; to end that loop, which
+   then writes nothing. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT, VYRN_ASKED_LAND, VYRN_ASKED_LEAVE };
 /* The answer to `VYRN_ASKED_NEXT`, after its one span: whether the device has the array and no
    lane that made it failed; then what to wait for before the next step, each the low word first:
    the address of a function that waits on any thread, and its two arguments (`hostForeign`). The
-   address is 0 after the last step. */
+   address is 0 after the last step. About a loop the first word is a `VYRN_TURNS_*`, and the
+   table's `VYRN_WORK_HOW` is the loop's number. */
 enum { VYRN_NEXT_GOOD = VYRN_WORK_SPANS + 3, VYRN_NEXT_WAIT, VYRN_NEXT_WORDS = VYRN_NEXT_WAIT + 6 };
+enum { VYRN_TURNS_DONE, VYRN_TURNS_RUN, VYRN_TURNS_FAILED };
 
 /* The text `id` of a module of `words` words (`OpString`). */
 static inline const char* vyrn_text_of(const uint32_t* module, size_t words, uint32_t id) {

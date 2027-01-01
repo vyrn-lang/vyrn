@@ -2381,6 +2381,8 @@ const SPAN_CHANGED: i32 = 2;
 const SPAN_PARTS: i32 = 1 << 16;
 /// The bit of the role of an array that other code may write while the kernel runs.
 const SPAN_LOOSE: u32 = 17;
+/// A kernel the program waits for, which may read its arrays where they are (`gpu.h`).
+const HOW_LENT: i32 = 3;
 
 /// The wasm type of a host import's word: an `Int64`, or any type of 32 bits or fewer.
 fn word_type(ty: &Type) -> ValType {
@@ -15360,8 +15362,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         b.ins(&Instruction::I32Const(0));
         for (name, path) in alone {
             let at = (path.iter()).fold(At::Global(name), |p, f| At::Field(Box::new(p), f.clone()));
-            self.core_read(m, b, &at, line)?;
-            b.ins(&Instruction::LocalGet(xs))
+            // The turns of a loop have no body of their own to read it in.
+            let (ty, off) = self.core_addr(m, b, &at, line)?;
+            b.ins(&cx.load(&ty, off.unwrap_or(0)))
+                .ins(&Instruction::LocalGet(xs))
                 .ins(&Instruction::I32Eq)
                 .ins(&Instruction::I32Or);
         }
@@ -15715,10 +15719,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     is => is | self.span_parts(&w.elem),
                 };
                 let loose = b.local(ValType::I32);
-                // A loop is done before the program goes on.
-                match (results.is_some(), self.cx.resolve(t).array_of()) {
-                    (true, Some(of)) => self.is_state(m, b, w.data, &of.clone(), line)?,
-                    (lent, _) => _ = b.ins(&Instruction::I32Const(lent.into())),
+                match self.cx.resolve(t).array_of() {
+                    Some(of) => self.is_state(m, b, w.data, &of.clone(), line)?,
+                    None => _ = b.ins(&Instruction::I32Const(1)),
                 }
                 b.ins(&Instruction::LocalSet(loose));
                 word(b, span + 8, &|b| {

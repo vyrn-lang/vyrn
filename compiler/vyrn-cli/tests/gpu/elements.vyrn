@@ -86,7 +86,7 @@ fn main() -> Int64 {
     for p in await dev.fill(6, n -> flip(best(pairs, n + 1))) { print("\{p.a} \{p.b}") }
 
     let mut points = await dev.fill(200, i -> Point { x: i % 50, y: Int32(i) })
-    parallel i in dev.lanes(points.length) {
+    await parallel i in dev.lanes(points.length) {
         step(points[i], 3)
         if i % 2 == 0 { points[i].y = points[i].y * 2 }
         if i % 7 == 0 { points[i] = Point { x: Int64(points[i].y), y: 9 } }

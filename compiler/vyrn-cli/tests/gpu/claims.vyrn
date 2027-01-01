@@ -20,7 +20,7 @@ fn hash(xs: Array<Int64>) -> Int64 {
 fn scatter(dev: Device, n: Int64) -> Int64 {
     let to = order(2 * n)
     let mut out = Claimed.of(2 * n, 5)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         out[to[i]] = i * 3
     }
     return hash(out.take())
@@ -31,7 +31,7 @@ fn sieve(dev: Device, n: Int64) -> Int64 {
     let mut marks: Array<UInt8> = []
     for i in 0..n { marks.push(0) }
     let mut any = 0
-    parallel p in dev.lanes(60) {
+    await parallel p in dev.lanes(60) {
         if p > 1 {
             for k in p..60 {
                 if p * k < n {
@@ -49,11 +49,11 @@ fn sieve(dev: Device, n: Int64) -> Int64 {
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     for n in [0, 1, 7, 100, 3000] {
-        print("\{scatter(dev, n)} \{sieve(dev, n)}")
+        print("\{await scatter(dev, n)} \{await sieve(dev, n)}")
     }
     // Element 1 is written three times. Which write is last depends on the lanes, so none is kept.
     let to = [1, 2, 1, 1]
     let mut out = Claimed.of(3, 0)
-    parallel i in dev.lanes(4) { out[to[i]] = i }
+    await parallel i in dev.lanes(4) { out[to[i]] = i }
     return out.take()[1]
 }

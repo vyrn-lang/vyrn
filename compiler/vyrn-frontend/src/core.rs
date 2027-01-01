@@ -778,6 +778,9 @@ pub struct Lanes {
     pub counter: Name,
     pub count: Name,
     pub jobs: Name,
+    /// Whether the program waits for them after the loop ([`crate::ast::Turns::Awaited`]), or
+    /// for the turns around it, so a device may run them.
+    pub awaited: bool,
 }
 
 #[derive(Debug, Clone)]

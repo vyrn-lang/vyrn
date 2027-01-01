@@ -1,6 +1,7 @@
 /// Runs of a loop's turns on several CPU threads.
 
 import { panic } from "std/assert"
+import { askHost, saysCheck, stepped, textOf } from "std/devicetable"
 import { malloc, stop } from "std/runtime"
 import { load32, store32 } from "std/mem"
 import { blockEnd, landing, sendImage, setAside, putBack, waitFor, hands } from "std/par"
@@ -66,34 +67,55 @@ export to "std/kernels" fn runClose(saved: Int32) {
     putBack(saved, false)
 }
 
-/// The words of a table that asks a device's host for a text: whether there is one, its bytes, and
-/// the text, four bytes to a word, and where it ends.
-let textKnown = 4
-let textLength = 5
-let textAt = 6
-
-export to "std/kernels", "std/gpu" fn textEnd() -> Int64 {
-    return 70
-}
-
-/// The text a host wrote into `table`; `None` if it has none.
-export to "std/gpu" fn textOf(table: Array<Int32>) -> Option<String> {
-    if table[textKnown] == 0 {
-        return None
-    }
-    let mut bytes: Array<UInt8> = []
-    for k in 0..Int64(table[textLength]) {
-        bytes.push(UInt8(table[textAt + k / 4] >> Int32(k % 4 * 8) & 255))
-    }
-    return Some(String.fromBytesOr(bytes, "?"))
-}
-
 /// Ends a program whose kernel gave no result. The host wrote why into `table`: what a failed
 /// check prints, or why the device did not run it.
 export to "std/kernels", "std/gpu" fn unrun(table: Array<Int32>) {
     let why = textOf(table) ?? "its library does not say why"
-    if table[textKnown] == 2 {
+    if saysCheck(table) {
         stop(why)
     }
     panic("the GPU did not run a kernel: \{why}")
+}
+
+// The words of a host's answer about a loop, what the program asks for, and what it hears (`gpu.h`).
+let howAt = 4
+let goodAt = 11
+let askWhy: Int32 = 4
+let askLand: Int32 = 9
+let askLeave: Int32 = 10
+let waits: Int32 = 1
+let failed: Int32 = 2
+
+/// The turns of a loop that a device runs, by the number its host gave them, or 0 for none. A task
+/// that ends while it waits for them leaves the device nothing that writes its arrays.
+type Running = { number: Int32 }
+
+impl Owned for Running {
+    fn release(consume self) {
+        if self.number != 0 {
+            let answer = aboutTurns(askLeave, self.number)
+        }
+    }
+}
+
+fn aboutTurns(what: Int32, number: Int32) -> Array<Int32> {
+    let none: Array<Int32> = []
+    return askHost(none, what, number)
+}
+
+/// Waits for the turns of the `await parallel` before it, if a device runs them, and puts what they
+/// wrote in its place. If one failed a check, the program ends as the loop in order does.
+fn landed() {
+    let mut running = Running { number: 0 }
+    while true {
+        let answer = aboutTurns(askLand, running.number)
+        running.number = answer[howAt]
+        if answer[goodAt] == failed {
+            unrun(aboutTurns(askWhy, 0))
+        }
+        if answer[goodAt] != waits {
+            return
+        }
+        let more = await stepped(answer)
+    }
 }

@@ -74,8 +74,10 @@ let second = await join(b)
   each that the device can read, on any GPU.
 - `start` does not wait, so all its arrays are copied.
 - A cancelled task waits for its kernel before it frees what the kernel uses.
-- A `parallel` loop, and the first read of a kept array, do not wait: the program stands still. So
-  it does in C while a group shares the lanes of a kernel.
+- `await parallel i in gpu.lanes(n)` waits as `fill` does. What its turns write goes into the
+  program's arrays after the wait, and nothing else writes those meanwhile, because a call that
+  waits takes no module state as `modify`.
+- While a group shares the lanes of a kernel, the program stands still, in C.
 
 128 MB read and 128 MB written by one kernel on Mesa's lavapipe with 4 cores, a GPU in
 software, took 53 ms shared and 73 to 81 ms copied on 2027-01-01. No integrated GPU was measured.

@@ -177,7 +177,7 @@ fn colours<D: Kernels>(dev: D, n: Int64) {
         let c = monotonic().toNanos()
         whole.push(b - a)
         parts.push(c - b)
-        parallel i in dev.lanes(n) { held[i] = colour(i) }
+        await parallel i in dev.lanes(n) { held[i] = colour(i) }
         stored.push(monotonic().toNanos() - c)
         for i in 0..n {
             let one = Colour { red: red[i], green: green[i], blue: blue[i], alpha: alpha[i] }
@@ -203,14 +203,14 @@ fn steps(at: Int64, most: Int64) -> Int64 {
 fn turns<D: Kernels>(dev: D, xs: modify Array<Int64>, vs: Array<Int64>, counts: modify Array<Int64>) -> Array<Int64> {
     let mut total = 0
     let a = monotonic().toNanos()
-    parallel i in dev.lanes(xs.length) { xs[i] += vs[i] }
+    await parallel i in dev.lanes(xs.length) { xs[i] += vs[i] }
     let b = monotonic().toNanos()
-    parallel i in dev.lanes(vs.length) {
+    await parallel i in dev.lanes(vs.length) {
         counts[vs[i] & 255] += 1
         total += vs[i]
     }
     let c = monotonic().toNanos()
-    parallel i in dev.lanes(xs.length) { xs[i] += steps(vs[i], 200) }
+    await parallel i in dev.lanes(xs.length) { xs[i] += steps(vs[i], 200) }
     let d = monotonic().toNanos()
     counts[0] += total
     let mut out = [b - a, c - b]
@@ -250,9 +250,9 @@ fn loops<D: Kernels>(dev: D, n: Int64) {
             let mut xs = held[who].copy()
             let mut cs = counts[who].copy()
             let took = if who == 0 {
-                turns(dev, xs, vs, cs)
+                await turns(dev, xs, vs, cs)
             } else if who == 1 {
-                turns(Cpu.threads(), xs, vs, cs)
+                await turns(Cpu.threads(), xs, vs, cs)
             } else {
                 inOrder(xs, vs, cs)
             }
@@ -278,7 +278,7 @@ fn worked<D: Kernels>(dev: D, xs: Array<Int64>, n: Int64, who: Int64, times: mod
     let b = await dev.map(xs, x -> collatz(x))
     let mapped = monotonic().toNanos()
     let mut counts = oneFill(256, i -> 0)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         counts[i % 256] += Int64(collatz(i))
     }
     let looped = monotonic().toNanos()
@@ -317,7 +317,7 @@ fn main() -> Int64 {
             await compare(dev, "collatz", n, collatz)
             await sums(dev, n)
             await chain(dev, n)
-            loops(dev, n)
+            await loops(dev, n)
         }
     } else {
         print("no GPU")

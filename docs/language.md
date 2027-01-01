@@ -777,8 +777,8 @@ A turn may not read a written array through a name from before the loop, as `row
 after `let row = rows[0]`, because another turn may write what it reads. Copy the
 element first: `let row = rows[0].copy()`.
 
-A loop inside another runs on a CPU only: a `parallel` loop that a GPU may run
-and that holds another is refused.
+A loop inside another runs on a CPU only: an `await parallel` loop that a GPU may
+run and that holds another is refused.
 
 The threads read and write the arrays where they are. The loop runs its first
 turns on the thread that reached it, to see how long they take, and wakes other
@@ -794,7 +794,8 @@ is proved to be there, otherwise the whole array. Such a loop gains when a turn
 computes much more than it reads, as 1,000 turns that count the words of a page
 do.
 
-On a GPU each turn is a lane of a kernel:
+On a GPU each turn is a lane of a kernel. The program waits for the GPU, so the
+loop is marked `await`, and other tasks may run meanwhile:
 
 ```vyrn
 import { Gpu } from "std/gpu"
@@ -803,12 +804,20 @@ import { Cpu, Kernels } from "std/kernels"
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     let mut x = [1, 2, 3]
-    parallel i in dev.lanes(x.length) {
+    await parallel i in dev.lanes(x.length) {
         x[i] = x[i] * 10
     }
     return x[2]
 }
 ```
+
+The next statement runs once every turn has ended. A loop that a GPU may run is
+refused without `await`. One that only a CPU runs needs none, and no other task
+runs until it ends. A turn holds no `await`.
+
+Another task may change `let mut` state during the wait. So such a loop reads and
+writes no state by its name, and a function may not be lent state as `modify` if it waits. Write an
+array of the function's own and store it afterwards.
 
 The arrays the loop reads and writes are copied to the GPU, and those it writes
 are copied back. A `DeviceArray` the loop reads is there already. A turn may do
@@ -821,8 +830,8 @@ no GPU:
 error: a device cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
 ```
 
-If a turn traps, the GPU's results are dropped and the loop runs again in order
-on the CPU, up to that trap.
+If a turn traps, the GPU's results are dropped, and the program stops with what
+the first such turn in order prints.
 
 `for` always runs its turns one after another, and takes no `dev.lanes(n)`.
 

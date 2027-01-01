@@ -849,6 +849,8 @@ struct job {
     VkDescriptorSet set;
     VkBuffer bound[VYRN_MOST_SPANS];
     uint32_t from, lanes;
+    /* The loop whose turns it runs, if it runs some. */
+    struct loop* loop;
 };
 
 /* Microseconds. */
@@ -934,6 +936,7 @@ static void end(struct job* j) {
         if (j->rooms[b].size) let_go(g, &j->rooms[b]);
     if (j->made.size) free_room(g, &j->made);
     memset(j->bound, 0, sizeof j->bound);
+    j->loop = NULL;
     j->next = g->spare;
     g->spare = j;
 }
@@ -1062,18 +1065,44 @@ static void dispatch(struct job* j, uint32_t lanes) {
     g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
 }
 
+static uint32_t does(const struct vyrn_gpu_span* span) { return span->role & 15; }
+
+/* The turns of a loop that a device runs, until the program has what they wrote. */
+static struct loop {
+    struct loop* next;
+    struct job* job;
+    /* What the table's spans are. Each is at its address in the memory `memory`. */
+    struct vyrn_gpu_span spans[VYRN_MOST_SPANS];
+    uint32_t count, number, memory;
+    /* Where the device changes an array in its own memory, if it does (`struct part`). */
+    struct room inner[VYRN_MOST_SPANS];
+}* g_loops;
+
+/* Gives the turns of `l` the arrays they change as they were: the program's own have not
+   changed. */
+static void restore(const struct loop* l) {
+    const struct job* j = l->job;
+    for (uint32_t b = VYRN_SLOTS + 1; b < l->count; b++) {
+        if (does(&l->spans[b]) != VYRN_SPAN_CHANGED) continue;
+        memcpy(j->rooms[b].at, l->spans[b].at, l->spans[b].len);
+        if (l->inner[b].buffer) copy(l->job, j->rooms[b].buffer, l->inner[b].buffer, l->spans[b].len);
+    }
+    order(l->job);
+}
+
 /* Runs some lanes of `j`, which is done, again: 1 where one fails, 0 where none does, and -1
    where the device could not. */
 static int fails_again(struct job* j, uint32_t from, uint32_t lanes) {
     fill_slots(j, from, lanes);
     if (!record(j)) return -1;
+    if (j->loop) restore(j->loop);
     dispatch(j, lanes);
     return submit(j) && is_done(j, 1) > 0 ? failed(j) : -1;
 }
 
 /* Keeps what the first lane of `j` that fails a check prints, and answers the lane. Any lane may
    have written the text, so fewer and fewer run again, up to one alone. What they read has not
-   changed: an array is the job's own, or the program waits to change it. */
+   changed: an array is the job's own, or the program waits to change it, or `restore` undid it. */
 static uint32_t name_check(struct job* j) {
     uint32_t from = j->from, lanes = j->lanes;
     int fails = 1;
@@ -1119,18 +1148,24 @@ static int settle(struct held* h) {
     return made;
 }
 
+/* Whether `j` reads the buffer of `r`, and then it releases it at its end. */
+static int hands_over(struct job* j, struct room* r) {
+    for (uint32_t b = VYRN_RESULTS; j && r->buffer && b < VYRN_MOST_SPANS; b++) {
+        if (j->bound[b] != r->buffer || j->rooms[b].buffer) continue;
+        j->rooms[b] = *r;
+        memset(r, 0, sizeof *r);
+        return 1;
+    }
+    return 0;
+}
+
 /* Releases what `r` holds. A job whose lanes may run again to name a check takes over a buffer it
    reads, and releases it at its end. */
 static void let_go(struct gpu* g, struct room* r) {
-    for (uint32_t i = g_made_count ? g_held_count : 0; i-- > 0;) {
-        struct job* j = g_held[i].made_by;
-        for (uint32_t b = VYRN_RESULTS; j && b < VYRN_MOST_SPANS; b++) {
-            if (!r->buffer || j->bound[b] != r->buffer || j->rooms[b].buffer) continue;
-            j->rooms[b] = *r;
-            memset(r, 0, sizeof *r);
-            return;
-        }
-    }
+    for (uint32_t i = g_made_count ? g_held_count : 0; i-- > 0;)
+        if (hands_over(g_held[i].made_by, r)) return;
+    for (struct loop* l = g_loops; l; l = l->next)
+        if (hands_over(l->job, r)) return;
     free_room(g, r);
 }
 
@@ -1217,8 +1252,6 @@ struct run {
     const struct vyrn_gpu_span* spans;
     uint32_t count, lanes, how;
 };
-
-static uint32_t does(const struct vyrn_gpu_span* span) { return span->role & 15; }
 
 /* Whether nothing but the kernel touches `span` until it ends. A kernel changes only a copy of an
    array, because one that fails a check changes none. */
@@ -1438,6 +1471,43 @@ static int take_in(struct part* p, struct job* j, const struct run* r, uint32_t 
     return good;
 }
 
+/* Whether `r` runs the turns of a loop, which give no results. */
+static int is_loop(const struct run* r) { return r->count <= VYRN_RESULTS || does(&r->spans[VYRN_RESULTS]) != VYRN_SPAN_RESULTS; }
+
+/* Keeps the loop whose turns `j` runs until the program asks for what they wrote. */
+static int keep_turns(struct part* p, struct job* j, const struct run* r) {
+    static uint32_t numbers;
+    struct loop* l = calloc(1, sizeof *l);
+    if (!l) {
+        is_done(j, 1);
+        end(j);
+        return because("the program has no memory left");
+    }
+    memcpy(l->spans, r->spans, r->count * sizeof *l->spans);
+    l->count = r->count;
+    l->memory = (uint32_t)(r->spans[0].key >> 32);
+    /* 0 is no loop, and the program reads the number as an Int32. */
+    numbers = numbers % INT32_MAX + 1;
+    l->number = numbers;
+    memcpy(l->inner, p->inner, sizeof l->inner);
+    memset(p->inner, 0, sizeof p->inner);
+    l->job = j;
+    j->loop = l;
+    l->next = g_loops;
+    g_loops = l;
+    return 1;
+}
+
+/* Ends the loop at `at`, whose job is done. */
+static void end_turns(struct loop** at) {
+    struct loop* l = *at;
+    *at = l->next;
+    for (uint32_t b = 0; b < l->count; b++)
+        if (l->inner[b].buffer) free_room(l->job->on, &l->inner[b]);
+    end(l->job);
+    free(l);
+}
+
 /* Runs `r` on the devices of `parts`, `of` of them, and writes the results back, or holds them;
    0 where no device could or a lane failed a check, and then no array the program sees has
    changed. Such a lane leaves the last slot but one set, and what the check of the first one
@@ -1468,6 +1538,7 @@ static int run(struct part* parts, uint32_t of, const struct run* r) {
                 j->rooms[b] = parts[0].rooms[b];
                 memset(&parts[0].rooms[b], 0, sizeof parts[0].rooms[b]);
             }
+            if (is_loop(r)) return keep_turns(&parts[0], j, r);
             if (hold(parts[0].on, &r->spans[VYRN_RESULTS], &j->rooms[VYRN_RESULTS], j)) return 1;
             is_done(j, 1);
             end(j);
@@ -1543,8 +1614,9 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     for (uint32_t i = 0; i < of; i++) on[i] = parts[i].on;
     int later = r->how != VYRN_HOW_BACK;
     /* Only a device by itself holds what it makes. */
-    int ran = of && (of == 1 || !r->how) && run(parts, of, r);
-    if (!ran) later = 0;
+    const int alone = of == 1 || is_loop(r);
+    int ran = of && (alone || !r->how) && run(parts, of, r);
+    if (!ran || of > 1) later = 0;
     /* A device that found a failed check ran the kernel; the caller looks at the slot. */
     uint64_t check = 0;
     if (of) memcpy(&check, r->spans[VYRN_SLOTS].at + r->spans[VYRN_SLOTS].len - 16, sizeof check);
@@ -1698,6 +1770,40 @@ static int next_step(int32_t* work, int32_t words, const struct vyrn_gpu_span* s
     return 1;
 }
 
+/* Goes one step towards having what the turns of a loop wrote in `memory`, or ends them. */
+static int land(int32_t* work, int32_t words, uint8_t* memory, uint32_t number) {
+    const uint32_t which = (uint32_t)work[VYRN_WORK_HOW];
+    struct loop** at = &g_loops;
+    while (*at && ((*at)->memory != number || (which && (*at)->number != which))) at = &(*at)->next;
+    struct loop* l = *at;
+    if (!l || words < VYRN_NEXT_WORDS) return 0;
+    struct job* j = l->job;
+    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_LEAVE) {
+        is_done(j, 1);
+        end_turns(at);
+        return 1;
+    }
+    work[VYRN_WORK_HOW] = (int32_t)l->number;
+    if (is_slow(j)) {
+        const uint64_t says[3] = {(uintptr_t)wait_shared, (uintptr_t)j->on, j->number};
+        work[VYRN_NEXT_GOOD] = VYRN_TURNS_RUN;
+        memcpy(&work[VYRN_NEXT_WAIT], says, sizeof says);
+        return 1;
+    }
+    /* The program's memory may have moved as it grew. */
+    for (uint32_t b = 0; b < l->count; b++) l->spans[b].at = memory + (uint32_t)l->spans[b].key;
+    int good = is_done(j, 1) > 0;
+    if (good && failed(j)) {
+        name_check(j);
+        good = 0;
+    }
+    for (uint32_t b = VYRN_SLOTS + 1; good && b < l->count; b++)
+        if (does(&l->spans[b]) == VYRN_SPAN_CHANGED) memcpy(l->spans[b].at, j->rooms[b].at, l->spans[b].len);
+    end_turns(at);
+    work[VYRN_NEXT_GOOD] = good ? VYRN_TURNS_DONE : VYRN_TURNS_FAILED;
+    return 1;
+}
+
 static int share_device(int32_t* work, int32_t words) {
     const uint32_t i = (uint32_t)work[VYRN_WORK_DEVICE];
     find();
@@ -1729,7 +1835,7 @@ int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
         number = ++numbers;
         memcpy(memory + (uint32_t)work[VYRN_WORK_NUMBER], &number, sizeof number);
     }
-    const uint32_t count = work[VYRN_WORK_ASKED] == VYRN_ASKED_NEXT ? 1 : ((uint32_t)words - VYRN_WORK_SPANS) / 3;
+    const uint32_t count = work[VYRN_WORK_ASKED] >= VYRN_ASKED_NEXT ? 1 : ((uint32_t)words - VYRN_WORK_SPANS) / 3;
     if (count > VYRN_MOST_SPANS) return 0;
     struct vyrn_gpu_span spans[VYRN_MOST_SPANS];
     for (uint32_t k = 0; k < count; k++) {
@@ -1744,6 +1850,8 @@ int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
     }
     case VYRN_ASKED_SEND: return send(mask, &spans[0]);
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);
+    case VYRN_ASKED_LAND:
+    case VYRN_ASKED_LEAVE: return land(work, words, memory, number);
     case VYRN_ASKED_NEXT: return next_step(work, words, &spans[0], work[VYRN_WORK_HOW] != VYRN_HOW_KEEP);
     /* The second word of this one is where the addresses to forget end. */
     case VYRN_ASKED_DROP: drop(spans[0].key, (uint64_t)number << 32 | spans[0].len); return 1;
