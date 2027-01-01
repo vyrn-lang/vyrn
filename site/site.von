@@ -138,6 +138,7 @@ Site {
                     name: "Text and bytes",
                     icon: "file",
                     modules: [
+                        "binary",
                         "bytes",
                         "encoding",
                         "generator/text-scanner",

@@ -5,6 +5,7 @@
 - [std/arrays/fixed](std/arrays/fixed.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
+- [std/binary](std/binary.md) — A reader and a writer for binary files and messages: each keeps its position, so a format is
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
