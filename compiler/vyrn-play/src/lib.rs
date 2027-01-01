@@ -2210,7 +2210,7 @@ mod tests {
         assert_eq!(json_str("a\u{1}b\n"), "\"a\\u0001b\\n\"");
     }
 
-    const FIELD_PATH: &str = "import { fieldPath } from \"std/json/decoder\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
+    const FIELD_PATH: &str = "import { fieldPath } from \"std/validation\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
 
     #[test]
     fn a_dot_still_being_typed_offers_the_receivers_members() {
@@ -2267,13 +2267,10 @@ mod tests {
             None,
         );
         assert!(
-            json.contains("fn fieldPath(parent: String, field: String)"),
+            json.contains("fn fieldPath(path: String, name: String)"),
             "{json}"
         );
-        assert!(
-            json.contains("A dotted path extended by a record field"),
-            "{json}"
-        );
+        assert!(json.contains("and the field `name` below it."), "{json}");
     }
 
     #[test]
@@ -2288,7 +2285,7 @@ mod tests {
         let open = FIELD_PATH.replace("fieldPath(\"a,b\", \",\")", "fieldPath(\"a,b\", ");
         let json = signature_json(&open, &Project::default(), 4, 34);
         assert!(
-            json.contains("fn fieldPath(parent: String, field: String)"),
+            json.contains("fn fieldPath(path: String, name: String)"),
             "{json}"
         );
         assert!(json.contains("\"arg\":1"), "{json}");

@@ -14,7 +14,7 @@ const intelJs = (await Promise.all(["intel", "suggest"].map((n) => readFile(file
 const play = await instantiatePlay(await readFile(asset("play.wasm")));
 const labels = (answer) => answer.items.map((i) => i.label);
 
-const FIELD_PATH = 'import { fieldPath } from "std/json/decoder"\n\nfn main() -> Int64 {\n    let parts = fieldPath("a,b", ",")\n    return 0\n}\n';
+const FIELD_PATH = 'import { fieldPath } from "std/validation"\n\nfn main() -> Int64 {\n    let parts = fieldPath("a,b", ",")\n    return 0\n}\n';
 
 test("a caret maps to a 1-based line and a column in code points", () => {
   assert.deepEqual(lineCol("ab\n\u{1F600}c", 6), { line: 2, col: 3 });
@@ -58,7 +58,7 @@ test("std's exports come with their module, and the import of one is an edit", (
   const { items, snippets } = play.stdExports();
   assert.equal(items.find((i) => i.label === "parseDate").module, "std/time");
   assert.ok(Object.values(snippets).every((s) => s.prefix && s.body));
-  assert.deepEqual(play.importEdit(FIELD_PATH, "trailing", "std/json/decoder"), { line: 1, col: 19, text: ", trailing" });
+  assert.deepEqual(play.importEdit(FIELD_PATH, "trailing", "std/validation"), { line: 1, col: 19, text: ", trailing" });
 });
 
 test("a refused name brings the import that answers it", () => {
@@ -92,8 +92,8 @@ test("a name offers the locals, the imports and the keywords", () => {
 
 test("hovering a std function shows its signature and its doc", () => {
   const h = play.hover(FIELD_PATH, {}, 4, 18);
-  assert.match(h.signature, /fn fieldPath\(parent: String, field: String\) -> String/);
-  assert.match(h.doc, /^A dotted path extended by a record field/);
+  assert.match(h.signature, /fn fieldPath\(path: String, name: String\) -> String/);
+  assert.match(h.doc, /and the field `name` below it\./);
 });
 
 test("inside a call the signature names the argument under the caret", () => {
