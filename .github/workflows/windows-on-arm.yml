@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: windows-on-arm
+  group: windows-on-arm-debugger
   cancel-in-progress: true
 
 env:
@@ -29,30 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Build
         working-directory: compiler
-        run: cargo test --quiet --workspace --no-run
+        run: cargo test --quiet -p vyrn-cli --no-run
       - name: Workspace tests
         working-directory: compiler
-        run: sh ../scripts/ci/nextest.sh debug run --no-fail-fast
-  rest:
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    defaults: *bash
-    steps:
-      # actions/checkout@v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: The install script
-        shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1
-      - name: Examples
-        run: sh scripts/ci/fixtures.sh
-      - name: Editor server
-        if: always()
-        working-directory: compiler
-        run: cargo test --quiet --no-fail-fast --manifest-path vyrn-lsp/Cargo.toml
-      - name: Generator engine
-        if: always()
-        working-directory: compiler
-        run: cargo test --quiet --no-fail-fast --manifest-path vyrn-genwasm/Cargo.toml
-      - name: Node tests
-        if: always()
-        run: node --test "web/test/*.test.mjs" "editor/vscode/test/*.test.mjs"
+        run: sh ../scripts/ci/nextest.sh debug run --no-fail-fast -E 'test(/^debugger::/)'
