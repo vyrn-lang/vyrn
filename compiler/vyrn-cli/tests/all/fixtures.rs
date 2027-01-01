@@ -10,7 +10,8 @@
 //! files beside the change so the diff is reviewed.
 //!
 //! Then the same of each example as `vyrn build --quick` writes it, on a machine that
-//! `vyrn-x64` writes programs for.
+//! `vyrn-x64` writes programs for: with the addresses of `std/mem`, and with ones of 64
+//! bits, which no program has by default yet.
 //!
 //! Examples run under the corpus conventions (tests/common) and are named by their
 //! bare name, so a diagnostic that quotes the path is the same in every checkout.
@@ -23,6 +24,24 @@ use std::path::PathBuf;
 
 fn expected_dir() -> PathBuf {
     examples_dir().join("expected")
+}
+
+/// Prints the sizes of the allocator's blocks, which hold addresses.
+const SHOWS_ITS_WIDTH: &str = "mallocround.vyrn";
+
+/// A copy of std in `dir` whose addresses have 64 bits.
+fn wide_std(dir: &std::path::Path) -> PathBuf {
+    let std = dir.join("std");
+    copy_dir(&examples_dir().join("../std"), &std);
+    let mem = std.join("mem.vyrn");
+    let mut text = std::fs::read_to_string(&mem).expect("read std/mem");
+    for (name, narrow, wide) in [("Addr", "Int32", "Int64"), ("UAddr", "UInt32", "UInt64")] {
+        let line = |of| format!("export type {name} = {of}\n");
+        assert!(text.contains(&line(narrow)), "std/mem says what {name} is");
+        text = text.replace(&line(narrow), &line(wide));
+    }
+    std::fs::write(&mem, text).expect("write std/mem");
+    std
 }
 
 #[test]
@@ -52,6 +71,7 @@ fn every_example_prints_what_was_recorded() {
     let quick = vyrn_x64::target::Arch::HERE.is_some() && !write;
     let scratch = scratch("fixtures-quick");
     let built = scratch.join("built.exe");
+    let wide = quick.then(|| wide_std(&scratch));
     let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().to_string();
     for path in &names {
         let stem = expected.join(path.file_stem().unwrap());
@@ -86,12 +106,17 @@ fn every_example_prints_what_was_recorded() {
         want[2].truncate(want[2].trim_end().len());
         let mut runs = vec![("run", said)];
         if quick {
-            let mut build = vyrn();
-            build.args(["build", "--quick"]).arg(name(path));
-            let build = (build.arg("-o").arg(&built).current_dir(&dir).output()).expect("build");
-            let notes = norm(&build.stderr);
-            runs.push((
-                "quick build",
+            let build = |wide: Option<&PathBuf>| {
+                let mut build = vyrn();
+                build.args(["build", "--quick"]).arg(name(path));
+                if let Some(std) = wide {
+                    // std's recorded proofs are of the other width.
+                    build.env("VYRN_STD", std).env("VYRN_CHECKS", "keep");
+                    build.env("HOME", &scratch).env("USERPROFILE", &scratch);
+                }
+                let build = build.arg("-o").arg(&built).current_dir(&dir).output();
+                let build = build.expect("build");
+                let notes = norm(&build.stderr);
                 // The record of a run holds what its build said, or all of a refusal.
                 match build.status.success() {
                     true => {
@@ -99,8 +124,12 @@ fn every_example_prints_what_was_recorded() {
                         [out, notes + &err, code]
                     }
                     false => [norm(&build.stdout), notes, "1".to_string()],
-                },
-            ));
+                }
+            };
+            runs.push(("quick build", build(None)));
+            if let Some(std) = wide.as_ref().filter(|_| name(path) != SHOWS_ITS_WIDTH) {
+                runs.push(("quick build of 64 bits", build(Some(std))));
+            }
         }
         let before = failures.len();
         for (how, said) in &runs {
