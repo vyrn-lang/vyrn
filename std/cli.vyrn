@@ -41,7 +41,7 @@
 ///
 /// Inspect the synthesized module with:  vyrn emit-gen <file>
 
-import { join } from "std/code"
+import { join } from "std/generator/code"
 import { panic, assert, assertEq } from "std/assert"
 import { Parse } from "std/parse"
 import { issue } from "std/validation"

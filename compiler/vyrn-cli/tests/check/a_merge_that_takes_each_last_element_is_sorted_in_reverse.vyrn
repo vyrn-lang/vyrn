@@ -1,6 +1,6 @@
 // `swapRemove` at the last place takes the last element, and `Desc<O>` puts
 // before what `O` puts after.
-import { Order, Desc, Asc, Elem, before, sorted } from "std/order"
+import { Order, Desc, Asc, Elem, before, sorted } from "std/sorting"
 
 fn mergeDown<O: Order>(
     a: consume Array<Elem<O>> where sorted<O>(value),

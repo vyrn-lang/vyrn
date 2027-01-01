@@ -7,7 +7,7 @@ import { args } from "std/env"
 import { print, printError, readLine } from "std/io"
 import { logger, setLogging, Warn as LogWarn, Stderr } from "std/log"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// Reads a log, one JSON object per line, from standard input.
 @cli

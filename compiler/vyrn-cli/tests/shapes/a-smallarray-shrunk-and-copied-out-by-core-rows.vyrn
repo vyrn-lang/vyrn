@@ -3,5 +3,5 @@
 // spills at its second push. They are std's own functions over a
 // BoundedArray and an Array, so the core states every row of them. Both
 // walks print 231 with no leak line.
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 fn vyrnTestMain() -> Int64 { let mut s: SmallArray<String, 1> = [] s.push("ab") s.push("cde") s.push("f") let r = s.swapRemove(0) let o = match s.pop() { Some(x) => x.byteLength, None => 0 } let a = s.toArray() return r.byteLength * 100 + o * 10 + a.length }

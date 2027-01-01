@@ -6,7 +6,7 @@
 /// takes the sign of the left operand, as they do there, and both trap at zero.
 
 import { panic, assert, assertEq } from "std/assert"
-import { Figures } from "std/figures"
+import { Figures } from "std/i18n/message-values"
 import { Parse } from "std/parse"
 
 /// An integer of any size.

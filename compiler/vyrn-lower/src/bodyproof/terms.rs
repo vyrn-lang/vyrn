@@ -56,7 +56,7 @@ impl<'a> Walk<'a> {
         self.lg.store().apps(f, args)
     }
 
-    /// std/bodymodel's `name` applied to `args`.
+    /// std/logic/body-model's `name` applied to `args`.
     pub(super) fn model(&mut self, name: &str, args: &[ExprId]) -> ExprId {
         self.lg.app(&format!("{MODEL}.{name}"), 0, args)
     }

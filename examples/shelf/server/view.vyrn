@@ -5,11 +5,11 @@
 import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 import { i18n } from "std/i18n"
 import { setLocale, locale, Locale, En, Uk, tAppTagline, tNavHomeLabel, tShelfCount, tShelfEmpty, tShelfTags, transKey, t } from i18n("../strings")
-import { tw } from "std/tw"
-import * as theme from tw("../theme.json")
+import { utilityCss } from "std/web/utility-css"
+import * as theme from utilityCss("../theme.json")
 import { Book, BookList, TagCounts } from "../shared/wire"
 
-/// A nav link, styled with theme utilities checked against Tw at compile time —
+/// A nav link, styled with theme utilities checked against UtilityClasses at compile time —
 /// a typo in the class string here would fail `vyrn check`.
 fn navLink(href: String, label: consume String) -> Html {
     return el("a", [A("href", href.copy()), theme.cls("mr-2 hover:text-brand-600")], [text(label)])
@@ -88,7 +88,7 @@ export fn aboutPage() -> Html {
     setLocale(saved)
     return el("main", [], [
         el("h2", [], [text("About")]),
-        el("p", [], [text("Shelf is a tiny dogfood app exercising the whole Vyrn UI stack: std/html, std/ui pages, std/rpc, std/i18n, and Map on the wire.")]),
+        el("p", [], [text("Shelf is a tiny dogfood app exercising the whole Vyrn UI stack: std/html, std/web/pages pages, std/web/rpc, std/i18n, and Map on the wire.")]),
         el("h3", [], [text("CLDR plurals")]),
         el("p", [Cls("sub")], [text("The same message for counts 1 / 2 / 5 — English has two forms, Ukrainian has three (one / few / many).")]),
         el("table", [Cls("plurals")], [

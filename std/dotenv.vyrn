@@ -25,7 +25,7 @@
 /// value.
 
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// The variables `text` sets, or a message with the number of the first line that is
 /// wrong.

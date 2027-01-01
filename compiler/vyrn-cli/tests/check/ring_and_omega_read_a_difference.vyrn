@@ -1,6 +1,6 @@
-// A type that proves std/arith's `Ring` has a `-` that undoes its `+`, which
+// A type that proves std/logic/arithmetic's `Ring` has a `-` that undoes its `+`, which
 // `ring` and `omega` read: std's `Int`, and any type under the bound.
-import { Ordered, Ring } from "std/arith"
+import { Ordered, Ring } from "std/logic/arithmetic"
 import { Int } from "std/logic"
 
 theorem squares(a: Int, b: Int) where (a - b) * (a + b) == a * a - b * b {

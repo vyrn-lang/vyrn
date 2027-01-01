@@ -1,5 +1,5 @@
 /* Runs a SPIR-V kernel on a Vulkan device: the C of `std/gpu`. The module's side of the
-   contract is `std/spirv`. The machine's Vulkan loader is opened at run time, so a machine
+   contract is `std/gpu/spirv`. The machine's Vulkan loader is opened at run time, so a machine
    without one builds and runs every program. Each failure is an answer of 0, and the caller
    computes the result on the CPU. */
 #include "gpu.h"
@@ -473,7 +473,7 @@ static int has_control(const struct vyrn_gpu_floats floats[2], uint32_t c) {
 
 /* Where the device `floats` tells of lacks a float control the module `code` of `*words`
    words asks for, removes the request; 0 where the module was not built with
-   `--set std/spirv.nativeFloat=true`, which no such device may run. */
+   `--set std/gpu/spirv.nativeFloat=true`, which no such device may run. */
 int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats floats[2]) {
     int native = 0, dropped = 0;
     size_t to = 5;
@@ -536,7 +536,7 @@ static int is_exact(const struct gpu* g, const uint8_t* code, size_t words) {
 }
 
 /* The first form of the kernel `*code` that `g` runs with the CPU's results, and its bytes in `*len`; 0 if
-   there is none. Each form is a module after its number of words (`std/spirv`). */
+   there is none. Each form is a module after its number of words (`std/gpu/spirv`). */
 static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
     const uint8_t* at = *code;
     because("%s has no form of it to run", g->name);

@@ -2,7 +2,7 @@
 /// way to change it. The widgets import what they do from here, and the client root
 /// what it shows. The typed RPC stubs each take a completion callback at the call site;
 /// the add path validates the draft with fromJson before firing the stub.
-import { client } from "std/rpc"
+import { client } from "std/web/rpc"
 import * as api from client("../server/api")
 import { i18n } from "std/i18n"
 import { setLocale, locale, Locale, En, Uk, transKey, t } from i18n("../strings")

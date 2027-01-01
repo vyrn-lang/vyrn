@@ -1,9 +1,9 @@
-//! The shared kernels of `std/kerneltests` that meet a subnormal, on a GPU that keeps them.
+//! The shared kernels of `std/gpu/kernel-tests` that meet a subnormal, on a GPU that keeps them.
 
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
-import { subnormalKernels } from "std/kerneltests"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { subnormalKernels } from "std/gpu/kernel-tests"
 
 fn main() -> Int64 {
     let dev = Gpu.open<Float32>() ?? Cpu.threads()

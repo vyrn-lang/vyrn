@@ -38,7 +38,7 @@
 /// if each rule before it holds. A rule of a record is checked if the fields it
 /// reads are valid, whatever the others are.
 
-import { join } from "std/code"
+import { join } from "std/generator/code"
 import { assertEq } from "std/assert"
 
 impl Issue {

@@ -10,7 +10,7 @@
 
 import { parseVon, toVon, Von, VonDoc, VonField, VRecord, VVariant, VArray, VMap, VStr, VInt, VFloat, VBool } from "std/von"
 import { panic } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 export gen fn vonModule(path: String) -> Code {
     let src = match readFile(path) {

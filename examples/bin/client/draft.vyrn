@@ -1,7 +1,7 @@
 /// The paste being written: its text, what was wrong with it, and where to go once it
 /// is stored. The form imports what it does from here. A valid draft fires the typed
 /// pastesCreate stub with a completion callback.
-import { client } from "std/rpc"
+import { client } from "std/web/rpc"
 import * as api from client("../server/api")
 
 /// An unvalidated mirror of CreateReq — constructing it never traps, so a bad

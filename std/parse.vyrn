@@ -3,7 +3,7 @@
 ///
 /// The numbers, `Bool` and `String` implement it. A type of your own does with
 /// an `impl`, and is then an option of `std/cli` and a route parameter of
-/// `std/ui`:
+/// `std/web/pages`:
 ///
 /// ```vyrn
 /// impl Parse for Level {
@@ -17,7 +17,7 @@
 /// ```
 
 import { assert } from "std/assert"
-import { digits, signed } from "std/num"
+import { digits, signed } from "std/numbers"
 
 export protocol Parse {
     /// The value `s` writes, all of it; `None` for any other text.

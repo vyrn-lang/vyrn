@@ -1,11 +1,11 @@
 /// The client `web/test/dom.test.mjs` mounts. Its view is whatever tree `show`
 /// was last given, so each case writes its own trees and drives the real diff.
 import { panic } from "std/assert"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { components } from "std/vyx"
 import { counters, form, list } from components("./components")
-import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/dom"
-import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/event"
+import { Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo } from "std/web/dom"
+import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/html/events"
 import { EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty } from "std/html"
 import { heard, note } from "./log"
 

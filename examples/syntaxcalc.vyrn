@@ -1,8 +1,8 @@
-// A small language through std/syntax: every form of a grammar, read as a tree.
+// A small language through std/generator/syntax: every form of a grammar, read as a tree.
 // Recovery reports each mistake and goes on, a failed `@` releases the partial
 // tree it built, and the islands of a string parse at their own offsets.
 
-import { syntax, SyntaxError } from "std/syntax"
+import { syntax, SyntaxError } from "std/generator/syntax"
 import { Expr, Fn, Item, Let, Primary, Program, Row, Stmt, Type, Unary, parseProgram, BadEscape, BadName, Expected, ExpectedName, ExprOp, ExprUnary, HoleTrailing, InHole, ItemFn, ItemLet, LetNeedsInit, MissingSemi, PrimaryLambda, PrimaryNum, PrimaryParen, PrimaryStruct, PrimaryTagged, PrimaryText, PrimaryVar, PrimaryYes, StmtBare, StmtIf, StmtLet, StmtReturn, TooDeep, TopLevel, UnaryNeg, UnaryPostfix, UnclosedHole, UnterminatedString } from syntax("./syntaxcalc.syntax")
 import { print } from "std/io"
 

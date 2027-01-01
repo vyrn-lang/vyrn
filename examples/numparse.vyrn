@@ -1,6 +1,6 @@
-// `std/num`: text into numbers.
+// `std/numbers`: text into numbers.
 
-import { float64Bits } from "std/num"
+import { float64Bits } from "std/numbers"
 import { print } from "std/io"
 
 fn bitsOf(s: String) -> String {

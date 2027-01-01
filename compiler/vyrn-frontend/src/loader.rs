@@ -1216,10 +1216,10 @@ const RT_JSON_SPEC: &str = "std/json";
 /// name. `toJson(x)` calls what it wrote for `x`'s type ([`crate::gen::derive`]).
 pub const JSON_ENCODERS: &str = "json$jsonEncoders";
 
-/// The reserved prefix of `std/jsondec`'s declarations.
+/// The reserved prefix of `std/json/decoder`'s declarations.
 pub const JSONDEC_PREFIX: &str = "jsondec$";
 
-/// The `std/jsondec` generator that writes `fromJson`'s decoders, under its
+/// The `std/json/decoder` generator that writes `fromJson`'s decoders, under its
 /// reserved name. `fromJson<T>(s)` calls what it wrote for `T`.
 pub const JSON_DECODERS: &str = "jsondec$jsonDecoders";
 
@@ -1291,22 +1291,22 @@ pub enum Entries {
 pub const RUNTIME_SPEC: &str = "std/runtime";
 
 /// The raw-memory primitives.
-pub const MEM_SPEC: &str = "std/mem";
+pub const MEM_SPEC: &str = "std/runtime/memory";
 
 /// The logic's own types and definitions: a type it declares exists only in
 /// proofs ([`Program::logic_only`]).
 pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
-/// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
+/// runtime fence, `std/types/builtins`, which only the table `prelude::BUILT_IN`
+/// and `prelude::built_in_member` read, `std/types/array-protocols`, which only the
 /// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
 /// which no import names. [`documented`] leaves these modules out of the listings
 /// for readers.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
+        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/types/array-protocols"
     ) || spec.ends_with(".page")
 }
 
@@ -1467,7 +1467,7 @@ pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &d
     }
 }
 
-/// The reserved prefix of every `std/mem` declaration. The emitter lowers a call
+/// The reserved prefix of every `std/runtime/memory` declaration. The emitter lowers a call
 /// to one of them to one instruction, not a `call`.
 pub const MEM_PREFIX: &str = "mem$";
 
@@ -1521,7 +1521,7 @@ impl GenHost {
 pub enum RtWord {
     I32,
     I64,
-    /// An address, of the width `std/mem` declares.
+    /// An address, of the width `std/runtime/memory` declares.
     Addr,
 }
 
@@ -1657,15 +1657,15 @@ pub const TASK_SPEC: &str = "std/task";
 
 /// The modules whose state serves one instance and that no result shows: the run queue, and
 /// the open connections of the HTTP client.
-pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/httpclient"];
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client"];
 
 /// The worker instances, whose copies between memories need the primitives.
-pub const PAR_SPEC: &str = "std/par";
+pub const PAR_SPEC: &str = "std/parallel";
 
 /// The runs of a loop's turns on worker instances.
-pub const TURNS_SPEC: &str = "std/turns";
+pub const TURNS_SPEC: &str = "std/parallel/turns";
 
-/// `std/turns`' functions the emitter calls: how many turns a run has, open an image, a block
+/// `std/parallel/turns`' functions the emitter calls: how many turns a run has, open an image, a block
 /// of it, send it, take an answer in, end one, put the heap back, and end a program whose device
 /// ran no loop.
 pub const TURNS_CALLS: [&str; 8] = [
@@ -1694,9 +1694,9 @@ const WAITS: [&str; crate::prelude::HOST_OPS.len() + 1] = {
 };
 
 /// The allocators a program writes, and the regions that use them.
-pub const PLACES_SPEC: &str = "std/places";
+pub const PLACES_SPEC: &str = "std/allocators";
 
-/// `std/places`' functions the emitter and `region in` call: open and end a region, and what
+/// `std/allocators`' functions the emitter and `region in` call: open and end a region, and what
 /// `malloc` and `free` are in a program that links the module.
 pub const PLACES_PREFIX: &str = "places$";
 pub const PLACES_OPEN: &str = "places$open";
@@ -1814,7 +1814,7 @@ pub const RT_MODULES: &[RtModule] = &[
     // `fromJson`'s decoders: the reader, the path arithmetic, the scalar
     // decoders, and the generator that writes the typed half per target type.
     RtModule {
-        spec: "std/jsondec",
+        spec: "std/json/decoder",
         prefix: JSONDEC_PREFIX,
         desugared: &["fromJson"],
         always: false,
@@ -1832,7 +1832,7 @@ pub const RT_MODULES: &[RtModule] = &[
         entries: Entries::Every,
     },
     // `stringFromBytes` is an `intrinsic fn` here, beside its check
-    // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/mem`.
+    // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/runtime/memory`.
     //
     // `always`, because the runtime's `intStr` builds its digits with
     // `stringFromBytes`, the only route from bytes to a `String`, and the runtime
@@ -1850,7 +1850,7 @@ pub const RT_MODULES: &[RtModule] = &[
     // links the module too. Nearly every program links it, and only one that
     // writes a float takes its functions ([`FLOAT_STRS`]).
     RtModule {
-        spec: "std/num",
+        spec: "std/numbers",
         prefix: "num$",
         desugared: &["@str", "print"],
         always: false,
@@ -1889,7 +1889,7 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$waitFor",
         ]),
     },
-    // The runs of a loop's turns, in a program that links `std/kernels`.
+    // The runs of a loop's turns, in a program that links `std/gpu/kernels`.
     RtModule {
         spec: TURNS_SPEC,
         prefix: "turns$",
@@ -1937,7 +1937,7 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The file system, in a program that imports it.
     RtModule {
-        spec: "std/fs",
+        spec: "std/files",
         prefix: "fs$",
         desugared: &[],
         always: false,
@@ -1960,7 +1960,7 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[]),
     },
-    // The runtime, in every program. `std/mem` enters as `std/runtime`'s import;
+    // The runtime, in every program. `std/runtime/memory` enters as `std/runtime`'s import;
     // its row only names its prefix. The emitter's calls are [`RUNTIME_CALLS`],
     // whose rows carry their signatures.
     RtModule {
@@ -1988,7 +1988,7 @@ pub const PLAN_WITH: &str = "test$planWith";
 pub const PLAN_BEGIN: &str = "test$planBegin";
 pub const PLAN_TEXT: &str = "test$planText";
 
-/// The reserved spellings of `std/num`'s float formatters, one a width, reached from
+/// The reserved spellings of `std/numbers`'s float formatters, one a width, reached from
 /// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
 ///
 /// Not a route: a route renames a whole builtin, and only the float case of
@@ -2006,7 +2006,7 @@ const FLOAT_STRS: &[(&str, &[&str])] = &[(F64_STR, &["Float64"]), (F32_STR, &["F
 /// [`crate::trap::io`]'s `butf8` words.
 ///
 /// Not a route: the build of the `String` allocates and stays in the backend,
-/// behind `std/mem`'s fence. `the_string_check_is_std_texts` checks the spelling.
+/// behind `std/runtime/memory`'s fence. `the_string_check_is_std_texts` checks the spelling.
 pub const STRING_FAULT: &str = "text$stringFault";
 
 /// The functions a call of the builtin `name` may run, in their reserved
@@ -6170,7 +6170,7 @@ fn hold(
 /// Contract provenance. A generator is re-loaded as its own root, so a
 /// contract declared in it would carry `module: None` and its diagnostics would
 /// not say which library demanded it. Restamps each contract with its module's
-/// import specifier (`std/ui`, `./contract`), which a reader can type. Only the
+/// import specifier (`std/web/pages`, `./contract`), which a reader can type. Only the
 /// generator's private copy changes, after its check.
 fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<&str>) {
     let gen_dir = dir_of(gen_mod_key).to_string();
@@ -7488,7 +7488,7 @@ fn resolve_aliases(
         let imported = import_locals(&m.program);
         // Non-exported decl names. A parser-injected type is the same everywhere
         // and never renamed. An `extern fn` is a host-ABI contract emitted under
-        // its source spelling, even when several modules restate it (std/rpc's
+        // its source spelling, even when several modules restate it (std/web/rpc's
         // client stubs do). A global is never exported.
         let mut privates: Vec<&str> = decls(&m.program)
             .filter(|d| {
@@ -8547,9 +8547,9 @@ fn link(
         m.program.imports.retain(|_| kept.next().unwrap_or(true));
         m.import_targets.retain(|t| !unlinked.contains(t));
     }
-    // The keys of `std/order` and `std/option`, whose declarations the
+    // The keys of `std/sorting` and `std/option`, whose declarations the
     // compiler reads. The root's key may spell a file another way
-    // (`std/order.vyrn` run as the root of its own tests); only a root of that
+    // (`std/sorting.vyrn` run as the root of its own tests); only a root of that
     // file name pays the path lookup.
     let std_key = |spec: &str| {
         resolve_spec(spec, root_key, opts).ok().map(|k| {
@@ -8619,7 +8619,7 @@ fn link(
 
     // Names whose every declaration is a non-exported `extern fn` of one
     // signature, in two or more modules: one host-ABI contract restated per
-    // module (std/rpc plants `extern fn vyrnRpcCall` in every client stub).
+    // module (std/web/rpc plants `extern fn vyrnRpcCall` in every client stub).
     // Renaming would sever the ABI, so they neither clash nor take part in the
     // foreign-reference check, and the merge keeps one copy. Two signatures
     // are two contracts, which clash.
@@ -8907,7 +8907,7 @@ fn link(
     // `importer`. Every refusal of a qualified export asks this one function.
     let real_paths = std::cell::RefCell::new(HashMap::new());
     let admitted = |to: &[String], def_module: &str, m: &Module, (line, col)| {
-        // `foreign::expand` writes the import of `std/c`, at no line.
+        // `foreign::expand` writes the import of `std/runtime/c`, at no line.
         let author = author_of(m, line, col);
         line == 0 || admits(to, def_module, author, opts, &mut real_paths.borrow_mut())
     };
@@ -10493,7 +10493,7 @@ fn anys(m: &Module) -> impl Iterator<Item = &str> {
 
 /// Whether the module keyed `key`, whose imports are `imports`, holds
 /// bodies only the logic reads: std/logic, or a std module built on it,
-/// such as std/lawful. A load parses each such body, never gives it, so a
+/// such as std/logic/lawful-equality. A load parses each such body, never gives it, so a
 /// program pays for a logic module's bodies only where it imports it. The
 /// file name decides std/logic before the specifier allocates.
 fn logic_module(key: &str, imports: &[ImportDecl], opts: &LoadOptions) -> bool {
@@ -12001,8 +12001,8 @@ mod tests {
         );
         let root = r"\\?\D:\a\vyrn\std";
         assert_eq!(
-            import_specifier("", "D:/a/vyrn/std/lawful.vyrn", Some(root)),
-            "std/lawful"
+            import_specifier("", "D:/a/vyrn/std/logic/lawful-equality.vyrn", Some(root)),
+            "std/logic/lawful-equality"
         );
     }
 

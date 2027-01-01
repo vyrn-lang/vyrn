@@ -1,7 +1,7 @@
 // `==` here takes 0 and 2 for the same key, since `2 * 128` wraps to 0, so
 // it proves no `LawfulEq`.
-import { Ordered, Ring, Semiring } from "std/arith"
-import { LawfulEq } from "std/lawful"
+import { Ordered, Ring, Semiring } from "std/logic/arithmetic"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 type Key = { a: UInt8 }
 

@@ -1,0 +1,556 @@
+/// A device that runs one function over many indexes, and the CPU's threads as one.
+
+import { panic } from "std/assert"
+import { askElement, askHost, stepped } from "std/gpu/device-table"
+import { parallelMap, parallelRuns, workers } from "std/parallel"
+import { runOf, unrun } from "std/parallel/turns"
+
+/// A device that computes arrays by one function of an index or an element. Each
+/// device gives the same results.
+export protocol Kernels {
+    /// `f` of each index from 0 up to `n`, in order.
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>
+
+    /// `f` of each element of `xs`, in order.
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>
+
+    /// `xs` folded by `f` from `zero`: each run of 256 elements from its first,
+    /// then `zero` and those answers in order. So a rounding `f` gives one answer
+    /// on every device, and an associative `f` the fold of `xs`.
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// `fill` whose elements stay on the device, for its next kernels to read.
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>
+
+    /// `fill` that returns while the device runs: the program goes on, and `finish` gives the
+    /// elements. The CPU's threads, and a group of devices, are done when it returns.
+    fn start<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>
+
+    /// `xs` on the device, so each kernel that reads it finds it there.
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T>
+
+    /// `reduce` of an array on the device, which stays there.
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`, or
+    /// `await parallel i in dev.lanes(n)` if `dev` may be a GPU. A turn writes only
+    /// its own elements of an array from outside the loop, so the turns may run at once, and
+    /// the loop gives what it gives in order.
+    fn lanes(self, n: Int64) -> Turns where value.count == n
+}
+
+/// A device that multiplies matrices. A matrix is an array of its rows, one after another.
+export protocol Tensors: Kernels {
+    /// The product of `a`, whose rows have `inner` elements, and `b`, which has `inner` rows. Each
+    /// element of it is a sum of `inner` products that wraps to an `Int32`: up to 131,071 products
+    /// it never does.
+    fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32>
+}
+
+/// Stops the program if `a` and `b` are not matrices that can be multiplied.
+export to "std/gpu" fn checkSizes(a: Int64, b: Int64, inner: Int64) {
+    if inner < 1 || a % inner != 0 || b % inner != 0 {
+        panic("`matmul` of \{a} and \{b} elements: each count must be a multiple of \{inner}, the size they share")
+    }
+}
+
+/// How a device is attached to the machine: `"other"` if its driver does not say.
+export type DeviceKind = "discrete" | "integrated" | "virtual" | "software" | "other"
+
+/// What a device says of itself. It says nothing about what a kernel may use: the device's type
+/// does.
+export type DeviceInfo = {
+    /// The name its driver gives it.
+    export name: String,
+    export kind: DeviceKind,
+    /// The bytes of the largest array a kernel can read or return.
+    export largestArray: Int64,
+    /// The company that made it; `None` if std does not know its number.
+    export maker: Option<String>,
+    /// The driver and its version, as the driver writes them.
+    export driver: Option<String>,
+    /// A name that is the same after a restart, unless the card moved to another slot.
+    export id: Option<String>,
+    /// The bytes of its largest memory. An integrated device shares it with the CPU.
+    export memory: Option<Int64>,
+    /// The bytes of it the program may still take. Other programs change it.
+    export freeMemory: Option<Int64>,
+}
+
+/// The turns of a loop that may run at once: at most 2^31, so that an index computed from a
+/// turn's number does not wrap.
+export type Turns = { export count: Int64 where value <= 2147483648, jobs: Int64 }
+
+impl Lanes for Turns {
+    fn turns(self) -> Int64 where value <= 2147483648 && value == self.count {
+        return self.count
+    }
+
+    fn jobs(self) -> Int64 {
+        return self.jobs
+    }
+}
+
+/// `n` turns, on at most `jobs` threads, or on a device's lanes where `jobs` is below 0.
+export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count == n {
+    if n > 2147483648 {
+        panic("a loop has at most 2^31 turns")
+    }
+    return Turns { count: n, jobs: jobs }
+}
+
+/// Copies the elements of `xs` back if the device alone has them. Whether they are here.
+intrinsic fn arrayHome<T>(xs: Array<T>) -> Bool
+
+/// `arrayHome` for what only a kernel may do.
+intrinsic fn arrayHeld<T>(xs: Array<T>) -> Bool effects lane
+
+/// Element `i` of an array that the device alone has, once `askElement` was answered.
+intrinsic fn arrayElement<T>(xs: Array<T>, i: Int64) -> T
+
+/// How many elements `xs` has, here or on the device.
+intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
+
+/// Ends the device's hold of `xs`.
+intrinsic fn arrayForget<T>(xs: Array<T>)
+
+/// An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
+/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
+/// changes, so where its elements are shows in the time alone.
+export type DeviceArray<T> = { xs: Array<T> }
+
+// The words of a table about an array, and what they ask for (`gpu.h`).
+let goodAt = 11
+let askWhy = 4
+let askNext = 8
+let inMemory = 0
+let onDevice = 1
+
+/// Waits until the device has made `xs`, or with `inMemory` can give its elements at once. False if
+/// a lane failed a check or the device was lost.
+fn came<T>(xs: Array<T>, how: Int64) -> Bool {
+    // The elements of an array on the device alone have no length here.
+    while xs.length < arrayCount(xs) {
+        let answer = askHost(xs, askNext, how)
+        if answer[goodAt] == 0 {
+            return false
+        }
+        if !await stepped(answer) {
+            return true
+        }
+    }
+    return true
+}
+
+/// The elements of `xs`, which are in memory or come at once, and the end of the device's hold.
+fn taken<T>(xs: consume DeviceArray<T>) -> Array<T> {
+    if !arrayHome(xs.xs) {
+        lost()
+    }
+    arrayForget(xs.xs)
+    let mut rest = xs
+    let out = consume rest.xs
+    rest.xs = []
+    return out
+}
+
+/// The `n` elements a kernel makes of `xs`, once it is done. If it made none, the program ends with
+/// what a failed check prints, or with why the device did not run it.
+export to "std/gpu" fn finished<T>(xs: consume DeviceArray<T>, n: Int64) -> Array<T> {
+    if xs.length < n || !await came(xs.xs, inMemory) {
+        unrun(askHost(xs.xs, askWhy, 0))
+    }
+    return taken(xs)
+}
+
+/// [`finished`], with the elements left on the device.
+export to "std/gpu" fn stayed<T>(xs: consume DeviceArray<T>, n: Int64) -> DeviceArray<T> {
+    if xs.length < n || !await came(xs.xs, onDevice) {
+        unrun(askHost(xs.xs, askWhy, 0))
+    }
+    return xs
+}
+
+fn lost() {
+    panic("the device lost an array")
+}
+
+impl<T> Index for DeviceArray<T> {
+    fn at(read self, i: Int64) -> read T {
+        // An array on the device alone has no length here.
+        if i >= self.xs.length && !arrayHeld(self.xs) {
+            lost()
+        }
+        return self.xs[i]
+    }
+}
+
+impl<T> Length for DeviceArray<T> {
+    fn length(self) -> Int64 {
+        return arrayCount(self.xs)
+    }
+}
+
+impl<T> Copy for DeviceArray<T> {
+    fn copy(self) -> DeviceArray<T> {
+        if !arrayHome(self.xs) {
+            lost()
+        }
+        return DeviceArray { xs: self.xs.copy() }
+    }
+}
+
+impl<T> Owned for DeviceArray<T> {
+    fn release(consume self) {
+        arrayForget(self.xs)
+    }
+}
+
+impl<T> DeviceArray<T> {
+    /// Element `i`, which comes back by itself if the device alone has the array.
+    fn get(self, i: Int64) -> T {
+        let n = self.length
+        if i < 0 || i >= n {
+            panic("index \{i} is outside an array of \{n} elements")
+        }
+        let mut again = false
+        while self.xs.length < n {
+            let answer = askElement(self.xs, i, n, again)
+            if answer[goodAt] == 0 {
+                lost()
+            }
+            if !await stepped(answer) {
+                return arrayElement(self.xs, i)
+            }
+            again = true
+        }
+        return self.xs[i].copy()
+    }
+
+    /// The elements as an array of the program's, and the end of the device's hold.
+    fn toArray(consume self) -> Array<T> {
+        if !await came(self.xs, inMemory) {
+            lost()
+        }
+        return taken(self)
+    }
+}
+
+/// The elements a kernel computes since its `start`.
+export type Started<T> = { xs: DeviceArray<T> }
+
+impl<T> Started<T> {
+    /// The elements, once the kernel is done. If a lane failed a check, the program stops
+    /// here.
+    fn finish(consume self) -> Array<T> {
+        let mut rest = self
+        let n = rest.xs.length
+        return await finished(consume rest.xs, n)
+    }
+}
+
+/// The kernel whose elements are in `xs`, or will be.
+export to "std/gpu" fn started<T>(xs: consume DeviceArray<T>) -> Started<T> {
+    return Started { xs: xs }
+}
+
+/// The array whose elements a run left in `xs` or on the device.
+export to "std/gpu" fn deviceArray<T>(xs: consume Array<T>) -> DeviceArray<T> {
+    return DeviceArray { xs: xs }
+}
+
+/// Lets a turn of a `parallel` loop store element `i` of `xs` with no proof that no other
+/// turn does. The caller must find out after the loop, and drop `xs` if two did.
+intrinsic fn claim<T>(xs: Array<T>, i: Int64)
+
+/// An array for a `parallel` loop whose turns write elements the compiler cannot prove to
+/// be different ones: `out[to[i]] = x`. `take` then checks that no element was written
+/// twice. A turn may not read it.
+export type Claimed<T> = { xs: Array<T>, marks: Array<UInt8>, writes: Int64 }
+
+impl<T> Claimed<T> {
+    /// `n` elements, each `v` until one is written.
+    fn of(n: Int64, v: T) -> Claimed<T> {
+        let mut xs: Array<T> = []
+        let mut marks: Array<UInt8> = []
+        for i in 0..n {
+            xs.push(v.copy())
+            marks.push(0)
+        }
+        return Claimed { xs: xs, marks: marks, writes: 0 }
+    }
+
+    /// The elements, if none was written twice. Otherwise the program stops.
+    fn take(consume self) -> Array<T> {
+        // Each write marks its element, so with as many marks as writes each had its own.
+        let mut marked = 0
+        for m in self.marks {
+            marked += Int64(m)
+        }
+        if marked != self.writes {
+            panic("\{self.writes - marked} of \{self.writes} writes went to an element that was written before")
+        }
+        let mut rest = self
+        let xs = consume rest.xs
+        rest.xs = []
+        return xs
+    }
+}
+
+impl<T> IndexStore for Claimed<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        self.marks[i] = self.marks[i] | 1
+        self.writes += 1
+        claim(self.xs, i)
+        return self.xs[i]
+    }
+}
+
+/// How many elements a device folds in one run of `reduce`. The answer depends on
+/// it if `f` rounds.
+export fn reduceSize() -> Int64 {
+    return 256
+}
+
+/// Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+export fn reduceRuns<T>(xs: Array<T>, from: Int64, out: consume Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T> {
+    let mut runs = out
+    let mut at = from
+    while at < xs.length {
+        let mut run = xs[at].copy()
+        for i in 1..reduceSize() {
+            if at + i < xs.length {
+                run = f(run, xs[at + i])
+            }
+        }
+        runs.push(run)
+        at = at + reduceSize()
+    }
+    return runs
+}
+
+/// The answers of the runs folded by `f` from `zero`: what `reduce` answers.
+export fn reduceEnd<T>(runs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+    let mut out = zero.copy()
+    for x in runs {
+        out = f(out, x)
+    }
+    return out
+}
+
+/// The run of at most `reduceSize()` elements of `xs` from `at` on folded by `f`; it
+/// has two or more.
+fn someRun<T>(xs: DeviceArray<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = f(xs[at], xs[at + 1])
+    for i in 2..reduceSize() {
+        if at + i < xs.length {
+            run = f(run, xs[at + i])
+        }
+    }
+    return run
+}
+
+/// `xs` folded by `f` on `dev`, as `reduceRuns` and `reduceEnd` fold an array. No
+/// element of `xs` comes back: a last run of one element is folded there too.
+export to "std/gpu" fn reduceThere<T, D: Kernels>(dev: D, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T {
+    let full = xs.length / reduceSize() * reduceSize()
+    let runs = await dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
+    let out = reduceEnd(runs, zero, f)
+    let last: Array<T> = if xs.length - full == 0 {
+        []
+    } else if xs.length - full == 1 {
+        await dev.fill(1, i -> f(out, xs[full]))
+    } else {
+        await dev.fill(1, i -> f(out, someRun(xs, full, f)))
+    }
+    for x in consume last {
+        return x
+    }
+    return out
+}
+
+/// The run of `xs` from element `at` on folded by `f`, as `reduceRuns` folds it. A
+/// copy of a `T` may allocate, so the last run, which may hold one element, is the CPU's.
+export to "std/gpu" fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
+    let mut run = f(xs[at], xs[at + 1])
+    for i in 2..reduceSize() {
+        run = f(run, xs[at + i])
+    }
+    return run
+}
+
+/// A device that can share one kernel with others of its type. Each member is one of `Kernels`
+/// for all of `each` together, and gives what one of them would.
+export protocol Shares: Kernels {
+    fn startTogether<T>(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>
+    fn sendTogether<T>(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>
+    fn lanesTogether(each: Array<Self>, n: Int64) -> Turns where value.count == n
+}
+
+/// Devices of one type that run each kernel together. A faster one takes more of the lanes, and
+/// the results are those of one device.
+export type DeviceGroup<D: Shares> = { each: Array<D> }
+
+impl<D: Shares> DeviceGroup<D> {
+    fn of(each: Array<D> where value.length > 0) -> DeviceGroup<D> {
+        return DeviceGroup { each: each.copy() }
+    }
+
+    /// The devices in it.
+    fn devices(read self) -> Array<D> {
+        return self.each.copy()
+    }
+}
+
+impl<D: Shares> Kernels for DeviceGroup<D> {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return D.lanesTogether(self.each, n)
+    }
+
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
+        return await self.start(n, f).finish()
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
+        return self.send(await self.fill(n, f))
+    }
+
+    fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
+        return D.startTogether(self.each, n, f)
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return D.sendTogether(self.each, xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
+        return await reduceThere(self, xs, zero, f)
+    }
+
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
+        return await self.fill(xs.length, i -> f(xs[i]))
+    }
+
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
+        let full = xs.length / reduceSize()
+        let runs = await self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
+    }
+}
+
+/// The CPU as a device.
+export type Cpu = { count: Int64 }
+
+impl Cpu {
+    /// The CPU's threads: as many as the host runs jobs on, or one if the host runs no
+    /// jobs.
+    fn threads() -> Cpu {
+        let n = workers()
+        return Cpu { count: if n > 1 { n } else { 1 } }
+    }
+}
+
+/// `f` of each index from `from` up to `to`, in order.
+fn each<T>(from: Int64, to: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded + lane) -> Array<T> {
+    let mut out: Array<T> = []
+    if to > from {
+        out.reserve(to - from)
+    }
+    for i in from..to {
+        out.push(f(i))
+    }
+    return out
+}
+
+/// The elements of `runs`, in order; there are `n`.
+fn joined<T>(runs: consume Array<Array<T>>, n: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    if n > 0 {
+        out.reserve(n)
+    }
+    for run in consume runs {
+        for x in consume run {
+            out.push(x)
+        }
+    }
+    return out
+}
+
+/// The rows of the product of `a`, rows of `inner` elements, and `b`.
+fn rowsTimes(a: Array<Int8>, b: Array<Int8>, inner: Int64) -> Array<Int32> effects alloc + trap {
+    let columns = b.length / inner
+    let mut out: Array<Int32> = []
+    out.reserve(a.length / inner * columns)
+    for row in 0..a.length / inner {
+        let from = out.length
+        for column in 0..columns {
+            out.push(0)
+        }
+        for k in 0..inner {
+            let x = Int32(a[row * inner + k])
+            for column in 0..columns {
+                out[from + column] += x * Int32(b[k * columns + column])
+            }
+        }
+    }
+    return out
+}
+
+impl Tensors for Cpu {
+    fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32> {
+        if !arrayHome(a.xs) || !arrayHome(b.xs) {
+            lost()
+        }
+        checkSizes(a.length, b.length, inner)
+        let size = (a.length / inner / (self.count * 4) + 1) * inner
+        let parts = parallelRuns(a.xs, size, some -> rowsTimes(some, b.xs, inner))
+        return deviceArray(joined(parts, a.length / inner * (b.length / inner)))
+    }
+}
+
+// A thread takes a run of indexes at a time, four for each thread, so one that
+// ends early takes another. Only the elements a job reads are copied to it, so
+// `map` and `reduce` are no `fill` that captures `xs`.
+impl Kernels for Cpu {
+    fn lanes(self, n: Int64) -> Turns where value.count == n {
+        return turnsOf(n, self.count)
+    }
+
+    fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded + lane) -> Array<T> {
+        if self.count < 2 || n < 2 {
+            return each(0, n, f)
+        }
+        let size = n / (self.count * 4) + 1
+        let starts = each(0, (n - 1) / size + 1, k -> k * size)
+        return joined(parallelRuns(starts, 1, at -> each(at[0], if at[0] + size < n { at[0] + size } else { n }, f)), n)
+    }
+
+    fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects alloc + trap + unbounded + lane) -> Array<R> {
+        return parallelMap(xs, x -> f(x))
+    }
+
+    fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+        let size = (xs.length / (self.count * 4 * reduceSize()) + 1) * reduceSize()
+        let parts = parallelRuns(xs, size, some -> reduceRuns(some, 0, [], f))
+        return reduceEnd(joined(parts, xs.length / reduceSize() + 1), zero, f)
+    }
+
+    fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded + lane) -> DeviceArray<T> {
+        return deviceArray(self.fill(n, f))
+    }
+
+    fn start<T>(self, n: Int64, f: fn(Int64) -> T effects alloc + trap + unbounded + lane) -> Started<T> {
+        return started(self.keep(n, f))
+    }
+
+    fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
+        return deviceArray(xs)
+    }
+
+    fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+        if !arrayHome(xs.xs) {
+            lost()
+        }
+        return self.reduce(xs.xs, zero, f)
+    }
+}

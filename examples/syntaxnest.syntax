@@ -1,6 +1,6 @@
 // Brackets and sums as a grammar: a cycle of choices with no record on it, through
 // a rule that is its one reference and through a climb's operand, which
-// examples/syntaxnest.vyrn reads with std/syntax.
+// examples/syntaxnest.vyrn reads with std/generator/syntax.
 syntax Nest
 
 expect ^Expected(token=token)

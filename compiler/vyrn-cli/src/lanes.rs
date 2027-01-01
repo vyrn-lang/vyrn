@@ -19,7 +19,7 @@ pub enum Which {
     Worth,
     /// Every loop they can: a test's loops are short.
     All,
-    /// None, so the turns go to the workers of `std/par` as copies.
+    /// None, so the turns go to the workers of `std/parallel` as copies.
     None,
 }
 

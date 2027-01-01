@@ -1,9 +1,9 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { el, text, cls, attr, on, keyed, toHtmlString, Html, Attr, Id } from "std/html"
-import { htmlJson } from "std/htmljson"
-import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
-import { onInput, onMouse } from "std/event"
+import { htmlJson } from "std/html/json"
+import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/web/dom"
+import { onInput, onMouse } from "std/html/events"
 import { print } from "std/io"
 
 let mut count: Int64 = 0

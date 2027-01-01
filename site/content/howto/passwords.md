@@ -32,4 +32,4 @@ The output is different in each run, for example:
 Mhtp_w9v7dqiGZ9J3cxPi6xDCKXFIM3LQpb3Skhf7tU
 ```
 
-Compare a secret token with `timingSafeEqual` from [std/crypto](/docs/std/crypto.html). The time `==` takes depends on how many leading characters are right. For a hidden token in a form, see [std/csrf](/docs/std/csrf.html).
+Compare a secret token with `timingSafeEqual` from [std/crypto](/docs/std/crypto.html). The time `==` takes depends on how many leading characters are right. For a hidden token in a form, see [std/web/csrf](/docs/std/web/csrf.html).

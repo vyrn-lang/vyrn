@@ -7,7 +7,7 @@ order: 2
 
 ## Keep a value for a while {#cache}
 
-`std/redis` talks to Redis and Valkey. This function stores its result for a minute:
+`std/database/redis` talks to Redis and Valkey. This function stores its result for a minute:
 
 [cache](../../guide/cache.vyrn)
 

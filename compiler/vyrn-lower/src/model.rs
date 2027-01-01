@@ -1,5 +1,5 @@
 //! The model of a core body as the proofs read it: statements over slots,
-//! which `crate::bodyproof` writes as a `Step` of std/bodymodel, and the logic
+//! which `crate::bodyproof` writes as a `Step` of std/logic/body-model, and the logic
 //! kernel that checks what is said of it.
 //!
 //! The model reads a body whose names are integers of any width, `Bool`s,

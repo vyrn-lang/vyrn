@@ -1,4 +1,4 @@
-/* Windows and what a person does in them: the C of `std/window`. SDL 3 is opened at run time,
+/* Windows and what a person does in them: the C of `std/graphics/window`. SDL 3 is opened at run time,
    first from beside the program, so a build needs no SDL and a machine without one still runs
    every program that opens no window. All of it runs on the program's main thread, as every
    system asks of its windows. */
@@ -200,7 +200,7 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
         return false;
     }
     if (w->lent) {
-        g_why = "a renderer of `std/scene` shows its pictures in this window";
+        g_why = "a renderer of `std/graphics/scene` shows its pictures in this window";
         return false;
     }
     if (!w->renderer) {

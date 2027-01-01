@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { Database, sql, SqlConstraint, SqlError } from "std/sql"
-import { Sqlite } from "std/sqlite"
+import { Database, sql, SqlConstraint, SqlError } from "std/database/sql"
+import { Sqlite } from "std/database/sqlite"
 
 fn add(db: Sqlite, name: String, amount: Int64) -> Result<Int64, SqlError> {
     let change = sql"UPDATE accounts SET held = held + \{amount} WHERE name = \{name}"

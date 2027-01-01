@@ -1,2 +1,2 @@
 fn main() -> Int64 { let r: Result<Bool, FileError> = renameFile("a", "b") let s: Result<Bool, FileError> = fsyncFile("a") return 0 }
-import { FileError, renameFile, fsyncFile } from "std/fs"
+import { FileError, renameFile, fsyncFile } from "std/files"

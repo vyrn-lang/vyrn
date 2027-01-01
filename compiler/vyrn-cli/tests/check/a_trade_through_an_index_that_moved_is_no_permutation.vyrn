@@ -1,4 +1,4 @@
-import { perm } from "std/perm"
+import { perm } from "std/logic/permutations"
 
 /// The second store writes another place than the one read.
 fn astray(xs: modify Array<Int64>) -> Unit where perm(xs, old(xs)) {

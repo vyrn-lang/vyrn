@@ -144,7 +144,7 @@ fn the_schema_shows_the_forced_type() {
 }
 
 /// `lazy` is contextual, read only where a record field's type begins, so
-/// `std/ui`'s `lazy(..)` function and ordinary bindings keep the name.
+/// `std/web/pages`'s `lazy(..)` function and ordinary bindings keep the name.
 #[test]
 fn lazy_is_still_an_ordinary_identifier_everywhere_else() {
     let stdout = run(

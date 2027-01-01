@@ -1,7 +1,7 @@
 <script>
-import { Head, PageError, ParamQuery, notFound, paramQuery, stylesheet } from "std/ui"
+import { Head, PageError, ParamQuery, notFound, paramQuery, stylesheet } from "std/web/pages"
 import { ContentPage, Section } from "std/content"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { pageHeadWith } from "../../nav"
 import { areaChapters, chapterAt, chapterBlurb, chapterNumber, chapters, sectionBody, sectionSpecs, showsDemo } from "../../guide"
 import { Area, PageHeader, Shelf } from "../../shape"

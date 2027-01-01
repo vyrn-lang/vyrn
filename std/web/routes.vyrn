@@ -1,0 +1,1239 @@
+/// The REST projection: hand-written routes over the same
+/// procedures the derived RPC surface reflects on. A projection is opt-in,
+/// because a path like `GET /pastes/{id}` is API design that reflection cannot
+/// derive:
+///
+/// ```vyrn
+/// // pastes.http.vyrn
+/// import { http, Route, GET, POST } from "std/web/routes"
+/// import { recent, byId, create } from http("./pastes")
+///
+/// export fn routes() -> Array<Route> {
+///     return [GET(recent("/")), GET(byId("/{id}")), POST(create("/"))]
+/// }
+/// ```
+///
+/// The chain is value-level: every call takes a `Route` and returns a `Route`,
+/// so the type never widens. The pattern sits in the procedure's own parameter
+/// slot, whose generated type admits only the placeholders the input record has
+/// fields for, so `byId("/{ID}")` is a checker error at the call site. A generic
+/// `GET(pattern, proc)` could not do that: a type parameter cannot name a type to
+/// `fromJson`.
+
+import { Duration } from "std/time/duration"
+import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
+import { parseJson } from "std/json/reader"
+import { fieldsOf, hasField } from "std/json/decoder"
+import { fnv1a } from "std/hash"
+import { importBlock, procImports } from "std/generator/imports"
+import { CloseCode } from "std/web/http-messages"
+import { acceptOf } from "std/web/websocket-accept"
+import { HeaderValue, Request, Response } from "std/http"
+import { isFloatKind, isIntegerKind, join } from "std/generator/code"
+// A path segment is wire text and a placeholder binds a value: `httpMatch`
+// decodes on the way in, `httpFill` encodes on the way out, with the RFC 3986
+// alphabet `std/web/pages` uses.
+import { base64Encode, urlDecode, urlEncode } from "std/encoding"
+import { formatHttp, fromMillis } from "std/time"
+
+// A projection publishes the same procedures, so it applies the same rule.
+import { validateContract } from "std/web/rpc"
+
+// A projection re-exports each procedure under the declaration's own name; the
+// symbol map is the only record that the two are one, which a rename needs.
+import { Symbol, symbol, symbolMapFn } from "std/generator/symbol-map"
+import { panic, assert, assertEq } from "std/assert"
+
+/// What a mounted route runs: the request and the placeholder bindings. `None`
+/// declines, and `mount` tries the next group.
+export type Handler = fn(Request, Map<String, String>) -> Option<Response>
+
+/// A whole mounted subsystem, such as `rpcHandle` or a page router. A prefix
+/// binds no placeholders, so it takes only the request.
+export type Surface = fn(Request) -> Option<Response>
+
+/// Whether an `Err` payload is the absence this resource is named after. A
+/// `String`, because `Route` erases the procedure's error type.
+export type IsMissing = fn(String) -> Bool
+
+/// One route: a method, a full path pattern (base + sub-path), what runs, and
+/// the `derived` policy line the diagnostics quote. `prefix` marks a subsystem
+/// mounted under `pattern` and selects whether `mount` calls `run` or `whole`.
+/// `method` is `""` until a method constructor sets it; `mount` traps on that.
+///
+/// Two fn fields, not one plus an adapting closure: an adapter would allocate a
+/// capture block per subsystem and add a dispatch per request. The policy fields
+/// are flat rather than a nested record, so no `fn` value sits one record deeper.
+export type Route = {
+    method: String,
+    pattern: String,
+    prefix: Bool,
+    run: Handler,
+    whole: Surface,
+    derived: String,
+    // `Cache-Control: max-age=N` (`cacheFor`). Here and below, `None` leaves the
+    // handler's answer as it is.
+    maxAge: Option<Duration>,
+    // Whether to compute an `ETag` and answer conditionals with it (`etag`).
+    validator: Bool,
+    // The response field carrying epoch millis for `Last-Modified`.
+    modified: Option<String>,
+    // The `Vary` header this route forces.
+    varyOn: Option<String>,
+    // A success status that replaces the handler's (`status`).
+    ok: Option<Int64>,
+    // A `Location` template like `/pastes/{id}` (`createdAt`).
+    location: Option<String>,
+    // Which `Err` payloads mean 404 (`notFoundWhen`).
+    missing: IsMissing,
+}
+
+/// The unused callable of a path route or a prefix route; `prefix` decides which `mount` calls.
+fn httpNoRun(req: Request, ps: Map<String, String>) -> Option<Response> {
+    return None
+}
+
+fn httpNoWhole(req: Request) -> Option<Response> {
+    return None
+}
+
+/// The default `notFoundWhen`: nothing is an absence. Named, so a fresh `Route` holds a real `fn` value.
+fn httpNeverMissing(why: String) -> Bool {
+    return false
+}
+
+/// A route with no method yet; `pattern` is already base-qualified. Generated constructors call it.
+export to "./routes", "std/web/pages" fn httpRoute(pattern: String, run: Handler, derived: String) -> Route {
+    return Route {
+        method: "",
+        pattern: httpTidy(pattern),
+        prefix: false,
+        run: run.copy(),
+        whole: httpNoWhole,
+        derived: derived.copy(),
+        maxAge: None,
+        validator: false,
+        modified: None,
+        varyOn: None,
+        ok: None,
+        location: None,
+        missing: httpNeverMissing,
+    }
+}
+
+/// `/pastes/` => `/pastes`, `//` => `/`. Base and sub-path are concatenated, so
+/// `GET(recent("/"))` would otherwise mount `/pastes/`.
+fn httpTidy(pattern: String) -> String {
+    if pattern == "" {
+        return "/"
+    }
+    if pattern.endsWith("/") && pattern != "/" {
+        return pattern.substring(0, pattern.byteLength - 1)
+    }
+    return pattern.copy()
+}
+
+/// Sets the route's method; `POST`, `PUT`, `PATCH` and `DELETE` are the same
+/// with their verb. Uppercase, because the five verbs are HTTP's own spelling.
+export fn GET(r: consume Route) -> Route {
+    return httpWithMethod(r, "GET")
+}
+
+export fn POST(r: consume Route) -> Route {
+    return httpWithMethod(r, "POST")
+}
+
+export fn PUT(r: consume Route) -> Route {
+    return httpWithMethod(r, "PUT")
+}
+
+export fn PATCH(r: consume Route) -> Route {
+    return httpWithMethod(r, "PATCH")
+}
+
+export fn DELETE(r: consume Route) -> Route {
+    return httpWithMethod(r, "DELETE")
+}
+
+fn httpWithMethod(r: consume Route, method: String) -> Route {
+    let mut out = r
+    out.method = method.copy()
+    out.derived = method + " " + out.pattern + " " + out.derived
+    return out
+}
+
+/// A whole subsystem mounted under `prefix`, such as the RPC surface or a page
+/// router, in the `handle` shape.
+export fn surface(prefix: String, run: consume Surface) -> Route {
+    let mut out = httpRoute(prefix, httpNoRun, "* " + prefix + " (surface)")
+    out.method = "*"
+    out.prefix = true
+    out.whole = run
+    return out
+}
+
+/// The route policy. Every method is `Route -> Route`, so the chain stays one
+/// nominal value to the checker:
+///
+/// ```vyrn
+/// GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().notFoundWhen(why -> why == "no such user")
+/// ```
+impl Route {
+    /// `Cache-Control: max-age=N` on a successful answer. Neither `public`, which
+    /// would let a shared cache store a credentialed response (RFC 9111 section
+    /// 3.5), nor `private`, which would stop a CDN caching the anonymous GET.
+    fn cacheFor(consume self, time: Duration) -> Route {
+        let mut out = self
+        out.maxAge = Some(time.copy())
+        out.derived = out.derived + " max-age=\{time.toSeconds()}"
+        return out
+    }
+
+    /// A strong `ETag`, and `If-None-Match` answered with 304. The tag is
+    /// `FNV-1a-64(contentType + "\n" + body)` in hex: the representation, so two
+    /// `Vary` variants differ, and content only, so every process emits the same
+    /// tag. A 64-bit collision serves a 304 for content the client lacks.
+    fn etag(consume self) -> Route {
+        let mut out = self
+        out.validator = true
+        out.derived = out.derived + " etag"
+        return out
+    }
+
+    /// `Last-Modified` from the named epoch-millis field, and `If-Modified-Since`
+    /// answered with 304. A missing field writes no header rather than trapping.
+    fn lastModified(consume self, field: String) -> Route {
+        let mut out = self
+        out.modified = Some(field.copy())
+        out.derived = out.derived + " last-modified=" + field
+        return out
+    }
+
+    /// The `Vary` header, in place of the handler's.
+    fn vary(consume self, headers: String) -> Route {
+        let mut out = self
+        out.varyOn = Some(headers.copy())
+        out.derived = out.derived + " vary=" + headers
+        return out
+    }
+
+    /// The status a successful answer carries, such as 202. An error keeps its
+    /// own status.
+    fn status(consume self, code: Int64) -> Route {
+        let mut out = self
+        out.ok = Some(code)
+        out.derived = out.derived + " status=\{code}"
+        return out
+    }
+
+    /// `201 Created` with a `Location` built from the response: `"/pastes/{id}"`
+    /// takes `{id}` from the created object's `id` field. A template, because a
+    /// closure over the output type would make `Route` generic. An unknown
+    /// `{name}` stays verbatim in the URL.
+    fn createdAt(consume self, template: String) -> Route {
+        let mut out = self
+        out.location = Some(template.copy())
+        out.derived = out.derived + " created-at=" + template
+        return out
+    }
+
+    /// Which `Err` payloads are an absence: `.notFoundWhen(|why| why == "no such
+    /// paste")` makes that error a 404, and every other `Err` stays a 200.
+    fn notFoundWhen(consume self, isMissing: IsMissing) -> Route {
+        let mut out = self
+        out.missing = isMissing.copy()
+        out.derived = out.derived + " not-found-when"
+        return out
+    }
+}
+
+/// Opens the stream a mounted feed answers with, and hands it to the server.
+/// `std/web/live-routes` makes one of a feed, so a program that streams nothing loads no
+/// module that does.
+export type Opens = fn(Request, Map<String, String>, Int64)
+
+/// A mounted event stream. Not a `Route`: each policy of a `Route` describes a
+/// response that exists all at once, and one meaningless to a transport is
+/// absent from it.
+export type Live = {
+    pattern: String,
+    opens: Opens,
+    // `retry: N`, written before the first frame (`retryAfter`).
+    retry: Option<Duration>,
+    // Whether `Last-Event-ID` seeds the producer (`resumable`).
+    resume: Bool,
+    export derived: String,
+}
+
+/// An event stream at `pattern`, which `opens` starts; `std/web/live-routes`'s `sse` is the
+/// one to call. The pattern is an argument: a feed takes the request, not a
+/// record, so there are no fields to check the placeholders against.
+export fn httpEvents(pattern: String, opens: consume Opens) -> Live {
+    return Live {
+        pattern: httpTidy(pattern),
+        opens: opens,
+        retry: None,
+        resume: false,
+        derived: "SSE " + httpTidy(pattern),
+    }
+}
+
+/// A stream's policy. No `keepAlive`: a pull producer with nothing to say ends
+/// rather than idling.
+impl Live {
+    /// `retry: N` before the first frame. A producer cannot say "nothing yet",
+    /// so a feed that catches up ends and the client returns `time` later: this is
+    /// the poll interval.
+    fn retryAfter(consume self, time: Duration) -> Live {
+        let mut out = self
+        out.retry = Some(time.copy())
+        out.derived = out.derived + " retry=\{time.toMillis()}"
+        return out
+    }
+
+    /// `Last-Event-ID` becomes the producer's seed, so the feed resumes where the
+    /// client left off. Write the cursor as each frame's `id`. Without
+    /// it the seed is `0`.
+    fn resumable(consume self) -> Live {
+        let mut out = self
+        out.resume = true
+        out.derived = out.derived + " resumable"
+        return out
+    }
+}
+
+/// One SSE frame: `id:`, `event:`, the `data:` lines and the closing blank line.
+/// An empty `id` or `name` writes no field. CR, LF and CRLF all end a line, so no
+/// argument may end one: `data` splits at every break into further `data:`
+/// lines, and `id` and `name` lose their CR, LF and NUL bytes, so an untrusted id
+/// cannot inject an event, and a browser keeps the id: it drops one that holds a NUL.
+export fn event(id: String, name: String, data: String) -> String {
+    let mut out = ""
+    let safeId = sseOneLine(id)
+    if safeId != "" {
+        out = out + "id: " + safeId + "\n"
+    }
+    let safeName = sseOneLine(name)
+    if safeName != "" {
+        out = out + "event: " + safeName + "\n"
+    }
+    let flat = data.replace("\r\n", "\n").replace("\r", "\n")
+    return out + "data: " + String.join(flat.split("\n"), "\ndata: ") + "\n\n"
+}
+
+/// `s` without CR and LF; see [`event`].
+fn sseOneLine(s: String) -> String {
+    let mut out: Array<UInt8> = []
+    for b in bytes(s) {
+        if b != '\r' && b != '\n' && b != 0 {
+            out.push(b)
+        }
+    }
+    return String.fromBytesOr(out, "")
+}
+
+/// A mounted WebSocket; not a `Route`. `std/web/server` asks a client that is silent
+/// for 30 seconds for a sign of life.
+export type SocketRoute = {
+    pattern: String,
+    opens: Opens,
+    // The close code the server sends when the function returns (`closeCode`); 1000 is
+    // normal closure.
+    closing: CloseCode,
+    // Echoed as `Sec-WebSocket-Protocol` only when the client offered it
+    // (`subprotocol`).
+    subproto: Option<String>,
+    // The largest payload per frame; longer ones fragment (`maxFrame`).
+    fragment: Option<Int64>,
+    export derived: String,
+}
+
+/// A WebSocket at `pattern`, which `opens` starts; `std/web/live-routes`'s `ws` is the one
+/// to call.
+export fn httpSocket(pattern: String, opens: consume Opens) -> SocketRoute {
+    return SocketRoute {
+        pattern: httpTidy(pattern),
+        opens: opens,
+        closing: 1000,
+        subproto: None,
+        fragment: None,
+        derived: "WS " + httpTidy(pattern),
+    }
+}
+
+/// A socket's policy.
+impl SocketRoute {
+    fn closeCode(consume self, code: CloseCode) -> SocketRoute {
+        let mut out = self
+        out.closing = code
+        out.derived = out.derived + " close=\{code}"
+        return out
+    }
+
+    fn subprotocol(consume self, name: String) -> SocketRoute {
+        let mut out = self
+        out.subproto = Some(name.copy())
+        out.derived = out.derived + " subprotocol=" + name
+        return out
+    }
+
+    fn maxFrame(consume self, size: Int64 where value > 0) -> SocketRoute {
+        let mut out = self
+        out.fragment = Some(size)
+        out.derived = out.derived + " max-frame=\{size}"
+        return out
+    }
+}
+
+/// The handshake response, with the producer handed to the host. A bad upgrade
+/// answers 426 for another version and 400 otherwise. A 101's `body` carries
+/// the close code and the fragment limit for the host, which writes none of it.
+fn httpOpenSocket(w: SocketRoute, req: Request, ps: Map<String, String>) -> Response {
+    if httpHeader(req, "sec-websocket-version") != "13" {
+        return Response.text(426, "text/plain", "this endpoint speaks WebSocket version 13").with("Sec-WebSocket-Version", "13")
+    }
+    let key = httpHeader(req, "sec-websocket-key")
+    if !(key =~ "[A-Za-z0-9+/]{22}==") || httpHasToken(httpHeader(req, "upgrade"), "websocket") == false || httpHasToken(httpHeader(req, "connection"), "upgrade") == false {
+        return Response.text(400, "text/plain", "not a WebSocket upgrade")
+    }
+    let accept = acceptOf(key)
+    let mut answer = Response.text(101, "", "\{w.closing} \{w.fragment ?? 0}")
+    .with("Upgrade", "websocket")
+    .with("Connection", "Upgrade")
+    .with("Sec-WebSocket-Accept", accept)
+    // The echo is the client's own spelling of the offered token: a client
+    // fails a handshake selecting a subprotocol it did not send (section 4.2.2).
+    if let Some(name) = w.subproto {
+        let offered = httpTokenAsOffered(httpHeader(req, "sec-websocket-protocol"), name)
+        if offered != "" {
+            answer = answer.with("Sec-WebSocket-Protocol", offered)
+        }
+    }
+    httpStart(w.opens, req, ps, 0)
+    return answer
+}
+
+/// The client's spelling of `token` in the comma-separated header `value`, or "".
+/// Matches case-insensitively (RFC 9110 section 7.6.1); see `httpOpenSocket`.
+fn httpTokenAsOffered(value: String, token: String) -> String {
+    for part in value.split(",") {
+        let t = part.trimAscii()
+        if t.toAsciiLower() == token.toAsciiLower() {
+            return t.copy()
+        }
+    }
+    return ""
+}
+
+/// Whether a comma-separated header value lists `token`, case-insensitively.
+fn httpHasToken(value: String, token: String) -> Bool {
+    return httpTokenAsOffered(value, token) != ""
+}
+
+/// The route a socket shadows, for the mount audit.
+fn httpSocketRoute(w: SocketRoute) -> Route {
+    return httpRoute(w.pattern, httpNoRun, w.derived)
+}
+
+fn httpSocketMatch(w: SocketRoute, req: Request) -> Option<Map<String, String>> {
+    if req.method != "GET" {
+        return None
+    }
+    return httpMatch(httpWithMethod(httpSocketRoute(w), "GET"), req)
+}
+
+/// The route a stream shadows, for the mount audit.
+fn httpLiveRoute(l: Live) -> Route {
+    return httpRoute(l.pattern, httpNoRun, l.derived)
+}
+
+/// Hands the producer to the host and answers with the header block. The host
+/// pulls, writes, and closes on the first failed write, which is the disconnect
+/// signal. The `body` is the prologue written before the first frame.
+fn httpOpen(l: Live, req: Request, ps: Map<String, String>) -> Response {
+    let seed = if l.resume { httpLastEventId(req) } else { 0 }
+    httpStart(l.opens, req, ps, seed)
+    let prologue = match l.retry {
+        Some(time) => "retry: \{time.toMillis()}\n\n",
+        None => "",
+    }
+    return Response.text(200, "text/event-stream", prologue)
+}
+
+/// Calls the stored opener; a `fn` value is called only through a parameter.
+fn httpStart(f: Opens, req: Request, ps: Map<String, String>, seed: Int64) {
+    f(req, ps, seed)
+}
+
+/// The cursor a reconnecting client resumes from; absent or non-integer reads as `0`.
+fn httpLastEventId(req: Request) -> Int64 {
+    return match Int64.parse(httpHeader(req, "last-event-id")) {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+/// Resolves `req` against the mounted groups, in order; the first match wins.
+/// A route that an earlier group, stream or socket already answers traps.
+/// The audit runs once per process, so `vyrn serve` reports it at startup; an
+/// app that changes its groups between requests is outside it. Streams and
+/// sockets are separate lists, because Vyrn has no sum over two record types.
+export fn mount(req: Request, groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> Option<Response> {
+    httpCheckMount(groups, live, sockets)
+    // A malformed escape is a fault in the request: 400, as `httpOpenSocket`
+    // answers an unreadable upgrade. Checked once, before every route.
+    if httpIsUrl(req.path) == false {
+        return Some(Response.text(400, "text/plain", "the request path is not percent-encoded text"))
+    }
+    for w in sockets {
+        if let Some(ps) = httpSocketMatch(w, req) {
+            return Some(httpOpenSocket(w, req, ps))
+        }
+    }
+    // Streams resolve before the buffered groups: a stream's path is exact, and
+    // a pattern like `/pastes/{id}` would swallow it.
+    for l in live {
+        if let Some(ps) = httpLiveMatch(l, req) {
+            return Some(httpOpen(l, req, ps))
+        }
+    }
+    for g in groups {
+        for r in g {
+            if let Some(ps) = httpMatch(r, req) {
+                let answer = if r.prefix { httpInvokeWhole(r.whole, req) } else { httpInvoke(r.run, req, ps) }
+                // A consuming match: `if let` would leave the `Option`'s box
+                // without an owner, one leak per answered request.
+                match consume answer {
+                    Some(resp) => { return Some(httpApply(r, req, resp)) }
+                    None => {}
+                }
+            }
+        }
+    }
+    return None
+}
+
+/// Calls a stored handler; a `fn` value is called only through a parameter.
+fn httpInvoke(h: Handler, req: Request, ps: Map<String, String>) -> Option<Response> {
+    return h(req, ps)
+}
+
+fn httpInvokeWhole(h: Surface, req: Request) -> Option<Response> {
+    return h(req)
+}
+
+// A policy applies in `mount`, the one place that holds the route, the request
+// and the response at once, so no combinator captures anything.
+
+fn httpApply(r: Route, req: Request, resp: consume Response) -> Response {
+    // A mounted subsystem owns its headers and caching.
+    if r.prefix {
+        return resp
+    }
+    // Edited rather than rebuilt, so the body is not copied.
+    let mut answered = httpMapMissing(r, resp)
+    // An error answer is not a representation: no cache headers, no validators.
+    if answered.status >= 300 {
+        return answered
+    }
+    let tag = if r.validator { httpEtag(answered.contentType, answered.body) } else { "" }
+    let stamp = match r.modified {
+        Some(field) => httpStamp(answered.bodyText() ?? "", field),
+        None => "",
+    }
+    let loc = match r.location {
+        Some(template) => httpFill(template, answered.bodyText() ?? ""),
+        None => "",
+    }
+    answered = httpHeaders(answered, r, tag, stamp, loc)
+    // RFC 9110 section 15.4.5: a 304 keeps the validators and `Cache-Control`
+    // and drops the content and its media type.
+    if httpFresh(req, tag, stamp) {
+        answered.status = 304
+        answered.contentType = HeaderValue("")
+        answered.body = []
+        return answered
+    }
+    answered.status = httpStatus(r, answered.status, loc)
+    return answered
+}
+
+/// An explicit `status` wins over `createdAt`'s 201; with neither, the handler's status stands.
+fn httpStatus(r: Route, given: Int64, loc: String) -> Int64 {
+    return r.ok ?? if loc != "" { 201 } else { given }
+}
+
+/// `resp` with the header lines the route's policy states, each in place of
+/// the handler's line of that name.
+fn httpHeaders(resp: consume Response, r: Route, tag: String, stamp: String, loc: String) -> Response {
+    let mut out = resp
+    if let Some(headers) = r.varyOn {
+        out = out.set("Vary", headers)
+    }
+    if let Some(time) = r.maxAge {
+        out = out.set("Cache-Control", "max-age=\{time.toSeconds()}")
+    }
+    if tag != "" {
+        out = out.set("ETag", tag)
+    }
+    if stamp != "" {
+        out = out.set("Last-Modified", stamp)
+    }
+    if loc != "" {
+        out = out.set("Location", loc)
+    }
+    return out
+}
+
+/// The strong validator; see `etag`.
+fn httpEtag(contentType: String, body: Array<UInt8>) -> String {
+    let mut all = bytes(contentType + "\n")
+    all.append(body.copy())
+    return "\"" + String.toHex(fnv1a(all)) + "\""
+}
+
+/// Whether the request already holds this answer. When `If-None-Match` is
+/// present, `If-Modified-Since` is ignored (RFC 9110 section 13.1.3).
+fn httpFresh(req: Request, tag: String, stamp: String) -> Bool {
+    let inm = httpHeader(req, "if-none-match")
+    if inm != "" {
+        return tag != "" && httpAnyMatch(inm, tag)
+    }
+    if stamp == "" {
+        return false
+    }
+    // Exact equality: a date comparison needs an HTTP-date parser. A missed 304
+    // costs bytes; a wrong one costs correctness.
+    return httpHeader(req, "if-modified-since") == stamp
+}
+
+/// One request header, `""` when absent. Names arrive lowercased.
+fn httpHeader(req: Request, name: String) -> String {
+    return match req.headers[name] {
+        Some(v) => v.copy(),
+        None => "",
+    }
+}
+
+/// Whether an `If-None-Match` value names `tag`: `*`, or a list compared weakly
+/// (RFC 9110 section 8.8.3.2), so `W/"..."` still matches.
+fn httpAnyMatch(field: String, tag: String) -> Bool {
+    if field.trimAscii() == "*" {
+        return true
+    }
+    for one in field.split(",") {
+        if httpUnweak(one.trimAscii()) == httpUnweak(tag) {
+            return true
+        }
+    }
+    return false
+}
+
+fn httpUnweak(t: String) -> String {
+    return if t.startsWith("W/") { t.substring(2, t.byteLength) } else { t.copy() }
+}
+
+/// A 200 whose `Err(why)` the route calls an absence becomes a 404.
+fn httpMapMissing(r: Route, resp: consume Response) -> Response {
+    if resp.status != 200 {
+        return resp
+    }
+    return match httpErrOf(resp.bodyText() ?? "") {
+        Some(why) => httpMaybe404(r, resp, why),
+        None => resp,
+    }
+}
+
+fn httpMaybe404(r: Route, resp: consume Response, why: String) -> Response {
+    if httpAsk(r.missing, why) == false {
+        return resp
+    }
+    // The body stays as the codec wrote it; only the status changes.
+    let mut out = resp
+    out.status = 404
+    return out
+}
+
+/// Calls the stored predicate; a `fn` value is called only through a parameter.
+fn httpAsk(isMissing: IsMissing, why: String) -> Bool {
+    return isMissing(why)
+}
+
+/// The `Err` payload of a body encoding a `Result` (`{"Err": "..."}`),
+/// `None` otherwise. A record whose one field is a string named `Err` reads as an
+/// error too; the ambiguity is the wire form's.
+fn httpErrOf(body: String) -> Option<String> {
+    return match httpSingle(body, "Err") {
+        Some(v) => httpStrOf(v),
+        None => None,
+    }
+}
+
+fn httpStrOf(v: Json) -> Option<String> {
+    return match v {
+        JStr(s) => Some(s.copy()),
+        JNum(n) => None,
+        JBool(b) => None,
+        JNull => None,
+        JArr(xs) => None,
+        JObj(fs) => None,
+    }
+}
+
+/// The value of a single-field object with key `key`, `None` otherwise.
+fn httpSingle(body: String, key: String) -> Option<Json> {
+    return match parseJson(body) {
+        Ok(j) => httpSingleOf(j, key),
+        Err(e) => None,
+    }
+}
+
+fn httpSingleOf(j: Json, key: String) -> Option<Json> {
+    let fs = fieldsOf(j)
+    if fs.length != 1 {
+        return None
+    }
+    // An owned copy: lending the element would pin the caller's parsed document.
+    if fs[0].key == key {
+        return Some(fs[0].value.copy())
+    }
+    return None
+}
+
+/// The fields a `Location` template and `Last-Modified` read: the body's, or the
+/// payload's when the procedure returned `Ok(value)`.
+fn httpPayload(body: String) -> Array<JsonField> {
+    return match httpSingle(body, "Ok") {
+        Some(inner) => fieldsOf(inner),
+        None => httpBodyFields(body),
+    }
+}
+
+fn httpScalar(body: String, key: String) -> String {
+    for f in httpPayload(body) {
+        if f.key == key {
+            return httpText(f.value)
+        }
+    }
+    return ""
+}
+
+fn httpText(v: Json) -> String {
+    return match v {
+        JStr(s) => s.copy(),
+        JNum(n) => n.toString(),
+        JBool(b) => b.toString(),
+        JNull => "",
+        JArr(xs) => "",
+        JObj(fs) => "",
+    }
+}
+
+/// `"/pastes/{id}"` with each `{name}` replaced by that payload field,
+/// `urlEncode`d: `/tags/{name}` over `a/b` writes `/tags/a%2Fb`, and an already
+/// encoded value is encoded again. An unknown name stays verbatim.
+fn httpFill(template: String, body: String) -> String {
+    let mut out = template.copy()
+    for f in httpPayload(body) {
+        out = out.replace("{" + f.key + "}", urlEncode(httpText(f.value)))
+    }
+    return out
+}
+
+/// The `Last-Modified` value from the named epoch-millis field; `""` when it is
+/// absent, non-numeric or negative.
+fn httpStamp(body: String, field: String) -> String {
+    return match Int64.parse(httpScalar(body, field)) {
+        Some(ms) => if ms < 0 { "" } else { formatHttp(fromMillis(ms)) },
+        None => "",
+    }
+}
+
+fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
+    if r.method != "*" && r.method != req.method {
+        return None
+    }
+    let path = httpPathOnly(req.path)
+    if r.prefix {
+        let under = r.pattern == "/" || path == r.pattern || path.startsWith(r.pattern + "/")
+        return if under { Some([:]) } else { None }
+    }
+    let pat = r.pattern.split("/")
+    let got = path.split("/")
+    if pat.length != got.length {
+        return None
+    }
+    let mut ps: Map<String, String> = [:]
+    let mut i = 0
+    while i < pat.length {
+        if httpIsPlaceholder(pat[i]) {
+            // The one place a segment becomes a value. `mount` has refused a
+            // path that does not decode, so the `else` only stops another caller
+            // binding wire bytes.
+            if let Some(v) = urlDecode(got[i]) {
+                ps[httpPlaceholderName(pat[i])] = v
+            } else {
+                return None
+            }
+        } else {
+            // A literal segment compares as written; `/%6Eotes` is not `/notes`.
+            if pat[i] != got[i] {
+                return None
+            }
+        }
+        i = i + 1
+    }
+    return Some(ps)
+}
+
+/// Whether the path, without its query, decodes. The query has its own
+/// alphabet, and nothing here decodes it.
+fn httpIsUrl(path: String) -> Bool {
+    return match urlDecode(httpPathOnly(path)) {
+        Some(decoded) => true,
+        None => false,
+    }
+}
+
+/// The request path without its query string.
+fn httpPathOnly(path: String) -> String {
+    return match path.indexOf("?") {
+        Some(i) => path.substring(0, i),
+        None => path.copy(),
+    }
+}
+
+fn httpIsPlaceholder(seg: String) -> Bool {
+    return seg.startsWith("{") && seg.endsWith("}")
+}
+
+fn httpPlaceholderName(seg: String) -> String {
+    return seg.substring(1, seg.byteLength - 1)
+}
+
+/// The bindings if `req` is a GET at this stream's pattern.
+fn httpLiveMatch(l: Live, req: Request) -> Option<Map<String, String>> {
+    if req.method != "GET" {
+        return None
+    }
+    return httpMatch(httpWithMethod(httpLiveRoute(l), "GET"), req)
+}
+
+/// Whether the mount audit passed in this process (module state). A
+/// failing audit panics on every call.
+let mut httpMountAudited = false
+
+/// Traps on a route that never got a method or that an earlier mount already answers.
+fn httpCheckMount(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) {
+    if httpMountAudited {
+        return
+    }
+    // Sockets and streams resolve first, so only they can shadow another list.
+    for w in sockets {
+        let a = httpWithMethod(httpSocketRoute(w), "GET")
+        for l in live {
+            if httpSubsumes(a, httpWithMethod(httpLiveRoute(l), "GET")) {
+                panic("mount: the stream route " + l.pattern + " (" + l.derived + ") is unreachable \u{2014} the socket " + w.pattern + " already answers it")
+            }
+        }
+        for g in groups {
+            for b in g {
+                if httpSubsumes(a, b) {
+                    panic("mount: " + b.method + " " + b.pattern + " (" + b.derived + ") is unreachable \u{2014} the socket " + w.pattern + " already answers it")
+                }
+            }
+        }
+    }
+    for l in live {
+        let a = httpWithMethod(httpLiveRoute(l), "GET")
+        for g in groups {
+            for b in g {
+                if httpSubsumes(a, b) {
+                    panic("mount: " + b.method + " " + b.pattern + " (" + b.derived + ") is unreachable \u{2014} the stream route " + l.pattern + " already answers it")
+                }
+            }
+        }
+    }
+    // Within one list the first match wins too, so a later duplicate is dead.
+    let mut si = 0
+    while si < sockets.length {
+        let a = httpWithMethod(httpSocketRoute(sockets[si]), "GET")
+        let mut sj = si + 1
+        while sj < sockets.length {
+            let msg = httpSelfShadow(
+                a,
+                httpWithMethod(httpSocketRoute(sockets[sj]), "GET"),
+                "the stream " + sockets[si].pattern + " (" + sockets[si].derived + ")",
+                "the stream " + sockets[sj].pattern + " (" + sockets[sj].derived + ")",
+            )
+            if msg != "" {
+                panic(msg)
+            }
+            sj = sj + 1
+        }
+        si = si + 1
+    }
+    let mut li = 0
+    while li < live.length {
+        let a = httpWithMethod(httpLiveRoute(live[li]), "GET")
+        let mut lj = li + 1
+        while lj < live.length {
+            let msg = httpSelfShadow(
+                a,
+                httpWithMethod(httpLiveRoute(live[lj]), "GET"),
+                "the stream route " + live[li].pattern + " (" + live[li].derived + ")",
+                "the stream route " + live[lj].pattern + " (" + live[lj].derived + ")",
+            )
+            if msg != "" {
+                panic(msg)
+            }
+            lj = lj + 1
+        }
+        li = li + 1
+    }
+    let mut gi = 0
+    for g in groups {
+        for r in g {
+            if r.method == "" {
+                panic("mount: route `" + r.pattern + "` (" + r.derived + ") has no method \u{2014} wrap it in GET(..)/POST(..)/PUT(..)/PATCH(..)/DELETE(..)")
+            }
+        }
+        let mut gj = 0
+        for earlier in groups {
+            if gj < gi {
+                for a in earlier {
+                    for b in g {
+                        if httpSubsumes(a, b) {
+                            panic("mount: " + b.method + " " + b.pattern + " (group " + gi.toString() + ", " + b.derived + ") is unreachable \u{2014} " + a.method + " " + a.pattern + " (group " + gj.toString() + ") already answers it")
+                        }
+                    }
+                }
+            }
+            gj = gj + 1
+        }
+        gi = gi + 1
+    }
+    httpMountAudited = true
+}
+
+/// The shadowing message when `a` answers everything `b` matches within one list; "" otherwise.
+fn httpSelfShadow(a: Route, b: Route, aDesc: String, bDesc: String) -> String {
+    if httpSubsumes(a, b) == false {
+        return ""
+    }
+    return "mount: " + bDesc + " is unreachable \u{2014} " + aDesc + " already answers it"
+}
+
+/// Whether `a` matches every path `b` does. Reports only containment it can
+/// prove, because a false startup trap is worse than a missed shadow.
+fn httpSubsumes(a: Route, b: Route) -> Bool {
+    if a.method != "*" && a.method != b.method {
+        return false
+    }
+    if a.prefix {
+        return a.pattern == "/" || b.pattern == a.pattern || b.pattern.startsWith(a.pattern + "/")
+    }
+    if b.prefix {
+        return false
+    }
+    let sa = a.pattern.split("/")
+    let sb = b.pattern.split("/")
+    if sa.length != sb.length {
+        return false
+    }
+    let mut i = 0
+    while i < sa.length {
+        if httpIsPlaceholder(sa[i]) == false && sa[i] != sb[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// The JSON a generated adapter hands `fromJson`: the bindings, then the body's
+/// fields. A bound name wins over a body field; a duplicate key would be a 422.
+/// Fields named in `numeric` bind as integers, so `/users/{id}` over an `Int64`
+/// gives `{"id":7}`; a value that does not parse stays a string, for the decoder
+/// to report. A `Float64` path field stays text: `parse` reads integers only.
+export to "./routes" fn httpInput(ps: Map<String, String>, sent: Array<UInt8>, numeric: Array<String>) -> String {
+    // `""` is no JSON, so the decoder refuses a body that is not text.
+    let body = String.fromBytesOr(sent, "")
+    if ps.length == 0 || body == "" && sent.length > 0 {
+        return body
+    }
+    let mut fs: Array<JsonField> = []
+    for k in ps.keys() {
+        let v = httpValue(httpAt(ps, k), numeric.includes(k))
+        fs.push(JsonField { key: k, value: v })
+    }
+    if body != "" {
+        for f in httpBodyFields(body) {
+            if hasField(fs, f.key) == false {
+                fs.push(f)
+            }
+        }
+    }
+    return emit(JObj(fs))
+}
+
+fn httpValue(raw: String, isNumber: Bool) -> Json {
+    if isNumber {
+        return match Int64.parse(raw) {
+            Some(n) => JNum(JsonNumber.of(n)),
+            None => JStr(raw.copy()),
+        }
+    }
+    return JStr(raw.copy())
+}
+
+fn httpAt(ps: Map<String, String>, k: String) -> String {
+    return match ps[k] {
+        Some(v) => v.copy(),
+        None => "",
+    }
+}
+
+/// The body's top-level object fields, or none; a body that is not an object is
+/// left to `fromJson` to report.
+fn httpBodyFields(body: String) -> Array<JsonField> {
+    return match parseJson(body) {
+        Ok(j) => fieldsOf(j),
+        Err(e) => [],
+    }
+}
+
+/// The base path from the module's stem: `"./server/api/pastes"` => `"/pastes"`.
+fn httpBasePath(module: String) -> String {
+    let segs = module.split("/")
+    return "/" + segs[segs.length - 1]
+}
+
+/// One field of a procedure's input type, and whether it is a number on the wire.
+type HttpField = { name: String, numeric: Bool }
+
+/// The fields of the record type `name`, in declaration order.
+gen fn httpFields(name: String, iface: ModuleInterface) -> Array<HttpField> {
+    let mut out: Array<HttpField> = []
+    for t in iface.types {
+        if t.name == name && t.shape[0].kind == "record" {
+            for f in t.shape[0].members {
+                out.push(HttpField { name: f.name.copy(), numeric: httpIsNumeric(t.shape[f.args[0]], iface) })
+            }
+        }
+    }
+    return out
+}
+
+/// Whether a field of this type is a JSON number. One alias hop (`Age` =>
+/// `Int64`); a longer chain reads as text and decodes as a 422.
+gen fn httpIsNumeric(n: TypeNode, iface: ModuleInterface) -> Bool {
+    if n.kind != "named" {
+        return isIntegerKind(n.kind) || isFloatKind(n.kind)
+    }
+    for t in iface.types {
+        if t.name == n.name {
+            return isIntegerKind(t.schema.base) || isFloatKind(t.schema.base)
+        }
+    }
+    return false
+}
+
+fn httpNamesOf(fields: Array<HttpField>) -> Array<String> {
+    let mut out: Array<String> = []
+    for f in fields {
+        out.push(f.name.copy())
+    }
+    return out
+}
+
+/// The numeric field names as a Vyrn array literal.
+gen fn httpNumericLit(fields: Array<HttpField>) -> Code {
+    let mut names: Array<Code> = []
+    for f in fields {
+        if f.numeric {
+            names.push(vyrn"\{f.name}")
+        }
+    }
+    return vyrn"[\{join(names, vyrn", ")}]"
+}
+
+/// The `where` regex of a procedure's path type: plain bytes, or a placeholder
+/// the input type has a field for.
+fn httpPathRegex(fields: Array<String>) -> String {
+    let mut alts = "[^{}]"
+    for f in fields {
+        alts = alts + "|\\{" + f + "\\}"
+    }
+    return "(" + alts + ")*"
+}
+
+/// The decode-call-encode adapter `httpRun<cap>`: a decode failure is a 422,
+/// a `Unit` return a 204.
+gen fn httpAdapter(f: FnCode, fields: Array<HttpField>, cap: String) -> Code {
+    let run = name("httpRun" + cap)
+    let unit = name("httpRun" + cap + "Unit")
+    let call = name(f.info.name + "__real")
+    let unprocessable = vyrn"""Some(Response.text(422, "application/json", toJson(HttpIssues { issues: issues })))"""
+    if f.params.length == 1 {
+        let req = f.params[0].ty
+        return match f.ret {
+            Some(_) => vyrn"""
+                fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+                    return match fromJson<\{req}>(httpInput(ps, req.body, \{httpNumericLit(fields)})) {
+                        Valid(input) => Some(Response.text(200, "application/json", toJson(\{call}(input)))),
+                        Invalid(issues) => \{unprocessable},
+                    }
+                }
+
+                """,
+            None => vyrn"""
+                fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+                    return match fromJson<\{req}>(httpInput(ps, req.body, \{httpNumericLit(fields)})) {
+                        Valid(input) => \{unit}(input),
+                        Invalid(issues) => \{unprocessable},
+                    }
+                }
+                fn \{unit}(input: \{req}) -> Option<Response> {
+                    \{call}(input)
+                    return Some(Response.text(204, "application/json", ""))
+                }
+
+                """,
+        }
+    }
+    return match f.ret {
+        Some(_) => vyrn"""
+            fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+                return Some(Response.text(200, "application/json", toJson(\{call}())))
+            }
+
+            """,
+        None => vyrn"""
+            fn \{run}(req: Request, ps: Map<String, String>) -> Option<Response> {
+                \{call}()
+                return Some(Response.text(204, "application/json", ""))
+            }
+
+            """,
+    }
+}
+
+/// One procedure's projection: the path type that checks its placeholders, the
+/// decode-call-encode adapter, and the constructor the projection file calls.
+gen fn httpProcedure(f: FnCode, iface: ModuleInterface, base: String) -> Code {
+    let cap = f.info.name.toAsciiUpperFirst()
+    let run = name("httpRun" + cap)
+    let pathType = name("Path" + cap)
+    let proc = name(f.info.name)
+    let mut fields: Array<HttpField> = []
+    if f.params.length == 1 {
+        fields = httpFields(f.params[0].info.spelling, iface)
+    }
+    let mut braced: Array<Code> = []
+    for n in httpNamesOf(fields) {
+        braced.push(vyrn"{\{name(n)}}")
+    }
+    let doc = if fields.length > 0 {
+        vyrn"""
+            /// Path patterns `\{proc}` accepts: \{join(braced, vyrn", ")} (the fields of `\{f.params[0].ty}`).
+            """
+    } else {
+        vyrn"""
+            /// Path patterns `\{proc}` accepts \u{2014} no placeholders (it takes no input).
+            """
+    }
+    let adapter = httpAdapter(f, fields, cap)
+    return doc + vyrn"""
+
+        export type \{pathType} = String where value =~ \{httpPathRegex(httpNamesOf(fields))}
+
+        """ + adapter + vyrn"""
+        /// `\{proc}` at `\{base}` + `path`.
+        export fn \{proc}(path: \{pathType}) -> Route {
+            return httpRoute(\{base} + path, \{run}, \{f.info.name})
+        }
+
+        """
+}
+
+/// The REST projection of one procedure module: a placeholder-checked
+/// constructor per procedure, under the base path its stem derives.
+export gen fn http(module: String) -> Code {
+    let m = moduleCode(module)
+    return match validateContract(m.iface) {
+        Some(err) => err,
+        None => httpModule(m, module),
+    }
+}
+
+gen fn httpModule(m: ModuleCode, module: String) -> Code {
+    let base = httpBasePath(module)
+    let mut out = vyrn"""
+        import { Route, httpRoute, httpInput } from "std/web/routes"
+        import { Request, Response } from "std/http"
+
+        """
+    out = out + importBlock(m.iface, module, procImports(m.iface, true)) + vyrn"""
+
+        type HttpIssues = { issues: Array<Issue> }
+
+        """
+    let mut syms: Array<Symbol> = []
+    for f in m.functions {
+        out = out + httpProcedure(f, m.iface, base)
+        syms.push(symbol(f.info.name, f.info.origin, []))
+        syms.push(symbol("Path" + f.info.name.toAsciiUpperFirst(), f.info.origin, []))
+    }
+    return out + symbolMapFn("http(" + module + ")", syms)
+}
+
+test "httpInput lets a placeholder win over a body field of the same name" {
+    // A duplicate key would be a 422, so the body's `id` is dropped.
+    let ps: Map<String, String> = ["id": "7"]
+    let numeric: Array<String> = ["id"]
+    assertEq(httpInput(ps, bytes("{\"id\":9,\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
+    assertEq(httpInput(ps, bytes("{\"name\":\"x\"}"), numeric), "{\"id\":7,\"name\":\"x\"}")
+    assertEq(httpInput([:], bytes("{\"a\":1}"), []), "{\"a\":1}")
+}
+
+test "the subprotocol echo is the client's own spelling" {
+    // The match is case-insensitive; the echo is the client's bytes.
+    assertEq(httpTokenAsOffered("Chat.v1", "chat.v1"), "Chat.v1")
+    assertEq(httpTokenAsOffered("chat.v1", "chat.v1"), "chat.v1")
+    assertEq(httpTokenAsOffered("gzip, Chat.v1", "chat.v1"), "Chat.v1")
+    assertEq(httpTokenAsOffered("other.v2", "chat.v1"), "")
+    assertEq(httpTokenAsOffered("", "chat.v1"), "")
+    assert(httpHasToken("Chat.v1", "chat.v1"))
+}
+
+test "two mounts on one pattern shadow within their own list" {
+    // Each list resolves first-match-wins, so the second `/e` is dead.
+    let a = httpWithMethod(httpRoute("/e", httpNoRun, "sseOne"), "GET")
+    let b = httpWithMethod(httpRoute("/e", httpNoRun, "sseTwo"), "GET")
+    assert(httpSelfShadow(a, b, "the stream /e (sseOne)", "the stream /e (sseTwo)") != "")
+    let x = httpWithMethod(httpRoute("/x", httpNoRun, "sseTwo"), "GET")
+    assertEq(httpSelfShadow(a, x, "a", "b"), "")
+}
+
+/// Every `derived` row a `mount(..)` argument list carries, one per line, for
+/// `vyrn routes`. The first word is the kind: `SSE`, `WS`, `*` for a subsystem,
+/// or the HTTP method of a route, whose third word is its procedure.
+export fn mountedRows(groups: Array<Array<Route>>, live: Array<Live>, sockets: Array<SocketRoute>) -> String {
+    let mut out = ""
+    for g in groups {
+        for r in g {
+            out = out + r.derived + "
+"
+        }
+    }
+    for l in live {
+        out = out + l.derived + "
+"
+    }
+    for w in sockets {
+        out = out + w.derived + "
+"
+    }
+    return out
+}

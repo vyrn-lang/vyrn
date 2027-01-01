@@ -3,7 +3,7 @@
 //! nothing closed.
 //!
 //! Nothing here is trusted. `crate::bodyproof` writes the proof that the body
-//! ends as it must over std/bodymodel, and only the logic kernel's check of it
+//! ends as it must over std/logic/body-model, and only the logic kernel's check of it
 //! counts. A certificate this module gets wrong makes the kernel refuse the
 //! proof: it fails to prove, and never proves wrongly.
 //!
@@ -2054,7 +2054,7 @@ fn tags_of(ss: &[Stmt], cands: Guesses) -> Vec<Vec<Option<usize>>> {
         .collect()
 }
 
-/// How a sampled run of statements ends, as std/bodymodel's `outcomeOf` has it: where
+/// How a sampled run of statements ends, as std/logic/body-model's `outcomeOf` has it: where
 /// control goes, a trap (at a check of the rule it names, `None` for a trap
 /// row), or out of fuel.
 #[derive(Debug, PartialEq, Eq)]

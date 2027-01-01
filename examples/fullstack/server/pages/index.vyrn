@@ -1,4 +1,4 @@
-/// The home page (`GET /`), server-rendered by the std/ui pages router.
+/// The home page (`GET /`), server-rendered by the std/web/pages pages router.
 /// It is the shell for the UNCHANGED interactive RPC demo: it references the
 /// static stylesheet and the `/app.js` boot module (both served by `vyrn dev`
 /// from `public/`), mounts the client wasm into `#app`, and keeps the two raw-wire
@@ -9,7 +9,7 @@ import { el, text, Html, Attr, Cls, Id, A } from "std/html"
 export fn page() -> Html {
     return el("div", [Id("root")], [
         el("link", [A("rel", "stylesheet"), A("href", "/style.css")], []),
-        el("h1", [], [text("vyrn fullstack — typed RPC, pages by std/ui")]),
+        el("h1", [], [text("vyrn fullstack — typed RPC, pages by std/web/pages")]),
         el("nav", [], [
             el("a", [A("href", "/")], [text("home")]),
             el("a", [A("href", "/users/7")], [text("/users/7")]),

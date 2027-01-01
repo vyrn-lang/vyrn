@@ -1,7 +1,7 @@
 // A content type is a header's value too: one that ends its line is refused
 // before a response holds it.
 
-import { Response } from "std/message"
+import { Response } from "std/http"
 import { print } from "std/io"
 
 fn typed(kind: String) -> Response {

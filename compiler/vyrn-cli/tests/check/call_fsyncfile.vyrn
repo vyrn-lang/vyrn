@@ -1,2 +1,2 @@
 fn main() -> Int64 { let r = fsyncFile(1) return 0 }
-import { fsyncFile } from "std/fs"
+import { fsyncFile } from "std/files"

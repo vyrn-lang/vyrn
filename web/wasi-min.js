@@ -27,7 +27,7 @@
 // the functions of each library, by its name, and a library it does not name is the file
 // `vyrn-<name>.js` beside this one. std has one, `vyrn-gpu.js`, for a program that asks for a GPU
 // (`std/gpu`). Without the file the program runs on, and hears that there is no GPU.
-// A module that starts jobs (`std/par`) imports `vyrn_par`: a page may not
+// A module that starts jobs (`std/parallel`) imports `vyrn_par`: a page may not
 // block for a worker, so each job runs here, with the same result.
 //
 // Usage:
@@ -510,7 +510,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       return id;
     },
     // An operation on a server's sockets, which a page has none of: `listen`
-    // answers so, and `std/serve` says it and ends.
+    // answers so, and `std/web/server` says it and ends.
     serve: () => {
       const id = nextWait++;
       flying.set(id, { abort: () => {} });

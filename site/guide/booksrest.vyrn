@@ -1,7 +1,7 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { http, mount, Route, GET, POST } from "std/http"
-import { Request, Response } from "std/message"
+import { http, mount, Route, GET, POST } from "std/web/routes"
+import { Request, Response } from "std/http"
 import { add, byId, list } from http("./booksapi")
 
 fn routes() -> Array<Route> {

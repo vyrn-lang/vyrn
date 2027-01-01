@@ -71,7 +71,7 @@ intrinsic fn render(c: Code) -> String effects genOnly
 /// `s` as a `Name`, checked to be one identifier.
 intrinsic fn name(s: String) -> Name effects genOnly
 
-/// A report of `severity`, `warning` or `error`, with the text `message`. `at` is where it shows, as `file:line:col`, or `-` for the generated line. `report` of std/diag writes it.
+/// A report of `severity`, `warning` or `error`, with the text `message`. `at` is where it shows, as `file:line:col`, or `-` for the generated line. `report` of std/generator/diagnostics writes it.
 intrinsic fn diag(severity: String, at: String, message: String) -> Code effects genOnly
 
 /// `text`, copied from the input at `path` that the generator read. The build stops if the input holds another text at `line` and `col`.

@@ -266,7 +266,7 @@ pub type Res<T> = Result<T, KernelError>;
 /// [`LEAN_LINKS`].
 pub const NAT: [&str; 3] = ["std.logic.Nat", "std.logic.Nat.Zero", "std.logic.Nat.Succ"];
 
-/// std/logic's `+`, `*`, `==` and `<` on `Nat` and std/arith's difference of
+/// std/logic's `+`, `*`, `==` and `<` on `Nat` and std/logic/arithmetic's difference of
 /// two, an `Int`, which the kernel computes on literals once their definitions
 /// satisfy their equations.
 pub const NAT_OPS: [&str; 5] = [
@@ -274,12 +274,12 @@ pub const NAT_OPS: [&str; 5] = [
     "std.logic.Nat.mul",
     "std.logic.Nat.eq",
     "std.logic.Nat.less",
-    "std.arith.apart",
+    "std.logic.arithmetic.apart",
 ];
 
 /// The path the logic names each run-time scalar type under: `Int64` is
-/// `std.builtins.Int64`, a definition whose value is its model.
-pub const BUILTINS: &str = "std.builtins";
+/// `std.types.builtins.Int64`, a definition whose value is its model.
+pub const BUILTINS: &str = "std.types.builtins";
 
 /// The logic's equality, its one rule, and the lemmas a rewrite applies.
 pub const EQ: &str = "std.logic.Equal";
@@ -309,9 +309,9 @@ pub const OFF: &str = "Bool.false";
 pub const ON: &str = "Bool.true";
 pub const BOOL_REC: &str = "Bool.rec";
 
-/// std/lawful's `LawfulEq`: an impl of it proves its type's `==` is
+/// std/logic/lawful-equality's `LawfulEq`: an impl of it proves its type's `==` is
 /// equality, so the logic decides equality on that type by `==`.
-pub const LAWFUL_EQ: &str = "std.lawful.LawfulEq";
+pub const LAWFUL_EQ: &str = "std.logic.lawful-equality.LawfulEq";
 
 /// The two theorems of [`LAWFUL_EQ`]: a value equals itself, and two values
 /// `==` calls equal are one.
@@ -320,11 +320,11 @@ pub const LAWS: [&str; 2] = ["reflexive", "sound"];
 /// std/logic, the module every other of the logic reads.
 pub const LOGIC: &str = "std.logic";
 
-/// std/lawful, which gives the logic's types their `==`.
-pub const LAWFUL: &str = "std.lawful";
+/// std/logic/lawful-equality, which gives the logic's types their `==`.
+pub const LAWFUL: &str = "std.logic.lawful-equality";
 
-/// std/arith, whose theorems `ring` and `omega` apply.
-pub const ARITH: &str = "std.arith";
+/// std/logic/arithmetic, whose theorems `ring` and `omega` apply.
+pub const ARITH: &str = "std.logic.arithmetic";
 
 /// std/logic's `List`, a run-time `String`'s model: its bytes in order.
 pub const LIST: &str = "std.logic.List";

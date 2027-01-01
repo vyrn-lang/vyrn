@@ -1,7 +1,7 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
-import { listDir, readFile } from "std/fs"
+import { listDir, readFile } from "std/files"
 import { isSome } from "std/option"
 
 type Block = { id: String, src: String, names: Array<String>, recorded: Option<String>, playable: Bool }

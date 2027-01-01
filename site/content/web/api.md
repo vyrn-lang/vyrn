@@ -19,7 +19,7 @@ The sections below generate four kinds of API from this file. In all of them, a 
 
 ## Typed calls {#rpc}
 
-[std/rpc](/docs/std/rpc.html) generates a client function for each function of the module. The browser calls `byId`, and the server runs it:
+[std/web/rpc](/docs/std/web/rpc.html) generates a client function for each function of the module. The browser calls `byId`, and the server runs it:
 
 [booksrpc](../../guide/booksrpc.vyrn)
 
@@ -46,7 +46,7 @@ import { byId } from client("../server/api")
 
 ## REST {#rest}
 
-For clients that expect ordinary HTTP addresses, `std/http` assigns a method and a path to each function:
+For clients that expect ordinary HTTP addresses, `std/web/routes` assigns a method and a path to each function:
 
 [booksrest](../../guide/booksrest.vyrn)
 
@@ -64,7 +64,7 @@ POST /booksapi -> 201 /booksapi/3{"id":3,"title":"Ulysses"}
 POST /booksapi -> 422 {"issues":[{"path":"title","rule":"Title","values":{"minLength":1,"maxLength":60}}]}
 ```
 
-[std/http](/docs/std/http.html) lists the other settings of a route.
+[std/web/routes](/docs/std/web/routes.html) lists the other settings of a route.
 
 ## GraphQL {#graphql}
 

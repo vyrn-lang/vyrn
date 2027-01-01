@@ -2,7 +2,7 @@
 
 import { print } from "std/io"
 import { Device, Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Stats = { counts: Array<Int64>, seen: Int64, near: Array<Int64, 4> }
 

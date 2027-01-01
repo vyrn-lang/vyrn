@@ -1,5 +1,5 @@
 // Nothing says the array is sorted by `O`.
-import { Order, Elem, before } from "std/order"
+import { Order, Elem, before } from "std/sorting"
 type At = { i: Int64 }
 type Missing = { at: Int64 }
 type Unsorted = {}

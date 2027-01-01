@@ -10,12 +10,12 @@
 // SSR: the server always has the data, so it renders `Ready` (the real list, no
 // skeleton). The view is over `PageData<Array<Paste>>` (`Loading | Ready(T)`).
 //
-// `head` and `data` are declared members of the `std/ui:Page` contract,
+// `head` and `data` are declared members of the `std/web/pages:Page` contract,
 // not names a scanner hunts for. Misspell either and the build says so.
 import { recent } from "../../server/api/pastes"
 import { Paste } from "../../shared/wire/paste"
 import { format, fromMillis } from "std/time"
-import { Head, Lazy, moduleScript, query, lazy } from "std/ui"
+import { Head, Lazy, moduleScript, query, lazy } from "std/web/pages"
 import { i18n } from "std/i18n"
 import * as t from i18n("../../strings")
 

@@ -1,6 +1,6 @@
-// A binary tree over `std/slots`.
+// A binary tree over `std/collections/slots`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 type Tree = { value: Int64, left: Option<Handle<Tree>>, right: Option<Handle<Tree>> }

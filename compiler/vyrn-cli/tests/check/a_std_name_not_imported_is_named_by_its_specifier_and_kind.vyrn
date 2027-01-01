@@ -1,4 +1,4 @@
-import { toFloat16 } from "std/narrow"
+import { toFloat16 } from "std/narrow-numbers"
 fn main() -> Int64 {
     let x: BFloat16 = toBFloat16(Float32(1.0))
     return 0

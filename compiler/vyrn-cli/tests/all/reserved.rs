@@ -60,7 +60,7 @@ fn a_module_may_declare_any_builtins_name() {
     let main = |sum: String| {
         format!(
             "import {{ print as say }} from \"std/io\"\n\
-             import {{ readFile as read }} from \"std/fs\"\n\
+             import {{ readFile as read }} from \"std/files\"\n\
              fn main() -> Int64 {{\n    let mut sum = 0\n{sum}    \
              let missing = match read(\"no-such-file\") {{ Ok(t) => false, Err(e) => true }}\n    \
              say(\"\\{{sum}} \\{{missing}}\")\n    return 0\n}}\n"
@@ -126,7 +126,7 @@ fn no_function_takes_a_built_in_types_name() {
     let words: Vec<&str> = vyrn_frontend::spelled::names().collect();
     assert!(words.contains(&"Int64"), "{words:?}");
     let main = "import { print } from \"std/io\"\n\
-                import { f64Str } from \"std/num\"\n\
+                import { f64Str } from \"std/numbers\"\n\
                 fn main() -> Int64 {\n    print(f64Str(1.5))\n    return 0\n}\n";
     let (own, root) = (dir.join("own.vyrn"), dir.join("root.vyrn"));
     std::fs::write(&root, format!("import {{ one }} from \"./lib\"\n{main}")).unwrap();

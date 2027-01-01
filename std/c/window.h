@@ -1,6 +1,6 @@
 #ifndef VYRN_WINDOW_H
 #define VYRN_WINDOW_H
-/* What `std/window` passes `window.c`. A window is a number above 0. A length or place is
+/* What `std/graphics/window` passes `window.c`. A window is a number above 0. A length or place is
    in units, and a picture's in pixels: the scale says how many a unit takes. */
 #include <stdbool.h>
 #include <stdint.h>

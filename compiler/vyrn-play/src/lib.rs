@@ -2210,7 +2210,7 @@ mod tests {
         assert_eq!(json_str("a\u{1}b\n"), "\"a\\u0001b\\n\"");
     }
 
-    const FIELD_PATH: &str = "import { fieldPath } from \"std/jsondec\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
+    const FIELD_PATH: &str = "import { fieldPath } from \"std/json/decoder\"\n\nfn main() -> Int64 {\n    let parts = fieldPath(\"a,b\", \",\")\n    return 0\n}\n";
 
     #[test]
     fn a_dot_still_being_typed_offers_the_receivers_members() {
@@ -2390,7 +2390,7 @@ mod tests {
     #[test]
     fn a_lens_says_where_a_function_runs() {
         let kernels = "fn twice(i: Int64) -> Int64 {\n    return i * 2\n}\n\nexport fn next(i: Int64) -> Int64 {\n    return twice(i) + 1\n}\n\nexport fn plain(i: Int64) -> Int64 {\n    return i\n}\n";
-        let main = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\nimport { next, plain } from \"./kernels\"\n\nfn main() -> Int64 {\n    let Some(gpu) = Gpu.open() else { return 1 }\n    let all = await gpu.fill(4, next)\n    print(\"\\{all[plain(0)]}\")\n    return 0\n}\n";
+        let main = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/gpu/kernels\"\nimport { next, plain } from \"./kernels\"\n\nfn main() -> Int64 {\n    let Some(gpu) = Gpu.open() else { return 1 }\n    let all = await gpu.fill(4, next)\n    print(\"\\{all[plain(0)]}\")\n    return 0\n}\n";
         let project = Project {
             path: "kernels.vyrn".into(),
             files: vec![

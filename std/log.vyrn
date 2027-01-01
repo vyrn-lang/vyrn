@@ -4,7 +4,7 @@
 /// leaves the calls below a level out of the program.
 
 import { print, printError } from "std/io"
-import { appendFile } from "std/fs"
+import { appendFile } from "std/files"
 import { stringFromBytes } from "std/text"
 import { assert, assertEq } from "std/assert"
 

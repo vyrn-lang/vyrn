@@ -8,7 +8,7 @@
 /// the keys in the order they were added.
 export intrinsic type Map<K, V> { keys: Addr, vals: Addr, len: Int64, cap: Int32, idx: Addr, used: Int32 }
 
-import { Key } from "std/keys"
+import { Key } from "std/map/known-keys"
 import { panic } from "std/assert"
 
 /// One entry of a map, as `entries` hands it out.

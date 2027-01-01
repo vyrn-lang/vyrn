@@ -1,4 +1,4 @@
-import { perm } from "std/perm"
+import { perm } from "std/logic/permutations"
 
 /// Writes the second value over the first and keeps it where it was, so one
 /// value is there twice and one is gone.

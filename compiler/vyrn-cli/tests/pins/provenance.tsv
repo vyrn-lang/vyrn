@@ -3,19 +3,19 @@ std/arrays Array.map	identity pointwise		identity pointwise	agrees
 std/arrays Array.filter	subsequence		subsequence	agrees
 std/arrays Array.sortWith	no core body		permutation	differs
 std/arrays Array.sortBy	unknown	it returns an array the body did not build	permutation	differs
-std/bench sortedCopy	unknown	no order relates its indexes	permutation	differs
-std/graphql gqlStep	identity+fresh(end)		identity+fresh(end)	agrees
-std/graphql gqlArgsBesides	subsequence		subsequence	agrees
+std/test/benchmark sortedCopy	unknown	no order relates its indexes	permutation	differs
+std/web/graphql gqlStep	identity+fresh(end)		identity+fresh(end)	agrees
+std/web/graphql gqlArgsBesides	subsequence		subsequence	agrees
 std/html withKey	identity+fresh(end)		identity+fresh(end)	agrees
-std/http httpNamesOf	fresh		fresh	agrees
+std/web/routes httpNamesOf	fresh		fresh	agrees
 std/json sortKeysArray	identity pointwise		identity pointwise	agrees
 std/json sortKeysFields	gather field-update(value)		gather	differs
-std/openapi oaSorted	unknown	two paths hold different arrays	unknown	agrees
+std/web/openapi oaSorted	unknown	two paths hold different arrays	unknown	agrees
 std/regex joinHoles	concat		concat	agrees
-std/ui uiAppendStr	identity+fresh(end)		identity+fresh(end)	agrees
-std/ui uiDynNamesOf	subsequence pointwise		subsequence pointwise	agrees
-std/ui uiDynArgs	fresh		fresh	agrees
-std/ui uiDispatchOrder	fresh		fresh	agrees
+std/web/pages uiAppendStr	identity+fresh(end)		identity+fresh(end)	agrees
+std/web/pages uiDynNamesOf	subsequence pointwise		subsequence pointwise	agrees
+std/web/pages uiDynArgs	fresh		fresh	agrees
+std/web/pages uiDispatchOrder	fresh		fresh	agrees
 std/vyx vyxAppend	identity+fresh(end)		identity+fresh(end)	agrees
 std/vyx vyxStripDirectives	subsequence		subsequence	agrees
 std/vyx vyxElementRoots	subsequence		subsequence	agrees

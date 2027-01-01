@@ -1,6 +1,6 @@
 <script>
 import { fileTree } from "std/codekit"
-import { fileDiff } from "std/textdiff"
+import { fileDiff } from "std/text/diff"
 
 /// Icons as a stranger might write them: each tries to run a script and to leave its attribute.
 let ICONS: Map<String, String> = [

@@ -10,7 +10,7 @@ pub(super) struct Ops {
     pub(super) level: LevelId,
     pub(super) add: ExprId,
     pub(super) mul: ExprId,
-    /// Its `-`, where it proves std/arith's `Ring`.
+    /// Its `-`, where it proves std/logic/arithmetic's `Ring`.
     pub(super) sub: Option<ExprId>,
     pub(super) literal: ExprId,
 }
@@ -23,8 +23,8 @@ pub(super) enum Op {
     Times,
 }
 
-/// A value over the atoms: the `std.arith.Term` it is, or where it has a
-/// difference the `Term` it adds, its `std.arith.Signed` and the `Term` it
+/// A value over the atoms: the `std.logic.arithmetic.Term` it is, or where it has a
+/// difference the `Term` it adds, its `std.logic.arithmetic.Signed` and the `Term` it
 /// takes away.
 #[derive(Clone, Copy)]
 pub(super) struct Shape {
@@ -56,7 +56,7 @@ pub struct Dicts {
     read: Option<Vec<Name>>,
 }
 
-/// std/arith's theorems that `ring` and `omega` apply by name.
+/// std/logic/arithmetic's theorems that `ring` and `omega` apply by name.
 pub const APPLIED: [&str; 14] = [
     "ringOf",
     "differenceOf",

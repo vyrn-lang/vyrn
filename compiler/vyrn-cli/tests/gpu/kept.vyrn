@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceArray, Kernels } from "std/kernels"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
 
 /// A chain in which each kernel reads the array the one before it left on the device.
 fn chained<D: Kernels>(dev: D, n: Int64) {

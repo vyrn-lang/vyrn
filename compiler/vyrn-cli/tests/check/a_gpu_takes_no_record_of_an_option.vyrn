@@ -1,5 +1,5 @@
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Point = { x: Int64, y: Option<Int64> }
 

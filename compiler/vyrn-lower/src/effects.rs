@@ -32,7 +32,7 @@ pub use vyrn_frontend::effects::{
 pub(crate) type Reach = (FnId, Option<vyrn_frontend::ast::Name>, Effects);
 
 /// The callee names with no effect of their own and no body to judge: a
-/// builtin row without an atom, a sum or record constructor, and a `std/mem`
+/// builtin row without an atom, a sum or record constructor, and a `std/runtime/memory`
 /// or `std/runtime` declaration. A resolver asks [`atom`] and its bodies first.
 pub struct PureNames<'a> {
     decls: &'a HashMap<String, TypeDecl>,

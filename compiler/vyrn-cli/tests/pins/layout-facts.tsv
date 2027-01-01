@@ -14,7 +14,7 @@ V Map	0
 V BoundedArray	0
 V map key column	0
 V heap map	2
-M std/mem calls in std/par	11
-M std/mem calls in std/places	71
-M std/mem calls in std/runtime	491
-M std/mem calls in std/turns	0
+M std/runtime/memory calls in std/parallel	11
+M std/runtime/memory calls in std/allocators	71
+M std/runtime/memory calls in std/runtime	491
+M std/runtime/memory calls in std/parallel/turns	0

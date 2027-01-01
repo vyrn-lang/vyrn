@@ -1,6 +1,6 @@
 // The std/html view tree and the SSR renderer.
 import { el, text, cls, attr, on, keyed, empty, toHtmlString, toMarkup, document, Html, Attr, Id, TrustedMarkup, Raw } from "std/html"
-import { onInput, onMouse } from "std/event"
+import { onInput, onMouse } from "std/html/events"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 

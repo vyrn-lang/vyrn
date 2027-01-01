@@ -2,7 +2,7 @@ import { print } from "std/io"
 import {
     appendFile, copyFile, createDir, exists, fileInfo, fsyncFile, FileError, listDir, readFile, readFileBytes,
     removeDir, removeFile, renameFile, writeFile,
-} from "std/fs"
+} from "std/files"
 
 // An empty path names nothing, the working directory included.
 

@@ -78,7 +78,7 @@ If the file is missing, the window shows the text of `alt`.
 ```vyrn
 import { assertEq } from "std/assert"
 import { AppPage, readFonts } from "std/desktop"
-import { views } from "std/desktop-views"
+import { views } from "std/desktop/components"
 import { reminder, vyxCss } from views("./reminder")
 
 test "the note is shown with its day" {

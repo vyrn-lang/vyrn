@@ -110,8 +110,8 @@ en.json  Order of {$day :date length=long}: {$total :currency}, {$off :percent} 
 | `:list` | `Array<String>` | |
 
 - Options go after the name: `{$day :date fields=month-day length=short}`. A wrong one is a compile error that lists the right ones.
-- A moment in time needs a zone first: `zone.dateTime(now())` with [std/zone](/docs/std/zone.html).
-- Your own price or number type works with an `impl Priced` or `impl Figures` from [std/figures](/docs/std/figures.html).
+- A moment in time needs a zone first: `zone.dateTime(now())` with [std/time/zone](/docs/std/time/zone.html).
+- Your own price or number type works with an `impl Priced` or `impl Figures` from [std/i18n/message-values](/docs/std/i18n/message-values.html).
 
 The formats of 420 locales come from Unicode CLDR. A page holds only those that its messages use: a second language adds less than 1 KB, compressed.
 

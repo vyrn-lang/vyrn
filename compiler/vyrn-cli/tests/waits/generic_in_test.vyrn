@@ -1,5 +1,5 @@
 // A generic function that only a test calls waits there as it does anywhere.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { assertEq } from "std/assert"
 import { join, sleep } from "std/task"
 

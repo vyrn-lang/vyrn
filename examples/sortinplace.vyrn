@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { Asc, sorted } from "std/order"
-import { perm } from "std/perm"
+import { Asc, sorted } from "std/sorting"
+import { perm } from "std/logic/permutations"
 
 /// Sorts `xs` in place: each value moves down past the greater ones before
 /// it. The outer loop's rule says that the first `i` values are in order. The

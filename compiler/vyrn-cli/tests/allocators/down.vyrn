@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Places } from "std/places"
+import { Places } from "std/allocators"
 
 /// Places each block before the one before it.
 type Down = { size: Int64, low: Int64 }

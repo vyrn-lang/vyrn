@@ -14,7 +14,7 @@ const intelJs = (await Promise.all(["intel", "suggest"].map((n) => readFile(file
 const play = await instantiatePlay(await readFile(asset("play.wasm")));
 const labels = (answer) => answer.items.map((i) => i.label);
 
-const FIELD_PATH = 'import { fieldPath } from "std/jsondec"\n\nfn main() -> Int64 {\n    let parts = fieldPath("a,b", ",")\n    return 0\n}\n';
+const FIELD_PATH = 'import { fieldPath } from "std/json/decoder"\n\nfn main() -> Int64 {\n    let parts = fieldPath("a,b", ",")\n    return 0\n}\n';
 
 test("a caret maps to a 1-based line and a column in code points", () => {
   assert.deepEqual(lineCol("ab\n\u{1F600}c", 6), { line: 2, col: 3 });
@@ -58,7 +58,7 @@ test("std's exports come with their module, and the import of one is an edit", (
   const { items, snippets } = play.stdExports();
   assert.equal(items.find((i) => i.label === "parseDate").module, "std/time");
   assert.ok(Object.values(snippets).every((s) => s.prefix && s.body));
-  assert.deepEqual(play.importEdit(FIELD_PATH, "trailing", "std/jsondec"), { line: 1, col: 19, text: ", trailing" });
+  assert.deepEqual(play.importEdit(FIELD_PATH, "trailing", "std/json/decoder"), { line: 1, col: 19, text: ", trailing" });
 });
 
 test("a refused name brings the import that answers it", () => {

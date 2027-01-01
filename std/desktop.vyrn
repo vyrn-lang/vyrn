@@ -13,31 +13,31 @@
 /// The view of a `.vyx` file goes in the same place: `components` of `std/vyx` makes a function of
 /// each file in a directory, and `vyxCss` of their styles.
 ///
-/// State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
+/// State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/desktop/style`
 /// reads. Pictures are PNG files, and `src` is a path from the folder the app runs in. Tables and
 /// `v-html` are not there yet. `app` names whatever it cannot show on the standard error, and if
 /// that is in the first view, it opens no window. An [`AppPage`] is the same app without a window, so a test clicks and types in it and
 /// compares its pixels.
 
 import { assertEq } from "std/assert"
-import { urlEncode } from "std/codecs"
-import { fireEvent, holdView } from "std/dom"
-import { Area, Canvas, Color } from "std/draw"
-import { Font } from "std/font"
-import { readFileBytes } from "std/fs"
+import { urlEncode } from "std/encoding"
+import { fireEvent, holdView } from "std/web/dom"
+import { Area, Canvas, Color } from "std/graphics/draw"
+import { Font } from "std/graphics/font"
+import { readFileBytes } from "std/files"
 import { Device, Gpu } from "std/gpu"
 import { Html } from "std/html"
 import { printError } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
-import { PlacedView, Pointed, Weighted, attrOf, leadsTo, lineReach, pathName } from "std/layout"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { PlacedView, Pointed, Weighted, attrOf, leadsTo, lineReach, pathName } from "std/desktop/layout"
 import { floor, round } from "std/math"
-import { Line } from "std/paragraph"
-import { Png, readPng } from "std/png"
-import { Screen, Sheet } from "std/style"
+import { Line } from "std/graphics/paragraph"
+import { Png, readPng } from "std/graphics/png"
+import { Screen, Sheet } from "std/desktop/style"
 import {
     Closed, Composing, Focused, KeyDown, KeyUp, Modifiers, PointerDown, PointerLeft, PointerMoved, PointerUp, Resized, Scrolled, Themed, Typed, Window,
     copyText, isDark, pastedText, setPointerShape, windowEvents,
-} from "std/window"
+} from "std/graphics/window"
 
 /// A font of an app: the name `font-family` finds it by, and how bold it is.
 export type AppFont = { export family: String, export weight: Int64, export font: Font }
@@ -244,7 +244,7 @@ impl AppPage {
         }
     }
 
-    /// What a window cannot show, a line for each: the CSS that `std/style` does not read, and
+    /// What a window cannot show, a line for each: the CSS that `std/desktop/style` does not read, and
     /// after `show` the elements of the view too.
     fn refused(self) -> Array<String> { return self.sheet.refused.copy() }
 

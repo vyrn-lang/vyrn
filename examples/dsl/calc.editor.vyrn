@@ -3,12 +3,12 @@
 ///
 /// No program links this module. The editor finds it beside `calc.vyrn`.
 
-import { syntax, syntaxReport } from "std/syntax"
-import { report, Severity, Error } from "std/diag"
+import { syntax, syntaxReport } from "std/generator/syntax"
+import { report, Severity, Error } from "std/generator/diagnostics"
 import { isAccount } from "./calc"
 import * as ledger from syntax("./calc.syntax")
 import * as reported from syntaxReport("./calc.syntax")
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// A 1-based line and column.
 type Place = { line: Int64, col: Int64 }

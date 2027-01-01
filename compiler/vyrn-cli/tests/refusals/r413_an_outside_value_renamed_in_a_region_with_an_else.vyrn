@@ -1,7 +1,7 @@
 // The region gives a value from outside another name, on a way that ends the program.
 
 import { panic } from "std/assert"
-import { Bump, units } from "std/places"
+import { Bump, units } from "std/allocators"
 
 fn main() -> Int64 {
     let mut memory = Bump.of(units(1000))

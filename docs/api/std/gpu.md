@@ -44,7 +44,7 @@ fn Gpu.open<F>() -> Option<Gpu<F>>
 ```
 
 The machine's best GPU that computes `F` exactly, or its best GPU if the program was built
-with `--set std/spirv.nativeFloat=true`; `None` if there is no such GPU.
+with `--set std/gpu/spirv.nativeFloat=true`; `None` if there is no such GPU.
 
 ## Gpu.all
 

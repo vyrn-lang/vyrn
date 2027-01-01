@@ -1,6 +1,6 @@
 // A map literal stores its entries in order, so it holds each key it writes,
 // a number, a String or a name, and a copy holds them too.
-import { Key } from "std/keys"
+import { Key } from "std/map/known-keys"
 
 fn at(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
     return m.get(k)

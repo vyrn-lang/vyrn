@@ -1,9 +1,9 @@
-/// TLS on a connection of `std/net`: what a client says and hears is encrypted,
+/// TLS on a connection of `std/sockets`: what a client says and hears is encrypted,
 /// and the server is who its certificate names.
 ///
 /// ```vyrn
 /// import { print } from "std/io"
-/// import { NetError, Socket } from "std/net"
+/// import { NetError, Socket } from "std/sockets"
 /// import { TlsConnection } from "std/tls"
 ///
 /// fn greet() -> Result<String, NetError> {
@@ -29,12 +29,12 @@
 /// The versions are TLS 1.2 and 1.3. A program that opens one needs the `socket`
 /// capability, which a page's artifact lacks.
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import {
     Connection, ConnectionClosed, Directions, Input, NetError, Output, ReadLimit, Socket, askSocket, netReply, readAll,
     takeSocket,
-} from "std/net"
-import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/packed"
+} from "std/sockets"
+import { Fields, field, fieldBytes, fieldText, noFields, packed, unpacked } from "std/runtime/host-fields"
 import { timeout } from "std/task"
 
 /// Answers one packed operation of the program's TLS sessions. A session turns

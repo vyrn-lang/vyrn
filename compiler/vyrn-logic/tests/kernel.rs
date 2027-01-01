@@ -654,7 +654,7 @@ fn an_operation_computes_under_locals() {
     assert_eq!(s.is_def_eq(same, nested), Ok(true));
 }
 
-/// A definition under the name of std/logic's `*` or std/arith's difference
+/// A definition under the name of std/logic's `*` or std/logic/arithmetic's difference
 /// that adds is refused, so the name computes nothing its definition does not
 /// say.
 #[test]
@@ -662,7 +662,7 @@ fn an_operation_of_std_logic_satisfies_its_equations() {
     let mut t = T::new();
     t.nat_eq();
     t.add("std.logic.Nat.add").unwrap();
-    for name in ["std.logic.Nat.mul", "std.arith.apart"] {
+    for name in ["std.logic.Nat.mul", "std.logic.arithmetic.apart"] {
         assert_eq!(t.add(name), Err(KernelError::Operation(name.into())));
     }
 }

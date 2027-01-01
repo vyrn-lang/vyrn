@@ -2,7 +2,7 @@
 // Compress::HuffEncode and Compress::HuffDecode. `order` is how many times.
 
 import { print } from "std/io"
-import { Heap } from "std/heap"
+import { Heap } from "std/collections/heap"
 
 let order = 1
 

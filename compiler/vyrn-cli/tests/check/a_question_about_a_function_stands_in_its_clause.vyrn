@@ -1,7 +1,7 @@
-import { translates } from "std/fncode"
+import { translates } from "std/generator/checked-code"
 import { Gpu } from "std/gpu"
 import { print } from "std/io"
-import { spirv } from "std/spirv"
+import { spirv } from "std/gpu/spirv"
 
 fn square(a: Int64) -> Int64 {
     return a * a

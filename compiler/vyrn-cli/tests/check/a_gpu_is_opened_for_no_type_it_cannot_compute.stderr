@@ -1,1 +1,1 @@
-error: std/gpu.vyrn: a device cannot run `same`: it has `Float64` to compute, which `std/spirv` writes no code for
+error: std/gpu.vyrn: a device cannot run `same`: it has `Float64` to compute, which `std/gpu/spirv` writes no code for

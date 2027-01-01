@@ -1,7 +1,7 @@
 /// The record types `examples/columns.vyrn` and `examples/nbodycols.vyrn` lay
-/// out as columns with `std/columns`.
+/// out as columns with `std/collections/columns`.
 
-import { columns } from "std/columns"
+import { columns } from "std/collections/columns"
 
 /// One body of `nbody`.
 @columns

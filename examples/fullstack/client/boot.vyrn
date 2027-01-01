@@ -15,8 +15,8 @@
 /// and the host re-renders (the page calls `rerender()` after each
 /// completion). Server behavior and the wire protocol are identical.
 import { usersById, usersCreate, usersDel, GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult, RpcReply, Done, Rejected, Failed } from client("../server/api")
-import { client } from "std/rpc"
-import { fireEvent, mountedView, patchView } from "std/dom"
+import { client } from "std/web/rpc"
+import { fireEvent, mountedView, patchView } from "std/web/dom"
 import { Html } from "std/html"
 import { components } from "std/vyx"
 import { app } from components("../app/components")

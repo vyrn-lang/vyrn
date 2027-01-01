@@ -1,0 +1,524 @@
+/// Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { Area, Canvas, Color } from "std/graphics/draw"
+/// import { Cpu } from "std/gpu/kernels"
+///
+/// fn main() -> Int64 {
+///     let mut page = Canvas.of()
+///     page.begin(320.0, 200.0, 1.0, Color.of(0xf3f4f8))
+///     let card = Area { x: 20.0, y: 20.0, wide: 280.0, high: 60.0 }
+///     page.shadow(card, Color.of(0x000000).faded(0.2), 12.0, 10.0)
+///     page.fill(card, Color.of(0xffffff), 10.0)
+///     let pixels = page.paint(Cpu.threads())
+///     print("\{pixels.length} pixels, the first \{pixels[0]}")
+///     return 0
+/// }
+/// ```
+///
+/// Each length is in units, of which `begin` says how many pixels they take, so a page is sharp
+/// on every screen. One Vyrn function computes each pixel from the shapes that touch it, with
+/// integers alone, so every device gives the same pixels.
+
+import { assert, assertEq } from "std/assert"
+import { Font } from "std/graphics/font"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { ceil, floor, round } from "std/math"
+import { Paragraph } from "std/graphics/paragraph"
+import { decodeUtf8 } from "std/text"
+
+/// A color of 8 bits a channel. An `alpha` of 0 is not seen, and one of 255 hides what is under it.
+export type Color = { export red: UInt8, export green: UInt8, export blue: UInt8, export alpha: UInt8 }
+
+impl Color {
+    /// The color `0xRRGGBB`.
+    fn of(hex: Int64) -> Color {
+        return Color { red: UInt8(hex >> 16 & 255), green: UInt8(hex >> 8 & 255), blue: UInt8(hex & 255), alpha: 255 }
+    }
+
+    /// The color with `part` of its alpha, 0 to 1.
+    fn faded(self, part: Float64) -> Color {
+        let a = held(Float64(self.alpha) * part, 255.0)
+        return Color { red: self.red, green: self.green, blue: self.blue, alpha: UInt8(Int64(round(a))) }
+    }
+
+    fn word(self) -> UInt32 {
+        return UInt32(self.alpha) << 24 | UInt32(self.red) << 16 | UInt32(self.green) << 8 | UInt32(self.blue)
+    }
+}
+
+/// A rectangle: its left and top, and how wide and high it is.
+export type Area = { export x: Float64, export y: Float64, export wide: Float64, export high: Float64 }
+
+/// A font of a canvas, as `font` gives it.
+export type Face = { n: Int64 }
+
+impl Show for Face {
+    fn toString(self) -> String { return "font \{self.n}" }
+}
+
+// Places are in sixteenths of a pixel from here on.
+
+/// The sides of a rectangle.
+type Sides = { left: Int32, top: Int32, right: Int32, bottom: Int32 }
+
+/// A shape. `kind` is one of those below. `by` is how wide an outline is or how far a shadow
+/// fades. `at` is where the ink of a glyph or the pixels of a picture start, in `across` columns
+/// and `down` rows.
+type Shape = { kind: Int32, box: Sides, clip: Sides, radius: Int32, by: Int32, color: UInt32, at: Int32, across: Int32, down: Int32 }
+
+fn filled() -> Int32 { return 0 }
+fn outlined() -> Int32 { return 1 }
+fn shaded() -> Int32 { return 2 }
+fn inked() -> Int32 { return 3 }
+fn pictured() -> Int32 { return 4 }
+
+/// A glyph drawn once: where its ink starts, its size and its place from the pen, in pixels.
+type Glyph = { at: Int64, wide: Int64, high: Int64, left: Int64, top: Int64 }
+
+/// How many pixels a tile is wide and high. A pixel looks at the shapes of its tile only.
+fn tile() -> Int64 { return 32 }
+
+/// How many bytes of glyphs a canvas keeps. Beyond it they are drawn anew.
+let mostInk = 16777216
+
+/// A page to draw on. It keeps its fonts and the glyphs it drew from one `begin` to the next, and
+/// has no pixels before the first. `outer` holds the clips that hold again after `inside`.
+export type Canvas = {
+    export wide: Int64, export high: Int64, export scale: Float64, back: UInt32, inside: Sides, outer: Array<Sides>, shapes: Array<Shape>,
+    ink: Array<UInt8>, texels: Array<UInt32>, fonts: Array<Font>, glyphs: Map<Int64, Glyph>
+}
+
+/// `x` between 0 and `most`, and 0 if it is no number.
+fn held(x: Float64, most: Float64) -> Float64 {
+    return if !(x > 0.0) { 0.0 } else if x > most { most } else { x }
+}
+
+/// The farthest place from a corner of the canvas, so that no sum of places overflows.
+let farthest = 1048576.0
+
+fn placed(x: Float64) -> Int32 {
+    let most = farthest
+    return if x < 0.0 { 0 - Int32(Int64(round(held(0.0 - x, most) * 16.0))) } else { Int32(Int64(round(held(x, most) * 16.0))) }
+}
+
+/// The widest a corner is rounded, 65,536 pixels, for which `root` still finds each distance.
+fn widest() -> Int32 { return 1048576 }
+
+fn less(a: Int32, b: Int32) -> Int32 { return if a < b { a } else { b } }
+fn more(a: Int32, b: Int32) -> Int32 { return if a > b { a } else { b } }
+
+impl Canvas {
+    /// A canvas with no fonts and no size.
+    fn of() -> Canvas {
+        return Canvas { wide: 0, high: 0, scale: 1.0, back: 0, inside: Sides { left: 0, top: 0, right: 0, bottom: 0 }, outer: [], shapes: [], ink: [], texels: [], fonts: [], glyphs: [:] }
+    }
+
+    /// Clears the canvas to `back` and gives it a size in units, each `scale` pixels. A window
+    /// has both: `window.size()` and `window.scale()`.
+    fn begin(modify self, wide: Float64, high: Float64, scale: Float64, back: Color) {
+        self.scale = scale
+        self.wide = Int64(round(held(wide * scale, 65536.0)))
+        self.high = Int64(round(held(high * scale, 65536.0)))
+        self.back = back.word()
+        self.shapes = []
+        self.texels = []
+        self.inside = Sides { left: 0, top: 0, right: Int32(self.wide * 16), bottom: Int32(self.high * 16) }
+        self.outer = []
+        if self.ink.length > mostInk {
+            self.ink = []
+            self.glyphs = [:]
+        }
+    }
+
+    /// Takes a font to write with.
+    fn font(modify self, font: consume Font) -> Face {
+        self.fonts.push(font)
+        return Face { n: self.fonts.length - 1 }
+    }
+
+    fn sides(self, a: Area) -> Sides {
+        let s = self.scale
+        return Sides { left: placed(a.x * s), top: placed(a.y * s), right: placed((a.x + a.wide) * s), bottom: placed((a.y + a.high) * s) }
+    }
+
+    fn put(modify self, kind: Int32, box: Sides, radius: Int32, by: Int32, color: UInt32, at: Int64, across: Int64, down: Int64) {
+        let round = more(0, less(less(radius, widest()), less((box.right - box.left) / 2, (box.bottom - box.top) / 2)))
+        self.shapes.push(Shape {
+            kind: kind, box: box, clip: self.inside, radius: round, by: more(by, 0), color: color, at: Int32(at), across: Int32(across), down: Int32(down),
+        })
+    }
+
+    /// A box of `color`, whose corners are rounded by `radius`.
+    fn fill(modify self, area: Area, color: Color, radius: Float64 = 0.0) {
+        self.put(filled(), self.sides(area), placed(radius * self.scale), 0, color.word(), 0, 0, 0)
+    }
+
+    /// The edge of a box, `by` wide and inside it.
+    fn outline(modify self, area: Area, color: Color, by: Float64, radius: Float64 = 0.0) {
+        self.put(outlined(), self.sides(area), placed(radius * self.scale), placed(by * self.scale), color.word(), 0, 0, 0)
+    }
+
+    /// The shadow of a box, which fades over `blur` around its edge.
+    fn shadow(modify self, area: Area, color: Color, blur: Float64, radius: Float64 = 0.0) {
+        let by = more(placed(blur * self.scale), 1)
+        self.put(shaded(), self.sides(area), more(placed(radius * self.scale), by), by, color.word(), 0, 0, 0)
+    }
+
+    /// A picture of `0xAARRGGBB` pixels in rows of `across`, stretched over `area`. Its corners are
+    /// rounded by `radius`, and `opacity` is how much of it is seen.
+    fn picture(modify self, area: Area, pixels: Array<UInt32>, across: Int64 where value > 0, radius: Float64 = 0.0, opacity: Float64 = 1.0) {
+        let at = self.texels.length
+        for p in pixels {
+            self.texels.push(p)
+        }
+        if pixels.length >= across {
+            self.put(pictured(), self.sides(area), placed(radius * self.scale), 0, Color.of(0).faded(opacity).word(), at, across, pixels.length / across)
+        }
+    }
+
+    /// Draws only inside `area` from here on, until `unclip`.
+    fn clip(modify self, area: Area) {
+        let (a, b) = (self.sides(area), self.inside)
+        self.outer.push(b)
+        self.inside = Sides { left: more(a.left, b.left), top: more(a.top, b.top), right: less(a.right, b.right), bottom: less(a.bottom, b.bottom) }
+    }
+
+    /// Ends the last `clip`.
+    fn unclip(modify self) {
+        if let Some(before) = self.outer.pop() {
+            self.inside = before
+        }
+    }
+
+    /// Writes `text` in one line from `x` on, with its baseline at `y` and `size` units an em.
+    /// It answers where the pen ends.
+    fn text(modify self, face: Face, text: String, x: Float64, y: Float64, size: Float64, color: Color) -> Float64 {
+        let mut last = -1
+        let mut pen = x * self.scale
+        // A size of a sixteenth of a pixel, so two texts of about one size share their glyphs.
+        let sixteenths = Int64(round(held(size * self.scale, 4096.0) * 16.0))
+        let per = Float64(sixteenths) / 16.0 / Float64(self.fonts[face.n].perEm)
+        let base = Int64(round(y * self.scale))
+        for c in decodeUtf8(text.bytes()) ?? [] {
+            if c < 32 {
+                continue
+            }
+            let g = self.fonts[face.n].glyph(Int64(c))
+            if last >= 0 {
+                pen += Float64(self.fonts[face.n].kern(last, g)) * per
+            }
+            // A glyph stands at a quarter of a pixel.
+            let quarters = Int64(floor(pen * 4.0 + 0.5))
+            let d = self.glyph(face, g, sixteenths, quarters & 3)
+            if d.wide > 0 {
+                let left = (quarters >> 2) + d.left
+                let top = base - d.top
+                let box = Sides { left: Int32(left * 16), top: Int32(top * 16), right: Int32((left + d.wide) * 16), bottom: Int32((top + d.high) * 16) }
+                self.put(inked(), box, 0, 0, color.word(), d.at, d.wide, d.high)
+            }
+            pen += Float64(self.fonts[face.n].advance(g)) * per
+            last = g
+        }
+        return pen / self.scale
+    }
+
+    /// Glyph `g`, moved right by `quarter` of a pixel.
+    fn glyph(modify self, face: Face, g: Int64, sixteenths: Int64, quarter: Int64) -> Glyph {
+        let key = ((face.n << 17 | sixteenths) << 2 | quarter) << 16 | g
+        if let Some(seen) = self.glyphs[key] {
+            return seen
+        }
+        let d = self.fonts[face.n].draw(g, Float64(sixteenths) / 16.0, Float64(quarter) / 4.0)
+        let new = Glyph { at: self.ink.length, wide: d.w, high: d.h, left: d.left, top: d.top }
+        for v in d.ink {
+            self.ink.push(v)
+        }
+        self.glyphs[key] = new
+        return new
+    }
+
+    /// How far `text` moves the pen, its last spaces included.
+    fn span(self, face: Face, text: String, size: Float64) -> Float64 {
+        let mut pen = 0
+        let mut last = -1
+        for c in decodeUtf8(text.bytes()) ?? [] {
+            if c < 32 {
+                continue
+            }
+            let g = self.fonts[face.n].glyph(Int64(c))
+            if last >= 0 {
+                pen += self.fonts[face.n].kern(last, g)
+            }
+            pen += self.fonts[face.n].advance(g)
+            last = g
+        }
+        return Float64(pen) * size / Float64(self.fonts[face.n].perEm)
+    }
+
+    /// `text` measured in a font, to break it into lines.
+    fn measured(self, face: Face, text: String) -> Paragraph { return Paragraph.of(text, self.fonts[face.n]) }
+
+    /// How far a line of `face` reaches above its baseline and below it, at `size`.
+    fn reach(self, face: Face, size: Float64) -> (Float64, Float64) {
+        let per = size / Float64(self.fonts[face.n].perEm)
+        return (Float64(self.fonts[face.n].ascent) * per, Float64(0 - self.fonts[face.n].descent) * per)
+    }
+
+    /// The pixels, each `0xRRGGBB`, in rows of `wide`: a kernel of `dev` computes them.
+    fn paint<D: Kernels>(self, dev: D) -> Array<UInt32> {
+        if self.wide == 0 || self.high == 0 {
+            return []
+        }
+        let (starts, ids) = tiled(self.shapes, self.wide, self.high)
+        return await painted(dev, self.shapes, self.ink, self.texels, starts, ids, self.wide, self.high, self.back)
+    }
+}
+
+/// The tiles from the first to the last that `s` may color: left, top, right, bottom.
+fn reached(s: Shape, across: Int64, down: Int64) -> (Int64, Int64, Int64, Int64) {
+    let out = if s.kind == shaded() { s.by } else { 0 }
+    let left = Int64(more(s.box.left - out, s.clip.left)) >> 4
+    let top = Int64(more(s.box.top - out, s.clip.top)) >> 4
+    let right = Int64(less(s.box.right + out, s.clip.right)) + 15 >> 4
+    let bottom = Int64(less(s.box.bottom + out, s.clip.bottom)) + 15 >> 4
+    if right <= left || bottom <= top {
+        return (0, 0, -1, -1)
+    }
+    let (r, b) = ((right - 1) / tile(), (bottom - 1) / tile())
+    return (left / tile(), top / tile(), if r < across { r } else { across - 1 }, if b < down { b } else { down - 1 })
+}
+
+/// The shapes of each tile, in order: those of tile `t` stand in the second array from the
+/// `t`th number of the first up to the next.
+fn tiled(shapes: Array<Shape>, wide: Int64, high: Int64) -> (Array<Int32>, Array<Int32>) {
+    let across = (wide + tile() - 1) / tile()
+    let down = (high + tile() - 1) / tile()
+    let mut starts: Array<Int32> = []
+    for t in 0..across * down + 1 {
+        starts.push(0)
+    }
+    for s in shapes {
+        let (l, t, r, b) = reached(s, across, down)
+        for y in t..b + 1 {
+            for x in l..r + 1 {
+                starts[y * across + x + 1] += 1
+            }
+        }
+    }
+    for t in 0..across * down {
+        starts[t + 1] += starts[t]
+    }
+    let mut ids: Array<Int32> = []
+    for i in 0..Int64(starts[across * down]) {
+        ids.push(0)
+    }
+    let mut next = starts.copy()
+    for i in 0..shapes.length {
+        let (l, t, r, b) = reached(shapes[i], across, down)
+        for y in t..b + 1 {
+            for x in l..r + 1 {
+                ids[Int64(next[y * across + x])] = Int32(i)
+                next[y * across + x] += 1
+            }
+        }
+    }
+    return (starts, ids)
+}
+
+/// How many sixteenths of the pixel at `p` lie between two sides.
+fn overlap(p: Int64, from: Int32, to: Int32) -> Int64 {
+    let a = if Int64(from) > p { Int64(from) } else { p }
+    let b = if Int64(to) < p + 16 { Int64(to) } else { p + 16 }
+    return if b > a { b - a } else { 0 }
+}
+
+/// The square root of `n`, below 2 to the 50, rounded down.
+fn root(n: Int64) -> Int64 {
+    let mut out = 0
+    for i in 0..25 {
+        let next = out | 1 << 24 - i
+        if next * next <= n {
+            out = next
+        }
+    }
+    return out
+}
+
+/// How far `p` is outside the straight part of a side whose corners take `r` at each end.
+fn beyond(p: Int64, from: Int64, to: Int64, r: Int64) -> Int64 {
+    return if p < from + r { from + r - p } else if p > to - r { p - to + r } else { 0 }
+}
+
+/// How much of a pixel a box covers, 0 to 256. The pixel's left and top are at `x` and `y`.
+fn covered(x: Int64, y: Int64, b: Sides, inside: Int64, radius: Int64) -> Int64 {
+    let (l, t, r, d) = (Int64(b.left) + inside, Int64(b.top) + inside, Int64(b.right) - inside, Int64(b.bottom) - inside)
+    let round = if radius > inside { radius - inside } else { 0 }
+    let dx = beyond(x + 8, l, r, round)
+    let dy = beyond(y + 8, t, d, round)
+    if round > 0 && dx > 0 && dy > 0 {
+        // The distance from the corner's center, in 256ths of a pixel.
+        let far = round * 16 + 128 - root((dx * dx + dy * dy) * 256)
+        return if far < 0 { 0 } else if far > 256 { 256 } else { far }
+    }
+    return overlap(x, Int32(l), Int32(r)) * overlap(y, Int32(t), Int32(d))
+}
+
+/// How dark the shadow of a box is at a pixel, 0 to 256.
+fn shade(x: Int64, y: Int64, b: Sides, radius: Int64, by: Int64) -> Int64 {
+    let dx = beyond(x + 8, Int64(b.left), Int64(b.right), radius)
+    let dy = beyond(y + 8, Int64(b.top), Int64(b.bottom), radius)
+    let mut far = root(dx * dx + dy * dy) - radius
+    if dx == 0 || dy == 0 {
+        let across = if x + 8 - Int64(b.left) < Int64(b.right) - x - 8 { x + 8 - Int64(b.left) } else { Int64(b.right) - x - 8 }
+        let down = if y + 8 - Int64(b.top) < Int64(b.bottom) - y - 8 { y + 8 - Int64(b.top) } else { Int64(b.bottom) - y - 8 }
+        far = 0 - (if across < down { across } else { down })
+    }
+    let t = (by - far) * 256 / (2 * by)
+    // A smooth step from 0 to 256.
+    return if t <= 0 { 0 } else if t >= 256 { 256 } else { t * t * (768 - 2 * t) >> 16 }
+}
+
+/// The pixel of a picture at a place of 256ths of its pixels, from the four around it.
+fn sampled(texels: read Array<UInt32>, at: Int64, across: Int64, down: Int64, u: Int64, v: Int64) -> Int64 {
+    let x = if u < 0 { 0 } else if u >> 8 >= across { across - 1 } else { u >> 8 }
+    let y = if v < 0 { 0 } else if v >> 8 >= down { down - 1 } else { v >> 8 }
+    let right = if x + 1 < across { x + 1 } else { across - 1 }
+    let below = if y + 1 < down { y + 1 } else { down - 1 }
+    let (p, q) = (if u < 0 { 0 } else { u & 255 }, if v < 0 { 0 } else { v & 255 })
+    // A pixel counts by its alpha too, so what is not seen gives no color to its neighbours.
+    let mut alpha = 0
+    let mut red = 0
+    let mut green = 0
+    let mut blue = 0
+    for k in 0..4 {
+        let c = Int64(texels[at + (if k < 2 { y } else { below }) * across + (if k & 1 == 0 { x } else { right })])
+        let part = (if k & 1 == 0 { 256 - p } else { p }) * (if k < 2 { 256 - q } else { q }) * (c >> 24 & 255)
+        alpha += part
+        red += part * (c >> 16 & 255)
+        green += part * (c >> 8 & 255)
+        blue += part * (c & 255)
+    }
+    if alpha == 0 {
+        return 0
+    }
+    let half = alpha / 2
+    return alpha + 32768 >> 16 << 24 | (red + half) / alpha << 16 | (green + half) / alpha << 8 | (blue + half) / alpha
+}
+
+/// `over` on `under`, where `part` of 255 of it is seen, for the channel at bit `by`.
+fn mixed(under: Int64, over: Int64, part: Int64, by: Int64) -> Int64 {
+    return ((under >> by & 255) * (255 - part) + (over >> by & 255) * part + 127) / 255 << by
+}
+
+/// Pixel `i`: the shapes of its tile, one over the other.
+fn pixel(shapes: read Array<Shape>, ink: read Array<UInt8>, texels: read Array<UInt32>, starts: read Array<Int32>, ids: read Array<Int32>, wide: Int64, back: UInt32, i: Int64) -> UInt32 {
+    let (px, py) = (i % wide, i / wide)
+    let (x, y) = (px * 16, py * 16)
+    let t = py / tile() * ((wide + tile() - 1) / tile()) + px / tile()
+    let mut c = Int64(back)
+    for k in Int64(starts[t])..Int64(starts[t + 1]) {
+        let s = shapes[Int64(ids[k])]
+        let mut part = overlap(x, s.clip.left, s.clip.right) * overlap(y, s.clip.top, s.clip.bottom)
+        let mut over = Int64(s.color)
+        if part > 0 {
+            if s.kind == shaded() {
+                part = part * shade(x, y, s.box, Int64(s.radius), Int64(s.by)) >> 8
+            } else {
+                let mut cover = covered(x, y, s.box, 0, Int64(s.radius))
+                if s.kind == outlined() && cover > 0 {
+                    cover -= covered(x, y, s.box, Int64(s.by), Int64(s.radius))
+                }
+                if s.kind == inked() && cover > 0 {
+                    let v = Int64(ink[Int64(s.at) + (py - Int64(s.box.top) / 16) * Int64(s.across) + px - Int64(s.box.left) / 16])
+                    cover = v + (v >> 7)
+                }
+                if s.kind == pictured() && cover > 0 {
+                    let u = (x + 8 - Int64(s.box.left)) * Int64(s.across) * 256 / Int64(s.box.right - s.box.left) - 128
+                    let v = (y + 8 - Int64(s.box.top)) * Int64(s.down) * 256 / Int64(s.box.bottom - s.box.top) - 128
+                    over = sampled(texels, Int64(s.at), Int64(s.across), Int64(s.down), u, v)
+                    cover = cover * Int64(s.color >> 24) / 255
+                }
+                part = if cover > 0 { part * cover >> 8 } else { 0 }
+            }
+        }
+        if part > 0 {
+            let a = part * (over >> 24 & 255) + 128 >> 8
+            c = mixed(c, over, a, 16) | mixed(c, over, a, 8) | mixed(c, over, a, 0)
+        }
+    }
+    return UInt32(c & 0xffffff)
+}
+
+fn painted<D: Kernels>(dev: D, shapes: Array<Shape>, ink: Array<UInt8>, texels: Array<UInt32>, starts: Array<Int32>, ids: Array<Int32>, wide: Int64, high: Int64, back: UInt32) -> Array<UInt32> {
+    return await dev.fill(wide * high, i -> pixel(shapes, ink, texels, starts, ids, wide, back, i))
+}
+
+test "a box covers whole pixels and parts of them" {
+    let mut page = Canvas.of()
+    page.begin(4.0, 2.0, 1.0, Color.of(0))
+    page.fill(Area { x: 1.0, y: 0.0, wide: 1.5, high: 1.0 }, Color.of(0xffffff))
+    let p = await page.paint(Cpu.threads())
+    assertEq(p.length, 8)
+    assertEq(p[0], 0)
+    assertEq(p[1], 0xffffff)
+    assertEq(p[2], 0x808080)
+    assertEq(p[3], 0)
+    assertEq(p[5], 0)
+}
+
+test "a clip, an outline and a color with alpha" {
+    let mut page = Canvas.of()
+    page.begin(4.0, 4.0, 2.0, Color.of(0xffffff))
+    page.clip(Area { x: 0.0, y: 0.0, wide: 2.0, high: 4.0 })
+    page.outline(Area { x: 0.0, y: 0.0, wide: 4.0, high: 4.0 }, Color.of(0), 0.5)
+    page.unclip()
+    page.fill(Area { x: 3.0, y: 3.0, wide: 1.0, high: 1.0 }, Color.of(0).faded(0.5))
+    let p = await page.paint(Cpu.threads())
+    assertEq(p[0], 0)
+    assertEq(p[9], 0xffffff)
+    assertEq(p[8], 0)
+    assertEq(p[4], 0xffffff)
+    assertEq(p[63], 0x7f7f7f)
+}
+
+test "a picture keeps its pixels at its own size" {
+    let mut page = Canvas.of()
+    page.begin(2.0, 2.0, 1.0, Color.of(0))
+    page.picture(Area { x: 0.0, y: 0.0, wide: 2.0, high: 2.0 }, [0xffff0000, 0xff00ff00, 0xff0000ff, 0x00ffffff], 2)
+    assert(await page.paint(Cpu.threads()) == [0xff0000, 0x00ff00, 0x0000ff, 0])
+}
+
+test "a shape outside the page colors nothing" {
+    let mut page = Canvas.of()
+    page.begin(3.0, 3.0, 1.0, Color.of(7))
+    for x in [-90.0, 90.0, 1e300, 0.0 / 0.0] {
+        page.shadow(Area { x: x, y: 0.0, wide: 3.0, high: 3.0 }, Color.of(0), 0.0)
+        page.fill(Area { x: 0.0, y: x, wide: 0.0, high: 1.0 }, Color.of(0), 5.0)
+    }
+    for p in await page.paint(Cpu.threads()) {
+        assertEq(p, 7)
+    }
+}
+
+test "what is drawn before the first begin colors nothing" {
+    let mut page = Canvas.of()
+    let all = Area { x: 0.0, y: 0.0, wide: 2.0, high: 1.0 }
+    page.clip(all)
+    page.unclip()
+    page.unclip()
+    page.fill(all, Color.of(1))
+    page.outline(all, Color.of(2), 1.0)
+    page.picture(all, [0xff000003], 1)
+    assertEq((await page.paint(Cpu.threads())).length, 0)
+    page.begin(2.0, 1.0, 1.0, Color.of(7))
+    assert(await page.paint(Cpu.threads()) == [7, 7])
+}
+
+test "a corner is round in a box of any width" {
+    let mut page = Canvas.of()
+    page.begin(1.0, 1.0, 1.0, Color.of(7))
+    page.fill(Area { x: 0.0, y: 0.0, wide: 400000.0, high: 400000.0 }, Color.of(0), 200000.0)
+    assert(await page.paint(Cpu.threads()) == [7])
+}

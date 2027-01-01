@@ -1,12 +1,12 @@
 /// Pictures, a field with several lines and a drop-down in a desktop app, without its window.
 import { print } from "std/io"
 import { AppPage, readFonts } from "std/desktop"
-import { onInput } from "std/event"
+import { onInput } from "std/html/events"
 import { Html, attr, el, on, text } from "std/html"
-import { Cpu } from "std/kernels"
+import { Cpu } from "std/gpu/kernels"
 import { round } from "std/math"
-import { Png } from "std/png"
-import { Modifiers } from "std/window"
+import { Png } from "std/graphics/png"
+import { Modifiers } from "std/graphics/window"
 
 let mut note = "AV AVO\nOO"
 let mut picked = "v"

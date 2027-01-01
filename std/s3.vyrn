@@ -2,7 +2,7 @@
 /// or Garage.
 ///
 /// ```vyrn
-/// import { Duration } from "std/duration"
+/// import { Duration } from "std/time/duration"
 /// import { env } from "std/env"
 /// import { S3, S3Error, S3Keys } from "std/s3"
 ///
@@ -22,13 +22,13 @@
 /// A request that fails on the way or finds the store busy is sent up to three
 /// times.
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { assert, assertEq, panic } from "std/assert"
-import { hexEncode, urlDecode, urlEncode } from "std/codecs"
+import { hexEncode, urlDecode, urlEncode } from "std/encoding"
 import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
 import { BadResponse, BadUrl, FetchError, FetchRequest, TooManyRedirects, Unreachable, Untrusted, fetchOnce } from "std/fetch"
-import { Header, HeaderValue, Response, headerOf } from "std/message"
-import { Listener, NetError } from "std/net"
+import { Header, HeaderValue, Response, headerOf } from "std/http"
+import { Listener, NetError } from "std/sockets"
 import { join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import { Instant, formatIso, fromMillis, now } from "std/time"

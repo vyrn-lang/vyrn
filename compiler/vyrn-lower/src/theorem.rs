@@ -36,11 +36,11 @@ mod types;
 use shown::*;
 
 /// What the tactics read, as the image of it the kernel checked: [`PROOFS`]
-/// with each theorem by its statement alone, less the lemmas only std/arith's
+/// with each theorem by its statement alone, less the lemmas only std/logic/arithmetic's
 /// own proofs cite. Loaded only for a program with a theorem.
 static PROVE: &[u8] = include_bytes!("../../vyrn-logic/logic/prove.image");
 
-/// std/arith with what it reads, proved from their Vyrn source:
+/// std/logic/arithmetic with what it reads, proved from their Vyrn source:
 /// loaded in place of [`PROVE`] where proof terms are read, to export them or
 /// to list their axioms.
 static PROOFS: &[u8] = include_bytes!("../../vyrn-logic/logic/proofs.image");
@@ -301,7 +301,7 @@ pub fn export(
 }
 
 /// The logic of `program`'s theorems, with the root read as
-/// the module `path` (`std.mapmodel`): each declaration's kernel name is
+/// the module `path` (`std.logic.map-model`): each declaration's kernel name is
 /// `path` and its written name, as where a program imports the root. The
 /// compiler's own uses of a std module's theorems read them from here.
 ///

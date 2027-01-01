@@ -1,8 +1,8 @@
 import { print } from "std/io"
-import { graphqlServer, sdl } from "std/graphql"
+import { graphqlServer, sdl } from "std/web/graphql"
 import { graphqlHandle } from graphqlServer("./booksapi")
 import { sdlText } from sdl("./booksapi")
-import { Request } from "std/message"
+import { Request } from "std/http"
 
 fn main() -> Int64 {
     let query = "{ list { books { title } } }"

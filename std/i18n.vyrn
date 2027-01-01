@@ -35,7 +35,7 @@
 /// | Function | Argument |
 /// |---|---|
 /// | `:string` | `String`, or with `.match` a finite type of the variants' keys |
-/// | `:number`, `:integer`, `:percent` | Any type with `Figures` (`std/figures`) |
+/// | `:number`, `:integer`, `:percent` | Any type with `Figures` (`std/i18n/message-values`) |
 /// | `:currency` | Any type with `Priced`, such as `Money` (`std/money`), or with `currency=UAH` one with `Figures` |
 /// | `:date` | `Civil` or `DateTime` (`std/time`) |
 /// | `:time`, `:datetime` | `DateTime` |
@@ -82,16 +82,16 @@
 /// An argument name may not start with `__`.
 
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/jsonread"
-import { report, reportHere, Severity, Error } from "std/diag"
-import { arm, ifChainOr, join } from "std/code"
-import { categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn, numberFn, Opt, option, optionsOf, optionTakes, optionValues } from "std/i18n-locale"
+import { parseJson } from "std/json/reader"
+import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { arm, ifChainOr, join } from "std/generator/code"
+import { categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn, numberFn, Opt, option, optionsOf, optionTakes, optionValues } from "std/i18n/languages"
 import { isNone, isSome } from "std/option"
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as mf from syntax("./i18n.syntax")
 import { assert, assertEq } from "std/assert"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir } from "std/files"
 
 /// The PascalCase type-name base of a dotted key: `cart.items` -> `CartItems`.
 gen fn keyTypeBase(key: String) -> String {
@@ -133,7 +133,7 @@ gen fn regexEscapeKey(key: String) -> String {
     return String.fromBytesOr(out, key)
 }
 
-// The locale reader: `std/jsonread` parses each `<locale>.json`, and this
+// The locale reader: `std/json/reader` parses each `<locale>.json`, and this
 // adapter flattens it to `home.title` -> value entries. Leaves must be strings;
 // anything else fails with a reason.
 
@@ -940,7 +940,7 @@ gen fn argSignature(args: Array<Arg>) -> String {
     return String.join(sorted(items), ";")
 }
 
-// Drift errors: one `std/diag` report per issue, anchored in the locale file.
+// Drift errors: one `std/generator/diagnostics` report per issue, anchored in the locale file.
 
 /// A report anchored at line 1, column 1 of a locale file: a flattened entry
 /// keeps no offset into its JSON.
@@ -1272,17 +1272,17 @@ gen fn buildImports(read: Array<Message>) -> Code {
     }
     let mut out: Array<Code> = []
     if numbers {
-        out.push(vyrn"import { Figures, Priced } from \"std/figures\"")
+        out.push(vyrn"import { Figures, Priced } from \"std/i18n/message-values\"")
     }
     if dates {
         out.push(vyrn"""
-            import { Dated, Timed } from "std/i18n-date"
-            import * as __day from "std/i18n-date"
+            import { Dated, Timed } from "std/i18n/dates"
+            import * as __day from "std/i18n/dates"
             import { Civil, DateTime } from "std/time"
             """)
     }
     if numbers || dates {
-        out.push(vyrn"import * as __num from \"std/i18n-number\"")
+        out.push(vyrn"import * as __num from \"std/i18n/numbers\"")
     }
     return join(out, vyrn"\n")
 }

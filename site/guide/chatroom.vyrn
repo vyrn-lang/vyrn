@@ -1,7 +1,7 @@
-import { mount, SocketRoute } from "std/http"
-import { ws } from "std/live"
-import { Request, Response } from "std/message"
-import { WebSocket, publishTo } from "std/websocket"
+import { mount, SocketRoute } from "std/web/routes"
+import { ws } from "std/web/live-routes"
+import { Request, Response } from "std/http"
+import { WebSocket, publishTo } from "std/web/websocket"
 
 /// Runs once for each client, until the client leaves.
 fn chat(client: WebSocket, req: Request, params: Map<String, String>) {

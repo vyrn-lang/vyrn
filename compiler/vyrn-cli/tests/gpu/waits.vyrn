@@ -1,7 +1,7 @@
 // Other code changes module state, and drops a kept array, while a kernel that reads it runs.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels, Started } from "std/kernels"
+import { Cpu, Kernels, Started } from "std/gpu/kernels"
 import { join } from "std/task"
 
 type World = { heights: Array<Int64>, widths: Array<Int64> }

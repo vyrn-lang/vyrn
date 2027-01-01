@@ -5,7 +5,7 @@ import { Bar, Bars, BarSet, Box, Flow, HeapBlock, Life, Line, Lives, Picture, Sh
 import { lineHtml, pageHtml } from "./markdown"
 import { siteLink } from "./say"
 import { escapeHtml } from "./code"
-import { toFixed } from "std/num"
+import { toFixed } from "std/numbers"
 import { max, min } from "std/math"
 import { assert, assertEq, panic } from "std/assert"
 

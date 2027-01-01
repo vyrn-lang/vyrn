@@ -1,5 +1,5 @@
 import { Gpu } from "std/gpu"
-import { Kernels } from "std/kernels"
+import { Kernels } from "std/gpu/kernels"
 
 fn said(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState + waits + device {
     return await dev.fill(9, i -> i * i)

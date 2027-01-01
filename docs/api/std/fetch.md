@@ -5,7 +5,7 @@ host runs other tasks, as `sleep` waits for a timer (language.md, Waiting).
 A `race` or `timeout` that cancels a fetch aborts its request on the host.
 
 `fetch` follows redirects, as a browser does, and `fetchOnce` hands them out.
-`std/httpclient` speaks HTTP/1.1 and keeps each connection for the next
+`std/web/http-client` speaks HTTP/1.1 and keeps each connection for the next
 request to its origin; in a page the browser sends the request.
 
 A request waits as long as the server takes, and the whole body is held in
@@ -13,7 +13,7 @@ memory, whatever its size. `timeout` sets a limit for both:
 
 ```vyrn
 import { FetchError, fetchText } from "std/fetch"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { timeout } from "std/task"
 
 fn page() -> Option<Result<String, FetchError>> {

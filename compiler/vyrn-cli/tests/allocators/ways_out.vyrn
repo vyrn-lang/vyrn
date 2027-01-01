@@ -1,8 +1,8 @@
 // Regions with an allocator of the program: values that outlive theirs, every way out of one,
 // an allocator that owns heap itself, regions in regions, and jobs on workers.
 import { print } from "std/io"
-import { Bump, FreeLists, Places, units } from "std/places"
-import { parMap } from "std/par"
+import { Bump, FreeLists, Places, units } from "std/allocators"
+import { parallelMap } from "std/parallel"
 
 type Page = { title: String, rows: Array<String>, index: Map<String, Int64> }
 
@@ -89,7 +89,7 @@ fn nested() -> Int64 {
             n = n + inner.rows.length
         }
         n = n + outer.rows.length
-        let squares = parMap([1, 2, 3, 4, 5, 6, 7, 8], x -> "\{x * x}")
+        let squares = parallelMap([1, 2, 3, 4, 5, 6, 7, 8], x -> "\{x * x}")
         n = n + squares[7].byteLength + outer.rows[2].byteLength
     }
     return n + b.log.length

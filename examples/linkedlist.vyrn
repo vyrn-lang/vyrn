@@ -1,6 +1,6 @@
-// A singly-linked list over `std/slots`.
+// A singly-linked list over `std/collections/slots`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 type Node = { value: Int64, next: Option<Handle<Node>> }

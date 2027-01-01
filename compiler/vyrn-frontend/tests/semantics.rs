@@ -18,65 +18,98 @@ const STD: &[(&str, &str)] = &[
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
-    ("std/fs.vyrn", include_str!("../../../std/fs.vyrn")),
-    ("std/bench.vyrn", include_str!("../../../std/bench.vyrn")),
+    ("std/files.vyrn", include_str!("../../../std/files.vyrn")),
+    (
+        "std/test/benchmark.vyrn",
+        include_str!("../../../std/test/benchmark.vyrn"),
+    ),
     ("std/cli.vyrn", include_str!("../../../std/cli.vyrn")),
-    ("std/code.vyrn", include_str!("../../../std/code.vyrn")),
-    ("std/codecs.vyrn", include_str!("../../../std/codecs.vyrn")),
     (
-        "std/connect.vyrn",
-        include_str!("../../../std/connect.vyrn"),
+        "std/generator/code.vyrn",
+        include_str!("../../../std/generator/code.vyrn"),
     ),
     (
-        "std/contract.vyrn",
-        include_str!("../../../std/contract.vyrn"),
+        "std/encoding.vyrn",
+        include_str!("../../../std/encoding.vyrn"),
     ),
-    ("std/diag.vyrn", include_str!("../../../std/diag.vyrn")),
     (
-        "std/graphql.vyrn",
-        include_str!("../../../std/graphql.vyrn"),
+        "std/web/connect-rpc.vyrn",
+        include_str!("../../../std/web/connect-rpc.vyrn"),
+    ),
+    (
+        "std/generator/contract.vyrn",
+        include_str!("../../../std/generator/contract.vyrn"),
+    ),
+    (
+        "std/generator/diagnostics.vyrn",
+        include_str!("../../../std/generator/diagnostics.vyrn"),
+    ),
+    (
+        "std/web/graphql.vyrn",
+        include_str!("../../../std/web/graphql.vyrn"),
     ),
     ("std/hash.vyrn", include_str!("../../../std/hash.vyrn")),
-    ("std/hints.vyrn", include_str!("../../../std/hints.vyrn")),
+    (
+        "std/generator/hint-levels.vyrn",
+        include_str!("../../../std/generator/hint-levels.vyrn"),
+    ),
     ("std/html.vyrn", include_str!("../../../std/html.vyrn")),
-    ("std/http.vyrn", include_str!("../../../std/http.vyrn")),
+    (
+        "std/web/routes.vyrn",
+        include_str!("../../../std/web/routes.vyrn"),
+    ),
     ("std/i18n.vyrn", include_str!("../../../std/i18n.vyrn")),
     ("std/icons.vyrn", include_str!("../../../std/icons.vyrn")),
     (
-        "std/imports.vyrn",
-        include_str!("../../../std/imports.vyrn"),
+        "std/generator/imports.vyrn",
+        include_str!("../../../std/generator/imports.vyrn"),
     ),
     ("std/json.vyrn", include_str!("../../../std/json.vyrn")),
-    ("std/json5.vyrn", include_str!("../../../std/json5.vyrn")),
     (
-        "std/jsondec.vyrn",
-        include_str!("../../../std/jsondec.vyrn"),
+        "std/json/json5.vyrn",
+        include_str!("../../../std/json/json5.vyrn"),
+    ),
+    (
+        "std/json/decoder.vyrn",
+        include_str!("../../../std/json/decoder.vyrn"),
     ),
     (
         "std/validation.vyrn",
         include_str!("../../../std/validation.vyrn"),
     ),
     (
-        "std/jsonread.vyrn",
-        include_str!("../../../std/jsonread.vyrn"),
+        "std/json/reader.vyrn",
+        include_str!("../../../std/json/reader.vyrn"),
     ),
     ("std/math.vyrn", include_str!("../../../std/math.vyrn")),
-    ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
-    ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
+    (
+        "std/runtime/memory.vyrn",
+        include_str!("../../../std/runtime/memory.vyrn"),
+    ),
+    (
+        "std/numbers.vyrn",
+        include_str!("../../../std/numbers.vyrn"),
+    ),
     ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
-    ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
-    ("std/uint64.vyrn", include_str!("../../../std/uint64.vyrn")),
     (
-        "std/float32.vyrn",
-        include_str!("../../../std/float32.vyrn"),
+        "std/types/int64.vyrn",
+        include_str!("../../../std/types/int64.vyrn"),
     ),
     (
-        "std/float64.vyrn",
-        include_str!("../../../std/float64.vyrn"),
+        "std/types/uint64.vyrn",
+        include_str!("../../../std/types/uint64.vyrn"),
     ),
     (
-        "std/openapi.vyrn",
-        include_str!("../../../std/openapi.vyrn"),
+        "std/types/float32.vyrn",
+        include_str!("../../../std/types/float32.vyrn"),
+    ),
+    (
+        "std/types/float64.vyrn",
+        include_str!("../../../std/types/float64.vyrn"),
+    ),
+    (
+        "std/web/openapi.vyrn",
+        include_str!("../../../std/web/openapi.vyrn"),
     ),
     ("std/random.vyrn", include_str!("../../../std/random.vyrn")),
     ("std/regex.vyrn", include_str!("../../../std/regex.vyrn")),
@@ -88,39 +121,57 @@ const STD: &[(&str, &str)] = &[
         "std/regex.errors/en.json",
         include_str!("../../../std/regex.errors/en.json"),
     ),
-    ("std/rpc.vyrn", include_str!("../../../std/rpc.vyrn")),
+    (
+        "std/web/rpc.vyrn",
+        include_str!("../../../std/web/rpc.vyrn"),
+    ),
     (
         "std/runtime.vyrn",
         include_str!("../../../std/runtime.vyrn"),
     ),
-    ("std/scan.vyrn", include_str!("../../../std/scan.vyrn")),
-    ("std/slots.vyrn", include_str!("../../../std/slots.vyrn")),
     (
-        "std/storage.vyrn",
-        include_str!("../../../std/storage.vyrn"),
+        "std/generator/text-scanner.vyrn",
+        include_str!("../../../std/generator/text-scanner.vyrn"),
+    ),
+    (
+        "std/collections/slots.vyrn",
+        include_str!("../../../std/collections/slots.vyrn"),
+    ),
+    (
+        "std/files/safe-writes.vyrn",
+        include_str!("../../../std/files/safe-writes.vyrn"),
     ),
     ("std/stream.vyrn", include_str!("../../../std/stream.vyrn")),
     (
         "std/strings.vyrn",
         include_str!("../../../std/strings.vyrn"),
     ),
-    ("std/syntax.vyrn", include_str!("../../../std/syntax.vyrn")),
     (
-        "std/syntaxreport.vyrn",
-        include_str!("../../../std/syntaxreport.vyrn"),
+        "std/generator/syntax.vyrn",
+        include_str!("../../../std/generator/syntax.vyrn"),
     ),
     (
-        "std/symbolmap.vyrn",
-        include_str!("../../../std/symbolmap.vyrn"),
+        "std/generator/syntax-report.vyrn",
+        include_str!("../../../std/generator/syntax-report.vyrn"),
+    ),
+    (
+        "std/generator/symbol-map.vyrn",
+        include_str!("../../../std/generator/symbol-map.vyrn"),
     ),
     ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
     ("std/time.vyrn", include_str!("../../../std/time.vyrn")),
-    ("std/tw.vyrn", include_str!("../../../std/tw.vyrn")),
-    ("std/ui.vyrn", include_str!("../../../std/ui.vyrn")),
+    (
+        "std/web/utility-css.vyrn",
+        include_str!("../../../std/web/utility-css.vyrn"),
+    ),
+    (
+        "std/web/pages.vyrn",
+        include_str!("../../../std/web/pages.vyrn"),
+    ),
     ("std/von.vyrn", include_str!("../../../std/von.vyrn")),
     (
-        "std/vyx-hints.vyrn",
-        include_str!("../../../std/vyx-hints.vyrn"),
+        "std/vyx/hints.vyrn",
+        include_str!("../../../std/vyx/hints.vyrn"),
     ),
     ("std/vyx.vyrn", include_str!("../../../std/vyx.vyrn")),
 ];
@@ -280,7 +331,7 @@ fn rename_file_over_existing_replaces() {
     let src = format!(
         "fn main() -> Int64 {{ \
                  return match renameFile(\"{src_path}\", \"{dst}\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ renameFile }} from \"std/files\""
     );
     assert_eq!(run(&src).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(&dst).unwrap(), "NEW");
@@ -288,7 +339,7 @@ fn rename_file_over_existing_replaces() {
     let _ = std::fs::remove_file(&dst);
 }
 
-/// The atomic write (`writeAtomic`, the body `std/storage` ships) writes `<path>.tmp`
+/// The atomic write (`writeAtomic`, the body `std/files/safe-writes` ships) writes `<path>.tmp`
 /// then renames it over `path`, leaving no `.tmp` sibling.
 #[test]
 fn write_atomic_replaces_and_leaves_no_tmp() {
@@ -301,7 +352,7 @@ fn write_atomic_replaces_and_leaves_no_tmp() {
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"BRANDNEW\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/files\""
     );
     assert_eq!(run(&src).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(path.as_str()).unwrap(), "BRANDNEW");
@@ -325,7 +376,7 @@ fn write_atomic_failed_temp_leaves_target_unchanged() {
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"CLOBBERED\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/files\""
     );
     // The write reports failure...
     assert_eq!(run(&src).unwrap(), 0);
@@ -346,7 +397,7 @@ fn load_or_defaults() {
     std::fs::write(&bad, "nonsense").unwrap();
     let _ = std::fs::remove_file(&missing);
     let src = format!(
-        "import {{ loadFileOr }} from \"std/storage\" \
+        "import {{ loadFileOr }} from \"std/files/safe-writes\" \
              type Rec = {{ n: Int64 }} \
              fn rec(s: String) -> Validation<Rec> {{ return fromJson<Rec>(s) }} \
              fn main() -> Int64 {{ \
@@ -375,7 +426,7 @@ fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
                  let b = msgOf(readFile(\"{nul}\")) \
                  if a != \"`{bad}` is not valid UTF-8\" {{ return 1 }} \
                  if b != \"3\" {{ return 2 }} \
-                 return 0 }} import {{ FileError, readFile }} from \"std/fs\""
+                 return 0 }} import {{ FileError, readFile }} from \"std/files\""
     );
     assert_eq!(run(&src).unwrap(), 0);
     let _ = std::fs::remove_file(&bad);
@@ -420,7 +471,7 @@ fn read_file_bytes_reads_binary() {
                  return match readFileBytes(\"{path}\") {{ \
                      Ok(b) => b.length, \
                      Err(e) => -1, \
-                 }} }} import {{ readFileBytes }} from \"std/fs\""
+                 }} }} import {{ readFileBytes }} from \"std/files\""
     );
     // Binary read: NUL and invalid-UTF-8 bytes are fine, all 5 come back.
     assert_eq!(run(&src).unwrap(), 5);
@@ -599,12 +650,12 @@ fn byte_literal_is_its_byte_value() {
     );
 }
 
-/// A bare source with no resolver has no `std/codecs` in the link, so the diagnostic
+/// A bare source with no resolver has no `std/encoding` in the link, so the diagnostic
 /// says where the name lives rather than that it is missing.
 #[test]
 fn a_moved_builtin_without_a_std_root_names_its_module() {
     let e = run("fn main() -> Int64 { return hexEncode(\"hi\").byteLength }").unwrap_err();
-    assert!(e.contains("`hexEncode` is `std/codecs`'s"), "{e}");
+    assert!(e.contains("`hexEncode` is `std/encoding`'s"), "{e}");
 }
 
 #[test]

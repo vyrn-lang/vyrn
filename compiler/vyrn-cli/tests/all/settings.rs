@@ -168,8 +168,8 @@ fn a_setting_that_does_not_exist_or_a_value_it_does_not_hold_is_refused() {
             "no module `std/lgo` for the setting `std/lgo.lowest`",
         ),
         (
-            "std/spirv.nativeFloat=1",
-            "`std/spirv.nativeFloat` is `true` or `false`, not `1`",
+            "std/gpu/spirv.nativeFloat=1",
+            "`std/gpu/spirv.nativeFloat` is `true` or `false`, not `1`",
         ),
         ("./n.n=+5", "`./n.n` is an integer, not `+5`"),
         (

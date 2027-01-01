@@ -501,7 +501,7 @@ const COMMANDS: &[Cmd] = &[
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
-        Flag("--update", None, "keeps the snapshots that differ (std/snapshot), and removes those no test reads"),
+        Flag("--update", None, "keeps the snapshots that differ (std/test/snapshot), and removes those no test reads"),
         Flag("--coverage", None, "prints which lines the tests ran, per file; `--reporter lcov=file` writes them for an editor or a coverage service"),
         Flag("--min-coverage", Some("percent"), "prints the coverage, and fails where fewer of the lines ran"),
         Flag("--bail", Some("N"), "stops after N failures"),
@@ -1557,7 +1557,7 @@ fn why_cmd(call: &Call) -> Outcome {
     let verdict = match contract_verdict(&p, &decl, interface) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("error: std/contract cannot judge {path}: {e}");
+            eprintln!("error: std/generator/contract cannot judge {path}: {e}");
             return Err(ExitCode::FAILURE);
         }
     };
@@ -1629,7 +1629,7 @@ fn why_cmd(call: &Call) -> Outcome {
                 "ok        {name}: matches the open rule \u{2014} {}",
                 rule.spelling
             ),
-            (None, None) => format!("ok        {name}: std/contract raises no issue"),
+            (None, None) => format!("ok        {name}: std/generator/contract raises no issue"),
         };
         println!("  {line}");
     }
@@ -1643,7 +1643,7 @@ fn why_cmd(call: &Call) -> Outcome {
     Ok(ExitCode::SUCCESS)
 }
 
-/// What `std/contract` says of one module: each member's matched shape
+/// What `std/generator/contract` says of one module: each member's matched shape
 /// (`matchedMember`, -1 for none) in declaration order, and every
 /// `checkContract` issue as `(key, path, message)`.
 struct ContractVerdict {
@@ -1653,7 +1653,7 @@ struct ContractVerdict {
 
 /// The program [`contract_verdict`] compiles. Each stub's body is replaced by a
 /// reflection literal before the compile.
-const WHY_CONTRACT_SRC: &str = r#"import { checkContract, matchedMember } from "std/contract"
+const WHY_CONTRACT_SRC: &str = r#"import { checkContract, matchedMember } from "std/generator/contract"
 import { print } from "std/io"
 
 fn whyContract() -> ContractInfo {
@@ -1677,7 +1677,7 @@ fn main() -> Int64 {
 }
 "#;
 
-/// Asks `std/contract` what a generator asks of `module`, so `why --contract`
+/// Asks `std/generator/contract` what a generator asks of `module`, so `why --contract`
 /// states no matching rule of its own. `decl` is reflected as `contractOf`
 /// reflects it, and `interface` is the `moduleInterface` literal of the module.
 fn contract_verdict(
@@ -1854,7 +1854,7 @@ struct RouteRow {
 /// `vyrn routes`'s hand-written channel: the arguments of every `mount(..)` the
 /// program holds, read by running them.
 ///
-/// A copy of the program swaps its `main` for one that prints `std/http`'s
+/// A copy of the program swaps its `main` for one that prints `std/web/routes`'s
 /// `mountedRows` of each call's three route lists, and runs in the embedded
 /// engine with stdout captured. Each row is the method, the path, and for a
 /// `Route` the procedure. A `*` row (a `surface(..)`) is dropped: the symbol
@@ -1862,7 +1862,7 @@ struct RouteRow {
 ///
 /// An argument that names a local of its enclosing function cannot be lifted
 /// into the new `main`, so the compile fails. A `mount` other than
-/// `std/http`'s four-argument one is not found.
+/// `std/web/routes`'s four-argument one is not found.
 fn mounted_routes_wasm(
     p: &Project,
     path: &str,
@@ -1874,7 +1874,7 @@ fn mounted_routes_wasm(
     for f in &mut prog.functions {
         vyrn_frontend::project::walk_block(f.block_mut(), &mut |e| {
             // Top-level names are unique across a linked program, so `mount` is
-            // `std/http`'s. Argument 0 is the request.
+            // `std/web/routes`'s. Argument 0 is the request.
             if let Expr::Call { name, args, .. } = e {
                 if name == "mount" && args.len() == 4 {
                     calls.push(args[1..].to_vec());
@@ -3143,7 +3143,7 @@ fn fmt_cmd(call: &Call) -> Outcome {
 ///
 /// `put` drops the text's final newline because `print` adds one; the output
 /// is then exactly what `vyrn fmt` leaves behind.
-const FROM_JSON_SRC: &str = r#"import { parseJson } from "std/jsonread"
+const FROM_JSON_SRC: &str = r#"import { parseJson } from "std/json/reader"
 import { jsonToVon } from "std/von"
 import { args } from "std/env"
 import { print } from "std/io"
@@ -4155,7 +4155,7 @@ fn bench_cmd(call: &Call) -> Outcome {
 }
 
 /// Lifts the selected bench bodies to functions, replaces `main` with a
-/// `std/bench` harness, builds it on the native route and runs it. With
+/// `std/test/benchmark` harness, builds it on the native route and runs it. With
 /// `capture`, returns the harness's stdout.
 fn bench_native(
     p: &Project,
@@ -4168,12 +4168,12 @@ fn bench_native(
 
     // The harness import is appended, so every original line keeps its number.
     // One load, not two: the loader's name-privacy rename works only across
-    // modules it sees in one load, and a merged second load bound `std/bench`'s
+    // modules it sees in one load, and a merged second load bound `std/test/benchmark`'s
     // private calls to a user function of the same name.
     let source = read_source(path)?;
     let source = format!(
         "{source}
-import {{ benchOne }} from \"std/bench\"
+import {{ benchOne }} from \"std/test/benchmark\"
 "
     );
     let harness = |opts: &mut loader::LoadOptions| opts.host_calls = &["benchMeasure", "benchJson"];
@@ -4591,10 +4591,10 @@ fn bench_verdicts(
     (out, regressed)
 }
 
-/// The door `vyrn serve` begins once `main` ran: `std/serve` on the root's
+/// The door `vyrn serve` begins once `main` ran: `std/web/server` on the root's
 /// `handle`. The command names the port, so the module's is not read.
 const SERVE_DOOR: &str = r#"
-import { Listen as VyrnServeListen, serve as vyrnServeOn } from "std/serve"
+import { Listen as VyrnServeListen, serve as vyrnServeOn } from "std/web/server"
 export extern fn vyrnServe() -> Int64 {
     return await vyrnServeOn(handle, VyrnServeListen { host: "127.0.0.1", port: 0 })
 }
@@ -4607,7 +4607,7 @@ const SERVE_MAIN: &str = "fn main() -> Int64 {\n    return 0\n}\n";
 /// The `main` of a root that has a `handle` and none, in every command but
 /// `vyrn serve` and `vyrn dev`: the program is the server.
 const SERVER_MAIN: &str = r#"
-import { serveArgs as vyrnServeArgs } from "std/serve"
+import { serveArgs as vyrnServeArgs } from "std/web/server"
 fn main() -> Int64 {
     return await vyrnServeArgs(handle)
 }

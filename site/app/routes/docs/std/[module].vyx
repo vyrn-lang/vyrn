@@ -1,6 +1,6 @@
 <script>
 import { apiBlurb, apiKnown, apiModules } from "../../../docs"
-import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
+import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/web/pages"
 import { pageHeadWith } from "../../../nav"
 params { module: String }
 

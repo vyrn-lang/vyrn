@@ -1,9 +1,9 @@
 /// A server whose bodies are bytes: it answers an image, refuses an upload that
 /// is not text, and keeps a session in a cookie. `vyrn serve` runs it; `main`
 /// calls `handle` as a test does.
-import { Duration } from "std/duration"
-import { Request, Response } from "std/message"
-import { cookie, cookies } from "std/cookies"
+import { Duration } from "std/time/duration"
+import { Request, Response } from "std/http"
+import { cookie, cookies } from "std/web/cookies"
 import { print } from "std/io"
 
 /// A 1 by 1 GIF.

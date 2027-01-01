@@ -1,5 +1,5 @@
 // A record key whose `==` compares each field proves it lawful.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 type Point = { x: Int64, y: Int64 }
 

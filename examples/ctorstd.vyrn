@@ -2,7 +2,7 @@
 // and a traverse into `Option`, which yields `None` at a failure, and into
 // `Validation`, which gathers every issue.
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 fn double<F<_>: Mappable>(xs: consume F<Int64>) -> F<Int64> {
     return xs.map(x -> x * 2)

@@ -8,12 +8,12 @@
 // Paste)` is one of the four shapes the `Page` contract declares, under the
 // house rule that head takes what the view takes. And its data depends on the
 // route parameters, so `data` returns a `ParamQuery<Params, …>`: the deferred
-// call receives `Params`, which is declared per page and which std/ui therefore
+// call receives `Params`, which is declared per page and which std/web/pages therefore
 // cannot name.
 import { byId } from "../../../server/api/pastes"
 import { IdReq, Paste } from "../../../shared/wire/paste"
 import { format, fromMillis } from "std/time"
-import { Head, PageError, ParamQuery, noHead, withTitle, paramQuery, notFound } from "std/ui"
+import { Head, PageError, ParamQuery, noHead, withTitle, paramQuery, notFound } from "std/web/pages"
 import { i18n } from "std/i18n"
 import * as t from i18n("../../../strings")
 params { id: String }

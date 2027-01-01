@@ -1,8 +1,8 @@
 /// Patches of 40 corners and 56 triangles, by a mesh shader or by corners, and a check that fails.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Ink, Pixel, Placed, Renderer, Size, Triangle, flat, ink } from "std/scene"
-import { Vec4, vec3 } from "std/vector"
+import { Ink, Pixel, Placed, Renderer, Size, Triangle, flat, ink } from "std/graphics/scene"
+import { Vec4, vec3 } from "std/graphics/vector"
 
 /// A page of `across` by `across` patches, each a grid of 7 by 4 cells of two triangles.
 type Page = { across: Int64, corners: Int64, odd: Array<Bool>, bad: Int64 }

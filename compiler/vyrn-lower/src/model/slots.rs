@@ -394,7 +394,7 @@ pub struct Slots {
     pub(super) law: usize,
     /// The first of the [`GHOSTS`] slots [`Ghosts`] take.
     pub(super) ghost: usize,
-    /// The relations of `std/order`'s `before`, which are orders
+    /// The relations of `std/sorting`'s `before`, which are orders
     /// ([`Typing::o`]), and each `(t, (a, b))` where order `t` is `a` then
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,

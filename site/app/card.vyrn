@@ -1,4 +1,4 @@
-import { staticName } from "std/static"
+import { staticName } from "std/web/static-site"
 import { escapeHtml, inlineCode, shellHtml } from "./code"
 import { vyrnHtml } from "./snippets"
 import { ContentPage } from "std/content"

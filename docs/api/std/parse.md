@@ -5,7 +5,7 @@ a part of a page's address.
 
 The numbers, `Bool` and `String` implement it. A type of your own does with
 an `impl`, and is then an option of `std/cli` and a route parameter of
-`std/ui`:
+`std/web/pages`:
 
 ```vyrn
 impl Parse for Level {

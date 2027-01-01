@@ -1,9 +1,9 @@
-/// The narrow numbers of `std/narrow`, and what they count bits by.
+/// The narrow numbers of `std/narrow-numbers`, and what they count bits by.
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 import { print } from "std/io"
-import { float32Bits, float32FromBits } from "std/num"
-import { BFloat16, Float16, Float8E4M3, Narrow, toBFloat16, toFloat16, toFloat8E4M3 } from "std/narrow"
+import { float32Bits, float32FromBits } from "std/numbers"
+import { BFloat16, Float16, Float8E4M3, Narrow, toBFloat16, toFloat16, toFloat8E4M3 } from "std/narrow-numbers"
 
 /// A number of each length, and 0.
 fn long(i: Int64) -> Int64 {

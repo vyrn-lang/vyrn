@@ -882,7 +882,7 @@ rules! {
         (expected String, number, Bool, Name or Code)";
     GenArity { name, want, got } "`{name}` takes {want} arguments, got {got}";
     QuoteSpliceArray {} "cannot splice an `Array<Code>` into a code quote"
-        fix "join the elements with `join(xs, sep)` from `std/code`";
+        fix "join the elements with `join(xs, sep)` from `std/generator/code`";
     QuoteSpliceOption {} "cannot splice an `Option<Code>` into a code quote"
         fix "write `x ?? vyrn\"\"` for nothing in its place";
     QuoteGlued { t } "a hole glued to a word writes part of a name, so it takes a `Name`, found {t}"

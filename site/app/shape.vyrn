@@ -1,7 +1,7 @@
 /// The types of the site's data: `site/site.von` is a `Site`, and each page
 /// under `site/content/` has a `PageHeader`.
 
-import { Moved } from "std/static"
+import { Moved } from "std/web/static-site"
 
 /// The address of a page from the site's root, without `.html`.
 export type Path = String where value.byteLength > 0 && value[0] == '/'

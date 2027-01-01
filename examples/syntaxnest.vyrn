@@ -1,7 +1,7 @@
 // A grammar whose type reaches itself through choices alone: the release the
 // parser writes for `Nest` takes each variant, a payload with no heap included.
 
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import { parseDocument, Nest, Sum, NestDot, NestGroup, NestNum, NestSum, SumNest, SumOp } from syntax("./syntaxnest.syntax")
 import { print } from "std/io"
 

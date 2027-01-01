@@ -3,7 +3,7 @@
 // takes a negation of what a hypothesis states as false.
 
 import { Int } from "std/logic"
-import { Ordered } from "std/arith"
+import { Ordered } from "std/logic/arithmetic"
 
 fn pick(on: Bool, a: Int, b: Int) -> Int {
     return if on == true { a } else { b }

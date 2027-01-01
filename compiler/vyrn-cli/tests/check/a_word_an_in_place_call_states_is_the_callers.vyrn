@@ -1,6 +1,6 @@
 // A call that sorts its argument in place leaves it sorted, so a function
 // that ends with the call states the same clause, with no proof.
-import { sort, Asc, sorted } from "std/order"
+import { sort, Asc, sorted } from "std/sorting"
 
 fn order(xs: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) {
     xs = sort<Asc<Int64>>(xs.copy())

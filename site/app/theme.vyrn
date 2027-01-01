@@ -1,6 +1,6 @@
 import { Html, el, A, TrustedMarkup, Raw } from "std/html"
-import { meta } from "std/ui"
-import { FileError, readFile, listDir } from "std/fs"
+import { meta } from "std/web/pages"
+import { FileError, readFile, listDir } from "std/files"
 import { assert, assertEq } from "std/assert"
 
 /// Before the stylesheet link in every head: the colour scheme, the colours of the

@@ -1,7 +1,7 @@
 // Arrays that stay on a device, placed by an allocator of the program.
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
-import { Bump, FreeLists, Places, units } from "std/places"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { Bump, FreeLists, Places, units } from "std/allocators"
 fn chain<D: Kernels>(dev: D) -> Int64 {
     let mut a = FreeLists.of(units(8000000))
     let mut total = 0

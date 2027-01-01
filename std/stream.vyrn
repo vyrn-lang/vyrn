@@ -9,7 +9,7 @@
 /// stream traps as a dead handle. There is no merge-by-arrival and no `channel`:
 /// both need to know which source is ready, and streams have no concurrency.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 
 /// Moves the elements of `xs` into a stream.
 export intrinsic fn fromArray<T>(xs: consume Array<T>) -> Stream<T>

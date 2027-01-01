@@ -2,7 +2,7 @@
 
 The view tree and its string renderer. A view is a pure function
 returning `Html`; the server renders it with `toHtmlString`, and in a browser
-`std/dom` sends the `diff` (`std/htmldiff`) of two to `web/vyrn-dom.js`, which patches the DOM.
+`std/web/dom` sends the `diff` (`std/html/diff`) of two to `web/vyrn-dom.js`, which patches the DOM.
 
 ```vyrn
 import { cls, el, text, toHtmlString } from "std/html"
@@ -19,7 +19,7 @@ type EventHandler = { run: fn(Array<String>) }
 ```
 
 A handler: `run` takes the parts of the host's report of an event and reads from them
-the fields its kind has. `std/event` makes one for each kind, so a program holds the
+the fields its kind has. `std/html/events` makes one for each kind, so a program holds the
 reader of a kind only when a view of it handles that kind.
 
 ## Cls

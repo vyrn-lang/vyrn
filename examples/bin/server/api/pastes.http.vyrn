@@ -7,12 +7,12 @@
 /// POST to the collection, and — M2 — how long each answer is good for. The
 /// derived RPC surface these same procedures already answer on (`/_/pastes/*`)
 /// stays exactly as it was; it is what the pages call, and it needed no file.
-import { Duration } from "std/duration"
-import { Request } from "std/message"
-import { event, http, Live, Route, SocketRoute, GET, POST } from "std/http"
-import { sse, ws } from "std/live"
+import { Duration } from "std/time/duration"
+import { Request } from "std/http"
+import { event, http, Live, Route, SocketRoute, GET, POST } from "std/web/routes"
+import { sse, ws } from "std/web/live-routes"
 import { recent, byId, create } from http("./pastes")
-import { WebSocket } from "std/websocket"
+import { WebSocket } from "std/web/websocket"
 import * as store from "../store"
 import * as stream from "std/stream"
 

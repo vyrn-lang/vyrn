@@ -1,9 +1,9 @@
 // A cancelled operation loses no byte and no connection, and two writes on one
 // connection never mix.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { askSocket } from "std/net"
-import { Fields, field, fieldBytes, fieldText } from "std/packed"
+import { askSocket } from "std/sockets"
+import { Fields, field, fieldBytes, fieldText } from "std/runtime/host-fields"
 import { First, Second, join, race, sleep } from "std/task"
 
 fn ask(head: consume String, last: consume Array<UInt8>) -> Fields {

@@ -15,7 +15,7 @@
 /// ```
 
 import { assert, assertEq } from "std/assert"
-import { hexEncode } from "std/codecs"
+import { hexEncode } from "std/encoding"
 import { randomBytes } from "std/crypto"
 import { now } from "std/time"
 

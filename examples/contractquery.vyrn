@@ -1,4 +1,4 @@
-import { checkContract, matchedMember, suppliesMember } from "std/contract"
+import { checkContract, matchedMember, suppliesMember } from "std/generator/contract"
 import { print } from "std/io"
 
 fn noSchema() -> Schema {

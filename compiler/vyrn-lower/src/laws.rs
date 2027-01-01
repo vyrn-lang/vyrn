@@ -23,7 +23,7 @@
 //!   law's type parameters.
 //!
 //! A law proves its clause from its body (`vcgen`), so a user's predicate
-//! with the same laws gets the same facts as `std/order`'s.
+//! with the same laws gets the same facts as `std/sorting`'s.
 
 use std::collections::HashMap;
 

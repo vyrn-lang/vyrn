@@ -72,7 +72,7 @@ $ curl localhost:8080/notes -d '{"text":""}'
 
 ## Forms and uploads {#forms}
 
-`formOf` from [std/forms](/docs/std/forms.html) reads the fields and files of an HTML form:
+`formOf` from [std/web/forms](/docs/std/web/forms.html) reads the fields and files of an HTML form:
 
 [webupload](../../guide/webupload.vyrn)
 
@@ -102,7 +102,7 @@ The response contains this header:
 Set-Cookie: visits=1; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax
 ```
 
-The last three are defaults, and [std/cookies](/docs/std/cookies.html) lists the fields that change them:
+The last three are defaults, and [std/web/cookies](/docs/std/web/cookies.html) lists the fields that change them:
 
 - `HttpOnly`: scripts cannot read the cookie.
 - `Secure`: the cookie is sent over HTTPS only.
@@ -116,7 +116,7 @@ A handler can wait for another server with `await`. Other requests are handled i
 
 ```vyrn
 import { fetchText } from "std/fetch"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 
 fn handle(req: Request) -> Response {
     return match await fetchText("https://example.com/") {
@@ -144,6 +144,6 @@ If a handler panics, the client gets status 500, and the server continues with t
 
 | For | Use |
 | --- | --- |
-| smaller responses | `compressed` from [std/compress](/docs/std/compress.html) |
+| smaller responses | `compressed` from [std/web/compressed](/docs/std/web/compressed.html) |
 | request counts for Prometheus | [std/metrics](/docs/std/metrics.html) |
-| a server started from your own `main` | [std/serve](/docs/std/serve.html) |
+| a server started from your own `main` | [std/web/server](/docs/std/web/server.html) |

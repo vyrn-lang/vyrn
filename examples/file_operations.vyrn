@@ -1,7 +1,7 @@
 import { print } from "std/io"
 import {
     appendFile, copyFile, createDir, exists, FileError, fileInfo, fsyncFile, listDir, readFile, removeDir, removeFile, renameFile, writeFile,
-} from "std/fs"
+} from "std/files"
 
 // Creating, appending to, copying, inspecting and removing files and
 // directories. Each answer that can fail names the path it failed on.

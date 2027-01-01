@@ -88,7 +88,7 @@ impl<'a> Facts<'a> {
     /// function of `built` that returns an array. `served` is `Some` where a
     /// judgment memo is armed: it holds the summary the memo kept of each
     /// instance it served, by function and type arguments. `None`, with
-    /// nothing allocated, for a program that links no `std/order`.
+    /// nothing allocated, for a program that links no `std/sorting`.
     pub(crate) fn of(
         program: &'a Program,
         fns: &'a Fns,
@@ -174,7 +174,7 @@ impl<'a> Facts<'a> {
         built.iter().for_each(|b| heads(b.body, &mut named));
         let promised = |b: &Body| b.promises.iter().any(|(_, p)| !p.opaque.is_empty());
         // Only a clause a built body states or calls puts an atom in a
-        // walk: a law the program never calls, such as `std/order`'s, is
+        // walk: a law the program never calls, such as `std/sorting`'s, is
         // read by [`Laws`] alone.
         let mut reached: HashSet<usize> = (built.iter())
             .filter_map(|b| Some(b.decl?.index()))
@@ -196,7 +196,7 @@ impl<'a> Facts<'a> {
             || intrinsic.values().any(states)
             || built.iter().any(|b| promised(b.body));
         // Only an opaque atom reads what a store states, so a program with
-        // none parses no std/builtins, and one that calls no member with a
+        // none parses no std/types/builtins, and one that calls no member with a
         // clause parses no home.
         if opaque {
             let mut called: HashSet<&str> = HashSet::new();

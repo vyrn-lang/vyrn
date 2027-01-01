@@ -7,7 +7,7 @@ order: 1
 
 ## Ask a question {#query}
 
-`std/sqlite` opens a database file. `:memory:` is a database that exists only while the program runs:
+`std/database/sqlite` opens a database file. `:memory:` is a database that exists only while the program runs:
 
 [sqlite](../../guide/sqlite.vyrn)
 
@@ -74,7 +74,7 @@ A server is opened by its address. The queries are the same, with `await` before
 2. `env("DATABASE_URL")` Keeps the password out of the code.
 3. `await db.query` Other tasks run during the wait.
 
-For MySQL and MariaDB, use `MySql.at("mysql://...")` from [std/mysql](/docs/std/mysql.html).
+For MySQL and MariaDB, use `MySql.at("mysql://...")` from [std/database/mysql](/docs/std/database/mysql.html).
 
 - `Postgres.at` opens no connection. A wrong address is the error of the first query.
 - A connection to another machine is encrypted, and the certificate of the server is checked.

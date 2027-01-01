@@ -1,7 +1,7 @@
 //! Kernels on the Vulkan devices of this machine: the programs of `tests/gpu/` print what they
-//! print on the CPU, `kernels` with the shared kernels of `std/kerneltests` among them, and
-//! each module `std/spirv` writes is valid. A device that promises less of `Float32` runs only what
-//! a program asks for by `--set std/spirv.nativeFloat=true`.
+//! print on the CPU, `kernels` with the shared kernels of `std/gpu/kernel-tests` among them, and
+//! each module `std/gpu/spirv` writes is valid. A device that promises less of `Float32` runs only what
+//! a program asks for by `--set std/gpu/spirv.nativeFloat=true`.
 //!
 //! What needs `spirv-val` or a driver is ignored: run it with
 //! `cargo test --release -p vyrn-cli --test gpu -- --ignored --nocapture`. Mesa's `lavapipe`
@@ -167,7 +167,7 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         for words in modules(
             &dir,
             &program(src),
-            &["--set", "std/spirv.nativeFloat=true"],
+            &["--set", "std/gpu/spirv.nativeFloat=true"],
         ) {
             validate(&dir, &words);
             validate(&dir, &gpu::adapt(&words, <[Floats; 2]>::default()).unwrap());
@@ -195,7 +195,7 @@ fn local_size(words: &[u32]) -> Option<[u32; 3]> {
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
 /// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
 /// ran on the CPU in silence fails here. `Gpu.open<Float32>()` is `None` where the device does not
-/// promise the CPU's results, and `--set std/spirv.nativeFloat=true` opens it there.
+/// promise the CPU's results, and `--set std/gpu/spirv.nativeFloat=true` opens it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
 fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
@@ -275,7 +275,10 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             assert!(out.status.success(), "{}", norm(&out.stderr));
             exe
         };
-        let (exe, any) = (built(&[]), built(&["--set", "std/spirv.nativeFloat=true"]));
+        let (exe, any) = (
+            built(&[]),
+            built(&["--set", "std/gpu/spirv.nativeFloat=true"]),
+        );
         let (cpu, ran, tried) = run(vyrn().arg("run").arg(&src), "off");
         let opened = |n: usize| usize::from(n > 0);
         assert_eq!((ran, tried), (0, 0), "{name}");
@@ -368,8 +371,8 @@ fn on_a_group(dir: &Path, name: &str) -> PathBuf {
         }
     }
     src = src.replace(
-        " } from \"std/kernels\"",
-        ", DeviceGroup } from \"std/kernels\"",
+        " } from \"std/gpu/kernels\"",
+        ", DeviceGroup } from \"std/gpu/kernels\"",
     );
     let file = dir.join(name);
     std::fs::write(&file, src).unwrap();
@@ -416,7 +419,7 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
         }
         let (file, exe) = (on_a_group(&dir, &name), dir.join(format!("{name}-exe")));
         // The compiler looks for its tools from the program's directory, which is no project here.
-        let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true", "-o"]))
+        let out = (vyrn().args(["build", "--set", "std/gpu/spirv.nativeFloat=true", "-o"]))
             .args([&exe, &file])
             .env("VYRN_WASM2C", &wasm2c.exe)
             .env("VYRN_SIMDE", &simde)
@@ -474,7 +477,7 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
             continue;
         }
         let exe = dir.join(format!("{name}-exe"));
-        let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true", "-o"]))
+        let out = (vyrn().args(["build", "--set", "std/gpu/spirv.nativeFloat=true", "-o"]))
             .args([&exe, &path])
             .output()
             .expect("vyrn build");
@@ -667,7 +670,7 @@ fn a_gpu_tells_its_limits_and_names_the_one_a_kernel_passes() {
     let run = |work: &str| {
         let src = format!(
             "import {{ print }} from \"std/io\"\nimport {{ Gpu }} from \"std/gpu\"\n\
-             import {{ Cpu, DeviceGroup, Kernels }} from \"std/kernels\"\n\n\
+             import {{ Cpu, DeviceGroup, Kernels }} from \"std/gpu/kernels\"\n\n\
              fn main() -> Int64 {{\n    let Some(gpu) = Gpu.open() else {{ return 9 }}\n    \
              let info = gpu.info()\n    let n = info.largestArray / 8 + 1\n    {work}\n    \
              return 0\n}}\n"
@@ -763,7 +766,7 @@ fn a_started_kernel_that_fails_a_check_stops_at_finish() {
     let dir = scratch("gpu-started");
     let file = dir.join("late.vyrn");
     let src = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\n\
-               import { Kernels } from \"std/kernels\"\n\nfn main() -> Int64 {\n    \
+               import { Kernels } from \"std/gpu/kernels\"\n\nfn main() -> Int64 {\n    \
                let Some(dev) = Gpu.open() else { return 9 }\n    let xs = [5, 2, 0]\n    \
                let last = dev.start(3, i -> 10 / xs[i])\n    print(\"started\")\n    \
                return (await last.finish())[0]\n}\n";
@@ -798,7 +801,7 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
     ];
     let main = |open: &str, given: &str, of: &str| {
         let src = format!(
-            "import {{ {open} }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
+            "import {{ {open} }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/gpu/kernels\"\n\
              fn main() -> Int64 {{\n    let Some(dev) = {open}.open{given}() else {{ return 1 }}\n    \
              return (await dev.fill(9, i -> {of}(i) + {of}(i))).length\n}}\n"
         );
@@ -812,7 +815,7 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             "Gpu",
             "<Float32>",
             "Float32",
-            &["--set", "std/spirv.nativeFloat=true"],
+            &["--set", "std/gpu/spirv.nativeFloat=true"],
             true,
         ),
         // A module with no `Float32` asks for no control.
@@ -841,8 +844,8 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
     let file = dir.join("half.vyrn");
     std::fs::write(
         &file,
-        "import { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\n\
-         import { toFloat16 } from \"std/narrow\"\nfn main() -> Int64 {\n    \
+        "import { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/gpu/kernels\"\n\
+         import { toFloat16 } from \"std/narrow-numbers\"\nfn main() -> Int64 {\n    \
          let Some(dev) = Gpu.open<Float16>() else { return 1 }\n    \
          return (await dev.fill(9, i -> toFloat16(0.5) + toFloat16(0.25))).length\n}\n",
     )
@@ -895,7 +898,7 @@ fn a_page_with_no_gpu_runs_a_gpu_program_on_the_cpu() {
 
     let page = |name: &str, import: &str, more: &str| {
         let src = format!(
-            "import {{ Gpu }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
+            "import {{ Gpu }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/gpu/kernels\"\n\
              {import}\nexport extern fn go() -> Int64 {{\n    \
              let Some(dev) = Gpu.open() else {{ return 7 }}\n{more}    \
              return (await dev.fill(9, i -> i))[8]\n}}\n"
@@ -912,15 +915,15 @@ fn a_page_with_no_gpu_runs_a_gpu_program_on_the_cpu() {
     assert!(ok, "{said}");
     let (ok, said) = page(
         "both.vyrn",
-        "import { Sqlite } from \"std/sqlite\"\n",
+        "import { Sqlite } from \"std/database/sqlite\"\n",
         "    match Sqlite.open(\"x\") { Ok(_) => { return 1 }, Err(_) => {} }\n",
     );
     assert!(!ok);
     assert!(said.contains("it calls a C library"), "{said}");
-    assert!(said.contains("std/sqlite.vyrn"), "{said}");
+    assert!(said.contains("std/database/sqlite.vyrn"), "{said}");
 }
 
-/// A project's own `std/narrow.vyrn` is not std's: its `Float16` adds as it says, in a kernel too,
+/// A project's own `std/narrow-numbers.vyrn` is not std's: its `Float16` adds as it says, in a kernel too,
 /// and needs no GPU that computes a `Float16`.
 #[test]
 fn a_file_of_a_project_with_the_name_of_one_of_std_keeps_its_own_operators() {
@@ -941,7 +944,7 @@ fn a_gpu_keeps_the_operators_of_a_file_with_the_name_of_one_of_std() {
     let dir = own_narrow();
     let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
     let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
-    let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true"]))
+    let out = (vyrn().args(["build", "--set", "std/gpu/spirv.nativeFloat=true"]))
         .args(["main.vyrn", "-o", "own"])
         .current_dir(&dir)
         .env("VYRN_STD", std_dir())
@@ -967,12 +970,12 @@ fn std_dir() -> PathBuf {
         .join("std")
 }
 
-/// A project with a `std/narrow.vyrn`, whose `main.vyrn` adds by it in two kernels.
+/// A project with a `std/narrow-numbers.vyrn`, whose `main.vyrn` adds by it in two kernels.
 fn own_narrow() -> Scratch {
     let dir = scratch("gpu-own-std");
     std::fs::create_dir_all(dir.join("std")).unwrap();
     std::fs::write(
-        dir.join("std/narrow.vyrn"),
+        dir.join("std/narrow-numbers.vyrn"),
         "export type Float16 = { export v: UInt32 }\n\nimpl Add for Float16 {\n    \
          fn add(self, o: Float16) -> Float16 {\n        \
          return Float16 { v: self.v + o.v * 3 }\n    }\n}\n",
@@ -981,10 +984,10 @@ fn own_narrow() -> Scratch {
     std::fs::write(
         dir.join("main.vyrn"),
         "import { print } from \"std/io\"\n\
-         import { Float16 } from \"./std/narrow\"\n\
-         import { Float16 as Half } from \"std/narrow\"\n\
+         import { Float16 } from \"./std/narrow-numbers\"\n\
+         import { Float16 as Half } from \"std/narrow-numbers\"\n\
          import { Gpu } from \"std/gpu\"\n\
-         import { Cpu, Kernels } from \"std/kernels\"\n\n\
+         import { Cpu, Kernels } from \"std/gpu/kernels\"\n\n\
          fn tripled(i: Int64) -> UInt32 {\n    \
          return (Float16 { v: UInt32(i) } + Float16 { v: 5 }).v\n}\n\n\
          fn main() -> Int64 {\n    \

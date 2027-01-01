@@ -19,7 +19,7 @@
 /// artifact lacks.
 
 import { assertEq } from "std/assert"
-import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/packed"
+import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/runtime/host-fields"
 
 /// Starts one packed operation of the host's `process.c` and waits for its
 /// packed reply while the host runs other tasks.

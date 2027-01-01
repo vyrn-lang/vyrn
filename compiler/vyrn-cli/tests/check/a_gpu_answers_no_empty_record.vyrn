@@ -1,6 +1,6 @@
 // A record with no field takes no bytes, so a kernel has nothing to answer.
 import { Gpu } from "std/gpu"
-import { Kernels } from "std/kernels"
+import { Kernels } from "std/gpu/kernels"
 
 type Nothing = {}
 

@@ -2693,7 +2693,7 @@ fn erase_fields(d: &mut TypeDecl, kinds: &Kinds, refused: &mut Vec<(usize, Rule)
 
 /// What a value type's site reads: the type declarations, and for a value
 /// parameter whose kind is a protocol, as `m: Contains`, that protocol and
-/// its impls, the program's and std/builtins'.
+/// its impls, the program's and std/types/builtins'.
 struct Kinds {
     decls: HashMap<String, TypeDecl>,
     protocols: Vec<ProtocolDecl>,

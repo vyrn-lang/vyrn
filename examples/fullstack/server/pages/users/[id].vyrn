@@ -7,16 +7,16 @@
 /// the issues. Here id 42 is treated as "not found" to exercise that path (id 0
 /// is the procedure module's own refusal case), while every other id renders.
 ///
-/// A `.vyrn` page is never in the client bundle — std/ui renders it
+/// A `.vyrn` page is never in the client bundle — std/web/pages renders it
 /// server-side and a soft nav to it falls back to an HTML swap — so it lives
 /// under `server/`, where naming `server/api/users` is an ordinary sibling
 /// import rather than a widening one.
 ///
-/// `data` is a declared member of the `std/ui:Page` contract. The
+/// `data` is a declared member of the `std/web/pages:Page` contract. The
 /// `ParamQuery` return TYPE — not anything scanned out of the body — is what
 /// tells the router to hand the deferred call this route's own `Params`.
 import { el, text, Html, Attr, Cls, Id, A } from "std/html"
-import { ParamQuery, paramQuery } from "std/ui"
+import { ParamQuery, paramQuery } from "std/web/pages"
 import { byId } from "../../api/users"
 import { GetUserReq } from "../../../shared/wire"
 

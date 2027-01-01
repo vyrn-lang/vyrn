@@ -41,7 +41,7 @@ fn main() -> Int64 {
         },
         Piece {
             id: "cardProps",
-            src: "import { Asc, sort, insertSorted, lowerBound } from \"std/order\"
+            src: "import { Asc, sort, insertSorted, lowerBound } from \"std/sorting\"
 
 fn main() -> Int64 {
     let mut ages: Array<Int64> = [41, 17, 30]

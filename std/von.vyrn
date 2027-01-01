@@ -303,7 +303,7 @@ fn entryLine(seen: Map<String, Int64>, key: String) -> Int64 {
 }
 
 /// The deepest nesting `parseVon` accepts. Past the engine's call cap the
-/// recursion traps, which no `Err` arm catches; see `std/jsonread`'s
+/// recursion traps, which no `Err` arm catches; see `std/json/reader`'s
 /// `maxDepth`.
 fn vonMaxDepth() -> Int64 {
     return 128
@@ -1015,7 +1015,7 @@ fn joinNames(names: Array<String>) -> String {
     return out
 }
 
-// JSON to VON, the migration path. The caller parses with `std/jsonread`,
+// JSON to VON, the migration path. The caller parses with `std/json/reader`,
 // which refuses duplicate keys and trailing commas; this walk decides which member is a record field
 // and which is a map entry.
 
@@ -1275,7 +1275,7 @@ test "a tab in indentation is an error" {
 }
 
 test "a container breaks a line only where a part is not flat" {
-    let src = """import type { Theme } from "std/tw"
+    let src = """import type { Theme } from "std/web/utility-css"
 
 Theme {
     colors: [

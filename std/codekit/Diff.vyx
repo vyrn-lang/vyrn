@@ -1,7 +1,7 @@
 <script>
 import { given } from "std/components"
 import { diffMarkup } from "std/codekit"
-import { FileDiff, countOf } from "std/textdiff"
+import { FileDiff, countOf } from "std/text/diff"
 
 props {
     /// The changes of the file: `fileDiff(name, before, after)`, or one of `patchFiles(text)`.

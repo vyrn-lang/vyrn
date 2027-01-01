@@ -1,5 +1,5 @@
 // A `Map` key implements `Hashable`: `String` and `Int64` through
-// std/builtins, a user record through its own impl, and a parameter through
+// std/types/builtins, a user record through its own impl, and a parameter through
 // its bound, so one generic function tallies all three.
 
 import { print } from "std/io"

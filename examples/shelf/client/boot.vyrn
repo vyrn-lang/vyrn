@@ -7,7 +7,7 @@ import { splitTrim } from "../shared/util"
 import { Labels } from "../shared/types"
 import { components } from "std/vyx"
 import { shelfApp, bookCard } from components("../app/widgets", "", "../theme.json")
-import { fireEvent, mountedView, patchView } from "std/dom"
+import { fireEvent, mountedView, patchView } from "std/web/dom"
 import { Html, toHtmlString } from "std/html"
 import { assertEq } from "std/assert"
 

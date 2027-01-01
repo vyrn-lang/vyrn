@@ -72,7 +72,7 @@ fn a_run_calls_the_library() {
 fn workers_are_refused_when_main_calls_c() {
     let Some(()) = clang() else { return };
     let program = r#"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 
 extern "shapes" fn flip(on: Bool) -> Bool
 

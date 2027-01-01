@@ -498,7 +498,7 @@ intrinsic type BoundedArray<T, N: UInt32> { len: Int64, inline: T }
 // `prelude::resizes`. A clause states the call the compiler writes:
 // `xs.push(v)` is `xs = push(xs, v)`. A module that imports this one skips the
 // block unread, and no program calls a member by name. `push`, `pop`,
-// `swapRemove` and `replace` are the members of std/arrayprotocols' `Resizable`
+// `swapRemove` and `replace` are the members of std/types/array-protocols' `Resizable`
 // and `Store`, whose clauses state them once for every array that has them.
 impl<T> Array<T> {
     /// Makes room for `n` more elements, so that adding them allocates nothing.

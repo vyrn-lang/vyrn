@@ -4,7 +4,7 @@ import { areaOf, areas, covers, pageRows } from "./site"
 import { drawings } from "./drawings"
 import { drawing } from drawings("../site.von", "bytesize")
 import { NavLink, NavNode } from "std/components"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { Markup, markupString } from "std/html"
 import { assert, assertEq } from "std/assert"
 

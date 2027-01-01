@@ -92,7 +92,7 @@ The strings and arrays created inside a `region` are freed together at its closi
 
 Without an `else`, the program ends with an error when the memory is used up. A region with an `else` cannot print or write files, because that cannot be undone.
 
-[std/places](/docs/std/places.html) has a second allocator, which reuses freed memory, and the protocol `Places` for writing one.
+[std/allocators](/docs/std/allocators.html) has a second allocator, which reuses freed memory, and the protocol `Places` for writing one.
 
 ## See what is copied {#see}
 

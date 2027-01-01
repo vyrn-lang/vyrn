@@ -1,6 +1,6 @@
 // A waiting export returns a value: called from `main`, it is an awaited call;
 // called by the host, its task's end hands the host the result.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 export extern fn later(ms: Int64) -> Int64 {

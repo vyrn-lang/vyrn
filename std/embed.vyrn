@@ -10,8 +10,8 @@
 /// The path is relative to the importing module, and an edit to the file compiles
 /// the importer again.
 
-import { readFile } from "std/fs"
-import { reportHere, Severity, Error } from "std/diag"
+import { readFile } from "std/files"
+import { reportHere, Severity, Error } from "std/generator/diagnostics"
 
 /// Writes `embedded() -> String`, the text of the file at `path`. A file that
 /// cannot be read is an error at the import.

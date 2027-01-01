@@ -1155,7 +1155,7 @@ pub fn island_verdicts(
         let spec = crate::loader::import_specifier(dir, &site.island.grammar, std_root);
         let at = format!("{dir}/{ISLAND_ROOT}.{}.vyrn", spec.replace(['/', '.'], "_"));
         let source = format!(
-            "import {{ syntaxReport }} from \"std/syntax\"\nimport * as reported from syntaxReport(\"{spec}\")\n"
+            "import {{ syntaxReport }} from \"std/generator/syntax\"\nimport * as reported from syntaxReport(\"{spec}\")\n"
         );
         let with = crate::loader::WithRoot::new(&at, &source, resolver);
         let name = vyrn_syntax::island_report_fn(&site.island.start);
@@ -1221,7 +1221,7 @@ fn decoded_offset(text: &str, (line, col): (usize, usize)) -> Option<usize> {
     (at <= text.len()).then_some(at)
 }
 
-/// A `toJson` or `fromJson` site: `std/json`'s or `std/jsondec`'s generator
+/// A `toJson` or `fromJson` site: `std/json`'s or `std/json/decoder`'s generator
 /// `g` writes an entry for `ty`.
 #[derive(Clone)]
 pub struct Site {
@@ -1238,7 +1238,7 @@ pub struct Site {
 /// line's generator does ([`crate::loader::generation`]): its module loaded as
 /// its own root, and its output cached under the `TypeArg`. With no `linker`,
 /// every site fails. The output is not checked here; the caller checks the
-/// program it joins. A generator's own program may call `toJson` (a `std/ui`
+/// program it joins. A generator's own program may call `toJson` (a `std/web/pages`
 /// generator reaches it).
 pub fn derive(
     program: &Program,
@@ -1367,7 +1367,7 @@ fn answer(
     Ok(written.written.source.clone())
 }
 
-/// Why a translator of `std/fncode` answers no bytes.
+/// Why a translator of `std/generator/checked-code` answers no bytes.
 #[derive(Debug, Clone)]
 pub enum Untranslated {
     /// It refuses what function `at` of the code has at `line`, or as a whole if that is 0.

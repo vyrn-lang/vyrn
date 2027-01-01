@@ -2,7 +2,7 @@
 // for it, and `cancel` ends it where it waits. Releasing a handle gives up the
 // result, and the task runs on: `main`'s exit waits for it.
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, join, cancel, Group } from "std/task"
 import { print } from "std/io"
 

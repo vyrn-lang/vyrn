@@ -1,4 +1,4 @@
-import { Asc, Then } from "std/order"
+import { Asc, Then } from "std/sorting"
 
 type Person = { name: String, age: Int64 }
 type Mixed = Then<Asc<Person, age>, Asc<Int64>>

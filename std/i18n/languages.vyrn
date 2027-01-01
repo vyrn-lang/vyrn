@@ -1,0 +1,900 @@
+/// What `std/i18n` writes for the numbers, prices, dates and plurals of one language:
+/// functions made from the Unicode CLDR, which `std/locales` holds.
+///
+/// The data is read when a program is built. The module a generator writes holds the
+/// signs, patterns and names its messages use, each once, and none of the rest.
+
+import { join } from "std/generator/code"
+import { assert, assertEq } from "std/assert"
+import { readFile } from "std/files"
+import { Json, JsonField, JArr, JBool, JNull, JNum, JObj, JStr } from "std/json"
+import { parseJson } from "std/json/reader"
+
+/// An option of a function in a message: `currency=USD`.
+export to "std/i18n" type Opt = { export name: String, export value: String }
+
+/// The data of one language: the sections of its tag, then those of each language it
+/// falls back to, and the root's last.
+export to "std/i18n" type Language = { export tag: String, chain: Array<Json> }
+
+/// The name in a module of the function that `key` says what it does. The functions
+/// written for the formats of a module's messages are `decls`, one for each of `keys`:
+/// two messages that show a value the same way share one. If `keys` is the longer
+/// afterwards, the function is the caller's to write.
+gen fn sharedName(keys: modify Array<String>, key: String) -> Name {
+    let mut i = 0
+    while i < keys.length && keys[i] != key {
+        i = i + 1
+    }
+    if i == keys.length {
+        keys.push(key.copy())
+    }
+    return name("__shown\{i + 1}")
+}
+
+/// The field `key` of the object `j`.
+gen fn member(j: Json, key: String) -> Option<Json> {
+    if let JObj(fields) = j {
+        for f in fields {
+            if f.key == key {
+                return Some(f.value.copy())
+            }
+        }
+    }
+    return None
+}
+
+gen fn textOf(j: Json) -> String {
+    if let JStr(s) = j {
+        return s.copy()
+    }
+    return ""
+}
+
+/// `tag` with the cases BCP 47 writes: `zh-Hant-TW`.
+export to "std/i18n" gen fn canonical(tag: String) -> String {
+    let mut out: Array<String> = []
+    for part in tag.replace("_", "-").split("-") {
+        let low = part.toAsciiLower()
+        if out.length == 0 {
+            out.push(low)
+        } else if part.byteLength == 4 {
+            out.push(low.toAsciiUpperFirst())
+        } else {
+            out.push(part.toAsciiUpper())
+        }
+    }
+    return String.join(out, "-")
+}
+
+gen fn dataOf(file: String) -> Option<Json> {
+    let Ok(src) = readFile("std/locales/\{file}.json") else { return None }
+    return match parseJson(src) {
+        Ok(j) => Some(j),
+        Err(_) => None,
+    }
+}
+
+/// The data of `tag`, or `None` if CLDR has no such language. A region with no data of
+/// its own reads as its language does.
+export to "std/i18n" gen fn language(tag: String) -> Option<Language> {
+    let Some(rootFile) = dataOf("und") else { return None }
+    let Some(root) = member(rootFile, "und") else { return None }
+    let parents = member(root, "parents") ?? JNull
+    let mut chain: Array<Json> = []
+    let mut at = canonical(tag)
+    let mut file = ""
+    let mut data: Json = JNull
+    while at != "" && at != "und" {
+        let base = at.split("-")[0].copy()
+        if base != file {
+            file = base.copy()
+            data = dataOf(file) ?? JNull
+        }
+        if let Some(own) = member(data, at) {
+            chain.push(own)
+        }
+        if let Some(up) = member(parents, at) {
+            at = textOf(up)
+        } else if let Some(cut) = at.lastIndexOf("-") {
+            at = at.substring(0, cut)
+        } else {
+            at = ""
+        }
+    }
+    if chain.length == 0 && tag != "und" {
+        return None
+    }
+    chain.push(root)
+    return Some(Language { tag: tag.copy(), chain: chain })
+}
+
+/// A language with the data `data`, in the form of `std/locales`. A test makes one.
+export to "std/i18n" gen fn languageOf(tag: String, data: String) -> Language {
+    let chain: Array<Json> = [parseJson(data) ?? JNull]
+    return Language { tag: tag.copy(), chain: chain }
+}
+
+/// The value at `section`, `key`: the nearest language that has it says it.
+gen fn found(l: Language, section: String, key: String) -> Option<Json> {
+    for own in l.chain {
+        if let Some(table) = member(own, section) {
+            if let Some(v) = member(table, key) {
+                if let JNull = v {
+                    return None
+                }
+                return Some(v)
+            }
+        }
+    }
+    return None
+}
+
+gen fn said(l: Language, section: String, key: String) -> String {
+    return match found(l, section, key) {
+        Some(v) => textOf(v),
+        None => "",
+    }
+}
+
+/// Every key of `section` with its text, each as the nearest language has it.
+gen fn table(l: Language, section: String) -> Array<Opt> {
+    let mut seen: Array<String> = []
+    let mut out: Array<Opt> = []
+    for own in l.chain {
+        if let Some(JObj(fields)) = member(own, section) {
+            for f in fields {
+                if !seen.includes(f.key) {
+                    seen.push(f.key.copy())
+                    if let JStr(s) = f.value {
+                        out.push(Opt { name: f.key.copy(), value: s.copy() })
+                    }
+                }
+            }
+        }
+    }
+    return out
+}
+
+/// The value of the option `name`, or `other`.
+export to "std/i18n" gen fn option(opts: Array<Opt>, name: String, other: String) -> String {
+    for o in opts {
+        if o.name == name {
+            return o.value.copy()
+        }
+    }
+    return other.copy()
+}
+
+gen fn has(opts: Array<Opt>, name: String) -> Bool {
+    return option(opts, name, "-") != "-"
+}
+
+gen fn count(opts: Array<Opt>, name: String, other: Int64) -> Int64 {
+    return Int64.parse(option(opts, name, "")) ?? other
+}
+
+gen fn keyOf(what: String, l: Language, func: String, opts: Array<Opt>) -> String {
+    let mut out = "\{what} \{l.tag} \{func}"
+    for o in opts {
+        out = out + " \{o.name}=\{o.value}"
+    }
+    return out
+}
+
+// Plurals.
+
+/// What a relation of a plural rule is for every number a message shows: `true` or
+/// `false` if it reads only `e`, the exponent of a compact number, which is 0 because
+/// no message writes one, and nothing otherwise.
+gen fn fixed(words: Array<String>) -> String {
+    if words[0] != "e" {
+        return ""
+    }
+    return if (words[2].split(",")[0].split("..")[0] == "0") == (words[1] == "=") { "true" } else { "false" }
+}
+
+/// A relation of a plural rule, `i % 10 = 2..4`, as a condition over the operands `o`.
+gen fn relation(words: Array<String>) -> Code {
+    let whole = words[0] == "n"
+    let field = name(if whole { "i" } else { words[0] })
+    let modulo = words[1] == "%"
+    let at = if modulo { 3 } else { 1 }
+    let value = if modulo {
+        vyrn"o.\{field} % \{Int64.parse(words[2]) ?? 1}"
+    } else {
+        vyrn"o.\{field}"
+    }
+    let mut any: Array<Code> = []
+    for r in words[at + 1].split(",") {
+        let ends = r.split("..")
+        let low = Int64.parse(ends[0]) ?? 0
+        if ends.length == 2 {
+            any.push(vyrn"\{value} >= \{low} && \{value} <= \{Int64.parse(ends[1]) ?? 0}")
+        } else {
+            any.push(vyrn"\{value} == \{low}")
+        }
+    }
+    let one = join(any, vyrn" || ")
+    // `n` is the number itself, so one with a fraction is none of the whole numbers.
+    let held = if whole { vyrn"o.t == 0 && (\{one})" } else { one }
+    return if words[at] == "!=" { vyrn"!(\{held})" } else { vyrn"(\{held})" }
+}
+
+/// A plural rule of CLDR as a condition over `o`, or nothing if it never holds.
+gen fn ruleCode(rule: String) -> Option<Code> {
+    let mut any: Array<Code> = []
+    for alternative in rule.split(" or ") {
+        let mut all: Array<Code> = []
+        let mut ever = true
+        for part in alternative.split(" and ") {
+            let words = part.split(" ")
+            let known = fixed(words)
+            ever = ever && known != "false"
+            if known == "" {
+                all.push(relation(words))
+            }
+        }
+        if ever {
+            any.push(join(all, vyrn" && "))
+        }
+    }
+    if any.length == 0 {
+        return None
+    }
+    return Some(join(any, vyrn" || "))
+}
+
+/// The plural categories of `l` a message may name, in CLDR's order, `other` last.
+/// `section` is `plural` or `ordinal`.
+export to "std/i18n" gen fn categories(l: Language, section: String) -> Array<String> {
+    let mut out: Array<String> = []
+    for r in table(l, section) {
+        out.push(r.name.copy())
+    }
+    out.push("other")
+    return out
+}
+
+/// The name of a function that gives the plural category of a number in `l`.
+export to "std/i18n" gen fn categoryFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, func: String, opts: Array<Opt>) -> Name {
+    let section = if option(opts, "select", "plural") == "ordinal" { "ordinal" } else { "plural" }
+    let mut tests: Array<Code> = []
+    for r in table(l, section) {
+        if let Some(cond) = ruleCode(r.value) {
+            tests.push(vyrn"""
+                if \{cond} {
+                    return \{r.name}
+                }
+                """)
+        }
+    }
+    let value = roundedCode(func, opts, vyrn"")
+    let f = sharedName(keys, keyOf("category", l, func, opts))
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(x: String) -> String {
+                let o = __num.operands(\{value})
+                \{join(tests, vyrn"\n")}
+                return "other"
+            }
+            """)
+    }
+    return f
+}
+
+/// The name of a function that gives a number as the exact keys of a `.match` write it.
+export to "std/i18n" gen fn exactFn(keys: modify Array<String>, decls: modify Array<Code>, func: String) -> Name {
+    let value = if func == "integer" {
+        vyrn"__num.rounded(__num.amount(x), 0, 0, \"halfExpand\")"
+    } else if func == "percent" {
+        vyrn"__num.shifted(__num.amount(x), 2)"
+    } else {
+        vyrn"__num.amount(x)"
+    }
+    let f = sharedName(keys, "exact \{if func == "integer" || func == "percent" { func.copy() } else { "" }}")
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(x: String) -> String {
+                return __num.shown(\{value})
+            }
+            """)
+    }
+    return f
+}
+
+// Numbers and prices.
+
+/// The digits of `x` a function of MessageFormat shows, as an `Amount`. `digits` is
+/// the number of places a price has if it is known when the program runs.
+gen fn roundedCode(func: String, opts: Array<Opt>, digits: Code) -> Code {
+    let mode = option(opts, "roundingMode", "halfExpand")
+    let value = if func == "percent" { vyrn"__num.shifted(__num.amount(x), 2)" } else { vyrn"__num.amount(x)" }
+    let mut out = vyrn""
+    if has(opts, "minimumSignificantDigits") || has(opts, "maximumSignificantDigits") {
+        let least = count(opts, "minimumSignificantDigits", 1)
+        let most = count(opts, "maximumSignificantDigits", 21)
+        out = vyrn"__num.significant(\{value}, \{least}, \{if most < least { least } else { most }}, \{mode})"
+    } else if func == "currency" && !has(opts, "fractionDigits") {
+        out = vyrn"__num.rounded(\{value}, \{digits}, \{digits}, \{mode})"
+    } else {
+        let whole = func == "integer" || func == "percent"
+        let given = count(opts, "fractionDigits", -1)
+        let most = count(opts, "maximumFractionDigits", if given >= 0 { given } else if whole { 0 } else { 3 })
+        let least = count(opts, "minimumFractionDigits", if given >= 0 { given } else { 0 })
+        // A minimum alone raises the maximum, and a maximum alone lowers the minimum.
+        let top = if least > most && !has(opts, "maximumFractionDigits") { least } else { most }
+        out = vyrn"__num.rounded(\{value}, \{if least > top { top } else { least }}, \{top}, \{mode})"
+    }
+    if option(opts, "trailingZeroDisplay", "auto") == "stripIfInteger" {
+        return vyrn"__num.stripped(\{out})"
+    }
+    return out
+}
+
+/// How many digits a part of a number pattern has a place for.
+gen fn places(part: String) -> Int64 {
+    return part.byteLength - part.replace("#", "").replace("0", "").byteLength
+}
+
+/// How `l` writes the digits of a number in `pattern`, under the option `useGrouping`.
+/// A price may have marks of its own.
+gen fn marksCode(l: Language, func: String, pattern: String, opts: Array<Opt>) -> Code {
+    let use = option(opts, "useGrouping", "auto")
+    // `#,##,##0.00`: the sizes of the groups, the last one first.
+    let groups = pattern.split(";")[0].split(".")[0].split(",")
+    let n = groups.length
+    let first = if use == "never" || n < 2 { 0 } else { places(groups[n - 1]) }
+    let next = if n > 2 { places(groups[n - 2]) } else { first }
+    let from = if use == "always" { 1 } else if use == "min2" { 2 } else { Int64.parse(said(l, "number", "grouped from")) ?? 1 }
+    let own = if func == "currency" { "currency " } else { "" }
+    return vyrn"__num.grouping(\{said(l, "number", "digits")}, \{said(l, "number", own + "decimal")}, \{said(l, "number", own + "group")}, \{first}, \{next}, \{from})"
+}
+
+/// The text before and after the digits of a number pattern.
+type Sides = { before: String, after: String }
+
+gen fn sidesOf(pattern: String) -> Sides {
+    let ba = bytes(pattern)
+    let mut start = 0
+    while start < ba.length && ba[start] != '#' && ba[start] != '0' {
+        start = start + 1
+    }
+    let mut end = start
+    while end < ba.length && (ba[end] == '#' || ba[end] == '0' || ba[end] == ',' || ba[end] == '.') {
+        end = end + 1
+    }
+    return Sides { before: pattern.substring(0, start), after: pattern.substring(end) }
+}
+
+/// A side of a pattern as an expression: the locale's signs are put in, and `\u{a4}`
+/// is the variable `symbol`.
+gen fn sideCode(l: Language, side: String, sign: String) -> Code {
+    let text = side.replace("-", sign).replace("%", said(l, "number", "percent sign"))
+    let parts = text.split("\u{a4}")
+    if parts.length == 1 {
+        return vyrn"\{text}"
+    }
+    let mut out = vyrn"symbol"
+    if parts[0] != "" {
+        out = vyrn"\{parts[0]} + symbol"
+    }
+    return if parts[1] == "" { out } else { vyrn"\{out} + \{parts[1]}" }
+}
+
+/// What stands around a number written by `pattern`. A pattern with no form of its own
+/// for a minus has the sign in front.
+gen fn aroundCode(l: Language, pattern: String) -> Code {
+    let forms = pattern.split(";")
+    let plain = sidesOf(forms[0])
+    let minus = said(l, "number", "minus")
+    let plus = said(l, "number", "plus")
+    let given = forms.length > 1
+    let signed = if given { sidesOf(forms[1]) } else { Sides { before: "-" + plain.before, after: plain.after.copy() } }
+    // Brackets stand for a minus alone, so a plus stands in front of the plain form.
+    let bare = given && !forms[1].contains("-")
+    let plusForm = if bare { Sides { before: "-" + plain.before, after: plain.after.copy() } } else { signed.copy() }
+    return vyrn"""
+        __num.Around {
+            before: \{sideCode(l, plain.before, "")},
+            after: \{sideCode(l, plain.after, "")},
+            minusBefore: \{sideCode(l, signed.before, minus)},
+            minusAfter: \{sideCode(l, signed.after, minus)},
+            plusBefore: \{sideCode(l, plusForm.before, plus)},
+            plusAfter: \{sideCode(l, plusForm.after, plus)},
+        }
+        """
+}
+
+/// The name of a function that writes a `:number`, an `:integer` or a `:percent`.
+export to "std/i18n" gen fn numberFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, func: String, opts: Array<Opt>) -> Name {
+    let pattern = if func == "percent" { said(l, "number", "percent") } else { said(l, "number", "plain") }
+    let least = count(opts, "minimumIntegerDigits", 1)
+    let sign = option(opts, "signDisplay", "auto")
+    let value = roundedCode(func, opts, vyrn"")
+    let f = sharedName(keys, keyOf("number", l, func, opts))
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(x: String) -> String {
+                return __num.written(\{value}, \{marksCode(l, func, pattern, opts)}, \{aroundCode(l, pattern)}, \{least}, \{sign})
+            }
+            """)
+    }
+    return f
+}
+
+/// How the symbols of a price stand in a pattern of `l`: before the number or after
+/// it, and the space a symbol of letters keeps from the digits.
+type Placed = { pattern: String, before: Bool, gap: String }
+
+gen fn placed(l: Language, opts: Array<Opt>) -> Placed {
+    let style = if option(opts, "currencySign", "standard") == "accounting" { "accounting" } else { "currency" }
+    let pattern = said(l, "number", style)
+    let spaced = said(l, "number", style + " by letters")
+    let sign = "\u{a4}"
+    let before = (pattern.indexOf(sign) ?? 0) < (pattern.indexOf("#") ?? 0)
+    let side = (p: String) -> if before { sidesOf(p.split(sign)[1]).before } else { sidesOf(p.split(sign)[0]).after }
+    // A locale with no pattern for letters has a no-break space there.
+    let gap = if side(pattern) != "" {
+        ""
+    } else if side(spaced) != "" {
+        side(spaced)
+    } else {
+        "\u{a0}"
+    }
+    return Placed { pattern: pattern, before: before, gap: gap }
+}
+
+/// `symbol` with the space it needs beside a number.
+gen fn beside(l: Language, symbol: String, p: Placed) -> String {
+    let cs = symbol.chars()
+    if p.gap == "" || cs.length == 0 {
+        return symbol.copy()
+    }
+    let edge = if p.before { cs[cs.length - 1] } else { cs[0] }
+    if said(l, "signs", "all").chars().includes(edge) {
+        return symbol.copy()
+    }
+    return if p.before { symbol + p.gap } else { p.gap + symbol }
+}
+
+/// The symbols of `l` under the option `currencyDisplay`, by their currencies.
+gen fn symbols(l: Language, display: String) -> Array<Opt> {
+    if display != "symbol" && display != "narrowSymbol" {
+        return []
+    }
+    let mut out: Array<Opt> = if display == "narrowSymbol" { table(l, "narrow") } else { [] }
+    for o in table(l, "symbol") {
+        if !has(out, o.name) {
+            out.push(o.copy())
+        }
+    }
+    return out
+}
+
+/// `pattern` with no place for a symbol.
+gen fn withoutSymbol(pattern: String) -> String {
+    let mut out = pattern.copy()
+    for space in ["\u{a0}", "\u{202f}", " "] {
+        out = out.replace("\u{a4}" + space, "\u{a4}").replace(space + "\u{a4}", "\u{a4}")
+    }
+    return out.replace("\u{a4}", "")
+}
+
+/// The name of a function that writes a price. It takes the currency's letters beside
+/// the number if no option names them.
+export to "std/i18n" gen fn currencyFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, opts: Array<Opt>) -> Name {
+    let display = option(opts, "currencyDisplay", "symbol")
+    let code = option(opts, "currency", "").toAsciiUpper()
+    let mut p = placed(l, opts)
+    let shows = display != "never"
+    if !shows {
+        p = Placed { pattern: withoutSymbol(p.pattern), before: p.before, gap: p.gap.copy() }
+    }
+    let known = symbols(l, display)
+    let fractions = table(l, "fractions")
+    let mut symbol = vyrn""
+    let mut places = vyrn""
+    let mut params = vyrn"x: String"
+    if code != "" {
+        if shows {
+            symbol = vyrn"let symbol = \{beside(l, option(known, code, code), p)}"
+        }
+        places = vyrn"\{count(fractions, code, 2)}"
+    } else {
+        params = vyrn"x: String, code: String"
+        if shows {
+            symbol = vyrn"let symbol = \{symbolFn(keys, decls, l, known, p, display)}(code)"
+        }
+        places = vyrn"\{placesFn(keys, decls, fractions)}(code)"
+    }
+    let least = count(opts, "minimumIntegerDigits", 1)
+    let sign = option(opts, "signDisplay", "auto")
+    let value = roundedCode("currency", opts, vyrn"places")
+    let usesPlaces = render(value).contains("places")
+    let setPlaces = if usesPlaces { vyrn"let places = \{places}" } else { vyrn"" }
+    let f = sharedName(keys, keyOf("price", l, "currency", opts))
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(\{params}) -> String {
+                \{symbol}
+                \{setPlaces}
+                return __num.written(\{value}, \{marksCode(l, "currency", p.pattern, opts)}, \{aroundCode(l, p.pattern)}, \{least}, \{sign})
+            }
+            """)
+    }
+    return f
+}
+
+gen fn symbolFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, known: Array<Opt>, p: Placed, display: String) -> Name {
+    let mut tests: Array<Code> = []
+    for o in known {
+        tests.push(vyrn"""
+            if code == \{o.name} {
+                return \{beside(l, o.value, p)}
+            }
+            """)
+    }
+    let rest = if p.gap == "" {
+        vyrn"code.copy()"
+    } else if p.before {
+        vyrn"code + \{p.gap}"
+    } else {
+        vyrn"\{p.gap} + code"
+    }
+    let f = sharedName(keys, "symbol \{l.tag} \{display} \{p.gap}")
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(code: String) -> String {
+                \{join(tests, vyrn"\n")}
+                return \{rest}
+            }
+            """)
+    }
+    return f
+}
+
+/// The name of a function that gives the places of a currency: two, unless ISO 4217
+/// gives it another number.
+gen fn placesFn(keys: modify Array<String>, decls: modify Array<Code>, fractions: Array<Opt>) -> Name {
+    let mut tests: Array<Code> = []
+    let mut done: Array<String> = []
+    for o in fractions {
+        if !done.includes(o.value) {
+            done.push(o.value.copy())
+            let mut codes: Array<String> = []
+            for other in fractions {
+                if other.value == o.value {
+                    codes.push(other.name.copy())
+                }
+            }
+            tests.push(vyrn"""
+                if \{String.join(codes, " ")}.contains(code) {
+                    return \{Int64.parse(o.value) ?? 2}
+                }
+                """)
+        }
+    }
+    let f = sharedName(keys, "places")
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(code: String) -> Int64 {
+                \{join(tests, vyrn"\n")}
+                return 2
+            }
+            """)
+    }
+    return f
+}
+
+// Dates.
+
+/// A piece of a date pattern: the letters of a field, or text.
+type Piece = { field: Bool, text: String }
+
+/// A date pattern as its pieces. Text stands in quotes where it holds a letter.
+gen fn piecesOf(pattern: String) -> Array<Piece> {
+    let ba = bytes(pattern)
+    let mut out: Array<Piece> = []
+    let mut text = ""
+    let mut i = 0
+    while i < ba.length {
+        let c = ba[i]
+        if c == '\'' {
+            let mut j = i + 1
+            if j < ba.length && ba[j] == '\'' {
+                text = text + "'"
+            }
+            while j < ba.length && ba[j] != '\'' {
+                j = j + 1
+            }
+            text = text + pattern.substring(i + 1, j)
+            i = j + 1
+        } else if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+            if text != "" {
+                out.push(Piece { field: false, text: text })
+                text = ""
+            }
+            let mut j = i
+            while j < ba.length && ba[j] == c {
+                j = j + 1
+            }
+            out.push(Piece { field: true, text: pattern.substring(i, j) })
+            i = j
+        } else {
+            let mut j = i
+            while j < ba.length && ba[j] != '\'' && !(ba[j] >= 'a' && ba[j] <= 'z' || ba[j] >= 'A' && ba[j] <= 'Z') {
+                j = j + 1
+            }
+            text = text + pattern.substring(i, j)
+            i = j
+        }
+    }
+    if text != "" {
+        out.push(Piece { field: false, text: text })
+    }
+    return out
+}
+
+/// The names `letters` picks among in `l`, as an array.
+gen fn namesCode(l: Language, letters: String) -> Code {
+    let mut out: Array<Code> = []
+    if let Some(JArr(items)) = found(l, "names", letters) {
+        for j in items {
+            out.push(vyrn"\{textOf(j)}")
+        }
+    }
+    return vyrn"[\{join(out, vyrn", ")}]"
+}
+
+/// The text of the field `letters` of the date `day` or the clock `at`.
+gen fn fieldCode(l: Language, letters: String) -> Code {
+    let digits = said(l, "number", "digits")
+    let width = letters.byteLength
+    let c = letters.substring(0, 1)
+    if c == "y" {
+        return if width == 2 { vyrn"__day.shortYear(day.year, \{digits})" } else { vyrn"__num.counted(day.year, 1, \{digits})" }
+    }
+    if c == "d" {
+        return vyrn"__num.counted(day.day, \{width}, \{digits})"
+    }
+    if c == "M" || c == "L" {
+        if width <= 2 {
+            return vyrn"__num.counted(day.month, \{width}, \{digits})"
+        }
+        return vyrn"__day.named(\{namesCode(l, letters)}, day.month - 1)"
+    }
+    if c == "E" || c == "c" {
+        return vyrn"__day.named(\{namesCode(l, letters)}, __day.dayOf(day))"
+    }
+    if c == "a" {
+        return vyrn"__day.named(\{namesCode(l, letters)}, at.hour / 12)"
+    }
+    if c == "B" {
+        return vyrn"__day.named(\{namesCode(l, letters)}, at.hour)"
+    }
+    if c == "H" {
+        return vyrn"__num.counted(at.hour, \{width}, \{digits})"
+    }
+    if c == "h" {
+        return vyrn"__num.counted(__day.twelve(at.hour), \{width}, \{digits})"
+    }
+    if c == "K" {
+        return vyrn"__num.counted(at.hour % 12, \{width}, \{digits})"
+    }
+    if c == "m" {
+        return vyrn"__num.counted(at.minute, \{width}, \{digits})"
+    }
+    return vyrn"__num.counted(at.second, \{width}, \{digits})"
+}
+
+/// The pattern of a `:date`, a `:time` or a `:datetime` in `l`.
+gen fn patternOf(l: Language, func: String, opts: Array<Opt>) -> String {
+    let both = func == "datetime"
+    let fields = option(opts, if both { "dateFields" } else { "fields" }, "year-month-day")
+    let length = option(opts, if both { "dateLength" } else { "length" }, "medium")
+    let date = said(l, "date", "\{fields} \{length}")
+    if func == "date" {
+        return date
+    }
+    let precision = option(opts, if both { "timePrecision" } else { "precision" }, "minute")
+    let twelveHours = option(opts, "hour12", if said(l, "clock", "hours") == "12" { "true" } else { "false" }) == "true"
+    let time = said(l, "time", precision + (if twelveHours { " 12" } else { "" }))
+    if !both {
+        return time
+    }
+    // UTS 35 joins a date to its time by how long the date writes its month.
+    let joined = if date.contains("MMMM") || date.contains("LLLL") {
+        "long"
+    } else if date.contains("MMM") || date.contains("LLL") {
+        "medium"
+    } else {
+        "short"
+    }
+    return said(l, "joined", joined).replace("{0}", time).replace("{1}", date)
+}
+
+/// The name of a function that writes a date or a time. It takes the value as `:date`
+/// does, a `Civil`, or as `:time` and `:datetime` do, a `DateTime`.
+export to "std/i18n" gen fn dateFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language, func: String, opts: Array<Opt>) -> Name {
+    let pattern = patternOf(l, func, opts)
+    let mut parts: Array<Code> = []
+    for p in piecesOf(pattern) {
+        parts.push(if p.field { fieldCode(l, p.text) } else { vyrn"\{p.text}" })
+    }
+    let text = join(parts, vyrn" + ")
+    let f = sharedName(keys, keyOf("date", l, func, opts))
+    if decls.length < keys.length {
+        decls.push(if func == "date" {
+            vyrn"""
+                fn \{f}(day: Civil) -> String {
+                    return \{text}
+                }
+                """
+        } else if func == "time" {
+                vyrn"""
+                fn \{f}(at: DateTime) -> String {
+                    return \{text}
+                }
+                """
+            } else {
+                vyrn"""
+                fn \{f}(at: DateTime) -> String {
+                    let day = at.date.copy()
+                    return \{text}
+                }
+                """
+            })
+    }
+    return f
+}
+
+// Lists.
+
+/// What `l` puts between two items. A pattern of CLDR is `{0}, {1}`, and no language
+/// has text around the two.
+gen fn between(l: Language, place: String) -> String {
+    return said(l, "list", place).replace("{0}", "").replace("{1}", "")
+}
+
+/// The name of a function that joins a list as `l` does.
+export to "std/i18n" gen fn listFn(keys: modify Array<String>, decls: modify Array<Code>, l: Language) -> Name {
+    let f = sharedName(keys, "list \{l.tag}")
+    if decls.length < keys.length {
+        decls.push(vyrn"""
+            fn \{f}(items: Array<String>) -> String {
+                let mut out = ""
+                let mut i = 0
+                let n = items.length
+                while i < n {
+                    if i > 0 {
+                        out = out + (if n == 2 { \{between(l, "2")} } else if i == n - 1 { \{between(l, "end")} } else { \{between(l, "middle")} })
+                    }
+                    out = out + items[i]
+                    i = i + 1
+                }
+                return out
+            }
+            """)
+    }
+    return f
+}
+
+// Options.
+
+/// The values the option `name` of `:func` takes, `digits` for a number from 0 to 99
+/// and `letters` for a currency, or nothing if the function has no such option. They
+/// are those of MessageFormat 2 that std/i18n can show.
+export to "std/i18n" gen fn optionValues(func: String, name: String) -> String {
+    for o in optionsOf(func) {
+        if o.name == name {
+            return o.value.copy()
+        }
+    }
+    return ""
+}
+
+/// The options of `:func` with their values.
+export to "std/i18n" gen fn optionsOf(func: String) -> Array<Opt> {
+    let fields = "weekday day-weekday month-day month-day-weekday year-month-day year-month-day-weekday"
+    // The functions that have an option, its name and its values.
+    let rows = [
+        ["number integer", "select", "plural ordinal exact"],
+        ["currency", "currency", "letters"],
+        ["currency", "currencyDisplay", "narrowSymbol symbol code never"],
+        ["currency", "currencySign", "standard accounting"],
+        ["currency", "fractionDigits", "digits"],
+        ["number percent", "minimumFractionDigits", "digits"],
+        ["number percent", "maximumFractionDigits", "digits"],
+        ["number percent currency", "minimumSignificantDigits", "digits"],
+        ["number integer percent currency", "maximumSignificantDigits", "digits"],
+        ["number integer currency", "minimumIntegerDigits", "digits"],
+        ["number percent currency", "trailingZeroDisplay", "auto stripIfInteger"],
+        ["number percent currency", "roundingMode", "ceil floor expand trunc halfCeil halfFloor halfExpand halfTrunc halfEven"],
+        ["number integer percent", "signDisplay", "auto always exceptZero negative never"],
+        ["number integer percent currency", "useGrouping", "auto always never min2"],
+        ["date", "fields", fields],
+        ["date", "length", "long medium short"],
+        ["datetime", "dateFields", fields],
+        ["datetime", "dateLength", "long medium short"],
+        ["datetime", "timePrecision", "hour minute second"],
+        ["time", "precision", "hour minute second"],
+        ["time datetime", "hour12", "true false"],
+    ]
+    let mut out: Array<Opt> = []
+    for r in rows {
+        if r[0].split(" ").includes(func) {
+            out.push(Opt { name: r[1].copy(), value: r[2].copy() })
+        }
+    }
+    return out
+}
+
+/// Whether `value` is one the option takes, by what `optionValues` says of it.
+export to "std/i18n" gen fn optionTakes(values: String, value: String) -> Bool {
+    if values == "digits" {
+        let n = Int64.parse(value) ?? -1
+        return n >= 0 && n <= 99
+    }
+    if values == "letters" {
+        // Not `=~`: a pattern here makes every build of a template generate the regex grammar.
+        return value.byteLength == 3 && value.bytes().all(b -> (b | 32) >= 97 && (b | 32) <= 122)
+    }
+    return values.split(" ").includes(value)
+}
+
+// The tests read a language they write; `readFile` has no host in a test.
+
+/// The functions written for one use of a value, as text.
+gen fn written(func: String, opts: Array<Opt>) -> String {
+    let l = languageOf("xx", "{\"number\": {\"digits\": \"\", \"decimal\": \",\", \"group\": \".\", \"currency decimal\": \",\", \"currency group\": \" \", \"plain\": \"#,##,##0.###\", \"currency\": \"#,##0.00 \u{a4}\", \"minus\": \"-\", \"plus\": \"+\", \"grouped from\": \"2\"}, \"symbol\": {\"EUR\": \"\u{20ac}\"}, \"date\": {\"year-month-day medium\": \"d 'de' MMM\"}, \"names\": {\"MMM\": [\"ene\", \"feb\"]}, \"plural\": {\"one\": \"i = 1 and v = 0\", \"few\": \"n % 10 = 2..4,7 and n % 100 != 12\"}}")
+    let mut keys: Array<String> = []
+    let mut decls: Array<Code> = []
+    let _ = if func == "currency" {
+        currencyFn(keys, decls, l, opts)
+    } else if func == "date" {
+        dateFn(keys, decls, l, func, opts)
+    } else if func == "category" {
+        categoryFn(keys, decls, l, "number", opts)
+    } else {
+        numberFn(keys, decls, l, func, opts)
+    }
+    return render(join(decls, vyrn"\n"))
+}
+
+test "a number has the groups of its pattern" {
+    assert(written("number", []).contains("grouping(\"\", \",\", \".\", 3, 2, 2)"))
+    assert(written("number", [Opt { name: "useGrouping", value: "never" }]).contains(", 0, 2, 2)"))
+}
+
+test "a price has its own marks, and its symbol if the currency is known" {
+    let code = written("currency", [Opt { name: "currency", value: "EUR" }])
+    assert(code.contains("\u{20ac}"))
+    assert(code.contains("let symbol = \"\u{20ac}\""))
+    assert(written("currency", []).contains("code: String"))
+}
+
+test "a date keeps the words of its pattern and holds the names it shows" {
+    let code = written("date", [])
+    assert(code.contains("\" de \""))
+    assert(code.contains("[\"ene\", \"feb\"]"))
+}
+
+test "a plural rule becomes a condition" {
+    let code = written("category", [])
+    assert(code.contains("return \"one\""))
+    assert(code.contains("% 10"))
+}
+
+test "a tag has the case of BCP 47" {
+    assertEq(canonical("PT-br"), "pt-BR")
+    assertEq(canonical("zh_hant_tw"), "zh-Hant-TW")
+}
+
+test "an option takes only its own values" {
+    assert(optionTakes("digits", "2"))
+    assert(!optionTakes("digits", "100"))
+    assert(optionTakes("letters", "uah"))
+    assert(!optionTakes("long short", "medium"))
+    assertEq(optionValues("integer", "minimumFractionDigits"), "")
+}

@@ -313,7 +313,7 @@ and
      a step-2 or step-4 invariant (`i % 2 == 0`): sections 4 and 6
      together. Seems right.
    - Of the other 39, at least 3 need no invariant. `std/html.vyrn` line 615
-     and `std/rpc.vyrn` line 873 index a second array by the first's
+     and `std/web/rpc.vyrn` line 873 index a second array by the first's
      counter and need a parameter clause of equal lengths
      (`used: Array<Bool> where value.length == oldKids.length`), and
      `examples/vlog.vyrn` line 203 needs `start >= 0` through a join, which a
@@ -339,7 +339,7 @@ before and after. Tested.
 
 | Root, line | Clause added | Kept before, after | What moved |
 |---|---|---|---|
-| `std/rpc.vyrn` 873 | `names: Array<String> where value.length == mods.length` on `rpcHasPair` | 3, 2 | the loop's index check is removed; each caller proves the clause |
+| `std/web/rpc.vyrn` 873 | `names: Array<String> where value.length == mods.length` on `rpcHasPair` | 3, 2 | the loop's index check is removed; each caller proves the clause |
 | `std/html.vyrn` 615 | `used: Array<Bool> where value.length == oldKids.length` on `findOld` | 5, 5 (4, 3 in loops) | the index check leaves the loop; a clause check stays at the call on line 606, once per call instead of once per turn |
 | `examples/vlog.vyrn` 203 | `let start: Int64 where value >= 0 = ..` | 1, 1 (1, 0 in loops) | the check leaves the loop; the `let` keeps a clause check, because `recs.length - n` is not shown exact for a parameter `n` of any value. `n: Int64 where value >= 0` is the clause that removes it (seems right). |
 | `examples/closures2.vyrn` 80 | `-> Array<Int64> where value.length == xs.length` on `apply` | 8, 8 (proved 4, 5) | the clause is proved at `apply`'s return, but the caller's three checks stay, also with a pushed argument (clo2.vyrn): a defect, 3.4.3 |
@@ -429,8 +429,8 @@ and shifts with premise rounding (slice 10).
 
 1. Parameter checks whose need is a sum (`i + 1 < b.length`,
    `16 * i + j < acc.length`): 5 checks by the sentence, plus the 2 of
-   `std/tile.vyrn`. Each also needs the parameter to be the one the sum
-   reads; in `std/codecs.vyrn` the sum is over a local, so a clause on the
+   `std/gpu/matrix-tiles.vyrn`. Each also needs the parameter to be the one the sum
+   reads; in `std/encoding.vyrn` the sum is over a local, so a clause on the
    parameter does not state it. Guess: 3 to 7.
 2. `examples/simdbench.vyrn`: 24, with section 4. Seems right.
 3. Loop invariants that relate two counters (`j == 2 * i`) need it; the
@@ -721,18 +721,18 @@ A. Parameter clause the grammar states today (48 checks, 48 rows):
   examples/show.vyrn: 18
   examples/validate.vyrn: 7
   examples/validate_fail.vyrn: 6
-  std/bench.vyrn: 11, 26
-  std/graphql.vyrn: 123
-  std/hints.vyrn: 301
+  std/test/benchmark.vyrn: 11, 26
+  std/web/graphql.vyrn: 123
+  std/generator/hint-levels.vyrn: 301
   std/html.vyrn: 664
   std/i18n.vyrn: 1074, 1074, 1091, 1097, 1111, 1201, 1202, 1264, 1269
   std/json.vyrn: 468
-  std/jsondec.vyrn: 494, 520, 803, 947
-  std/narrow.vyrn: 331, 346, 414
+  std/json/decoder.vyrn: 494, 520, 803, 947
+  std/narrow-numbers.vyrn: 331, 346, 414
   std/regex.vyrn: 311, 441, 641
-  std/sum.vyrn: 30, 33
-  std/tw.vyrn: 531
-  std/ui.vyrn: 1458
+  std/types/float64-sum.vyrn: 30, 33
+  std/web/utility-css.vyrn: 531
+  std/web/pages.vyrn: 1458
   std/vyx.editor.vyrn: 110
   std/vyx.vyrn: 980, 1005, 1016, 1756, 2485
 
@@ -741,12 +741,12 @@ B. A part of a part (15), or a modify parameter (9) (24 checks, 24 rows):
   examples/nbody.vyrn: 95
   examples/nbodycols.vyrn: 85
   std/cli.vyrn: 343
-  std/graphql.vyrn: 79, 223, 292, 302, 318
-  std/http.vyrn: 1288
+  std/web/graphql.vyrn: 79, 223, 292, 302, 318
+  std/web/routes.vyrn: 1288
   std/i18n.vyrn: 696
   std/json.vyrn: 474, 501, 506, 512, 516
   std/regex.vyrn: 369
-  std/sum.vyrn: 42, 44, 46, 64, 135
+  std/types/float64-sum.vyrn: 42, 44, 46, 64, 135
   std/vyx.vyrn: 2316
 
 C. A callee result: its length (45 checks, 45 rows):
@@ -763,8 +763,8 @@ C. A callee result: its length (45 checks, 45 rows):
   examples/matchown.vyrn: 181, 183
   examples/record_width_slots.vyrn: 61
   examples/strings.vyrn: 40, 41
-  std/graphql.vyrn: 695
-  std/http.vyrn: 1154
+  std/web/graphql.vyrn: 695
+  std/web/routes.vyrn: 1154
   std/i18n.vyrn: 558, 666, 670
   std/icons.vyrn: 771
   std/json.vyrn: 235, 236
@@ -787,22 +787,22 @@ E. Loop rows (63 checks, 63 rows):
   examples/templates.vyrn: 21
   examples/vlog.vyrn: 203
   std/fetch.vyrn: 60
-  std/hints.vyrn: 217, 279
+  std/generator/hint-levels.vyrn: 217, 279
   std/html.vyrn: 522, 615
   std/i18n.vyrn: 1080, 1080, 1127, 1213, 1213, 1273, 1273
   std/json.vyrn: 179
-  std/jsondec.vyrn: 282, 295
+  std/json/decoder.vyrn: 282, 295
   std/regex.vyrn: 183
-  std/rpc.vyrn: 786, 873
-  std/sum.vyrn: 130, 197
-  std/ui.vyrn: 301, 445, 537, 1783
+  std/web/rpc.vyrn: 786, 873
+  std/types/float64-sum.vyrn: 130, 197
+  std/web/pages.vyrn: 301, 445, 537, 1783
   std/vyx.editor.vyrn: 57, 293
   std/vyx.vyrn: 145, 212, 226, 892, 1114, 1617, 2039, 2544
 
 F. A sum in a parameter need (7 checks, 7 rows):
-  std/codecs.vyrn: 78, 160, 161
-  std/sum.vyrn: 31, 34
-  std/tile.vyrn: 17, 20
+  std/encoding.vyrn: 78, 160, 161
+  std/types/float64-sum.vyrn: 31, 34
+  std/gpu/matrix-tiles.vyrn: 17, 20
 
 G. No linear form: a union rule, not a product (2 checks, 2 rows):
   examples/unions.vyrn: 21

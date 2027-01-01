@@ -1,9 +1,9 @@
 import { lineStarts } from "./hl"
 import { quotedList, branch, lookup, documentedStems } from "./gensrc"
-import { join } from "std/code"
+import { join } from "std/generator/code"
 import { markdownLine, plainLook } from "std/markdown"
 import { assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 type Entry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
 

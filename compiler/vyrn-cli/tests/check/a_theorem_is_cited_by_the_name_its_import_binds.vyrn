@@ -3,8 +3,8 @@
 // importer's own.
 import { List, Nat, Succ } from "std/logic"
 import { twice, swap as turn } from "./a_theorem_is_cited_by_the_name_its_import_binds_lib"
-import { lengthOf, snoc } from "std/seqmodel"
-import * as model from "std/seqmodel"
+import { lengthOf, snoc } from "std/logic/array-model"
+import * as model from "std/logic/array-model"
 import * as laws from "./a_theorem_is_cited_by_the_name_its_import_binds_lib"
 
 theorem bare(n: Nat) where n + n == 2 * n {

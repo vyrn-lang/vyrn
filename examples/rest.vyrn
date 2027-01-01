@@ -1,8 +1,8 @@
 // A REST projection beside the derived RPC surface.
-import { Request, Response } from "std/message"
-import { mount, surface, Route } from "std/http"
+import { Request, Response } from "std/http"
+import { mount, surface, Route } from "std/web/routes"
 import * as usersHttp from "./fullstack/server/api/users.http"
-import { rpc } from "std/rpc"
+import { rpc } from "std/web/rpc"
 import { rpcHandle } from rpc("./fullstack/server/api")
 import { print } from "std/io"
 

@@ -106,7 +106,7 @@ pub(crate) fn aside(
     ]);
 }
 
-/// `std/mem`'s `site(size)`, before its argument and after it: counts a block of `size` bytes at
+/// `std/runtime/memory`'s `site(size)`, before its argument and after it: counts a block of `size` bytes at
 /// the path the instrument was called from, and yields the global `site`.
 pub(crate) fn made(
     site: u32,

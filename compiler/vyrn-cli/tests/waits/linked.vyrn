@@ -1,7 +1,7 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { Gpu } from "std/gpu"
 import { print } from "std/io"
-import { parMap } from "std/par"
+import { parallelMap } from "std/parallel"
 import { sleep } from "std/task"
 
 // A program that waits links the workers and the GPU, and calls neither.

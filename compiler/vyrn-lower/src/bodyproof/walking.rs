@@ -296,7 +296,7 @@ impl<'a> Walk<'a> {
                 let k = self.array(*a)?;
                 let old = s.arrays[k];
                 let new = [self.n.int, self.seqs[old].0, v.e];
-                let new = self.lg.app("std.seqmodel.snoc", 1, &new);
+                let new = self.lg.app("std.logic.array-model.snoc", 1, &new);
                 let mut to = s.clone();
                 to.arrays[k] = self.seq(new, Write::Push(old, v));
                 self.array_of.insert(to.arrays[k], *a);

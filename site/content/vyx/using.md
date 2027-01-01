@@ -17,7 +17,7 @@ import { signUp, vyxCss } from components("./components", "std/uikit")
 For a router, use `pages`. Its second argument is a folder with your own components, or `""`:
 
 ```vyrn
-import { pages } from "std/ui"
+import { pages } from "std/web/pages"
 import { route } from pages("./routes", "./parts", "std/uikit")
 ```
 
@@ -66,4 +66,4 @@ import * as base from components("std/components")
 - a missing prop, if the component gives it no default, such as the label of a field
 - a value of `color`, `variant` or `size` that is not in the [theme](/vyx/theming.html)
 
-[std/vyx-hints](/docs/std/vyx-hints.html) also checks the HTML of each page with its components inserted. It reports elements in places where HTML does not allow them, and ids that occur twice.
+[std/vyx/hints](/docs/std/vyx/hints.html) also checks the HTML of each page with its components inserted. It reports elements in places where HTML does not allow them, and ids that occur twice.

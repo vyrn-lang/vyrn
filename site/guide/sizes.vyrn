@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Recent<T, N: UInt32> = { items: SmallArray<T, N>, next: Int64 }
 

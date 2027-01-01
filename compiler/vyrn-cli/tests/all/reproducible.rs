@@ -214,7 +214,7 @@ fn a_program_compiled_after_another_in_one_process_is_the_same_bytes() {
 fn many(edited: bool) -> String {
     let mut src = String::new();
     if edited {
-        src.push_str("import { hexEncode } from \"std/codecs\"\n\n");
+        src.push_str("import { hexEncode } from \"std/encoding\"\n\n");
     }
     for i in 0..60 {
         let step = if edited && i == 3 { i + 1 } else { i };

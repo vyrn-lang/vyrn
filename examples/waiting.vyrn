@@ -1,7 +1,7 @@
 // Waiting bodies resume at each `await` with their names intact: an `await`
 // in a loop inside an `if`, in a `match` arm, in a `while` that builds an
 // array, and around owned values that a cancellation releases.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 import { print } from "std/io"
 

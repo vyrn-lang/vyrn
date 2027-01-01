@@ -1,6 +1,6 @@
 // A fork of a call whose result crosses in its words, or in the parameter it
 // returns, lands the result in the task's block.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, join } from "std/task"
 
 type P = { a: Int64, b: Int64, s: String }

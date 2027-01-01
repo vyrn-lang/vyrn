@@ -47,7 +47,7 @@ const MANIFEST: &str = r#"{
   "server": "server.vyrn",
   "client": "client/boot.vyrn",
   "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] },
-  "roles": { "server/api": "std/rpc:Api" }
+  "roles": { "server/api": "std/web/rpc:Api" }
 }
 "#;
 
@@ -118,7 +118,7 @@ fn project(dir: &Path) {
 /// A server root that drives the mounted router directly, printing `status body` per
 /// request.
 const DRIVER: &str = "\
-import { rpc } from \"std/rpc\"
+import { rpc } from \"std/web/rpc\"
 import { rpcHandle } from rpc(\"./server/api\")
 
 fn show(r: Option<Response>) {
@@ -144,7 +144,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from \"std/io\"\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 
 #[test]
 fn every_export_is_mounted_at_its_derived_path() {
@@ -538,7 +538,7 @@ fn a_pin_onto_an_occupied_path_is_the_same_error() {
 fn one_type_name_with_two_shapes_fails_the_build_naming_both_files() {
     for (tag, driver) in [
         ("typeclash", DRIVER),
-        ("typeclash_client", "import { client } from \"std/rpc\"\nimport { pastesCreate } from client(\"./server/api\")\nfn main() -> Int64 { return 0 }\n"),
+        ("typeclash_client", "import { client } from \"std/web/rpc\"\nimport { pastesCreate } from client(\"./server/api\")\nfn main() -> Int64 { return 0 }\n"),
     ] {
         let dir = scratch(tag);
         project(&dir);
@@ -611,7 +611,7 @@ fn a_name_declared_identically_in_two_modules_is_not_a_collision() {
     write(
         &dir,
         "client/boot.vyrn",
-        "import { client } from \"std/rpc\"\nimport { pastesCreate, notesCreate } from client(\"../server/api\")\nfn main() -> Int64 { return 0 }\n",
+        "import { client } from \"std/web/rpc\"\nimport { pastesCreate, notesCreate } from client(\"../server/api\")\nfn main() -> Int64 { return 0 }\n",
     );
     let out = vyrn()
         .arg("emit-gen")
@@ -635,7 +635,7 @@ fn a_name_declared_identically_in_two_modules_is_not_a_collision() {
 
 /// A client root, calling the generated stubs by their qualified names.
 const BOOT: &str = "\
-import { client } from \"std/rpc\"
+import { client } from \"std/web/rpc\"
 import * as api from client(\"../server/api\")
 
 fn onRecent(res: api.RpcReply<api.PasteList>) {
@@ -710,7 +710,7 @@ fn client_is_server_blind() {
 
 /// The audience rule and the generator enforce one boundary from two directions:
 /// mounting the server surface from a client module is refused by audience, not by
-/// `std/rpc`.
+/// `std/web/rpc`.
 #[test]
 fn mounting_the_server_surface_from_a_client_module_is_an_audience_error() {
     let dir = scratch("leak");
@@ -718,7 +718,7 @@ fn mounting_the_server_surface_from_a_client_module_is_an_audience_error() {
     write(
         &dir,
         "client/boot.vyrn",
-        "import { rpc } from \"std/rpc\"\n\
+        "import { rpc } from \"std/web/rpc\"\n\
          import { rpcHandle } from rpc(\"../server/api\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );
@@ -742,7 +742,7 @@ fn client_in_process_dispatches_directly() {
         &dir,
         "server.vyrn",
         "import { PasteList } from \"./shared/wire\"\n\
-         import { clientInProcess } from \"std/rpc\"\n\
+         import { clientInProcess } from \"std/web/rpc\"\n\
          import * as api from clientInProcess(\"./server/api\")\n\
          \n\
          fn onRecent(res: api.RpcReply<PasteList>) {\n\

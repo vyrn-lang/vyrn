@@ -5,8 +5,8 @@
 
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceGroup, Kernels } from "std/kernels"
-import { workers } from "std/par"
+import { Cpu, DeviceGroup, Kernels } from "std/gpu/kernels"
+import { workers } from "std/parallel"
 import { monotonic } from "std/time"
 
 fn collatz(i: Int64) -> UInt16 {

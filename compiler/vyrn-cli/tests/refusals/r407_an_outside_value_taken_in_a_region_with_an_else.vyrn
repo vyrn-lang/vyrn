@@ -1,6 +1,6 @@
 // The region takes a value from outside, which its `else` still has.
 
-import { Bump, units } from "std/places"
+import { Bump, units } from "std/allocators"
 
 fn count(names: consume Array<String>) -> Int64 {
     return names.length

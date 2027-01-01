@@ -2,7 +2,7 @@
 //! rationals, from rows the caller tightens over the integers first
 //! ([`tighten`]). Each derived row keeps the multipliers of the given rows that
 //! sum to it, so a refutation is a certificate the logic kernel checks
-//! (std/arith's `Cert`), and nothing here is trusted.
+//! (std/logic/arithmetic's `Cert`), and nothing here is trusted.
 
 /// `c + sum ts[i] * x_i >= 0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,7 +86,7 @@ fn eliminate(rows: &[Row], fewest: bool) -> Option<Vec<i128>> {
 }
 
 /// `r` with its coefficients divided by their greatest common divisor `d`
-/// and its constant floored, and `d`, where `d > 1`: std/arith's `Cut`. It
+/// and its constant floored, and `d`, where `d > 1`: std/logic/arithmetic's `Cut`. It
 /// holds over the integers wherever `r` does.
 pub fn tighten(r: &Row) -> Option<(Row, i128)> {
     let d = r.ts.iter().fold(0, |g, k| gcd(g, k.unsigned_abs()));

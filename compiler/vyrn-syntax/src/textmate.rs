@@ -699,7 +699,7 @@ mod tests {
             ),
             (
                 "syntax",
-                "../../std",
+                "../../std/generator",
                 crate::colour::naming(),
                 "syntax.tmLanguage.json",
                 "syntax-language-configuration.json",

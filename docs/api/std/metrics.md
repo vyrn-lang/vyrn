@@ -4,7 +4,7 @@ Numbers a running program keeps about itself, in the text form Prometheus
 and the tools that read its format collect.
 
 ```vyrn
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 import { Counter, metricsPage } from "std/metrics"
 
 let views = Counter.of("page_views_total", "Pages shown")

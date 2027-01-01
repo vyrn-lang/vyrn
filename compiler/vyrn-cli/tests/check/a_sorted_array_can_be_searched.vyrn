@@ -1,4 +1,4 @@
-import { Asc, Desc, Then, sort, lowerBound } from "std/order"
+import { Asc, Desc, Then, sort, lowerBound } from "std/sorting"
 
 type Person = { name: String, age: Int64 }
 type ByAge = Asc<Person, age>

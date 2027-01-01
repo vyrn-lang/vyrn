@@ -1,7 +1,7 @@
 // A branch on a call of an order predicate holds the predicate's fact where
 // the call answered true, through a Bool local and a reserve too.
 import { print } from "std/io"
-import { Asc, lowerBound, sorted } from "std/order"
+import { Asc, lowerBound, sorted } from "std/sorting"
 
 fn place(xs: Array<Int64>, v: Int64) -> Int64 {
     if sorted<Asc<Int64>>(xs) {

@@ -113,7 +113,7 @@ fn main() -> Int64 {
     assert_eq!(d.end_col, 13);
 }
 
-/// `grow` is renamed apart from `std/mem`'s at the link; the squiggle covers
+/// `grow` is renamed apart from `std/runtime/memory`'s at the link; the squiggle covers
 /// the four characters the source wrote, not the linked name.
 #[test]
 fn a_renamed_callee_spans_its_written_name() {

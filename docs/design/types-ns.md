@@ -132,7 +132,7 @@ one home of the fact. A type gets a row when it gets its first function:
 | Type key | Home | Holds in stage 1 |
 |---|---|---|
 | `String` | `std/strings` (exists, 19 exports, 77 importers) | its 19 exports, plus `charCount` |
-| `Int64` | `std/int64` (new) | `parse` |
+| `Int64` | `std/types/int64` (new) | `parse` |
 | `Array` (also `ArrayN`, `SmallArray`) | `std/arrays` (exists, 8 exports, 25 importers) | its 8 exports |
 | `Stream` | `std/stream` (exists, 7 exports) | its 7 exports |
 | `Task` | `std/task` (exists) | its exports |
@@ -140,9 +140,9 @@ one home of the fact. A type gets a row when it gets its first function:
 [verified export and importer counts by grep over examples/, std/, site/]
 
 Each scalar needs a module of its own, because `T.f` is `home(T).f`:
-`Int64.parse` and `Float64.parse` cannot both be `parse` in `std/num`. So
-`std/num` stays the formatter and parser library, and `std/float64` later
-holds `parse` over `parseFloat64` [verified `std/num.vyrn` exports
+`Int64.parse` and `Float64.parse` cannot both be `parse` in `std/numbers`. So
+`std/numbers` stays the formatter and parser library, and `std/types/float64` later
+holds `parse` over `parseFloat64` [verified `std/numbers.vyrn` exports
 `parseInt64`, `parseFloat64`, `parseUInt64`; split design].
 
 `types::type_key` returns `None` for `Float`, `IntN`, `Array`, `Map`,
@@ -178,9 +178,9 @@ through `Builtin::route` [verified `prelude.rs` `.route("text$charCountV")`,
 
 | Row | Becomes | Spelling | Sites that change |
 |---|---|---|---|
-| `@charCount` | `std/strings` `charCount`, body of `std/text` `charCountV` | `s.charCount()`, unchanged | 0 of 6 [verified: bytecount, copy, jsondepth, site/guide/text, std/num and std/von tests; `examples/encoding.vyrn` declares its own `charCount`] |
-| `parse` | `std/int64` `parse`, body of `std/runtime` `parseV` | `Int64.parse(s)` | 12 calls in 10 files, one in a `std/cli` quote; the 13th match is a test name in `std/jsonread` [verified] |
-| `lineAt`, `colAt` | `std/text` `lineAt`, `colAt` under their own names | unchanged, plus an import | 0 calls; `examples/textbytes.vyrn`, `std/vyx.vyrn` and `std/vyx-hints.vyrn` gain an import [verified] |
+| `@charCount` | `std/strings` `charCount`, body of `std/text` `charCountV` | `s.charCount()`, unchanged | 0 of 6 [verified: bytecount, copy, jsondepth, site/guide/text, std/numbers and std/von tests; `examples/encoding.vyrn` declares its own `charCount`] |
+| `parse` | `std/types/int64` `parse`, body of `std/runtime` `parseV` | `Int64.parse(s)` | 12 calls in 10 files, one in a `std/cli` quote; the 13th match is a test name in `std/json/reader` [verified] |
+| `lineAt`, `colAt` | `std/text` `lineAt`, `colAt` under their own names | unchanged, plus an import | 0 calls; `examples/textbytes.vyrn`, `std/vyx.vyrn` and `std/vyx/hints.vyrn` gain an import [verified] |
 
 `lineAt` takes `Array<UInt8>`; byte text does not belong in `std/arrays`, so
 it stays a plain import [design].
@@ -212,10 +212,10 @@ with today's call counts (calls, files) [verified count, spelling design]:
 | `listDir`, `listDirKinds` | `File.list`, `File.listKinds` | 16, 13 |
 | `readLine`, `writeStdout`, `args` | Q5 | 7, 5, 8 |
 
-`File` is `export type File = Never` in a new `std/fs`. `Never` marker types
-exist already: `std/order` `Asc<T> = Never` [verified `std/order.vyrn` 8].
+`File` is `export type File = Never` in a new `std/files`. `Never` marker types
+exist already: `std/sorting` `Asc<T> = Never` [verified `std/sorting.vyrn` 8].
 A value of `File` cannot exist, so `File` is a namespace and nothing else.
-`import { File } from "std/fs"` brings `File.read`.
+`import { File } from "std/files"` brings `File.read`.
 
 ## 3. Generic types
 
@@ -227,7 +227,7 @@ A value of `File` cannot exist, so `File` is a namespace and nothing else.
   and `std/result` when either gets its first function [design].
 - A function on one instance stays in the constructor's home if it is about
   the container: `std/arrays` `includes(xs: Array<String>, ..)` is
-  `names.includes(n)`. `std/sum` `sum(xs: Array<Float64>)` is not homed, so it
+  `names.includes(n)`. `std/types/float64-sum` `sum(xs: Array<Float64>)` is not homed, so it
   stays a plain import [verified exports; placement design].
 - `ArrayN` and `SmallArray` map to `Array`'s home, as the builtin rows list
   `lists = [Array, ArrayN, SmallArray]` [verified `prelude.rs`]. The first
@@ -329,7 +329,7 @@ All in `symbols.rs` [verified function names; extensions design]:
   `check-speed.sh`, no incremental.
 - Slice 2 moves allocations in the roots that call the four rows: 6 for
   `charCount` link `std/strings` where `std/text` was always linked, and 10
-  link `std/int64`. If a root grows more than 0.1 percent, the commit states
+  link `std/types/int64`. If a root grows more than 0.1 percent, the commit states
   `Allocs-Budget: N%` with the rows it deletes beside it. `fuel` holds; the
   bodies are the same, so a fuel move is a defect [design].
 
@@ -353,7 +353,7 @@ All in `symbols.rs` [verified function names; extensions design]:
    `symbols.rs` per their census (`tests/frontend_census.rs` names
    `fn member_completions`) [verified census section].
 2. `refactor(frontend)`: design-builtins S1 under this rule. Deletes 4 rows,
-   their `route`s and the `V` twins' names; adds `std/int64` and `charCount`
+   their `route`s and the `V` twins' names; adds `std/types/int64` and `charCount`
    in `std/strings`; rewrites the 12 `parse` sites and the 3 imports.
    `BREAKING CHANGE:` for `parse` and for `lineAt` and `colAt`. Licence:
    corpus diff, where each moved byte is a rewritten site; manifest `write`
@@ -362,7 +362,7 @@ All in `symbols.rs` [verified function names; extensions design]:
    lost for `fn parse`, with its witness); `fuel` equal; `check-allocs`
    with a budget if needed; site tests (`site/guide/text.vyrn`).
 3. Design-builtins S2 (`assert`, `assertEq`, `@str`) and S3 (I/O rows,
-   `std/fs`, `File.read`), each spelled by this rule. Their licences are in
+   `std/files`, `File.read`), each spelled by this rule. Their licences are in
    design-builtins.md section 6.
 
 Lines, a guess: slice 0 about +40 -30; slice 1 about +250, deleting no rule,
@@ -388,7 +388,7 @@ so its body says why; slice 2 about +20 -60.
   `Stdout.write(b)` and `Process.args()` in `std/io` and `std/process`, as
   `Never` marker types like `File`? Recommend yes, decided with S3, since 20
   sites change.
-- Q6. A primitive's home: `std/int64`, or `std/core/int64`? Recommend flat
+- Q6. A primitive's home: `std/types/int64`, or `std/core/int64`? Recommend flat
   files, made with a type's first function; no std module sits in a
   subdirectory today [verified listing].
 - Q7. Home last, or home before the flat scope? Recommend last. A home before
@@ -402,7 +402,7 @@ so its body says why; slice 2 about +20 -60.
 - Default scope: the scalars and Array need no import. Map, Option, Result, Stream and Task are declared in Vyrn code and imported like any other type; their functions come with them. This reverses the note's Q2 recommendation: count and rewrite the call sites in the slice that moves them.
 - print, panic, assert and assertEq are imported, not default (the note's Q4 reversed): they live in a std module the user names in an import.
 - Q1: T.f reaches every export of T's home module.
-- Q6: one module per scalar (std/int64, std/float64, ...); String stays std/strings.
+- Q6: one module per scalar (std/types/int64, std/types/float64, ...); String stays std/strings.
 - Q3, Q5, Q7, Q8: as recommended.
 - USER DECISION 2026-11-28: print, panic, assert and assertEq come from one module, std/core (import { print, assert } from "std/core").
 - USER DECISION 2026-11-28 (replaces std/core): print from std/io (readLine and Stdout.write join it in S3); panic, assert, assertEq from std/assert. "core" names no concern.

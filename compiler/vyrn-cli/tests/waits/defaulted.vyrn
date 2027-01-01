@@ -1,7 +1,7 @@
 /// Functions with defaults that wait, for `defaults.vyrn`: a load reads the
 /// declarations of a module it imports apart from the bodies.
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 export fn slow(a: Int64, b: Int64 = 2, c: Int64 = 10) -> Int64 {

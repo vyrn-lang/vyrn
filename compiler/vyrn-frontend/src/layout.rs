@@ -4,7 +4,7 @@
 //! field off [`crate::prelude::layouts`], and [`coerce_plan`] picks the rung a
 //! value takes across a boundary.
 //!
-//! An address is as wide as `std/mem` declares it ([`Width::of`]), and an `i64`
+//! An address is as wide as `std/runtime/memory` declares it ([`Width::of`]), and an `i64`
 //! is 8-aligned, so with 32-bit addresses `{ ptr, i64, i64 }` is 24 bytes with a
 //! hole, not 20. A struct places each member at the next multiple of its alignment and
 //! pads its size to its widest member's alignment, as clang does. Every size
@@ -28,7 +28,7 @@ pub enum Width {
 }
 
 impl Width {
-    /// The width of the integer that `std/mem` declares its `Addr` as. A table
+    /// The width of the integer that `std/runtime/memory` declares its `Addr` as. A table
     /// without it belongs to no program that has an address.
     pub fn of(types: &dyn Decls) -> Width {
         match types.decl(ADDR).map(|d| &d.base) {
@@ -57,7 +57,7 @@ impl Width {
     }
 }
 
-/// `std/mem`'s `Addr` as a linked program names it: `loader::MEM_PREFIX` is
+/// `std/runtime/memory`'s `Addr` as a linked program names it: `loader::MEM_PREFIX` is
 /// reserved, so no other declaration has the name.
 const ADDR: &str = "mem$Addr";
 
@@ -683,12 +683,12 @@ mod tests {
     use super::*;
 
     /// A header part no layout states is a call the emitter refuses where a program
-    /// reaches it; every part the modules over `std/mem` name is a field, and every
+    /// reaches it; every part the modules over `std/runtime/memory` name is a field, and every
     /// type whose fields they measure is one.
     #[test]
     fn every_field_name_of_the_runtime_has_an_offset() {
         let mut fields = 0;
-        for module in ["runtime", "places", "par", "turns"] {
+        for module in ["runtime", "allocators", "parallel", "parallel/turns"] {
             let root = env!("CARGO_MANIFEST_DIR");
             let path = format!("{root}/../../std/{module}.vyrn");
             let src = std::fs::read_to_string(path).expect("a std module");

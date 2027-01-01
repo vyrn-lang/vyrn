@@ -2,7 +2,7 @@
 /// reads the patch back.
 
 import { print } from "std/io"
-import { fileDiff, patchText, patchFiles, wordMarks, countOf } from "std/textdiff"
+import { fileDiff, patchText, patchFiles, wordMarks, countOf } from "std/text/diff"
 
 fn main() -> Int64 {
     let before = "name = \"shop\"\nport = 8080\n\n[log]\nlevel = \"info\"\n"

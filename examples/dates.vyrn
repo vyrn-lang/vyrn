@@ -17,7 +17,7 @@ import {
     toMillis,
     weekday,
 } from "std/time"
-import { zone, zoneNames } from "std/zone"
+import { zone, zoneNames } from "std/time/zone"
 
 fn millis(s: String) -> String {
     return match parseIso(s) {

@@ -5,6 +5,6 @@ import { el, text, Html } from "std/html"
 export fn page() -> Html {
     return el("main", [], [
         el("h1", [], [text("Home")]),
-        el("p", [], [text("Welcome to the std/ui pages demo.")]),
+        el("p", [], [text("Welcome to the std/web/pages pages demo.")]),
     ])
 }

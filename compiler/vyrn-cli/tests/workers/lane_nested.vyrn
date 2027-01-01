@@ -2,7 +2,7 @@
 // outside both. Each function runs once by `for` and once by `parallel`.
 
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn byFor(n: Int64) -> Array<Int64> {
     let mut out = [0]

@@ -1,7 +1,7 @@
-// Each of the two modules has a type `Frame` with a method `place`, and std/places has a
+// Each of the two modules has a type `Frame` with a method `place`, and std/allocators has a
 // protocol with a member of that name. The type picks the method.
 import { placed } from "./a_method_of_two_modules_has_a_protocols_name_lib"
-import { Bump } from "std/places"
+import { Bump } from "std/allocators"
 
 type Frame = { y: Int64 }
 

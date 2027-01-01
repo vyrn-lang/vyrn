@@ -1,4 +1,4 @@
-import { Asc, lowerBound } from "std/order"
+import { Asc, lowerBound } from "std/sorting"
 
 fn keep<T>(x: T) -> T where value == x {
     return x.copy()

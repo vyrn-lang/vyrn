@@ -1568,7 +1568,7 @@ fn a_rebuilt_value_with_its_own_name_is_freed_and_shares_no_storage() {
     std::fs::write(
         &file,
         r##"import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 type R = { xs: Array<String>, s: SmallArray<String, 2>, m: Map<String, Int64> }
 
 fn returned(n: Int64) -> Array<String> {

@@ -1,6 +1,6 @@
 // An order over two order parameters refines its first: a sequence sorted by
 // Then<A, B> is sorted by A, proved from the order's laws, for every A and B.
-import { before, Asc, Then, Order, Elem } from "std/order"
+import { before, Asc, Then, Order, Elem } from "std/sorting"
 
 fn mySorted<O: Order>(xs: Array<Elem<O>>) -> Bool where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
     let mut i = 1

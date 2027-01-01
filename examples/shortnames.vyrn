@@ -1,7 +1,7 @@
 // An alias without `where` names any type, with arguments or without.
 
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Vec4 = Simd<Float32, 4>
 type Row = Array<Float32, 4>

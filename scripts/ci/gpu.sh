@@ -1,6 +1,6 @@
 #!/bin/sh
 # The programs of compiler/vyrn-cli/tests/gpu, the shared kernels of
-# std/kerneltests among them, on every Vulkan device of the host against the CPU,
+# std/gpu/kernel-tests among them, on every Vulkan device of the host against the CPU,
 # and each module they build against spirv-val. A CI runner has no GPU: Mesa's
 # lavapipe runs the shaders on the CPU, and a copy of it under another name is a second
 # device, for the kernels that two share. Run from the repository root.
