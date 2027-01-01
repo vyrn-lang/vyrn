@@ -52,15 +52,22 @@ fn turns(op: &Operator) -> bool {
     )
 }
 
+/// How many values `op` takes, if it makes one and changes nothing. That leaves out the
+/// load that tests whether a frame fits on the stack (`Frame::probe` in vyrn-codegen), the
+/// only one of its kind: it ends the program if not, so it stays where it is.
+pub fn changeless(op: &Operator) -> Option<usize> {
+    match loaded(&mut op.clone()) {
+        _ if matches!(op, Operator::I64Load8U { .. }) => None,
+        Some(_) => Some(1),
+        None => makes(op).map(usize::from),
+    }
+}
+
 /// Where in `ops` the operations start that make its last value, if they change nothing.
 pub fn start(ops: &[Operator]) -> Option<usize> {
     let mut need = 1;
     for (at, op) in ops.iter().enumerate().rev() {
-        let takes = match loaded(&mut op.clone()) {
-            Some(_) => 1,
-            None => usize::from(makes(op)?),
-        };
-        need = need - 1 + takes;
+        need = need - 1 + changeless(op)?;
         if need == 0 {
             return Some(at);
         }
@@ -254,14 +261,15 @@ fn choose<'a>(
     // The same load from two places behind one address.
     let [mut a, mut b] = pair;
     let (x, y) = (loaded(&mut a)?.offset, loaded(&mut b)?.offset);
-    let least = x.min(y);
+    // One before its address is negative.
+    let least = (x as i64).min(y as i64) as u64;
     loaded(&mut a)?.offset = least;
     loaded(&mut b)?.offset = least;
     if a != b {
         return None;
     }
     let add = |n: u64| {
-        i64::try_from(n - least)
+        i64::try_from(n.wrapping_sub(least))
             .ok()
             .map(|value| Operator::I64Const { value })
     };

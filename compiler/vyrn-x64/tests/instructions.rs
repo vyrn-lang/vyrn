@@ -149,6 +149,8 @@ enum Shape {
     Fresh,
     /// The operand at the place is this value, the others in locals.
     Constant(usize, u64),
+    /// The first operand and the others are these values.
+    Known(u64, u64),
     /// In locals, and the result goes to the local of the operand at the place.
     Onto(usize),
     /// Locals of a function with more of them than registers.
@@ -256,6 +258,7 @@ fn body((name, args, res, op): &Op, shape: Shape) -> Option<Function> {
         match shape {
             Shape::Fresh => {}
             Shape::Constant(at, bits) if at == k => constant(&mut f, *t, bits),
+            Shape::Known(a, b) => constant(&mut f, *t, if k == 0 { a } else { b }),
             _ => {
                 f.instruction(&I::LocalGet(2 + k as u32));
             }
@@ -1148,6 +1151,19 @@ fn module() -> Cases {
             shapes.push(Shape::Constant(at, v));
         }
     }
+    for (a, b) in [
+        (0, 0),
+        (0, 33),
+        (8, 3),
+        (1, u64::MAX),
+        (u64::MAX, 1),
+        (0x8000_0000, 31),
+        (0x7FFF_FFFF, 0x8000_0000),
+        (1 << 63, 63),
+        (1 << 40, 1 << 63),
+    ] {
+        shapes.push(Shape::Known(a, b));
+    }
     // What a division by a constant turns into depends on the constant.
     let divisors = [
         2,
@@ -1169,6 +1185,14 @@ fn module() -> Cases {
         i64::MAX as u64,
     ]
     .map(|v| Shape::Constant(1, v));
+    // The first case has the index 2.
+    add("a long function".into(), long());
+    for known in [-1, 0, 7, 99, 100, 1 << 40] {
+        add(format!("a long function of {known}"), calls(2, known));
+    }
+    for first in [true, false] {
+        add(format!("an arm that fails, first {first}"), fails(first));
+    }
     for op in ops() {
         let divides = op.0.contains("Div") || op.0.contains("Rem");
         let more = divisors
@@ -1216,6 +1240,99 @@ fn module() -> Cases {
         wasm: m.finish(),
         names,
     }
+}
+
+/// A function that no call has in its place, and that is short if the first argument is
+/// known to be below 100.
+fn long() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0))
+        .instruction(&I::I64Const(100))
+        .instruction(&I::I64LtU)
+        .instruction(&I::If(BlockType::Empty))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::I64Clz)
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Mul)
+        .instruction(&I::Return)
+        .instruction(&I::End);
+    for k in 0..40 {
+        f.instruction(&I::LocalGet(k % 2))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(i64::from(k) * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The function `index` of `known` and the second argument, and of both arguments.
+fn calls(index: u32, known: i64) -> Function {
+    let mut f = Function::new([]);
+    f.instruction(&I::I64Const(known))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::Call(index))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::Call(index))
+        .instruction(&I::I64Xor)
+        .instruction(&I::End);
+    f
+}
+
+/// A loop with values on the stack around an `if` of which one arm ends the program, if the
+/// arguments are equal.
+fn fails(first: bool) -> Function {
+    let mut f = Function::new([(2, I64)]);
+    let fail = [
+        I::LocalGet(2),
+        I::LocalGet(0),
+        I::I64Add,
+        I::LocalSet(2),
+        I::Unreachable,
+    ];
+    let go = [
+        I::LocalGet(0),
+        I::LocalGet(2),
+        I::I64Mul,
+        I::LocalGet(1),
+        I::I64Add,
+    ];
+    f.instruction(&I::Loop(BlockType::Empty))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(2))
+        .instruction(&I::I64Const(3))
+        .instruction(&I::I64Mul)
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::LocalGet(1))
+        .instruction(if first { &I::I64Eq } else { &I::I64Ne })
+        .instruction(&I::If(BlockType::Result(I64)));
+    for op in if first { &fail } else { &go } {
+        f.instruction(op);
+    }
+    f.instruction(&I::Else);
+    for op in if first { &go } else { &fail } {
+        f.instruction(op);
+    }
+    f.instruction(&I::End)
+        .instruction(&I::I64Xor)
+        .instruction(&I::I64Const(1))
+        .instruction(&I::I64Or)
+        .instruction(&I::LocalSet(2))
+        .instruction(&I::LocalGet(3))
+        .instruction(&I::I64Const(1))
+        .instruction(&I::I64Add)
+        .instruction(&I::LocalTee(3))
+        .instruction(&I::I64Const(3))
+        .instruction(&I::I64LtS)
+        .instruction(&I::BrIf(0))
+        .instruction(&I::End)
+        .instruction(&I::LocalGet(2))
+        .instruction(&I::End);
+    f
 }
 
 /// What wasmtime gives: a line for each case and pair of values.
