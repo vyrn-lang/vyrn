@@ -1,5 +1,5 @@
 //! What `where` rules and comparison chains do in a running program: how often an operand
-//! is read.
+//! is read, and what `validate` answers.
 
 use std::process::Command;
 
@@ -47,5 +47,38 @@ fn main() -> Int64 {
     assert_eq!(
         prints("operator", src),
         "add\ntrue\nadd\nfalse\nadd\ntrue\n"
+    );
+}
+
+/// A record whose fields have no rule of their own is checked field by field too, and a
+/// rule that reads an element waits for the one that says it is there.
+#[test]
+fn validate_checks_a_record_whose_rule_reads_an_element() {
+    let src = r#"import { print } from "std/io"
+type Draft = { xs: Array<Int64> }
+type Batch = { xs: Array<Int64> }
+    where some: xs.length > 0
+    where first: xs[0] == 1
+fn said(xs: Array<Int64>) -> Unit {
+    match validate<Batch>(Draft { xs: xs.copy() }) {
+        Valid(b) => print("valid \{b.xs.length}"),
+        Invalid(issues) => { for i in issues { print(i.rule) } }
+    }
+    for r in checkRules<Batch>(Draft { xs: xs.copy() }) {
+        print("\{r.rule} \{match r.holds { Some(h) => "\{h}", None => "not checked" }}")
+    }
+}
+fn main() -> Int64 {
+    said([])
+    said([2])
+    said([1, 2])
+    return 0
+}
+"#;
+    assert_eq!(
+        prints("element", src),
+        "Batch.some\nBatch.some false\nBatch.first not checked\n\
+         Batch.first\nBatch.some true\nBatch.first false\n\
+         valid 2\nBatch.some true\nBatch.first true\n"
     );
 }

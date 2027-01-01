@@ -206,20 +206,20 @@ gen fn checkFns(t: TypeArg) -> Code {
                 }
 
                 """
-            // `{ c: 1 }` is not an expression, so a record without a name gets an alias
-            // for its literal.
-            if each.shape.kind == "record" && !isPlain(each.shape.spelling) {
-                let mut fs = vyrn""
-                let mut sep = vyrn""
-                for m in each.shape.members {
-                    fs = fs + sep + vyrn"\{name(m.name)}: \{t.nodes[m.args[0]].code}"
-                    sep = vyrn", "
-                }
-                out = out + vyrn"""
-                    type \{name("r" + each.shape.name)} = { \{fs} }
-
-                    """
+        }
+        // `{ c: 1 }` is not an expression, so a record without a name gets an alias for
+        // its literal. The record below a rule may have no rule of its own.
+        if each.shape.kind == "record" && !isPlain(each.shape.spelling) {
+            let mut fs = vyrn""
+            let mut sep = vyrn""
+            for m in each.shape.members {
+                fs = fs + sep + vyrn"\{name(m.name)}: \{t.nodes[m.args[0]].code}"
+                sep = vyrn", "
             }
+            out = out + vyrn"""
+                type \{name("r" + each.shape.name)} = { \{fs} }
+
+                """
         }
         i = i + 1
     }
