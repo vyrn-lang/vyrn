@@ -158,7 +158,7 @@ fn jumps(ss: &[Stmt]) -> bool {
 /// Whether a row of `ss` has a goal: a check that states something or a loop's
 /// clause. An operation past its width wraps and stops no run, so that it fits
 /// is a goal only where a check after it reads its value.
-fn asks(ss: &[Stmt]) -> bool {
+pub(super) fn asks(ss: &[Stmt]) -> bool {
     ss.iter().any(|s| match s {
         Stmt::Check(ps, ..) => !ps.is_empty(),
         Stmt::Loop {
@@ -209,7 +209,10 @@ pub fn obligations(
     }
     let mut goals = Vec::new();
     let ss = numbered(ss, &mut goals);
-    Ok(Some((sliced(ended(ss, true), slots.test, false), goals)))
+    Ok(Some((
+        sliced(ended(ss, true), slots.test, Goals::Clauses),
+        goals,
+    )))
 }
 
 /// `ss` with each fact of a check a check of its own, its row the fact's
@@ -521,6 +524,18 @@ pub fn moved(ss: &[Stmt], f: &dyn Fn(usize) -> usize) -> Option<Vec<Stmt>> {
     ss.iter().map(one).collect()
 }
 
+/// The goals a slice ([`sliced`]) keeps the reasons of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Goals {
+    /// Each loop clause.
+    Clauses,
+    /// Each loop clause, check and return.
+    Every,
+    /// As `Every`, of a reading whose other goals are cut ([`alone`]): a
+    /// branch that leaves the rows may leave them on any run.
+    Alone,
+}
+
 /// What a slice ([`sliced`]) needs or cuts: a local or an array's length,
 /// by its slot, or the elements of an array, apart from its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -529,7 +544,7 @@ pub(super) enum Unit {
     Elems(usize),
 }
 
-fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<Unit>) {
+pub(super) fn poly_units(p: &Poly, out: &mut std::collections::BTreeSet<Unit>) {
     for m in p.ts.keys() {
         for v in m {
             var_units(*v, out);
@@ -556,7 +571,7 @@ fn quant_units(q: &Quant) -> std::collections::BTreeSet<Unit> {
     out
 }
 
-fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<Unit>) {
+pub(super) fn ex_units(e: &Ex, out: &mut std::collections::BTreeSet<Unit>) {
     match e {
         Ex::Var(x) | Ex::Len(x) => {
             out.insert(Unit::Name(*x));
@@ -655,6 +670,16 @@ fn join_rows(a: &mut [Stmt], b: Vec<Stmt>) {
     }
 }
 
+/// Whether a row of `ss` ends the run.
+fn ends(ss: &[Stmt]) -> bool {
+    ss.iter().any(|s| match s {
+        Stmt::Ret(_) | Stmt::Trap => true,
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => ends(b),
+        Stmt::Ite(_, a, b) => ends(a) || ends(b),
+        _ => false,
+    })
+}
+
 /// Whether a run of `ss` may leave it other than at its end: a return, a
 /// break or a continue, or an assumption no run passes.
 pub(super) fn leaves(ss: &[Stmt]) -> bool {
@@ -685,11 +710,26 @@ struct Needs {
 /// needed unit and the place it writes one.
 type Under = Option<[usize; 2]>;
 
+/// Which goals count.
+#[derive(Clone, Copy)]
+struct By {
+    all: bool,
+    alone: bool,
+    /// The place that the loop around a row writes a needed unit, where that loop shows no
+    /// goal. Unless it holds, how the loop ends decides nothing.
+    turns: Option<usize>,
+}
+
 impl Needs {
     /// The units `ss` needs for the goals [`sliced`] names.
-    fn of(ss: &[Stmt], all: bool) -> std::collections::BTreeSet<Unit> {
+    fn of(ss: &[Stmt], goals: Goals) -> std::collections::BTreeSet<Unit> {
         let mut g = Needs::default();
-        g.rows(ss, all, None);
+        let by = By {
+            all: goals != Goals::Clauses,
+            alone: goals == Goals::Alone,
+            turns: None,
+        };
+        g.rows(ss, by, None);
         let mut held = vec![false; g.left.len()];
         let mut todo = std::mem::take(&mut g.start);
         while let Some(at) = todo.pop() {
@@ -744,8 +784,9 @@ impl Needs {
         self.needs(Some(rule), units);
     }
 
-    fn rows(&mut self, ss: &[Stmt], all: bool, under: Under) {
+    fn rows(&mut self, ss: &[Stmt], by: By, under: Under) {
         use std::collections::BTreeSet;
+        let By { all, alone, turns } = by;
         let of_poly = |p: &Poly| {
             let mut u = BTreeSet::new();
             poly_units(p, &mut u);
@@ -823,7 +864,14 @@ impl Needs {
                     // what sets it, a unit a goal needs: one that reads none
                     // may pick either branch, which every run of the rows
                     // still is.
-                    if leaves(a) || leaves(b) {
+                    let gone = leaves(a) || leaves(b);
+                    // A test of nothing but a check is a part of what it states:
+                    // a division overflows only where its divisor is -1.
+                    let lone = |ss: &[Stmt]| {
+                        shows(ss, all) && ss.iter().all(|s| matches!(s, Stmt::Check(..)))
+                    };
+                    let states = lone(a) && b.is_empty() || lone(b) && a.is_empty();
+                    if gone && !alone || states {
                         self.needs(None, &test);
                     }
                     let (own, tested, wrote) = (self.place(1), self.place(1), self.place(1));
@@ -836,11 +884,21 @@ impl Needs {
                         self.leads[around].push(tested);
                         self.leads[wrote].push(outer);
                     }
-                    let goal = shows(a, all) || shows(b, all);
-                    let rule = self.place(if goal { 1 } else { 2 });
+                    let matters = shows(a, all)
+                        || shows(b, all)
+                        || match turns {
+                            Some(_) => ends(a) || ends(b),
+                            None => gone,
+                        };
+                    let rule = self.place(if matters { 1 } else { 2 });
                     self.leads[own].push(rule);
-                    if !goal {
-                        self.leads[wrote].push(rule);
+                    if !matters {
+                        let acts = self.place(1);
+                        self.leads[acts].push(rule);
+                        self.leads[wrote].push(acts);
+                        if let Some(turns) = turns.filter(|_| gone) {
+                            self.leads[turns].push(acts);
+                        }
                     }
                     self.needs(Some(rule), &test);
                     // What a branch assumes of a needed unit is known only
@@ -852,8 +910,8 @@ impl Needs {
                         }
                     }
                     self.ties(&assumed, &test);
-                    self.rows(a, all, Some([tested, wrote]));
-                    self.rows(b, all, Some([tested, wrote]));
+                    self.rows(a, by, Some([tested, wrote]));
+                    self.rows(b, by, Some([tested, wrote]));
                 }
                 Stmt::Loop { inv, body, .. } => {
                     // That a length lies in its range is true of any array, so
@@ -862,9 +920,18 @@ impl Needs {
                         let goals = inv.iter().filter(|p| !p.of_a_length());
                         goals.for_each(|p| self.needs(None, &of_poly(p)));
                     }
-                    self.rows(body, all, under);
+                    let turns = (alone && !shows(body, all)).then(|| self.place(1));
+                    if let Some(turns) = turns {
+                        let mut w = BTreeSet::new();
+                        body.iter().for_each(|s| writes(s, &mut w));
+                        for u in w {
+                            let [need, _] = self.unit(u);
+                            self.leads[need].push(turns);
+                        }
+                    }
+                    self.rows(body, By { turns, ..by }, under);
                 }
-                Stmt::Block(b) => self.rows(b, all, under),
+                Stmt::Block(b) => self.rows(b, by, under),
                 _ => {}
             }
         }
@@ -873,14 +940,13 @@ impl Needs {
 
 /// `ss` cut to what its goals read: the units the goals read, and each unit
 /// a write into a needed unit reads, and the condition of a branch that
-/// writes one, leaves the rows or shows a goal. A goal is an invariant's
-/// where `all` is false, and every check, return and loop invariant where
-/// it is true. A write into any other unit goes, and a branch on any other
+/// writes one, leaves the rows or shows a goal. `goals` says what counts as
+/// one. A write into any other unit goes, and a branch on any other
 /// condition branches on any value: both hold of every run of `ss`, so a
 /// goal shown of the cut rows holds of `ss`. The test slot an oracle's
 /// value passes through stays a unit like any other, so two oracles never
 /// read one value.
-pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
+pub(super) fn sliced(ss: Vec<Stmt>, test: usize, goals: Goals) -> Vec<Stmt> {
     use std::collections::BTreeSet;
     fn cut(ss: Vec<Stmt>, need: &BTreeSet<Unit>, test: usize) -> Vec<Stmt> {
         let keep = |p: &Poly| {
@@ -947,10 +1013,10 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
         out
     }
     // A quantified invariant reads more than its polynomials say.
-    if all && any_quant(&ss) {
+    if goals != Goals::Clauses && any_quant(&ss) {
         return ss;
     }
-    let need = Needs::of(&ss, all);
+    let need = Needs::of(&ss, goals);
     cut(ss, &need, test)
 }
 

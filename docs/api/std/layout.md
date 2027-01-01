@@ -24,12 +24,32 @@ What the user points at and has chosen: child indexes from the root to an elemen
 ## Box
 
 ```vyrn
-type Box = { tag: String, style: Style, attrs: Array<(String, String)>, path: Array<Int64>, kids: Array<Int64>, text: String, lines: Array<Line>, face: Face, area: Area, content: Float64, base: Float64, measured: Int64 }
+type Box = { tag: String, style: Style, attrs: Array<(String, String)>, path: Array<Int64>, kids: Array<Int64>, text: String, lines: Array<Line>, face: Face, area: Area, content: Float64, base: Float64, measured: Int64, picture: Option<(Float64, Float64)>, choices: Array<Offered>, own: Float64 }
 ```
 
 An element, a text or a row of them as it stands in the window. `path` are the child indexes
 that lead to the element, or to the one a text is in. `content` is how high what it holds is, and in
 a text how wide a space is. A padding in parts is measured by `base`, the width of the box around.
+
+### `picture: Option<(Float64, Float64)>`
+
+How wide and high the picture in the box is by itself, or `None` if the box holds none.
+
+### `choices: Array<Offered>`
+
+What a `select` offers.
+
+### `own: Float64`
+
+How wide a field is if its style does not say.
+
+## Offered
+
+```vyrn
+type Offered = { value: String, label: String, off: Bool, chosen: Bool }
+```
+
+An `option` of a `select`. One that is `off` cannot be chosen.
 
 ## Shown
 
@@ -42,10 +62,14 @@ A box in the order of drawing: what of the window it may color, and how much of 
 ## PlacedView
 
 ```vyrn
-type PlacedView = { boxes: Array<Box>, order: Array<Shown>, scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64> }
+type PlacedView = { boxes: Array<Box>, order: Array<Shown>, scrolled: Map<String, Float64>, spread: Array<Int64>, paragraphs: Array<Paragraph>, known: Map<String, Int64>, pictures: Map<String, (Int64, Int64)> }
 ```
 
 The boxes of a view. `scrolled` says how far each element is scrolled, by its path.
+
+### `pictures: Map<String, (Int64, Int64)>`
+
+The width and height of each picture that an `img` may name.
 
 ## pathName
 
@@ -79,6 +103,14 @@ fn attrOf(attrs: Array<(String, String)>, name: String) -> Option<String>
 
 The value of attribute `name`.
 
+## unshown
+
+```vyrn
+fn unshown(tag: String, attrs: Array<(String, String)>) -> Option<String>
+```
+
+What to say of an element that a window cannot show.
+
 ## PlacedView.of
 
 ```vyrn
@@ -109,6 +141,31 @@ fn PlacedView.build(modify self: PlacedView, node: Html, sheet: modify Sheet, ar
 ```
 
 The box of `node`, or -1 if it shows nothing. `place` leads to it, and `path` to its parent.
+
+## PlacedView.choice
+
+```vyrn
+fn PlacedView.choice(modify self: PlacedView, b: Int64, node: Html, sheet: modify Sheet, face: Face, page: Canvas) -> Unit
+```
+
+Adds what `node` in the `select` of box `b` offers.
+
+## PlacedView.pictureOf
+
+```vyrn
+fn PlacedView.pictureOf(self: PlacedView, attrs: Array<(String, String)>) -> Option<(Float64, Float64)>
+```
+
+The size of the picture that an `img` names. Its `width` and `height` count instead of
+those of the file, and one of them gives the other.
+
+## PlacedView.pictured
+
+```vyrn
+fn PlacedView.pictured(self: PlacedView, i: Int64, wide: Float64, high: Float64) -> Float64
+```
+
+How wide box `i` is when its picture has the height the style asks for.
 
 ## PlacedView.worded
 
@@ -189,6 +246,14 @@ fn PlacedView.across(self: PlacedView, k: Int64, inner: Float64, stretch: Bool) 
 ```
 
 The width of box `k` in a column `inner` wide: all of it if `stretch`.
+
+## PlacedView.fills
+
+```vyrn
+fn PlacedView.fills(self: PlacedView, k: Int64) -> Bool
+```
+
+Whether box `k` is as wide as the block around it when its style gives no width.
 
 ## PlacedView.aside
 

@@ -204,6 +204,10 @@ gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
 gpu	sharedDevice
+gpucode.page	kernel
+gpucode.page	matrixKernel
+gpucode	kernel
+gpucode	matrixKernel
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -1084,6 +1088,7 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+wgsl	wgsl
 window	native
 window	keepWindow
 window	pixelsOf
