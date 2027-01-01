@@ -224,7 +224,7 @@ impl Decide<'_> {
                     })
                     .collect();
                 let id = match self.ask {
-                    Some(_) => self.world.summaries().runs(rhs).unwrap_or(*id),
+                    Some(_) => self.world.called(rhs).unwrap_or(*id),
                     None => *id,
                 };
                 let c = self.call(id, args?, depth)?;
@@ -366,7 +366,7 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
     let asks = |askers: &HashSet<FnId>, r: &Rhs| match r {
         Rhs::Call { callee, .. } => match intrinsic_op(callee) {
             Some(o) => matches!(o.spec, Spec::Translates),
-            None => (world.summaries().runs(r)).is_some_and(|f| askers.contains(&f)),
+            None => (world.called(r)).is_some_and(|f| askers.contains(&f)),
         },
         _ => false,
     };

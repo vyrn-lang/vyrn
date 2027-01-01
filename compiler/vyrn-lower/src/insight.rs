@@ -289,10 +289,7 @@ fn unstated(
     let mut at = None;
     let (line, callee, why) = match s {
         St::Let(n, rhs @ Rhs::Call { callee, .. }) => {
-            let (ty, b) = world
-                .body_at(world.summaries().runs(rhs)?)?
-                .unmet
-                .as_ref()?;
+            let (ty, b) = world.body_at(world.called(rhs)?)?.unmet.as_ref()?;
             let line = body.names[n.index()].line;
             (line, body.spelled(callee).to_string(), missing(ty, b))
         }
@@ -301,10 +298,7 @@ fn unstated(
             line,
             ..
         } => {
-            let (ty, b) = world
-                .body_at(world.summaries().runs(rhs)?)?
-                .unmet
-                .as_ref()?;
+            let (ty, b) = world.body_at(world.called(rhs)?)?.unmet.as_ref()?;
             (*line, body.spelled(callee).to_string(), missing(ty, b))
         }
         St::Store {

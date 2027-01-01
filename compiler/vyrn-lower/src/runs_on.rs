@@ -116,7 +116,7 @@ impl Flow {
                 _ => Does::Calls,
             };
         }
-        let Some(f) = world.summaries().runs(r) else {
+        let Some(f) = world.called(r) else {
             return Does::Calls;
         };
         match self.translated.get(&(f, k)) {
@@ -286,7 +286,7 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
         let out = uses.entry(*id).or_default();
         let turns = turns(world, &devices, b);
         for r in vyrn_frontend::core::rows(&b.stmts).filter_map(|(s, _)| right_side(s)) {
-            let callee = world.summaries().runs(r);
+            let callee = world.called(r);
             match turns
                 .iter()
                 .find(|(of, _)| of.iter().any(|t| std::ptr::eq(*t, r)))

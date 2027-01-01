@@ -181,7 +181,7 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, pass: Pass<'a>) -> Option<Ca
         return None;
     };
     let world = pass.world;
-    let of = world.body_at(world.summaries().runs(rhs)?)?;
+    let of = world.body_at(world.called(rhs)?)?;
     let read = args.iter().all(|(_, c)| *c == Capability::Read);
     if !read || of.id == body.id || !of.lambdas.is_empty() {
         return None;
