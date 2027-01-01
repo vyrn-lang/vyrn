@@ -4012,6 +4012,26 @@ impl<'a> Checker<'a> {
                 None => {}
             }
         }
+        // A default is an argument, held to its parameter's bounds as a
+        // written one is.
+        if tps
+            .iter()
+            .filter_map(|tp| tp.default.as_ref())
+            .any(|d| d.ty().is_some())
+        {
+            let mut args: Vec<Arg> = Vec::new();
+            for tp in tps {
+                let own: HashMap<String, Bound> = (tps.iter().zip(&args))
+                    .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
+                    .collect();
+                args.push(match &tp.default {
+                    Some(d) => crate::types::substitute_arg(d, &own),
+                    None => tp.bound().arg().expect("a parameter is an argument"),
+                });
+            }
+            let whole = Type::App(Head::Decl(name.to_string().into()), args.into());
+            self.ensure_type_exists(&whole, line)?;
+        }
         Ok(())
     }
 
@@ -8312,11 +8332,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The `impl Show for T` a value of the written type `t` renders through.
-    fn show_dispatch(&self, t: &Type) -> Option<String> {
-        crate::types::show_dispatch(self.impls, t, &self.base(t))
-    }
-
     /// The type inside `t`, which has no impl of `role`, that lacks one of its
     /// own: an array of `F` renders once `F` does. A declared type's fields are
     /// read where `fields` asks.
@@ -8348,35 +8363,6 @@ impl<'a> Checker<'a> {
             }
         }
         t
-    }
-
-    /// Whether an `impl Show` renders `args[0]`, of written type `t`. A
-    /// concrete type's `toString` call is typed here. A type parameter only needs
-    /// the `Show` bound: the impl is selected per specialization.
-    fn renders_by_declaration(
-        &self,
-        t: &Type,
-        args: &[Expr],
-        line: usize,
-        scope: &Scope,
-        fn_ret: Option<&Type>,
-    ) -> Result<bool, Diagnostic> {
-        if let Type::Param(p) = t {
-            return Ok(self.param_has_bound(p, Role::Show.name()));
-        }
-        let Some(m) = self.show_dispatch(t) else {
-            return Ok(!self.base(t).is_scalar() && self.has_impl(Role::Show.name(), t));
-        };
-        self.call_declared(
-            &m,
-            (args, false),
-            &[],
-            line,
-            scope,
-            Some(&Type::string()),
-            fn_ret,
-        )?;
-        Ok(true)
     }
 
     /// Types the call `at` (its node, and how it is written).
@@ -9698,27 +9684,6 @@ impl<'a> Checker<'a> {
             });
             return Ok(Type::string());
         }
-        if name == crate::ast::TAG_VALUE {
-            let written = self.expr(&args[0], scope, None, fn_ret)?;
-            let t = self.base(&written);
-            if matches!(t, Type::Err) {
-                return Ok(Type::Err);
-            }
-            if !(matches!(t, Type::Int | Type::Bool) || t.is_string()) {
-                // Any type that declares how it renders boxes as its string;
-                // `Value` stays the closed three-variant set.
-                if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
-                    return Ok(Type::Named("Value".into()));
-                }
-                return Err(
-                    match crate::types::show_key(&self.lacking(Role::Show, &written, false)) {
-                        Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
-                        None => cerr!(line, ValueType, t),
-                    },
-                );
-            }
-            return Ok(Type::Named("Value".into()));
-        }
         // Tagged-template desugar: a fixed array as a growable one.
         if name == "@list" {
             if args.len() != 1 {
@@ -10095,6 +10060,20 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
+            // An impl's parameter has the default of the parameter of its type
+            // it stands for. That one may name the type's other parameters, so
+            // it is read at the impl's.
+            let of = (d.key.rsplit_once('.')).and_then(|(of, _)| self.decl(of));
+            let default = |tp: &TypeParam| {
+                tp.default.clone().or_else(|| {
+                    let tps = &of?.type_params;
+                    let own: HashMap<String, Bound> = (type_params.iter())
+                        .filter_map(|p| Some((tps.get(p.of?)?.name.clone(), p.bound())))
+                        .collect();
+                    let d = tps.get(tp.of?)?.default.as_ref()?;
+                    Some(crate::types::substitute_arg(d, &own))
+                })
+            };
             // A parameter no argument mentions (`fn Slots.new<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
@@ -10102,8 +10081,12 @@ impl<'a> Checker<'a> {
                     let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         let mut late: Vec<&String> = Vec::new();
-                        for (_, f) in &pairs {
-                            if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
+                        for (tp, f) in &pairs {
+                            // What an outer call still solves fixes nothing, so
+                            // the default stands: `size(made())`.
+                            let open = |t: &Bound| still_open(t) && default(tp).is_some();
+                            let t = from_ctx.get(f).filter(|t| !open(t));
+                            if let (false, Some(t)) = (subst.contains_key(f), t) {
                                 subst.insert(f.clone(), t.clone());
                                 late.push(f);
                             }
@@ -10154,10 +10137,13 @@ impl<'a> Checker<'a> {
                         .map_err(|d| argued(d, shown, i))?;
                 }
             }
-            // A const parameter nothing fixed takes its default.
+            // A parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
-                if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(d, &pairs[..]);
+                if subst.contains_key(f) {
+                    continue;
+                }
+                if let Some(d) = default(tp) {
+                    let d = crate::types::substitute_arg(&d, &pairs[..]);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }
@@ -10274,8 +10260,13 @@ impl<'a> Checker<'a> {
                                 let lacks = self.lacking(Role::Show, concrete, false);
                                 let here = self.frame.borrow().here.clone();
                                 let hidden = crate::implied::hidden(&lacks, &here, self);
-                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 // No source spells the call of a template's hole.
+                                let shown = if unspelled {
+                                    Role::Show.member(0)
+                                } else {
+                                    shown
+                                };
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 return Err(match args {
                                     [hole] if unspelled => on_start(d, hole.start()),
                                     _ => d,
@@ -11632,6 +11623,19 @@ fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
             found = true;
         }
     });
+    found
+}
+
+/// Whether `b` mentions a parameter that a call or a literal around it renamed
+/// apart ([`Checker::rename_apart`]) and has not solved.
+fn still_open(b: &Bound) -> bool {
+    let mut found = false;
+    let mut see = |n: &str| found |= n.contains('\'');
+    match b {
+        Bound::Type(t) => crate::types::each_param(t, &mut see),
+        Bound::Const(n) => n.each_param(&mut |p| see(p)),
+        _ => {}
+    }
     found
 }
 

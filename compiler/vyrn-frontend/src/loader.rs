@@ -500,6 +500,12 @@ fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
     }
 }
 
+/// Whether `key` is a file under `std_root`, which [`shown_key`] does not say: a project may have
+/// a folder `std` of its own.
+pub fn under_std(key: &str, std_root: Option<&str>) -> bool {
+    std_root.is_some_and(|root| under(&normal(key), &normal(root)).is_some())
+}
+
 /// `path` below the folder `dir`, which ends in no slash.
 fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     path.strip_prefix(dir)?.strip_prefix('/')
@@ -1254,14 +1260,47 @@ pub const LOGIC_SPEC: &str = "std/logic";
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
 /// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
 /// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
-/// which no import names. Listings for readers (`vyrn doc --std`, the site's
-/// reference) leave these modules out; one predicate keeps the fence and the
-/// listings in agreement.
+/// which no import names. [`documented`] leaves these modules out of the listings
+/// for readers.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
         MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
     ) || spec.ends_with(".page")
+}
+
+/// Whether the listings for readers (`vyrn doc --std`, the site's reference) hold the std
+/// module `spec` with the text `source`: a program may import it. A fenced module
+/// ([`is_fenced`]), one that `export module to` closes, and an editor companion, such as
+/// `std/vyx.editor`, are not in them.
+pub fn documented(spec: &str, source: &str) -> bool {
+    let closed = |line: &str| line.starts_with("export module to ");
+    !is_fenced(spec) && !spec.contains('.') && !source.lines().any(closed)
+}
+
+/// Each module under the std root `root` and its folders that no fence closes, as its
+/// import specifier and its key, in the order of the keys.
+pub fn std_modules(root: &str, resolver: &dyn ModuleResolver) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        for name in resolver
+            .list_kinds(&normalize(&format!("{root}/{folder}")))
+            .unwrap_or_default()
+        {
+            if name.ends_with('/') {
+                folders.push(format!("{folder}{name}"));
+            } else if let Some(stem) = name.strip_suffix(".vyrn") {
+                out.push((
+                    format!("std/{folder}{stem}"),
+                    format!("{root}/{folder}{name}"),
+                ));
+            }
+        }
+    }
+    out.retain(|(spec, _)| !is_fenced(spec));
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
 }
 
 /// Returns the one std module that exports the function `name` to every
@@ -1272,14 +1311,10 @@ pub fn is_fenced(spec: &str) -> bool {
 /// whose text spells `fn name`.
 pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -> Option<String> {
     let root = normalize(opts.std_root.as_deref()?);
-    let mut entries = resolver.list_kinds(&root).ok()?;
-    entries.sort();
     let spelled = format!("fn {name}");
-    let mut homes = (entries.iter())
-        .filter_map(|e| Some((e, format!("std/{}", e.strip_suffix(".vyrn")?))))
-        .filter(|(_, spec)| !is_fenced(spec))
-        .filter(|(e, _)| {
-            let Ok(src) = resolver.read(&format!("{root}/{e}")) else {
+    let mut homes = (std_modules(&root, resolver).into_iter())
+        .filter(|(_, key)| {
+            let Ok(src) = resolver.read(key) else {
                 return false;
             };
             if !src.contains(&spelled) {
@@ -1292,9 +1327,84 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
             (program.functions.iter())
                 .any(|f| f.name == name && f.exported && f.export_to.is_empty())
         })
-        .map(|(_, spec)| spec);
+        .map(|(spec, _)| spec);
     let home = homes.next()?;
     homes.next().is_none().then_some(home)
+}
+
+/// The refusal of the import `imp` of the std module `spec`, which `diags` says does not
+/// load as `target`: it names the std modules that export what `imp` takes from it, or
+/// else the one module of its last name in another folder. A name several modules export
+/// names none of them. `refs` are what the importer spells. `None` where the load failed
+/// for another module or for another reason.
+fn no_std_module(
+    spec: &str,
+    imp: &crate::ast::ImportDecl,
+    target: &str,
+    refs: &HashSet<String>,
+    diags: &[Diagnostic],
+    opts: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+) -> Option<Rule> {
+    let cannot = |d: &Diagnostic| {
+        let Some(Rule::CannotLoad { key, .. }) = &d.rule else {
+            return false;
+        };
+        matches!(key, crate::rules::Hole::Text(k) | crate::rules::Hole::Decl(k) if k == target)
+    };
+    if !spec.starts_with("std/") || !diags.iter().any(cannot) {
+        return None;
+    }
+    let mut names: Vec<&str> = match &imp.namespace {
+        Some(ns) => (refs.iter())
+            .filter_map(|r| r.strip_prefix(&**ns)?.strip_prefix('.'))
+            .collect(),
+        None => imp.names.iter().map(|n| &*n.original).collect(),
+    };
+    names.sort();
+    names.dedup();
+    let root = normalize(opts.std_root.as_deref()?);
+    let modules = std_modules(&root, resolver);
+    // The modules that export each name, and for each such module the names only it does.
+    let mut homes: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (home, key) in modules.iter().filter(|(m, _)| !m.contains('.')) {
+        let Ok(source) = resolver.read(key) else {
+            continue;
+        };
+        if !names.iter().any(|n| source.contains(n)) {
+            continue;
+        }
+        let exports = crate::imports::exports_of(home, &source);
+        for name in names
+            .iter()
+            .filter(|n| exports.iter().any(|e| e.name == **n))
+        {
+            homes.entry(name).or_default().push(home);
+        }
+    }
+    let mut moved: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for name in names {
+        if let Some([home]) = homes.get(name).map(Vec::as_slice) {
+            moved.entry(home).or_default().push(name);
+        }
+    }
+    let mut homes: Vec<String> = (moved.iter())
+        .map(|(home, names)| {
+            let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+            format!("{} from `{home}`", names.join(", "))
+        })
+        .collect();
+    if homes.is_empty() {
+        let last = |m: &str| m.rsplit('/').next().unwrap_or_default().to_string();
+        let mut same = modules.iter().filter(|(m, _)| last(m) == last(spec));
+        if let (Some((home, _)), None) = (same.next(), same.next()) {
+            homes.push(format!("`{home}`"));
+        }
+    }
+    Some(match homes.is_empty() {
+        true => rule!(NoStdModule, module = spec),
+        false => rule!(MovedStdModule, module = spec, homes = homes.join(" and ")),
+    })
 }
 
 /// Turns each refusal of an unknown function that one std module exports into
@@ -2151,23 +2261,31 @@ fn graph_of(modules: &[Module]) -> ModuleGraph {
 
 /// Returns the grammar the module `spec` states, as `importer` resolves it: the
 /// first grammar whose parser a generator wrote for one of the module's imports
-/// ([`crate::gen::Written::grammars`]). `None` when the module does not load or
-/// writes no parser.
+/// ([`crate::gen::Written::grammars`]). `None` when it writes no parser, and the load's
+/// diagnostics when it does not load.
 pub fn grammar_of(
     importer: &str,
     spec: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-) -> Option<String> {
-    let key = resolve_spec(spec, importer, opts).ok()?;
-    let source = resolver.read(&key).ok()?;
-    let graph = module_graph(&source, &key, opts, resolver, engine).0.ok()?;
-    let (_, targets, _) = graph.iter().find(|(k, ..)| *k == key)?;
-    targets.iter().find_map(|t| {
-        let (_, _, generated) = graph.iter().find(|(k, ..)| k == t)?;
-        generated.as_ref()?.grammars.first().cloned()
-    })
+) -> Result<Option<String>, Vec<Diagnostic>> {
+    let at_importer = |e| vec![Diagnostic::error(0, 0, "load", e)];
+    let key = resolve_spec(spec, importer, opts).map_err(at_importer)?;
+    let source = resolver.read(&key).map_err(at_importer)?;
+    let graph = module_graph(&source, &key, opts, resolver, engine).0;
+    let graph = graph.map_err(|ds| -> Vec<_> {
+        // The module is the root of its load, and not the file the caller checks.
+        let named = |d: Diagnostic| Diagnostic {
+            file: d.file.or_else(|| Some(key.clone())),
+            ..d
+        };
+        ds.into_iter().map(named).collect()
+    })?;
+    let of = |k: &String| graph.iter().find(|(m, ..)| m == k);
+    let targets = of(&key).map_or(&[][..], |(_, targets, _)| targets);
+    let stated = |t| of(t)?.2.as_ref()?.grammars.first().cloned();
+    Ok(targets.iter().find_map(stated))
 }
 
 /// Returns every module reachable from the root, with the load's warnings, and
@@ -2508,7 +2626,14 @@ fn load_modules(
                     Some(found) => {
                         w.unlinked.insert(target.clone(), found);
                     }
-                    None => visit(&target, None, None, opts, resolver, engine, w, root_key)?,
+                    None => visit(&target, None, None, opts, resolver, engine, w, root_key)
+                        .map_err(|diags| {
+                            no_std_module(path, imp, &target, &parsed.refs, &diags, opts, resolver)
+                                .map_or(diags, |rule| {
+                                    let d = Diagnostic::refusal(imp.line, imp.col, "load", rule);
+                                    vec![in_module(d, key, root_key)]
+                                })
+                        })?,
                 }
                 import_targets[i] = Some(target);
             }
@@ -3171,6 +3296,7 @@ impl Bodies {
                     b => Kind::of_bound(b),
                 },
                 default: None,
+                of: None,
                 refined: None,
             },
             None => TypeParam::ty(w),
@@ -3522,7 +3648,7 @@ fn text_hash(text: &str) -> String {
 
 /// Whether `key` is a module of the std tree.
 pub fn in_std(key: &str, opts: &LoadOptions) -> bool {
-    StdTree::new(opts).holds(&normalize(key))
+    under_std(key, opts.std_root.as_deref())
 }
 
 /// The std tree's key prefix, normalized once, so a link asks [`in_std`] of
@@ -3557,21 +3683,27 @@ enum Package {
 /// The [`Package`] of the module `key`; a generated module is its importer's.
 fn package_of(key: &str, std_tree: &StdTree, opts: &LoadOptions) -> Package {
     let key = generated_importer(key).unwrap_or(key);
-    if std_tree.holds(key) || is_std_file(key, opts) {
+    if std_tree.holds(key) || std_module(key, opts).is_some() {
         return Package::Std;
     }
     remote_base(key).map_or(Package::Project, Package::Remote)
 }
 
-/// Whether the file `key` names is a std module's, under whatever spelling: a
-/// std file checked as its own root has a key outside the std root.
-fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
-    let file = std::path::Path::new(key)
-        .file_stem()
-        .and_then(|f| f.to_str());
-    let spec = file.map(|f| format!("std/{f}"));
-    (spec.and_then(|s| resolve_spec(&s, key, opts).ok()))
-        .is_some_and(|k| same_file(key, &k, opts, &mut HashMap::new()))
+/// The std module the file `key` names, as its path below the std root without the
+/// extension, under whatever spelling: a std file checked as its own root has a key
+/// outside the std root.
+fn std_module(key: &str, opts: &LoadOptions) -> Option<String> {
+    let root = opts.std_root.as_deref()?;
+    let below = |key: &str, root: &str| {
+        let module = normalize(key);
+        let module = module.strip_prefix(&*normalize(root))?.strip_prefix('/')?;
+        module.strip_suffix(".vyrn").map(str::to_string)
+    };
+    below(key, root).or_else(|| {
+        let mut real_paths = HashMap::new();
+        let real = real_path(key, opts, &mut real_paths)?;
+        below(&real, &real_path(root, opts, &mut real_paths)?)
+    })
 }
 
 /// Refuses the module `key` where its exported functions break a row of
@@ -3590,13 +3722,10 @@ fn breaks_laws(
 ) -> Result<(), Vec<Diagnostic>> {
     let (book, module, writes) = match opts.proved.module(key) {
         Some(module) => (opts.proved.book(), module, true),
-        None if key == root_key && std_root_file(key, opts) => {
-            let book = crate::laws::Book::std(dir_of(key));
-            let stem = std::path::Path::new(key)
-                .file_stem()
-                .and_then(|s| s.to_str());
-            (book, stem.unwrap_or_default().to_string(), false)
-        }
+        None if key == root_key => match std_root_module(key, opts) {
+            Some((root, module)) => (crate::laws::Book::std(root), module, false),
+            None => return Ok(()),
+        },
         None => return Ok(()),
     };
     let text = resolver.read(&book.path);
@@ -3617,22 +3746,19 @@ fn breaks_laws(
     wrote.map_err(|e| vec![Diagnostic::error(0, 0, "load", e)])
 }
 
-/// Whether the root `key` is a std module, under whatever spelling
-/// ([`is_std_file`]). Only a key whose directory is `..` or bears the std
-/// root's last name, or a bare name beside a [`crate::laws::LOCK`], asks;
-/// any other root is decided in place.
-fn std_root_file(key: &str, opts: &LoadOptions) -> bool {
-    fn last(p: &str) -> Option<&str> {
-        p.split(['/', '\\']).rfind(|s| !s.is_empty() && *s != ".")
-    }
-    let Some(root) = opts.std_root.as_deref() else {
-        return false;
-    };
-    let named = match last(dir_of(key)) {
-        None => std::path::Path::new(crate::laws::LOCK).is_file(),
-        Some(dir) => dir == ".." || Some(dir) == last(root),
-    };
-    named && is_std_file(key, opts)
+/// The std root and the module of it the root `key` is, under whatever spelling
+/// ([`std_module`]). Only a key with a directory that is `..` or bears the std root's last
+/// name, or one under a working directory that holds [`crate::laws::LOCK`], asks; any
+/// other root is decided in place.
+fn std_root_module<'o>(key: &str, opts: &'o LoadOptions) -> Option<(&'o str, String)> {
+    let root = opts.std_root.as_deref()?;
+    let last = root
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty() && *s != ".");
+    let named = (dir_of(key).split(['/', '\\'])).any(|dir| dir == ".." || Some(dir) == last)
+        || std::path::Path::new(key).is_relative()
+            && std::path::Path::new(crate::laws::LOCK).is_file();
+    Some((root, named.then(|| std_module(key, opts))??))
 }
 
 /// Whether this load gives each non-generic function of an imported std
@@ -5032,7 +5158,8 @@ fn annotate(
             *x = exported;
         }
         // The output reads this module's names as its own and the names this
-        // module imports, so it holds a copy of each import it does not make.
+        // module imports, so it holds a copy of each import it does not make. This module
+        // is judged by its own, so the copy has no line, as an import no one wrote.
         let binds: HashSet<String> = (out.program.imports.iter())
             .flat_map(|i| {
                 i.names
@@ -5043,6 +5170,7 @@ fn annotate(
             .collect();
         for (imp, target) in program.imports.iter().zip(targets) {
             let mut imp = imp.clone();
+            imp.line = 0;
             imp.names.retain(|n| !binds.contains(n.local()));
             let ns_free = imp.namespace.as_ref().is_none_or(|ns| !binds.contains(ns));
             if (imp.namespace.is_some() && ns_free) || !imp.names.is_empty() {
@@ -8060,7 +8188,7 @@ impl NsResolver<'_> {
             if t.line == 0 {
                 continue;
             }
-            self.rewrite_type(&mut t.base);
+            t.types_mut().for_each(|t| self.rewrite_type(t));
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
@@ -8504,7 +8632,8 @@ fn link(
     for (mi, m) in modules.iter().enumerate() {
         let mut in_std_tree = None;
         let mut outside_std = || {
-            !*in_std_tree.get_or_insert_with(|| std_tree.holds(&m.key) || is_std_file(&m.key, opts))
+            !*in_std_tree
+                .get_or_insert_with(|| std_tree.holds(&m.key) || std_module(&m.key, opts).is_some())
         };
         for p in (m.program.protocols.iter()).filter(|p| !p.operators.is_empty()) {
             let rule = rule!(OperatorStated, protocol = p.name);
@@ -9062,7 +9191,7 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in type_names(&t.base) {
+            for n in t.types().flat_map(type_names) {
                 check_name(&n, t.line, "type", &mut errors);
             }
             for b in t.type_bounds.values().flatten() {
@@ -10154,7 +10283,8 @@ fn parse_reached(
     }
     // An impl block the interface cut whole joins its module where the root
     // reaches its protocol: the walk reached a member's row, a bound or an
-    // `any P` names the protocol, or one that is reached requires it. A joined
+    // `any P` names the protocol, one that is reached requires it, or an impl
+    // that writes no member calls the impls of a union's cases. A joined
     // block's members may name another bound.
     let mut blocks: Vec<(usize, &str, &[usize])> = (bodies.iter().enumerate())
         .filter_map(|(mi, b)| Some((mi, (*b)?)))
@@ -10170,11 +10300,16 @@ fn parse_reached(
             (p.functions.iter()).chain(p.impls.iter().flat_map(|i| i.methods.iter()))
         });
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
+        let forwarded = (impls.clone())
+            .filter(|i| i.methods.is_empty() && i.places.is_empty())
+            .map(|i| i.protocol.as_str())
+            .filter(|p| crate::prelude::derives(p).is_empty());
         let mut named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.clone().map(|i| &i.type_bounds))
             .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .chain(modules.iter().flat_map(anys))
+            .chain(forwarded)
             .collect();
         let mut requiring: Vec<&str> = (named.iter().copied())
             .chain(impls.map(|i| i.protocol.as_str()))
@@ -11443,7 +11578,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     }
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
-        rewrite_type(&mut t.base, map);
+        t.types_mut().for_each(|t| rewrite_type(t, map));
         for b in t.type_bounds.values_mut().flatten() {
             rn.protocol(&mut b.protocol);
         }

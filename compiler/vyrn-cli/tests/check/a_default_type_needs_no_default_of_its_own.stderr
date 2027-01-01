@@ -1,0 +1,1 @@
+a_default_type_needs_no_default_of_its_own.vyrn:1:0: `Node` is generic; write `Node<...>` with type arguments

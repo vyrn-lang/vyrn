@@ -143,6 +143,7 @@ typedef union SDL_Event {
     X(SDL_Window*, SDL_CreateWindow, (const char*, int, int, uint64_t)) \
     X(void, SDL_DestroyWindow, (SDL_Window*)) \
     X(bool, SDL_ShowWindow, (SDL_Window*)) \
+    X(bool, SDL_HideWindow, (SDL_Window*)) \
     X(uint32_t, SDL_GetWindowID, (SDL_Window*)) \
     X(float, SDL_GetWindowPixelDensity, (SDL_Window*)) \
     X(float, SDL_GetWindowDisplayScale, (SDL_Window*)) \
@@ -194,4 +195,11 @@ typedef union SDL_Event {
     X(void, SDL_ShowSaveFileDialog, (SDL_DialogFileCallback, void*, SDL_Window*, const SDL_DialogFileFilter*, int, const char*)) \
     X(void, SDL_ShowOpenFolderDialog, (SDL_DialogFileCallback, void*, SDL_Window*, const char*, bool)) \
     X(uint32_t, SDL_RegisterEvents, (int)) \
-    X(bool, SDL_PushEvent, (SDL_Event*))
+    X(bool, SDL_PushEvent, (SDL_Event*)) \
+    X(uint32_t, SDL_GetWindowProperties, (SDL_Window*)) \
+    X(void*, SDL_GetPointerProperty, (uint32_t, const char*, void*)) \
+    X(int64_t, SDL_GetNumberProperty, (uint32_t, const char*, int64_t)) \
+    X(float, SDL_GetFloatProperty, (uint32_t, const char*, float)) \
+    X(void*, SDL_Metal_CreateView, (SDL_Window*)) \
+    X(void*, SDL_Metal_GetLayer, (void*)) \
+    X(void, SDL_Metal_DestroyView, (void*))

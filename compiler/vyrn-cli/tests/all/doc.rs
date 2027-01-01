@@ -364,3 +364,78 @@ fn a_code_block_without_a_language_or_with_broken_vyrn_is_a_fault() {
     assert!(lines("/// ```vyrn\n/// f(1)\n/// ```\n").is_empty());
     assert!(lines("/// - a\n///   b\n///\n/// 1. c:\n///    d\n").is_empty());
 }
+
+/// Returns the line and the text of each Vyrn block in `source` that imports something,
+/// which makes it a file of its own and no piece of one.
+fn examples(source: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    for (i, line) in source.lines().enumerate() {
+        let Some(text) = line.trim_start().strip_prefix("///") else {
+            open = None;
+            continue;
+        };
+        let text = text.strip_prefix(' ').unwrap_or(text);
+        if text == "```vyrn" {
+            open = Some((i + 1, String::new()));
+        } else if text == "```" {
+            found.extend(
+                open.take()
+                    .filter(|(_, body)| body.lines().any(|line| line.starts_with("import "))),
+            );
+        } else if let Some((_, body)) = &mut open {
+            body.push_str(text);
+            body.push('\n');
+        }
+    }
+    found
+}
+
+/// An example is checked beside the files of `tests/stdexamples`. One whose first line is
+/// `// name.vyrn` takes that name, so a later example can import it.
+#[test]
+fn an_example_in_std_compiles() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = scratch("std-examples");
+    common::copy_dir(&tests.join("tests/stdexamples"), &dir);
+    let mut paths = Vec::new();
+    common::roots_in(&tests.join("../../std"), &mut paths);
+    let mut cases = Vec::new();
+    for path in paths {
+        let source = std::fs::read_to_string(&path).expect("a std module reads");
+        for (line, body) in examples(&source) {
+            let named = body
+                .lines()
+                .next()
+                .and_then(|first| first.strip_prefix("// "));
+            let file = match named.filter(|name| name.ends_with(".vyrn")) {
+                Some(name) => name.to_string(),
+                None => format!("example-{}.vyrn", cases.len()),
+            };
+            std::fs::write(dir.join(&file), body).expect("the example is written");
+            cases.push((format!("{}:{line}", path.display()), file));
+        }
+    }
+    assert!(!cases.is_empty());
+    let check = |(at, file): &(String, String)| {
+        let out = common::vyrn()
+            .arg("check")
+            .arg(file)
+            .current_dir(&dir)
+            .output();
+        let out = out.expect("vyrn runs");
+        (!out.status.success()).then(|| format!("{at}: {}", common::norm(&out.stderr)))
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let faults: Vec<String> = std::thread::scope(|s| {
+        let parts = cases.chunks(cases.len().div_ceil(threads));
+        let runs: Vec<_> = parts
+            .map(|part| s.spawn(|| part.iter().filter_map(check).collect::<Vec<_>>()))
+            .collect();
+        let faults = runs
+            .into_iter()
+            .flat_map(|run| run.join().expect("a check ends"));
+        faults.collect()
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}

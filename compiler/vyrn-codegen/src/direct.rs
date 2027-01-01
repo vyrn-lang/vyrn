@@ -15399,8 +15399,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         else {
             return Err("`translated` of a function with no known result".into());
         };
+        let given = vyrn_lower::sends::given(solved).map(|t| cx.sub(t).into_owned());
         let returns = cx.sub(returns).into_owned();
-        let code = crate::fncode::called(cx.program, &cx.world, &cx.erased, f, &returns)?;
+        let given = crate::fncode::given(given.as_ref(), &cx.types)?;
+        let code = crate::fncode::called(cx.program, &cx.world, &cx.erased, f, &returns, given)?;
         let of = Arc::new((with.clone(), code));
         let bytes = Type::array(Type::IntN {
             bits: 8,
@@ -15930,7 +15932,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let [Target::Fn(with), Target::Fn(_)] = targets else {
                     return Err("`laneTurns` takes a translator and a host by their names".into());
                 };
-                let Some(jobs) = devices.jobs(with) else {
+                let given = vyrn_lower::sends::given(solved).map(|t| self.cx.sub(t).into_owned());
+                let Some(jobs) = devices.jobs(with, given.as_ref()) else {
                     return internal("a translator no row names", line);
                 };
                 // The device is in the high half of what is below 0 ([`Fn_::on_device`]).
@@ -17613,9 +17616,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
             }
             Rhs::Call { args, .. } => {
-                let Some((tag, payload)) = self
-                    .core_ctor_name(rhs)
-                    .and_then(|v| self.core_variant(&ty, v))
+                let Some((tag, payload)) =
+                    core_ctor_name(rhs).and_then(|v| self.core_variant(&ty, v))
                 else {
                     return internal("a variant the row states of no sum", line);
                 };
@@ -17792,9 +17794,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // A variant: its tag, then its payload in the sum's slots. The builder takes this
             // walk's destination as its hint, because the slot holds the type being built.
             Rhs::Call { args, .. } => {
-                let Some((tag, payload)) = self
-                    .core_ctor_name(rhs)
-                    .and_then(|v| self.core_variant(ty, v))
+                let Some((tag, payload)) =
+                    core_ctor_name(rhs).and_then(|v| self.core_variant(ty, v))
                 else {
                     return internal("a variant the row states of no sum", line);
                 };
@@ -17913,29 +17914,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// Whether a row calls a variant constructor, which is a made layout, not a `call`.
     fn core_ctor(&self, rhs: &Rhs) -> bool {
-        self.core_ctor_name(rhs).is_some()
-    }
-
-    /// The variant a constructor row builds: a [`Callee::Ctor`] row's callee, or for the
-    /// `value(x)` box the `Value` variant its operand's type picks ([`value_scalar`]).
-    fn core_ctor_name<'r>(&self, rhs: &'r Rhs) -> Option<&'r str> {
-        match rhs {
-            Rhs::Call {
-                kind: Callee::Ctor,
-                callee,
-                ..
-            } => Some(callee),
-            Rhs::Call {
-                kind: Callee::Reserved,
-                callee,
-                args,
-                ..
-            } if callee == TAG_VALUE => match args.as_slice() {
-                [(Arg::Val(v), _)] => value_scalar(&self.cx.resolve(&self.core_ty(v, &Type::Int))),
-                _ => None,
-            },
-            _ => None,
-        }
+        core_ctor_name(rhs).is_some()
     }
 
     /// The `let` rows that bind `n`. Built once per body, as the tables below are: a
@@ -18048,7 +18027,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Rhs::Make(c, vs) => self.core_made(ty, c, vs),
             Rhs::Prim(Op::Closure(key), vs, _) => self.core_lambda(key, ty, vs),
             Rhs::Call { args, .. } => {
-                let Some(callee) = self.core_ctor_name(rhs) else {
+                let Some(callee) = core_ctor_name(rhs) else {
                     return false;
                 };
                 matches!(self.cx.repr(ty, 0), Ok(Repr::Agg(_)))
@@ -18273,7 +18252,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let (ctor, ps) = match prhs {
             Rhs::Make(c, ps) => (c, ps),
             Rhs::Call { args, .. } => {
-                let (_, payload) = self.core_variant(ty, self.core_ctor_name(prhs)?)?;
+                let (_, payload) = self.core_variant(ty, core_ctor_name(prhs)?)?;
                 let at = args
                     .iter()
                     .position(|(v, _)| *v == Arg::Val(Val::Name(named)))?;
@@ -20122,16 +20101,14 @@ fn core_moves_on(
     found && occurs[n.index()] == 2
 }
 
-/// The `Value` variant `value(x)` boxes a resolved scalar type into.
-fn value_scalar(t: &Type) -> Option<&'static str> {
-    match t {
-        Type::Int
-        | Type::IntN {
-            bits: 64,
-            signed: true,
-        } => Some("IntVal"),
-        Type::Bool => Some("BoolVal"),
-        ref t if t.is_string() => Some("StrVal"),
+/// The variant a constructor row builds.
+fn core_ctor_name(rhs: &Rhs) -> Option<&str> {
+    match rhs {
+        Rhs::Call {
+            kind: Callee::Ctor,
+            callee,
+            ..
+        } => Some(callee),
         _ => None,
     }
 }

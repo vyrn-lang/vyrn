@@ -1,0 +1,5 @@
+import { nobody } from "std/nowhere"
+
+fn main() -> Int64 {
+    return 0
+}

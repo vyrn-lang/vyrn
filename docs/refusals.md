@@ -436,7 +436,7 @@ unknown type `{n}`
 
 `{n}` is generic; write `{n}<...>` with type arguments
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_generic_type_without_args.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_type_needs_no_default_of_its_own.vyrn)
 
 ## KindMismatch
 
@@ -1615,18 +1615,6 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 
 [Example](../compiler/vyrn-cli/tests/check/validation_stays_non_codable.vyrn)
 
-## ValueType
-
-`value` boxes an Int64, Bool, or String, found {t}
-
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
-
-## ValueTypeNoShow
-
-`value` boxes an Int64, Bool, or String, found {t}: say how it renders with `impl Show for {key}`
-
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
-
 ## ListType
 
 `@list` needs an Array, found {other}
@@ -1737,7 +1725,7 @@ call to unknown function `{name}`
 
 `{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_type_meets_the_bound.vyrn)
 
 ## ArgNotFn
 
@@ -3025,6 +3013,18 @@ import cycle: {cycle} -> {key}
 
 cannot load `{key}`: {why}
 
+## NoStdModule
+
+std has no module `{module}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r415_an_import_of_no_std_module.vyrn)
+
+## MovedStdModule
+
+std has no module `{module}`: import {homes}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r416_an_import_of_a_name_from_another_std_module.vyrn)
+
 ## LawLost
 
 `{name}` no longer promises `{clause}`, which `{lock}` records and a caller outside the build may rest on
@@ -3471,7 +3471,7 @@ line {here}: ... and `{s}` is {what} again here
 
 ## AliasRead
 
-`{place}` is written here while `{s}` still reads out of it
+`{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
@@ -3497,7 +3497,7 @@ line {here}: ... and `{s}` is {what} again here
 
 ## StateRead
 
-`{place}` is written here while `{s}` still reads out of it
+`{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
 [Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)

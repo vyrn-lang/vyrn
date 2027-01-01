@@ -241,10 +241,18 @@ type Ones = {  }
 
 How many of an integer's bits are 1.
 
+## Root
+
+```vyrn
+type Root = {  }
+```
+
+The square root of a `Float32`, rounded to nearest even. It is NaN below zero.
+
 ## UnaryOp
 
 ```vyrn
-type UnaryOp = Negate | Not | Leading | Trailing | Ones
+type UnaryOp = Negate | Not | Leading | Trailing | Ones | Root
 ```
 
 ## Const
@@ -273,7 +281,9 @@ type Binary = { op: BinaryOp, to: Int64, a: Int64, b: Int64 }
 type Convert = { to: Int64, a: Int64 }
 ```
 
-Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`.
+Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`. A
+`Float32` loses its fraction and becomes an integer of 64 bits: the nearest one if it is out of
+range, and 0 if it is NaN.
 
 ## Bits
 
@@ -398,19 +408,22 @@ type Func = { name: String, file: String, results: Array<Kind>, params: Array<Pa
 ```
 
 One function. It has no result, one, or the parts of a record. `file` is `std/math.vyrn` for
-one of std's and empty for one of the program's main file. A translator may write a machine's
+one of std's, empty for one of the program's main file, and starts with `./` for one of another
+file in the project's folder, so `./std/math.vyrn` is not std's. A translator may write a machine's
 own instruction for a call, if `name` and `file` name a function the machine has: the rows are
 what the program computes without that machine, and the two may round differently.
 
 ## CheckedCode
 
 ```vyrn
-type CheckedCode = { fns: Array<Func>, answer: Option<Layout> }
+type CheckedCode = { fns: Array<Func>, answer: Option<Layout>, given: Array<TypeNode> }
 ```
 
 The functions a function calls and itself, the entry, at 0. The entry's parameters are what it
 captures and then its own. `answer` says how an array holds what the entry answers, a part for
-each result, and is `None` if it answers nothing.
+each result, and is `None` if it answers nothing. `given` is the type `T` of
+`translated<T>(f, with)` first, and then the types in it, or is empty if the call names none.
+A tuple is a node of kind `tuple`.
 
 ## Translation
 
@@ -423,12 +436,13 @@ What a translator answers.
 ## translated
 
 ```vyrn
-fn translated<A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+fn translated<T, A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
 ```
 
 The bytes the translator `with` makes of `f`'s checked code while the program compiles.
 `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
-`CheckedCode` holds, the program does not compile.
+`CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
+`CheckedCode.given`, such as what a device was opened for.
 
 ## translation
 

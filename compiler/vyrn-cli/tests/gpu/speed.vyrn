@@ -4,7 +4,7 @@
 // first GPU turn also makes the kernel ready, and stands alone.
 
 import { print } from "std/io"
-import { FloatGpu, Gpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, DeviceGroup, Kernels } from "std/kernels"
 import { workers } from "std/par"
 import { monotonic } from "std/time"
@@ -329,7 +329,7 @@ fn main() -> Int64 {
         for n in sizes { shared(gpus[0], all, n) }
         shared(gpus[0], all, 16000000)
     }
-    if let Some(dev) = FloatGpu.open() {
+    if let Some(dev) = Gpu.open<Float32>() {
         for n in sizes {
             compare(dev, "mandelbrot", n, mandel)
             colours(dev, n)

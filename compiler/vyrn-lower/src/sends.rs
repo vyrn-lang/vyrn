@@ -7,7 +7,7 @@
 
 use crate::World;
 use std::collections::{HashMap, HashSet};
-use vyrn_frontend::ast::{Expr, FnId, NodeId, Program, Type};
+use vyrn_frontend::ast::{Bound, Expr, FnId, NodeId, Program, Type};
 use vyrn_frontend::core::{Arg, Body, Name, Place, Rhs, St, Target, Val};
 use vyrn_frontend::prelude::{intrinsic_op, Away, Spec};
 use vyrn_frontend::project::{walk_bare, walk_block};
@@ -43,17 +43,28 @@ fn intrinsic(callee: &str, is: fn(&Spec) -> bool) -> bool {
     intrinsic_op(callee).is_some_and(|o| is(&o.spec))
 }
 
-/// The translators `b` names for the turns of a loop ([`Spec::DeviceTurns`]), each with the
-/// function that hosts its device.
-pub fn translators(b: &Body) -> impl Iterator<Item = (&str, &str)> {
+/// The type a call passes to a translator, if any: the first type argument of the intrinsic it
+/// calls, which no parameter of it names.
+pub fn given(solved: &[(String, Bound)]) -> Option<&Type> {
+    solved.first()?.1.ty().filter(|t| !matches!(t, Type::Never))
+}
+
+/// The translators `b` names for the turns of a loop ([`Spec::DeviceTurns`]), each with the type
+/// passed to it and the function that hosts its device.
+pub fn translators(b: &Body) -> impl Iterator<Item = (&str, Option<&Type>, &str)> {
     vyrn_frontend::core::rows(&b.stmts)
         .filter_map(|(s, _)| call(s))
         .filter_map(|r| match r {
             Rhs::Call {
-                callee, targets, ..
+                callee,
+                targets,
+                solved,
+                ..
             } if intrinsic(callee, |s| matches!(s, Spec::DeviceTurns)) => {
                 match targets.as_slice() {
-                    [Target::Fn(with), Target::Fn(host)] => Some((with.as_str(), host.as_str())),
+                    [Target::Fn(with), Target::Fn(host)] => {
+                        Some((with.as_str(), given(solved), host.as_str()))
+                    }
                     _ => None,
                 }
             }

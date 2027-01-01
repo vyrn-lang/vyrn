@@ -27,7 +27,7 @@ pub(super) struct Turns {
     owner: String,
     line: usize,
     /// The translators that may write them as a kernel, each with the `most` that says so.
-    devices: Vec<(i64, String)>,
+    devices: Vec<(i64, vyrn_lower::lanes::Translator)>,
     /// The arrays they write.
     writes: Vec<Path>,
     /// Those of them whose elements are totals, with the operator that joins two.
@@ -1001,8 +1001,11 @@ impl Fn_<'_, '_> {
             cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, &t.totals, t.line,
         )?;
         let kernels: Vec<(i64, Arc<_>)> = (t.devices.iter())
-            .map(|(jobs, with)| (*jobs, Arc::new((with.clone(), code.clone()))))
-            .collect();
+            .map(|(jobs, (with, given))| {
+                let given = crate::fncode::given(given.as_ref(), &cx.types)?;
+                Ok((*jobs, Arc::new((with.clone(), code.under(given)))))
+            })
+            .collect::<Result<_, String>>()?;
         let Some((first, _)) = kernels.first() else {
             return internal("a device's turns of no translator", t.line);
         };

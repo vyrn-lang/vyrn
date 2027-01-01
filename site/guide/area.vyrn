@@ -1,0 +1,11 @@
+export extern fn area(width: Float64, height: Float64) -> Float64 {
+    return width * height
+}
+
+export extern fn greeting(name: String) -> String {
+    return "Hello, \{name}!"
+}
+
+fn main() -> Int64 {
+    return 0
+}

@@ -1,0 +1,35 @@
+/// `Float32` and `Float16` in one kernel.
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { print } from "std/io"
+import { float32Bits, float32FromBits } from "std/num"
+import { Float16, Narrow, toFloat16 } from "std/narrow"
+
+/// Rounds a `Float32` of any sign and exponent, and adds in both.
+fn rounded(i: Int64) -> Float16 {
+    let x = float32FromBits(UInt32(i * 65521))
+    return toFloat16(x) + toFloat16(x * 0.37 + 1.0)
+}
+
+/// A square near or below the least normal `Float16` counts as 0, as a GPU may take it.
+fn widened(h: Float16) -> Float32 {
+    let square = (h * h).toFloat32()
+    return if square < 0.0001 { 0.0 } else { square * 1.1 }
+}
+
+fn show(name: String, xs: Array<Float32>) {
+    let mut sum = 0
+    for x in xs {
+        // A device gives a NaN with bits of its own.
+        sum = sum * 31 + (if x == x { Int64(float32Bits(x)) } else { 1 })
+    }
+    print("\{name} \{sum}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open<(Float32, Float16)>() ?? Cpu.threads()
+    let hs = dev.fill(65536, rounded)
+    show("rounded", hs.map(h -> h.toFloat32()))
+    show("widened", dev.map(hs, widened))
+    return 0
+}

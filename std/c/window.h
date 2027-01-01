@@ -18,8 +18,18 @@ void vyrn_window_close(int64_t id);
 bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t w, int32_t h);
 
 /* What the window is asked. */
-enum { VYRN_WINDOW_WIDE, VYRN_WINDOW_HIGH, VYRN_WINDOW_SCALE };
+/* The last two are of the screen it is on: how bright white is, where 1 is that of a screen
+   without HDR, and how many times brighter than white it can be. */
+enum { VYRN_WINDOW_WIDE, VYRN_WINDOW_HIGH, VYRN_WINDOW_SCALE, VYRN_WINDOW_WHITE, VYRN_WINDOW_HEADROOM };
 double vyrn_window_tell(int64_t id, int32_t what);
+/* The window as its system names it, for a library that shows its own pictures there (`scene.c`).
+   Answers the kind of the system, and puts its numbers into `at`: the display or, on macOS, the
+   layer, and then the window, which is seen from here on. From here on `vyrn_window_show` fails. 0 where it cannot. */
+enum { VYRN_SYSTEM_WINDOWS = 1, VYRN_SYSTEM_X11, VYRN_SYSTEM_WAYLAND, VYRN_SYSTEM_MACOS };
+int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n);
+/* One renderer more, or one less, draws into the window. While there is one, `vyrn_window_close` only
+   hides it. */
+void vyrn_window_keep(int64_t id, bool on);
 bool vyrn_window_title(int64_t id, const char* title);
 bool vyrn_window_full(int64_t id, bool on);
 bool vyrn_window_typing(int64_t id, bool on);
@@ -28,7 +38,7 @@ bool vyrn_window_caret(int64_t id, double x, double y, double w, double h);
 /* Pixels of `0xAARRGGBB`. */
 bool vyrn_window_icon(int64_t id, const uint32_t* pixels, int64_t n, int32_t w, int32_t h);
 
-/* The next event within `wait` milliseconds, or whenever one comes if `wait` is below 0: its
+/* The next event within `wait` milliseconds: its
    kind, or 0. Its window and its numbers go to `words` and `at`, as the kinds below say. */
 enum { VYRN_WINDOW_WORDS = 6, VYRN_WINDOW_PLACES = 5 };
 enum {

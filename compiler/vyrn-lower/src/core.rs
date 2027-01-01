@@ -9800,6 +9800,78 @@ impl<'a> Builder<'a> {
             .filter(|f| self.declared(f).is_some())
     }
 
+    /// The box of a tag's hole `e`: the case of the union `to` whose one field
+    /// has `e`'s type, else the case whose integer holds each value of it, else
+    /// the `String` case with `e`'s text. A case owns what it holds, so a
+    /// `String` read out of a place is copied first (#512). `None` in a generic
+    /// body, where each instance picks.
+    fn hole(
+        &mut self,
+        e: &'a Expr,
+        args: &'a [Expr],
+        line: usize,
+        to: Option<Type>,
+        out: &mut Vec<St>,
+    ) -> Result<Option<Rhs>, Gap> {
+        let decls = self.proto.types();
+        let written = self.ty_of(e)?;
+        let of = vyrn_frontend::types::resolve(&written, decls);
+        let (Some(to), false) = (to, matches!(of, Type::Param(_))) else {
+            return Ok(None);
+        };
+        let Type::Enum(cases) = vyrn_frontend::types::resolve(&to, decls) else {
+            return gap("a hole boxed into no union", line);
+        };
+        let case = |fits: &dyn Fn(&Type) -> bool| {
+            cases.iter().find_map(|c| match c.payload.as_slice() {
+                [held] if fits(&vyrn_frontend::types::resolved(held, decls)) => {
+                    Some((c.name.clone(), held.clone()))
+                }
+                _ => None,
+            })
+        };
+        let text = self.render_callee(vyrn_frontend::ast::TAG_VALUE, args);
+        if let (None, Some((name, _))) = (&text, case(&|held| *held == of)) {
+            let v = if of.is_string() && (vyrn_frontend::project::is_place_read(e) || self.lends(e))
+            {
+                let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
+                let c = self.temp(Type::string(), line);
+                self.bind(c, copy, out);
+                Val::Name(c)
+            } else {
+                self.val(e, out)?
+            };
+            return Ok(Some(case_value(&name, vec![held(v)], &to)));
+        }
+        let inside = |held: &Type| match (crate::model::bounds(held), crate::model::bounds(&of)) {
+            (Some(h), Some(o)) => h.0 <= o.0 && o.1 <= h.1,
+            _ => false,
+        };
+        if let (None, Some((name, int))) = (&text, case(&inside)) {
+            let v = self.val(e, out)?;
+            let t = self.temp(int.clone(), line);
+            out.push(St::Let(
+                t,
+                Rhs::Prim(Op::Conv(int.clone()), vec![v], Some(int)),
+            ));
+            return Ok(Some(case_value(&name, vec![held(Val::Name(t))], &to)));
+        }
+        let Some((name, _)) = case(&|held| held.is_string()) else {
+            return gap("a hole's union with no case for text", line);
+        };
+        let shown = self.call(
+            text.as_deref().unwrap_or("@str"),
+            args,
+            line,
+            Some(Type::string()),
+            None,
+            out,
+        )?;
+        let t = self.temp(Type::string(), line);
+        self.bind(t, shown, out);
+        Ok(Some(case_value(&name, vec![held(Val::Name(t))], &to)))
+    }
+
     /// `@copy` of the read `e`. The copy drains its operand as a call does: a
     /// temporary the read left (`pieces()` of `pieces()[0]`) is dropped once
     /// the copy is bound.
@@ -10465,9 +10537,13 @@ impl<'a> Builder<'a> {
                 {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
+                if let (vyrn_frontend::ast::TAG_VALUE, [hole]) = (name.as_str(), args.as_slice()) {
+                    if let Some(boxed) = self.hole(hole, args, *line, self.produced(e), out)? {
+                        return Ok(boxed);
+                    }
+                }
                 // A render of a type the language does not render calls its
-                // `impl Show`. `print` releases the String after; `@value`
-                // takes it.
+                // `impl Show`. `print` releases the String after.
                 if let Some(f) = self.render_callee(name, args) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
                     if name == "@str" {
@@ -10475,15 +10551,10 @@ impl<'a> Builder<'a> {
                     }
                     let t = self.temp(Type::string(), *line);
                     out.push(St::Let(t, r));
-                    let cap = if name == vyrn_frontend::ast::TAG_VALUE {
-                        Capability::Consume
-                    } else {
-                        self.frame.after.push(t);
-                        Capability::Read
-                    };
+                    self.frame.after.push(t);
                     return Ok(Rhs::Call {
                         callee: name.clone(),
-                        args: vec![(Arg::Val(Val::Name(t)), cap)],
+                        args: vec![(Arg::Val(Val::Name(t)), Capability::Read)],
                         write_back: false,
                         kind: Callee::Reserved,
                         ret: self.produced(e),
@@ -11416,33 +11487,6 @@ impl<'a> Builder<'a> {
             // A generic body's call keeps its row; each instance's compares.
             if let Some(order) = order {
                 return self.before(&order, args, line, out);
-            }
-        }
-        // `@value(s)` of a String: the box owns its payload (#512), so a String
-        // read out of a place is copied first.
-        if let (vyrn_frontend::ast::TAG_VALUE, [arg]) = (name, args) {
-            let string = self
-                .ty_of(arg)
-                .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
-            if string {
-                let v = if prelude::boxes_a_copy(arg, string) || self.lends(arg) {
-                    let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
-                    let c = self.temp(Type::string(), line);
-                    self.bind(c, copy, out);
-                    Val::Name(c)
-                } else {
-                    self.val(arg, out)?
-                };
-                return Ok(Rhs::Call {
-                    callee: name.to_string(),
-                    args: vec![(Arg::Val(v), Capability::Consume)],
-                    write_back: false,
-                    kind: Callee::Reserved,
-                    ret,
-                    solved: Vec::new(),
-                    targets: Vec::new(),
-                    awaits: None,
-                });
             }
         }
         // `T.unit()` calls the impl member in an instance, and the bound's
@@ -13792,27 +13836,14 @@ fn ensured(
 /// The result clauses of the declared functions the frames of `body` call,
 /// which a demanded walk reads ([`crate::elide::Summaries::declared`]).
 fn declared(program: &Program, own: &Ownership, body: &Body) -> crate::elide::Summaries {
-    let mut called: Vec<FnId> = Vec::new();
-    for f in body.frames() {
-        for (s, _) in rows(&f.stmts) {
-            let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
-                continue;
-            };
-            if let Rhs::Call {
-                kind: Callee::Fn(g),
-                ..
-            } = rhs
-            {
-                if !called.contains(g) {
-                    called.push(*g);
-                }
-            }
-        }
-    }
     let decls = own.proto.types();
-    crate::elide::Summaries::declared(called.into_iter().filter_map(|g| {
-        let f = program.functions.get(g.index())?;
-        Some((g, Ensures::of(f, decls, &program.orders, &f.name).ok()??))
+    let each = body
+        .frames()
+        .into_iter()
+        .flat_map(|f| ensured(program, decls, f));
+    crate::elide::Summaries::declared(each.map(|mut e| {
+        e.clause.instance(&e.solved.iter().cloned().collect());
+        e
     }))
 }
 
