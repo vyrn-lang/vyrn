@@ -1501,8 +1501,8 @@ impl<'b> Kernel<'b> {
     /// Refuses an argument that reads a global the call `call` may store into. The
     /// callee reads its arguments until it returns, so its store into the global ends
     /// the borrow while it is still read, as it does for a `for` over the global. An
-    /// argument the callee reads only before its first wait
-    /// ([`StateCall::held`](vyrn_frontend::own::StateCall::held)) is read before another
+    /// argument the callee only reads, and before its first wait
+    /// ([`StateCall::held`](vyrn_frontend::own::StateCall::held)), is read before another
     /// task runs, so only the callee's own stores end its borrow.
     fn state_args(
         &self,
@@ -1520,9 +1520,12 @@ impl<'b> Kernel<'b> {
         let held = call.held.as_deref().filter(|_| self.waits);
         let early = held.map(|held| (held, ended(&call.own, false)));
         let what = format!("read by {}", self.by);
-        for (i, (a, _)) in (args.iter().enumerate()).filter(|(_, (_, c))| *c != Capability::Consume)
+        for (i, (a, cap)) in
+            (args.iter().enumerate()).filter(|(_, (_, c))| *c != Capability::Consume)
         {
-            let lent = early.as_ref().filter(|(held, _)| {
+            // A `modify` argument goes back into the state when the call returns.
+            let early = early.as_ref().filter(|_| *cap != Capability::Modify);
+            let lent = early.filter(|(held, _)| {
                 let slot = crate::held::slot(targets, args.len(), i);
                 crate::held::taken(held.iter().map(|h| h.0), slot).is_some_and(|p| !held[p].1)
             });

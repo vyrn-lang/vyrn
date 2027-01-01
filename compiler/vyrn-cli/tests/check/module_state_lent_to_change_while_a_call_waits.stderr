@@ -1,0 +1,4 @@
+module_state_lent_to_change_while_a_call_waits.vyrn:18:0: `heights` may be written by another task during this `await` while `heights` still reads out of it
+line 18: ... and `heights` is read by `added(..)` again here
+module_state_lent_to_change_while_a_call_waits.vyrn:22:0: `count` may be written by another task during this `await` while `count` still reads out of it
+line 22: ... and `count` is read by `counted(..)` again here
