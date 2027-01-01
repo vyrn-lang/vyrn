@@ -9600,6 +9600,11 @@ fn called_for() -> impl Iterator<Item = (&'static str, &'static str, &'static [&
     )
 }
 
+/// Whether the name `n` brings a function of [`called_for`].
+pub(crate) fn brings(n: &str) -> bool {
+    called_for().any(|(_, _, of)| of.contains(&n))
+}
+
 /// Moves each function `n` names, or that the builtin `n` routes to, from
 /// `waiting` to `work`.
 fn reach(n: &str, (waiting, rows): &mut Waiting, work: &mut Vec<(usize, usize)>) {
@@ -10133,14 +10138,30 @@ fn parse_reached(
     // then they run from the emitter's calls alone.
     let imported = |m: &Module| (modules.iter()).any(|o| o.import_targets.contains(&m.key));
     // A session's state has its type from the session, and no module writes it.
-    let mut held: HashSet<&str> = HashSet::new();
+    let mut held: HashSet<String> = HashSet::new();
     for ty in opts.held.state.values().filter_map(|s| s.ty.as_ref()) {
-        crate::types::walk_type(ty, &mut |t| held.extend(t.called_head()));
+        crate::types::walk_type(ty, &mut |t| {
+            let names = t
+                .called_head()
+                .into_iter()
+                .chain(crate::types::decl_name(t));
+            held.extend(names.map(str::to_string));
+        });
     }
+    // The names that bring a value of the type `n` without writing `n`.
+    let holders = |n: &str| {
+        let row = crate::prelude::holders().iter().find(|(h, _)| *h == n);
+        row.map_or(&[][..], |(_, by)| by)
+    };
     for (prefix, _, of) in called_for().filter(|(p, ..)| emits(p)) {
-        let wrote =
-            |m: &Module, n: &str| m.writes_type(n) && (m.injected != Some(prefix) || imported(m));
-        let named = |n: &&&str| held.contains(*n) || modules.iter().any(|m| wrote(m, n));
+        let named = |n: &&&str| {
+            let by = holders(n);
+            let writes = |m: &Module| m.writes_type(n) || by.iter().any(|b| m.spells(b));
+            held.contains(**n)
+                || by.iter().any(|b| held.contains(*b))
+                || (modules.iter())
+                    .any(|m| writes(m) && (m.injected != Some(prefix) || imported(m)))
+        };
         names.extend(of.iter().filter(named));
     }
     // A call the engine adds names a runtime function by its reserved
