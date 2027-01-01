@@ -2157,7 +2157,7 @@ examples/fasta.vyrn	0	cbf29ce484222325	20	16	36bf7a3126c203f8
 examples/fib.vyrn	0	cbf29ce484222325	20	18	89a2db5a520b6349
 examples/fielddocs.vyrn	0	cbf29ce484222325	20	19	1eead93c60238a2f
 examples/fieldmut.vyrn	0	cbf29ce484222325	20	15	362304393e82cb8f
-examples/file_operations.vyrn	0	cbf29ce484222325	20	19	cf8651226dd3fdbc
+examples/file_operations.vyrn	0	cbf29ce484222325	20	16	7924bcbcc3329eb1
 examples/files.vyrn	0	cbf29ce484222325	20	18	bc56dced113a8aa2
 examples/fill.vyrn	0	cbf29ce484222325	19	15	204cb9a2617f3df1
 examples/finitekeys.vyrn	0	cbf29ce484222325	20	17	5f7c727f08c2a0c5
@@ -2829,7 +2829,7 @@ std/regex.vyrn	0	cbf29ce484222325	20	16	2eade5411139607f
 std/result.vyrn	0	cbf29ce484222325	20	18	b162e9553f0fda1a
 std/rpc.editor.vyrn	0	cbf29ce484222325	20	15	575d7f57c01048cb
 std/rpc.vyrn	0	cbf29ce484222325	20	19	c60f9db4c3f95855
-std/runtime.vyrn	0	cbf29ce484222325	20	17	3b9320dd5c27dc81
+std/runtime.vyrn	0	cbf29ce484222325	20	19	a1f5535f5eddd1ed
 std/s3.vyrn	0	cbf29ce484222325	20	18	5e734b27f97cbdc0
 std/scan.vyrn	0	cbf29ce484222325	20	16	f014c50fca75a7de
 std/screen.vyrn	0	cbf29ce484222325	20	17	b79c2acf4d8c6f8b
