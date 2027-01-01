@@ -144,6 +144,8 @@ The GPU needs an installed driver for Vulkan 1.2 or later. Environment variables
 
 ## Use the GPU in a web page {#web}
 
-The same program runs its integer kernels on the GPU in a web page, through WebGPU. Serve `vyrn-gpu.js` beside `wasi-min.js`. If the browser has no WebGPU, `Gpu.open()` returns `None`.
+The same program runs its integer kernels on the GPU in a web page, through WebGPU. Serve `vyrn-gpu.js` beside `wasi-min.js`.
+
+If the browser has no WebGPU, `Gpu.open()` returns `None`.
 
 WebGPU does not guarantee the CPU's rounding, so `Gpu.open<Float32>()` always returns `None` in a page.
