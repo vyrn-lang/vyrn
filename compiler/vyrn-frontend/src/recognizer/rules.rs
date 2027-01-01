@@ -1375,6 +1375,7 @@ impl Recognizer<'_> {
 
     fn _effects(&mut self) -> R {
         let me = self;
+        let from = me.cur;
         let hit = ({
             let p0 = me.save();
             ((matches!(me.peek(), Tok::Ident(w) if w == "effects") && matches!(me.ahead(1), Tok::Ident(_)))
@@ -1388,6 +1389,9 @@ impl Recognizer<'_> {
             }) || me.cur == p { break; } } true }))
             || { me.back(p0); false }
         });
+        if hit {
+            me.laid(Form::Whole, Group::Effects, from);
+        }
         Ok(hit)
     }
 
@@ -4407,6 +4411,7 @@ pub enum Group {
     DBinders,
     DeclBinder,
     DottedType,
+    Effects,
     FnType,
     Guard,
     HeadPart,
@@ -4455,6 +4460,7 @@ impl Group {
             Group::PatAtom | Group::HeadPart => "patterns",
             Group::Match => "arms",
             Group::Module | Group::Impl | Group::Protocol | Group::Contract | Group::OwnBody => "declarations",
+            Group::Effects => "clauses",
             _ => "",
         }
     }

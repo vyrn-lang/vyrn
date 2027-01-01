@@ -12,7 +12,7 @@
 mod layout;
 mod style;
 
-pub use style::{Breaks, Parts, Style};
+pub use style::{Breaks, Style};
 
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Scan, Tok, Token, TrivKind};
@@ -610,6 +610,26 @@ mod tests {
         assert_eq!(
             by(r#"{"braceOnOwnLine": true}"#, src),
             "fn m() {\n    if first > 1\n        && second > 1\n    {\n        go()\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn each_clause_of_a_head_that_breaks_has_its_line() {
+        let src = "fn m(a: Int64) -> Int64 where a >= 0 effects clock { return a }\n";
+        assert_eq!(by("{}", src), src);
+        assert_eq!(
+            by(r#"{"lineWidth": 40}"#, src),
+            "fn m(a: Int64) -> Int64\n        where a >= 0\n        effects clock {\n    return a\n}\n"
+        );
+        let tall =
+            "fn m(\n    a: Int64,\n) -> Int64 where a >= 0 effects clock {\n    return a\n}\n";
+        assert_eq!(by("{}", tall), tall);
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30}"#,
+                "type Port = Int64 where value >= 1 && value < 9\n"
+            ),
+            "type Port = Int64\n    where value >= 1\n        && value < 9\n"
         );
     }
 

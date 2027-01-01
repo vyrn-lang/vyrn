@@ -123,6 +123,8 @@ group names = Import
 group patterns = PatAtom HeadPart
 group arms = Match
 group declarations = Module Impl Protocol Contract OwnBody
+// A clause of a head has a line of its own once the head takes several, as a `where` has.
+group clauses = Effects
 
 // ---------------------------------------------------------------- tokens
 

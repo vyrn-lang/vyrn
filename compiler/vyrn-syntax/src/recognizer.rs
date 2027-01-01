@@ -207,7 +207,7 @@ impl Lower<'_> {
                 .filter(|r| lists.contains(*r))
                 .collect();
             if held.len() != rules.len() {
-                return Err(format!("group `{name}` names a rule that holds no list"));
+                return Err(format!("group `{name}` names a rule that climbs"));
             }
             if held.iter().any(|r| parted.contains(*r)) {
                 kinds.push(format!("{name:?}"));
@@ -306,6 +306,13 @@ impl Lower<'_> {
             o.push_str("        let start = me.cur;\n");
         }
         let mut body = self.expr(&rule.body, &mut scope, 2)?;
+        // A grouped rule with no list of its own is one piece for a layout.
+        let grouped = self.g.groups.iter().any(|(_, held)| held.contains(&r));
+        let whole = grouped && !self.lists.borrow().contains(&*rule.name);
+        if whole {
+            self.lists.borrow_mut().insert(rule.name.as_str().into());
+            o.push_str("        let from = me.cur;\n");
+        }
         // A rule's alternatives need no parentheses of their own.
         if let (E::Alt(_), true) = (&rule.body, body.starts_with('(')) {
             body = body[1..body.len() - 1].trim().to_string();
@@ -319,6 +326,13 @@ impl Lower<'_> {
             let _ = writeln!(
                 o,
                 "        if hit {{\n            me.closed(Hook::{}, open, start)?;\n        }}",
+                rule.name
+            );
+        }
+        if whole {
+            let _ = writeln!(
+                o,
+                "        if hit {{\n            me.laid(Form::Whole, Group::{}, from);\n        }}",
                 rule.name
             );
         }

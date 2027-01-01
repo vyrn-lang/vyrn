@@ -92,6 +92,8 @@ pub enum Form {
     After,
     /// One link of a chain: an item of a `many` that counts toward `nest`.
     Link,
+    /// The text of a grouped rule that holds no list.
+    Whole,
     /// The text a recovery left unread.
     Unread,
 }

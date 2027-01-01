@@ -597,6 +597,8 @@ It lays the lines out by the lists of the language's grammar
   each. A body of one statement may share the line of its braces.
 - The `{` of a body ends the last line of its header. The other lines of a
   header that breaks sit two levels deep, so they do not line up with the body.
+- Once a header does not fit, each `where` and `effects` starts a line of its
+  own. A clause that fits on the line of a closing `)` stays there.
 - An operator at a break starts the next line, and a looser one sits further
   left.
 - A blank line stands around a declaration of several lines. Runs of blank

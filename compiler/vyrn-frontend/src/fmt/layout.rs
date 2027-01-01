@@ -5,7 +5,7 @@
 //! its items, so each takes a line; a `list` breaks where it does not fit. This module
 //! knows no rule of the language by itself beyond its brackets and its operators.
 
-use super::{Breaks, Item, Kind, Parts, Style, Text};
+use super::{Breaks, Item, Kind, Style, Text};
 use crate::lexer::Tok;
 use crate::recognizer::{self, Form, Group};
 
@@ -58,6 +58,8 @@ struct Lay<'a> {
     angled: &'a [bool],
     /// Whether the item starts a link of a chain.
     link: Vec<bool>,
+    /// Whether the item starts a clause of a head: a `where`, or one the grammar names.
+    clause: Vec<bool>,
     /// The opener of a list that takes a `,` after its last element.
     listed: Vec<bool>,
     /// The list an opener opens.
@@ -102,6 +104,7 @@ pub fn layout(
         soft: vec![false; n],
         angled,
         link: vec![false; n],
+        clause: (0..n).map(|i| text.tok(i) == Some(&Tok::Where)).collect(),
         listed: vec![false; n],
         group: vec![None; n],
         body: vec![None; n],
@@ -224,6 +227,11 @@ impl Lay<'_> {
                     self.held(from, last.map_or(to, |&i| i as usize + 1));
                 }
                 Form::Unread => (from..to).for_each(|i| self.unread[i] = true),
+                Form::Whole => {
+                    if from < self.items.len() && l.group.called() == "clauses" {
+                        self.clause[from] = true;
+                    }
+                }
                 Form::Element => elements.push(from),
                 Form::After => after.push((from + 1, l.group)),
                 Form::Link => {
@@ -643,12 +651,13 @@ impl Lay<'_> {
     fn ends(&self, i: usize) -> bool {
         use Tok::*;
         self.starts[i]
+            || self.clause[i]
             || match self.tok(i) {
                 // The `,` of a list, not the one after what a `forall` binds.
                 Some(Comma) => self.starts.get(i + 1).copied().unwrap_or(true),
                 Some(
-                    Where | Eq | Arrow | FatArrow | Else | If | While | For | In | Match | Return
-                    | Semi | RParen | RBracket | RBrace,
+                    Eq | Arrow | FatArrow | Else | If | While | For | In | Match | Return | Semi
+                    | RParen | RBracket | RBrace,
                 ) => !self.closes(i) || (self.pair[i] as usize) > i || self.pair[i] == NONE,
                 Some(LBrace) => self.group[i].is_none(),
                 _ => false,
@@ -711,45 +720,20 @@ impl Lay<'_> {
     /// of the groups around it.
     fn spread(&mut self, i: usize, level: usize) {
         self.brk(i);
-        for (j, l) in self.groups(i, level) {
-            if !self.shares(j, l) {
+        for (j, _) in self.groups(i, level) {
+            if !self.shares(j) {
                 self.brk(j);
             }
         }
     }
 
-    /// Whether the operator `i` of level `l` shares a line with the one before it where both
+    /// Whether the operator `i` shares a line with the one before it where both
     /// fit. Sums and joined text do.
-    fn shares(&self, i: usize, l: usize) -> bool {
-        match self.tok(i) {
-            Some(Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent) => true,
-            _ if l > 2 => false,
-            _ => match self.style.parts {
-                Parts::Each => false,
-                Parts::Fill => true,
-                Parts::Subject => self.alike(i),
-            },
-        }
-    }
-
-    /// Whether the two operands beside the operator `i` are about the same name.
-    fn alike(&self, i: usize) -> bool {
-        let level = self.level(i).unwrap_or(0);
-        let name = |from: usize| {
-            (from..self.items.len()).find_map(|k| match self.tok(k) {
-                Some(Tok::Ident(n)) => Some(n),
-                _ => None,
-            })
-        };
-        // The operand before it starts after the operator before it.
-        let mut from = None;
-        for j in self.around(i, false) {
-            if self.level(j).is_some_and(|l| l <= level.max(2)) {
-                break;
-            }
-            from = Some(j);
-        }
-        from.is_some_and(|f| name(f) == name(i + 1))
+    fn shares(&self, i: usize) -> bool {
+        matches!(
+            self.tok(i),
+            Some(Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent)
+        )
     }
 
     /// Gives a group of operators that breaks anywhere a break at each, and a `where` whose
@@ -771,15 +755,45 @@ impl Lay<'_> {
             }
         }
         for w in 1..self.items.len() {
-            if !self.is(w, &Tok::Where) || self.out.nl[w] > 0 || self.unread[w] {
-                continue;
-            }
-            let split =
-                |i: &usize| self.out.nl[*i] > 0 && !self.starts[*i] && self.tok(*i - 1).is_some();
-            if self.around(w, true).iter().any(split) || self.around(w, false).iter().any(split) {
+            if self.clause[w] && self.out.nl[w] == 0 && !self.unread[w] && self.head_breaks(w) {
                 self.brk(w);
             }
         }
+    }
+
+    /// Whether the head that holds the clause at `w` breaks outside its brackets, or in one
+    /// after `w`. The `)` of parameters on lines of their own starts a short line, where a
+    /// clause that fits stays.
+    fn head_breaks(&self, w: usize) -> bool {
+        let breaks = |i: usize| self.out.nl[i] > 0 && !self.starts[i] && self.tok(i - 1).is_some();
+        let mut i = w;
+        while i > 0 && !self.starts[i] {
+            i -= 1;
+            if self.closes(i) && self.pair[i] != NONE {
+                i = self.pair[i] as usize;
+            }
+            if self.within[i] != self.within[w] {
+                break;
+            }
+            if i > 0 && breaks(i) {
+                return true;
+            }
+        }
+        let mut i = w + 1;
+        while i < self.items.len() && self.within[i] == self.within[w] {
+            let over = self.starts[i] || self.closes(i) || self.is(i, &Tok::Eq);
+            if over || self.body[i].is_some() {
+                break;
+            }
+            if breaks(i) || self.opens(i) && self.broken(i) {
+                return true;
+            }
+            i = match self.opens(i) && self.pair[i] != NONE {
+                true => self.pair[i] as usize + 1,
+                false => i + 1,
+            };
+        }
+        false
     }
 
     /// How many steps deeper than the first line after its statement's the item `i` sits:
@@ -791,7 +805,7 @@ impl Lay<'_> {
                 .and_then(|p| self.tok(p))
                 .is_some_and(|t| matches!(t, Tok::Eq | Tok::FatArrow | Tok::Arrow))
         };
-        if self.is(i, &Tok::Where) || value(i) {
+        if self.clause[i] || value(i) {
             return 0;
         }
         let own = self.level(i).unwrap_or(usize::MAX);
@@ -805,7 +819,7 @@ impl Lay<'_> {
         let first = self.around(i, false).last().copied().unwrap_or(i);
         let lead = self.prev(first);
         let under = match lead {
-            Some(p) if self.is(p, &Tok::Where) => self.out.nl[p] > 0,
+            Some(p) if self.clause[p] => self.out.nl[p] > 0,
             _ => value(first) && self.out.nl[first] > 0,
         };
         looser.len() as u16 + u16::from(under)
@@ -944,12 +958,12 @@ impl Lay<'_> {
             bodies.iter().for_each(|&b| self.open_up(b));
             return true;
         }
-        // A condition on a declaration or a loop.
-        if let Some(&w) = (here.iter())
-            .rev()
-            .find(|&&i| i > s && self.is(i, &Tok::Where))
-        {
-            self.brk(w);
+        // The clauses of a declaration or a loop.
+        let clauses: Vec<usize> = (here.iter().copied())
+            .filter(|&i| i > s && self.clause[i])
+            .collect();
+        if !clauses.is_empty() {
+            clauses.iter().for_each(|&i| self.brk(i));
             return true;
         }
         let groups: Vec<usize> = (here.iter().copied())
@@ -992,10 +1006,8 @@ impl Lay<'_> {
             let ops: Vec<usize> = (here.iter().copied())
                 .filter(|&j| j > s && self.level(j) == Some(l) && !head(self, j))
                 .collect();
-            if let Some(i) = ops.iter().copied().find(|&j| !self.shares(j, l)) {
+            if let Some(i) = ops.iter().copied().find(|&j| !self.shares(j)) {
                 self.spread(i, l);
-            } else if l <= 2 && self.style.parts == Parts::Subject {
-                ops.iter().for_each(|&j| self.brk(j));
             } else {
                 let fit = (ops.iter().copied())
                     .filter(|&j| self.measure(s, j, depth) <= self.style.width)

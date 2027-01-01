@@ -14,17 +14,6 @@ pub enum Breaks {
     Fit,
 }
 
-/// Where a condition that takes several lines breaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Parts {
-    /// Before each of its parts.
-    Each,
-    /// Where the next part does not fit.
-    Fill,
-    /// Before a part about another name than the one before it.
-    Subject,
-}
-
 /// How a file is laid out, and which files are left alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Style {
@@ -35,7 +24,6 @@ pub struct Style {
     /// Whether a level is a tab, which counts as `indent` columns.
     pub tabs: bool,
     pub breaks: Breaks,
-    pub parts: Parts,
     /// Whether a list on several lines ends with a `,`.
     pub trailing_comma: bool,
     /// Whether a body of one statement may share a line with its braces.
@@ -57,7 +45,6 @@ impl Default for Style {
             indent: 4,
             tabs: false,
             breaks: Breaks::Keep,
-            parts: Parts::Each,
             trailing_comma: true,
             short_bodies: true,
             brace_alone: false,
