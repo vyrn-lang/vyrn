@@ -1,6 +1,6 @@
 /// The drawings of the main page, in the colour of their group. The note of a tab says the
 /// same in words, so a drawing is hidden from a screen reader.
-import { Chip, Columns, Count, Drawing, Grid, Odds, Room, Rooms } from "./shape"
+import { Bare, Bit, Board, Browser, Columns, Count, Drawing, Figure, Figures, Gate, Grid, Lane, Lanes, Line, Odds, Parsed } from "./shape"
 import { escapeHtml } from "./code"
 import { max } from "std/math"
 import { Markup, TrustedMarkup } from "std/html"
@@ -8,23 +8,24 @@ import { assert, assertEq } from "std/assert"
 
 export fn drawingHtml(d: Drawing) -> Markup {
     return TrustedMarkup(match d {
-        Rooms(rooms, arrows) => roomsHtml(rooms, arrows),
+        Bare => "",
+        Gate(values, least, most) => gateHtml(values, least, most),
         Columns(values, find, broken) => columnsHtml(values, find, broken),
         Odds(side) => oddsHtml(side),
+        Figures(figures) => figuresHtml(figures),
+        Board(effects, lit) => boardHtml(effects, lit),
+        Lanes(lanes) => lanesHtml(lanes),
+        Parsed(bits) => parsedHtml(bits),
+        Browser(address, body) => browserHtml(address, body),
         Grid(cells, waves) => gridHtml(cells, waves),
     })
 }
 
-fn roomsHtml(rooms: Array<Room>, arrows: Bool) -> String {
-    let mut out = "<div class=\"rooms\{if arrows { " arrows" } else { "" }}\" aria-hidden=\"true\">"
-    let mut at = 0
-    for room in rooms {
-        out = out + "<div class=\"room\"><b>\{escapeHtml(room.name)}</b><div>"
-        for chip in room.chips {
-            out = out + "<span class=\"chip \{chip.tone}\" style=\"--i:\{at}\">\{escapeHtml(chip.text)}</span>"
-            at += 1
-        }
-        out = out + "</div></div>"
+fn gateHtml(values: Array<Count>, least: Int64, most: Int64) -> String {
+    let mut out = "<div class=\"gate\" aria-hidden=\"true\" style=\"--least:\{least * 100 / most}%\"><u><b>\{least}</b></u>"
+    for i in 0..values.length {
+        let tone = if values[i] < least { "bad" } else { "good" }
+        out = out + "<i class=\"\{tone}\" style=\"--v:\{values[i] * 100 / most}%;--i:\{i}\">\{values[i]}</i>"
     }
     return out + "</div>"
 }
@@ -52,6 +53,45 @@ fn oddsHtml(side: Int64) -> String {
     return out + "</div>"
 }
 
+fn figuresHtml(figures: Array<Figure>) -> String {
+    let mut out = "<div class=\"figures\" aria-hidden=\"true\">"
+    for i in 0..figures.length {
+        let says = figures[i].says.copy()
+        let bad = if says == "" { " class=\"bad\"" } else { "" }
+        out = out + "<div\{bad} style=\"--i:\{i}\"><i class=\"\{figures[i].kind}\"></i><b>\{if says == "" { "?" } else { escapeHtml(says) }}</b></div>"
+    }
+    return out + "</div>"
+}
+
+fn boardHtml(effects: Array<Line>, lit: Array<Line>) -> String {
+    let mut out = "<div class=\"board\" aria-hidden=\"true\">"
+    for effect in effects {
+        let on = if lit.contains(effect) { " class=\"on\"" } else { "" }
+        out = out + "<span\{on}><i></i>\{escapeHtml(effect)}</span>"
+    }
+    return out + "</div>"
+}
+
+fn lanesHtml(lanes: Array<Lane>) -> String {
+    let mut out = "<div class=\"threads\" aria-hidden=\"true\">"
+    for lane in lanes {
+        out = out + "<div><span>\{escapeHtml(lane.name)}</span><b>\{escapeHtml(lane.gets)}</b><i></i><b class=\"done\">\{escapeHtml(lane.gives)}</b></div>"
+    }
+    return out + "</div>"
+}
+
+fn parsedHtml(bits: Array<Bit>) -> String {
+    let mut out = "<div class=\"parsed\" aria-hidden=\"true\">"
+    for i in 0..bits.length {
+        out = out + "<span class=\"\{bits[i].tone}\" style=\"--i:\{i}\"><b>\{escapeHtml(bits[i].text)}</b><small>\{escapeHtml(bits[i].name)}</small></span>"
+    }
+    return out + "</div>"
+}
+
+fn browserHtml(address: String, body: String) -> String {
+    return "<div class=\"browser\" aria-hidden=\"true\"><div><i></i><i></i><i></i><span>\{escapeHtml(address)}</span></div><p>\{escapeHtml(body)}</p></div>"
+}
+
 fn gridHtml(cells: Int64, waves: Int64) -> String {
     let mut out = "<div class=\"cells\" aria-hidden=\"true\">"
     let mut i = 0
@@ -70,4 +110,8 @@ test "the odd numbers make the square" {
 test "a grid lights in as many steps as it has waves" {
     assert(gridHtml(8, 2).contains("--i:1"))
     assert(!gridHtml(8, 2).contains("--i:2"))
+}
+
+test "a number under the gate is refused" {
+    assertEq(gateHtml([5, 20], 10, 40).split("class=\"bad\"").length - 1, 1)
 }

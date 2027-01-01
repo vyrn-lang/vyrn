@@ -1,3 +1,5 @@
+import { print } from "std/io"
+
 type Circle = { radius: Int64 }
 
 type Square = { side: Int64 }
@@ -9,4 +11,10 @@ fn name(s: Shape) -> String {
         Circle(r) => "circle of radius \{r}",
         Square(a) => "square of side \{a}",
     }
+}
+
+fn main() -> Int64 {
+    print(name(Circle { radius: 2 }))
+    print(name(Square { side: 3 }))
+    return 0
 }

@@ -2,16 +2,17 @@
 import { von } from "std/content"
 import { document } from von("../home.von")
 import { homeCode } from "./homecode"
-import { homeLines, homeRefused, homeSays } from homeCode("../home", "../../compiler/vyrn-cli/tests/check", "main_page_")
-import { Booked, Charted, Door, Feature, HomePage, Paused, Shown, Tried, Try, Written } from "./shape"
+import { homeLines, homeMarks, homeRefused, homeSays, homeTyped } from homeCode("../home", "../../compiler/vyrn-cli/tests/check", "main_page_", "../content/tooling")
+import { Booked, Charted, Door, Feature, HomePage, Marked, Played, Shown, Step, Tried, Try, Typed, Written } from "./shape"
 import { Chart, charts } from "./bench"
 import { drawingHtml } from "./scenes"
 import { blockCode, blockOf, blockSource, chapterAt } from "./guide"
-import { terminalHtml } from "./code"
+import { codeMarkup, escapeHtml, terminalHtml } from "./code"
 import { metaOf, stripTags } from "./meta"
 import { staticHref } from "std/static"
 import { Tab } from "std/components"
 import { Markup, TrustedMarkup } from "std/html"
+import { fromJson } from "std/json"
 import { max } from "std/math"
 import { parseInt64 } from "std/num"
 import { isSome } from "std/option"
@@ -23,8 +24,11 @@ export fn home() -> HomePage {
 
 /// A program as the page shows it. `says` is what the compiler prints for a refused
 /// program, otherwise what a run prints, or empty. `mark` is the line under the error, or
-/// behind the line where a program is paused.
-export type Panel = { export file: String, export code: Markup, export mark: Markup, export says: Markup, export refused: Bool }
+/// what stands on the lines at the first step. `tips` are the reasons of an editor's marks.
+export type Panel = { export file: String, export code: Markup, export mark: Markup, export says: Markup, export refused: Bool, export tips: Array<Tip> }
+
+/// Why an editor's mark is there. `text` is Markdown.
+export type Tip = { export sign: String, export title: String, export text: String }
 
 export fn panelOf(shown: Shown) -> Panel {
     return match shown {
@@ -34,32 +38,146 @@ export fn panelOf(shown: Shown) -> Panel {
             mark: TrustedMarkup(if homeRefused(file) { errorMark(homeLines(file), homeSays(file)) } else { "" }),
             says: TrustedMarkup(said(homeSays(file))),
             refused: homeRefused(file),
+            tips: [],
         },
-        Paused(file, at, printed) => Panel {
+        Played(file, moves, steps) => Panel {
             file: file.copy(),
             code: TrustedMarkup(String.join(homeLines(file), "\n")),
-            mark: TrustedMarkup("<i class=\"at\" style=\"--at:\{lineAt(homeLines(file), at)}\"></i>"),
-            says: TrustedMarkup(said(firstLines(homeSays(file), printed))),
+            mark: TrustedMarkup(stepMark(moves, stepsOf(shown)[0])),
+            says: TrustedMarkup(said(homeSays(file))),
             refused: false,
+            tips: [],
         },
+        Marked(file) => markedPanel(file),
         Booked(id) => Panel {
             file: id + ".vyrn",
             code: blockCode(id),
             mark: TrustedMarkup(""),
             says: TrustedMarkup(said(blockOf(id).output)),
             refused: false,
+            tips: [],
+        },
+        Typed(typed, program) => Panel {
+            file: if program == "" { "terminal" } else { program + ".vyrn" },
+            code: if program == "" { codeMarkup("console", homeTyped(typed)) } else { blockCode(program) },
+            mark: TrustedMarkup(""),
+            says: TrustedMarkup(if program == "" { "" } else { said(homeTyped(typed)) }),
+            refused: false,
+            tips: [],
         },
     }
 }
 
-fn firstLines(text: String, count: Int64) -> String {
-    let mut out: Array<String> = []
-    for line in text.split("\n") {
-        if out.length < count {
-            out.push(line.copy())
-        }
+/// Where a program stands at a step: the line `at`, and the tag behind column `col` of the
+/// line `by`. Both count from 0.
+export type Stand = { export at: Int64, export by: Int64, export col: Int64, export tag: String, export printed: Int64, export note: String }
+
+/// The steps of a program that a reader runs, or none.
+export fn stepsOf(shown: Shown) -> Array<Stand> {
+    return match shown {
+        Played(file, moves, steps) => standsIn(homeLines(file), steps),
+        _ => [],
     }
-    return String.join(out, "\n")
+}
+
+fn standsIn(lines: Array<String>, steps: Array<Step>) -> Array<Stand> {
+    let mut out: Array<Stand> = []
+    for s in steps {
+        let by = lineAt(lines, s.by)
+        out.push(Stand { at: lineAt(lines, s.at), by: by, col: plain(lines[by]).byteLength + 1, tag: s.tag.copy(), printed: s.printed, note: s.note.copy() })
+    }
+    return out
+}
+
+fn stepMark(moves: String, s: Stand) -> String {
+    return "<i class=\"at\" style=\"--at:\{s.at}\"></i><b class=\"tag \{moves}\" style=\"--at:\{s.by};--col:\{s.col}\">\{escapeHtml(s.tag)}</b>"
+}
+
+type LineText = { line: Int64, text: String }
+
+type PlaceText = { line: Int64, col: Int64, text: String }
+
+type Mark = { line: Int64, col: Int64, sign: String, title: String, text: String }
+
+type EditorMarks = { lenses: Array<LineText>, hints: Array<PlaceText>, marks: Array<Mark> }
+
+fn marksOf(file: String) -> EditorMarks {
+    match fromJson<EditorMarks>(homeMarks(file)) {
+        Valid(marks) => {
+            return marks
+        },
+        Invalid(issues) => {
+            return panic("\{file}: \{issues[0].path}: \{issues[0].message}")
+        },
+    }
+}
+
+/// A program with the words an editor puts above its lines and the marks in them.
+fn markedPanel(file: String) -> Panel {
+    let shown = marksOf(file)
+    let lines = homeLines(file)
+    let mut tips: Array<Tip> = []
+    let mut out: Array<String> = []
+    for i in 0..lines.length {
+        for l in shown.lenses {
+            if l.line == i + 1 {
+                out.push("<span class=\"lens\">\{escapeHtml(l.text)}</span>")
+            }
+        }
+        let mut line = lines[i].copy()
+        for h in shown.hints {
+            if h.line == i + 1 {
+                line = inserted(line, h.col - 1, "<span class=\"hint\">\{escapeHtml(h.text)}</span>")
+            }
+        }
+        let mut pushed = 0
+        for m in shown.marks {
+            if m.line == i + 1 {
+                line = inserted(line, m.col - 1 + pushed, "<button type=\"button\" class=\"glyph\" data-tip=\"\{tips.length}\" aria-label=\"\{escapeHtml(m.title)}\">\{escapeHtml(m.sign)}</button>")
+                pushed += 1
+                tips.push(Tip { sign: m.sign.copy(), title: m.title.copy(), text: m.text.copy() })
+            }
+        }
+        out.push(line)
+    }
+    return Panel {
+        file: file.copy(),
+        code: TrustedMarkup(String.join(out, "\n")),
+        mark: TrustedMarkup(""),
+        says: TrustedMarkup(""),
+        refused: false,
+        tips: tips,
+    }
+}
+
+/// `line`, which is markup, with `piece` behind its first `col` characters.
+fn inserted(line: String, col: Int64, piece: String) -> String {
+    let mut i = 0
+    let mut seen = 0
+    while i < line.byteLength {
+        let closes = line.substring(i, line.byteLength).startsWith("</")
+        if seen == col && !closes {
+            break
+        }
+        if line[i] == '<' {
+            while line[i] != '>' {
+                i += 1
+            }
+        } else {
+            if line[i] == '&' {
+                while line[i] != ';' {
+                    i += 1
+                }
+            }
+            // A character of several bytes counts once.
+            while i + 1 < line.byteLength && line[i + 1] >= 128 && line[i + 1] < 192 {
+                i += 1
+            }
+            seen += 1
+        }
+        i += 1
+    }
+    return line.substring(0, i) + piece + line.substring(i, line.byteLength)
 }
 
 fn said(text: String) -> String {
@@ -100,12 +218,12 @@ fn isWord(b: UInt8) -> Bool {
 }
 
 /// A tab of a group and what it opens.
-export type Pane = { export id: String, export note: String, export drawing: Markup, export panel: Panel }
+export type Pane = { export id: String, export note: String, export drawing: Markup, export panel: Panel, export steps: Array<Stand> }
 
 export fn panesOf(group: String, tries: Array<Try>) -> Array<Pane> {
     let mut out: Array<Pane> = []
     for t in tries {
-        out.push(Pane { id: paneId(group, out.length), note: t.note.copy(), drawing: drawingHtml(t.drawing), panel: panelOf(t.code) })
+        out.push(Pane { id: paneId(group, out.length), note: t.note.copy(), drawing: drawingHtml(t.drawing), panel: panelOf(t.code), steps: stepsOf(t.code) })
     }
     return out
 }
@@ -125,15 +243,8 @@ fn paneId(group: String, at: Int64) -> String {
 /// The programs of a group, or none for a group of charts.
 export fn triesOf(f: Feature) -> Array<Try> {
     return match f.shows {
-        Tried(tries, walk) => tries.copy(),
+        Tried(tries) => tries.copy(),
         Charted => [],
-    }
-}
-
-export fn walks(f: Feature) -> Bool {
-    return match f.shows {
-        Tried(tries, walk) => walk,
-        Charted => false,
     }
 }
 
@@ -173,9 +284,18 @@ test "every program of the main page is there, and a refused one says why" {
                 assert(homeLines(file).length > 3)
                 assert(!homeRefused(file) || homeSays(file).startsWith(file + ":"))
             },
-            Paused(file, at, printed) => {
-                assert(lineAt(homeLines(file), at) > 0)
-                assert(printed <= homeSays(file).split("\n").length)
+            Played(file, moves, steps) => {
+                let most = homeSays(file).split("\n").length
+                for s in steps {
+                    assert(lineAt(homeLines(file), s.at) > 0)
+                    assert(s.printed <= most)
+                }
+            },
+            Marked(file) => {
+                assert(marksOf(file).marks.length > 0)
+            },
+            Typed(typed, program) => {
+                assert(homeTyped(typed).startsWith(typed))
             },
             Booked(id) => {
                 assert(blockSource(id).byteLength > 0)
@@ -208,4 +328,10 @@ test "every link of the main page opens a page" {
 test "the wave is under the word that the message names" {
     assertEq(errorMark(["fn f() {", "    let a = Age(5)"], "a.vyrn:2:17: no"), "<i class=\"wave\" style=\"--at:1;--col:16;--len:1\"></i>")
     assertEq(errorMark(["fn f() {", "    g(t)"], "a.vyrn:2:0: no"), "<i class=\"wave\" style=\"--at:1;--col:4;--len:4\"></i>")
+}
+
+test "a mark stands behind its column, outside of the colours that end there" {
+    assertEq(inserted("  <span>ab</span>c", 4, "!"), "  <span>ab</span>!c")
+    assertEq(inserted("a &lt; b", 3, "!"), "a &lt;! b")
+    assertEq(inserted("ab", 2, "!"), "ab!")
 }

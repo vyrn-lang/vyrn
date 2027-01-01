@@ -1,0 +1,6 @@
+type Age = Int64 where value >= 18
+
+fn main() -> Int64 {
+    let ada = Age(36)
+    return 0
+}

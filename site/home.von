@@ -1,6 +1,6 @@
 /// The main page: the program beside its heading, the groups of key features, the engines
 /// its charts compare, what comes with the language, and where a reader goes next.
-import type { HomePage, Feature, Tried, Charted, Try, Written, Paused, Booked, Rooms, Room, Chip, Columns, Odds, Grid, Rack, Door } from "./app/shape"
+import type { HomePage, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare, Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack, Door } from "./app/shape"
 
 HomePage {
     opening: "age.vyrn",
@@ -35,10 +35,9 @@ HomePage {
                         label: "Known later",
                         code: Written { written: "admit.vyrn" },
                         note: "A value from outside is checked when the program runs, and the result is an `Option`.",
-                        drawing: Rooms { rooms: [Room { name: "years", chips: [Chip { text: "5", tone: "plain" }] }, Room { name: "Age?", chips: [Chip { text: "value >= 18", tone: "bad" }] }, Room { name: "Option", chips: [Chip { text: "None", tone: "good" }] }], arrows: true },
+                        drawing: Gate { values: [5, 30], least: 18, most: 40 },
                     },
                 ],
-                walk: false,
             },
             items: [
                 Door { label: "Types with a rule", text: "", path: "/guide/values#validated" },
@@ -56,31 +55,28 @@ HomePage {
             shows: Tried {
                 tries: [
                     Try {
-                        label: "Made",
-                        code: Paused { paused: "seat.vyrn", at: "let t =", printed: 0 },
-                        note: "`main` owns the ticket.",
-                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "ticket 12A", tone: "good" }] }, Room { name: "redeem", chips: [] }], arrows: false },
-                    },
-                    Try {
-                        label: "Read",
-                        code: Paused { paused: "seat.vyrn", at: "show(t)", printed: 1 },
-                        note: "`show` reads the ticket. `main` still owns it.",
-                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "ticket 12A", tone: "good" }] }, Room { name: "show", chips: [Chip { text: "reads", tone: "ghost" }] }], arrows: false },
-                    },
-                    Try {
-                        label: "Given away",
-                        code: Paused { paused: "seat.vyrn", at: "redeem(t)", printed: 3 },
-                        note: "`redeem` takes the ticket and frees it at its end.",
-                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "ticket", tone: "ghost" }] }, Room { name: "redeem", chips: [Chip { text: "ticket 12A", tone: "good" }] }, Room { name: "freed", chips: [Chip { text: "12A", tone: "ghost" }] }], arrows: true },
+                        label: "One ticket",
+                        code: Played {
+                            played: "seat.vyrn",
+                            moves: "owned",
+                            steps: [
+                                Step { at: "let t =", printed: 0, tag: "12A", by: "let t =", note: "`main` makes the ticket and owns it." },
+                                Step { at: "print(\"seat", printed: 1, tag: "12A", by: "let t =", note: "`show` reads the ticket. `main` still owns it." },
+                                Step { at: "print(\"\\{t.seat} taken", printed: 2, tag: "12A", by: "print(\"\\{t.seat} taken", note: "`redeem` takes the ticket, and `main` has it no more." },
+                                Step { at: "print(\"\\{self.seat}", printed: 3, tag: "12A", by: "print(\"\\{self.seat}", note: "`redeem` ends, and its ticket is freed there." },
+                                Step { at: "print(\"the end", printed: 4, tag: "", by: "let t =", note: "`main` goes on without it." },
+                            ],
+                        },
+                        note: "",
+                        drawing: Bare {},
                     },
                     Try {
                         label: "Used again",
                         code: Written { written: "ticket.vyrn" },
                         note: "Reading a ticket after it was given away does not compile.",
-                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "t.seat", tone: "bad" }] }, Room { name: "redeem", chips: [Chip { text: "ticket 12A", tone: "good" }] }], arrows: true },
+                        drawing: Bare {},
                     },
                 ],
-                walk: true,
             },
             items: [
                 Door { label: "Ownership", text: "", path: "/guide/ownership#capabilities" },
@@ -101,16 +97,15 @@ HomePage {
                         label: "Every case",
                         code: Written { written: "shapes.vyrn" },
                         note: "Each shape has its line in `match`.",
-                        drawing: Rooms { rooms: [Room { name: "Shape", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }] }, Room { name: "match", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }] }], arrows: false },
+                        drawing: Figures { figures: [Figure { kind: "circle", says: "circle of radius 2" }, Figure { kind: "square", says: "square of side 3" }] },
                     },
                     Try {
                         label: "A new case",
                         code: Written { written: "line.vyrn" },
                         note: "`Shape` gains a line, and `match` lacks it.",
-                        drawing: Rooms { rooms: [Room { name: "Shape", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }, Chip { text: "╱ Line", tone: "good" }] }, Room { name: "match", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }, Chip { text: "╱ Line", tone: "bad" }] }], arrows: false },
+                        drawing: Figures { figures: [Figure { kind: "circle", says: "circle of radius 2" }, Figure { kind: "square", says: "square of side 3" }, Figure { kind: "line", says: "" }] },
                     },
                 ],
-                walk: false,
             },
             items: [
                 Door { label: "Unions", text: "", path: "/guide/unions" },
@@ -131,22 +126,21 @@ HomePage {
                         label: "Pure",
                         code: Written { written: "double.vyrn" },
                         note: "`double` only computes.",
-                        drawing: Rooms { rooms: [Room { name: "in", chips: [Chip { text: "21", tone: "plain" }] }, Room { name: "double", chips: [Chip { text: "n + n", tone: "good" }] }, Room { name: "out", chips: [Chip { text: "42", tone: "plain" }] }], arrows: true },
+                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random"], lit: [] },
                     },
                     Try {
                         label: "Prints",
                         code: Written { written: "noisy.vyrn" },
                         note: "The same clause with a `print` inside does not compile.",
-                        drawing: Rooms { rooms: [Room { name: "in", chips: [Chip { text: "21", tone: "plain" }] }, Room { name: "double", chips: [Chip { text: "print", tone: "bad" }, Chip { text: "n + n", tone: "good" }] }, Room { name: "out", chips: [Chip { text: "42", tone: "plain" }] }], arrows: true },
+                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random"], lit: ["write-output"] },
                     },
                     Try {
                         label: "On every core",
                         code: Written { written: "squares.vyrn" },
                         note: "`parMap` runs a function on all CPU threads.",
-                        drawing: Rooms { rooms: [Room { name: "thread 1", chips: [Chip { text: "1", tone: "plain" }, Chip { text: "1", tone: "good" }] }, Room { name: "thread 2", chips: [Chip { text: "2", tone: "plain" }, Chip { text: "4", tone: "good" }] }, Room { name: "thread 3", chips: [Chip { text: "3", tone: "plain" }, Chip { text: "9", tone: "good" }] }], arrows: false },
+                        drawing: Lanes { lanes: [Lane { name: "thread 1", gets: "1", gives: "1" }, Lane { name: "thread 2", gets: "2", gives: "4" }, Lane { name: "thread 3", gets: "3", gives: "9" }] },
                     },
                 ],
-                walk: false,
             },
             items: [
                 Door { label: "Effects", text: "", path: "/guide/functions#effects" },
@@ -167,28 +161,27 @@ HomePage {
                         label: "Your own",
                         code: Written { written: "ledger.vyrn" },
                         note: "An amount is a number, and `lots` is not.",
-                        drawing: Rooms { rooms: [Room { name: "line 1", chips: [Chip { text: "pay", tone: "plain" }, Chip { text: "rent", tone: "good" }, Chip { text: "1200", tone: "good" }] }, Room { name: "line 2", chips: [Chip { text: "pay", tone: "plain" }, Chip { text: "power", tone: "good" }, Chip { text: "lots", tone: "bad" }] }], arrows: false },
+                        drawing: Parsed { bits: [Bit { text: "pay", name: "word", tone: "plain" }, Bit { text: "rent", name: "account", tone: "good" }, Bit { text: "1200", name: "amount", tone: "good" }, Bit { text: "pay", name: "word", tone: "plain" }, Bit { text: "power", name: "account", tone: "good" }, Bit { text: "lots", name: "amount?", tone: "bad" }] },
                     },
                     Try {
                         label: "Its grammar",
                         code: Written { written: "ledger.syntax" },
                         note: "This file is the whole language. The parser and its types are generated from it.",
-                        drawing: Rooms { rooms: [Room { name: "keyword", chips: [Chip { text: "pay", tone: "plain" }] }, Room { name: "name", chips: [Chip { text: "[a-z]+", tone: "good" }] }, Room { name: "number", chips: [Chip { text: "[0-9]+", tone: "good" }] }], arrows: true },
+                        drawing: Parsed { bits: [Bit { text: "'pay'", name: "word", tone: "plain" }, Bit { text: "[a-z]+", name: "account", tone: "good" }, Bit { text: "[0-9]+", name: "amount", tone: "good" }] },
                     },
                     Try {
                         label: "Regular expressions",
                         code: Written { written: "slug.vyrn" },
                         note: "A pattern is compiled with the program, and a `]` is missing here.",
-                        drawing: Rooms { rooms: [Room { name: "pattern", chips: [Chip { text: "[a-z]+", tone: "good" }, Chip { text: "(-", tone: "plain" }, Chip { text: "[a-z+", tone: "bad" }, Chip { text: ")*", tone: "plain" }] }], arrows: false },
+                        drawing: Parsed { bits: [Bit { text: "[a-z]+", name: "letters", tone: "good" }, Bit { text: "(-", name: "group", tone: "plain" }, Bit { text: "[a-z+)*", name: "no ]", tone: "bad" }] },
                     },
                     Try {
                         label: "SQL",
                         code: Written { written: "query.vyrn" },
                         note: "The name travels beside the query, never as a part of its text.",
-                        drawing: Rooms { rooms: [Room { name: "text", chips: [Chip { text: "name = ?", tone: "good" }] }, Room { name: "value", chips: [Chip { text: "x' OR 1 = 1", tone: "plain" }] }], arrows: false },
+                        drawing: Parsed { bits: [Bit { text: "SELECT seat FROM tickets WHERE name =", name: "text", tone: "plain" }, Bit { text: "?", name: "place", tone: "good" }, Bit { text: "x' OR 1 = 1", name: "value", tone: "good" }] },
                     },
                 ],
-                walk: false,
             },
             items: [
                 Door { label: "Your own language", text: "", path: "/guide/languages" },
@@ -212,6 +205,56 @@ HomePage {
             ],
         },
         Feature {
+            id: "tools",
+            label: "Tools",
+            hue: 190,
+            heading: "The editor shows what a line costs",
+            text: "It marks checks, copies and allocations in the code. Tests, a debugger and a prompt are part of `vyrn`.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "Editor",
+                        code: Marked { marked: "adults.vyrn" },
+                        note: "",
+                        drawing: Bare {},
+                    },
+                    Try {
+                        label: "Debugger",
+                        code: Played {
+                            played: "largest.vyrn",
+                            moves: "watched",
+                            steps: [
+                                Step { at: "if x > best", printed: 0, tag: "x = -3, best = 0", by: "if x > best", note: "The program stops here. -3 is not above 0." },
+                                Step { at: "if x > best", printed: 0, tag: "x = -7, best = 0", by: "if x > best", note: "The next turn of the loop. -7 is not above 0 either." },
+                                Step { at: "return best", printed: 0, tag: "best = 0", by: "return best", note: "0 is not in the array: `best` has to start at `xs[0]`." },
+                            ],
+                        },
+                        note: "",
+                        drawing: Bare {},
+                    },
+                    Try {
+                        label: "Prompt",
+                        code: Typed { typed: "$ vyrn repl", program: "" },
+                        note: "Each line runs as you enter it.",
+                        drawing: Bare {},
+                    },
+                    Try {
+                        label: "Tests",
+                        code: Typed { typed: "$ vyrn test site/guide/tests.vyrn", program: "tests" },
+                        note: "A test stands beside the code it covers.",
+                        drawing: Bare {},
+                    },
+                ],
+            },
+            items: [
+                Door { label: "Editors", text: "", path: "/tooling/editors" },
+                Door { label: "Debugger", text: "", path: "/tooling/debugging" },
+                Door { label: "Prompt", text: "", path: "/tooling/commands#repl" },
+                Door { label: "Tests", text: "", path: "/tooling/testing" },
+                Door { label: "Profiler", text: "", path: "/guide/profiling" },
+            ],
+        },
+        Feature {
             id: "targets",
             label: "Where it runs",
             hue: 215,
@@ -229,10 +272,9 @@ HomePage {
                         label: "Web server",
                         code: Booked { booked: "webhello" },
                         note: "`vyrn serve` calls `handle` for each request.",
-                        drawing: Rooms { rooms: [Room { name: "browser", chips: [Chip { text: "/greet/ada", tone: "plain" }] }, Room { name: "handle", chips: [Chip { text: "Request", tone: "good" }] }, Room { name: "browser", chips: [Chip { text: "hello, ada", tone: "plain" }] }], arrows: true },
+                        drawing: Browser { address: "localhost:8080/greet/ada", body: "hello, ada" },
                     },
                 ],
-                walk: false,
             },
             items: [
                 Door { label: "Native and WebAssembly", text: "", path: "/tooling/commands#output" },
@@ -252,16 +294,6 @@ HomePage {
                 Door { label: "User interfaces", text: "Forms, menus, tables, diffs and file trees.", path: "/vyx" },
                 Door { label: "Data", text: "JSON, dates, decimals, maps, queues and heaps.", path: "/guide/collections" },
                 Door { label: "Security", text: "Password hashes, ids and tokens.", path: "/howto/passwords" },
-            ],
-        },
-        Rack {
-            heading: "Tools",
-            items: [
-                Door { label: "Editor", text: "Errors, completion, rename and find references.", path: "/tooling/editors" },
-                Door { label: "Debugger", text: "Breakpoints, steps and variables in VS Code.", path: "/tooling/debugging" },
-                Door { label: "Profiler", text: "The functions and lines where the work is.", path: "/guide/profiling" },
-                Door { label: "Prompt", text: "`vyrn repl` runs each line as you enter it.", path: "/tooling/commands#repl" },
-                Door { label: "Tests and benchmarks", text: "Written next to the code they cover.", path: "/tooling/testing" },
             ],
         },
     ],

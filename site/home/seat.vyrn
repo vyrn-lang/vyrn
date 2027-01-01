@@ -4,7 +4,7 @@ type Ticket = { seat: String }
 
 impl Owned for Ticket {
     fn release(consume self) {
-        print("\{self.seat} is freed")
+        print("\{self.seat} freed")
     }
 }
 
@@ -13,7 +13,7 @@ fn show(t: Ticket) {
 }
 
 fn redeem(t: consume Ticket) {
-    print("\{t.seat} is taken")
+    print("\{t.seat} taken")
 }
 
 fn main() -> Int64 {
