@@ -1,0 +1,20 @@
+import { print } from "std/io"
+import { Datagrams, NetError } from "std/net"
+
+fn run() -> Result<Unit, NetError> {
+    let inbox = await Datagrams.open("127.0.0.1", 0)?
+    let sender = await Datagrams.open("127.0.0.1", 0)?
+    await sender.send("127.0.0.1", inbox.port, bytes("21 degrees"))?
+    if let Some(message) = await inbox.receiveWithin(1000)? {
+        print(String.fromBytesOr(message.data, "not text"))
+    }
+    return Ok(print("done"))
+}
+
+fn main() -> Int64 {
+    if let Err(e) = await run() {
+        print("no message: \{e}")
+        return 1
+    }
+    return 0
+}

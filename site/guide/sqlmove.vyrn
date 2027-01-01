@@ -1,0 +1,32 @@
+import { print } from "std/io"
+import { sql, SqlConstraint, SqlError } from "std/sql"
+import { Sqlite } from "std/sqlite"
+
+fn add(db: Sqlite, name: String, amount: Int64) -> Result<Int64, SqlError> {
+    let change = sql"UPDATE accounts SET held = held + \{amount} WHERE name = \{name}"
+    return Ok(db.query(change)?.changed)
+}
+
+fn pay(db: Sqlite, from: String, to: String, amount: Int64) -> Result<Int64, SqlError> {
+    return db.transaction(() -> {
+        add(db, to, amount)?
+        return add(db, from, 0 - amount)
+    })
+}
+
+fn run() -> Result<Int64, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    db.query(sql"CREATE TABLE accounts (name TEXT, held INTEGER CHECK (held >= 0))")?
+    db.query(sql"INSERT INTO accounts VALUES ('Ada', 50), ('Bob', 0)")?
+    if let Err(SqlConstraint(code, why)) = pay(db, "Ada", "Bob", 80) {
+        print("not paid: \{why}")
+    }
+    return db.query(sql"SELECT held FROM accounts WHERE name = 'Bob'")?.value<Int64>()
+}
+
+fn main() -> Int64 {
+    if let Ok(held) = run() {
+        print("Bob has \{held}")
+    }
+    return 0
+}

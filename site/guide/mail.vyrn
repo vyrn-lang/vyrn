@@ -1,0 +1,7 @@
+import { NetError } from "std/net"
+import { TlsConnection } from "std/tls"
+
+export fn firstLine() -> Result<String, NetError> {
+    let server = await TlsConnection.open("imap.example.com", 993)?
+    return Ok(String.fromBytesOr(await server.read(1024)?, "not text"))
+}

@@ -1,0 +1,19 @@
+import { env } from "std/env"
+import { print } from "std/io"
+import { S3, S3Error, S3Keys } from "std/s3"
+
+fn share(photos: S3, name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
+    await photos.putBytes(name, photo, "image/jpeg")?
+    return Ok(photos.link(name, 3600))
+}
+
+fn main() -> Int64 {
+    let id = env("AWS_ACCESS_KEY_ID") ?? ""
+    let keys = S3Keys { id: id, secret: env("AWS_SECRET_ACCESS_KEY") ?? "" }
+    let photos = S3.at("photos", keys, "eu-central-1")
+    match await share(photos, "cat.jpg", [255, 216]) {
+        Ok(address) => print(address),
+        Err(e) => print("not stored: \{e}"),
+    }
+    return 0
+}
