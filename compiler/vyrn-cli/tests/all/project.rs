@@ -631,6 +631,8 @@ fn a_file_of_a_projects_language_is_read_by_its_module() {
     for args in [
         &["check", "unknown.calc"][..],
         &["check", "unknown.calc", "--json"],
+        &["check", "./unknown.calc"],
+        &["check", "calc.errors/../unknown.calc"],
         &["check", "broken.calc"],
         &["check", "bad.syntax"],
         &["run", "orders.calc"],
@@ -657,6 +659,10 @@ $ vyrn check unknown.calc --json
 [
   {"file": "unknown.calc", "line": 2, "col": 5, "endCol": 0, "severity": "error", "rule": null, "message": "the ledger knows no account `yacht`", "fixes": [], "note": null, "edits": []}
 ]
+$ vyrn check ./unknown.calc
+./unknown.calc:2:5: the ledger knows no account `yacht`
+$ vyrn check calc.errors/../unknown.calc
+calc.errors/../unknown.calc:2:5: the ledger knows no account `yacht`
 $ vyrn check broken.calc
 broken.calc:2:1: a ledger line cannot hold `` here
 $ vyrn check bad.syntax
