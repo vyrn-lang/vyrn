@@ -1,11 +1,11 @@
 //! `extern "library" fn` and `extern "library" type`: what a program calls in a
-//! C library, and how each value crosses.
+//! foreign library, and how each value crosses.
 //!
-//! A C type is a record of one private field, the pointer ([`ADDRESS`]), whose
+//! A foreign type is a record of one private field, the pointer ([`ADDRESS`]), whose
 //! name no source can spell. So a program holds, passes and drops a pointer,
 //! and can neither read through it nor make one.
 //!
-//! [`expand`] rewrites each C function a module declares. The bodiless
+//! [`expand`] rewrites each foreign function a module declares. The bodiless
 //! function that crosses takes only scalars, byte blocks and arrays, and
 //! [`Foreign`] says what each stands for in C; the module that
 //! builds the library (`std/foreign`) writes the C that calls it from that. A Vyrn function stands around that one
@@ -19,7 +19,7 @@ use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, Spelling, Tok};
 use crate::rules::refuse;
 
-/// The field of a C type: the pointer, never 0.
+/// The field of a foreign type: the pointer, never 0.
 const ADDRESS: &str = "c$address";
 
 /// The library of `std/c/vyrn.json` that says how
@@ -38,7 +38,7 @@ pub fn spoken(name: &str) -> &str {
     name.strip_suffix(RAW).unwrap_or(name)
 }
 
-/// The C function a bodiless declaration calls.
+/// The foreign function a bodiless declaration calls.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foreign {
     /// The key under `libraries` in `vyrn.json`.
@@ -61,13 +61,15 @@ pub enum Form {
     Text,
     /// Bytes that end in a NUL, or none for NULL.
     MaybeText,
-    /// An array: the address of its elements, then how many.
-    Elements { writes: bool },
-    /// An array of one element: its address.
-    Out,
-    /// A pointer to this C type, as an `Int64`.
+    /// An array of scalars, or of this record: the address of its elements, then how many.
+    Elements { writes: bool, of: Option<String> },
+    /// An array of one element, a scalar or this record: its address.
+    Out(Option<String>),
+    /// This record by value: an array of one. As a result, the array is the last parameter.
+    Record(String),
+    /// A pointer to this foreign type, as an `Int64`.
     Pointer(String),
-    /// An array of one pointer to this C type: its address.
+    /// An array of one pointer to this foreign type: its address.
     PointerOut(String),
 }
 
@@ -83,7 +85,7 @@ impl Foreign {
     }
 }
 
-/// The declaration of the C type `name`.
+/// The declaration of the foreign type `name`.
 pub fn type_decl(name: String, line: usize) -> TypeDecl {
     let mut private_fields = crate::ast::Private::default();
     private_fields.mark(0, ADDRESS);
@@ -98,6 +100,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         base: Type::Record(vec![Field {
             name: ADDRESS.to_string(),
             ty: Type::Int,
+            placed: false,
         }]),
         predicate: None,
         members: Vec::new(),
@@ -114,7 +117,20 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
     }
 }
 
-/// Whether `base` is a C type's ([`type_decl`]).
+/// Makes `t`, declared as `extern "library" type T = { .. }`, a record whose fields stand in
+/// memory as they are written.
+pub fn place(t: &mut TypeDecl) {
+    if let Type::Record(fields) = &mut t.base {
+        fields.iter_mut().for_each(|f| f.placed = true);
+    }
+}
+
+/// Whether `fields` are those of a record another language declares ([`place`]).
+pub fn is_placed(fields: &[Field]) -> bool {
+    !fields.is_empty() && fields.iter().all(|f| f.placed)
+}
+
+/// Whether `base` is a foreign type's ([`type_decl`]).
 pub fn is_pointer(base: &Type) -> bool {
     matches!(base, Type::Record(fields) if matches!(&fields[..], [f] if f.name == ADDRESS))
 }
@@ -127,10 +143,80 @@ enum Shape {
     /// An array of the scalar.
     Numbers,
     Pointer(String),
+    Record(String),
+    /// An array of the record.
+    Records(String),
+}
+
+/// The types a module declares of its libraries, by name.
+struct Declared {
+    pointers: Vec<String>,
+    records: Vec<(String, Vec<Field>)>,
+}
+
+impl Declared {
+    fn of(program: &Program, errors: &mut Vec<Diagnostic>) -> Declared {
+        let mut out = Declared {
+            pointers: Vec::new(),
+            records: Vec::new(),
+        };
+        // A field's record stands before the record, so none holds itself.
+        for t in &program.type_decls {
+            match &t.base {
+                b if is_pointer(b) => out.pointers.push(t.name.clone()),
+                Type::Record(fields) if is_placed(fields) => {
+                    for f in fields.iter().filter(|f| !out.holds(&f.ty)) {
+                        errors.push(refuse!(
+                            "check",
+                            t.line,
+                            0,
+                            ForeignFieldType,
+                            record = t.name,
+                            field = f.name,
+                            ty = f.ty
+                        ));
+                    }
+                    out.records.push((t.name.clone(), fields.clone()));
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn record(&self, ty: &Type) -> Option<&(String, Vec<Field>)> {
+        match ty {
+            Type::Named(n) => self.records.iter().find(|(r, _)| *r == **n),
+            _ => None,
+        }
+    }
+
+    /// Whether a record of another language has a field of type `ty`.
+    fn holds(&self, ty: &Type) -> bool {
+        ty.is_scalar() && !ty.is_string() || fixed(ty).is_some() || self.record(ty).is_some()
+    }
+}
+
+/// The element and the length of a fixed array of scalars.
+fn fixed(ty: &Type) -> Option<(&Type, usize)> {
+    match ty.as_inline() {
+        Some((crate::ast::Intrinsic::ArrayN, e, n)) if e.is_scalar() && !e.is_string() && n > 0 => {
+            Some((e, n))
+        }
+        _ => None,
+    }
+}
+
+fn scalar_zero(ty: &Type) -> &'static str {
+    match ty {
+        Type::Bool => "false",
+        Type::Float | Type::Float32 => "0.0",
+        _ => "0",
+    }
 }
 
 /// What `ty` is in C, and whether it is an `Option` of that.
-fn shape(ty: &Type, pointers: &[String]) -> Option<(Shape, bool)> {
+fn shape(ty: &Type, types: &Declared) -> Option<(Shape, bool)> {
     let (inner, option) = match ty {
         Type::Enum(vs) if crate::sums::option().is(vs) => {
             (crate::sums::option().args(vs).next()?, true)
@@ -141,34 +227,38 @@ fn shape(ty: &Type, pointers: &[String]) -> Option<(Shape, bool)> {
         t if t.is_string() => Shape::Text,
         t if t.is_scalar() && !option => Shape::Scalar,
         t if t.is_bytes() => Shape::Bytes,
-        Type::Named(n) if pointers.iter().any(|p| *p == **n) => Shape::Pointer(n.to_string()),
+        Type::Named(n) if types.pointers.iter().any(|p| *p == **n) => Shape::Pointer(n.to_string()),
+        Type::Named(n) if !option && types.record(inner).is_some() => Shape::Record(n.to_string()),
         t if !option => {
             let e = t.clone().into_array()?;
-            e.is_numeric().then_some(Shape::Numbers)?
+            match shape(&e, types)? {
+                (Shape::Record(r), false) => Shape::Records(r),
+                _ => e.is_numeric().then_some(Shape::Numbers)?,
+            }
         }
         _ => return None,
     };
     Some((shape, option))
 }
 
-/// Rewrites each C function `program` declares: the one that crosses, and the
+/// Rewrites each foreign function `program` declares: the one that crosses, and the
 /// function around it, which is as good a function value as any.
 pub fn expand(program: &mut Program) -> Vec<Diagnostic> {
-    if !program.functions.iter().any(|f| f.foreign.is_some()) {
+    let placed = |t: &TypeDecl| matches!(&t.base, Type::Record(fields) if is_placed(fields));
+    if !program.functions.iter().any(|f| f.foreign.is_some())
+        && !program.type_decls.iter().any(placed)
+    {
         return Vec::new();
     }
-    let pointers: Vec<String> = (program.type_decls.iter())
-        .filter(|t| is_pointer(&t.base))
-        .map(|t| t.name.clone())
-        .collect();
     let mut errors = Vec::new();
+    let types = Declared::of(program, &mut errors);
     let mut around = Vec::new();
     let mut used: Vec<String> = Vec::new();
     for f in &mut program.functions {
         if f.foreign.is_none() {
             continue;
         }
-        match Around::of(f, &pointers) {
+        match Around::of(f, &types) {
             Ok(a) => around.push(a.finish(f, &mut used)),
             Err(d) => errors.push(d),
         }
@@ -216,12 +306,12 @@ struct Around {
 }
 
 impl Around {
-    fn of(f: &Function, pointers: &[String]) -> Result<Around, Diagnostic> {
+    fn of(f: &Function, types: &Declared) -> Result<Around, Diagnostic> {
         let mut a = Around::default();
         for (i, p) in f.params.iter().enumerate() {
-            a.param(f, i, p, pointers)?;
+            a.param(f, i, p, types)?;
         }
-        a.returns(f, pointers)?;
+        a.returns(f, types)?;
         Ok(a)
     }
 
@@ -261,12 +351,12 @@ impl Around {
         f: &Function,
         i: usize,
         p: &Param,
-        pointers: &[String],
+        types: &Declared,
     ) -> Result<(), Diagnostic> {
         let name = &p.name;
         let refused = |rule| Diagnostic::refusal(p.line, p.col, "check", rule);
         let of = |ty: &Type| ty.clone();
-        let Some((shape, option)) = shape(&p.ty, pointers) else {
+        let Some((shape, option)) = shape(&p.ty, types) else {
             return Err(refused(crate::rules::rule!(
                 ForeignParamType,
                 func = f.name,
@@ -306,13 +396,7 @@ impl Around {
             }
             (Shape::Scalar, _, false) => self.as_is(p, Form::Value),
             (Shape::Scalar, _, true) => {
-                self.local(
-                    i,
-                    Type::array(p.ty.clone()),
-                    true,
-                    &format!("[{word}]"),
-                    Form::Out,
-                );
+                self.local(i, one(&p.ty), true, &format!("[{word}]"), Form::Out(None));
                 let _ = writeln!(self.after, "{word} = c_a{i}[0]");
             }
             (Shape::Text, false, false) => {
@@ -326,9 +410,31 @@ impl Around {
                 );
                 self.local(i, Type::array(byte()), false, &value, Form::MaybeText);
             }
-            (Shape::Bytes | Shape::Numbers, _, _) => {
-                self.as_is(p, Form::Elements { writes: modify })
+            (Shape::Record(r), _, _) => {
+                let form = match modify {
+                    true => Form::Out(Some(r)),
+                    false => Form::Record(r),
+                };
+                let value = format!("[{word}]");
+                self.local(i, one(&p.ty), modify, &value, form);
+                if modify {
+                    let _ = writeln!(self.after, "{word} = c_a{i}[0]");
+                }
             }
+            (Shape::Records(r), _, _) => self.as_is(
+                p,
+                Form::Elements {
+                    writes: modify,
+                    of: Some(r),
+                },
+            ),
+            (Shape::Bytes | Shape::Numbers, _, _) => self.as_is(
+                p,
+                Form::Elements {
+                    writes: modify,
+                    of: None,
+                },
+            ),
             (Shape::Pointer(t), _, _) => {
                 let address = match option {
                     true => format!("match {word} {{ Some(c_v) => c_v.c_address, None => 0 }}"),
@@ -341,7 +447,7 @@ impl Around {
                 let value = format!("[{address}]");
                 self.local(
                     i,
-                    Type::array(Type::Int),
+                    one(&Type::Int),
                     true,
                     &value,
                     Form::PointerOut(t.clone()),
@@ -353,7 +459,21 @@ impl Around {
         Ok(())
     }
 
-    /// The value of the C type `t` at `address`, or an `Option` of one. A NULL
+    /// The source of a value of `ty`, a type [`Declared::holds`], that is all zeros.
+    fn zero(&mut self, ty: &Type, types: &Declared) -> String {
+        if let Some((e, n)) = fixed(ty) {
+            return format!("[{}]", vec![scalar_zero(e); n].join(", "));
+        }
+        let Some((name, fields)) = types.record(ty) else {
+            return scalar_zero(ty).to_string();
+        };
+        let fields: Vec<String> = (fields.iter())
+            .map(|f| format!("{}: {}", self.word(&f.name), self.zero(&f.ty, types)))
+            .collect();
+        format!("{} {{ {} }}", self.word(name), fields.join(", "))
+    }
+
+    /// The value of the foreign type `t` at `address`, or an `Option` of one. A NULL
     /// where the signature promises a pointer ends the program.
     fn made(&mut self, t: &str, option: bool, address: &str, f: &Function) -> String {
         let t = self.word(t);
@@ -368,13 +488,13 @@ impl Around {
         }
     }
 
-    fn returns(&mut self, f: &Function, pointers: &[String]) -> Result<(), Diagnostic> {
+    fn returns(&mut self, f: &Function, types: &Declared) -> Result<(), Diagnostic> {
         if f.ret == Type::Unit {
             (self.ret, self.ret_form) = (Some(Type::Unit), Some(Form::Nothing));
             return Ok(());
         }
         let symbol = &f.name;
-        let (form, result) = match shape(&f.ret, pointers) {
+        let (form, result) = match shape(&f.ret, types) {
             Some((Shape::Scalar, _)) => {
                 (self.ret, self.ret_form) = (Some(f.ret.clone()), Some(Form::Value));
                 self.result = "return c_r".to_string();
@@ -392,7 +512,21 @@ impl Around {
                 let r = self.made(&t, option, "c_r", f);
                 (Form::Pointer(t), r)
             }
-            Some((Shape::Numbers, _)) | None => {
+            Some((Shape::Record(r), _)) => {
+                let zero = self.zero(&f.ret, types);
+                self.local(
+                    f.params.len(),
+                    one(&f.ret),
+                    true,
+                    &format!("[{zero}]"),
+                    Form::Nothing,
+                );
+                self.args.pop();
+                (self.ret, self.ret_form) = (Some(Type::Unit), Some(Form::Record(r)));
+                self.result = format!("return c_a{}[0]", f.params.len());
+                return Ok(());
+            }
+            Some((Shape::Numbers | Shape::Records(_), _)) | None => {
                 return Err(refuse!(
                     "check",
                     f.line,
@@ -441,6 +575,11 @@ impl Around {
         f.col = 0;
         written
     }
+}
+
+/// `Array<ty, 1>`, which crosses as the address of its element and needs no allocation.
+fn one(ty: &Type) -> Type {
+    Type::inline(crate::ast::Intrinsic::ArrayN, ty.clone(), 1)
 }
 
 /// `UInt8`.

@@ -1514,7 +1514,7 @@ impl Owned for Database {
 }
 ```
 
-The declaration is what the program trusts, so it is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
+The declaration is what the program trusts, so a function or a C type is never exported: one module holds it and exports functions that call it. `Database` above is such a surface, whose field no other module reads and whose `release` closes it once.
 
 | In the declaration | In C |
 |---|---|
@@ -1527,12 +1527,17 @@ The declaration is what the program trusts, so it is never exported: one module 
 | `T`, a C type | `T*`, never `NULL` |
 | `Option<T>` | `T*`, and `None` is `NULL` |
 | `modify T`, `modify Option<T>` | `T**` |
+| `R`, a C record (below) | the struct `R`, by value, also as a result |
+| `modify R` | `R*`, read and written |
+| `Array<R>`, `modify Array<R>` | as an array of a number: `const R*` or `R*`, and the number of elements |
 | a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
 
 - clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
 - A program cannot read through a C type, make one, compare two or write one as text or JSON.
 - What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
-- A signature takes no function and no struct by value. A few lines of the project's own C, under `sources`, stand between.
+- A signature takes no function. A few lines of the project's own C, under `sources`, stand between.
+- `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
+- A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
 - A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
 - `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
 

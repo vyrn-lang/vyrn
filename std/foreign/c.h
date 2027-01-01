@@ -14,6 +14,15 @@
 #define VYRN_IS_TEXT(e) \
     _Generic((e), char*: 1, const char*: 1, unsigned char*: 1, const unsigned char*: 1, \
              signed char*: 1, const signed char*: 1, default: 0)
+/* What a member of a record is. An enum is an integer, and so is a pointer: a program that holds
+   one as an `Int64` can only hand it back. */
+#define VYRN_CLASS(e) __builtin_classify_type(e)
+#define VYRN_IS_BOOL(e) __builtin_types_compatible_p(__typeof__(e), _Bool)
+#define VYRN_IS_FLOAT(e) (VYRN_CLASS(e) == 8)
+#define VYRN_IS_INTEGER(e, is_signed) \
+    (VYRN_CLASS(e) == 5 || \
+     (VYRN_CLASS(e) >= 1 && VYRN_CLASS(e) <= 3 && !VYRN_IS_BOOL(e) && \
+      ((__typeof__(e))-1 < (__typeof__(e))1) == (is_signed)))
 
 _Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
 

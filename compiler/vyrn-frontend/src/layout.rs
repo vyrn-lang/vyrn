@@ -482,7 +482,8 @@ pub fn array_block() -> &'static Layout {
 /// A record's fields with their shapes, in memory order: descending alignment, then name.
 /// The order is a function of the field set, so two record types with the same fields share
 /// one layout whatever order each declares, and a value crosses between them with no
-/// instruction (`language.md`: they are interchangeable). No member pads before another.
+/// instruction (`language.md`: they are interchangeable). No member pads before another. A record
+/// that another language declares keeps its order, and no other type fits it.
 pub fn in_layout_order<'a>(fields: &'a [Field], types: &dyn Decls) -> Vec<(&'a Field, Shape)> {
     in_order(fields, &mut |t| shape_of(t, types))
 }
@@ -492,6 +493,9 @@ fn in_order<'a>(
     inner: &mut dyn FnMut(&Type) -> Shape,
 ) -> Vec<(&'a Field, Shape)> {
     let mut members: Vec<_> = fields.iter().map(|f| (f, inner(&f.ty))).collect();
+    if crate::foreign::is_placed(fields) {
+        return members;
+    }
     members.sort_by(|(f, s), (g, t)| t.align().cmp(&s.align()).then_with(|| f.name.cmp(&g.name)));
     members
 }
@@ -730,6 +734,7 @@ mod tests {
                     .map(|(i, t)| Field {
                         name: format!("f{i}"),
                         ty: t.clone(),
+                        placed: false,
                     })
                     .collect(),
             )
@@ -829,6 +834,7 @@ mod tests {
         let f = |name: &str, ty: Type| Field {
             name: name.into(),
             ty,
+            placed: false,
         };
         let a = [
             f("b", Type::Bool),
@@ -861,6 +867,7 @@ mod tests {
         let field = |name: &str, ty| Field {
             name: name.into(),
             ty,
+            placed: false,
         };
         for (ty, wrapped) in [
             (i64s(600_000_000), 505_032_704u64),
@@ -952,6 +959,7 @@ mod tests {
         let field = |n: &str, x: &Type| Field {
             name: n.into(),
             ty: x.clone(),
+            placed: false,
         };
         let byte = Type::IntN {
             bits: 8,

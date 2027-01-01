@@ -221,6 +221,9 @@ fn extern_abi_sig(f: &Function, types: &dyn ftypes::Decls) -> (Vec<ValType>, Vec
         if p.ty.is_bytes() || f.foreign.is_some() && p.ty.array_of().is_some() {
             params.push(Width::of(types).val());
             params.push(ValType::I64);
+        } else if p.ty.as_inline().is_some() {
+            // Its address: `foreign::expand` makes one of a value behind a pointer.
+            params.push(Width::of(types).val());
         } else {
             params.extend(crate::extern_abi(&p.ty, types));
         }
@@ -406,7 +409,11 @@ fn compile_linked(
         };
         let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            imports.describe(index, crate::foreign::SECTION, crate::foreign::row(f, c));
+            imports.describe(
+                index,
+                crate::foreign::SECTION,
+                crate::foreign::row(f, c, types),
+            );
         }
         externs.insert(
             f.name.to_string(),
@@ -6213,6 +6220,7 @@ impl<'p> Fn_<'_, 'p> {
         let value = Field {
             name: vyrn_frontend::any::VALUE.into(),
             ty: from.clone(),
+            placed: false,
         };
         let (offsets, all) = match any {
             true => (vec![0], Arc::from([value.clone()])),
@@ -20905,10 +20913,12 @@ mod tests {
                 Field {
                     name: "a".into(),
                     ty: Type::Bool,
+                    placed: false,
                 },
                 Field {
                     name: "b".into(),
                     ty: Type::Int,
+                    placed: false,
                 },
             ]),
             0,

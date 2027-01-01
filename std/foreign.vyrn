@@ -28,6 +28,12 @@ export type FloatKind = { export bits: Int64 }
 /// A number or a `Bool`, which takes one slot. A float is there as its bits.
 export type ScalarKind = IntKind | FloatKind | BoolKind
 
+/// The library's record `of`, which `ForeignLibrary.records` describes.
+export type RecordKind = { export of: String }
+
+/// What stands behind an address.
+export type PlaceKind = IntKind | FloatKind | BoolKind | RecordKind
+
 /// A function with no result.
 export type Nothing = {}
 
@@ -42,23 +48,27 @@ export type Text = {}
 export type MaybeText = {}
 
 /// An array lent for the call: the address of its elements and how many they are.
-export type Elements = { export kind: ScalarKind, export written: Bool }
+export type Elements = { export kind: PlaceKind, export written: Bool }
 
-/// A scalar the function may change: its address, and 1.
-export type Place = { export kind: ScalarKind }
+/// A scalar or a record the function may change: its address.
+export type Place = { export kind: PlaceKind }
+
+/// The library's record `of` by value: its address. As a result, it is written to the address in
+/// the slot after the arguments.
+export type Whole = { export of: String }
 
 /// A pointer to the library's type `of`, which takes one slot.
 export type Pointer = { export of: String }
 
 /// A pointer to the library's type `of` that the function may change: the address of 8 bytes that
-/// hold it, and 1.
+/// hold it.
 export type PointerPlace = { export of: String }
 
 /// How an argument crosses.
-export type Argument = Scalar | Text | MaybeText | Elements | Place | Pointer | PointerPlace
+export type Argument = Scalar | Text | MaybeText | Elements | Place | Whole | Pointer | PointerPlace
 
 /// How a result crosses.
-export type Answer = Nothing | Scalar | Text | Pointer
+export type Answer = Nothing | Scalar | Text | Whole | Pointer
 
 /// A function the program calls, declared at `line` of `file`.
 export type Call = {
@@ -68,6 +78,26 @@ export type Call = {
     export line: Int64,
     export args: Array<Argument>,
     export result: Answer,
+}
+
+/// A scalar in a record, `at` bytes after its start: `count` of them one after the other, or one.
+/// `path` leads to it, as in `body.mass`.
+export type Member = {
+    export path: String,
+    export kind: ScalarKind,
+    export at: Int64,
+    export count: Int64,
+}
+
+/// A record the program declares at `line` of `file` and a library takes: where its parts stand
+/// in the program's memory. The module that builds the library has to check that the library
+/// puts them there too.
+export type Shape = {
+    export name: String,
+    export file: String,
+    export line: Int64,
+    export size: Int64,
+    export members: Array<Member>,
 }
 
 /// A key of the library in `vyrn.json` with its strings. A relative path in it starts at `folder`.
@@ -83,6 +113,7 @@ export type ForeignLibrary = {
     export name: String,
     export host: String,
     export settings: Array<Setting>,
+    export records: Array<Shape>,
     export calls: Array<Call>,
 }
 
@@ -121,8 +152,9 @@ export fn slots(a: Argument) -> Int64 {
         Text => 2,
         MaybeText => 2,
         Elements(_, _) => 2,
-        Place(_) => 2,
-        PointerPlace(_) => 2,
+        Place(_) => 1,
+        Whole(_) => 1,
+        PointerPlace(_) => 1,
     }
 }
 

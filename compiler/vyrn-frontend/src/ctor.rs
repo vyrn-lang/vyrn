@@ -144,6 +144,7 @@ pub fn constructors(types: &[TypeDecl], asked: &HashSet<String>) -> Vec<Function
             let field = |p: &Param| Field {
                 name: p.name.to_string(),
                 ty: p.ty.clone(),
+                placed: false,
             };
             let over = Type::Record(f.params.iter().map(field).collect());
             (f, solved_params(decl, &over))

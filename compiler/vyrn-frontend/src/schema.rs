@@ -937,6 +937,7 @@ fn convert(
                 rec_fields.push(Field {
                     name: fname.clone(),
                     ty: fty,
+                    placed: false,
                 });
             }
             Ok((Type::Record(rec_fields), None, refs))

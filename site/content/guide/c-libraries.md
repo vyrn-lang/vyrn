@@ -49,9 +49,21 @@ extern "meter" fn meter_close(m: meter)
 
 clang compares each declaration with the header. With one argument too many, the program does not build, and the error names the line of the declaration.
 
+## Pass a struct {#structs}
+
+Declare a C struct as a record with the same fields, in the same order:
+
+```vyrn
+extern "meter" type reading = { at: Int64, value: Float64 }
+extern "meter" fn meter_add_all(m: meter, readings: Array<reading>)
+extern "meter" fn meter_last(m: meter) -> reading
+```
+
+C reads the array in place, without a copy. In Vyrn a `reading` is an ordinary record: `reading { at: 0, value: 20.5 }` builds one. clang checks the fields against the header.
+
 ## Wrap it in a type {#wrap}
 
-A declaration cannot be exported. The module exports a type instead:
+A function cannot be exported. The module exports a type instead:
 
 ```vyrn
 export type Meter = { at: meter }
@@ -100,7 +112,7 @@ fn main() -> Int64 {
 - C code can write outside its memory. Vyrn cannot prevent that.
 - C must not keep a `String` or an array after the call, because Vyrn frees it.
 - A call to C blocks all tasks until it returns.
-- A declaration cannot take a function or a struct. Write a small C function for it and add the file to `sources`.
+- A declaration cannot take a function. Write a small C function for it and add the file to `sources`.
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.
 

@@ -51,3 +51,20 @@ int64_t sum(const int64_t* xs, int n) {
 int length(const char* text) { return text ? (int)strlen(text) : -1; }
 const char* latin(void) { return "\xe9t\xe9"; }
 const char* missing(void) { return NULL; }
+
+color inverted(color c) {
+    return (color){(uint8_t)(255 - c.r), (uint8_t)(255 - c.g), (uint8_t)(255 - c.b), c.a};
+}
+void fade(color* c, uint8_t by) { c->a = (uint8_t)(c->a - by); }
+body body_new(mixed first, float x) {
+    return (body){first, {x, x + 1, x + 2}, true, &body_new};
+}
+double body_weight(body b) { return b.first.s * b.first.m + b.axes[2]; }
+void body_all(body* bs, int n) {
+    for (int i = 0; i < n; i++) bs[i].on = bs[i].owner == (const void*)&body_new && i % 2 == 0;
+}
+int reds(const color* cs, int n) {
+    int t = 0;
+    for (int i = 0; i < n; i++) t += cs[i].r;
+    return t;
+}

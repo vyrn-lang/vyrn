@@ -694,7 +694,7 @@ pub struct Host {
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
     /// Whether no device runs a kernel, and the CPU computes each result: the module is for a
-    /// page, and a host of its devices calls a C library no page gives
+    /// page, and a host of its devices calls a foreign library no page gives
     /// (`vyrn_lower::sends::place_in_page`).
     pub no_device: bool,
 }
@@ -1258,6 +1258,10 @@ impl TypeDecl {
 pub struct Field {
     pub name: String,
     pub ty: Type,
+    /// Whether it stands in memory in the order it is written, as each field of a record that
+    /// another language declares ([`crate::foreign`]) does. Every other record is ordered by
+    /// [`crate::layout`].
+    pub placed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -3459,6 +3463,7 @@ impl Type {
                 .map(|(i, ty)| Field {
                     name: i.to_string(),
                     ty,
+                    placed: false,
                 })
                 .collect(),
         )

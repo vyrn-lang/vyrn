@@ -282,7 +282,7 @@ pub const WASI_PROCESS_C: &str = concat!(
     include_str!("wasi_process.c")
 );
 
-/// The waits for the work of a C library, which a module that imports `vyrn_wait.foreign` links
+/// The waits for the work of a foreign library, which a module that imports `vyrn_wait.foreign` links
 /// beside the host.
 pub const WASI_FOREIGN_C: &str =
     concat!(include_str!("wasi_ops.h"), include_str!("wasi_foreign.c"));
@@ -438,7 +438,7 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
         )
 }
 
-/// The import `sym` of the C function at `k` of the module's rows, on the memory of the
+/// The import `sym` of the foreign function at `k` of the module's rows, on the memory of the
 /// instance that calls it. One thread at a time is in a library.
 fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     use std::fmt::Write;

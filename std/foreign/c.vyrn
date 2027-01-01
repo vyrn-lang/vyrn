@@ -19,18 +19,23 @@ import {
     MaybeText,
     Nothing,
     outputFile,
+    Member,
     Place,
+    PlaceKind,
     Pointer,
     PointerPlace,
     refusedLibrary,
+    RecordKind,
     Scalar,
     ScalarKind,
     Setting,
+    Shape,
     slots,
     Step,
     Text,
     under,
     usedFiles,
+    Whole,
 } from "std/foreign"
 import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
 
@@ -100,7 +105,7 @@ fn steps(
     sources: Array<String>,
     link: Array<String>,
 ) -> Translation {
-    let calls = String.join(lib.calls.map(written))
+    let calls = String.join(lib.records.map(checked)) + String.join(lib.calls.map(written))
     let mut each = [
         compiled(lib.host, joined(search, strict()), inputFile(), "\{head}\{calls}"),
     ]
@@ -152,6 +157,31 @@ fn strict() -> Array<String> {
     ]
 }
 
+/// Checks that C puts each member of the record `r` where the program has it.
+fn checked(r: Shape) -> String {
+    let at = "#line \{r.line} \{quoted(r.file)}\n"
+    return String.join(r.members.map(m -> at + checkedMember(r.name, m)))
+        + "\{at}_Static_assert(sizeof(\{r.name}) == \{r.size} && _Alignof(\{r.name}) <= 8, \"\{r.name} has other fields in C\");\n"
+}
+
+fn checkedMember(record: String, m: Member) -> String {
+    let at = "((\{record}*)0)->\{m.path}"
+    let (one, count) = if m.count == 1 {
+        (at.copy(), "1")
+    } else {
+        ("\{at}[0]", "sizeof(\{at}) / sizeof(\{at}[0])")
+    }
+    let (size, test) = match m.kind {
+        IntKind(bits, signed) => (
+            bits / 8,
+            "VYRN_IS_INTEGER(\{one}, \{if signed { "1" } else { "0" }})"
+        ),
+        FloatKind(bits) => (bits / 8, "VYRN_IS_FLOAT(\{one})"),
+        BoolKind => (1, "VYRN_IS_BOOL(\{one})"),
+    }
+    return "_Static_assert(__builtin_offsetof(\{record}, \{m.path}) == \{m.at} && sizeof(\{one}) == \{size} && \{count} == \{m.count} && \{test}, \"\{record}.\{m.path} has another type or place in C\");\n"
+}
+
 /// The C of one call as its arguments are read.
 type Body = { before: String, args: Array<String>, after: String }
 
@@ -166,7 +196,7 @@ fn written(c: Call) -> String {
         slot = slot + slots(a)
     }
     let call = "\{c.name}(\{String.join(b.args, ", ")})"
-    let (value, check, result) = answered(c, call, copied)
+    let (value, check, result) = answered(c, call, copied, slot)
     return """
         VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) {
         (void)m;
@@ -180,8 +210,8 @@ fn written(c: Call) -> String {
 }
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result
-/// back. `copied` says whether an argument is a copy, in which a text it answers may lie.
-fn answered(c: Call, call: String, copied: Bool) -> (String, String, String) {
+/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot` follows those of the arguments.
+fn answered(c: Call, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     return match c.result {
         Nothing => (
             call.copy(),
@@ -197,6 +227,7 @@ fn answered(c: Call, call: String, copied: Bool) -> (String, String, String) {
                 "s[0] = (uint64_t)(uintptr_t)r;\n"
             }
         ),
+        Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
         Pointer(of) => ("const \{of}* r = \{call}", "", "s[0] = (uint64_t)(uintptr_t)r;\n"),
         Scalar(kind) => (
             "\{spelled(kind)} r = \{call}",
@@ -245,6 +276,7 @@ impl Body {
                 "p\{i}, n\{i}"
             ),
             Place(kind) => ("\{lent(kind)}* p\{i} = (\{lent(kind)}*)\{at};\n", "p\{i}"),
+            Whole(of) => ("\{of} p\{i} = *(const \{of}*)\{at};\n", "p\{i}"),
             Pointer(of) => ("\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n", "p\{i}"),
             PointerPlace(of) => (
                 """
@@ -273,16 +305,21 @@ fn spelled(kind: ScalarKind) -> String {
 }
 
 /// The C type of a scalar behind an address: `long` or `long long`, if the declaration cannot say.
-fn lent(kind: ScalarKind) -> String {
+fn lent(kind: PlaceKind) -> String {
     return match kind {
-        IntKind(bits, _) => if bits == 64 { "void" } else { spelled(kind) },
-        FloatKind(_) => spelled(kind),
-        BoolKind => spelled(kind),
+        RecordKind(of) => of.copy(),
+        IntKind(bits, signed) => if bits == 64 {
+            "void"
+        } else {
+            spelled(IntKind { bits: bits, signed: signed })
+        },
+        FloatKind(bits) => spelled(FloatKind { bits: bits }),
+        BoolKind => spelled(BoolKind {}),
     }
 }
 
 /// The C type of an array the program lends.
-fn array(kind: ScalarKind, writes: Bool) -> String {
+fn array(kind: PlaceKind, writes: Bool) -> String {
     return "\{if writes { "" } else { "const " }}\{lent(kind)}*"
 }
 

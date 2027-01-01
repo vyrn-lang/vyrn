@@ -169,7 +169,7 @@ pub struct Extra {
     lanes: Option<Lanes>,
     /// In an instance of such a thread, its turn to trap, and whether it took it.
     halts: Option<(Arc<Halts>, bool)>,
-    /// The library, a row of [`Compiled::foreign`], of the last C function the module called:
+    /// The library, a row of [`Compiled::foreign`], of the last foreign function the module called:
     /// the module may hold an address of its memory.
     outside: Option<usize>,
     /// Whether the instance outlives a trap ([`Resident`], [`entries::Entries`]).
@@ -1320,7 +1320,7 @@ impl Compiled {
         )
     }
 
-    /// The C libraries it calls, compiled and loaded by the first instance.
+    /// The foreign libraries it calls, compiled and loaded by the first instance.
     fn foreign(&self) -> Result<Option<Arc<crate::foreign::Loaded>>, String> {
         let (rows, libraries, loaded) = &*self.foreign;
         if rows.is_empty() {

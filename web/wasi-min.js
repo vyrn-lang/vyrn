@@ -157,10 +157,10 @@ class VyrnExit extends Error {
 }
 
 // The imports `vyrn_foreign` of a module. Its section `vyrn:foreign` holds texts, each after its
-// length in bytes: for each function the library's name, the import's, two more, a count, and as
-// many texts as that says. A page's library answers its functions by their declared names, from
-// `{ memory, wait, named }`. An array comes as the address of its elements and a BigInt, their
-// count.
+// length in bytes: for each function the library's name, the import's, two more, a list of how
+// its values cross and a count of the lists that follow, one per record. A page's library answers
+// its functions by their declared names, from `{ memory, wait, named }`. An array comes as the
+// address of its elements and a BigInt, their count.
 async function foreignLibraries(module, hooks, host) {
   const [section] = WebAssembly.Module.customSections(module, "vyrn:foreign");
   if (!section) return {};
@@ -172,13 +172,16 @@ async function foreignLibraries(module, hooks, host) {
     at = end + 1 + n;
   }
   const libraries = {}, out = {};
-  for (let k = 0; k < parts.length; k += 5 + Number(parts[k + 4])) {
+  const past = (k) => k + 1 + Number(parts[k]); // a list, which begins with its count
+  for (let k = 0; k < parts.length; ) {
     const [name, field] = [parts[k], parts[k + 1]];
     if (!libraries[name]) {
       const own = hooks.libraries?.[name];
       const load = own ?? (await import(`./vyrn-${name}.js`).catch(() => null))?.library;
       libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
     }
+    k = past(k + 4);
+    for (let records = Number(parts[k++]); records > 0; records--) k = past(k);
     out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
   }
   return out;

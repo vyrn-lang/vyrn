@@ -1346,8 +1346,11 @@ entry of its own. `wasi_tls.c` loads the PEM through rustls-ffi's
 
 ### Libraries of other languages
 
-`foreign.rs` holds what an `extern "library"` declaration means. A C type is a
-record of one private field no source can spell. `foreign::expand` runs at the
+`foreign.rs` holds what an `extern "library"` declaration means. An opaque type is a
+record of one private field no source can spell. A record with fields is a record whose
+`Field::placed` is set: `layout::in_order` keeps its order, and `types::assignable` gives it
+to nothing but the same record. One by value is an array of one element, its result an array the
+library writes, so the layout of a row names each field's place and the library's compiler checks it. `foreign::expand` runs at the
 end of a module's parse and keeps a bodiless function that takes only scalars,
 byte blocks and arrays. A Vyrn function around it, parsed from text, has the
 signature as written and is what the module's calls and function values reach.

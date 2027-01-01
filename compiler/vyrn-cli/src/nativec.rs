@@ -201,7 +201,7 @@ impl Native {
                 Some(arch) if cfg!(target_os = "linux") => {
                     vyrn_x64::object::compile(arch, module, vyrn_frontend::par::threads())
                 }
-                _ => Err("`--quick` writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without C libraries".to_string()),
+                _ => Err("`--quick` writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without foreign libraries".to_string()),
             };
             match own {
                 Ok(object) => return self.linked_to(object, foreign),

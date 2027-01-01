@@ -229,6 +229,63 @@ fn clang_holds_a_declaration_to_the_header() {
     }
 }
 
+/// A record has the memory order of C, so it crosses by value, by address and in an array.
+#[test]
+fn a_record_crosses_as_the_library_has_it() {
+    let Some(()) = clang() else { return };
+    let out = (vyrn().args(["run", "records.vyrn"]))
+        .env("VYRN_LEAK_CHECK", "1")
+        .current_dir(library())
+        .output()
+        .expect("run vyrn");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(
+        norm(&out.stdout),
+        "254 253 252 150\n2.0 1.5 -1 3.0 true\n7.0\ntrue false true\n264\n"
+    );
+}
+
+/// Each record that disagrees with the header is refused at its line.
+#[test]
+fn clang_holds_a_record_to_the_header() {
+    let Some(()) = clang() else { return };
+    let rows = [
+        (
+            "g: UInt8, r: UInt8, b: UInt8, a: UInt8",
+            "color.g has another type or place in C",
+        ),
+        (
+            "r: UInt8, g: UInt8, b: UInt8, a: Int8",
+            "color.a has another type or place in C",
+        ),
+        (
+            "r: UInt8, g: UInt8, b: UInt8, x: UInt8",
+            "no member named 'x'",
+        ),
+        (
+            "r: UInt8, g: UInt8, b: UInt8",
+            "color has other fields in C",
+        ),
+        (
+            "r: Array<UInt8, 2>, b: UInt8, a: UInt8",
+            "color.r has another type or place in C",
+        ),
+    ];
+    for (fields, says) in rows {
+        let program = format!(
+            "// A line before it.\nextern \"shapes\" type color = {{ {fields} }}\n\
+             extern \"shapes\" fn reds(cs: Array<color>) -> Int32\n\
+             fn main() -> Int64 {{ return Int64(reds([])) }}\n"
+        );
+        let (ok, said) = said("clib-record", &program, &["run"]);
+        assert!(!ok, "{fields} runs");
+        assert!(
+            said.contains(says) && said.contains("main.vyrn:2:"),
+            "{fields}:\n{said}"
+        );
+    }
+}
+
 /// The module `by` names says which keys a library has, and a project may bring its own.
 #[test]
 fn a_module_of_the_project_builds_a_library() {
@@ -317,7 +374,10 @@ fn a_generator_calls_no_c() {
                    fn main() -> Int64 { return 0 }\n";
     let (ok, said) = said("clib-gen", program, &["check"]);
     assert!(!ok);
-    assert!(said.contains("which calls the C function `half`"), "{said}");
+    assert!(
+        said.contains("which calls the foreign function `half`"),
+        "{said}"
+    );
 }
 
 /// A wasm module has no C. A declaration it does not reach costs it nothing.

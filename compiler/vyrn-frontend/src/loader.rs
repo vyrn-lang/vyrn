@@ -735,7 +735,7 @@ pub struct LoadOptions {
     pub page: bool,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
-    /// The C libraries the manifest names.
+    /// The foreign libraries the manifest names.
     pub libraries: Vec<String>,
     /// Whether the program keeps its projection expansions: a compile passes
     /// [`crate::project::Expansions::shared`]. Each load gives its program a table of its

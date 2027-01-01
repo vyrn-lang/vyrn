@@ -562,7 +562,11 @@ mod tests {
     #[test]
     fn the_filled_arms_bind_a_parameter_the_fall_through_walked_past() {
         let t = || Type::Param("T".into());
-        let fld = |n: &str, ty: Type| Field { name: n.into(), ty };
+        let fld = |n: &str, ty: Type| Field {
+            name: n.into(),
+            ty,
+            placed: false,
+        };
         let var = |n: &str, payload: Vec<Type>| EnumVariant {
             name: n.into(),
             payload,

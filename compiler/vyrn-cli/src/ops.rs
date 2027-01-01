@@ -172,7 +172,7 @@ impl Net {
         self.begin(id, Step::Done(reply, Undo::Tls(session)));
     }
 
-    /// Waits for the work of a C library that `request` names as operation `id`.
+    /// Waits for the work of a foreign library that `request` names as operation `id`.
     pub fn foreign(&mut self, id: i64, request: Vec<u8>) {
         self.run(
             id,

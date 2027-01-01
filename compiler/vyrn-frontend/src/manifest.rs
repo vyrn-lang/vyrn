@@ -142,7 +142,7 @@ pub struct Manifest {
     pub libraries: Vec<Library>,
 }
 
-/// The C libraries std calls, which `std/c/vyrn.json` names beside their C.
+/// The foreign libraries std calls, which `std/c/vyrn.json` names beside their C.
 pub fn std_libraries() -> Result<Vec<Library>, String> {
     let root = std_root().ok_or_else(std_root_missing)?;
     Ok(find(&Path::new(&root).join("c"))?.map_or_else(Vec::new, |m| m.libraries))
