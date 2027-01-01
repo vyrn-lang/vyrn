@@ -94,8 +94,7 @@ mod sys {
 mod sys {
     pub type Count = u32;
 
-    // Spelled as `windows-sys` spells it (`libraries_loaded_when_used` in build.rs).
-    #[link(name = "ws2_32.dll", kind = "raw-dylib", modifiers = "+verbatim")]
+    #[link(name = "ws2_32")]
     extern "system" {
         #[link_name = "WSAPoll"]
         pub fn poll(watched: *mut super::Watch, n: Count, ms: i32) -> i32;
