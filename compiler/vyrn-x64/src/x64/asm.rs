@@ -520,6 +520,7 @@ impl Target for Asm {
     const FILL: u8 = 0xCC;
     /// The call is relative to its end.
     const ELF: (u16, u64, i64) = (62, 4, -4);
+    const FUSED: bool = false;
     const BOTH: bool = true;
     const PAGE: u64 = 4096;
 
@@ -797,6 +798,10 @@ impl Target for Asm {
             self.mov(size, to, a);
         }
         self.imul(size, to, b);
+    }
+
+    fn multiply_add(&mut self, _: bool, _: Size, _: Reg, _: Reg, _: Reg, _: Reg) {
+        unreachable!("this processor has no such instruction for whole numbers")
     }
 
     fn multiply_imm(&mut self, size: Size, to: Reg, a: Reg, b: i32) {

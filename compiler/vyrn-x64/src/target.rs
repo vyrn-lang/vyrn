@@ -277,6 +277,8 @@ pub trait Target: Default + Sized {
     /// The number of the processor in an ELF file, and the kind of a call to a symbol there
     /// with what it adds.
     const ELF: (u16, u64, i64);
+    /// Whether one instruction multiplies and adds.
+    const FUSED: bool;
     /// Whether one access takes an index and a distance.
     const BOTH: bool;
     /// What a loader maps at once.
@@ -330,6 +332,8 @@ pub trait Target: Default + Sized {
     fn subtract_from(&mut self, size: Size, to: Reg, a: i32, b: Reg);
     fn multiply(&mut self, size: Size, to: Reg, a: Reg, b: Reg);
     fn multiply_imm(&mut self, size: Size, to: Reg, a: Reg, b: i32);
+    /// `to = c + a * b`, or `c - a * b`. Only asked for if [`Target::FUSED`].
+    fn multiply_add(&mut self, sub: bool, size: Size, to: Reg, a: Reg, b: Reg, c: Reg);
     /// `to = base + (index << by)`.
     fn scaled(&mut self, size: Size, to: Reg, base: Reg, index: Reg, by: u8);
     /// Leaves in the flags how `a` compares with `b`.

@@ -247,17 +247,6 @@ impl Asm {
         self.three(0x1A80_0000 | condition(cond) << 12, size, to, a, b);
     }
 
-    /// `to = c + a * b`, or `c - a * b`.
-    pub fn multiply_add(&mut self, sub: bool, size: Size, to: Reg, a: Reg, b: Reg, c: Reg) {
-        self.three(
-            0x1B00_0000 | u32::from(sub) << 15 | r(c) << 10,
-            size,
-            to,
-            a,
-            b,
-        );
-    }
-
     /// The upper half of a product of 64 bits.
     pub fn high(&mut self, signed: bool, to: Reg, a: Reg, b: Reg) {
         self.three(
@@ -464,6 +453,7 @@ impl Target for Asm {
     const FILL: u8 = 0;
     const ELF: (u16, u64, i64) = (183, 283, 0);
     /// The largest page a kernel for this processor uses.
+    const FUSED: bool = true;
     const BOTH: bool = false;
     const PAGE: u64 = 1 << 16;
 
@@ -692,6 +682,16 @@ impl Target for Asm {
 
     fn multiply(&mut self, size: Size, to: Reg, a: Reg, b: Reg) {
         self.multiply_add(false, size, to, a, b, ZERO);
+    }
+
+    fn multiply_add(&mut self, sub: bool, size: Size, to: Reg, a: Reg, b: Reg, c: Reg) {
+        self.three(
+            0x1B00_0000 | u32::from(sub) << 15 | r(c) << 10,
+            size,
+            to,
+            a,
+            b,
+        );
     }
 
     fn multiply_imm(&mut self, size: Size, to: Reg, a: Reg, b: i32) {

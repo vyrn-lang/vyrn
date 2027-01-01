@@ -371,6 +371,9 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
             Operator::Br { relative_depth } if g.turn(&ops, *relative_depth)? => continue,
             Operator::I32Shl | Operator::I64Shl | Operator::I32Mul | Operator::I64Mul => {
                 done = g.scaled(&ops, at)?;
+                if done == at && T::FUSED {
+                    done = g.fused(&ops, at)?;
+                }
                 if done > at {
                     continue;
                 }
@@ -777,6 +780,34 @@ impl<T: Target> Gen<'_, '_, T> {
         self.done(b, to);
         self.push(to, ty);
         Ok(past)
+    }
+
+    /// Writes `c + a * b` or `c - a * b`, whose product is at `at`, as one instruction. Gives
+    /// the place after it, or `at` if the code there is something else.
+    fn fused(&mut self, ops: &[Operator], at: usize) -> Result<usize, String> {
+        use Operator as O;
+        let simple = |v: &Value| matches!(v.at, At::Const(c) if c.count_ones() <= 1);
+        let sub = match (&ops[at], ops.get(at + 1)) {
+            (O::I32Mul, Some(O::I32Add)) | (O::I64Mul, Some(O::I64Add)) => false,
+            (O::I32Mul, Some(O::I32Sub)) | (O::I64Mul, Some(O::I64Sub)) => true,
+            _ => return Ok(at),
+        };
+        let [.., c, a, b] = self.stack[..] else {
+            return Ok(at);
+        };
+        if matches!(c.at, At::Const(_)) || simple(&a) || simple(&b) {
+            return Ok(at);
+        }
+        self.hint_for(ops.get(at + 2));
+        self.stack.truncate(self.stack.len() - 3);
+        let [b, a, r] = [b, a, c].map(|v| self.int(v));
+        let to = self.result(Some(r));
+        self.a.multiply_add(sub, size(c.ty), to, a, b, r);
+        for r in [r, a, b] {
+            self.done(r, to);
+        }
+        self.push(to, c.ty);
+        Ok(at + 2)
     }
 
     // The registers of values.
@@ -1946,9 +1977,7 @@ impl<T: Target> Gen<'_, '_, T> {
             O::GlobalGet {
                 global_index: MEMORY,
             } => {
-                let to = self.result(None);
-                self.a.mov(Size::B8, to, T::MEMORY);
-                self.push(to, ValType::I64);
+                self.push(T::MEMORY, ValType::I64);
             }
             O::GlobalGet { global_index } => {
                 let ty = self.m.globals[*global_index as usize].ty;
