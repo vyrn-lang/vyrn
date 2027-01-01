@@ -1,0 +1,124 @@
+// A program that only asks how many items an array has makes no array: the code that would
+// make it counts. The line above each function says how many calls and arrays the built
+// program still makes in it, which `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+// 0 left: the items that pass are counted.
+fn passing(xs: Array<Int64>) -> Int64 {
+    return xs.filter(x -> x > 2).length
+}
+
+// 0 left: no text is copied either.
+fn longWords(ws: Array<String>) -> Int64 {
+    return ws.filter(w -> w.byteLength > 1).length
+}
+
+// 0 left: the array may have a name.
+fn named(xs: Array<Int64>) -> Int64 {
+    let ys = xs.map(x -> x * 2)
+    return ys.length
+}
+
+// 0 left: a chain counts once.
+fn chained(xs: Array<Int64>) -> Int64 {
+    return xs.map(x -> x * 2).filter(x -> x > 4).length
+}
+
+// 2 left: the code of `lines` is long, so it stays a call.
+fn sameLines(a: String, b: String) -> Bool {
+    return a.lines().length == b.lines().length
+}
+
+// 0 left: a loop with its own rules counts too.
+fn halvings(n: Int64) -> Int64 {
+    let mut out: Array<String> = []
+    let mut i = n
+    while i > 0 {
+        out.push("\{i}")
+        i = i / 2
+    }
+    return out.length
+}
+
+// 0 left: each place that asks gets the one count.
+fn askedOften(xs: Array<Int64>, twice: Bool) -> Int64 {
+    let ys = xs.filter(x -> x > 1)
+    if twice {
+        return ys.length * 2
+    }
+    return ys.length + ys.length * 10
+}
+
+// 0 left: what the loop prints stays.
+fn told(xs: Array<Int64>) -> Int64 {
+    let mut out: Array<Int64> = []
+    for x in xs {
+        print("making \{x}")
+        out.push(x)
+    }
+    return out.length
+}
+
+// 0 left: a division by zero still stops the program.
+fn shares(xs: Array<Int64>) -> Int64 {
+    return xs.map(x -> 60 / x).length
+}
+
+// 1 left: an item is read as well.
+fn firstAndCount(xs: Array<Int64>) -> Int64 {
+    let ys = xs.map(x -> x + 1)
+    return ys.length + ys[0]
+}
+
+// 1 left: the loop that makes the array asks its length.
+fn atMostTwo(xs: Array<Int64>) -> Int64 {
+    let mut out: Array<Int64> = []
+    for x in xs {
+        if out.length < 2 {
+            out.push(x)
+        }
+    }
+    return out.length
+}
+
+// 1 left: the array grows after it was asked.
+fn askedThenGrown(xs: Array<Int64>) -> Int64 {
+    let mut out: Array<Int64> = []
+    for x in xs {
+        out.push(x)
+    }
+    let n = out.length
+    out.push(n)
+    return n * 10 + out.length
+}
+
+// 1 left: a loop asks it at each turn.
+fn askedByALoop(xs: Array<Int64>) -> Int64 {
+    let ys = xs.filter(x -> x > 1)
+    let mut n = 0
+    for i in 0..3 {
+        n = n + ys.length * i
+    }
+    return n
+}
+
+fn main() -> Int64 {
+    let xs = [1, 5, 3, 8]
+    let ws = ["a", "bb\{xs.length}", "", "cde"]
+    print(passing(xs))
+    print(longWords(ws))
+    print(named(xs))
+    print(chained(xs))
+    print(sameLines("one\ntwo", "three\nfour"))
+    print(halvings(20))
+    print(askedOften(xs, true))
+    print(askedOften(xs, false))
+    print(told(xs))
+    print(shares(xs))
+    print(firstAndCount(xs))
+    print(atMostTwo(xs))
+    print(askedThenGrown(xs))
+    print(askedByALoop(xs))
+    return 0
+}

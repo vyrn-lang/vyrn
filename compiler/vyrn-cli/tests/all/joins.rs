@@ -90,6 +90,11 @@ fn a_loop_that_stops_early_joins_the_code_that_makes_its_array() {
 }
 
 #[test]
+fn an_array_that_is_only_counted_is_not_made() {
+    check("examples/joinedcounts.vyrn", 13);
+}
+
+#[test]
 fn a_copy_that_is_only_read_is_not_made() {
     let (source, dump) = lowered("examples/readinplace.vyrn");
     counts(&source, &dump, &COPIES.map(String::from), 23);

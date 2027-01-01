@@ -454,6 +454,13 @@ of numbers and `Bool`s there: a path that keeps no answer would have no value to
 The two loops stay if the answer is a text, for example. They also stay if the `return`
 stands in a loop inside the turn, or if the reader takes its items with `consume`.
 
+A body that only asks an array's `length` needs no array either. The pass reads the
+question as a loop that adds one for each item, so `xs.filter(p).length` counts in the
+loop that would push. Each row that asks gets that one count. The array stays if the code
+that makes it asks the length too, or if a row reads an item. A call also stays if its
+body has more than 32 rows from the array on, as `split` has: a count would save the
+array alone, and a copy of the body costs more code than that is worth.
+
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
 
@@ -469,7 +476,8 @@ pass reads, so two builds of one source are the same.
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`,
-`examples/joinedmaps.vyrn` and `examples/joinedexits.vyrn` say of each function what stays.
+`examples/joinedmaps.vyrn`, `examples/joinedexits.vyrn` and
+`examples/joinedcounts.vyrn` say of each function what stays.
 
 ### Copies read in place
 
