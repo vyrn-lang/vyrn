@@ -125,6 +125,8 @@ group arms = Match
 group declarations = Module Impl Protocol Contract OwnBody
 // A clause of a head has a line of its own once the head takes several, as a `where` has.
 group clauses = Effects
+// The steps of a body that holds each at most once, in this order.
+group steps = DStart DField DStop DFinish DApart
 
 // ---------------------------------------------------------------- tokens
 
@@ -326,7 +328,12 @@ PTheorem = &('theorem' ident) 'theorem' DeclName TypeBinder? Params 'where' +nos
 // fold stops early with the value so far; what it finishes with; and, for a
 // member that compares two values, what two different variants give, from
 // their indexes.
-PDerive = &('derive' ident) 'derive' Ident '{' 'start' DBinders? '=>' Expr 'field' DBinders '=>' Expr ('stop' 'if' Expr)? ('finish' DBinders? '=>' Expr)? ('apart' DBinders? '=>' Expr)? '}' ';'?
+PDerive = &('derive' ident) 'derive' Ident '{' DStart DField DStop? DFinish? DApart? '}' ';'?
+DStart = 'start' DBinders? '=>' Expr
+DField = 'field' DBinders '=>' Expr
+DStop = 'stop' 'if' Expr
+DFinish = 'finish' DBinders? '=>' Expr
+DApart = 'apart' DBinders? '=>' Expr
 DBinders = '(' Ident (',' Ident)* ')'
 // An operator the language writes and the call of the protocol's member it is.
 POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?

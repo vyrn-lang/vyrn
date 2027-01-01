@@ -1680,41 +1680,99 @@ impl Recognizer<'_> {
                 && (me.word("derive") || (me.committed(p0) && me.expected("\"derive\"")?))
                 && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
-                && (me.word("start") || (me.committed(p0) && me.expected("\"start\"")?))
-                && ({ let _ = me._d_binders()?; true })
-                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
-                && (me.word("field") || (me.committed(p0) && me.expected("\"field\"")?))
-                && (me._d_binders()? || (me.committed(p0) && me.expected("LParen")?))
-                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.word("stop")
-                    && (me.eat(&Tok::If) || (me.committed(p0) && me.expected("If")?))
-                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
-                || { me.back(p0); false }
-            }); true })
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.word("finish")
-                    && ({ let _ = me._d_binders()?; true })
-                    && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
-                || { me.back(p0); false }
-            }); true })
-                && ({ let _ = ({
-                let p0 = me.save();
-                (me.word("apart")
-                    && ({ let _ = me._d_binders()?; true })
-                    && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                    && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
-                || { me.back(p0); false }
-            }); true })
+                && (me._d_start()? || (me.committed(p0) && me.expected("\"start\"")?))
+                && (me._d_field()? || (me.committed(p0) && me.expected("\"field\"")?))
+                && ({ let _ = me._d_stop()?; true })
+                && ({ let _ = me._d_finish()?; true })
+                && ({ let _ = me._d_apart()?; true })
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?))
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
         });
+        Ok(hit)
+    }
+
+    fn _d_start(&mut self) -> R {
+        let me = self;
+        let from = me.cur;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("start")
+                && ({ let _ = me._d_binders()?; true })
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
+        if hit {
+            me.laid(Form::Whole, Group::DStart, from);
+        }
+        Ok(hit)
+    }
+
+    fn _d_field(&mut self) -> R {
+        let me = self;
+        let from = me.cur;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("field")
+                && (me._d_binders()? || (me.committed(p0) && me.expected("LParen")?))
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
+        if hit {
+            me.laid(Form::Whole, Group::DField, from);
+        }
+        Ok(hit)
+    }
+
+    fn _d_stop(&mut self) -> R {
+        let me = self;
+        let from = me.cur;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("stop")
+                && (me.eat(&Tok::If) || (me.committed(p0) && me.expected("If")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
+        if hit {
+            me.laid(Form::Whole, Group::DStop, from);
+        }
+        Ok(hit)
+    }
+
+    fn _d_finish(&mut self) -> R {
+        let me = self;
+        let from = me.cur;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("finish")
+                && ({ let _ = me._d_binders()?; true })
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
+        if hit {
+            me.laid(Form::Whole, Group::DFinish, from);
+        }
+        Ok(hit)
+    }
+
+    fn _d_apart(&mut self) -> R {
+        let me = self;
+        let from = me.cur;
+        let hit = ({
+            let p0 = me.save();
+            (me.word("apart")
+                && ({ let _ = me._d_binders()?; true })
+                && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
+                && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
+            || { me.back(p0); false }
+        });
+        if hit {
+            me.laid(Form::Whole, Group::DApart, from);
+        }
         Ok(hit)
     }
 
@@ -4408,7 +4466,12 @@ pub enum Group {
     CAtom,
     CFn,
     Contract,
+    DApart,
     DBinders,
+    DField,
+    DFinish,
+    DStart,
+    DStop,
     DeclBinder,
     DottedType,
     Effects,
@@ -4461,6 +4524,7 @@ impl Group {
             Group::Match => "arms",
             Group::Module | Group::Impl | Group::Protocol | Group::Contract | Group::OwnBody => "declarations",
             Group::Effects => "clauses",
+            Group::DStart | Group::DField | Group::DStop | Group::DFinish | Group::DApart => "steps",
             _ => "",
         }
     }

@@ -399,6 +399,22 @@ fn compute_roles(text: &Text) -> Vec<Roles> {
             _ => {}
         }
     }
+    // A declaration starts with a word and no value, so a sign after it has one operand:
+    // `operator -a => ..`.
+    for l in
+        (text.laid.iter()).filter(|l| l.form == Form::Item && l.group.called() == "declarations")
+    {
+        let next = (l.from as usize..text.tokens.len())
+            .find(|&t| {
+                text.at
+                    .get(t)
+                    .is_some_and(|&i| text.tok(i as usize).is_some())
+            })
+            .and_then(|t| text.at.get(t + 1));
+        if let Some(&i) = next {
+            roles[i as usize].unary_minus |= text.tok(i as usize) == Some(&Tok::Minus);
+        }
+    }
     // A type the grammar reads settles its brackets, however the source spaces them.
     for l in text
         .laid
@@ -642,6 +658,53 @@ mod tests {
             ),
             "export to \"./a\", \"./b\" fn sum(\n    a: Int64,\n) -> Int64 {\n    return a\n}\n"
         );
+    }
+
+    #[test]
+    fn a_protocol_lays_out_its_types_and_the_steps_of_a_derive() {
+        let src = "protocol Neg {\n    type Output = Self\n    fn neg(self) -> Output\n    operator -a => a.neg()\n}\n";
+        assert_eq!(by("{}", src), src);
+        let steps = "protocol Same {\n    derive eq {\n        start => true\n        field(same, x, y) => x == y\n        stop if !same\n        apart => false\n    }\n}\n";
+        assert_eq!(by("{}", steps), steps);
+    }
+
+    #[test]
+    fn a_file_closed_to_others_lays_out_its_declarations() {
+        let src = "export module to \"./a\"\n\nfn m() {\n    f()\n}\n\nfn n() {\n    f()\n}\n";
+        assert_eq!(by("{}", src), src);
+    }
+
+    #[test]
+    fn a_blank_line_goes_around_tall_declarations_only() {
+        let src = "impl Iterate for Ring {\n    fn size(self) -> Int64 { return 1 }\n    fn last(self) -> Int64 { return 2 }\n}\n\nfn m() {\n    f()\n}\n";
+        assert_eq!(by("{}", src), src);
+    }
+
+    #[test]
+    fn the_branches_of_an_if_break_together() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30}"#,
+                "fn m() {\n    let x = a + (if b > 1 { c } else { longer + d })\n}\n"
+            ),
+            "fn m() {\n    let x = a + (if b > 1 {\n        c\n    } else {\n        longer + d\n    })\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_range_and_a_type_parameter_stay_on_one_line() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 44}"#,
+                "fn m<S: Speaks + Counts>(db: S, query: Query) {\n    f()\n}\n"
+            ),
+            "fn m<S: Speaks + Counts>(\n    db: S,\n    query: Query,\n) {\n    f()\n}\n"
+        );
+        let all = by(
+            r#"{"lineWidth": 40}"#,
+            "fn m() -> Bool {\n    return all(k in xs.length - 1..ys.length, xs[k] == 0)\n}\n",
+        );
+        assert!(all.contains("k in xs.length - 1..ys.length,\n"), "{all}");
     }
 
     #[test]

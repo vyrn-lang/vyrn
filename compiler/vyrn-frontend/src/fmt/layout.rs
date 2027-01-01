@@ -216,6 +216,9 @@ impl Lay<'_> {
         let item = |t: u32| text.at.get(t as usize).copied().unwrap_or(n) as usize;
         // The items each `many` holds, taken from the end: an inner list closes first.
         let mut firsts: Vec<(Group, usize)> = Vec::new();
+        // The items of each brace so far, and where its last `many` stopped: a brace may
+        // hold more than one.
+        let mut bodies: Vec<(usize, usize, Vec<usize>)> = Vec::new();
         let (mut elements, mut after) = (Vec::new(), Vec::new());
         for l in &text.laid {
             let (from, to) = (item(l.from), item(l.to));
@@ -228,8 +231,11 @@ impl Lay<'_> {
                 }
                 Form::Unread => (from..to).for_each(|i| self.unread[i] = true),
                 Form::Whole => {
-                    if from < self.items.len() && l.group.called() == "clauses" {
-                        self.clause[from] = true;
+                    if from < self.items.len() {
+                        match l.group.called() {
+                            "clauses" => self.clause[from] = true,
+                            _ => self.step(from, l.group),
+                        }
                     }
                 }
                 Form::Element => elements.push(from),
@@ -258,25 +264,27 @@ impl Lay<'_> {
                         .map(|(_, f)| f)
                         .filter(|&f| !dropped.get(f).copied().unwrap_or(false))
                         .collect();
-                    let open = self
-                        .prev(from)
-                        .filter(|&o| self.is(o, &Tok::LBrace) && self.pair[o] as usize == to);
+                    while bodies.last().is_some_and(|b| b.0 > from || b.1 < from) {
+                        bodies.pop();
+                    }
+                    let goes_on = bodies.last().is_some_and(|b| b.1 == from);
+                    let opens = self.prev(from).filter(|&o| self.is(o, &Tok::LBrace));
                     for &f in &mine {
                         self.starts[f] = true;
                         self.whole[f] = true;
                     }
-                    if let Some(o) = open {
-                        if from < to {
+                    if goes_on || opens.is_some_and(|o| self.pair[o] != NONE) {
+                        let (o, mut all) = match goes_on {
+                            true => bodies.pop().map(|b| (b.0, b.2)).unwrap_or_default(),
+                            false => (opens.unwrap_or_default(), Vec::new()),
+                        };
+                        all.extend(mine);
+                        if !all.is_empty() {
                             self.body[o] = Some(l.group);
-                            let docs = mine.iter().any(|&f| self.tok(f).is_none());
-                            // A body the author opened stays open in every style.
-                            let open = (self.items.get(o + 1))
-                                .is_some_and(|i| i.line > self.items[o].end_line);
-                            if mine.len() > usize::from(self.style.short_bodies) || docs || open {
-                                self.explode(o, &mine);
-                            }
+                            self.fill_body(o, &all);
                         }
-                    } else if l.from > 0 {
+                        bodies.push((o, to, all));
+                    } else if !declares(l.group) {
                         mine.iter().for_each(|&f| self.soft[f] = true);
                     } else {
                         for &f in &mine {
@@ -384,6 +392,27 @@ impl Lay<'_> {
             } else if self.closes(i) && stack.len() > 1 {
                 stack.pop();
             }
+        }
+    }
+
+    /// Gives each of the items `firsts` of the body `o` opens a line, where the body holds
+    /// more than one line may or the author opened it.
+    fn fill_body(&mut self, o: usize, firsts: &[usize]) {
+        let docs = firsts.iter().any(|&f| self.tok(f).is_none());
+        // A body the author opened stays open in every style.
+        let open = (self.items.get(o + 1)).is_some_and(|i| i.line > self.items[o].end_line);
+        if firsts.len() > usize::from(self.style.short_bodies) || docs || open {
+            self.explode(o, firsts);
+        }
+    }
+
+    /// Starts one of the steps a brace holds in a fixed order at `i`.
+    fn step(&mut self, i: usize, group: Group) {
+        let o = self.within[i];
+        if o != NONE {
+            self.starts[i] = true;
+            self.body[o as usize] = Some(group);
+            self.explode(o as usize, &[i]);
         }
     }
 
@@ -573,7 +602,9 @@ impl Lay<'_> {
             for i in s..e {
                 if self.opens(i) {
                     // A body belongs to its statement, not to the last line of the head.
-                    let body = self.is(i, &Tok::LBrace) && self.leads(i, s);
+                    // The branch after a `}` stands where that one does.
+                    let branch = self.is(s, &Tok::RBrace) && self.within[s] == self.within[i];
+                    let body = self.is(i, &Tok::LBrace) && !branch && self.leads(i, s);
                     self.sits[i] = if body { self.base(i) } else { depth };
                 }
             }
@@ -640,6 +671,7 @@ impl Lay<'_> {
         let level = recognizer::operator_level(self.tok(i)?)?;
         let binary = self.space[i]
             && !self.starts[i]
+            && !self.angled[i]
             && self
                 .prev(i)
                 .and_then(|p| self.tok(p))
@@ -978,8 +1010,9 @@ impl Lay<'_> {
             .collect();
         // The branches of an `if` that is a value.
         let els = here.iter().any(|&i| self.is(i, &Tok::Else));
-        let chain: Vec<usize> = (groups.iter().copied())
+        let chain: Vec<usize> = (here.iter().copied())
             .filter(|&g| self.is(g, &Tok::LBrace) && self.group[g].is_none())
+            .filter(|&g| self.pair[g] != NONE && !self.broken(g))
             .collect();
         let head = |lay: &Self, i: usize| {
             els && chain.iter().any(|&b| {
@@ -997,7 +1030,10 @@ impl Lay<'_> {
         let sums = here
             .iter()
             .any(|&i| i > s && self.level(i).is_some_and(|l| l > 4));
+        // The ends of a range stay on one line.
+        let ranged = here.iter().any(|&i| self.is(i, &Tok::DotDot));
         let loose = loose.filter(|&(l, _)| !compares(l) || sums);
+        let loose = loose.filter(|&(l, _)| l < 3 || !ranged);
         let whole = self.measure(s, e, 0);
         let size = |lay: &Self, g: usize| lay.measure(g, (lay.pair[g] as usize).min(e), 0);
         let big = (groups.iter().copied()).max_by_key(|&g| size(self, g));
@@ -1021,7 +1057,7 @@ impl Lay<'_> {
             return true;
         }
         // A chain of calls.
-        let links: Vec<usize> = (here.iter().copied())
+        let mut links: Vec<usize> = (here.iter().copied())
             .filter(|&i| {
                 i > s
                     && self.link[i]
@@ -1031,6 +1067,12 @@ impl Lay<'_> {
             })
             .collect();
         if links.len() >= 2 && !(most && links.len() < 3) {
+            // The first call of a lone name stays beside it: `Response.text(..)`.
+            let head = links[0] - 1;
+            let named = head == s || self.space[head] || self.opens(head - 1);
+            if named && matches!(self.tok(head), Some(Tok::Ident(_) | Tok::Vself)) {
+                links.remove(0);
+            }
             links.iter().for_each(|&i| self.brk(i));
             return true;
         }
@@ -1148,6 +1190,17 @@ impl Lay<'_> {
                 .is_some_and(super::is_value_end);
         if self.is(g, &Tok::LParen) && !called && self.group[g].is_none() {
             let c = (self.pair[g] as usize).min(self.items.len());
+            // An `if` in brackets breaks in its branches, not in what it asks.
+            let branches: Vec<usize> = match self.is(g + 1, &Tok::If) {
+                true => (g + 2..c)
+                    .filter(|&i| self.within[i] as usize == g && self.is(i, &Tok::LBrace))
+                    .collect(),
+                false => Vec::new(),
+            };
+            if !branches.is_empty() {
+                branches.iter().for_each(|&b| self.open_up(b));
+                return;
+            }
             let loosest = (g + 2..c)
                 .filter(|&i| self.within[i] as usize == g)
                 .filter_map(|i| Some((self.level(i)?, i)))
@@ -1223,7 +1276,7 @@ impl Lay<'_> {
         let home = self.within[i];
         (i + 1..self.items.len())
             .find(|&j| {
-                self.within[j] == home && (self.whole[j] || self.closes(j) && self.pair[j] == home)
+                self.within[j] == home && self.whole[j] || home != NONE && self.pair[j] == home
             })
             .unwrap_or(self.items.len())
     }
