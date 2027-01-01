@@ -938,10 +938,10 @@ enum Node {
 /// the derivatives of a term finite (Brzozowski 1964, with the Boolean operators).
 struct Terms {
     nodes: Vec<Node>,
-    ids: std::collections::HashMap<Node, T>,
+    ids: crate::hash::QuickMap<Node, T>,
     /// The members of every list, and each list by its members.
     lists: Vec<T>,
-    list_ids: std::collections::HashMap<Vec<T>, List>,
+    list_ids: crate::hash::QuickMap<Vec<T>, List>,
     /// Emptied buffers to build a list in, so a derivative that finds its list
     /// interned allocates nothing.
     spare: Vec<Vec<T>>,
@@ -954,11 +954,11 @@ struct Terms {
     bodies: Vec<T>,
     /// Each context: the components of a state, one per body.
     contexts: Vec<Vec<T>>,
-    context_ids: std::collections::HashMap<Vec<T>, u32>,
+    context_ids: crate::hash::QuickMap<Vec<T>, u32>,
     /// The derivative of a term by a byte that stands for its run, in a context.
-    derived: std::collections::HashMap<(T, u8, u32), T>,
+    derived: crate::hash::QuickMap<(T, u8, u32), T>,
     /// The condition on the rest under which a term matches the empty span here.
-    conditions: std::collections::HashMap<(T, u32), T>,
+    conditions: crate::hash::QuickMap<(T, u32), T>,
 }
 
 impl Terms {
@@ -1743,8 +1743,8 @@ pub fn contains(sup: &Dfa, sub: &Dfa) -> Result<(), String> {
 /// Product of two DFAs; `accept` combines the two acceptance bits. Only
 /// reachable pairs become states.
 fn product(a: &Dfa, b: &Dfa, accept: impl Fn(bool, bool) -> bool) -> Dfa {
-    use std::collections::HashMap;
-    let mut index: HashMap<(usize, usize), u32> = HashMap::new();
+    use crate::hash::QuickMap;
+    let mut index: QuickMap<(usize, usize), u32> = QuickMap::default();
     let mut work: Vec<(usize, usize)> = Vec::new();
     let start_pair = (a.start as usize, b.start as usize);
     index.insert(start_pair, 0);
@@ -1846,8 +1846,8 @@ impl GenNfa {
                 continue;
             }
             // One class per target state.
-            let mut by_target: std::collections::HashMap<usize, ByteClass> =
-                std::collections::HashMap::new();
+            let mut by_target: crate::hash::QuickMap<usize, ByteClass> =
+                crate::hash::QuickMap::default();
             for b in 0..256usize {
                 let t = dfa.table[s * 256 + b] as usize;
                 if Some(t) == dead {
@@ -1890,8 +1890,8 @@ impl GenNfa {
 
     /// Subset-constructs the DFA of this NFA from `start` to its single `accept`.
     fn to_dfa(&self, start: usize, accept: usize) -> Dfa {
-        use std::collections::HashMap;
-        let mut index: HashMap<Vec<usize>, u32> = HashMap::new();
+        use crate::hash::QuickMap;
+        let mut index: QuickMap<Vec<usize>, u32> = QuickMap::default();
         let mut sets: Vec<Vec<usize>> = Vec::new();
         let mut table: Vec<u32> = Vec::new();
         let mut accepting: Vec<bool> = Vec::new();
@@ -2028,7 +2028,7 @@ fn compile_uncached(pattern: &str) -> Result<Dfa, Refusal> {
         .collect();
     let mut terms = Terms::new();
     let start = (terms.of(&re), terms.first_context());
-    let mut number = std::collections::HashMap::from([(start, 0u32)]);
+    let mut number = crate::hash::QuickMap::from_iter([(start, 0u32)]);
     let mut states = vec![start];
     let mut table: Vec<u32> = Vec::new();
     let mut accepting = Vec::new();
@@ -2078,14 +2078,14 @@ fn compile_uncached(pattern: &str) -> Result<Dfa, Refusal> {
 /// ponytail: Moore's refinement, O(rounds x states x runs) with at most one round per
 /// state; Hopcroft's O(runs x states x log states) if a pattern ever needs it.
 fn minimal(dfa: &Dfa, firsts: &[u8]) -> Dfa {
-    use std::collections::HashMap;
+    use crate::hash::QuickMap;
     let n = dfa.num_states();
     let step = |s: usize, b: u8| dfa.table[s * 256 + usize::from(b)] as usize;
     // Each round splits a block or ends: the count of blocks rises to at most `n`.
     let mut block: Vec<u32> = dfa.accepting.iter().map(|&a| u32::from(a)).collect();
     let mut count = 0;
     loop {
-        let mut ids: HashMap<Vec<u32>, u32> = HashMap::new();
+        let mut ids: QuickMap<Vec<u32>, u32> = QuickMap::default();
         let next: Vec<u32> = (0..n)
             .map(|s| {
                 let key: Vec<u32> = std::iter::once(block[s])

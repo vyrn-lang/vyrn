@@ -396,7 +396,7 @@ pub fn writes(
 /// counting only `modify` write points. The judgment ends every borrow of the
 /// place there. A field beside it is another place.
 pub fn modifies(ss: &[St], on: Root, path: &str, names: &[NameInfo]) -> bool {
-    walk_writes(ss, on, path, names, None, &StateCallees::new(), true)
+    walk_writes(ss, on, path, names, None, &StateCallees::default(), true)
 }
 
 /// Whether a row of `ss` hands anything to a `modify` parameter.

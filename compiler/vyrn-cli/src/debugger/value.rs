@@ -1,10 +1,10 @@
 //! Reads a value of a stopped program out of its memory, by the type's layout
 //! ([`vyrn_frontend::layout`]), and writes it as Vyrn source spells it.
 
-use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
 use vyrn_frontend::ast::{positional, Head, Intrinsic, Spellings, Type, TypeDecl};
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::layout::{array_block, in_layout_order, payload_words, shape_of, Leaf, Shape};
 use vyrn_frontend::prelude::layouts::{array, bounded_array, map};
 use vyrn_frontend::types::{represented, resolve, resolved};
@@ -72,7 +72,7 @@ pub struct View<'a> {
     pub memory: &'a [u8],
     /// The text of a value ends with `…` once it is this long.
     pub most: usize,
-    pub types: &'a HashMap<String, TypeDecl>,
+    pub types: &'a QuickMap<String, TypeDecl>,
     pub spellings: &'a Spellings,
 }
 

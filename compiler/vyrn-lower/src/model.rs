@@ -26,8 +26,9 @@
 //! held [`ExprId`] never outlives its query.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{BinOp, Field, FnId, NodeId, Type, TypeDecl, UnOp};
 use vyrn_frontend::core::check::{
@@ -91,7 +92,7 @@ pub const REGHOSTS: usize = 48;
 pub const INNER: usize = 2;
 
 /// The program's type declarations, by name.
-pub type Types = HashMap<String, TypeDecl>;
+pub type Types = QuickMap<String, TypeDecl>;
 
 /// Why a type argument leaves a declaration outside the model.
 const OUTSIDE: &str = "a declaration whose type arguments the model cannot substitute";

@@ -11,7 +11,7 @@
 //! is a checked `u32`: a wrapped size would pass every later bound, so [`fits`]
 //! refuses it.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 use std::sync::OnceLock;
 
 use crate::ast::{EnumVariant, Field, Head, Intrinsic, Type, TypeDecl};
@@ -156,7 +156,7 @@ pub fn bytes_of(ty: &Type, types: &dyn Decls) -> Option<u32> {
     if ty.is_numeric() {
         return Some(shape_of(ty, types).layout().ok()?.size);
     }
-    Some(measured(ty, types, &mut HashMap::new(), 0)?.size)
+    Some(measured(ty, types, &mut QuickMap::default(), 0)?.size)
 }
 
 /// The size and alignment of `ty`, each type inside it measured once: `known` is what
@@ -164,7 +164,7 @@ pub fn bytes_of(ty: &Type, types: &dyn Decls) -> Option<u32> {
 fn measured(
     ty: &Type,
     types: &dyn Decls,
-    known: &mut HashMap<Type, Option<Layout>>,
+    known: &mut QuickMap<Type, Option<Layout>>,
     depth: u32,
 ) -> Option<Layout> {
     if let Some(l) = known.get(ty) {
@@ -549,7 +549,7 @@ fn sum_variants(ty: &Type) -> Option<Vec<String>> {
 /// [`Rung::Identity`]. Equal shapes are one representation, so the rungs that
 /// move bytes unchanged test shape equality. Every vector shares `V128`:
 /// the checker, not this plan, keeps a `Simd<Float32, 4>` out of a `Simd<Float64, 2>`.
-pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {
+pub fn coerce_plan(from: &Type, to: &Type, types: &QuickMap<String, TypeDecl>) -> Rung {
     let (rf, rt) = (resolved(from, types), resolved(to, types));
     // Integers compare by resolved spelling: `Int` and `Int64` are one type,
     // and that pair needs no rung.
@@ -649,7 +649,7 @@ mod tests {
     /// layout arithmetic has to disagree with numbers a person wrote down.
     #[test]
     fn each_runtime_shape_has_the_layout_written_down() {
-        let types: HashMap<String, TypeDecl> = HashMap::new();
+        let types: QuickMap<String, TypeDecl> = QuickMap::default();
         let rec = |fs: &[Type]| {
             Type::Record(
                 fs.iter()
@@ -752,7 +752,7 @@ mod tests {
     /// Two record types with one field set lay their fields out in one order.
     #[test]
     fn a_record_layout_ignores_the_declared_field_order() {
-        let types = HashMap::new();
+        let types = QuickMap::default();
         let f = |name: &str, ty: Type| Field {
             name: name.into(),
             ty,
@@ -779,7 +779,7 @@ mod tests {
     /// pass the frame limit as needing no bytes.
     #[test]
     fn a_shape_past_four_gigabytes_is_refused_rather_than_wrapped() {
-        let types = HashMap::new();
+        let types = QuickMap::default();
         let i64s = |n| Type::inline(Intrinsic::ArrayN, Type::Int, n);
         let byte = Type::IntN {
             bits: 8,
@@ -865,7 +865,7 @@ mod tests {
             Type::Never,
             Type::Err,
             Type::Order(Box::new(
-                crate::order::Order::asc(Type::Int, &[], &HashMap::<String, TypeDecl>::new())
+                crate::order::Order::asc(Type::Int, &[], &QuickMap::<String, TypeDecl>::new())
                     .expect("an integer orders by its value"),
             )),
             Type::Elem(b(Type::Param("O".into()))),
@@ -939,7 +939,7 @@ mod tests {
     /// is some tree's, so no leaf is dead.
     #[test]
     fn every_type_has_a_padded_layout_and_every_leaf_is_reached() {
-        let types = HashMap::new();
+        let types = QuickMap::default();
         let seeds = layout_seeds();
         // `variant_name` is exhaustive, so a new variant stops this file
         // compiling; `VARIANTS` makes a named but unseeded variant fail the test.
@@ -1006,7 +1006,7 @@ mod tests {
             .expect("parse")
             .type_decls
             .remove(0);
-        let types = HashMap::from([(decl.name.clone(), decl)]);
+        let types = QuickMap::from_iter([(decl.name.clone(), decl)]);
         let nested = (0..12).fold(
             Type::IntN {
                 bits: 8,

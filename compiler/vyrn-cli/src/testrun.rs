@@ -1058,7 +1058,7 @@ fn test_files(paths: &[String]) -> Vec<String> {
         }
         out.extend(modules_under(path).into_iter().filter(|f| declares_test(f)));
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     out.retain(|f| seen.insert(f.clone()));
     out
 }

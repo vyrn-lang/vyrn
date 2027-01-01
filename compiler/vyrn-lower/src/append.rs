@@ -37,9 +37,9 @@ pub fn self_append_spine<'e>(name: &str, value: &'e Expr) -> Option<Vec<&'e Expr
 /// it cannot retain the pointer (the root of a self-append, a `.field` read,
 /// an operand of the interpolation desugar, a tail `return`). Anything else,
 /// including an unknown callee, bans the name.
-pub fn append_candidates(body: &Block) -> std::collections::HashSet<String> {
-    let mut targets = std::collections::HashSet::new();
-    let mut banned = std::collections::HashSet::new();
+pub fn append_candidates(body: &Block) -> vyrn_frontend::hash::QuickSet<String> {
+    let mut targets = vyrn_frontend::hash::QuickSet::default();
+    let mut banned = vyrn_frontend::hash::QuickSet::default();
     scan_append_block(body, &mut targets, &mut banned, false);
     targets.retain(|n| !banned.contains(n));
     targets
@@ -49,8 +49,8 @@ pub fn append_candidates(body: &Block) -> std::collections::HashSet<String> {
 /// capture copies the pointer into a value that outlives the append.
 fn scan_append_block(
     b: &Block,
-    targets: &mut std::collections::HashSet<String>,
-    banned: &mut std::collections::HashSet<String>,
+    targets: &mut vyrn_frontend::hash::QuickSet<String>,
+    banned: &mut vyrn_frontend::hash::QuickSet<String>,
     strict: bool,
 ) {
     for s in &b.stmts {
@@ -123,8 +123,8 @@ fn scan_append_block(
 fn scan_arms(
     scrutinee: &Expr,
     arms: &[MatchArm],
-    targets: &mut std::collections::HashSet<String>,
-    banned: &mut std::collections::HashSet<String>,
+    targets: &mut vyrn_frontend::hash::QuickSet<String>,
+    banned: &mut vyrn_frontend::hash::QuickSet<String>,
     strict: bool,
 ) {
     ban_append_expr(scrutinee, banned, strict);
@@ -137,7 +137,7 @@ fn scan_arms(
 }
 
 /// A position that does not retain its operand: a bare variable there is fine.
-fn ban_append_read(e: &Expr, banned: &mut std::collections::HashSet<String>, strict: bool) {
+fn ban_append_read(e: &Expr, banned: &mut vyrn_frontend::hash::QuickSet<String>, strict: bool) {
     if strict || !matches!(e, Expr::Var { .. }) {
         ban_append_expr(e, banned, strict);
     }
@@ -182,7 +182,7 @@ fn binop_retains_str(op: BinOp) -> bool {
 
 /// Bans every variable `e` mentions in a position that might retain it. The
 /// match is exhaustive so that a new `Expr` variant must be classified.
-fn ban_append_expr(e: &Expr, banned: &mut std::collections::HashSet<String>, strict: bool) {
+fn ban_append_expr(e: &Expr, banned: &mut vyrn_frontend::hash::QuickSet<String>, strict: bool) {
     match e {
         Expr::Var { name, .. } if !banned.contains(name) => {
             banned.insert(name.clone());
@@ -252,9 +252,12 @@ fn ban_append_expr(e: &Expr, banned: &mut std::collections::HashSet<String>, str
         }
         Expr::Lambda { body, .. } => match body {
             LambdaBody::Expr(e) => ban_append_expr(e, banned, true),
-            LambdaBody::Block(b) => {
-                scan_append_block(b, &mut std::collections::HashSet::new(), banned, true)
-            }
+            LambdaBody::Block(b) => scan_append_block(
+                b,
+                &mut vyrn_frontend::hash::QuickSet::default(),
+                banned,
+                true,
+            ),
         },
         Expr::Int(_, _)
         | Expr::Byte(_, _)
@@ -271,15 +274,15 @@ fn ban_append_expr(e: &Expr, banned: &mut std::collections::HashSet<String>, str
 /// A `BTreeSet`, because the direct backend iterates it to reserve a static
 /// address per accumulator; a hash order would make the module differ per run.
 pub fn global_append_candidates(program: &Program) -> std::collections::BTreeSet<String> {
-    let mut targets = std::collections::HashSet::new();
-    let mut banned = std::collections::HashSet::new();
+    let mut targets = vyrn_frontend::hash::QuickSet::default();
+    let mut banned = vyrn_frontend::hash::QuickSet::default();
     let mut one = |body: &Block, params: &[Param]| {
         let (mut t, mut ban) = (
-            std::collections::HashSet::new(),
-            std::collections::HashSet::new(),
+            vyrn_frontend::hash::QuickSet::default(),
+            vyrn_frontend::hash::QuickSet::default(),
         );
         scan_append_block(body, &mut t, &mut ban, false);
-        let mut shadowed: std::collections::HashSet<String> =
+        let mut shadowed: vyrn_frontend::hash::QuickSet<String> =
             params.iter().map(|p| p.name.to_string()).collect();
         bound_names(body, &mut shadowed);
         targets.extend(t.into_iter().filter(|n| !shadowed.contains(n)));
@@ -305,13 +308,13 @@ pub fn global_append_candidates(program: &Program) -> std::collections::BTreeSet
     targets.into_iter().collect()
 }
 
-struct BoundNames<'a>(&'a mut std::collections::HashSet<String>);
+struct BoundNames<'a>(&'a mut vyrn_frontend::hash::QuickSet<String>);
 
 impl BodyVisit<'_> for BoundNames<'_> {
     // The union of every name bound anywhere, not what is in scope where.
     const SCOPED: bool = false;
 
-    fn stmt(&mut self, s: &Stmt, _: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &Stmt, _: &vyrn_frontend::hash::QuickSet<String>) {
         match s {
             Stmt::Let { name, .. } => {
                 self.0.insert(name.clone());
@@ -323,14 +326,14 @@ impl BodyVisit<'_> for BoundNames<'_> {
         }
     }
 
-    fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, _: &vyrn_frontend::hash::QuickSet<String>) -> bool {
         if let Expr::Lambda { params, .. } = e {
             self.0.extend(params.iter().map(|p| p.name.clone()));
         }
         true
     }
 
-    fn arm(&mut self, a: &MatchArm, _: usize, _: &std::collections::HashSet<String>) {
+    fn arm(&mut self, a: &MatchArm, _: usize, _: &vyrn_frontend::hash::QuickSet<String>) {
         let named = a
             .pattern
             .binders()
@@ -342,8 +345,8 @@ impl BodyVisit<'_> for BoundNames<'_> {
 
 /// Every name a block binds anywhere inside it. Over-collecting is safe: an
 /// extra name only costs a global the in-place append path.
-fn bound_names(b: &Block, out: &mut std::collections::HashSet<String>) {
-    let mut locals = std::collections::HashSet::new();
+fn bound_names(b: &Block, out: &mut vyrn_frontend::hash::QuickSet<String>) {
+    let mut locals = vyrn_frontend::hash::QuickSet::default();
     body_block(b, &mut locals, &mut BoundNames(out));
 }
 

@@ -46,7 +46,7 @@ impl<'a> Walk<'a> {
     /// Adds, of each three values an order compares pairwise, that it puts
     /// the outer two in order only by the one between.
     pub(super) fn between(&mut self, reached: &[usize]) {
-        let mut pairs: HashMap<(usize, ExprId, ExprId), usize> = HashMap::new();
+        let mut pairs: QuickMap<(usize, ExprId, ExprId), usize> = QuickMap::default();
         for i in reached {
             if let What::Flag(_, Cond::Rel(k, a, b)) = &self.atoms[*i].1 {
                 if self.typing_of.o.contains(k) {
@@ -216,7 +216,7 @@ impl<'a> Walk<'a> {
             _ => None,
         };
         let mut left = pairs.clone();
-        let mut kinds: HashSet<(bool, usize)> = HashSet::new();
+        let mut kinds: QuickSet<(bool, usize)> = QuickSet::default();
         // Of `seen`, in the order met, those whose parts are followed.
         let mut followed = 0;
         loop {

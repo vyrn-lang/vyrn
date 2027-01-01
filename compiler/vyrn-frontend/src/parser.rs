@@ -12,12 +12,12 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
+use crate::hash::QuickSet;
 use crate::lexer::{Hole, Spelling, Tok, Token};
 use crate::patterns::{self, Pat, Written};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use crate::vector;
-use std::collections::HashSet;
 
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
@@ -60,7 +60,7 @@ fn stand_for(tps: &mut [TypeParam], ty: &Type) {
 /// `impl` flattening. [`crate::prelude::type_decls`] parses `prelude.vyrn` through
 /// this, because the prelude is what [`parse_accum`] adds.
 pub(crate) fn parse_bare(mut tokens: Vec<Token>) -> (Program, Vec<Diagnostic>) {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     let mut run = recognizer::file(&tokens, Cx::plain(&answers));
     let (program, _) = build(&mut tokens, &mut run, &answers, false);
     (program, run.errors)
@@ -105,7 +105,7 @@ pub struct Skimmed {
     /// column of the function's name.
     bodies: Vec<SkimmedBody>,
     /// The method-form names the module answers to, which a body's parse reads.
-    answers: HashSet<String>,
+    answers: QuickSet<String>,
 }
 
 impl Skimmed {
@@ -171,9 +171,9 @@ impl Skimmed {
     /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
     /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
     /// in an `impl` of `T`.
-    pub fn idents(&self) -> HashSet<String> {
+    pub fn idents(&self) -> QuickSet<String> {
         let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
-        let mut out = HashSet::new();
+        let mut out = QuickSet::default();
         let mut buf = String::new();
         for (_, _, range, head) in &self.bodies {
             let tokens = &self.tokens[range.clone()];
@@ -227,7 +227,7 @@ impl Skimmed {
     }
 
     /// The method-form names the module answers to, which [`body`] reads.
-    pub fn into_answers(self) -> HashSet<String> {
+    pub fn into_answers(self) -> QuickSet<String> {
         self.answers
     }
 }
@@ -238,7 +238,7 @@ impl Skimmed {
 /// function's.
 pub fn body(
     mut tokens: Vec<Token>,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     type_params: &[TypeParam],
 ) -> Result<Block, Vec<Diagnostic>> {
     let scope: Vec<&str> = type_params.iter().map(|tp| tp.name.as_str()).collect();
@@ -260,7 +260,7 @@ fn parse_with(
     // A declaration can follow its use, so the names a module answers to are known
     // only after one run. A module that answers to a method-form name runs again, and
     // each `recv.m(..)` and the statement desugar around it are decided once.
-    let mut answers = HashSet::new();
+    let mut answers = QuickSet::default();
     let cx = Cx {
         answers: &answers,
         imported,
@@ -280,7 +280,7 @@ fn parse_with(
     // Before `finish`, which takes the tokens' payloads.
     let only = match imported {
         true => test_only_imports(&tokens),
-        false => HashSet::new(),
+        false => QuickSet::default(),
     };
     let (mut program, errors, bodies) = finish(&mut tokens, run, &answers, imported);
     program.imports.retain(|i| !only.contains(&(i.line, i.col)));
@@ -393,13 +393,13 @@ fn plan_of(marks: Vec<Annotation>, line: usize) -> Stmt {
 /// The scan counts identifier spellings: a name spelled as a field or a method
 /// outside the blocks counts as a use, so a miscount keeps an import and never
 /// drops one.
-pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
+pub fn test_only_imports(tokens: &[Token]) -> QuickSet<(usize, usize)> {
     let tok = |i: usize| tokens.get(i).map(|t| &t.tok);
-    let (mut tests, mut other) = (HashSet::new(), HashSet::new());
+    let (mut tests, mut other) = (QuickSet::default(), QuickSet::default());
     let mut imports: Vec<((usize, usize), Vec<&str>)> = Vec::new();
     let (mut depth, mut in_test, mut i) = (0usize, false, 0);
     // The names of the annotations before a declaration, which are the declaration's.
-    let mut marks: Option<HashSet<&str>> = None;
+    let mut marks: Option<QuickSet<&str>> = None;
     while let Some(t) = tokens.get(i) {
         i += 1;
         if depth == 0 {
@@ -484,7 +484,7 @@ pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
 /// an empty block.
 pub fn parse_answered(
     mut tokens: Vec<Token>,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     skim: bool,
 ) -> (Program, Vec<Diagnostic>) {
     let cx = Cx {
@@ -502,7 +502,7 @@ pub fn parse_answered(
 fn finish(
     tokens: &mut [Token],
     mut run: recognizer::Run,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     imported: bool,
 ) -> (Program, Vec<Diagnostic>, Vec<SkimmedBody>) {
     let (mut program, bodies) = build(tokens, &mut run, answers, imported);
@@ -529,7 +529,7 @@ fn finish(
     // from the renamed ones, because the checker mangles the names it sees
     // (`Copy$json$Json$copy`, not `json$Copy$Json$copy`).
     let mut flat = Vec::new();
-    let mut seen: HashSet<String> = Default::default();
+    let mut seen: QuickSet<String> = Default::default();
     for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
         for m in &imp.methods {
             let Some(name) = imp.member(&m.name).filter(|n| !seen.contains(n)) else {
@@ -701,7 +701,7 @@ fn comment_start(line: &str) -> Option<usize> {
 pub(crate) fn skeleton_refusal(
     parts: &[String],
     (line, col): (usize, usize),
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> Option<(Rule, (usize, usize))> {
     let parts: Vec<String> = parts.iter().map(|p| p.replace('\0', "\\u{0}")).collect();
     let Ok(tokens) = crate::lexer::lex_quote(&parts.join("\0")) else {
@@ -790,7 +790,7 @@ pub(crate) fn store_shape(
     view: View<'_>,
     open: usize,
     applies: bool,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> StoreShape {
     let e = Build::read(view, open, answers).expr();
     if applies && or_default(&e).is_some() {
@@ -812,7 +812,7 @@ pub(crate) fn store_shape(
 
 /// Whether the call a statement names by `name` could write its array back. The
 /// recognizer asks before it builds the statement's tree.
-pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
+pub(crate) fn may_rebuild(name: &str, answers: &QuickSet<String>) -> bool {
     crate::prelude::rebuilds(name)
         || (!answers.contains(name)
             && crate::prelude::method_builtin(name).is_some_and(crate::prelude::rebuilds))
@@ -821,7 +821,7 @@ pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
 /// Whether a statement's call `e` has a place to write its array back to, or
 /// needs none ([`write_back`]). Any other receiver, a temporary, is a refusal,
 /// not a silent write to a copy.
-pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
+pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &QuickSet<String>) -> bool {
     let mut e = Build::read(view, open, answers).expr();
     !matches!(&e, Expr::Call { name, .. } if crate::prelude::rebuilds(name))
         || write_back(&mut e).is_some()
@@ -993,7 +993,7 @@ fn take_or_default(e: &mut Expr) {
 
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
 /// `?` after it.
-pub(crate) fn await_marks(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
+pub(crate) fn await_marks(view: View<'_>, open: usize, answers: &QuickSet<String>) -> bool {
     let mut b = Build::read(view, open, answers);
     b.at += 1;
     let e = b.postfix();
@@ -1005,7 +1005,7 @@ pub(crate) fn await_marks(view: View<'_>, open: usize, answers: &HashSet<String>
 }
 
 /// Whether the `fork` at event `open` stands before a call.
-pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
+pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &QuickSet<String>) -> bool {
     let mut b = Build::read(view, open, answers);
     b.at += 1;
     matches!(b.postfix(), Expr::Call { .. })
@@ -1016,13 +1016,13 @@ pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &HashSet<String>)
 pub(crate) fn ref_let_parts(
     view: View<'_>,
     open: usize,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> (Written, Expr, bool) {
     Build::read(view, open, answers).ref_let_parts()
 }
 
 /// The type `tokens` spell, as a refusal prints it.
-pub(crate) fn type_text(tokens: &[Token], answers: &HashSet<String>) -> String {
+pub(crate) fn type_text(tokens: &[Token], answers: &QuickSet<String>) -> String {
     let mut toks = tokens.to_vec();
     toks.push(Token {
         tok: Tok::Eof,
@@ -1043,7 +1043,7 @@ pub(crate) fn type_text(tokens: &[Token], answers: &HashSet<String>) -> String {
 pub(crate) fn inline_where_outside_record(
     view: View<'_>,
     open: usize,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> Option<String> {
     let t = Build::read(view, open, answers).type_decl_parts();
     (!t.preds.is_empty() && !matches!(t.base, Type::Record(_))).then_some(t.name)
@@ -1055,7 +1055,7 @@ pub(crate) fn inline_where_outside_record(
 fn build(
     tokens: &mut [Token],
     run: &mut Run,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     imported: bool,
 ) -> (Program, Vec<SkimmedBody>) {
     let mut program = Program {
@@ -1153,11 +1153,11 @@ struct Build<'a> {
     src: Src<'a>,
     events: &'a [Event],
     at: usize,
-    answers: &'a HashSet<String>,
+    answers: &'a QuickSet<String>,
     /// What an `impl` body's `type Output = ..` bound. Resolving here means an impl
     /// method leaves the builder as an ordinary generic function. The cost: a `type`
     /// member must precede the methods that name it.
-    aliases: std::collections::HashMap<String, Type>,
+    aliases: crate::hash::QuickMap<String, Type>,
     /// Inline `field: T where pred` refinements collected in a `type` declaration's
     /// record, drained into synthetic validated types named `Decl.field`. `None`
     /// outside a type declaration.
@@ -1314,7 +1314,7 @@ impl<'a> Build<'a> {
         toks: &'a mut [Token],
         holes: &'a mut [HoleRun],
         events: &'a [Event],
-        answers: &'a HashSet<String>,
+        answers: &'a QuickSet<String>,
     ) -> Build<'a> {
         Build {
             src: Src::Take(toks, holes),
@@ -1340,7 +1340,7 @@ impl<'a> Build<'a> {
     }
 
     /// A read of `view` from event `at`, for a check during the run.
-    fn read(view: View<'a>, at: usize, answers: &'a HashSet<String>) -> Build<'a> {
+    fn read(view: View<'a>, at: usize, answers: &'a QuickSet<String>) -> Build<'a> {
         Build {
             src: Src::Read(view.toks, view.holes),
             events: view.events,
@@ -5258,7 +5258,7 @@ mod tests {
 
     fn quote_refused(parts: &[&str]) -> bool {
         let parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
-        skeleton_refusal(&parts, (1, 1), &HashSet::new()).is_some()
+        skeleton_refusal(&parts, (1, 1), &QuickSet::default()).is_some()
     }
 
     #[test]
@@ -5269,7 +5269,7 @@ mod tests {
                    fn f() { panic(\"x\") }\n\
                    test \"t\" { assertEq(1, 1)\n assert(true) }\n";
         let only = test_only_imports(&lex(src).unwrap());
-        assert_eq!(only, HashSet::from([(2, 1)]));
+        assert_eq!(only, QuickSet::from_iter([(2, 1)]));
     }
 
     #[test]
@@ -5277,7 +5277,7 @@ mod tests {
         let src = "import { Retry } from \"std/test\"\nimport { cli } from \"std/cli\"\n\
                    @Retry { times: 2 }\ntest \"a\" {}\n@cli type C = { a: Int64 }\n";
         let only = test_only_imports(&lex(src).unwrap());
-        assert_eq!(only, HashSet::from([(1, 1)]));
+        assert_eq!(only, QuickSet::from_iter([(1, 1)]));
     }
 
     #[test]
@@ -5395,7 +5395,7 @@ fn main() -> Int64 {
   return 0
 }"#,
         );
-        let mut units: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        let mut units: crate::hash::QuickMap<u32, Vec<u32>> = Default::default();
         for (unit, local) in ids(&format!("{p:#?}")) {
             assert!(unit < p.units, "unit {unit} of {}", p.units);
             units.entry(unit).or_default().push(local);

@@ -78,7 +78,7 @@ impl Bounded {
                 let Some((params, tys)) = callee(n) else {
                     continue;
                 };
-                let mut sub = std::collections::HashMap::new();
+                let mut sub = crate::hash::QuickMap::default();
                 for (p, x) in tys.iter().zip(&*xs) {
                     if let Some(x) = of(x) {
                         crate::types::solve_param(p, &x, &mut sub);
@@ -94,8 +94,8 @@ impl Bounded {
 
     /// The quantifier in an instance of its function: each call it makes at
     /// the type arguments `subst` gives.
-    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
-        fn arm(t: &mut Arm, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn instance(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
+        fn arm(t: &mut Arm, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
             match t {
                 Arm::Call(_, ts, xs) => {
                     for t in ts {

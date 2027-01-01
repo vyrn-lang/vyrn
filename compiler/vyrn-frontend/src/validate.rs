@@ -9,7 +9,7 @@
 //! backend writes its own instructions, but all agree here on which crossing
 //! does what. It lives in `vyrn-frontend` so every backend can read it.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::{Expr, Type, TypeDecl};
 use crate::consteval::{self, ConstVal};
@@ -29,7 +29,7 @@ pub fn of<T: std::borrow::Borrow<TypeDecl>>(found: Option<T>) -> Option<T> {
 pub fn required<'t>(
     from: &Type,
     to: &Type,
-    types: &'t HashMap<String, TypeDecl>,
+    types: &'t QuickMap<String, TypeDecl>,
 ) -> Option<&'t TypeDecl> {
     let n = crate::types::decl_name(to)?;
     let decl = of(types.get(n))?;
@@ -46,13 +46,20 @@ pub fn required<'t>(
 /// is handed back for the refusal's wording.
 pub fn constant_verdict(expr: &Expr, decl: &TypeDecl) -> Option<(bool, Option<ConstVal>)> {
     let pred = decl.predicate.as_ref()?;
-    let (env, cv) = match (consteval::eval(expr, &HashMap::new()), expr, &decl.base) {
-        (Some(cv), ..) => (HashMap::from([("value".to_string(), cv.clone())]), Some(cv)),
+    let (env, cv) = match (
+        consteval::eval(expr, &QuickMap::default()),
+        expr,
+        &decl.base,
+    ) {
+        (Some(cv), ..) => (
+            QuickMap::from_iter([("value".to_string(), cv.clone())]),
+            Some(cv),
+        ),
         (None, Expr::StructLit { fields, .. }, Type::Record(_)) => {
             let env = fields
                 .iter()
-                .map(|(f, e)| Some((f.clone(), consteval::eval(e, &HashMap::new())?)))
-                .collect::<Option<HashMap<_, _>>>()?;
+                .map(|(f, e)| Some((f.clone(), consteval::eval(e, &QuickMap::default())?)))
+                .collect::<Option<QuickMap<_, _>>>()?;
             (env, None)
         }
         _ => return None,
@@ -70,7 +77,7 @@ pub fn constant_verdict(expr: &Expr, decl: &TypeDecl) -> Option<(bool, Option<Co
 pub fn proven(
     e: &Expr,
     to: &Type,
-    types: &HashMap<String, TypeDecl>,
+    types: &QuickMap<String, TypeDecl>,
     resolve: &dyn Fn(&Expr) -> Option<Type>,
 ) -> bool {
     let Some(n) = crate::types::decl_name(to) else {
