@@ -341,6 +341,56 @@ fn a_quick_build_needs_no_tools() {
     quick_build_is_whole(&here.join("../../site/guide/gpumap.vyrn"));
 }
 
+/// A value worked out for nothing is worked out again where it is used.
+#[test]
+fn a_quick_build_keeps_what_follows_a_dropped_value() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-dropped");
+    let path = dir.join("dropped.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+
+fn product(a: Int64, b: Int64) -> Int64 {
+    a * b
+    return a * b
+}
+
+fn square(a: Int64) -> Int64 {
+    return a * a
+}
+
+fn called(a: Int64) -> Int64 {
+    square(a)
+    return square(a)
+}
+
+fn divided(a: Int64, b: Int64) -> Int64 {
+    a / b
+    return a / b * 100 + a % b
+}
+
+fn read(xs: Array<Int64>, i: Int64) -> Int64 {
+    xs[i]
+    return xs[i]
+}
+
+fn main() -> Int64 {
+    print(product(7, 3))
+    print(called(9))
+    print(divided(47, 5))
+    print(read([4, 5, 6], 2))
+    return 0
+}
+",
+    )
+    .unwrap();
+    quick_build_is_whole(&path);
+}
+
 fn quick_build_is_whole(path: &Path) {
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {

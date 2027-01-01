@@ -496,8 +496,11 @@ impl<'a> Scan<'a> {
         all
     }
 
-    /// The operations from `from` to `to` give way to `e`.
+    /// The operations from `from` to `to` give way to `e`, and what was first made among
+    /// them is made no more.
     fn edit(&mut self, from: u32, to: u32, e: Edit<'a>) {
+        let kept = self.entries.iter().rposition(|k| self.known[k].1 < from);
+        self.forget(kept.map_or(0, |k| k + 1));
         while self.edits.last().is_some_and(|x| x.0 >= from) {
             self.edits.pop();
         }

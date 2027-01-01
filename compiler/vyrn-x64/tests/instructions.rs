@@ -562,7 +562,7 @@ impl Mix {
     /// Up to 9 steps, `open` blocks deep, of which `ways` can be left.
     fn steps(&mut self, f: &mut Function, open: u32, ways: u32) {
         for _ in 0..4 + self.below(6) {
-            match self.below(if open < 4 { 12 } else { 8 }) {
+            match self.below(if open < 4 { 14 } else { 8 }) {
                 0..=3 => {
                     self.value(f, 2);
                     f.instruction(&I::LocalSet(self.below(5) as u32));
@@ -617,9 +617,43 @@ impl Mix {
                         .instruction(&I::BrIf(0))
                         .instruction(&I::End);
                 }
+                12 => self.twice(f),
+                13 => self.opposites(f),
                 _ => {}
             }
         }
+    }
+
+    /// A value made for nothing, and the same one for a local.
+    fn twice(&mut self, f: &mut Function) {
+        let again = self.0;
+        self.value(f, 2);
+        f.instruction(&I::Drop);
+        self.0 = again;
+        self.value(f, 2);
+        f.instruction(&I::LocalSet(self.below(5) as u32));
+    }
+
+    /// A comparison, and in an arm its opposite, as a condition and then as a value.
+    fn opposites(&mut self, f: &mut Function) {
+        let again = self.0;
+        let first = self.below(2) == 0;
+        for (turn, less) in [first, !first, !first].into_iter().enumerate() {
+            self.0 = again;
+            self.value(f, 1);
+            self.value(f, 1);
+            f.instruction(if less { &I::I64LtS } else { &I::I64GeS });
+            if turn < 2 {
+                f.instruction(&I::If(BlockType::Empty));
+                if turn == 0 {
+                    f.instruction(&I::Else);
+                }
+            }
+        }
+        f.instruction(&I::I64ExtendI32U)
+            .instruction(&I::LocalSet(self.below(5) as u32))
+            .instruction(&I::End)
+            .instruction(&I::End);
     }
 
     /// One of four addresses, by one of two locals.
