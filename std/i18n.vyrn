@@ -211,6 +211,25 @@ type Arg = { name: String, kind: String, keys: Array<String> }
 /// options, or "".
 type Decl = { name: String, arg: String, func: String, opts: Array<Opt> }
 
+/// The arguments as a message writes them: `{$count :number}`, `{#terms}..{/terms}`.
+gen fn argsSaid(args: Array<Arg>) -> String {
+    let mut out: Array<String> = []
+    for a in args {
+        out.push(if a.kind == "tag" {
+            "`{#\{a.name}}..{/\{a.name}}`"
+        } else if a.kind == "mark" {
+            "`{#\{a.name}/}`"
+        } else if a.kind == "select" {
+            "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`"
+        } else if a.kind == "price" {
+            "`{$\{a.name} :currency}`"
+        } else {
+            "`{$\{a.name} :\{a.kind}}`"
+        })
+    }
+    return if out.length == 0 { "no arguments" } else { String.join(sorted(out), ", ") }
+}
+
 /// The sentence of `row`, the one place a refusal of a message is said.
 gen fn mfSay(row: mf.Row) -> String {
     return match row {
@@ -1101,7 +1120,7 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
                     errs.push(localeErr(
                         dir,
                         tags[lj],
-                        "key `\{key}` takes `\{sig}` here and `\{baseSig}` in `\{baseTag}` \u{2014} one key has one signature across every locale",
+                        "key `\{key}` takes \{argsSaid(msgs[lj][vi].args)} here and \{argsSaid(msgs[0][ki].args)} in `\{baseTag}`: every locale reads the same arguments and has the same tags",
                     ))
                 }
             }
