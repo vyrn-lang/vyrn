@@ -72,7 +72,7 @@ mark, `core.rs` 7227-7314].
 | `blackBox` | 1 | K | an optimization barrier is the emitter's | `Spec::Barrier` |
 | `@copy` | 1 | K | a derived walk per type, as a release is | `Spec::OwnType`, `ShapeMap::Same` |
 | `orderBefore` | 1 | K | the core lowers it to key reads, and `fact_flow` reads the call | none in `Spec` [verified prelude.rs 984-996] |
-| `hostResume`, `taskWait` | 2 | K | suspension: the `$resumeRoot` dispatcher and a resume point | `Spec::Resumes`, `Spec::HostWait` |
+| `hostResume`, `hostStop`, `taskWait` | 3 | K | suspension: the `$resumeRoot` dispatcher and a resume point | `Spec::Resumes`, `Spec::HostWait` |
 
 Two tables beside the prelude fold into stage 2 [verified]: `effects::RUNTIME_ATOMS`
 (4 rows, `vyrn-frontend/src/effects.rs` 163) and `trap::HOST_EXTERNS` (3 rows,

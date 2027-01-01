@@ -1947,6 +1947,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("task$taskLeave", Spec::Tasks),
             op("task$taskWait", Spec::HostWait(Unit)),
             op("task$hostResume", Spec::Resumes),
+            op("task$hostStop", Spec::Resumes),
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),

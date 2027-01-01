@@ -1004,6 +1004,7 @@ pub fn judge<'a>(
             let callee = &callees[k];
             opens |=
                 c.through.is_some() || matches!(callee, Callee::Dispatched(_) | Callee::Unknown);
+            anywhere |= matches!(callee, Callee::Atom(a) if stores_any(Some(*a)));
             match callee {
                 Callee::Atom(a) if c.mark == Mark::Fork => e = e.join(a.minus(waits.join(lane))),
                 Callee::Atom(a) => e = e.join(a.minus(lane)),
