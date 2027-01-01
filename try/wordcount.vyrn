@@ -1,0 +1,65 @@
+// How often each word of a text occurs, from LangArena's Etc::Words. `order`
+// is how many times it counts the same 50,000 words.
+
+import { print } from "std/io"
+
+let order = 20
+
+type Random = { last: Int64 }
+
+impl Random {
+    fn below(modify self, max: Int64) -> Int64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return self.last * max / 139968
+    }
+}
+
+type Top = { word: String, count: Int64, distinct: Int64 }
+
+fn sampleText(words: Int64) -> String {
+    let mut random = Random { last: 42 }
+    let mut text: Array<UInt8> = []
+    for i in 0..words {
+        if i > 0 {
+            text.push(' ')
+        }
+        let length = random.below(4) + random.below(3) + 3
+        for j in 0..length {
+            text.push('a' + UInt8(random.below(26)))
+        }
+    }
+    return String.fromBytesOr(text, "")
+}
+
+fn countWords(text: String) -> Top {
+    let mut counts: Map<String, Int64> = [:]
+    for word in text.splitWhitespace() {
+        (counts[word] ?? 0) += 1
+    }
+    let mut top = Top { word: "", count: 0, distinct: counts.length }
+    for e in counts.entries() {
+        if e.value > top.count {
+            top.word = e.key.copy()
+            top.count = e.value
+        }
+    }
+    return top
+}
+
+bench "count 50000 words" {
+    blackBox(countWords(sampleText(blackBox(50000))).count)
+}
+
+fn main() -> Int64 {
+    let text = sampleText(50000)
+    let mut total = 0
+    for r in 0..order {
+        let top = countWords(text)
+        total += top.count + top.distinct
+        if r == 0 {
+            print("\{top.word} \{top.count} of \{top.distinct}")
+        }
+    }
+    print("total \{total}")
+    return 0
+}

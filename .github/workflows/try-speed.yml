@@ -1,0 +1,49 @@
+# The time of 15 programs by clang and by Vyrn's own generator, on the machines that no cloud
+# container has. It runs on a push to this branch alone, and the branch never lands.
+name: try the speed
+
+on:
+  push:
+    branches: [try-release-speed]
+
+permissions:
+  contents: read
+concurrency:
+  group: try-speed
+  cancel-in-progress: true
+
+jobs:
+  speed:
+    name: speed on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_LTO: "off"
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+          shared-key: try-speed
+          cache-on-failure: true
+      - name: Build
+        run: cd compiler && cargo build --release --locked -p vyrn-cli
+      - name: Speed
+        run: |
+          x=; py=python3
+          if [ "$RUNNER_OS" = Windows ]; then x=.exe; py=python; fi
+          vyrn=compiler/target/release/vyrn$x
+          "$vyrn" update --locked || true
+          clang --version | head -1
+          "$py" try/speed.py "$vyrn" 75

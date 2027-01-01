@@ -1,0 +1,47 @@
+// The library's sort over 400,000 integers in random order, from LangArena's
+// Sort::Self. `order` is how many times it sorts a copy.
+
+import { print } from "std/io"
+import { Asc, sort } from "std/sorting"
+
+let order = 10
+
+let benchOrder = 1
+
+type Random = { last: Int64 }
+
+impl Random {
+    fn below(modify self, max: Int64) -> Int64 {
+        self.last = (self.last * 3877 + 29573) % 139968
+        return self.last * max / 139968
+    }
+}
+
+fn numbers(n: Int64) -> Array<Int64> {
+    let mut random = Random { last: 42 }
+    let mut xs: Array<Int64> = []
+    for i in 0..n {
+        xs.push(random.below(1000000))
+    }
+    return xs
+}
+
+fn checksum(xs: Array<Int64>, rounds: Int64) -> UInt32 {
+    let mut random = Random { last: 42 }
+    let mut sum: UInt32 = 0
+    for r in 0..rounds {
+        sum += UInt32(xs[random.below(xs.length)])
+        let ys = sort<Asc<Int64>>(xs.copy())
+        sum += UInt32(ys[random.below(ys.length)])
+    }
+    return sum
+}
+
+bench "sort 400000 integers" {
+    blackBox(checksum(numbers(400000), blackBox(benchOrder)))
+}
+
+fn main() -> Int64 {
+    print("checksum \{checksum(numbers(400000), order)}")
+    return 0
+}

@@ -5730,7 +5730,7 @@ fn build(call: &Call) -> Outcome {
         }
     };
     let quick = call.has("--quick");
-    if quick {
+    if quick && std::env::var_os("TRY_PROVED").is_none() {
         vyrn_lower::check::keep();
     }
     let (mut p, path) = call.root()?;

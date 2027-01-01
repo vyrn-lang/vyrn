@@ -1,0 +1,92 @@
+// An interpreter of Brainfuck, from LangArena's Brainfuck::Array. The program
+// it runs counts `order` nested loops of ten down to zero after printing the
+// alphabet backwards.
+
+import { print } from "std/io"
+
+let order = 6
+
+let benchOrder = 4
+
+type Tape = { cells: Array<UInt8>, at: Int64 }
+
+fn left(t: modify Tape) {
+    if t.at > 0 {
+        t.at -= 1
+    }
+}
+
+fn right(t: modify Tape) {
+    t.at += 1
+    if t.at == t.cells.length {
+        t.cells.push(0)
+    }
+}
+
+type Program = { ops: Array<UInt8>, jumps: Array<Int64> }
+
+fn source(depth: Int64) -> String {
+    let alphabet = ">++[<+++++++++++++>-]<[[>+>+<<-]>[<+>-]++++++++[>++++++++<-]>.[-]<<>++++++++++"
+    return alphabet + "[>++++++++++".repeat(depth) + "[-]<-]" + "<-]".repeat(depth - 1) + "<-]++++++++++."
+}
+
+fn compile(text: String) -> Program {
+    let mut p = Program { ops: [], jumps: [] }
+    let mut open: Array<Int64> = []
+    for op in bytes(text) {
+        let at = p.ops.length
+        p.ops.push(op)
+        p.jumps.push(0)
+        if op == '[' {
+            open.push(at)
+        } else if op == ']' {
+            if let Some(start) = open.pop() {
+                p.jumps[start] = at
+                p.jumps[at] = start
+            }
+        }
+    }
+    return p
+}
+
+fn run(p: Program) -> UInt32 {
+    let mut tape = Tape { cells: [], at: 0 }
+    for i in 0..30000 {
+        tape.cells.push(0)
+    }
+    let mut result: UInt32 = 0
+    let mut pc = 0
+    while pc < p.ops.length {
+        let op = p.ops[pc]
+        if op == '+' {
+            tape.cells[tape.at] += 1
+        } else if op == '-' {
+            tape.cells[tape.at] -= 1
+        } else if op == '>' {
+            right(tape)
+        } else if op == '<' {
+            left(tape)
+        } else if op == '[' {
+            if tape.cells[tape.at] == 0 {
+                pc = p.jumps[pc]
+            }
+        } else if op == ']' {
+            if tape.cells[tape.at] != 0 {
+                pc = p.jumps[pc]
+            }
+        } else if op == '.' {
+            result = (result << 2) + UInt32(tape.cells[tape.at])
+        }
+        pc += 1
+    }
+    return result
+}
+
+bench "brainfuck, 4 nested loops" {
+    blackBox(run(compile(source(blackBox(benchOrder)))))
+}
+
+fn main() -> Int64 {
+    print("checksum \{run(compile(source(order)))}")
+    return 0
+}
