@@ -230,6 +230,9 @@ pub struct Grammar {
     /// The rows a `row` line names, with their holes: the host's tree builder or a
     /// reader raises them.
     builder: BTreeMap<Rc<str>, Vec<Rc<str>>>,
+    /// What each `group` line calls the lists its rules hold, for a reader that lays text
+    /// out. A rule is in one group at most.
+    groups: Vec<(String, Vec<RuleId>)>,
 }
 
 impl Grammar {

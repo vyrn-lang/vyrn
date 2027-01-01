@@ -6,7 +6,7 @@
 //! rule that a start rule reaches. A method returns `Ok(false)` with the cursor
 //! unmoved when its rule does not match, and `Err` when the rule refuses.
 
-use super::{Capture, Recognizer, R};
+use super::{Capture, Form, Recognizer, R};
 use crate::lexer::Tok;
 use crate::rules::rule;
 
@@ -136,6 +136,7 @@ impl Recognizer<'_> {
                 || { me.back(p0); false }
             }); true })
                 && (me.many_recovering(
+                    Group::Module,
                     |me| matches!(me.peek(), Tok::Eof),
                     |me| Ok(me._item()?),
                     |me| me.expected("\"\""),
@@ -579,7 +580,7 @@ impl Recognizer<'_> {
                         })
                         || ({
                             let p0 = me.save();
-                            (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._import_name()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                            (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._import_name()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Import, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Import, from); true })
                                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
                             || { me.back(p0); false }
                         })
@@ -704,7 +705,7 @@ impl Recognizer<'_> {
                 && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::Eq) || (me.committed(p0) && me.expected("Eq")?))
                 && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
-                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._p_rule()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._p_rule()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::PropDecl, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::PropDecl, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?))
                 && ({ let _ = me.eat(&Tok::Semi); true }))
             || { me.back(p0); false }
@@ -809,7 +810,7 @@ impl Recognizer<'_> {
                         && (me.refuse((me.here().0, me.here().1), |me| rule!(ProofEmpty))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ProofEmpty))?)))
                     || { me.back(p0); false }
                 })
-                || ({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_case()? { me.expected("\"case\"")?; } if me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_case()? { me.expected("\"case\"")?; } if me.cur == p { break; } me.laid(Form::Item, Group::Proof, p); } me.laid(Form::Lines, Group::Proof, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
@@ -839,7 +840,7 @@ impl Recognizer<'_> {
                 })
             ); true })
                 && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                && (({ loop { if (matches!(me.peek(), Tok::Ident(w) if w == "case") || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
+                && (({ let from = me.cur; loop { if (matches!(me.peek(), Tok::Ident(w) if w == "case") || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } me.laid(Form::Item, Group::PCase, p); } me.laid(Form::Lines, Group::PCase, from); true }) || (me.committed(p0) && me.expected("\"\"")?)))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -912,7 +913,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Lt)
-                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._t_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._t_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::TypeBinder, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::TypeBinder, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
             || { me.back(p0); false }
         });
@@ -963,7 +964,7 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Lt)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._assoc_fix()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._assoc_fix()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::TBound, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::TBound, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }
             }); true }))
@@ -1006,7 +1007,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::Lt)
-                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._d_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._d_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::DeclBinder, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::DeclBinder, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
             || { me.back(p0); false }
         });
@@ -1055,7 +1056,7 @@ impl Recognizer<'_> {
             (me.eat(&Tok::LParen)
                 && ((
                 me._alone()?
-                || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Params, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Params, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
             || { me.back(p0); false }
@@ -1083,7 +1084,7 @@ impl Recognizer<'_> {
                 (me.eat(&Tok::Comma)
                     && (me._bound()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }) || me.cur == p { break; } } true })
+            }) || me.cur == p { break; } me.laid(Form::After, Group::Guard, p); } true })
                 && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?)))
             || { me.back(p0); false }
         });
@@ -1438,7 +1439,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::LBrace)
-                && (({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } me.laid(Form::Item, Group::Tactics, p); } me.laid(Form::Lines, Group::Tactics, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
         });
@@ -1458,7 +1459,7 @@ impl Recognizer<'_> {
                 let p0 = me.save();
                 (me.word("intro")
                     && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Tactic, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Tactic, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             })
@@ -1512,7 +1513,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::LParen)
-                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._expr()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._expr()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?; } me.laid(Form::Element, Group::Lemmas, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Lemmas, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
             || { me.back(p0); false }
         });
@@ -1524,7 +1525,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::LBrace)
-                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._tac_arm()? { me.expected("False")?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._tac_arm()? { me.expected("False")?; } me.laid(Form::Element, Group::TacArms, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::TacArms, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
         });
@@ -1543,7 +1544,7 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::LParen)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._ident()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::TacArm, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::TacArm, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             }); true })
@@ -1552,9 +1553,9 @@ impl Recognizer<'_> {
                 (me.eat(&Tok::Comma)
                     && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }) || me.cur == p { break; } } true })
+            }) || me.cur == p { break; } me.laid(Form::After, Group::TacArm, p); } true })
                 && (me.eat(&Tok::FatArrow) || (me.committed(p0) && me.expected("FatArrow")?))
-                && (({ loop { if (matches!(me.peek(), Tok::Comma) || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
+                && (({ let from = me.cur; loop { if (matches!(me.peek(), Tok::Comma) || matches!(me.peek(), Tok::RBrace)) { break; } let p = me.cur; if !me._tac_item()? { me.refuse((me.here().0, me.here().1), |me| rule!(TacticExpected, found = me.found()))?; } if me.cur == p { break; } me.laid(Form::Item, Group::TacArm, p); } me.laid(Form::Lines, Group::TacArm, from); true }) || (me.committed(p0) && me.expected("\"\"")?)))
             || { me.back(p0); false }
         });
         Ok(hit)
@@ -1583,13 +1584,13 @@ impl Recognizer<'_> {
                 me._alone()?
                 || ({
                     let p0 = me.save();
-                    (({ loop { if me.look(|me| Ok(({
+                    (({ let from = me.cur; loop { if me.look(|me| Ok(({
                             let p0 = me.save();
                             (({ loop { let p = me.cur; if !me.eat_if(matches!(me.peek(), Tok::Doc(_))) || me.cur == p { break; } } true })
                                 && (!matches!(me.peek(), Tok::Type) || (me.committed(p0) && me.expected("\"\"")?)))
                             || { me.back(p0); false }
-                        }))) { break; } let p = me.cur; if !me._p_assoc()? { me.expected("Type")?; } if me.cur == p { break; } } true })
-                        && (({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_item(l_pname)? { me.expected("Fn")?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
+                        }))) { break; } let p = me.cur; if !me._p_assoc()? { me.expected("Type")?; } if me.cur == p { break; } me.laid(Form::Item, Group::Protocol, p); } me.laid(Form::Lines, Group::Protocol, from); true })
+                        && (({ let from = me.cur; loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._p_item(l_pname)? { me.expected("Fn")?; } if me.cur == p { break; } me.laid(Form::Item, Group::Protocol, p); } me.laid(Form::Lines, Group::Protocol, from); true }) || (me.committed(p0) && me.expected("\"\"")?)))
                     || { me.back(p0); false }
                 })
             ) || (me.committed(p0) && me.expected("\"\"")?))
@@ -1724,7 +1725,7 @@ impl Recognizer<'_> {
                 (me.eat(&Tok::Comma)
                     && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }) || me.cur == p { break; } } true })
+            }) || me.cur == p { break; } me.laid(Form::After, Group::DBinders, p); } true })
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
             || { me.back(p0); false }
         });
@@ -1840,10 +1841,10 @@ impl Recognizer<'_> {
                     (me.eat(&Tok::Comma)
                         && (me._m_param()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                     || { me.back(p0); false }
-                }) || me.cur == p { break; } } true }))
+                }) || me.cur == p { break; } me.laid(Form::After, Group::MParams, p); } true }))
                 || { me.back(p0); false }
             })
-            || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._m_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true });
+            || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._m_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::MParams, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::MParams, from); true });
         Ok(hit)
     }
 
@@ -1935,7 +1936,7 @@ impl Recognizer<'_> {
                 (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
                 && ((
                 me._alone()?
-                || ({ loop { if (matches!(me.peek(), Tok::RBrace) || matches!(me.peek(), Tok::Eof)) { break; } let p = me.cur; if !me._c_item(l_cname)? { me.refuse((me.here().0, me.here().1), |me| rule!(ContractMemberExpected, name = me.text(l_cname), found = me.found()))?; } if me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { if (matches!(me.peek(), Tok::RBrace) || matches!(me.peek(), Tok::Eof)) { break; } let p = me.cur; if !me._c_item(l_cname)? { me.refuse((me.here().0, me.here().1), |me| rule!(ContractMemberExpected, name = me.text(l_cname), found = me.found()))?; } if me.cur == p { break; } me.laid(Form::Item, Group::Contract, p); } me.laid(Form::Lines, Group::Contract, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)) }) }))
             || { me.back(p0); false }
@@ -2019,7 +2020,7 @@ impl Recognizer<'_> {
                         && ((
                         me._alone()?
                         || me.eat(&Tok::DotDot)
-                        || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._c_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                        || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._c_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::CFn, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::CFn, from); true })
                     ) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
                         && ({ let _ = ({
@@ -2049,7 +2050,7 @@ impl Recognizer<'_> {
                                 && (me.refuse((me.here().0, me.here().1), |me| rule!(ContractMemberParams, name = me.text(l_m)))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(ContractMemberParams, name = me.text(l_m)))?)))
                             || { me.back(p0); false }
                         })
-                        || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._c_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                        || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._c_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::CFn, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::CFn, from); true })
                     ) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
                         && ({ let _ = ({
@@ -2104,7 +2105,7 @@ impl Recognizer<'_> {
                         (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
                         && (({ let old = std::mem::replace(&mut me.flags.methods, false); let hit = (
                         me._alone()?
-                        || ({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._i_item(l_proto, l_ty)? { me.expected("Fn")?; } if me.cur == p { break; } } true })
+                        || ({ let from = me.cur; loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._i_item(l_proto, l_ty)? { me.expected("Fn")?; } if me.cur == p { break; } me.laid(Form::Item, Group::Impl, p); } me.laid(Form::Lines, Group::Impl, from); true })
                     ); me.flags.methods = old; hit }) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)) }) }) }) }))
                     || { me.back(p0); false }
@@ -2144,7 +2145,7 @@ impl Recognizer<'_> {
             (me.eat(&Tok::LBrace)
                 && ((
                 me._alone()?
-                || ({ loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._o_item()? { me.expected("Fn")?; } if me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { if matches!(me.peek(), Tok::RBrace) { break; } let p = me.cur; if !me._o_item()? { me.expected("Fn")?; } if me.cur == p { break; } me.laid(Form::Item, Group::OwnBody, p); } me.laid(Form::Lines, Group::OwnBody, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
@@ -2355,10 +2356,10 @@ impl Recognizer<'_> {
                         (me.eat(&Tok::Comma)
                             && (me._param()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                         || { me.back(p0); false }
-                    }) || me.cur == p { break; } } true }))
+                    }) || me.cur == p { break; } me.laid(Form::After, Group::OIntrinsic, p); } true }))
                     || { me.back(p0); false }
                 })
-                || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::OIntrinsic, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::OIntrinsic, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
                 && ({ let _ = me._ret(l_name)?; true })
@@ -2400,10 +2401,10 @@ impl Recognizer<'_> {
                         (me.eat(&Tok::Comma)
                             && (({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                         || { me.back(p0); false }
-                    }) || me.cur == p { break; } } true }))
+                    }) || me.cur == p { break; } me.laid(Form::After, Group::OFn, p); } true }))
                     || { me.back(p0); false }
                 })
-                || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !({ let old = std::mem::replace(&mut me.flags.defaults, true); let hit = me._param()?; me.flags.defaults = old; hit }) { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::OFn, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::OFn, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
                 && ({ let _ = me._ret(l_name)?; true })
@@ -2487,7 +2488,7 @@ impl Recognizer<'_> {
                 (me.eat(&Tok::Comma)
                     && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }) || me.cur == p { break; } } true })
+            }) || me.cur == p { break; } me.laid(Form::After, Group::TupleType, p); } true })
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
             || { me.back(p0); false }
         });
@@ -2670,7 +2671,7 @@ impl Recognizer<'_> {
                     (me.eat(&Tok::Comma)
                         && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                     || { me.back(p0); false }
-                }) || me.cur == p { break; } } true })
+                }) || me.cur == p { break; } me.laid(Form::After, Group::CAtom, p); } true })
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             })
@@ -2694,7 +2695,7 @@ impl Recognizer<'_> {
             let p0 = me.save();
             (me.eat(&Tok::Fn)
                 && (me.eat(&Tok::LParen) || (me.committed(p0) && me.expected("LParen")?))
-                && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._type()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._type()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::FnType, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::FnType, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?))
                 && ({ let _ = ({
                 let p0 = me.save();
@@ -2727,7 +2728,7 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Lt)
-                    && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                    && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::DottedType, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::DottedType, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                     && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                 || { me.back(p0); false }
             }); true }))
@@ -2746,7 +2747,7 @@ impl Recognizer<'_> {
                 || ({
                     let p0 = me.save();
                     (me.eat(&Tok::Lt)
-                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::NamedType, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::NamedType, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                     || { me.back(p0); false }
                 })
@@ -2786,7 +2787,7 @@ impl Recognizer<'_> {
             (me.eat(&Tok::LBrace)
                 && ((
                 me._alone()?
-                || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::RecordBody, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::RecordBody, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
@@ -2880,6 +2881,7 @@ impl Recognizer<'_> {
             let p0 = me.save();
             (me.eat(&Tok::LBrace)
                 && (me.many_recovering(
+                    Group::Block,
                     |me| (matches!(me.peek(), Tok::RBrace) || matches!(me.peek(), Tok::Eof)),
                     |me| Ok(me._b_item()?),
                     |me| me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found())),
@@ -3382,7 +3384,7 @@ impl Recognizer<'_> {
 
     /// The level of a binary operator, loosest first, and whether it groups to
     /// the right.
-    fn _expr_level(tok: &Tok) -> Option<(usize, bool)> {
+    pub(super) fn _expr_level(tok: &Tok) -> Option<(usize, bool)> {
         Some(match tok {
             Tok::Implies => (0, true),
             Tok::OrOr => (1, false),
@@ -3501,7 +3503,7 @@ impl Recognizer<'_> {
                         || me.eat(&Tok::Dot)
                         || me.eat(&Tok::LBracket)
                         || (matches!(me.peek(), Tok::ColonColon) && matches!(me.ahead(1), Tok::Ident(_)) && matches!(me.ahead(2), Tok::Dot) && matches!(me.ahead(3), Tok::Ident(_)) && matches!(me.ahead(4), Tok::LParen))
-                    ))))) { break; } links += 1; if me.depth.saturating_add(links) >= 1024 { me.refuse((me.here().0, me.here().1), |me| rule!(NestingTooDeep, max = "1024"))?; } let p = me.cur; if !me._link()? { me.expected("ColonColon")?; } if me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?)))
+                    ))))) { break; } links += 1; if me.depth.saturating_add(links) >= 1024 { me.refuse((me.here().0, me.here().1), |me| rule!(NestingTooDeep, max = "1024"))?; } let p = me.cur; if !me._link()? { me.expected("ColonColon")?; } if me.cur == p { break; } me.laid(Form::Link, Group::Postfix, p); } true }) || (me.committed(p0) && me.expected("\"\"")?)))
                 || { me.back(p0); false }
             }) && ({ let l_r = Capture { from, to: me.cur };
                 ({ let _ = ({
@@ -3568,7 +3570,7 @@ impl Recognizer<'_> {
         let hit = ({
             let p0 = me.save();
             (me.eat(&Tok::LParen)
-                && (({ let old = std::mem::replace(&mut me.flags.nostruct, false); let hit = ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._expr()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }); me.flags.nostruct = old; hit }) || (me.committed(p0) && me.expected("\"\"")?))
+                && (({ let old = std::mem::replace(&mut me.flags.nostruct, false); let hit = ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._expr()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?; } me.laid(Form::Element, Group::Args, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Args, from); true }); me.flags.nostruct = old; hit }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
             || { me.back(p0); false }
         });
@@ -3678,7 +3680,7 @@ impl Recognizer<'_> {
                         (me.eat(&Tok::Comma)
                             && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                         || { me.back(p0); false }
-                    }) || me.cur == p { break; } } true }))
+                    }) || me.cur == p { break; } me.laid(Form::After, Group::Primary, p); } true }))
                     || { me.back(p0); false }
                 }); me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
@@ -3856,7 +3858,7 @@ impl Recognizer<'_> {
                 (me.eat(&Tok::Comma)
                     && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }) || me.cur == p { break; } } true })
+            }) || me.cur == p { break; } me.laid(Form::After, Group::TypeArgs, p); } true })
                 && (me.eat(&Tok::Gt) || (me.committed(p0) && me.expected("Gt")?)))
             || { me.back(p0); false }
         });
@@ -3871,7 +3873,7 @@ impl Recognizer<'_> {
             (me.eat(&Tok::LBrace)
                 && (({ let old = std::mem::replace(&mut me.flags.nostruct, false); let hit = (
                 me._alone()?
-                || ({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._s_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._s_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::StructBody, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::StructBody, from); true })
             ); me.flags.nostruct = old; hit }) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
@@ -3909,7 +3911,7 @@ impl Recognizer<'_> {
                     (me.eat(&Tok::Comma)
                         && (me._head_part()? || (me.committed(p0) && me.expected("\"_\"")?)))
                     || { me.back(p0); false }
-                }) || me.cur == p { break; } } true })
+                }) || me.cur == p { break; } me.laid(Form::After, Group::LambdaHead, p); } true })
                     && ((
                     me.eat(&Tok::Colon)
                     || ({
@@ -3939,7 +3941,7 @@ impl Recognizer<'_> {
                     (me.eat(&Tok::Comma)
                         && (me._head_part()? || (me.committed(p0) && me.expected("\"_\"")?)))
                     || { me.back(p0); false }
-                }) || me.cur == p { break; } } true })
+                }) || me.cur == p { break; } me.laid(Form::After, Group::HeadPart, p); } true })
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             })
@@ -3955,7 +3957,7 @@ impl Recognizer<'_> {
                         || { me.back(p0); false }
                     }) || me.cur == p { break; } } true })
                         && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
-                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._head_field()? { me.expected("\"_\"")?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._head_field()? { me.expected("\"_\"")?; } me.laid(Form::Element, Group::HeadPart, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::HeadPart, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
                     || { me.back(p0); false }
                 }); true }))
@@ -3991,7 +3993,7 @@ impl Recognizer<'_> {
                 || ({
                     let p0 = me.save();
                     (me.eat(&Tok::LParen)
-                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._lambda_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._lambda_param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Lambda, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Lambda, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                         && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                     || { me.back(p0); false }
                 })
@@ -4058,7 +4060,7 @@ impl Recognizer<'_> {
                                     })
                                 ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                                 || { me.back(p0); false }
-                            }) || me.cur == p { break; } } true })
+                            }) || me.cur == p { break; } me.laid(Form::After, Group::ArrayLit, p); } true })
                                 && (me.eat(&Tok::RBracket) || (me.committed(p0) && me.expected("RBracket")?)))
                             || { me.back(p0); false }
                         })
@@ -4072,7 +4074,7 @@ impl Recognizer<'_> {
                                     || me._expr()?
                                 ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
                                 || { me.back(p0); false }
-                            }) || me.cur == p { break; } } true })
+                            }) || me.cur == p { break; } me.laid(Form::After, Group::ArrayLit, p); } true })
                                 && (me.eat(&Tok::RBracket) || (me.committed(p0) && me.expected("RBracket")?)))
                             || { me.back(p0); false }
                         })
@@ -4094,7 +4096,7 @@ impl Recognizer<'_> {
                 && (me.eat(&Tok::LBrace) || (me.committed(p0) && me.expected("LBrace")?))
                 && ((
                 me._alone()?
-                || ({ loop { if (matches!(me.peek(), Tok::RBrace) || matches!(me.peek(), Tok::Eof)) { break; } let p = me.cur; if !me._arm()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if me.cur == p { break; } } true })
+                || ({ let from = me.cur; loop { if (matches!(me.peek(), Tok::RBrace) || matches!(me.peek(), Tok::Eof)) { break; } let p = me.cur; if !me._arm()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if me.cur == p { break; } me.laid(Form::Item, Group::Match, p); } me.laid(Form::Lines, Group::Match, from); true })
             ) || (me.committed(p0) && me.expected("\"\"")?))
                 && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
             || { me.back(p0); false }
@@ -4167,7 +4169,7 @@ impl Recognizer<'_> {
                     (me.eat(&Tok::Comma)
                         && (me._pattern()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                     || { me.back(p0); false }
-                }) || me.cur == p { break; } } true })
+                }) || me.cur == p { break; } me.laid(Form::After, Group::PatAtom, p); } true })
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             })
@@ -4185,14 +4187,14 @@ impl Recognizer<'_> {
                     ({
                         let p0 = me.save();
                         (me.eat(&Tok::LParen)
-                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._pattern()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                            && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RParen) { break; } if !me._pattern()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::PatAtom, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::PatAtom, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                             && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                         || { me.back(p0); false }
                     })
                     || ({
                         let p0 = me.save();
                         (me.eat(&Tok::LBrace)
-                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._pat_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                            && (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::RBrace) { break; } if !me._pat_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::PatAtom, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::PatAtom, from); true }) || (me.committed(p0) && me.expected("\"\"")?))
                             && (me.eat(&Tok::RBrace) || (me.committed(p0) && me.expected("RBrace")?)))
                         || { me.back(p0); false }
                     })
@@ -4306,20 +4308,20 @@ impl Recognizer<'_> {
             })))
             || me.attempt(|me| Ok(({
                 let p0 = me.save();
-                (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Eof) { break; } if !me._s_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Eof) { break; } if !me._s_field()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Quote, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Quote, from); true })
                     && (matches!(me.peek(), Tok::Eof) || (me.committed(p0) && me.expected("\"\"")?)))
                 || { me.back(p0); false }
             })))
             || me.attempt(|me| Ok(({
                 let p0 = me.save();
-                (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Eof) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true })
+                (({ let from = me.cur; loop { let p = me.cur; if matches!(me.peek(), Tok::Eof) { break; } if !me._param()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } me.laid(Form::Element, Group::Quote, p); if !me.eat(&Tok::Comma) || me.cur == p { break; } } me.laid(Form::List, Group::Quote, from); true })
                     && (matches!(me.peek(), Tok::Eof) || (me.committed(p0) && me.expected("\"\"")?)))
                 || { me.back(p0); false }
             })))
-            || me.attempt(|me| Ok(({ loop { if matches!(me.peek(), Tok::Eof) { break; } let p = me.cur; if !me._arm()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if me.cur == p { break; } } true })))
+            || me.attempt(|me| Ok(({ let from = me.cur; loop { if matches!(me.peek(), Tok::Eof) { break; } let p = me.cur; if !me._arm()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if me.cur == p { break; } me.laid(Form::Item, Group::Quote, p); } me.laid(Form::Lines, Group::Quote, from); true })))
             || ({
                 let p0 = me.save();
-                (({ loop { if me.look(|me| Ok(!me.look(|me| Ok(me._lead_start()?)))) { break; } let p = me.cur; if !me._lead()? { me.expected("\"\\0\"")?; } if me.cur == p { break; } } true })
+                (({ let from = me.cur; loop { if me.look(|me| Ok(!me.look(|me| Ok(me._lead_start()?)))) { break; } let p = me.cur; if !me._lead()? { me.expected("\"\\0\"")?; } if me.cur == p { break; } me.laid(Form::Item, Group::Quote, p); } me.laid(Form::Lines, Group::Quote, from); true })
                     && ((
                     ({
                         let p0 = me.save();
@@ -4328,6 +4330,7 @@ impl Recognizer<'_> {
                         || { me.back(p0); false }
                     })
                     || me.many_recovering(
+                            Group::Quote,
                             |me| matches!(me.peek(), Tok::Eof),
                             |me| Ok(me._b_item()?),
                             |me| me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found())),
@@ -4391,3 +4394,71 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 }
+
+/// A rule that holds a list, for a reader that lays one out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Args,
+    ArrayLit,
+    Block,
+    CAtom,
+    CFn,
+    Contract,
+    DBinders,
+    DeclBinder,
+    DottedType,
+    FnType,
+    Guard,
+    HeadPart,
+    Impl,
+    Import,
+    Lambda,
+    LambdaHead,
+    Lemmas,
+    MParams,
+    Match,
+    Module,
+    NamedType,
+    OFn,
+    OIntrinsic,
+    OwnBody,
+    PCase,
+    Params,
+    PatAtom,
+    Postfix,
+    Primary,
+    Proof,
+    PropDecl,
+    Protocol,
+    Quote,
+    RecordBody,
+    StructBody,
+    TBound,
+    TacArm,
+    TacArms,
+    Tactic,
+    Tactics,
+    TupleType,
+    TypeArgs,
+    TypeBinder,
+}
+
+impl Group {
+    /// What the grammar's `group` lines call the list, empty where none does.
+    pub fn called(self) -> &'static str {
+        match self {
+            Group::Params | Group::MParams | Group::OFn | Group::OIntrinsic | Group::CFn | Group::Lambda | Group::LambdaHead => "parameters",
+            Group::Args => "arguments",
+            Group::RecordBody | Group::StructBody => "fields",
+            Group::ArrayLit => "elements",
+            Group::Import => "names",
+            Group::PatAtom | Group::HeadPart => "patterns",
+            Group::Match => "arms",
+            Group::Module | Group::Impl | Group::Protocol | Group::Contract | Group::OwnBody => "declarations",
+            _ => "",
+        }
+    }
+}
+
+/// The groups whose lists have a separator, in the grammar's order.
+pub const LISTS: &[&str] = &["parameters", "arguments", "fields", "elements", "names", "patterns"];

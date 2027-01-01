@@ -25,6 +25,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use vyrn_frontend::ast::Program;
 use vyrn_frontend::classify::{code_runs, Class};
@@ -1132,7 +1133,17 @@ pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn play_format(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
-        match fmt::formats(project.root()).then(|| fmt::fmt(src)) {
+        // A manifest that cannot be read has its own diagnostic.
+        let (dir, style) = match project
+            .manifest()
+            .map(|(d, json)| (d, fmt::Style::of_manifest(json)))
+        {
+            Some((dir, Ok(style))) => (dir, style),
+            Some((_, Err(_))) => return b"{}".to_vec(),
+            None => Default::default(),
+        };
+        let skipped = style.skips(Path::new(project.root()), Path::new(&dir));
+        match (fmt::formats(project.root()) && !skipped).then(|| fmt::fmt(src, &style)) {
             None => "{}".to_string(),
             Some(Ok(text)) => format!("{{\"text\":{}}}", json_str(&text)),
             Some(Err(d)) => format!(

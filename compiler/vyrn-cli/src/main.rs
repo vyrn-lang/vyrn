@@ -2880,6 +2880,59 @@ fn deps(call: &Call) -> Outcome {
     })
 }
 
+/// The bytes of a file that cost `vyrn fmt` one unit of [`vyrn_frontend::par`]: ten files of
+/// 96 KB take 6.4 ms on one thread and 3.8 ms on four (2027-01-01).
+const FMT_BYTES: u64 = 10;
+
+/// What `vyrn fmt` finds for one file.
+enum Formatting {
+    /// The file is none of the formatter's, which the note says.
+    Note(String),
+    /// The file is formatted, or its project's `skip` names it.
+    Same,
+    Changed {
+        source: String,
+        formatted: String,
+    },
+}
+
+/// The `format` rules of a directory's manifest, and that manifest's directory.
+type Styles = HashMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
+
+/// Formats the file at `path` by the rules of its project, which `styles` keeps for the next
+/// file of the directory. Writes nothing.
+fn fmt_file(path: &str, styles: &mut Styles) -> Result<Formatting, String> {
+    if !vyrn_frontend::fmt::formats(path) {
+        return Ok(Formatting::Note(format!(
+            "note: skipping {path}: `vyrn fmt` formats only .vyrn and .von files"
+        )));
+    }
+    let file = std::path::absolute(path).unwrap_or_else(|_| path.into());
+    let dir = file.parent().unwrap_or(&file).to_path_buf();
+    let style = (styles.entry(dir)).or_insert_with_key(|dir| vyrn_frontend::manifest::style(dir));
+    let (style, root) = style.as_ref().map_err(|e| format!("error: {e}"))?;
+    if style.skips(&file, root) {
+        return Ok(Formatting::Same);
+    }
+    let source =
+        std::fs::read_to_string(path).map_err(|e| format!("error: cannot read {path}: {e}"))?;
+    // A file keeps its line endings: the formatter sees LF, and CRLF is
+    // re-applied if the source had any. A mixed file becomes all CRLF.
+    let uses_crlf = source.contains("\r\n");
+    let normalized = source.replace("\r\n", "\n");
+    // A lex error or the re-lex invariant: the file stays untouched.
+    let formatted = vyrn_frontend::fmt(&normalized, style)
+        .map_err(|d| format!("{path}:{}: {}", d.line, d.message))?;
+    let formatted = match uses_crlf {
+        true => formatted.replace('\n', "\r\n"),
+        false => formatted,
+    };
+    Ok(match formatted == source {
+        true => Formatting::Same,
+        false => Formatting::Changed { source, formatted },
+    })
+}
+
 /// `vyrn fmt [file ...] [--check]`: formats each file in place, or with no
 /// files the project `main` and its local imports. `--check` writes nothing,
 /// lists the files that would change, and exits 1 if any would.
@@ -2925,51 +2978,40 @@ fn fmt_cmd(call: &Call) -> Outcome {
         return Err(call.refuse("no input files, and no vyrn.json with a `main` found"));
     }
 
-    let mut would_change: Vec<String> = Vec::new();
+    // A file named twice is one file.
+    let mut seen = std::collections::HashSet::new();
+    targets.retain(|t| seen.insert(t.clone()));
+    // Each file is read and formatted on its own, and reported in order.
+    let done = vyrn_frontend::par::in_parallel(
+        &targets,
+        |path| std::fs::metadata(path).map_or(0, |m| (m.len() / FMT_BYTES) as usize),
+        HashMap::new,
+        |styles, path| fmt_file(path, styles),
+    );
+    let mut would_change: Vec<&String> = Vec::new();
     let mut written = 0usize;
-    for path in &targets {
-        if !vyrn_frontend::fmt::formats(path) {
-            eprintln!("note: skipping {path}: `vyrn fmt` formats only .vyrn and .von files");
-            continue;
-        }
-        let source = match std::fs::read_to_string(path) {
-            Ok(s) => s,
+    for (path, done) in targets.iter().zip(done) {
+        let change = match done {
+            Ok(change) => change,
             Err(e) => {
-                eprintln!("error: cannot read {path}: {e}");
+                eprintln!("{e}");
                 had_error = true;
                 continue;
             }
         };
-        // A file keeps its line endings: the formatter sees LF, and CRLF is
-        // re-applied if the source had any. A mixed file becomes all CRLF.
-        let uses_crlf = source.contains("\r\n");
-        let normalized = source.replace("\r\n", "\n");
-        match vyrn_frontend::fmt(&normalized) {
-            Ok(formatted) => {
-                let formatted = if uses_crlf {
-                    formatted.replace('\n', "\r\n")
-                } else {
-                    formatted
-                };
-                if formatted != source {
-                    if check {
-                        would_change.push(path.clone());
-                    } else if let Err(e) = vyrn_frontend::manifest::rewrite_whole(
-                        Path::new(path),
-                        source.as_bytes(),
-                        formatted.as_bytes(),
-                    ) {
+        match change {
+            Formatting::Note(note) => eprintln!("{note}"),
+            Formatting::Same => {}
+            Formatting::Changed { .. } if check => would_change.push(path),
+            Formatting::Changed { source, formatted } => {
+                let (old, new) = (source.as_bytes(), formatted.as_bytes());
+                match vyrn_frontend::manifest::rewrite_whole(Path::new(path), old, new) {
+                    Ok(_) => written += 1,
+                    Err(e) => {
                         eprintln!("error: {e}");
                         had_error = true;
-                    } else {
-                        written += 1;
                     }
                 }
-            }
-            Err(d) => {
-                // A lex error or the re-lex invariant: the file stays untouched.
-                eprintln!("{path}:{}: {}", d.line, d.message);
-                had_error = true;
             }
         }
     }
@@ -3047,10 +3089,21 @@ fn from_json_cmd(flags: GlobalFlags, path: &str, type_name: &str, module: &str) 
     let run = wasmrun::Run {
         argv: vec![key.clone(), json, type_name.to_string(), module.to_string()],
         capture_stderr: true,
+        capture_stdout: true,
         ..Default::default()
     };
     let out = failed(wasmrun::run(&bytes, run))?;
     if out.code == 0 {
+        // The writer knows no line width, and the project may have rules of its own.
+        let von = String::from_utf8_lossy(&out.stdout);
+        let file = std::path::absolute(path).unwrap_or_else(|_| path.into());
+        let (style, _) = failed(vyrn_frontend::manifest::style(
+            file.parent().unwrap_or(&file),
+        ))?;
+        match vyrn_frontend::fmt(&von, &style) {
+            Ok(text) => print!("{text}"),
+            Err(_) => print!("{von}"),
+        }
         return Ok(ExitCode::SUCCESS);
     }
     // The trap names a position in the converter, which the user cannot open;

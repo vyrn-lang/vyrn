@@ -1305,6 +1305,41 @@ fn only_the_open_files_tests_are_checked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The editor formats by the rules of the file's project.
+#[test]
+fn document_formatting_reads_the_rules_of_the_project() {
+    let dir = std::env::temp_dir().join(format!("vyrn-lsp-rules-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vyrn.json"), r#"{ "format": { "indent": 2 } }"#).unwrap();
+    let file = dir.join("a.vyrn");
+    let src = "fn main() -> Int64 {\n    return 0\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let uri = lsp_types::Url::from_file_path(&file).unwrap().to_string();
+
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    client.read_response(&serde_json::json!(1));
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
+        "params": { "textDocument": { "uri": uri }, "options": { "tabSize": 4, "insertSpaces": true } }
+    }));
+    let resp = client.read_response(&serde_json::json!(2));
+    assert_eq!(
+        resp.pointer("/result/0/newText").and_then(|t| t.as_str()),
+        Some(src.replace("    ", "  ").as_str()),
+        "{resp}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One full-range `TextEdit` holding the canonical form.
 #[test]
 fn document_formatting_returns_canonical_edit() {

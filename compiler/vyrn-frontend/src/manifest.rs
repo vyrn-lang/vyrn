@@ -36,7 +36,7 @@ pub fn dos_to_slash(s: &str) -> String {
 }
 
 /// Names the kind of a JSON value, for a diagnostic.
-fn json_kind(v: &Json) -> &'static str {
+pub(crate) fn json_kind(v: &Json) -> &'static str {
     match v {
         Json::Null => "null",
         Json::Bool(_) => "a boolean",
@@ -493,6 +493,21 @@ pub fn find(start: &Path) -> Result<Option<Manifest>, String> {
     from_doc(doc, dos_to_slash(&dir.to_string_lossy())).map(Some)
 }
 
+/// Returns the `format` rules of the nearest `vyrn.json` at or above the absolute directory
+/// `start`, and that manifest's directory. If there is none, the rules are the defaults.
+/// It reads no other key.
+pub fn style(start: &Path) -> Result<(crate::fmt::Style, PathBuf), String> {
+    let Some(dir) = nearest_manifest_dir(start) else {
+        return Ok((crate::fmt::Style::default(), start.to_path_buf()));
+    };
+    let file = dir.join("vyrn.json");
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let style =
+        crate::fmt::Style::of_manifest(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok((style, dir))
+}
+
 /// Returns the project root for the directory `start`: the directory of the
 /// nearest `vyrn.json`, else `start`. It walks as [`find`] does, so the editor,
 /// `vyrn why --contract` and the build name one root.
@@ -733,7 +748,7 @@ fn str_map(doc: &Json, k: &str, what: &str) -> Result<Vec<(String, String)>, Str
 }
 
 /// The entries of `v`, the value of the key `at`.
-fn object<'a>(v: &'a Json, at: &str, of: &str) -> Result<&'a [(String, Json)], String> {
+pub(crate) fn object<'a>(v: &'a Json, at: &str, of: &str) -> Result<&'a [(String, Json)], String> {
     match v {
         Json::Obj(entries) => Ok(entries),
         _ => Err(format!(
@@ -785,6 +800,9 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
             self::settings(b.get("settings"), "build.settings")?
         }
     };
+    // The formatter reads its rules itself. A wrong one is refused wherever the manifest is
+    // read, as every other key is.
+    crate::fmt::Style::of(doc.get("format"))?;
     let stylesheets = str_list("stylesheets")?;
     let inputs = str_list("inputs")?;
     let proved = str_list("proved")?;

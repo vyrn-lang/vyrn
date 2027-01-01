@@ -73,8 +73,13 @@ fn the_format_grammar_reads_itself_and_vyrn_and_refuses_two_errors() {
     assert_eq!(got, (Some(0), want.to_string()));
 }
 
+/// Its lines are as long as the rules make them.
 #[test]
 fn a_written_parser_is_what_the_formatter_writes() {
+    let style = vyrn_frontend::fmt::Style {
+        width: u32::MAX,
+        ..Default::default()
+    };
     let grammars = [
         format_grammar(),
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/syntaxjson.syntax"),
@@ -82,7 +87,7 @@ fn a_written_parser_is_what_the_formatter_writes() {
     ];
     for grammar in grammars {
         let text = written(&grammar);
-        let formatted = vyrn_frontend::fmt::fmt(&text).expect("the written parser parses");
+        let formatted = vyrn_frontend::fmt::fmt(&text, &style).expect("the written parser parses");
         assert!(text == formatted, "{}", grammar.display());
     }
 }

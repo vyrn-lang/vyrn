@@ -113,6 +113,17 @@ row PushNoPlace
 row SkeletonDetail
 row SkeletonUnparsable
 
+// What a reader that lays text out calls the lists some rules hold. `vyrn fmt` takes a
+// limit for each one that has a separator, by these names.
+group parameters = Params MParams OFn OIntrinsic CFn Lambda LambdaHead
+group arguments = Args
+group fields = RecordBody StructBody
+group elements = ArrayLit
+group names = Import
+group patterns = PatAtom HeadPart
+group arms = Match
+group declarations = Module Impl Protocol Contract OwnBody
+
 // ---------------------------------------------------------------- tokens
 
 trivia = (ws / comment)*

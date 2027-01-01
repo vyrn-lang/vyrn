@@ -94,7 +94,9 @@ matched in one event buffer. `Recognizer::closed` raises each `row` line's
 refusal as the rule that holds it closes, and `Recognizer::many_recovering`
 recovers past a bad statement or top-level declaration, so one file reports
 every parse error. `classify::code_runs` reads the recognizer to colour source
-for the playground and the `codeRuns` builtin.
+for the playground and the `codeRuns` builtin. `recognizer::layout` returns every
+list, item and operator the rules matched, and `fmt` breaks its lines there. A
+`group` line of the grammar names a list for the `mostPerLine` of a project.
 
 `parser::parse` runs the recognizer and reads the finished run's events into the
 tree. The builder, `parser.rs`, raises no refusal and panics on an event the

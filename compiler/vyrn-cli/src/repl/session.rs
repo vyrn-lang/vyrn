@@ -199,7 +199,7 @@ impl<'p> Session<'p> {
             out += &format!("    {s}\n");
         }
         out += "    return 0\n}\n";
-        vyrn_frontend::fmt::fmt(&out).unwrap_or(out)
+        vyrn_frontend::fmt::fmt(&out, &Default::default()).unwrap_or(out)
     }
 
     /// Runs `text`: its declarations and statements in order. `Err` is a failure of this

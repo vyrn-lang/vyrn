@@ -13,6 +13,7 @@ directive = 'syntax' gap name
           / ('keyword' / 'token') gap name gap string
           / 'nest' gap digit+ gap throw
           / 'expect' gap throw
+          / 'group' gap name sp '=' sp name (gap name)*
           / 'row' gap name ('(' name (',' sp name)* ')')?
 rule = ('nest' gap)? head sp '=' sp alt (sp 'fail' sp throw)?
 

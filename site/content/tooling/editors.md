@@ -33,7 +33,7 @@ The cursor on a name marks its uses in the file, with reads and writes in differ
 - **Errors** appear as you type. They are the errors of `vyrn check`, also for imported files.
 - **Completion** lists names in scope and the members of a value after the dot.
 - **Rename** (F2) changes a name in all files. If one use cannot be changed, nothing is.
-- **Format** (Shift+Alt+F) works like `vyrn fmt`, and on each save if you turn that on in VS Code.
+- **Format** (Shift+Alt+F) works like `vyrn fmt`, with the rules of the project, and on each save if you turn that on in VS Code.
 - **Inlay hints** show types that are not written, and the places where a value is moved.
 - **Glyphs** after an expression show what it costs: `⧉` a copy, `⊞` an allocation, `↗` an array that may grow,
   `?` a check that stays, `⇒` a check that is proved. Point at a glyph to read why. The link in its

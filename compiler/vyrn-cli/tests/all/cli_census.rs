@@ -104,7 +104,7 @@ fn main_sections() -> Vec<Section> {
         sec("fn project_imports", Cmd("why")),
         sec("type ToolRow", Cmd("deps")),
         sec("fn deps", Cmd("deps")),
-        sec("fn fmt_cmd", Cmd("fmt")),
+        sec("const FMT_BYTES", Cmd("fmt")),
         sec("const FROM_JSON_SRC", Cmd("fmt")),
         sec("struct DocModule", Cmd("doc")),
         sec("fn closure_doc_modules", Cmd("doc")),

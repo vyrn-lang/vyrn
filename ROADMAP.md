@@ -56,5 +56,4 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 ## Tooling
 
 - LSP find-all-references. Not built.
-- `vyrn fmt` width-driven reflow. Deferred: a formatter that keeps the author's lines is predictable.
 - Time the compiler front end in CI. Blocked by a harness: a `bench` block cannot time Rust that runs before it.

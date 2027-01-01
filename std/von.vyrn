@@ -683,7 +683,8 @@ fn firstErrorToken(p: modify VonP) -> String {
     return ""
 }
 
-// The writer produces the `vyrn fmt` layout, indented for diffs. It escapes
+// The writer produces the `vyrn fmt` layout, indented for diffs, and breaks no
+// long line. It escapes
 // any string and map key, and panics on what VON cannot spell: a name that is
 // not an identifier and a number that is not a decimal literal. Both are
 // emitted verbatim, so both are checked where they are written.

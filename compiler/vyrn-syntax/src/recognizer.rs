@@ -10,6 +10,7 @@
 //! `compiler/vyrn-frontend/src/recognizer/rules.rs`, and the test
 //! `the_recognizer_is_fresh` fails when that file differs from a fresh run.
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::rc::Rc;
@@ -107,6 +108,9 @@ pub fn recognizer(g: &Grammar) -> Result<String, String> {
     let l = Lower {
         g,
         free: free_labels(g, &rules),
+        rule: Cell::new(RuleId(0)),
+        lists: RefCell::default(),
+        parted: RefCell::default(),
     };
     l.emit(&rules)
 }
@@ -148,6 +152,12 @@ struct Lower<'g> {
     g: &'g Grammar,
     /// The labels each rule reads that it does not bind: its parameters.
     free: Vec<BTreeSet<Rc<str>>>,
+    /// The rule being written, which names the lists it holds.
+    rule: Cell<RuleId>,
+    /// The rules that hold a list, by name.
+    lists: RefCell<BTreeSet<Rc<str>>>,
+    /// Those of them whose list has a separator.
+    parted: RefCell<BTreeSet<Rc<str>>>,
 }
 
 type Scope = Vec<Rc<str>>;
@@ -182,9 +192,35 @@ impl Lower<'_> {
         );
         self.string(&mut o)?;
         for &r in rules {
+            self.rule.set(r);
             self.rule(&mut o, r)?;
         }
-        o.push_str("}\n");
+        o.push_str("}\n\n/// A rule that holds a list, for a reader that lays one out.\n#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum Group {\n");
+        for l in self.lists.borrow().iter() {
+            let _ = writeln!(o, "    {l},");
+        }
+        o.push_str("}\n\nimpl Group {\n    /// What the grammar's `group` lines call the list, empty where none does.\n    pub fn called(self) -> &'static str {\n        match self {\n");
+        let (lists, parted) = (self.lists.borrow(), self.parted.borrow());
+        let mut kinds = Vec::new();
+        for (name, rules) in &self.g.groups {
+            let held: Vec<&str> = (rules.iter().map(|r| self.g.body(*r).name.as_str()))
+                .filter(|r| lists.contains(*r))
+                .collect();
+            if held.len() != rules.len() {
+                return Err(format!("group `{name}` names a rule that holds no list"));
+            }
+            if held.iter().any(|r| parted.contains(*r)) {
+                kinds.push(format!("{name:?}"));
+            }
+            let arms: Vec<String> = held.iter().map(|r| format!("Group::{r}")).collect();
+            let _ = writeln!(o, "            {} => {name:?},", arms.join(" | "));
+        }
+        o.push_str("            _ => \"\",\n        }\n    }\n}\n\n");
+        let _ = writeln!(
+            o,
+            "/// The groups whose lists have a separator, in the grammar's order.\npub const LISTS: &[&str] = &[{}];",
+            kinds.join(", ")
+        );
         Ok(o)
     }
 
@@ -337,7 +373,7 @@ impl Lower<'_> {
 
     /// The level of a binary operator, loosest first, and whether it groups to
     /// the right.
-    fn {name}_level(tok: &Tok) -> Option<(usize, bool)> {{
+    pub(super) fn {name}_level(tok: &Tok) -> Option<(usize, bool)> {{
         Some(match tok {{"
         );
         for (i, level) in levels.iter().enumerate() {
@@ -356,6 +392,20 @@ impl Lower<'_> {
             .find(|t| t.1 == s)
             .map(|t| &*t.0)
             .ok_or_else(|| format!("`{s}` is no token"))
+    }
+
+    /// The group of a list in the rule being written.
+    fn group(&self) -> String {
+        let name = &self.g.body(self.rule.get()).name;
+        self.lists.borrow_mut().insert(name.as_str().into());
+        format!("Group::{name}")
+    }
+
+    /// [`Self::group`] of a list with a separator.
+    fn parted(&self) -> String {
+        let name = &self.g.body(self.rule.get()).name;
+        self.parted.borrow_mut().insert(name.as_str().into());
+        self.group()
     }
 
     /// `e` as a Rust expression of type `bool` that leaves the cursor and the marks
@@ -432,7 +482,8 @@ impl Lower<'_> {
                 let miss = self.err(x, scope)?;
                 let until = self.until_test(c, scope, ind + 1)?;
                 format!(
-                    "({{ loop {{ if {until} {{ break; }} let p = me.cur; if !{item} {{ {miss}?; }} if me.cur == p {{ break; }} }} true }})"
+                    "({{ let from = me.cur; loop {{ if {until} {{ break; }} let p = me.cur; if !{item} {{ {miss}?; }} if me.cur == p {{ break; }} me.laid(Form::Item, {group}, p); }} me.laid(Form::Lines, {group}, from); true }})",
+                    group = self.group()
                 )
             }
             E::Many(x, c, Recover::Nest) => {
@@ -443,7 +494,8 @@ impl Lower<'_> {
                     .ok_or("`recover nest` in a grammar with no `nest` limit")?;
                 let refuse = self.throw(t, scope)?;
                 format!(
-                    "({{ let mut links = 0u32; loop {{ if {until} {{ break; }} links += 1; if me.depth.saturating_add(links) >= {max} {{ {refuse}?; }} let p = me.cur; if !{item} {{ {miss}?; }} if me.cur == p {{ break; }} }} true }})"
+                    "({{ let mut links = 0u32; loop {{ if {until} {{ break; }} links += 1; if me.depth.saturating_add(links) >= {max} {{ {refuse}?; }} let p = me.cur; if !{item} {{ {miss}?; }} if me.cur == p {{ break; }} me.laid(Form::Link, {group}, p); }} true }})",
+                    group = self.group()
                 )
             }
             E::Many(x, c, rec) => {
@@ -458,9 +510,10 @@ impl Lower<'_> {
                     _ => "None::<fn(&mut Self) -> R>".to_string(),
                 };
                 format!(
-                    "me.many_recovering({nl1}|me| {until},{nl1}|me| Ok({item}),{nl1}|me| {miss},{nl1}{start},{nl0})?",
+                    "me.many_recovering({nl1}{group},{nl1}|me| {until},{nl1}|me| Ok({item}),{nl1}|me| {miss},{nl1}{start},{nl0})?",
                     nl1 = nl(ind + 1),
                     nl0 = nl(ind),
+                    group = self.group(),
                 )
             }
             E::List(x, sep, c) => {
@@ -469,7 +522,8 @@ impl Lower<'_> {
                 let until = self.until_test(c, scope, ind + 1)?;
                 let sep = self.expr(sep, scope, ind + 1)?;
                 format!(
-                    "({{ loop {{ let p = me.cur; if {until} {{ break; }} if !{item} {{ {miss}?; }} if !{sep} || me.cur == p {{ break; }} }} true }})"
+                    "({{ let from = me.cur; loop {{ let p = me.cur; if {until} {{ break; }} if !{item} {{ {miss}?; }} me.laid(Form::Element, {group}, p); if !{sep} || me.cur == p {{ break; }} }} me.laid(Form::List, {group}, from); true }})",
+                    group = self.parted()
                 )
             }
             other => {
@@ -634,8 +688,15 @@ impl Lower<'_> {
 
     /// `e*`: stops when `e` fails or matches empty.
     fn star(&self, x: &E, scope: &mut Scope, ind: usize) -> Result<String, String> {
+        // A repeated `, x` is a list that states its separator itself.
+        let laid = match x {
+            E::Seq(v) if matches!(v.first(), Some(E::Lit(l)) if &*l.s == ",") => {
+                format!(" me.laid(Form::After, {}, p);", self.parted())
+            }
+            _ => String::new(),
+        };
         Ok(format!(
-            "loop {{ let p = me.cur; if !{} || me.cur == p {{ break; }} }}",
+            "loop {{ let p = me.cur; if !{} || me.cur == p {{ break; }}{laid} }}",
             self.expr(x, scope, ind)?
         ))
     }
@@ -700,7 +761,7 @@ const PRELUDE: &str = "\
 //! rule that a start rule reaches. A method returns `Ok(false)` with the cursor
 //! unmoved when its rule does not match, and `Err` when the rule refuses.
 
-use super::{Capture, Recognizer, R};
+use super::{Capture, Form, Recognizer, R};
 use crate::lexer::Tok;
 use crate::rules::rule;
 

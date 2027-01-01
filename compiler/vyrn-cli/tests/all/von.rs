@@ -278,7 +278,7 @@ fn the_writer_round_trips_the_awkward_keys_and_values() {
     );
     let printed = String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n");
     assert_eq!(
-        printed.trim_end_matches('\n').to_string() + "\n",
+        vyrn_frontend::fmt(&printed, &Default::default()).unwrap(),
         von,
         "the document did not survive parse -> emit"
     );

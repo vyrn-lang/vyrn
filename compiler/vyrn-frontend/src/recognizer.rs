@@ -22,7 +22,7 @@
 #[allow(unused_variables, unused_parens, clippy::all)]
 mod rules;
 
-pub use rules::{Hook, Kind};
+pub use rules::{Group, Hook, Kind, LISTS};
 
 use crate::ast::{Capability, OPEN_RULE_NAME};
 use crate::diagnostics::Diagnostic;
@@ -74,6 +74,86 @@ pub struct Spanned {
     pub split: u8,
     /// The event count as the rule closed: a backtrack below it drops the rule.
     events: u32,
+}
+
+/// What a [`Laid`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// One item of a `many`.
+    Item,
+    /// A whole `many`: items with nothing between them.
+    Lines,
+    /// A whole `list`: items with a separator between them, and after the last if it
+    /// is written.
+    List,
+    /// One item of a `list`.
+    Element,
+    /// A `,` and the item after it, where a rule repeats the two.
+    After,
+    /// One link of a chain: an item of a `many` that counts toward `nest`.
+    Link,
+    /// The text a recovery left unread.
+    Unread,
+}
+
+/// A list of the grammar or a piece of one, for a reader that lays the text out.
+#[derive(Debug, Clone, Copy)]
+pub struct Laid {
+    pub form: Form,
+    pub group: Group,
+    /// The token it starts at, and the token it stops before.
+    pub from: u32,
+    pub to: u32,
+    /// The event count as it closed: a backtrack below it drops it.
+    events: u32,
+}
+
+/// The level of a binary operator, loosest first.
+pub fn operator_level(tok: &Tok) -> Option<usize> {
+    Recognizer::_expr_level(tok).map(|l| l.0)
+}
+
+/// The lists of a file, in the order they closed, and the token its value starts at where
+/// the file ends with one: a `.von` file is its imports and then an expression.
+pub fn layout(tokens: &[Token]) -> (Vec<Laid>, Option<u32>) {
+    let answers = HashSet::new();
+    let read = |tokens, rule: fn(&mut Recognizer) -> R| {
+        let mut r = Recognizer::over(tokens, Cx::plain(&answers), &[]);
+        r.keep_laid = true;
+        let whole = matches!(rule(&mut r), Ok(true)) && *r.peek() == Tok::Eof;
+        (r.laid, whole)
+    };
+    let (mut laid, _) = read(tokens, |r| r._module());
+    let Some(unread) = laid.iter().position(|l| l.form == Form::Unread) else {
+        return (laid, None);
+    };
+    let first = laid[unread].from as usize;
+    let docs = tokens[first..]
+        .iter()
+        .take_while(|t| matches!(t.tok, Tok::Doc(_)))
+        .count();
+    let value = first + docs;
+    let (inner, true) = read(&tokens[value..], |r| r._expr()) else {
+        return (laid, None);
+    };
+    laid.truncate(unread);
+    let value = value as u32;
+    laid.extend(inner.into_iter().map(|l| Laid {
+        from: l.from + value,
+        to: l.to + value,
+        ..l
+    }));
+    let end = tokens.len() as u32 - 1;
+    let item = |form, from| Laid {
+        form,
+        group: Group::Module,
+        from,
+        to: end,
+        events: 0,
+    };
+    laid.push(item(Form::Item, first as u32));
+    laid.push(item(Form::Lines, 0));
+    (laid, Some(value))
 }
 
 /// A run's record, read by [`crate::parser`].
@@ -371,6 +451,9 @@ struct Recognizer<'t> {
     /// Whether a reader wants [`Recognizer::nodes`].
     keep_nodes: bool,
     nodes: Vec<Spanned>,
+    /// Whether a reader wants [`Recognizer::laid`].
+    keep_laid: bool,
+    laid: Vec<Laid>,
     /// The words of the text a recovery dropped from `events`.
     dropped_words: Vec<usize>,
     /// See [`Run::skips`].
@@ -435,6 +518,8 @@ impl<'t> Recognizer<'t> {
             keep_words: false,
             keep_nodes: false,
             nodes: Vec::new(),
+            keep_laid: false,
+            laid: Vec::new(),
             dropped_words: Vec::new(),
             skips: Vec::new(),
             answered: Vec::new(),
@@ -636,6 +721,20 @@ impl<'t> Recognizer<'t> {
                 from: start.at,
                 to: self.cur.at,
                 split: self.cur.split,
+                events: self.events.len() as u32,
+            });
+        }
+    }
+
+    /// Records a list or a piece of one that started at `from` and ends here.
+    #[inline]
+    fn laid(&mut self, form: Form, group: Group, from: Cursor) {
+        if self.keep_laid && self.looking == 0 {
+            self.laid.push(Laid {
+                form,
+                group,
+                from: from.at,
+                to: self.cur.at,
                 events: self.events.len() as u32,
             });
         }
@@ -1042,6 +1141,11 @@ impl<'t> Recognizer<'t> {
                 self.nodes.pop();
             }
         }
+        if self.keep_laid {
+            while self.laid.last().is_some_and(|n| n.events as usize > len) {
+                self.laid.pop();
+            }
+        }
     }
 
     /// Whether a sequence that started at `from` has committed.
@@ -1098,13 +1202,16 @@ impl<'t> Recognizer<'t> {
     /// refused item's events go.
     fn many_recovering(
         &mut self,
+        group: Group,
         until: impl Fn(&mut Self) -> bool,
         item: impl Fn(&mut Self) -> R,
         miss: impl Fn(&mut Self) -> R,
         decl: Option<impl Fn(&mut Self) -> R>,
     ) -> R {
+        let from = self.cur;
         loop {
             if until(self) {
+                self.laid(Form::Lines, group, from);
                 return Ok(true);
             }
             if decl.is_some() {
@@ -1122,6 +1229,8 @@ impl<'t> Recognizer<'t> {
             if self.looking == 0 {
                 self.quiet = 0;
             }
+            let found = |me: &Self| (me.errors.len() + me.decl_errors.len(), me.laid.len());
+            let (errors, lists) = found(self);
             let result = item(self);
             let result = match result {
                 Ok(false) => miss(self),
@@ -1131,6 +1240,13 @@ impl<'t> Recognizer<'t> {
             match result {
                 Ok(true) if self.cur == c.save.cur => return Ok(true),
                 Ok(true) => {
+                    // A stray token is refused and passed over as an item of its own.
+                    let (after, laid) = found(self);
+                    let form = match after > errors && laid == lists {
+                        true => Form::Unread,
+                        false => Form::Item,
+                    };
+                    self.laid(form, group, c.save.cur);
                     if decl.is_some() {
                         self.record(Event::Item);
                     }
@@ -1152,6 +1268,7 @@ impl<'t> Recognizer<'t> {
                     self.sync_to_stmt(c.save.cur);
                 }
             }
+            self.laid(Form::Unread, group, c.save.cur);
             if self.cur <= c.save.cur {
                 return Ok(true);
             }

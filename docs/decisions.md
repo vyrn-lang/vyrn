@@ -572,7 +572,7 @@ pull request.
 ## Tooling
 
 - The workspace builds and tests with no LLVM, clang or sysroot. `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` sit outside it.
-- `vyrn fmt` has one style and no options, never joins or splits lines, and refuses any output whose tokens differ from the input's.
+- `vyrn fmt` keeps the source's line breaks, breaks a line over 100 columns at its outermost list or operator, and ends a header with its `{`. A project changes the rules in `"format"` of `vyrn.json` (2027-01-01, by the user). The lists and their names come from the grammar, never from the formatter. It refuses an output that parses to another program, or whose tokens differ by more than `;` and a comma before a closer.
 - `vyrn fmt` and `vyrn fix` write the canonical target path (symlinks resolved) through a staged file in the same directory that copies the target's permissions, and refuse with a sentence naming the file if its bytes changed between the read and the write (`manifest::rewrite_whole`).
 - `vyrn fix` applies only `.copy()`. `consume` and `for x in consume xs` change a contract, so they stay the author's decision.
 - `vyrn why --cost` reads the decided core and replaces `vyrn why --memory`. The LSP hover keeps the binding rows of the ownership table, with one wording.

@@ -578,24 +578,72 @@ inject nothing.
 
 ### `vyrn fmt [file ...] [--check]`
 
-The canonical formatter: one style, no options. With no files it formats the
-project's `main` and its local imports; if that load fails, it formats `main`
-alone and exits 1. `--check` writes nothing, lists the files that would change
-and exits 1 if any would.
+Formats `.vyrn` and `.von` files by the rules of the nearest `vyrn.json`. With
+no files it formats the project's `main` and its local imports; if that load
+fails, it formats `main` alone and exits 1. `--check` writes nothing, lists the
+files that would change and exits 1 if any would.
 
-The printer reads the token stream with comments and chooses only the
-whitespace between raw token texts. It sets indentation (4 spaces per brace
-depth) and intra-line spacing, drops semicolons, collapses runs of blank lines
-to one and ends the file with one newline. It keeps a `;` whose removal would
-join two statements: one before a token that continues an expression, as in
-`let x = 1; -2`, or after a bare `return`. It never joins or splits a line and
-never rewrites a literal.
+It lays the lines out by the lists of the language's grammar
+(`recognizer::layout`):
 
-The safety invariant: the output's tokens are the input's on the same lines,
-less the dropped `;`, and the parser gives the same program and diagnostics
-with and without those `;`. `fmt` checks it on every call; a mismatch is an
-error and the file is left untouched. The input needs only to lex, not to
-parse, so format-on-save works on a half-typed buffer.
+- A line break of the source stays. A line over 100 columns breaks at its
+  outermost list or operator, one item per line with a comma after the last.
+- A body of two or more statements, or with another body inside, has a line for
+  each. A body of one statement may share the line of its braces.
+- The `{` of a body ends the last line of its header. The other lines of a
+  header that breaks sit two levels deep, so they do not line up with the body.
+- An operator at a break starts the next line, and a looser one sits further
+  left.
+- A blank line stands around a declaration of several lines. Runs of blank
+  lines become one.
+
+It drops semicolons, except one whose removal would join two statements: one
+before a token that continues an expression, as in `let x = 1; -2`, or after a
+bare `return`. It never rewrites a literal.
+
+`"format"` in `vyrn.json` changes the rules, and the language server and the
+playground read it too:
+
+```json
+{
+    "format": {
+        "lineWidth": 120,
+        "lineBreaks": "fit",
+        "mostPerLine": { "parameters": 3 },
+        "skip": ["generated/**"]
+    }
+}
+```
+
+| Rule | Default | Sets |
+|------|---------|------|
+| `lineWidth` | `100` | the column a line breaks at |
+| `indent` | `4` | the spaces of a level, or `"tab"` |
+| `lineBreaks` | `"keep"` | `"keep"` leaves the source's line breaks. `"fit"` joins what fits on a line; a body stays open |
+| `trailingComma` | `true` | a comma after the last item of a list on several lines |
+| `shortBodies` | `true` | a body of one statement may share the line of its braces |
+| `braceOnOwnLine` | `false` | the `{` after a header of several lines has a line of its own, unless the last line starts with `)` |
+| `blankLines` | `true` | a blank line around a declaration of several lines |
+| `mostPerLine` | none | the most items on a line in each of `parameters`, `arguments`, `fields`, `elements`, `names` and `patterns` |
+| `skip` | none | globs of files to leave alone |
+
+A key or a value that is none of these is an error that names it. To keep the
+text of one statement or declaration, write `// fmt: skip` on the line above:
+
+```vyrn
+fn identity() -> Array<Int64> {
+    // fmt: skip
+    return [1, 0,
+            0, 1]
+}
+```
+
+The safety invariant: the output's tokens are the input's, less the dropped
+`;` and with other commas before a closing bracket, and the parser gives the
+same program and diagnostics for both. `fmt` checks it on every change; a
+mismatch is an error and the file is left untouched. The input needs only to
+lex, not to parse, so format-on-save works on a half-typed buffer: lines the
+grammar does not read stay where they are.
 
 `vyrn fmt --from-json <file.json> [--as <Type>] [--from <module>]` prints a
 JSON file as VON (Vyrn Object Notation) with a typed header.
@@ -794,6 +842,7 @@ policy.
 | `server`, `client`, `public` | `vyrn dev`'s server module, client module and static directory |
 | `dependencies` | alias to import specifier; `import { x } from "alias"` |
 | `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen`, `lean` |
+| `format` | the rules of `vyrn fmt` (see `vyrn fmt`) |
 | `settings` | build settings and their values, for every command: `{ "std/log.lowest": "Debug" }` |
 | `build` | `{ "settings": { .. } }`, which `vyrn build` reads over `settings` |
 | `nativeTarget` | the default for `--native-target` |

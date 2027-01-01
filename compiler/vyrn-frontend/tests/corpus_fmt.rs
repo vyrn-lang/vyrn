@@ -1,9 +1,10 @@
 //! Corpus-wide guarantees for the formatter: over `examples/`,
 //! `examples/lib/` and `std/`, `fmt` is the identity, idempotent, and keeps the
-//! token sequence modulo `Semi`.
+//! token sequence but for `;` and a `,` before a closer.
 
 use std::path::PathBuf;
 
+use vyrn_frontend::fmt::Style;
 use vyrn_frontend::lexer::{lex, Tok};
 
 fn corpus() -> Vec<PathBuf> {
@@ -37,13 +38,29 @@ fn read_lf(p: &PathBuf) -> String {
         .replace("\r\n", "\n")
 }
 
-fn tokens_modulo_semi(src: &str) -> Vec<Tok> {
-    lex(src)
+/// The tokens of `src`, less each `;` and each `,` right before a closer. A hole keeps its
+/// text without its line, which moves.
+fn settled_tokens(src: &str) -> Vec<Tok> {
+    let mut out: Vec<Tok> = Vec::new();
+    let all = lex(src)
         .expect("corpus file lexes")
         .into_iter()
-        .map(|t| t.tok)
-        .filter(|t| !matches!(t, Tok::Semi | Tok::Eof))
-        .collect()
+        .map(|t| match t.tok {
+            Tok::TemplateStr { parts, exprs } => {
+                let holes: Vec<_> = exprs.iter().map(|e| &e.src).collect();
+                Tok::Ident(format!("{parts:?} {holes:?}").as_str().into())
+            }
+            tok => tok,
+        })
+        .filter(|t| !matches!(t, Tok::Semi | Tok::Eof));
+    for t in all {
+        let closes = matches!(t, Tok::RParen | Tok::RBracket | Tok::RBrace);
+        if closes && out.last() == Some(&Tok::Comma) {
+            out.pop();
+        }
+        out.push(t);
+    }
+    out
 }
 
 #[test]
@@ -51,7 +68,7 @@ fn corpus_is_canonical() {
     let mut drifted = Vec::new();
     for f in corpus() {
         let src = read_lf(&f);
-        let formatted = vyrn_frontend::fmt(&src)
+        let formatted = vyrn_frontend::fmt(&src, &Style::default())
             .unwrap_or_else(|e| panic!("fmt {} failed: {}", f.display(), e.render()));
         if formatted != src {
             drifted.push(f.display().to_string());
@@ -68,20 +85,20 @@ fn corpus_is_canonical() {
 fn corpus_fmt_is_idempotent() {
     for f in corpus() {
         let src = read_lf(&f);
-        let once = vyrn_frontend::fmt(&src).expect("fmt");
-        let twice = vyrn_frontend::fmt(&once).expect("fmt again");
+        let once = vyrn_frontend::fmt(&src, &Style::default()).expect("fmt");
+        let twice = vyrn_frontend::fmt(&once, &Style::default()).expect("fmt again");
         assert_eq!(once, twice, "fmt is not idempotent on {}", f.display());
     }
 }
 
 #[test]
-fn corpus_fmt_preserves_tokens_modulo_semi() {
+fn corpus_fmt_preserves_tokens() {
     for f in corpus() {
         let src = read_lf(&f);
-        let formatted = vyrn_frontend::fmt(&src).expect("fmt");
+        let formatted = vyrn_frontend::fmt(&src, &Style::default()).expect("fmt");
         assert_eq!(
-            tokens_modulo_semi(&src),
-            tokens_modulo_semi(&formatted),
+            settled_tokens(&src),
+            settled_tokens(&formatted),
             "fmt changed the token sequence of {}",
             f.display()
         );
@@ -92,6 +109,7 @@ fn corpus_fmt_preserves_tokens_modulo_semi() {
 #[test]
 fn parse_error_file_still_formats() {
     let src = "fn main() -> Int64 {\nlet x =\nreturn 0\n}\n";
-    let out = vyrn_frontend::fmt(src).expect("lexable input formats even if unparseable");
+    let out = vyrn_frontend::fmt(src, &Style::default())
+        .expect("lexable input formats even if unparseable");
     assert_eq!(out, "fn main() -> Int64 {\n    let x =\n    return 0\n}\n");
 }
