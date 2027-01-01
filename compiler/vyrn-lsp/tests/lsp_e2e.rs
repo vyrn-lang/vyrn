@@ -891,7 +891,8 @@ fn a_clause_about_its_function_is_settled_and_explained() {
     }));
     let _ = client.read_response(&init_id);
     client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
-    let uri = "file:///hover/promise.vyrn";
+    // A clause is settled only in a document with a path, which Windows gives no text without a drive.
+    let uri = "file:///C:/hover/promise.vyrn";
     let src = "\
 import { Gpu } from \"std/gpu\"
 fn mix(a: Int64) -> Int64 where Gpu.runs(mix) && value >= 0 { return if a > 0 { a } else { 0 } }
