@@ -2,7 +2,7 @@
 title: "C libraries"
 description: "Call a C library from Vyrn: declare its functions, wrap them in a type, and let the compiler free memory."
 group: "Other systems"
-order: 5
+order: 7
 ---
 
 ## Name the library {#name}

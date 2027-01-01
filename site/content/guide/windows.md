@@ -78,3 +78,5 @@ let device = Gpu.open() ?? Cpu.threads()
 ```
 
 The pixels are the same on both.
+
+[Desktop apps](/guide/desktop-apps.html) shows a component with text fields and buttons in a window, and [Draw in 3D](/guide/three-dimensions.html) draws triangles.

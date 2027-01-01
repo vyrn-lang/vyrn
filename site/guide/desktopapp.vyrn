@@ -1,0 +1,8 @@
+import { app, readFonts } from "std/desktop"
+import { views } from "std/desktop-views"
+import { reminder, vyxCss } from views("./reminder")
+
+fn main() -> Int64 {
+    let fonts = readFonts(["Inter.otf"])
+    return app("Reminder", () -> reminder(), vyxCss(), fonts, 360, 280)
+}
