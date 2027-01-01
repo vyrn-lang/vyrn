@@ -11,7 +11,7 @@ import { print } from "std/io"
 fn main() -> Int64 {
     match listDir("themes") {
         Ok(names) => print("\{names.length} themes"),
-        Err(e) => print(e)
+        Err(e) => print("\{e}")
     }
     return 0
 }

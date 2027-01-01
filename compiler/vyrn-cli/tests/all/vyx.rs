@@ -425,8 +425,8 @@ fn a_page_finds_state_in_its_own_folder_and_past_it() {
     );
     write(
         &dir.join("app.vyrn"),
-        r#"import { pagesWith } from "std/ui"
-import { route } from pagesWith("./pages", "./parts", "./kit")
+        r#"import { pages } from "std/ui"
+import { route } from pages("./pages", "./parts", "./kit")
 import { print } from "std/io"
 import { Request } from "std/message"
 
@@ -855,8 +855,8 @@ fn ungoverned_generated_glue_keeps_its_generated_location() {
 
 /// `APP` through the themed generator; `./theme.json` resolves relative to
 /// the app, like `./comp`.
-const THEMED_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-     import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+const THEMED_APP: &str = "import { components } from \"std/vyx\"\n\
+     import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
      fn main() -> Int64 { return 0 }\n";
 
 /// A minimal theme: `flex` and `p-2` derive from it, and the safelist adds two bespoke
@@ -2118,8 +2118,8 @@ fn kit_project(tag: &str, call: &str) -> PathBuf {
         &dir.join("app.vyrn"),
         r#"import { print } from "std/io"
 import { toHtmlString } from "std/html"
-import { componentsWith } from "std/vyx"
-import { page, vyxCss } from componentsWith("./c", "./kit")
+import { components } from "std/vyx"
+import { page, vyxCss } from components("./c", "./kit")
 
 fn main() -> Int64 {
     print(toHtmlString(page()))

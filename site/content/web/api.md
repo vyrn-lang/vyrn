@@ -50,7 +50,7 @@ For clients that expect ordinary HTTP addresses, `std/http` assigns a method and
 
 [booksrest](../../guide/booksrest.vyrn)
 
-1. `GET(list("/")).cacheFor(10)` Paths start with the name of the module, here `/booksapi`. `cacheFor` sets a header.
+1. `GET(list("/")).cacheFor(Duration.seconds(10))` Paths start with the name of the module, here `/booksapi`. `cacheFor` sets a header.
 2. `GET(byId("/{id}"))` `{id}` fills the field `id` of the request. A name that is not a field is a compile error.
 3. `.createdAt(` Sets the status 201 and the address of the new book.
 

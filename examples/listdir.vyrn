@@ -1,13 +1,13 @@
 import { print } from "std/io"
-import { listDir, listDirKinds } from "std/fs"
+import { DirEntry, FileError, listDir } from "std/fs"
 
-// `listDir` and `listDirKinds`.
-fn show(label: String, listed: Result<Array<String>, String>) {
+// `listDir`.
+fn show(label: String, listed: Result<Array<DirEntry>, FileError>) {
     match listed {
-        Ok(names) => {
-            print("\{label}: \{names.length} entries")
-            for name in names {
-                print("  \{name}")
+        Ok(entries) => {
+            print("\{label}: \{entries.length} entries")
+            for e in entries {
+                print("  \{e.name}\{if e.isDir { ", a directory" } else { "" }}")
             }
         }
         Err(e) => print("\{label}: \{e}")
@@ -16,7 +16,7 @@ fn show(label: String, listed: Result<Array<String>, String>) {
 
 fn main() -> Int64 {
     show("themes", listDir("data/themes"))
-    show("pages", listDirKinds("pages"))
+    show("pages", listDir("pages"))
     show("missing", listDir("no-such-dir"))
     return 0
 }

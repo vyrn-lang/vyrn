@@ -928,30 +928,26 @@ impl Recognizer<'_> {
                 && ({ let _ = ({
                 let p0 = me.save();
                 (me.eat(&Tok::Colon)
-                    && ((
-                    ({
+                    && (me._t_bound()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && ({ let _ = (
+                    (({
                         let p0 = me.save();
-                        (me._int_type()?
-                            && ({ let _ = ({
-                            let p0 = me.save();
-                            (me.eat(&Tok::Eq)
-                                && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
-                            || { me.back(p0); false }
-                        }); true }))
+                        (me.eat(&Tok::Plus)
+                            && (me._t_bound()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                         || { me.back(p0); false }
-                    })
+                    }) && ({ loop { let p = me.cur; if !({
+                        let p0 = me.save();
+                        (me.eat(&Tok::Plus)
+                            && (me._t_bound()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                        || { me.back(p0); false }
+                    }) || me.cur == p { break; } } true }))
                     || ({
                         let p0 = me.save();
-                        (me._t_bound()?
-                            && ({ loop { let p = me.cur; if !({
-                            let p0 = me.save();
-                            (me.eat(&Tok::Plus)
-                                && (me._t_bound()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
-                            || { me.back(p0); false }
-                        }) || me.cur == p { break; } } true }))
+                        (me.eat(&Tok::Eq)
+                            && (me._const()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                         || { me.back(p0); false }
                     })
-                ) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                ); true }))
                 || { me.back(p0); false }
             }); true }))
             || { me.back(p0); false }
@@ -1002,12 +998,6 @@ impl Recognizer<'_> {
         if hit {
             me.closed(Hook::CtorHole, open, start)?;
         }
-        Ok(hit)
-    }
-
-    fn _int_type(&mut self) -> R {
-        let me = self;
-        let hit = me.word_if(matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Int64" | "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "UInt64")));
         Ok(hit)
     }
 
@@ -2752,191 +2742,21 @@ impl Recognizer<'_> {
 
     fn _named_type(&mut self) -> R {
         let me = self;
-        let hit = me._primitive()?
-            || ({
-                let p0 = me.save();
-                (matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Stream" | "Task" | "Array" | "BoundedArray" | "Simd" | "SimdMask" | "Map" | "Option" | "Result" | "Omit" | "Pick" | "Merge" | "Partial" | "Readonly"))
-                    && (me._constructor()? || (me.committed(p0) && me.expected("\"Readonly\"")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me._type_name()?
-                    && ({ let _ = (
-                    me.flags.scoped
-                    || ({
-                        let p0 = me.save();
-                        (me.eat(&Tok::Lt)
-                            && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
-                            && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                        || { me.back(p0); false }
-                    })
-                ); true }))
-                || { me.back(p0); false }
-            });
-        Ok(hit)
-    }
-
-    fn _primitive(&mut self) -> R {
-        let me = self;
-        let hit = me.word_if(matches!(me.peek(), Tok::Ident(w) if matches!(w.as_str(), "Int64" | "Int8" | "Int16" | "Int32" | "UInt8" | "UInt16" | "UInt32" | "UInt64" | "Float64" | "Float32" | "Prop" | "Bool" | "String" | "Unit")));
-        Ok(hit)
-    }
-
-    fn _constructor(&mut self) -> R {
-        let me = self;
         let hit = ({
-                let p0 = me.save();
-                (me.word("Stream")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Task")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Array")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && ({ let _ = ({
+            let p0 = me.save();
+            (me._type_name()?
+                && ({ let _ = (
+                me.flags.scoped
+                || ({
                     let p0 = me.save();
-                    (me.eat(&Tok::Comma)
-                        && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    (me.eat(&Tok::Lt)
+                        && (({ loop { let p = me.cur; if matches!(me.peek(), Tok::Gt) { break; } if !me._type_arg()? { me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?; } if !me.eat(&Tok::Comma) || me.cur == p { break; } } true }) || (me.committed(p0) && me.expected("\"\"")?))
+                        && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
                     || { me.back(p0); false }
-                }); true })
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("BoundedArray")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && ((
-                    me.eat(&Tok::Comma)
-                    || me.refuse((me.here().0, me.here().1), |me| rule!(BoundedArrayNeedsCapacity))?
-                ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(BoundedArrayNeedsCapacity))?))
-                    && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Simd")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && ((
-                    me.eat(&Tok::Comma)
-                    || me.refuse((me.here().0, me.here().1), |me| rule!(SimdNeedsCount))?
-                ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(SimdNeedsCount))?))
-                    && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("SimdMask")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type_arg()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Map")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Option")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Result")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (({ let from = me.cur; (
-                    me.word("Omit")
-                    || me.word("Pick")
-                ) && ({ let l_n = Capture { from, to: me.cur };
-                    (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && ((
-                    ({
-                        let p0 = me.save();
-                        ((({
-                            let p0 = me.save();
-                            (me.eat(&Tok::Comma)
-                                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
-                            || { me.back(p0); false }
-                        }) && ({ loop { let p = me.cur; if !({
-                            let p0 = me.save();
-                            (me.eat(&Tok::Comma)
-                                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
-                            || { me.back(p0); false }
-                        }) || me.cur == p { break; } } true }))
-                            && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                        || { me.back(p0); false }
-                    })
-                    || ({
-                        let p0 = me.save();
-                        (me._close()?
-                            && (me.refuse((me.here().0, me.here().1), |me| rule!(NeedsField, name = me.text(l_n)))? || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(NeedsField, name = me.text(l_n)))?)))
-                        || { me.back(p0); false }
-                    })
-                ) || (me.committed(p0) && me.expected("Gt")?)) }) }))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Merge")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me.eat(&Tok::Comma) || (me.committed(p0) && me.expected("Comma")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Partial")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            })
-            || ({
-                let p0 = me.save();
-                (me.word("Readonly")
-                    && (me.eat(&Tok::Lt) || (me.committed(p0) && me.expected("Lt")?))
-                    && (me._type()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
-                    && (me._close()? || (me.committed(p0) && me.expected("Gt")?)))
-                || { me.back(p0); false }
-            });
+                })
+            ); true }))
+            || { me.back(p0); false }
+        });
         Ok(hit)
     }
 

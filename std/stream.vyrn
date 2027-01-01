@@ -9,7 +9,7 @@
 /// stream traps as a dead handle. There is no merge-by-arrival and no `channel`:
 /// both need to know which source is ready, and streams have no concurrency.
 
-import { Slots, Handle, newSlots, insert, remove } from "std/slots"
+import { Slots, Handle } from "std/slots"
 
 /// Moves the elements of `xs` into a stream.
 export intrinsic fn fromArray<T>(xs: consume Array<T>) -> Stream<T>
@@ -38,14 +38,14 @@ export type Cursor = { export slot: Int64, export gen: Int64 }
 /// owns no heap and `remove` gives a slot back whole.
 type CursorCell = { pos: Int64, src: Int64 }
 
-let mut cells: Slots<CursorCell> = newSlots()
+let mut cells: Slots<CursorCell> = Slots.new()
 
 fn handleOf(c: Cursor) -> Handle<CursorCell> {
     return Handle { slot: c.slot, gen: c.gen, owner: cells.owner }
 }
 
 fn newCursor(pos: Int64, src: Int64) -> Cursor {
-    let h = insert(cells, CursorCell { pos: pos, src: src })
+    let h = cells.insert(CursorCell { pos: pos, src: src })
     return Cursor { slot: h.slot, gen: h.gen }
 }
 
@@ -54,7 +54,7 @@ fn newCursor(pos: Int64, src: Int64) -> Cursor {
 fn takeCursor(c: Cursor) -> Int64 {
     let h = handleOf(c)
     let src = cells[h].src
-    remove(cells, h)
+    cells.remove(h)
     return src
 }
 

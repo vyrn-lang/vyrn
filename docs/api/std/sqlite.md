@@ -5,7 +5,7 @@ SQL.
 
 ```vyrn
 import { print } from "std/io"
-import { FromRow, SqlError, row, sql } from "std/sql"
+import { Database, FromRow, SqlError, row, sql } from "std/sql"
 import { Sqlite } from "std/sqlite"
 
 @row
@@ -60,35 +60,3 @@ fn Sqlite.openToRead(path: String) -> Result<Sqlite, SqlError>
 ```
 
 Opens the file at `path` to read it alone.
-
-## Sqlite.query
-
-```vyrn
-fn Sqlite.query(self: Sqlite, q: SqlQuery) -> Result<Rows, SqlError>
-```
-
-Runs one statement. Each value is a hole: a `?` that the text writes itself,
-and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
-
-## Sqlite.transaction
-
-```vyrn
-fn Sqlite.transaction<T>(self: Sqlite, work: fn() -> Result<T, SqlError>) -> Result<T, SqlError>
-```
-
-Runs `work` as one change: every query of it holds, or none does if
-it answers `Err`. It takes the lock for writing at its start, so it waits
-its turn there and not in the middle. A `work` that waits for anything
-else is refused, so no other task's query joins the change.
-
-```vyrn
-import { SqlError, sql } from "std/sql"
-import { Sqlite } from "std/sqlite"
-
-fn move(db: Sqlite, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    return db.transaction(() -> {
-        db.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-        return Ok(db.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}")?.changed)
-    })
-}
-```

@@ -1,2 +1,2 @@
-a_copied_part_that_waits_is_refused.vyrn:17:0: `Tag.copy` waits, and the copy of a value that holds one calls it, where no `await` can stand
+a_copied_part_that_waits_is_refused.vyrn:18:0: `Tag.copy` waits, and the copy of a value that holds one calls it, where no `await` can stand
   fix: write `await part.copy()` for that part and build the value from the copies

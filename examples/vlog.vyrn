@@ -1,12 +1,29 @@
 // A structured-log CLI.
 
 import { fromMillis, hour, minute, second, format, Instant } from "std/time"
-import { fnv1aStr } from "std/hash"
-import { cli, cliOf, flag, opt, positionals, Args } from "std/args"
-import { print, readLine } from "std/io"
+import { fnv1a } from "std/hash"
+import { cli, Opt, wantsHelp } from "std/cli"
+import { args } from "std/env"
+import { print, printError, readLine } from "std/io"
 import { logger, setLogging, Warn as LogWarn, Stderr } from "std/log"
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/fs"
+
+/// Reads a log, one JSON object per line, from standard input.
+@cli
+type Vlog = {
+    /// Read this file and not standard input.
+    file: Option<String>,
+    /// For `filter`: keep the lines of this level.
+    level: Option<String>,
+    /// For `filter`: keep the lines whose message holds this text.
+    contains: Option<String>,
+    /// For `tail`: how many lines, 10 if it is left out.
+    @Opt { short: "n" }
+    lines: Option<Int64>,
+    /// `count`, `filter`, `tail`, `fmt` or `stats`; an overview if it is left out.
+    command: Array<String>,
+}
 
 type Millis = Int64 where value >= 0
 
@@ -206,11 +223,11 @@ fn cmdTail(recs: Array<Rec>, n: Int64) -> Int64 {
     return 0
 }
 
-fn cmdFilter(recs: Array<Rec>, a: Args) -> Int64 {
+fn cmdFilter(recs: Array<Rec>, a: Vlog) -> Int64 {
     let log = logger("vlog")
 
     let mut wantLower = ""
-    if let Some(lvl) = opt(a, "--level") {
+    if let Some(lvl) = a.level {
         wantLower = match parseLevel(lvl) {
             Some(l) => levelName(l),
             None => "?",
@@ -223,7 +240,7 @@ fn cmdFilter(recs: Array<Rec>, a: Args) -> Int64 {
 
     let mut hasContains = false
     let mut containsSub = ""
-    if let Some(sub) = opt(a, "--contains") {
+    if let Some(sub) = a.contains {
         hasContains = true
         containsSub = sub
     }
@@ -267,7 +284,7 @@ fn cmdStats(recs: Array<Rec>) -> Int64 {
     print("last:  \{format(fromMillis(maxTs))}")
     print("span:  \{humanizeDuration(maxTs - minTs)}")
     let corpus = String.join(raws, "\n")
-    print("fingerprint: \{String.toHex(fnv1aStr(corpus))}")
+    print("fingerprint: \{String.toHex(fnv1a(corpus))}")
     return 0
 }
 
@@ -281,17 +298,10 @@ fn cmdOverview(recs: Array<Rec>) -> Int64 {
     return 0
 }
 
-fn usage() -> Int64 {
-    let log = logger("vlog")
-    log.error("usage: vlog [count|filter|tail|fmt|stats] [--file <path>] < log.ndjson")
-    log.error("  filter --level <lvl> [--contains <sub>] | tail -n <N>")
-    return 2
-}
-
 type Source = { ok: Bool, lines: Array<String> }
 
-fn loadLines(a: Args) -> Source {
-    if let Some(path) = opt(a, "--file") {
+fn loadLines(file: Option<String>) -> Source {
+    if let Some(path) = file {
         return match readFile(path) {
             Ok(content) => Source { ok: true, lines: content.lines() },
             Err(e) => Source { ok: false, lines: [] },
@@ -300,32 +310,19 @@ fn loadLines(a: Args) -> Source {
     return Source { ok: true, lines: readStdinLines() }
 }
 
-fn main() -> Int64 {
-    setLogging(LogWarn, Stderr)
-    let a = cli()
+fn run(a: Vlog) -> Int64 {
     let log = logger("vlog")
-
-    let src = loadLines(a)
+    let src = loadLines(a.file)
     if !src.ok {
-        let path = match opt(a, "--file") {
-            Some(p) => p,
-            None => "",
-        }
-        log.error("cannot read `\{path}`")
+        log.error("cannot read `\{a.file ?? ""}`")
         return 3
     }
     let recs = recordsFrom(src.lines)
-
-    if flag(a, "--help") {
-        return usage()
-    }
-
-    let pos = positionals(a)
-    if pos.length == 0 {
+    if a.command.length == 0 {
         return cmdOverview(recs)
     }
 
-    let cmd = pos[0]
+    let cmd = a.command[0]
     if cmd == "count" {
         return cmdCount(recs)
     }
@@ -339,21 +336,30 @@ fn main() -> Int64 {
         return cmdFilter(recs, a)
     }
     if cmd == "tail" {
-        let n = match opt(a, "-n") {
-            Some(s) => match Int64.parse(s) {
-                Some(v) => v,
-                None => 10,
-            },
-            None => 10,
-        }
-        return cmdTail(recs, n)
+        return cmdTail(recs, a.lines ?? 10)
     }
-    if cmd == "help" {
-        return usage()
-    }
-    let log = logger("vlog")
     log.error("unknown subcommand `\{cmd}`")
-    return usage()
+    return 2
+}
+
+fn main() -> Int64 {
+    setLogging(LogWarn, Stderr)
+    let argv = args()
+    if wantsHelp(argv) {
+        print(helpVlog())
+        return 0
+    }
+    match parseVlog(argv) {
+        Valid(a) => {
+            return run(a)
+        }
+        Invalid(issues) => {
+            for i in issues {
+                printError(i.message)
+            }
+            return 2
+        }
+    }
 }
 
 test "substring takes a byte range" {
@@ -412,13 +418,16 @@ test "tallyLevels counts by key in insertion order" {
     assertEq(keys[2], "warn")
 }
 
-test "std/args opt reads the space and equals forms vlog uses" {
-    let a = cliOf(["filter", "--level", "error", "--contains=boom"])
-    assert(match opt(a, "--level") { Some(v) => v == "error", None => false })
-    assert(match opt(a, "--contains") { Some(v) => v == "boom", None => false })
-    assert(match opt(a, "-n") { Some(v) => false, None => true })
-    let pos = positionals(a)
-    assertEq(pos[0], "filter")
+test "the arguments of filter" {
+    match parseVlog(["filter", "--level", "error", "--contains=boom"]) {
+        Valid(a) => {
+            assertEq(a.level ?? "", "error")
+            assertEq(a.contains ?? "", "boom")
+            assert(match a.lines { Some(n) => false, None => true })
+            assertEq(a.command[0], "filter")
+        }
+        Invalid(issues) => assert(false)
+    }
 }
 
 test "humanizeDuration renders spans" {

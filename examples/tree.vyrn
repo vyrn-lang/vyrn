@@ -1,6 +1,6 @@
 // A binary tree over `std/slots`.
 
-import { Slots, Handle, newSlots, insert, remove } from "std/slots"
+import { Slots, Handle } from "std/slots"
 import { print } from "std/io"
 
 type Tree = { value: Int64, left: Option<Handle<Tree>>, right: Option<Handle<Tree>> }
@@ -28,20 +28,20 @@ fn treeFree(t: modify Slots<Tree>, o: Option<Handle<Tree>>) -> Int64 {
 fn freeNode(t: modify Slots<Tree>, h: Handle<Tree>) -> Int64 {
     let l = t[h].left.copy()
     let rt = t[h].right.copy()
-    remove(t, h)
+    t.remove(h)
     return treeFree(t, l) + treeFree(t, rt)
 }
 
 fn leaf(t: modify Slots<Tree>, v: Int64) -> Option<Handle<Tree>> {
-    return Some(insert(t, Tree { value: v, left: None, right: None }))
+    return Some(t.insert(Tree { value: v, left: None, right: None }))
 }
 
 fn main() -> Int64 {
-    let mut nodes: Slots<Tree> = newSlots()
+    let mut nodes: Slots<Tree> = Slots.new()
     let three = leaf(nodes, 3)
-    let deep = Some(insert(nodes, Tree { value: 4, left: three, right: None }))
+    let deep = Some(nodes.insert(Tree { value: 4, left: three, right: None }))
     let one = leaf(nodes, 1)
-    let root = Some(insert(nodes, Tree { value: 2, left: one, right: deep }))
+    let root = Some(nodes.insert(Tree { value: 2, left: one, right: deep }))
 
     let total = treeSum(nodes, root) // 2 + 1 + 4 + 3
     print(total) // 10

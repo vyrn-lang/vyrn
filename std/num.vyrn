@@ -528,14 +528,7 @@ fn toFloat(
     return ldexp(sc.neg, m, e2 - nbits)
 }
 
-/// Decimal text as a correctly rounded `Float64`, or `None` if the text is not
-/// a number. The whole string must match. Too large is `inf` and too small is a
-/// signed zero, as in every IEEE-754 text conversion.
-export fn parseFloat64(s: String) -> Option<Float64> {
-    return parseFloat64Range(s, 0, s.byteLength)
-}
-
-/// `parseFloat64` of the bytes `s[start..end]`, read in place: a reader parses
+/// `Float64.parse` of the bytes `s[start..end]`, read in place: a reader parses
 /// a number of its source without copying it out. `0 <= start <= end <=
 /// s.byteLength`, or an index traps.
 export fn parseFloat64Range(
@@ -550,13 +543,9 @@ export fn parseFloat64Range(
     return Some(toFloat(s, start, end, sc, 53, 0 - 1074))
 }
 
-/// Decimal text as a `Float32`, rounded once: decimal -> `Float64` ->
-/// `Float32` rounds twice and is wrong near a `Float32` tie.
-export fn parseFloat32(s: String) -> Option<Float32> {
-    return parseFloat32Range(s, 0, s.byteLength)
-}
-
-/// `parseFloat32` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+/// `Float32.parse` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+/// It rounds once: a `Float64` made a `Float32` rounds twice and is wrong near
+/// a `Float32` tie.
 export fn parseFloat32Range(
     s: String,
     start: Int64 where value >= 0,
@@ -569,92 +558,60 @@ export fn parseFloat32Range(
     return Some(Float32(toFloat(s, start, end, sc, 24, 0 - 149)))
 }
 
-/// Decimal text as an exact `Int64`, or `None` if it is not an integer or does
-/// not fit. `"9223372036854775808"` is `None`; the `parse` builtin wraps it.
-export fn parseInt64(s: String) -> Option<Int64> {
-    return parseInt64Range(s, 0, s.byteLength)
-}
-
-/// `parseInt64` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
-export fn parseInt64Range(
+/// The number that the decimal digits `s[start..end]` write, at most `most`;
+/// `None` for no digit, another character or a larger number.
+export fn digits(
     s: String,
     start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
-) -> Option<Int64> {
-    let mut i = start
-    let mut neg = false
-    if i < end && (s[i] == '-' || s[i] == '+') {
-        neg = s[i] == '-'
-        i = i + 1
-    }
-    if i >= end {
-        return None
-    }
-    // Accumulate in `UInt64`, so the check compares magnitudes before any
-    // overflow. `Int64.min`'s magnitude is one more than `Int64.max`'s.
-    let mut acc: UInt64 = 0
-    let limit: UInt64 = if neg { 9223372036854775808 } else { 9223372036854775807 }
-    while i < end {
-        let c = Int64(s[i])
-        if c < '0' || c > '9' {
-            return None
-        }
-        let dig: UInt64 = UInt64(c - 48)
-        if acc > 1844674407370955161 {
-            return None
-        }
-        acc = acc * 10
-        if acc > limit - dig {
-            return None
-        }
-        acc = acc + dig
-        i = i + 1
-    }
-    if neg {
-        // `Int64.min` has no positive counterpart: negate through the bits.
-        return Some(0 - Int64(acc - 1) - 1)
-    }
-    return Some(Int64(acc))
-}
-
-/// Decimal text as an exact `UInt64`, or `None`. No sign is accepted, not
-/// even `+`.
-export fn parseUInt64(s: String) -> Option<UInt64> {
-    return parseUInt64Range(s, 0, s.byteLength)
-}
-
-/// `parseUInt64` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
-export fn parseUInt64Range(
-    s: String,
-    start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
+    end: Int64 where value <= s.byteLength,
+    most: UInt64,
 ) -> Option<UInt64> {
     if start >= end {
         return None
     }
-    let umax: UInt64 = 18446744073709551615
-    let mut acc: UInt64 = 0
-    let mut i = start
-    while i < end {
-        let c = Int64(s[i])
-        if c < '0' || c > '9' {
-            return None
+    let mut from = end - 1
+    for i in start..end {
+        if s[i] != '0' {
+            from = i
+            break
         }
-        let dig: UInt64 = UInt64(c - 48)
-        if acc > 1844674407370955161 {
-            return None
-        }
-        acc = acc * 10
-        if acc > umax - dig {
-            return None
-        }
-        acc = acc + dig
-        i = i + 1
     }
-    return Some(acc)
+    let mut n: UInt64 = 0
+    for i in from..end {
+        // A character below `0` wraps far above 9.
+        let d = UInt64(s[i]) - 48
+        if d > 9 {
+            return None
+        }
+        n = n * 10 + d
+    }
+    // Nineteen digits fit. Twenty do if they start with 1 and the sum did not
+    // wrap, which takes it below `10^19`.
+    let count = end - from
+    if count > 20 || count == 20 && (s[from] != '1' || n < 10000000000000000000) {
+        return None
+    }
+    return if n > most { None } else { Some(n) }
 }
 
-/// The shortest decimal that `parseFloat64` reads back as `x`, and of those the
+/// The number that `s[start..end]` writes, an optional `-` and then digits, if
+/// a signed integer of `bits` bits holds it.
+export fn signed(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where value <= s.byteLength,
+    bits: Int64 where value >= 1 && value <= 64,
+) -> Option<Int64> {
+    let top: UInt64 = 1 << UInt64(bits - 1)
+    if start < end && s[start] == '-' {
+        let Some(n) = digits(s, start + 1, end, top) else { return None }
+        return Some(0 - Int64(n))
+    }
+    let Some(n) = digits(s, start, end, top - 1) else { return None }
+    return Some(Int64(n))
+}
+
+/// The shortest decimal that `Float64.parse` reads back as `x`, and of those the
 /// nearest to it. `print` and `.toString()` on a `Float64` call it.
 ///
 /// The text always has a point, so it reads as a float: `1.0`. From 10^16 up
@@ -674,7 +631,7 @@ export fn appendFloat64(out: modify Array<UInt8>, x: Float64) -> Unit {
     shortest(out, (b >> 63) != 0, b & 4503599627370495, Int64((b >> 52) & 2047), 4503599627370496, 1075, 2047)
 }
 
-/// The shortest decimal that `parseFloat32` reads back as `x`, written as
+/// The shortest decimal that `Float32.parse` reads back as `x`, written as
 /// `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
 export fn f32Str(x: Float32) -> String {
     let b = UInt64(float32Bits(x))
@@ -1038,194 +995,6 @@ fn asciiStr(out: Array<UInt8>) -> String {
     }
 }
 
-test "integers round-trip exactly, and refuse what does not fit" {
-    assertEq(match parseInt64("0") { Some(v) => v.toString(), None => "None" }, "0")
-    assertEq(match parseInt64("-42") { Some(v) => v.toString(), None => "None" }, "-42")
-    assertEq(
-        match parseInt64("9223372036854775807") { Some(v) => v.toString(), None => "None" },
-        "9223372036854775807",
-    )
-    assertEq(
-        match parseInt64("-9223372036854775808") { Some(v) => v.toString(), None => "None" },
-        "-9223372036854775808",
-    )
-    // The `parse` builtin wraps these to `Some(..)`.
-    assertEq(
-        match parseInt64("9223372036854775808") { Some(v) => v.toString(), None => "None" },
-        "None",
-    )
-    assertEq(
-        match parseInt64("18446744073709551615") { Some(v) => v.toString(), None => "None" },
-        "None",
-    )
-    assertEq(match parseInt64("") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match parseInt64("-") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match parseInt64("1.5") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match parseInt64(" 1") { Some(v) => v.toString(), None => "None" }, "None")
-}
-
-test "the exact UInt64 above Int64.max comes back whole" {
-    assertEq(
-        match parseUInt64("18446744073709551615") { Some(v) => v.toString(), None => "None" },
-        "18446744073709551615",
-    )
-    assertEq(
-        match parseUInt64("9223372036854775808") { Some(v) => v.toString(), None => "None" },
-        "9223372036854775808",
-    )
-    assertEq(
-        match parseUInt64("18446744073709551616") { Some(v) => v.toString(), None => "None" },
-        "None",
-    )
-    assertEq(match parseUInt64("-1") { Some(v) => v.toString(), None => "None" }, "None")
-}
-
-test "floats round to the nearest double, ties to even" {
-    assertEq(match parseFloat64("1.5") { Some(v) => v.toString(), None => "None" }, "1.5")
-    assertEq(match parseFloat64("-0.5") { Some(v) => v.toString(), None => "None" }, "-0.5")
-    assertEq(match parseFloat64("0") { Some(v) => v.toString(), None => "None" }, "0.0")
-    assertEq(match parseFloat64("-0") { Some(v) => v.toString(), None => "None" }, "-0.0")
-    assertEq(match parseFloat64("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
-    assertEq(
-        match parseFloat64("123456789.123456789") { Some(v) => v.toString(), None => "None" },
-        "123456789.12345679",
-    )
-    assertEq(
-        match parseFloat64("1e3") { Some(v) => v.toString(), None => "None" },
-        "1000.0",
-    )
-    assertEq(
-        match parseFloat64("-2.5E-1") { Some(v) => v.toString(), None => "None" },
-        "-0.25",
-    )
-    assertEq(match parseFloat64("1e400") { Some(v) => v.toString(), None => "None" }, "inf")
-    assertEq(match parseFloat64("-1e400") { Some(v) => v.toString(), None => "None" }, "-inf")
-    assertEq(match parseFloat64("1e-400") { Some(v) => v.toString(), None => "None" }, "0.0")
-    assertEq(match parseFloat64("x") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match parseFloat64("") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match parseFloat64("1.2.3") { Some(v) => v.toString(), None => "None" }, "None")
-    assertEq(match parseFloat64("1e") { Some(v) => v.toString(), None => "None" }, "None")
-}
-
-/// The bit patterns: a rounding bug shows in the last mantissa bit.
-test "the mantissa bits are the correctly rounded ones" {
-    assertEq(
-        match parseFloat64("0.1") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4591870180066957722",
-    )
-    // A tie between two doubles: ties-to-even decides it, and round-half-up
-    // gets the last bit wrong.
-    assertEq(
-        match parseFloat64("9007199254740993") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4845873199050653696",
-    )
-    assertEq(
-        match parseFloat64("9007199254740995") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4845873199050653698",
-    )
-    // The smallest subnormal, and half of it, which rounds to zero (to even).
-    assertEq(
-        match parseFloat64("5e-324") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "1",
-    )
-    assertEq(
-        match parseFloat64("2.4703282292062327e-324") {
-            Some(v) => float64Bits(v).toString(),
-            None => "None",
-        },
-        "0",
-    )
-    // The largest finite double, and the first value that rounds past it.
-    assertEq(
-        match parseFloat64("1.7976931348623157e308") {
-            Some(v) => float64Bits(v).toString(),
-            None => "None",
-        },
-        "9218868437227405311",
-    )
-    assertEq(
-        match parseFloat64("1.8e308") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "9218868437227405312",
-    )
-}
-
-/// The fast path against the slow one at its borders (15 against 16 digits,
-/// `e22` against `e23`). The expected patterns are CPython's `strtod`, so a
-/// case on the wrong path still fails if its answer is wrong.
-test "the fast path is the correctly rounded one, at its borders" {
-    assertEq(
-        match parseFloat64("12345.678") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4668012722585352536",
-    )
-    assertEq(
-        match parseFloat64("0.3") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4599075939470750515",
-    )
-    // 22 is the last exact power of ten, 23 the first inexact one.
-    assertEq(
-        match parseFloat64("1e22") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4936209963552724370",
-    )
-    assertEq(
-        match parseFloat64("1e23") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4950912855330343670",
-    )
-    assertEq(
-        match parseFloat64("1e-22") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4277919505920253670",
-    )
-    assertEq(
-        match parseFloat64("1e-23") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4262707295203537489",
-    )
-    assertEq(
-        match parseFloat64("123456789012345e-22") {
-            Some(v) => float64Bits(v).toString(),
-            None => "None",
-        },
-        "4488544134225830496",
-    )
-    assertEq(
-        match parseFloat64("999999999999999e22") {
-            Some(v) => float64Bits(v).toString(),
-            None => "None",
-        },
-        "5160588303184390419",
-    )
-    // The integer path's ends: 19 digits at `e27` and `e-26` take it, one step
-    // past them the digit path does. Rust's `str::parse` gives the patterns.
-    assertEq(
-        match parseFloat64("9999999999999999999e27") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "5295114571585172422",
-    )
-    assertEq(
-        match parseFloat64("9999999999999999999e28") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "5310170741700075612",
-    )
-    assertEq(
-        match parseFloat64("9999999999999999999e-26") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4502148214488346440",
-    )
-    assertEq(
-        match parseFloat64("9999999999999999999e-27") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4487126258331716666",
-    )
-    // Ties the division resolves: 2^52 + 0.5 goes to even, 2^52 + 1.5 up.
-    assertEq(
-        match parseFloat64("45035996273704965e-1") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4841369599423283200",
-    )
-    assertEq(
-        match parseFloat64("45035996273704967e-1") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "4841369599423283201",
-    )
-    // Negation is exact: the bit pattern is the positive one with the sign bit.
-    assertEq(
-        match parseFloat64("-12345.678") { Some(v) => float64Bits(v).toString(), None => "None" },
-        "13891384759440128344",
-    )
-}
-
 /// `tests/all/numbers.rs` compares both formatters with Rust's on many values.
 test "a float prints the shortest text that reads back" {
     assertEq(f64Str(0.0), "0.0")
@@ -1263,12 +1032,6 @@ test "toFixed rounds the exact value, half to even" {
     // A carry that runs the whole way out of the number.
     assertEq(toFixed(-0.9999999, 6), "-1.000000")
     assertEq(toFixed(5e-324, 3), "0.000")
-}
-
-test "single precision rounds once, not twice" {
-    assertEq(match parseFloat32("0.1") { Some(v) => v.toString(), None => "None" }, "0.1")
-    assertEq(match parseFloat32("1e40") { Some(v) => v.toString(), None => "None" }, "inf")
-    assertEq(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }, "0.0")
 }
 
 /// The IEEE-754 bits of `x`: one instruction that keeps every bit, a NaN's
