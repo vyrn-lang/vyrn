@@ -106,7 +106,8 @@ produces, so the notice has to reach whoever ends up holding one.
 |---------|---------------|
 | `vyrn run`, `check`, `test`, `bench --check`, `fmt`, `doc` | none |
 | `vyrn build --target wasm` | none |
-| `vyrn build` (native) and `vyrn bench` | `clang` on `PATH` (or `$CLANG`), plus `wasm2c` and simde (or `$VYRN_WASM2C` and `$VYRN_SIMDE`) |
+| `vyrn build` (native) and `vyrn bench` | none; `clang` on `PATH` (or `$CLANG`) for a project with C libraries of its own |
+| `vyrn build --clang` | `clang`, plus `wasm2c` and simde (or `$VYRN_WASM2C` and `$VYRN_SIMDE`) |
 | the route harness | a `wasmtime` binary: `$VYRN_WASMTIME`, or the pin in `vyrn.lock` |
 
 ## Install scripts

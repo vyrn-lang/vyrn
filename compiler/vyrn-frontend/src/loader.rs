@@ -640,10 +640,10 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
             .std_root
             .as_deref()
             .ok_or_else(crate::manifest::std_root_missing)?;
-        let twin = if opts.page && PAGE_MODULES.contains(&rest) {
-            ".page"
-        } else {
-            ""
+        let twin = opts.runs.twin().unwrap_or("");
+        let twin = match TWINS.contains(&(rest, twin)) {
+            true => twin,
+            false => "",
         };
         return Ok(normalize(&with_ext(format!("{root}/{rest}{twin}"))));
     }
@@ -709,10 +709,39 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     ))
 }
 
-/// The std modules with a page twin: `std/<stem>.page.vyrn` stands for `std/<stem>` in a
-/// load for a page ([`LoadOptions::page`]), whose host lacks what the module needs. The two
-/// export the same functions. `build.rs` lists them from the std tree.
-pub const PAGE_MODULES: &[&str] = include!(concat!(env!("OUT_DIR"), "/page_modules.rs"));
+/// Each std module with a twin, and the twin's suffix: `std/<stem><suffix>.vyrn` stands for
+/// `std/<stem>` in a load whose program runs where [`Runs::twin`] names the suffix. The two
+/// export the same names. `build.rs` lists them from the std tree.
+pub const TWINS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/twins.rs"));
+
+/// Where a program runs.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Runs {
+    /// In the wasm engine of `vyrn run`, or in a wasm host that is no page.
+    #[default]
+    Engine,
+    /// In a page, whose host lacks some of what std needs.
+    Page,
+    /// By itself on the machine, as `vyrn build` writes it. Its addresses have 64 bits.
+    Native,
+}
+
+impl Runs {
+    /// The suffix of the std modules written for such a program.
+    pub fn twin(self) -> Option<&'static str> {
+        match self {
+            Runs::Engine => None,
+            Runs::Page => Some(".page"),
+            Runs::Native => Some(".native"),
+        }
+    }
+
+    /// Whether the std module `stem` is a twin.
+    fn names(stem: &str) -> bool {
+        let of = |r: Runs| r.twin().is_some_and(|t| stem.ends_with(t));
+        of(Runs::Page) || of(Runs::Native)
+    }
+}
 
 /// Options for a load: the std root and the manifest's dependency aliases.
 /// `aliases` maps a bare specifier (`"pad"`) to a real one; a relative target
@@ -730,10 +759,10 @@ pub struct LoadOptions {
     /// The artifacts the manifest declares, or `None`. The floor
     /// ([`crate::floor`]) runs only when the root is one artifact's entry point.
     pub artifacts: Option<crate::artifacts::ArtifactMap>,
-    /// Whether the program runs in a page, so each of [`PAGE_MODULES`] is its page twin. A
-    /// load whose root is the entry of a `browser` artifact sets it itself; a generator
-    /// runs on the machine that compiles, so its load clears it.
-    pub page: bool,
+    /// Where the program runs, which picks a module's twin of [`TWINS`]. A load whose root
+    /// is the entry of a `browser` artifact sets it itself; a generator runs in the engine
+    /// of the compiler, so its load resets it.
+    pub runs: Runs,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
     /// The C libraries the manifest names.
@@ -1294,6 +1323,9 @@ pub const RUNTIME_SPEC: &str = "std/runtime";
 /// The raw-memory primitives.
 pub const MEM_SPEC: &str = "std/runtime/memory";
 
+/// How wide an address is.
+pub const ADDRESS_SPEC: &str = "std/runtime/address";
+
 /// The logic's own types and definitions: a type it declares exists only in
 /// proofs ([`Program::logic_only`]).
 pub const LOGIC_SPEC: &str = "std/logic";
@@ -1301,14 +1333,18 @@ pub const LOGIC_SPEC: &str = "std/logic";
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/types/builtins`, which only the table `prelude::BUILT_IN`
 /// and `prelude::built_in_member` read, `std/types/array-protocols`, which only the
-/// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
+/// tables `prelude::methods` writes read, and a twin ([`TWINS`]),
 /// which no import names. [`documented`] leaves these modules out of the listings
 /// for readers.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/types/array-protocols"
-    ) || spec.ends_with(".page")
+        MEM_SPEC
+            | ADDRESS_SPEC
+            | RUNTIME_SPEC
+            | crate::prelude::BUILT_IN_HOME
+            | "std/types/array-protocols"
+    ) || Runs::names(spec)
 }
 
 /// Whether the listings for readers (`vyrn doc --std`, the site's reference) hold the std
@@ -1472,6 +1508,9 @@ pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &d
 /// to one of them to one instruction, not a `call`.
 pub const MEM_PREFIX: &str = "mem$";
 
+/// The reserved prefix of the two types of `std/runtime/address`.
+pub const ADDRESS_PREFIX: &str = "address$";
+
 /// The reserved prefix of every `std/runtime` declaration.
 pub const RUNTIME_PREFIX: &str = "runtime$";
 
@@ -1522,7 +1561,7 @@ impl GenHost {
 pub enum RtWord {
     I32,
     I64,
-    /// An address, of the width `std/runtime/memory` declares.
+    /// An address, of the width `std/runtime/address` declares.
     Addr,
 }
 
@@ -2014,6 +2053,14 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[]),
     },
+    RtModule {
+        spec: ADDRESS_SPEC,
+        prefix: ADDRESS_PREFIX,
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
 ];
 
 /// The reserved spellings of the functions of `std/test` that a marked `test`
@@ -2450,7 +2497,7 @@ fn load_modules(
         .and_then(|m| m.artifact_for(&root_key))
         .filter(|a| a.target == crate::artifacts::Target::Browser)
         .map(|_| LoadOptions {
-            page: true,
+            runs: Runs::Page,
             ..opts.clone()
         });
     let opts = paged.as_ref().unwrap_or(opts);
@@ -3883,7 +3930,10 @@ fn std_root_module<'o>(key: &str, opts: &'o LoadOptions) -> Option<(&'o str, Str
 /// outermost load of a host that emits nothing does: an emitting host, a
 /// generator's load and the floor read bodies.
 pub fn std_given(opts: &LoadOptions) -> bool {
-    !crate::movecheck::emitting() && opts.nest.depth == 0 && opts.artifacts.is_none() && !opts.page
+    !crate::movecheck::emitting()
+        && opts.nest.depth == 0
+        && opts.artifacts.is_none()
+        && opts.runs == Runs::Engine
 }
 
 /// Whether this load gives each non-generic std function no run reaches
@@ -6003,7 +6053,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     let mut inner = opts.clone();
     inner.root_spans = None;
     inner.doors = None;
-    inner.page = false;
+    inner.runs = Runs::Engine;
     inner.nest.depth += 1;
     inner.nest.gen = None;
     inner.nest.importers.push(caller.to_string());
