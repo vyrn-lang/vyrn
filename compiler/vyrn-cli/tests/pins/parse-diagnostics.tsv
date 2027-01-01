@@ -2675,7 +2675,7 @@ site/app/site.vyrn	0	cbf29ce484222325	20	19	5548742cf0c94500
 site/app/snippets.vyrn	0	cbf29ce484222325	20	18	1fe8079dee5ae8fe
 site/app/stdgraph.vyrn	0	cbf29ce484222325	20	17	f9f5ce427ec831d5
 site/app/theme.vyrn	0	cbf29ce484222325	20	18	7ce0a0f7e376478f
-site/export.vyrn	0	cbf29ce484222325	20	16	252a5195f1ba630a
+site/export.vyrn	0	cbf29ce484222325	20	18	4bfcd024c66b7543
 site/guide/anyint.vyrn	0	cbf29ce484222325	20	16	f0ad97c232c9dc2a
 site/guide/anyprotocol.vyrn	0	cbf29ce484222325	20	19	6e435e70046ebe94
 site/guide/area.vyrn	0	cbf29ce484222325	20	18	593f8cd484d7cac6
@@ -2915,7 +2915,9 @@ std/fncode.vyrn	0	cbf29ce484222325	20	19	efa41a40b21dc896
 std/font.vyrn	0	cbf29ce484222325	20	17	b993df99a006fe0f
 std/forms.vyrn	0	cbf29ce484222325	20	15	d00cd6b3ca7f0e93
 std/fs.vyrn	0	cbf29ce484222325	20	16	91125cba88e52f0d
-std/gpu.vyrn	0	cbf29ce484222325	20	17	d87af3e8ae703c73
+std/gpu.vyrn	0	cbf29ce484222325	20	18	3149296e72bf0c8e
+std/gpucode.page.vyrn	0	cbf29ce484222325	20	18	2429d58d8ddc11d2
+std/gpucode.vyrn	0	cbf29ce484222325	20	13	1000daf64a3c5431
 std/grammar.editor.vyrn	0	cbf29ce484222325	20	16	030a194f1c3203c1
 std/grammar.vyrn	0	cbf29ce484222325	20	17	1929cf2553ccb764
 std/graphql.vyrn	0	cbf29ce484222325	20	18	7e03abb1f773fc53
@@ -3036,6 +3038,7 @@ std/vyx-hints.vyrn	0	cbf29ce484222325	20	16	94fc4b5f7682a846
 std/vyx.editor.vyrn	0	cbf29ce484222325	20	16	d985ff5f95416f27
 std/vyx.vyrn	0	cbf29ce484222325	20	19	2e303b35f3fc289f
 std/websocket.vyrn	0	cbf29ce484222325	20	18	c0fcd33f608cd464
+std/wgsl.vyrn	0	cbf29ce484222325	20	19	710eedccf27ea388
 std/window.vyrn	0	cbf29ce484222325	20	20	350cd7bd4e300f1d
 std/wire.vyrn	0	cbf29ce484222325	20	19	8ec5ec067d0b6549
 std/wsaccept.vyrn	0	cbf29ce484222325	20	16	942c95219ae31f6b
