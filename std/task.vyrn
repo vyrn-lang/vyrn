@@ -469,15 +469,22 @@ type Run = {
 type Wait = { id: Int64, task: Int64, code: Int32, payload: Int64, aware: Bool }
 
 /// Positions by id. The cells are pairs of an id, 0 for none, and its position,
-/// a power of two of them; an id stands in the first free cell from its own
-/// lowest bits on. Ids count up or down, so few share a cell. A `Map` keeps its
-/// order, so a remove costs it a pass over every entry.
+/// a power of two of them; an id stands in the first free cell from its home
+/// (`homeOf`) on. A `Map` keeps its order, so a remove costs it a pass over every
+/// entry.
 type Places = { cells: Array<Int64>, count: Int64 }
+
+/// The cell a search for `id` starts at. Ids count up or down, so the live ones lie next to
+/// each other; the factor, odd and near the golden part of 2^32, keeps them in cells of
+/// their own and leaves free cells between them, where a search ends.
+fn homeOf(id: Int64, mask: Int64) -> Int64 {
+    return (id & mask) * 0x9E3779B9 * 2 & mask
+}
 
 /// The cell that holds `id`, or the free one it would take.
 fn cellOf(p: Places, id: Int64) -> Int64 {
     let mask = p.cells.length - 1
-    let mut c = id * 2 & mask
+    let mut c = homeOf(id, mask)
     while p.cells[c] != 0 && p.cells[c] != id {
         c = c + 2 & mask
     }
@@ -526,7 +533,7 @@ fn unplace(p: modify Places, id: Int64) {
     let mut hole = cellOf(p, id)
     let mut c = hole + 2 & mask
     while p.cells[c] != 0 {
-        if (c - p.cells[c] * 2 & mask) >= (c - hole & mask) {
+        if (c - homeOf(p.cells[c], mask) & mask) >= (c - hole & mask) {
             p.cells[hole] = p.cells[c]
             p.cells[hole + 1] = p.cells[c + 1]
             hole = c
