@@ -4870,7 +4870,11 @@ impl<'a> Build<'a> {
             Tok::Byte(v) => Expr::Byte(v, Id::NEW),
             Tok::Float(v) => Expr::Float(v, Id::NEW),
             Tok::Str(s) => Expr::str(s),
-            Tok::Vself => Expr::var("self", line),
+            Tok::Vself => Expr::Var {
+                name: "self".to_string(),
+                line,
+                id: spelled,
+            },
             Tok::TemplateStr { parts, exprs } => self.template(parts, &exprs, line),
             Tok::True => Expr::Bool(true, Id::NEW),
             Tok::False => Expr::Bool(false, Id::NEW),
