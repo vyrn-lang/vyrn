@@ -46,7 +46,8 @@ methodology:
     timed runs, because a peak is a peak. Elsewhere it is `ru_maxrss` from
     one more run, not timed, under `peak.c`, which says why.
   - **make secs** — wall time to build that contestant's timed artifact, the
-    median of three builds. Zero for node and bun, which have no build step.
+    median of three builds, for Vyrn each of a changed copy, because an
+    unchanged program is answered from its cache. Zero for node and bun, which have no build step.
     Beside it, the build's peak memory, the median of the same three builds.
     A build is a process tree, so on Windows this is the most memory the
     whole tree committed at once, from a job object, not one process's
@@ -512,9 +513,10 @@ MAKE_PEAK: dict[tuple[str, str], int] = {}
 BUILDS = 3
 
 
-def timed_sh(key: tuple[str, str], cmd: list, **kw):
+def timed_sh(key: tuple[str, str], cmd: list, before=lambda: None, **kw):
     walls, peaks = [], []
     for _ in range(BUILDS):
+        before()
         wall, peak = build_once(cmd, **kw)
         walls.append(wall)
         if peak is not None:
@@ -608,9 +610,16 @@ def stamp(prog: Program, n: int) -> Path:
     return out
 
 
+def edited(text: str, number: int) -> str:
+    """A Vyrn program after an edit: another number that `main` returns, because a
+    function that nothing calls is not in the program, and the build of an unchanged
+    program is answered from the cache."""
+    changed, count = re.subn(r"(?ms)^(fn main\(\) -> Int64 \{\n.*?^    return )0$", rf"\g<1>{number}", text, count=1)
+    return changed if count else text + f"\nfn edited() -> Int64 {{\n    return {number}\n}}\n"
+
+
 def build_all(progs: list[Program], wanted: list[str]):
     BUILD.mkdir(parents=True, exist_ok=True)
-    vyrn = vyrn_exe()
     for p in progs:
         print(f"  build {p.name}", flush=True)
         want = p.legs(wanted)
@@ -637,16 +646,28 @@ def build_all(progs: list[Program], wanted: list[str]):
         for tag, src in sources.items():
             # Only the `timing` build is the one that gets timed, so only that
             # one is what `make secs` is of.
-            native = (p.name, "vyrn-native") if tag == "timing" else None
             if "vyrn-native" in want:
-                cmd = [vyrn, "build", src, "-o", exe(f"vyrn-{p.name}-{tag}")]
-                timed_sh(native, cmd) if native else sh(cmd)
+                build_vyrn(p, "vyrn-native", tag, src, ["build"], ["-o", exe(f"vyrn-{p.name}-{tag}")])
             # The `make secs` of `vyrn-wasm-opt` is one command: the emitter
             # and wasm-opt.
             for c, flags in (("vyrn-wasm", []), ("vyrn-wasm-opt", ["--wasm-opt"])):
                 if c in want:
-                    cmd = [vyrn, *flags, "build", src, "--target", "wasm", "-o", wasm_file(c, p, tag)]
-                    timed_sh((p.name, c), cmd) if tag == "timing" else sh(cmd)
+                    build_vyrn(p, c, tag, src, [*flags, "build"], ["--target", "wasm", "-o", wasm_file(c, p, tag)])
+
+
+def build_vyrn(p: Program, contestant: str, tag: str, src: Path, before: list, after: list):
+    """Builds `src`, and for the artifact that gets timed first times builds of edited copies."""
+    if tag == "timing":
+        copy = stamp(p, p.timing_n) if p.n_let else BUILD / "stamped" / src.name
+        copy = copy.with_name(f"{p.name}-edited.vyrn")
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        text = src.read_text(encoding="utf-8")
+
+        def edit():
+            copy.write_text(edited(text, time.time_ns() // 1000), encoding="utf-8", newline="")
+
+        timed_sh((p.name, contestant), [vyrn_exe(), *before, copy, *after], before=edit)
+    sh([vyrn_exe(), *before, src, *after])
 
 
 def wasm_file(contestant: str, prog: Program, tag: str) -> Path:
