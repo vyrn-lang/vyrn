@@ -1925,7 +1925,7 @@ impl<'a> Build<'a> {
                 param_caps.push(self.capability());
                 params.push(self.type_());
                 param_effects.push(self.effects());
-                more = self.eat(&Tok::Comma);
+                more = self.eat(&Tok::Comma) && !matches!(self.peek(), Tok::RParen);
             }
             self.eat(&Tok::RParen);
             let mut result_cap = None;
@@ -2400,7 +2400,7 @@ impl<'a> Build<'a> {
                 effects,
                 default: None,
             });
-            more = self.eat(&Tok::Comma);
+            more = self.eat(&Tok::Comma) && !matches!(self.peek(), Tok::RParen);
         }
         self.eat(&Tok::RParen);
         let (ret, result_cap, (clause_bounds, ret_clause)) = if self.eat(&Tok::Arrow) {
@@ -5123,6 +5123,17 @@ mod tests {
                    @Retry { times: 2 }\ntest \"a\" {}\n@cli type C = { a: Int64 }\n";
         let only = test_only_imports(&lex(src).unwrap());
         assert_eq!(only, HashSet::from([(1, 1)]));
+    }
+
+    #[test]
+    fn a_comma_ends_the_parameters_of_a_method_with_no_self() {
+        for src in [
+            "protocol P { fn make(a: Int64,) -> Self }\n",
+            "impl P for T { fn make(a: Int64,) -> T { return t } }\n",
+        ] {
+            let (_, errors) = parse_accum(lex(src).unwrap());
+            assert!(errors.is_empty(), "{src}: {errors:?}");
+        }
     }
 
     #[test]
