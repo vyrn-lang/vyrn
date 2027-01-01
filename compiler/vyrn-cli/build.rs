@@ -23,6 +23,7 @@ include!("src/syslibs.rs");
 const MACOS_MIN: &str = "11.0";
 
 fn main() {
+    libraries_loaded_when_used();
     shared_hosts();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest.join("../Cargo.toml");
@@ -92,6 +93,20 @@ fn main() {
     // Names the cache entries, so a changed library, header or bundle names other ones.
     println!("cargo:rustc-env=VYRN_TLS_KEY={key:016x}");
     ready_hosts(&lib, Path::new(&include), &pem);
+}
+
+/// Windows loads every library an executable names before its first instruction, which took
+/// 1.6 ms of each run. Few commands call these: `vyrn repl` (the clipboard), sockets and TLS. The
+/// linker's `/DELAYLOAD` loads one at the first call.
+fn libraries_loaded_when_used() {
+    let target = |of: &str| std::env::var(format!("CARGO_CFG_TARGET_{of}")).unwrap_or_default();
+    if target("OS") != "windows" || target("ENV") != "msvc" {
+        return;
+    }
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    for library in ["user32", "ws2_32", "advapi32", "bcrypt"] {
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}.dll");
+    }
 }
 
 /// Compiles the C that `vyrn run` uses too, each from the text a native program's build
