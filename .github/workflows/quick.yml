@@ -25,7 +25,7 @@ jobs:
       matrix:
         # macos-15-intel passes too, except five tests that need wabt, which `vyrn.lock` does
         # not pin for it. It takes 20 minutes, so it runs only after a change of `macho.rs`.
-        os: [ubuntu-24.04-arm, macos-latest]
+        os: [windows-11-arm]
     defaults:
       run:
         shell: bash

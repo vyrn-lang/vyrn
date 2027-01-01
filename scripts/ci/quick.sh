@@ -7,13 +7,23 @@ root=$PWD
 other=" clock empty_path files fonts gentable listdir mandelbrot "
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=off
 (cd compiler && cargo build --quiet --release -p vyrn-cli) || exit 1
-real=$root/compiler/target/release/vyrn
-export real root out=${RUNNER_TEMP:-/tmp}/quick VYRN_GEN_CACHE_DIR=${RUNNER_TEMP:-/tmp}/gen
+# On Windows a program's name ends with `.exe`, and the paths are those of its bash.
+x=
+if [ "${OS:-}" = Windows_NT ]; then
+  x=.exe
+  RUNNER_TEMP=$(cygpath -u "$RUNNER_TEMP")
+fi
+real=$root/compiler/target/release/vyrn$x
+export x real root out=${RUNNER_TEMP:-/tmp}/quick VYRN_GEN_CACHE_DIR=${RUNNER_TEMP:-/tmp}/gen
 mkdir -p "$out/run"
-ln -sfn "$root/examples" "$out/run/examples"
-ln -sfn "$root/std" "$out/run/std"
+if [ -n "$x" ]; then
+  cp -R examples std "$out/run/"
+else
+  ln -sfn "$root/examples" "$out/run/examples"
+  ln -sfn "$root/std" "$out/run/std"
+fi
 one() {
-  n=$1 o=$out/$1
+  n=$1 o=$out/$1$x
   "$real" build --quick "$root/examples/$n.vyrn" -o "$o" > "$o.log" 2>&1 || {
     # A program the compiler refuses is recorded to end with 1.
     [ -f "$root/examples/expected/$n.stdout" ] && [ "$(cat "$root/examples/expected/$n.exit" 2> /dev/null || echo 0)" = 0 ] \
@@ -26,11 +36,11 @@ one() {
   cd "$out/run" && [ "$n" = processes ] && cd "$root/examples"
   # A program that hangs ends after 30 seconds, with 142.
   perl -e 'alarm 30; exec @ARGV' "$o" ${a[@]+"${a[@]}"} < "$i" > "$o.out" 2> "$o.err"
-  x=$? e=$root/examples/expected/$n
-  if [ "$x" = "$(cat "$e.exit" 2> /dev/null || echo 0)" ] && cmp -s "$o.out" "$e.stdout" && cmp -s "$o.err" "$e.stderr"; then
+  code=$? e=$root/examples/expected/$n
+  if [ "$code" = "$(cat "$e.exit" 2> /dev/null || echo 0)" ] && cmp -s "$o.out" "$e.stdout" && cmp -s "$o.err" "$e.stderr"; then
     echo ok
   else
-    echo "differs: $n: exit $x: $(head -c 200 "$o.err" | tr '\n' ' ')"
+    echo "differs: $n: exit $code: $(head -c 200 "$o.err" | tr '\n' ' ')"
   fi
   rm -f "$o"
 }
@@ -66,7 +76,7 @@ grep -q "ok$" "$out/all" || bad=1
 
 # A page over TLS, by the roots the host holds.
 sed 's#https://127.0.0.1:1#https://example.com#' compiler/vyrn-cli/tests/fetch/tls.vyrn > "$out/tls.vyrn"
-"$real" build --quick "$out/tls.vyrn" -o "$out/tls" && perl -e 'alarm 30; exec @ARGV' "$out/tls" | head -c 60 | tee "$out/tls.out"
+"$real" build --quick "$out/tls.vyrn" -o "$out/tls$x" && perl -e 'alarm 30; exec @ARGV' "$out/tls$x" | head -c 60 | tee "$out/tls.out"
 echo
 grep -q "^body: " "$out/tls.out" || { echo "failed: a page over TLS"; bad=1; }
 
@@ -84,10 +94,10 @@ timed="aliascontext=0 nbody=1000000 spectralnorm=1000 fannkuch=10 binarytrees=15
 all3() {
   set -- "${1%=*}" "${1#*=}"
   sed -E "s/^let (order|steps) = .*/let \1 = $2/" "$root/examples/$1.vyrn" > "$out/$1.vyrn"
-  "$real" build --quick "$out/$1.vyrn" -o "$out/$1-own" > "$out/$1-own.log" 2>&1 \
-    && VYRN_STD=$out/std64 "$real" build --quick "$out/$1.vyrn" -o "$out/$1-wide" > "$out/$1-wide.log" 2>&1 \
-    && VYRN_CHECKS=keep "$real" build "$out/$1.vyrn" -o "$out/$1-clang" > "$out/$1-clang.log" 2>&1 \
-    && "$real" build "$out/$1.vyrn" -o "$out/$1-proofs" > "$out/$1-proofs.log" 2>&1 \
+  "$real" build --quick "$out/$1.vyrn" -o "$out/$1-own$x" > "$out/$1-own.log" 2>&1 \
+    && VYRN_STD=$out/std64 "$real" build --quick "$out/$1.vyrn" -o "$out/$1-wide$x" > "$out/$1-wide.log" 2>&1 \
+    && VYRN_CHECKS=keep "$real" build "$out/$1.vyrn" -o "$out/$1-clang$x" > "$out/$1-clang.log" 2>&1 \
+    && "$real" build "$out/$1.vyrn" -o "$out/$1-proofs$x" > "$out/$1-proofs.log" 2>&1 \
     || tail -n 3 "$out/$1"-*.log
 }
 export -f all3
@@ -97,14 +107,20 @@ python3 scripts/ci/quick_times.py "$out" $(echo "$timed" | sed 's/=[0-9]*//g') |
 # The suites find `vyrn` at a fixed path, so a script stands there and adds the flag.
 cd compiler
 tests=$(cargo test --release -p vyrn-cli --test all --no-run 2>&1 | sed -n 's/.*(\(.*\))$/\1/p' | tail -1)
+[ -z "$x" ] || tests=$(cygpath -u "$tests")
 mv "$real" "$real.real"
-cat > "$real" <<'S'
+if [ -n "$x" ]; then
+  mv "$real.real" "${real%.exe}.real.exe"
+  rustc -O -o "$real" "$root/scripts/ci/quick_vyrn.rs" || exit 1
+else
+  cat > "$real" <<'S'
 #!/bin/bash
 if [ "$1" = build ] && [[ " $* " != *" --target "* ]]; then shift; exec "$0.real" build --quick "$@"; fi
 exec "$0.real" "$@"
 S
-chmod +x "$real"
+  chmod +x "$real"
+fi
 case $tests in /*) ;; *) tests=$PWD/$tests ;; esac
 (cd vyrn-cli && perl -e 'alarm 400; exec @ARGV' "$tests" fetch:: serve:: process:: clib:: parallel:: waits:: net:: allocators:: boundaries:: memory:: traps::) || bad=1
-mv -f "$real.real" "$real"
+if [ -n "$x" ]; then mv -f "${real%.exe}.real.exe" "$real"; else mv -f "$real.real" "$real"; fi
 exit $bad

@@ -212,7 +212,11 @@ impl Arch {
     )) {
         Some(Arch::X64)
     } else if cfg!(all(
-        any(target_os = "linux", target_os = "macos"),
+        any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos"
+        ),
         target_arch = "aarch64"
     )) {
         Some(Arch::A64)

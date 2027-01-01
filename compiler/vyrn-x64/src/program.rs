@@ -153,11 +153,16 @@ fn finish_for<T: Target>(
         entries[e].map_or(0, |k| starts[k] as u32)
     });
     own.extend(data);
+    // Nothing may lie between two parts of a PE file, so there the smallest page counts.
+    let page = match host.form {
+        Form::Pe => pe::PAGE,
+        Form::Elf | Form::MachO => T::PAGE,
+    };
     let base = match host.form {
         // The host has a part for the program, and that starts where its linker put it. For
         // an Intel Mac that is a multiple of 4 KiB.
         Form::MachO => host.end,
-        Form::Elf | Form::Pe => host.end.next_multiple_of(T::PAGE),
+        Form::Elf | Form::Pe => host.end.next_multiple_of(page),
     };
     for (c, start) in code.iter().zip(&starts) {
         own.resize(*start, T::FILL);
@@ -177,7 +182,7 @@ fn finish_for<T: Target>(
     let functions = code.iter().zip(&starts).map(|(c, s)| (*s, c)).collect();
     let program = Program {
         base,
-        page: T::PAGE,
+        page,
         bytes: own,
         functions,
         stack,

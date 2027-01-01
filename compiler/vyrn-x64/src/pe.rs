@@ -3,7 +3,8 @@
 //! The section holds the program and then what Windows needs to walk its stack: a trap
 //! jumps out of the program's functions, and on the way Windows reads how each of them
 //! moved the stack. Those rows have to stand in one sorted table with the host's own, so
-//! the table is written again, with the program's rows last.
+//! the table is written again, with the program's rows last. On ARM the host jumps out
+//! without that walk (`host/runtime.c`), so a program has no rows there.
 
 use crate::func::{Stack, Step};
 use crate::program::{number, Form, Host, Program};
@@ -29,6 +30,11 @@ const DIRECTORIES: usize = OPTIONAL + 112;
 /// The directory of the rows that describe functions.
 const FUNCTIONS: usize = DIRECTORIES + 8 * 3;
 const ROW: usize = 40;
+/// What a loader maps at once, for either processor.
+pub const PAGE: u64 = 4096;
+/// The numbers of the two processors.
+const X86_64: u64 = 0x8664;
+const ARM64: u64 = 0xAA64;
 
 /// Where the header of `file` starts, and its sections' rows.
 fn header(file: &[u8]) -> (usize, usize) {
@@ -75,7 +81,11 @@ pub fn read(file: &[u8]) -> Option<Host<'_>> {
     }
     Some(Host {
         form: Form::Pe,
-        arch: Arch::X64,
+        arch: match number(file, head + 4, 2) {
+            X86_64 => Arch::X64,
+            ARM64 => Arch::A64,
+            _ => return None,
+        },
         file,
         end,
         loaded,

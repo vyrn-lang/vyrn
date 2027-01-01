@@ -1,18 +1,29 @@
 """The processor time of programs built four ways, for `quick.sh`: DIR PROGRAMS."""
 import math
-import resource
 import subprocess
 import sys
+import time
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
 
 out, programs = sys.argv[1], sys.argv[2:]
 kinds = ["clang", "own", "wide", "proofs"]
 
 
-def took(name):
+def spent():
+    if resource is None:
+        return time.perf_counter()
     a = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return a.ru_utime + a.ru_stime
+
+
+def took(name):
+    start = spent()
     subprocess.run([f"{out}/{name}"], stdout=subprocess.DEVNULL, check=True)
-    b = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return b.ru_utime + b.ru_stime - a.ru_utime - a.ru_stime
+    return spent() - start
 
 
 best = {}

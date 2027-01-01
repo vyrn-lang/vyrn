@@ -32,7 +32,14 @@ typedef struct {
 #ifdef _WIN32
 typedef jmp_buf wasm_rt_jmp_buf;
 #define WASM_RT_SETJMP(buf) setjmp(buf)
+#ifdef _M_ARM64
+/* `longjmp` walks the stack there, through functions of the program, which Windows knows
+   nothing of. This one only fills the registers again. */
+__declspec(noreturn) void vyrn_x64_leave(const _JUMP_BUFFER*, int);
+#define WASM_RT_LONGJMP(buf, code) vyrn_x64_leave((const _JUMP_BUFFER*)&(buf), code)
+#else
 #define WASM_RT_LONGJMP(buf, code) longjmp(buf, code)
+#endif
 #else
 /* The signals a trap's handler blocked are open again after the jump. */
 typedef sigjmp_buf wasm_rt_jmp_buf;

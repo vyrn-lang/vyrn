@@ -178,7 +178,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
             Some((cc.to_command(), &["-pthread", LOWEST][..]))
         }
         // The texts are written for clang, and `cc` finds Microsoft's compiler.
-        ("windows", "x86_64") => {
+        ("windows", "x86_64" | "aarch64") => {
             let clang = clang();
             if clang.is_none() {
                 println!("cargo:warning=found no clang, so `vyrn build --quick` will need one");
