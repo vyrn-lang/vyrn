@@ -4,8 +4,8 @@ Two-way WebSockets: a function that talks with one client, and topics that
 carry a message to many.
 
 ```vyrn
-import { ws } from "std/live"
-import { WebSocket } from "std/websocket"
+import { Request } from "std/message"
+import { WebSocket, publishTo } from "std/websocket"
 
 fn chat(client: WebSocket, req: Request, ps: Map<String, String>) {
     client.subscribe("room")

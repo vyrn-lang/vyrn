@@ -1,6 +1,7 @@
 /// Data files and Markdown pages as typed values, read while a program compiles.
 ///
 /// ```vyrn
+/// import { content, von } from "std/content"
 /// import { document } from von("./site.von")
 /// import { pages } from content("./content", "./site", "PageHeader")
 /// ```

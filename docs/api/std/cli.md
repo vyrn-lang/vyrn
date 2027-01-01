@@ -5,6 +5,9 @@ The command line is a record type, and `@cli` writes its parser and help.
 ```vyrn
 import { cli } from "std/cli"
 
+/// The port to listen on.
+export type Port = Int64 where value > 0 && value <= 65535
+
 @cli
 export type Serve = { port: Port, verbose: Bool }
 ```
