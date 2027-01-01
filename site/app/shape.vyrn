@@ -59,9 +59,9 @@ export type Capability = { export id: Line, export word: Line, export means: Lin
 export type NonGoal = { export what: Line, export why: Line }
 
 /// `site/home.von`: the main page. `opening` names the refused program whose number a
-/// reader changes, and `engines` names those of `site/bench.von` that the chart of a
-/// `Charted` group compares.
-export type HomePage = { export opening: Line, export groups: Array<Feature>, export engines: Array<Line>, export racks: Array<Rack>, export doors: Array<Door> }
+/// reader changes. `engines` names those of `site/bench.von` that the charts of a `Charted`
+/// group compare, and `builders` those whose builds it compares.
+export type HomePage = { export opening: Line, export groups: Array<Feature>, export engines: Array<Line>, export builders: Array<Line>, export racks: Array<Rack>, export doors: Array<Door> }
 
 /// A group of key features: what it shows, and links. `label` is its name, `hue` its colour
 /// in degrees, and `text` Markdown.

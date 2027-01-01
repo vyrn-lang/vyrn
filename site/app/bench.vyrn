@@ -457,8 +457,9 @@ export fn frontLanes() -> Array<Lane> {
 export type Chart = { export id: String, export label: String, export note: String, export bars: Array<Amount> }
 
 /// What the main page compares of the engines `keys`: their times, their memory and their
-/// start, over the programs of the first group.
-export fn charts(keys: Array<Line>) -> Array<Chart> {
+/// start, over the programs of the first group. `builders` are the engines whose builds it
+/// compares.
+export fn charts(keys: Array<Line>, builders: Array<Line>) -> Array<Chart> {
     let mut time: Array<Amount> = []
     let mut memory: Array<Amount> = []
     let mut start: Array<Amount> = []
@@ -477,11 +478,20 @@ export fn charts(keys: Array<Line>) -> Array<Chart> {
         memory.push(Amount { label: name.copy(), size: held, text: memOf(held), own: own })
         start.push(Amount { label: name, size: boot, text: msOf(boot), own: own })
     }
+    let mut build: Array<Amount> = []
+    for key in builders {
+        let mut micros = 0
+        for p in front().programs {
+            micros += recorded(cellOf(p.key, key).makeUs, key)
+        }
+        build.push(Amount { label: seriesOf(key).name.copy(), size: micros, text: msOf(micros), own: key.startsWith("vyrn") })
+    }
     let spread = rustSpread()
     return [
         Chart { id: "speed-time", label: "Run time", note: "The ten Benchmarks Game programs, added up. Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust.", bars: time.sortBy(a -> a.size) },
         Chart { id: "speed-memory", label: "Memory", note: "The most memory each of the ten programs holds at once, added up.", bars: memory.sortBy(a -> a.size) },
         Chart { id: "speed-start", label: "Start", note: "An empty program, from its start to its end.", bars: start.sortBy(a -> a.size) },
+        Chart { id: "speed-build", label: "Build", note: "The ten programs, built with optimizations. A native program also goes through a C compiler, and a WebAssembly module does not.", bars: build.sortBy(a -> a.size) },
     ]
 }
 

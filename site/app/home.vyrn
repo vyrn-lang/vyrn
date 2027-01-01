@@ -251,7 +251,7 @@ export fn triesOf(f: Feature) -> Array<Try> {
 }
 
 export fn speedCharts() -> Array<Chart> {
-    return charts(document().engines)
+    return charts(document().engines, document().builders)
 }
 
 export fn chartTabs() -> Array<Tab> {
