@@ -6,7 +6,7 @@
 //! and a value that exists only in proofs ([`logic_values`]).
 
 use std::borrow::Cow;
-use vyrn_frontend::ast::{Head, NodeId, Type};
+use vyrn_frontend::ast::{Head, NodeId, NodeSet, Type};
 
 use vyrn_frontend::ast::Capability;
 use vyrn_frontend::core::check::Guard;
@@ -52,11 +52,7 @@ pub struct StoreRules<'a> {
 /// here: `check_modify_arg` refuses it, and this pass accepts it. A minted
 /// temporary (`@t`) is not the reader's. `seen` holds the statements already
 /// refused, so the instances of one generic function refuse a statement once.
-pub fn stores(
-    body: &Body,
-    rules: &StoreRules,
-    seen: &mut std::collections::HashSet<NodeId>,
-) -> Vec<Said> {
+pub fn stores(body: &Body, rules: &StoreRules, seen: &mut NodeSet) -> Vec<Said> {
     let mut out: Vec<Said> = Vec::new();
     for f in body.frames() {
         let mut judge = |place: &Place, line, col, site: Option<NodeId>, removal: Option<&str>| {
@@ -473,7 +469,7 @@ fn row_line(s: &St, names: &[NameInfo]) -> usize {
 /// the sentence `vyrn check` gives and its line. A lambda's body is a frame of
 /// its own, so a loop outside the lambda does not count. `seen` is as in
 /// [`stores`].
-pub fn loops(body: &Body, seen: &mut std::collections::HashSet<NodeId>) -> Vec<Said> {
+pub fn loops(body: &Body, seen: &mut NodeSet) -> Vec<Said> {
     let mut out = Vec::new();
     for f in body.frames() {
         for (s, depth) in rows(&f.stmts) {

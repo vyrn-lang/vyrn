@@ -9,7 +9,13 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// A map whose order decides nothing. It does not guard against keys chosen to
 /// collide, as std's default does: a source that wants a slow build has
 /// shorter ways.
-pub type QuickMap<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
+pub type QuickMap<K, V> = HashMap<K, V, Quickly>;
+
+/// A set, as [`QuickMap`].
+pub type QuickSet<K> = std::collections::HashSet<K, Quickly>;
+
+/// What makes a [`Quick`] for each key.
+pub type Quickly = BuildHasherDefault<Quick>;
 
 /// A hasher of one addition and one multiplication a word, as rustc's own
 /// maps use (`rustc-hash`). std's default takes about ten times as long for a

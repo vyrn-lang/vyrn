@@ -134,6 +134,10 @@ pub fn is_panic(name: &str) -> bool {
     name == "panic" || name == PANIC_AT
 }
 
+/// A map from nodes. Every pass asks one at every node, so it hashes quickly.
+pub type NodeMap<V> = crate::hash::QuickMap<NodeId, V>;
+pub type NodeSet = std::collections::HashSet<NodeId, crate::hash::Quickly>;
+
 /// Names one syntax node for the side tables that passes key by node.
 ///
 /// An id is the node's unit and its index in that unit. [`Program::number`]
@@ -571,6 +575,9 @@ pub struct Program {
     /// Each protocol this module's own parse wrote in an `any P`, as it spelled
     /// it; a link keeps none.
     pub anys: std::collections::BTreeSet<String>,
+    /// The name of each intrinsic type and float type this module's own parse wrote, a map
+    /// literal's `Map` included; a link keeps none.
+    pub heads: std::collections::BTreeSet<&'static str>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
@@ -3249,6 +3256,17 @@ impl Type {
         )
     }
 
+    /// The name a program's use of this type is noted by in [`Program::heads`]: an intrinsic
+    /// constructor's or a float's.
+    pub(crate) fn called_head(&self) -> Option<&'static str> {
+        match self {
+            Type::App(Head::Intrinsic(i), _) => Some(i.name()),
+            Type::Float => Some("Float64"),
+            Type::Float32 => Some("Float32"),
+            _ => None,
+        }
+    }
+
     /// Returns the key and value types of `Map<K, V>`.
     pub fn map_of(&self) -> Option<(&Type, &Type)> {
         match self {
@@ -5700,6 +5718,8 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 self.0.push(name)
             }
             Expr::Field { field, .. } => self.0.push(field),
+            Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
+            Expr::Float(..) => self.0.push("Float64"),
             _ => {}
         }
         true
@@ -5707,9 +5727,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target. A local and a field count too, so the names hold every
-/// function and module state `b` reaches, before the link or after it: a
-/// namespace member `ns.f` is a field until the link resolves it.
+/// a store target, and the type of a map or a float literal. A local and a
+/// field count too, so the names hold every function and module state `b`
+/// reaches, before the link or after it: a namespace member `ns.f` is a field
+/// until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
     spelled_keyed(b, out, &mut |_, _| false);
 }

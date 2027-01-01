@@ -40,7 +40,8 @@ use vyrn_frontend::core::{
 use vyrn_frontend::gen::GenError;
 use vyrn_frontend::loader::{
     RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ABANDON, PLACES_ALLOCATE,
-    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, RUNTIME_CALLS_FOR,
+    TASK_PREFIX,
 };
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
@@ -12570,6 +12571,8 @@ impl VyrnRt {
             .iter()
             .map(|(k, ..)| *k)
             .filter(|k| !self.filled.contains(k))
+            // The sweep refuses a call of a row the loader left out.
+            .filter(|k| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == k))
             .collect();
         if missing.is_empty() {
             return Ok(());

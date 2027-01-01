@@ -7,8 +7,8 @@
 //! ownership passes and the lowering key side tables by node.
 
 use crate::ast::{
-    Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, Numbering, Program, Step, Stmt,
-    Type, TypeDecl,
+    Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, NodeMap, Numbering, Program, Step,
+    Stmt, Type, TypeDecl,
 };
 use crate::types::{Bound, Impls};
 use std::borrow::Cow;
@@ -184,13 +184,13 @@ struct Tables {
     optional: HashMap<Key, &'static OptionalProjection>,
     /// Store expansions, keyed by the index node: `a[i] = v` has no receiver
     /// node, only the temporary [`Expansions::store_index`] synthesizes.
-    stores: HashMap<NodeId, &'static Block>,
+    stores: NodeMap<&'static Block>,
     /// The `Schema` literal each `schemaOf<T>()` node stands for, keyed by
     /// the call node. See [`Expansions::schema`].
-    schemas: HashMap<NodeId, &'static Expr>,
+    schemas: NodeMap<&'static Expr>,
     /// The calls each array literal of a type with a `FromItems` impl stands
     /// for, one per type it was expected as. See [`Expansions::from_items`].
-    arrays: HashMap<NodeId, Vec<(Type, &'static Expr)>>,
+    arrays: NodeMap<Vec<(Type, &'static Expr)>>,
     /// How many nodes each expansion unit holds.
     used: HashMap<u32, u32>,
     /// Whether [`Expansions::seal`] holds the table: no tree may be made.
