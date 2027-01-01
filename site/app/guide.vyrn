@@ -540,6 +540,10 @@ test "the block on the page is the program that ran" {
     }
 }
 
+test "a program that reads a file of its own does not run in the page, its import over several lines too" {
+    assert(!guidePlayable("sums"))
+}
+
 test "an export a program in the book imports or calls carries that program" {
     let d = demosFor("sorting", "sort")[0]
     assert(d.chapter.startsWith("/"))

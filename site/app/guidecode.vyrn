@@ -20,7 +20,7 @@ gen fn fromAfter(toks: Array<Token>, i: Int64) -> Int64 {
         if toks[j].text == "from" {
             return j
         }
-        if toks[j].col == 1 && toks[j].text != "import" {
+        if toks[j].col == 1 && toks[j].text != "import" && toks[j].text != "}" {
             return 0 - 1
         }
         j = j + 1
