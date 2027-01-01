@@ -301,6 +301,7 @@ HomePage {
                         Timed { key: "vyrn-native", name: "Vyrn (clang)", own: true },
                         Timed { key: "c", name: "clang -O2", own: false },
                         Timed { key: "rust", name: "rustc -O3", own: false },
+                        Timed { key: "bun", name: "bun compile", own: false },
                     ],
                 },
             ],
@@ -308,7 +309,7 @@ HomePage {
         WaitTab {
             id: "tools",
             label: "Tools",
-            note: "The same ten programs, and a file with two tests. The editor's time is for one program.",
+            note: "The same ten programs, and a file with two tests. The editor's time is for one program. `bun check` infers the types, because the JavaScript has none.",
             tasks: [
                 WaitTask {
                     task: "check",
@@ -317,6 +318,7 @@ HomePage {
                         Timed { key: "vyrn", name: "vyrn check", own: true },
                         Timed { key: "c", name: "clang", own: false },
                         Timed { key: "rust", name: "rustc", own: false },
+                        Timed { key: "bun", name: "bun check", own: false },
                     ],
                 },
                 WaitTask {
@@ -334,6 +336,7 @@ HomePage {
                         Timed { key: "vyrn", name: "vyrn fmt", own: true },
                         Timed { key: "rust", name: "rustfmt", own: false },
                         Timed { key: "c", name: "clang-format", own: false },
+                        Timed { key: "bun", name: "bun fmt", own: false },
                     ],
                 },
                 WaitTask {
@@ -343,6 +346,7 @@ HomePage {
                         Timed { key: "vyrn", name: "vyrn test", own: true },
                         Timed { key: "rust", name: "rustc --test", own: false },
                         Timed { key: "js", name: "node --test", own: false },
+                        Timed { key: "bun", name: "bun test", own: false },
                     ],
                 },
             ],
