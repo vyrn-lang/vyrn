@@ -45,6 +45,7 @@
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
+- [std/gpucode](std/gpucode.md) — The translators of `std/gpu`: what its devices run is SPIR-V.
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
@@ -156,6 +157,7 @@
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/wgsl](std/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
 - [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
 - [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`

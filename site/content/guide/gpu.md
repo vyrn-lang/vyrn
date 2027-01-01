@@ -133,7 +133,7 @@ Some GPU drivers round `Float32` differently from the CPU. A function that compu
 
 ## Pick a GPU {#device}
 
-The GPU needs an installed driver for Vulkan 1.2 or later. In a program built for a web page, `Gpu.open()` returns `None`. Environment variables select it:
+The GPU needs an installed driver for Vulkan 1.2 or later. Environment variables select it:
 
 | Variable | Effect |
 | --- | --- |
@@ -141,3 +141,11 @@ The GPU needs an installed driver for Vulkan 1.2 or later. In a program built fo
 | `VYRN_GPU=Radeon` | uses only GPUs whose name contains `Radeon` |
 | `VYRN_GPU_SHARE=0` | copies each array, even if the GPU can read the program's memory |
 | `VYRN_GPU_LOG=1` | prints the device that ran each call |
+
+## Use the GPU in a web page {#web}
+
+The same program runs its integer kernels on the GPU in a web page, through WebGPU. Serve `vyrn-gpu.js` beside `wasi-min.js`.
+
+If the browser has no WebGPU, `Gpu.open()` returns `None`.
+
+WebGPU does not guarantee the CPU's rounding, so `Gpu.open<Float32>()` always returns `None` in a page.
