@@ -8,7 +8,7 @@
 /// let KEY: CsrfKey = randomBytes(32)
 ///
 /// fn form(session: String) -> String {
-///     return "<input type=hidden name=csrf value=\{csrfToken(KEY, session, 3600)}>"
+///     return "<input type=hidden name=csrf value=\{csrfToken(KEY, session, Duration.hours(1))}>"
 /// }
 ///
 /// fn accepted(session: String, sent: String) -> Bool {
@@ -20,6 +20,7 @@
 /// and the session. Servers that share the work share the key, and a new key
 /// ends every token.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
 import { base64UrlDecode, base64UrlEncode } from "std/codecs"
 import { hmac, randomBytes, timingSafeEqual, Hmac, Sha256 } from "std/crypto"
@@ -29,12 +30,12 @@ import { now } from "std/time"
 /// token, and an empty one is what a missing setting gives.
 export type CsrfKey = Array<UInt8> where value.length >= 32
 
-/// A token for `session`, valid for `seconds`. `session` is what names the
+/// A token for `session`, valid for `time`. `session` is what names the
 /// user's session on every request, such as the session cookie's value. Its
 /// characters are letters, digits, `-` and `_`, so it needs no escape in HTML
 /// or a URL.
-export fn csrfToken(key: CsrfKey, session: String, seconds: Int64) -> String {
-    return tokenUntil(key, session, now() + seconds * 1000, randomBytes(16))
+export fn csrfToken(key: CsrfKey, session: String, time: Duration) -> String {
+    return tokenUntil(key, session, now() + time, randomBytes(16))
 }
 
 /// Whether `token` is one `csrfToken` made with `key` for `session` and its time
@@ -107,10 +108,10 @@ test "a token is valid for its key and session until it ends" {
 
 test "a changed token is refused" {
     let key = keyOf(7)
-    let token = csrfToken(key, "ann", 60)
+    let token = csrfToken(key, "ann", Duration.minutes(1))
     assert(csrfValid(key, "ann", token))
-    assert(token != csrfToken(key, "ann", 60))
-    assert(!csrfValid(key, "ann", csrfToken(key, "ann", 0)))
+    assert(token != csrfToken(key, "ann", Duration.minutes(1)))
+    assert(!csrfValid(key, "ann", csrfToken(key, "ann", Duration.seconds(0))))
     let sent = base64UrlDecode(token) ?? []
     for i in 0..sent.length {
         let mut other = sent.copy()

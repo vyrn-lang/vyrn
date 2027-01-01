@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { row, sql, SqlError } from "std/sql"
+import { Database, row, sql, SqlError } from "std/sql"
 import { Sqlite } from "std/sqlite"
 
 @row

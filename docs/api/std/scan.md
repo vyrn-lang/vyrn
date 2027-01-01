@@ -3,8 +3,8 @@
 One comment- and string-aware cursor over foreign text (CSS, ICU
 messages, HTML templates, SDL) for generators.
 
-Offsets are byte offsets. The scanner is a record advanced through `modify`
-functions, which keep `line`/`col` in sync. `until`, `untilStr` and
+Offsets are byte offsets. The scanner is a record advanced through its
+methods, which keep `line`/`col` in sync. `until`, `untilStr` and
 `balanced` skip over quoted strings and line and block comments, so a
 delimiter inside one never ends the scan. Block comments do not nest: the
 first `blockClose` closes one, as in CSS and C.
@@ -17,120 +17,103 @@ type Scanner = { src: String, pos: Int64, line: Int64, col: Int64, lineComment: 
 
 A cursor over `src`, with 1-based `line`/`col` and its lexical config.
 
-## newScanner
+## Scanner.new
 
 ```vyrn
-fn newScanner(src: String) -> Scanner
+fn Scanner.new(src: String, lineComment: String = "//", blockOpen: String = "", blockClose: String = "", quote1: Int64 = 34, quote2: Int64 = 39, escape: Int64 = 92) -> Scanner
 ```
 
-A Vyrn-flavored scanner: `//` line comments, `"`/`'` strings, `\` escape. Vyrn
-has no block comments, so `blockOpen`/`blockClose` are disabled.
+A scanner over `src`. Unless told otherwise it reads as Vyrn does: `//` line
+comments, no block comments, `"` and `'` strings and the `\` escape. `""`
+turns a kind of comment off, and `-1` a quote or the escape.
 
-## cssScanner
+## Scanner.css
 
 ```vyrn
-fn cssScanner(src: String) -> Scanner
+fn Scanner.css(src: String) -> Scanner
 ```
 
-A CSS-flavored scanner: no line comments, `/* */` block comments, `"`/`'`
-strings, `\` escape.
+A scanner of CSS: `/* */` block comments and no line comments.
 
-## scanner
+## Scanner.atEnd
 
 ```vyrn
-fn scanner(src: String, lineComment: String, blockOpen: String, blockClose: String, quote1: Int64, quote2: Int64, escape: Int64) -> Scanner
+fn Scanner.atEnd(self: Scanner) -> Bool
 ```
 
-A fully configured scanner. Pass `""` for `lineComment`/`blockOpen` to disable
-that comment kind and `-1` for any disabled byte.
-
-## atEnd
+## Scanner.peek
 
 ```vyrn
-fn atEnd(sc: Scanner) -> Bool
+fn Scanner.peek(self: Scanner, ahead: Int64 = 0) -> Int64
 ```
 
-## peek
+The byte `ahead` of the cursor, or `-1` past the end.
+
+## Scanner.looksAt
 
 ```vyrn
-fn peek(sc: Scanner) -> Int64
-```
-
-The current byte, or `-1` at end of input.
-
-## peekAt
-
-```vyrn
-fn peekAt(sc: Scanner, n: Int64) -> Int64
-```
-
-The byte `n` ahead, or `-1` past the end.
-
-## looksAt
-
-```vyrn
-fn looksAt(sc: Scanner, s: String) -> Bool
+fn Scanner.looksAt(self: Scanner, s: String) -> Bool
 ```
 
 Whether the input at the cursor begins with `s`.
 
-## advance
+## Scanner.advance
 
 ```vyrn
-fn advance(sc: modify Scanner) -> Unit
+fn Scanner.advance(modify self: Scanner) -> Unit
 ```
 
 Advances one byte, keeping `line`/`col` in sync.
 
-## skipWs
+## Scanner.skipWs
 
 ```vyrn
-fn skipWs(sc: modify Scanner) -> Unit
+fn Scanner.skipWs(modify self: Scanner) -> Unit
 ```
 
 Skips ASCII whitespace and comments.
 
-## ident
+## Scanner.ident
 
 ```vyrn
-fn ident(sc: modify Scanner) -> String
+fn Scanner.ident(modify self: Scanner) -> String
 ```
 
 Consumes a `[A-Za-z0-9_]+` run and returns it (empty if none here).
 
-## quotedString
+## Scanner.quotedString
 
 ```vyrn
-fn quotedString(sc: modify Scanner) -> Option<String>
+fn Scanner.quotedString(modify self: Scanner) -> Option<String>
 ```
 
 If the cursor is at a quote, consumes the quoted run and returns its inner
 text with escapes as written; the caller decodes its own dialect. `None` if
 not at a quote. An unterminated string returns the text to end of input.
 
-## until
+## Scanner.until
 
 ```vyrn
-fn until(sc: modify Scanner, stop: Int64) -> String
+fn Scanner.until(modify self: Scanner, stop: Int64) -> String
 ```
 
 Consumes up to, not including, the first top-level byte `stop`, skipping
 quoted strings and comments, and returns the consumed text. Stops at end of
 input if `stop` never appears at the top level.
 
-## untilStr
+## Scanner.untilStr
 
 ```vyrn
-fn untilStr(sc: modify Scanner, stop: String) -> String
+fn Scanner.untilStr(modify self: Scanner, stop: String) -> String
 ```
 
 Like `until`, but for the multi-byte string `stop`. The cursor is left on
 `stop`.
 
-## balanced
+## Scanner.balanced
 
 ```vyrn
-fn balanced(sc: modify Scanner, open: Int64, close: Int64) -> String
+fn Scanner.balanced(modify self: Scanner, open: Int64, close: Int64) -> String
 ```
 
 With the cursor at byte `open`, consumes the balanced region through the

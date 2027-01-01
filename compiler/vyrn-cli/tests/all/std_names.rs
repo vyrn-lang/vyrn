@@ -58,7 +58,6 @@ const REVIEWED: &[(&str, &str)] = &[
         "Skip",
         "std/test's mark of a test and std/bodymodel's empty statement in proofs",
     ),
-    ("cli", "std/args' accessor and std/cli's generator"),
     (
         "join",
         "std/code joins pieces and std/task joins a task; a program that needs both renames one",
@@ -66,14 +65,6 @@ const REVIEWED: &[(&str, &str)] = &[
     (
         "append",
         "std/inline appends an element to an inline array and std/logic appends two lists in proofs",
-    ),
-    (
-        "get",
-        "std/slots reads a slot and std/mapmodel reads a map's model in proofs; a program that needs both renames one",
-    ),
-    (
-        "remove",
-        "std/slots frees a slot and std/mapmodel removes a key from a map's model in proofs; a program that needs both renames one",
     ),
 ];
 

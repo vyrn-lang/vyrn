@@ -24,7 +24,7 @@
 ///   order and skipped on collision. `-h` is reserved for `--help`.
 ///   `@Opt { short: "H" }` on a field names its short letter instead, before
 ///   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
-/// - An unknown option is an `Issue`: unlike `std/args`, a spec exists.
+/// - An unknown option is an `Issue`.
 /// - `T` is any type with an `impl Parse` (`std/parse`), or a refinement type
 ///   over one. Its `parse` reads the text, and a refusal says what its `expects`
 ///   does.
@@ -87,7 +87,7 @@ fn cliOptAt(opts: Array<CliOpt>, name: String) -> Int64 {
 /// A token starting with `-` (not a bare `-`) is an option. `--name=value`
 /// carries its value inline; otherwise an option that takes a value takes the
 /// next token verbatim, so `--port -1` is a port of -1. A literal `--` ends
-/// option parsing. The first occurrence of an option wins, as in `std/args`.
+/// option parsing. The first occurrence of an option wins.
 export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRead {
     let mut hits: Array<CliHit> = []
     let mut free: Array<String> = []
@@ -725,8 +725,6 @@ test "readArgv takes the next token, the inline form, and the short name" {
 }
 
 test "a spec makes a dash-leading value a value" {
-    // `std/args` cannot know `--port` takes a value and refuses `-1`; here the
-    // spec says so, so the value is taken verbatim.
     let a = readArgv(twoOpts(), ["--port", "-1"])
     assert(match cliValue(a, "port") { Some(v) => v == "-1", None => false })
 }
@@ -759,7 +757,7 @@ test "the terminator ends option parsing" {
     assertEq(a.free[2], "-x")
 }
 
-test "the first occurrence wins, as in std/args" {
+test "the first occurrence wins" {
     let a = readArgv(twoOpts(), ["--port", "1", "--port", "2"])
     assert(match cliValue(a, "port") { Some(v) => v == "1", None => false })
 }

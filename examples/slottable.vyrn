@@ -1,102 +1,102 @@
 // A generation-checked slot table from `std/slots`.
 
-import { Slots, Handle, newSlots, insert, remove, get, count, capacity } from "std/slots"
+import { Slots, Handle } from "std/slots"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
 fn main() -> Int64 {
-    let mut t: Slots<Int64> = newSlots()
+    let mut t: Slots<Int64> = Slots.new()
 
     let fortyTwo = 42
-    let a = insert(t, fortyTwo)
+    let a = t.insert(fortyTwo)
     let ninetyNine = 99
-    let b = insert(t, ninetyNine)
-    print(get(t, a) ?? 0 - 1) // 42 — live
+    let b = t.insert(ninetyNine)
+    print(t.get(a) ?? 0 - 1) // 42 — live
 
-    let freed = remove(t, a)
+    let freed = t.remove(a)
     print(freed ?? 0 - 1) // 42 - the payload comes back
-    print(get(t, a) ?? 0 - 1) // -1 — released
-    print(remove(t, a) ?? 0 - 1) // -1 - removing a dead handle is a no-op
+    print(t.get(a) ?? 0 - 1) // -1 — released
+    print(t.remove(a) ?? 0 - 1) // -1 - removing a dead handle is a no-op
 
     let seven = 7
-    let c = insert(t, seven)
+    let c = t.insert(seven)
     print(c.slot == a.slot) // true — reused, not appended
-    print(capacity(t)) // 2 — the free list did its job
-    print(get(t, c) ?? 0 - 1) // 7 — the new handle reads the new value
-    print(get(t, a) ?? 0 - 1) // -1 — the OLD handle, while that slot is live
+    print(t.capacity()) // 2 — the free list did its job
+    print(t.get(c) ?? 0 - 1) // 7 — the new handle reads the new value
+    print(t.get(a) ?? 0 - 1) // -1 — the OLD handle, while that slot is live
 
-    print(get(t, b) ?? 0 - 1) // 99 — untouched by any of it
+    print(t.get(b) ?? 0 - 1) // 99 — untouched by any of it
     let bogus: Handle<Int64> = Handle { slot: 7, gen: 1, owner: 0 }
-    print(get(t, bogus) ?? 0 - 1) // -1
+    print(t.get(bogus) ?? 0 - 1) // -1
 
     return 0
 }
 
 test "a stale handle stays dead across a reuse" {
-    let mut t: Slots<Int64> = newSlots()
+    let mut t: Slots<Int64> = Slots.new()
     let one = 1
-    let a = insert(t, one)
-    assertEq(get(t, a) ?? 0 - 1, 1)
-    assertEq(remove(t, a) ?? 0 - 1, 1)
+    let a = t.insert(one)
+    assertEq(t.get(a) ?? 0 - 1, 1)
+    assertEq(t.remove(a) ?? 0 - 1, 1)
     let two = 2
-    let b = insert(t, two)
+    let b = t.insert(two)
     assertEq(b.slot, a.slot) // same slot
-    assertEq(get(t, b) ?? 0 - 1, 2)
-    assertEq(get(t, a) ?? 0 - 1, 0 - 1) // same slot, older generation
+    assertEq(t.get(b) ?? 0 - 1, 2)
+    assertEq(t.get(a) ?? 0 - 1, 0 - 1) // same slot, older generation
 }
 
 test "remove is idempotent and does not corrupt the free list" {
-    let mut t: Slots<Int64> = newSlots()
+    let mut t: Slots<Int64> = Slots.new()
     let one = 1
-    let a = insert(t, one)
-    assertEq(remove(t, a) ?? 0 - 1, 1)
-    assertEq(remove(t, a) ?? 0 - 1, 0 - 1)
-    assertEq(count(t), 0)
+    let a = t.insert(one)
+    assertEq(t.remove(a) ?? 0 - 1, 1)
+    assertEq(t.remove(a) ?? 0 - 1, 0 - 1)
+    assertEq(t.length, 0)
     let two = 2
-    let b = insert(t, two)
+    let b = t.insert(two)
     assertEq(b.slot, a.slot) // one slot on the list, not two
-    assertEq(capacity(t), 1)
+    assertEq(t.capacity(), 1)
 }
 
 test "a handle from another container is not plausible, it is dead" {
-    let mut a: Slots<Int64> = newSlots()
-    let mut b: Slots<Int64> = newSlots()
+    let mut a: Slots<Int64> = Slots.new()
+    let mut b: Slots<Int64> = Slots.new()
     let one = 1
     let two = 2
-    let ha = insert(a, one)
-    let hb = insert(b, two)
+    let ha = a.insert(one)
+    let hb = b.insert(two)
     assertEq(ha.slot, hb.slot) // same slot number
     assertEq(ha.gen, hb.gen) // same generation
-    assertEq(get(a, hb) ?? 0 - 1, 0 - 1) // and still dead
-    assertEq(get(b, ha) ?? 0 - 1, 0 - 1)
+    assertEq(a.get(hb) ?? 0 - 1, 0 - 1) // and still dead
+    assertEq(b.get(ha) ?? 0 - 1, 0 - 1)
 }
 
 test "many writes through the field, and the values all land" {
-    let mut t: Slots<Int64> = newSlots()
+    let mut t: Slots<Int64> = Slots.new()
     let mut i = 0
     while i < 4096 {
         let v = i
-        let h = insert(t, v)
-        assertEq(get(t, h) ?? 0 - 1, i)
-        assertEq(remove(t, h) ?? 0 - 1, i)
+        let h = t.insert(v)
+        assertEq(t.get(h) ?? 0 - 1, i)
+        assertEq(t.remove(h) ?? 0 - 1, i)
         i = i + 1
     }
-    assertEq(capacity(t), 1) // one slot, recycled 4,096 times
+    assertEq(t.capacity(), 1) // one slot, recycled 4,096 times
 
-    let mut wide: Slots<Int64> = newSlots()
+    let mut wide: Slots<Int64> = Slots.new()
     let mut hs: Array<Handle<Int64>> = []
     let mut j = 0
     while j < 512 {
         let v = j * 3
-        hs.push(insert(wide, v))
+        hs.push(wide.insert(v))
         j = j + 1
     }
     let mut k = 0
     while k < 512 {
-        assertEq(get(wide, hs[k]) ?? 0 - 1, k * 3)
+        assertEq(wide.get(hs[k]) ?? 0 - 1, k * 3)
         k = k + 1
     }
-    assertEq(capacity(wide), 512)
+    assertEq(wide.capacity(), 512)
 
     let mut total = 0
     for x in wide {

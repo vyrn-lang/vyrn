@@ -3,7 +3,7 @@
 ///
 /// ```vyrn
 /// import { print } from "std/io"
-/// import { FromRow, SqlError, row, sql } from "std/sql"
+/// import { Database, FromRow, SqlError, row, sql } from "std/sql"
 /// import { Sqlite } from "std/sqlite"
 ///
 /// @row
@@ -34,8 +34,9 @@
 
 import { assert, assertEq } from "std/assert"
 import {
-    FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull,
-    SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql, sqlName,
+    Database, FromRow, RowReader, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt,
+    SqlNull, SqlOffline, SqlQuery, SqlRefused, SqlText, SqlValue, answered, listed, misplaced, sql,
+    sqlName,
 } from "std/sql"
 import { zeros } from "std/packed"
 import { stringFromBytes } from "std/text"
@@ -58,6 +59,8 @@ extern "sqlite" fn sqlite3_bind_null(st: sqlite3_stmt, at: Int32) -> Int32
 extern "sqlite" fn sqlite3_bind_int64(st: sqlite3_stmt, at: Int32, n: Int64) -> Int32
 extern "sqlite" fn sqlite3_bind_double(st: sqlite3_stmt, at: Int32, x: Float64) -> Int32
 extern "sqlite" fn sqlite3_bind_parameter_count(st: sqlite3_stmt) -> Int32
+/// 0 inside a transaction.
+extern "sqlite" fn sqlite3_get_autocommit(db: sqlite3) -> Int32
 extern "sqlite" fn sqlite3_step(st: sqlite3_stmt) -> Int32
 extern "sqlite" fn sqlite3_column_count(st: sqlite3_stmt) -> Int32
 extern "sqlite" fn sqlite3_column_name(st: sqlite3_stmt, at: Int32) -> Option<Array<UInt8>>
@@ -239,7 +242,19 @@ impl Sqlite {
     fn openToRead(path: String) -> Result<Sqlite, SqlError> {
         return opened(path, 1)
     }
+}
 
+/// Undoes the transaction, or the `part` of one, that `db` is in.
+fn undo(db: Sqlite, part: Bool) {
+    if part {
+        let _ = db.query(sql"ROLLBACK TO part")
+        let _ = db.query(sql"RELEASE part")
+    } else {
+        let _ = db.query(sql"ROLLBACK")
+    }
+}
+
+impl Database for Sqlite {
     /// Runs one statement. Each value is a hole: a `?` that the text writes itself,
     /// and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
@@ -259,34 +274,25 @@ impl Sqlite {
     }
 
     /// Runs `work` as one change: every query of it holds, or none does if
-    /// it answers `Err`. It takes the lock for writing at its start, so it waits
+    /// it answers `Err`. A transaction in a transaction is a part of it that can
+    /// fail alone. It takes the lock for writing at its start, so it waits
     /// its turn there and not in the middle. A `work` that waits for anything
     /// else is refused, so no other task's query joins the change.
-    ///
-    /// ```vyrn
-    /// import { SqlError, sql } from "std/sql"
-    /// import { Sqlite } from "std/sqlite"
-    ///
-    /// fn move(db: Sqlite, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    ///     return db.transaction(() -> {
-    ///         db.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-    ///         return Ok(db.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}")?.changed)
-    ///     })
-    /// }
-    /// ```
-    fn transaction<T>(self, work: fn() -> Result<T, SqlError>) -> Result<T, SqlError> {
-        self.query(sql"BEGIN IMMEDIATE")?
-        let done = work()
+    fn transaction<T>(self, work: fn(Sqlite) -> Result<T, SqlError>) -> Result<T, SqlError> {
+        // A savepoint's name means the innermost one, so each part may use the same.
+        let part = sqlite3_get_autocommit(self.at) == 0
+        self.query(if part { sql"SAVEPOINT part" } else { sql"BEGIN IMMEDIATE" })?
+        let done = work(self)
         if done.isSuccess() {
-            let kept = self.query(sql"COMMIT")
+            let kept = self.query(if part { sql"RELEASE part" } else { sql"COMMIT" })
             // A commit that is refused, for a row another table still needs or
             // for a busy file, leaves the transaction open.
             if let Err(why) = kept {
-                let _ = self.query(sql"ROLLBACK")
+                undo(self, part)
                 return Err(why)
             }
         } else {
-            let _ = self.query(sql"ROLLBACK")
+            undo(self, part)
         }
         return done
     }
@@ -353,10 +359,10 @@ fn doubled() -> Result<Int64, SqlError> {
 
 fn halves() -> Result<Int64, SqlError> {
     let db = made()?
-    let kept = db.transaction(() -> db.query(sql"INSERT INTO t (name) VALUES (\{"a"})"))
-    let lost = db.transaction(() -> {
-        db.query(sql"INSERT INTO t (name) VALUES (\{"b"})")?
-        return db.query(sql"INSERT INTO t (name) VALUES (\{"a"})")
+    let kept = db.transaction(tx -> tx.query(sql"INSERT INTO t (name) VALUES (\{"a"})"))
+    let lost = db.transaction(tx -> {
+        tx.query(sql"INSERT INTO t (name) VALUES (\{"b"})")?
+        return tx.query(sql"INSERT INTO t (name) VALUES (\{"a"})")
     })
     if !kept.isSuccess() || lost.isSuccess() {
         return Ok(-1)
@@ -368,16 +374,55 @@ test "a transaction that fails leaves nothing behind" {
     assertEq(halves() ?? -2, 1)
 }
 
+/// Adds the rows `names` as a part of the transaction `tx`.
+fn partly(tx: Sqlite, names: Array<String>) -> Result<Int64, SqlError> {
+    return tx.transaction(part -> {
+        for name in names {
+            part.query(sql"INSERT INTO t (name) VALUES (\{name})")?
+        }
+        return Ok(names.length)
+    })
+}
+
+fn parts() -> Result<Int64, SqlError> {
+    let db = made()?
+    db.transaction(tx -> {
+        partly(tx, ["a"])?
+        return Ok(if partly(tx, ["b", "a"]).isSuccess() { 0 } else { partly(tx, ["c"])? })
+    })?
+    return db.query(sql"SELECT count(*) FROM t")?.value<Int64>()
+}
+
+test "a part of a transaction fails alone" {
+    assertEq(parts() ?? -2, 2)
+}
+
+/// The rows of `t` after one more, for a database of any kind.
+fn counted<D: Database>(db: D) -> Result<Int64, SqlError> {
+    return await db.transaction(tx -> {
+        await tx.query(sql"INSERT INTO t (name) VALUES (\{"a"})")?
+        return (await tx.query(sql"SELECT count(*) FROM t"))?.value<Int64>()
+    })
+}
+
+fn countedHere() -> Result<Int64, SqlError> {
+    return await counted(made()?)
+}
+
+test "a function for any database takes one that never waits" {
+    assertEq(countedHere() ?? -1, 1)
+}
+
 /// How many rows a change left whose commit a foreign key refused, once
 /// another change held.
 fn refusedLate() -> Result<Int64, SqlError> {
     let db = Sqlite.open(":memory:")?
     db.query(sql"CREATE TABLE t (id INTEGER PRIMARY KEY, up INTEGER REFERENCES t(id) DEFERRABLE INITIALLY DEFERRED)")?
-    let late = db.transaction(() -> Ok(db.query(sql"INSERT INTO t VALUES (1, 9)")?.changed))
+    let late = db.transaction(tx -> Ok(tx.query(sql"INSERT INTO t VALUES (1, 9)")?.changed))
     let Err(SqlConstraint(_, _)) = late else {
         return Ok(-1)
     }
-    db.transaction(() -> Ok(db.query(sql"INSERT INTO t VALUES (1, 1)")?.changed))?
+    db.transaction(tx -> Ok(tx.query(sql"INSERT INTO t VALUES (1, 1)")?.changed))?
     return db.query(sql"SELECT count(*) FROM t")?.value<Int64>()
 }
 

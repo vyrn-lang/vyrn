@@ -1873,18 +1873,18 @@ fn shortened() -> Int64 {
 /// start traps at the call, not at the first read of the haystack.
 #[test]
 fn a_negative_match_start_traps_at_the_call() {
-    let src = "import { compile, find } from \"std/regex\"
+    let src = "import { Regex } from \"std/regex\"
 fn pick(from: Int64) -> Int64 {
-    let re = match compile(\"ab\") {
+    let re = match Regex.compile(\"ab\") {
         Ok(r) => r,
         Err(w) => panic(\"compile: \\{w}\"),
     }
-    return match find(re, \"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
+    return match re.find(\"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
 }
 ";
     let (err, _) = oracle(src, "    print(pick(0).toString())", "pick");
     assert_eq!(err, "");
-    let (err, rows) = oracle(src, "    print(pick(0 - 1).toString())", "find");
+    let (err, rows) = oracle(src, "    print(pick(0 - 1).toString())", "Regex.find");
     assert_eq!(
         err,
         "error: validation failed for parameter `from` of `nextMatch`\n"
@@ -2174,7 +2174,10 @@ fn w(i: Int64) -> Int64 {{
         )
     };
     assert_eq!(verdicts(&w("s = 1"), "w"), ["unproven array-index"]);
-    assert_eq!(verdicts(&w("await sleep(1)"), "w"), ["check array-index"]);
+    assert_eq!(
+        verdicts(&w("await sleep(Duration.millis(1))"), "w"),
+        ["proved where-arg", "check array-index"]
+    );
 }
 
 /// A loop header on a global is not hoisted when a call in the loop writes the

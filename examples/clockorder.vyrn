@@ -2,6 +2,7 @@
 // the work before it. `late` sleeps 3 ms at once; `busy` computes for longer
 // than that and then sleeps 1 ms, so it is due first and wakes first, on every
 // host and however long the work takes.
+import { Duration } from "std/duration"
 import { both, sleep } from "std/task"
 import { print } from "std/io"
 
@@ -16,14 +17,14 @@ fn work(n: Int64) -> Int64 {
 }
 
 fn late() -> Int64 {
-    await sleep(3)
+    await sleep(Duration.millis(3))
     print("waited 3")
     return 3
 }
 
 fn busy() -> Int64 {
     let w = work(5000000)
-    await sleep(1)
+    await sleep(Duration.millis(1))
     print("worked, then waited 1")
     return w
 }

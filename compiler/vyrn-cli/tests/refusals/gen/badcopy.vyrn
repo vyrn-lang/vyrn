@@ -2,7 +2,7 @@
 export gen fn badCopy(path: String) -> Code {
     let text = match readFile(path) {
         Ok(t) => t,
-        Err(e) => panic(e),
+        Err(e) => panic("\{e}"),
     }
     if text.byteLength == 0 {
         return vyrn""

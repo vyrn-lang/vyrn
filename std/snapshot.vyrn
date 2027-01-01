@@ -66,7 +66,7 @@ fn refused(name: String, text: String) -> Option<String> {
         return Some("\{why}. Snapshots go under the directory `vyrn test` runs in")
     }
     if let Err(why) = writeFile(path, text) {
-        return Some(why)
+        return Some("\{why}")
     }
     return None
 }

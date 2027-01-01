@@ -174,18 +174,10 @@ The bytes that `key` holds, or `None`.
 ## Redis.set
 
 ```vyrn
-fn Redis.set(self: Redis, key: String, value: String, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError>
+fn Redis.set<B>(self: Redis, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError>
 ```
 
-Keeps `value` under `key`, for `seconds` if that is above 0.
-
-## Redis.setBytes
-
-```vyrn
-fn Redis.setBytes(self: Redis, key: String, value: consume Array<UInt8>, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError>
-```
-
-Keeps the bytes `value` under `key`, for `seconds` if that is above 0.
+Keeps `value`, text or bytes, under `key`, for `time` if it is given.
 
 ## Redis.delete
 
@@ -215,10 +207,10 @@ none, and answers the sum.
 ## Redis.expire
 
 ```vyrn
-fn Redis.expire(self: Redis, key: String, seconds: Int64) -> Result<Bool, RedisError>
+fn Redis.expire(self: Redis, key: String, time: Duration) -> Result<Bool, RedisError>
 ```
 
-Forgets `key` after `seconds`, and whether it was there.
+Forgets `key` after `time`, and whether it was there.
 
 ## Redis.publish
 

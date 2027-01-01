@@ -13,7 +13,7 @@ order: 2
 
 1. `Redis.at(` One value for the whole program. It connects when the first command needs it.
 2. `cache.get(` Returns `None` if the key does not exist or has expired.
-3. `text, 60)` Redis deletes the value after 60 seconds.
+3. `Duration.minutes(1)` Redis deletes the value after a minute.
 
 Common commands have a method:
 
@@ -21,7 +21,7 @@ Common commands have a method:
 | --- | --- |
 | `get` `set` `delete` `has` | read, write, remove or test a key |
 | `increment` | adds to a number and returns the sum |
-| `expire` | deletes a key after some seconds |
+| `expire` | deletes a key after some time |
 | `command(["LRANGE", "news", "0", "9"])` | runs any other command |
 
 ## Several commands at once {#pipeline}
@@ -50,8 +50,8 @@ Redis does not keep a message. A program that connects later does not receive it
 
 [store](../../guide/store.vyrn)
 
-1. `photos.putBytes(` Uploads the file `name`, and replaces one that exists.
-2. `photos.link(name, 3600)` An address that works for an hour. Anyone who has it can read the file.
+1. `photos.put(` Uploads the file `name`, and replaces one that exists.
+2. `photos.link(name` An address that works for an hour. Anyone who has it can read the file.
 3. `S3Keys {` The access key, from the environment.
 4. `"eu-central-1"` The region of the bucket.
 

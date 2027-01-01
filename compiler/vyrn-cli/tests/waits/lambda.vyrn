@@ -1,5 +1,6 @@
 // A lambda that waits runs where a `fn` parameter's specialization calls it,
 // each call resuming at its own frame: `twice` waits on it twice.
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 fn twice(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
@@ -8,7 +9,7 @@ fn twice(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
 
 fn main() -> Int64 {
     let r = await twice(x -> {
-        await sleep(x)
+        await sleep(Duration.millis(x))
         return x + 1
     }, 1)
     print("\{r}")

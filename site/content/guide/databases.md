@@ -53,8 +53,8 @@ A column that can be `NULL` is read into an `Option`.
 
 [sqlmove](../../guide/sqlmove.vyrn)
 
-1. `db.transaction(` Starts the transaction.
-2. `add(db, to, amount)` Bob receives the money first.
+1. `db.transaction(tx` Starts the transaction. `tx` is the database inside it.
+2. `add(tx, to, amount)` Bob receives the money first.
 3. `0 - amount` This breaks the rule `held >= 0`. The function returns the error, and Bob's change is undone.
 4. `SqlConstraint(code, why)` The reason, in the words of the database.
 
@@ -78,7 +78,7 @@ For MySQL and MariaDB, use `MySql.at("mysql://...")` from [std/mysql](/docs/std/
 
 - `Postgres.at` opens no connection. A wrong address is the error of the first query.
 - A connection to another machine is encrypted, and the certificate of the server is checked.
-- Inside `transaction`, run the queries on the database that your function receives.
+- Inside `transaction`, run the queries on `tx`. A query on `db` takes another connection and is not part of it.
 
 ## What you need {#needs}
 

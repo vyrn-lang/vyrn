@@ -5,13 +5,14 @@ calls to a slow service or connections to a database.
 
 ```vyrn
 import { Permits, permits } from "std/permit"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let calls: Permits = permits(4)
 
 fn ask(n: Int64) -> Int64 {
     let held = await calls.take()
-    await sleep(10)
+    await sleep(Duration.millis(10))
     return n * 2
 }
 

@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { sql, SqlConstraint, SqlError } from "std/sql"
+import { Database, sql, SqlConstraint, SqlError } from "std/sql"
 import { Sqlite } from "std/sqlite"
 
 fn add(db: Sqlite, name: String, amount: Int64) -> Result<Int64, SqlError> {
@@ -8,9 +8,9 @@ fn add(db: Sqlite, name: String, amount: Int64) -> Result<Int64, SqlError> {
 }
 
 fn pay(db: Sqlite, from: String, to: String, amount: Int64) -> Result<Int64, SqlError> {
-    return db.transaction(() -> {
-        add(db, to, amount)?
-        return add(db, from, 0 - amount)
+    return db.transaction(tx -> {
+        add(tx, to, amount)?
+        return add(tx, from, 0 - amount)
     })
 }
 

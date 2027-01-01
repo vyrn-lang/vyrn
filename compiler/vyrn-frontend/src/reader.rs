@@ -79,11 +79,14 @@ mod tests {
         assert_eq!(
             rows("Map<String, Array<T>>", Start::Type),
             [
-                "Type `String` []",
+                "TypeName `Map` []",
+                "TypeName `String` []",
+                "Type `String` [1]",
+                "TypeName `Array` []",
                 "TypeName `T` []",
-                "Type `T` [1]",
-                "Type `Array<T>` [2]",
-                "Type `Map<String, Array<T>>` [0, 3]",
+                "Type `T` [4]",
+                "Type `Array<T>` [3, 5]",
+                "Type `Map<String, Array<T>>` [0, 2, 6]",
             ]
         );
     }
@@ -101,7 +104,7 @@ mod tests {
     fn a_type_stops_before_its_where() {
         assert_eq!(
             rows("Int64 where value > 0", Start::Type),
-            ["Type `Int64` []"]
+            ["TypeName `Int64` []", "Type `Int64` [0]"]
         );
     }
 
@@ -110,9 +113,10 @@ mod tests {
         assert_eq!(
             rows("{ a: Int64 }", Start::Type),
             [
-                "Type `Int64` []",
-                "Field `a: Int64` [0]",
-                "Type `{ a: Int64 }` [1]",
+                "TypeName `Int64` []",
+                "Type `Int64` [0]",
+                "Field `a: Int64` [1]",
+                "Type `{ a: Int64 }` [2]",
             ]
         );
     }
@@ -143,16 +147,18 @@ mod tests {
                 "Item `import { a as b } from \"./c\"` [2]",
                 "Item `props` []",
                 "DeclName `f` []",
-                "Type `Int64` []",
-                "Param `p: Int64` [6]",
-                "Params `(p: Int64)` [7]",
-                "Type `Bool` []",
-                "Ret `-> Bool` [9]",
+                "TypeName `Int64` []",
+                "Type `Int64` [6]",
+                "Param `p: Int64` [7]",
+                "Params `(p: Int64)` [8]",
+                "TypeName `Bool` []",
+                "Type `Bool` [10]",
+                "Ret `-> Bool` [11]",
                 "SkimBody `{ oops( }` []",
-                "FnDecl `fn f(p: Int64) -> Bool { oops( }` [5, 8, 10, 11]",
-                "Export `export fn f(p: Int64) -> Bool { oops( }` [12]",
-                "Item `export fn f(p: Int64) -> Bool { oops( }` [13]",
-                "Module `import { a as b } from \"./c\"\nprops\nexport fn f(p: Int64) -> Bool { oops( }` [3, 4, 14]",
+                "FnDecl `fn f(p: Int64) -> Bool { oops( }` [5, 9, 12, 13]",
+                "Export `export fn f(p: Int64) -> Bool { oops( }` [14]",
+                "Item `export fn f(p: Int64) -> Bool { oops( }` [15]",
+                "Module `import { a as b } from \"./c\"\nprops\nexport fn f(p: Int64) -> Bool { oops( }` [3, 4, 16]",
             ]
         );
     }

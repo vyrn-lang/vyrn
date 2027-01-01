@@ -31,7 +31,7 @@ One `write` can arrive in several pieces. These methods wait for the right amoun
 | --- | --- |
 | `read(most)` | the next bytes, as soon as some arrive |
 | `readExactly(n)` | `n` bytes, or an error if the other side stops before |
-| `readWithin(ms, most)` | `None` if nothing arrives in this time |
+| `readWithin(limit, most)` | `None` if nothing arrives in this time |
 
 `directions()` splits a connection in two, and one task can then read while another writes.
 
@@ -54,7 +54,7 @@ UDP sends separate messages with no connection. A message can be lost:
 [udp](../../guide/udp.vyrn)
 
 1. `inbox.port` The port that the system chose.
-2. `receiveWithin(1000)` Waits for at most a second, because the message may never arrive.
+2. `receiveWithin(Duration.seconds(1))` Waits for at most a second, because the message may never arrive.
 
 ```console
 $ vyrn run site/guide/udp.vyrn

@@ -22,12 +22,13 @@
 /// may wait at the server, such as `BLPOP`, and one that sends much get a
 /// connection of their own. `pipeline` sends many commands at once and waits once.
 
+import { Duration } from "std/duration"
 import { assert, assertEq, panic } from "std/assert"
 import { Listener, NetError } from "std/net"
-import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
+import { Bell, cancel, join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
-    Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool,
+    Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf, newPool, openWire,
     parseAddress, seatIn, textOf,
 } from "std/wire"
 
@@ -225,11 +226,11 @@ fn exchanged(line: modify Line, out: Array<UInt8>, n: Int64) -> Result<Array<Red
 
 /// Connects to `p`, logs in and chooses the database.
 fn entered(p: consume Place) -> Result<Line, RedisError> {
-    let mut wire = online(await Wire.open(p.host, p.port))?
+    let mut wire = online(await openWire(p.host, p.port))?
     if p.encrypted == "always" {
         wire = online(await wire.encrypted(p.host, p.roots))?
     }
-    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: 0 }
+    let mut line = Line { wire: wire, came: Inbox.empty(), known: [:], state: 0, used: Duration.nanos(0) }
     let mut out: Array<UInt8> = []
     let mut n = 1
     if p.password != "" {
@@ -357,7 +358,7 @@ fn answer(ask: Ask, r: consume Result<Array<RedisReply>, RedisError>) {
         return
     }
     ready.push(Ready { number: ask.number, came: r })
-    ringBell(ask.bell)
+    ask.bell.ring()
 }
 
 /// Sends `out`, the commands of `asks`, and hands each task its answers as they
@@ -395,7 +396,7 @@ fn carried(db: consume Redis) -> Int64 {
         // The tasks that got an answer run first, so what they ask next leaves
         // together.
         if now.asks.length > 1 {
-            await sleep(0)
+            await sleep(Duration.nanos(0))
         }
     }
     lanes[lane].busy = false
@@ -416,7 +417,7 @@ fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<A
     }
     asked = asked + 1
     let mut wait = Wait { number: asked, over: false }
-    let bell = newBell()
+    let bell = Bell.new()
     let lane = db.lane
     lanes[lane].out.append(out)
     lanes[lane].asks.push(Ask { number: wait.number, count: n, bell: bell.copy() })
@@ -430,7 +431,7 @@ fn sent(db: Redis, out: consume Array<UInt8>, n: Int64, apart: Bool) -> Result<A
             wait.over = true
             return r
         }
-        await awaitBell(bell)
+        await bell.wait()
     }
     return Err(strange())
 }
@@ -573,21 +574,16 @@ impl Redis {
         }
     }
 
-    /// Keeps `value` under `key`, for `seconds` if that is above 0.
-    fn set(self, key: String, value: String, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
-        return await self.setBytes(key, bytes(value), seconds)
-    }
-
-    /// Keeps the bytes `value` under `key`, for `seconds` if that is above 0.
-    fn setBytes(self, key: String, value: consume Array<UInt8>, seconds: Int64 where value >= 0 = 0) -> Result<Bool, RedisError> {
+    /// Keeps `value`, text or bytes, under `key`, for `time` if it is given.
+    fn set<B: Bytes>(self, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError> {
         let mut out: Array<UInt8> = []
-        putCount(out, '*', if seconds > 0 { 5 } else { 3 })
+        putCount(out, '*', if time != None { 5 } else { 3 })
         putPart(out, bytes("SET"))
         putPart(out, bytes(key))
-        putPart(out, value)
-        if seconds > 0 {
-            putPart(out, bytes("EX"))
-            putPart(out, bytes(seconds.toString()))
+        putPart(out, value.bytes())
+        if let Some(t) = time {
+            putPart(out, bytes("PX"))
+            putPart(out, bytes(t.atLeastMillis().toString()))
         }
         only(await sent(self, out, 1, false))?
         return Ok(true)
@@ -609,9 +605,9 @@ impl Redis {
         return await self.count(["INCRBY", key.copy(), by.toString()])
     }
 
-    /// Forgets `key` after `seconds`, and whether it was there.
-    fn expire(self, key: String, seconds: Int64) -> Result<Bool, RedisError> {
-        return Ok(await self.count(["EXPIRE", key.copy(), seconds.toString()])? > 0)
+    /// Forgets `key` after `time`, and whether it was there.
+    fn expire(self, key: String, time: Duration) -> Result<Bool, RedisError> {
+        return Ok(await self.count(["PEXPIRE", key.copy(), time.atLeastMillis().toString()])? > 0)
     }
 
     /// Sends `text` to everyone who listens to `channel`, and answers how many
@@ -731,7 +727,7 @@ fn serving(l: consume Listener, says: consume Array<String>) -> Result<String, N
         while at < b.length {
             let to = if at + 3 < b.length { at + 3 } else { b.length }
             await c.write(b.slice(at, to))?
-            await sleep(0)
+            await sleep(Duration.nanos(0))
             at = to
         }
     }
@@ -823,7 +819,7 @@ test "the commands of many tasks leave together, and a cancelled one takes nothi
         gone.push(fork kept(db.copy(), 100 + i, 1000))
     }
     for t in consume gone {
-        await sleep(0)
+        await sleep(Duration.nanos(0))
         cancel(t)
     }
     for t in consume tasks {

@@ -50,13 +50,12 @@ fn ascii(b: Array<UInt8>) -> String {
     }
 }
 
-/// A string's UTF-8 bytes as lowercase hex, two digits per byte.
-export fn hexEncode(s: String) -> String {
-    return hexEncodeBytes(bytes(s))
+/// Bytes that are not text, such as a digest, as lowercase hex.
+export fn hexEncode<B: Bytes>(data: B) -> String {
+    return hexOf(data.bytes())
 }
 
-/// Bytes that are not text, such as a digest, as lowercase hex.
-export fn hexEncodeBytes(b: Array<UInt8>) -> String {
+fn hexOf(b: Array<UInt8>) -> String {
     let mut out: Array<UInt8> = []
     let mut i = 0
     while i < b.length {
@@ -122,12 +121,12 @@ fn b64Val(c: UInt8) -> Int64 {
     return -1
 }
 
-export fn base64Encode(s: String) -> String {
-    return base64EncodeBytes(bytes(s))
+/// Base64 of bytes that are not text, such as a digest: they can hold a NUL and need not be UTF-8.
+export fn base64Encode<B: Bytes>(data: B) -> String {
+    return base64Of(data.bytes())
 }
 
-/// Base64 of bytes that are not text, such as a digest: they can hold a NUL and need not be UTF-8.
-export fn base64EncodeBytes(b: Array<UInt8>) -> String {
+fn base64Of(b: Array<UInt8>) -> String {
     let tbl = b64Alphabet()
     let mut out: Array<UInt8> = []
     let mut i = 0
@@ -211,7 +210,7 @@ export fn base64DecodeBytes(s: String) -> Option<Array<UInt8>> {
 /// and `_` for `+` and `/`, and no padding (RFC 4648 section 5).
 export fn base64UrlEncode(b: Array<UInt8>) -> String {
     let mut out: Array<UInt8> = []
-    for c in bytes(base64EncodeBytes(b)) {
+    for c in bytes(base64Encode(b)) {
         if c == '+' {
             out.push('-')
         } else if c == '/' {

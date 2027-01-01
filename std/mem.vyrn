@@ -80,10 +80,6 @@ export intrinsic fn store32At(base: Int32, part: String, v: UInt32) effects trap
 /// Stores `v` where `load64At(base, part)` reads.
 export intrinsic fn store64At(base: Int32, part: String, v: UInt64) effects trap
 
-/// The address of `trap.rs`'s `IO` table: for each wording with a `%s`, in
-/// the table's order, the interned text before it and after it, two `Int32`s.
-export intrinsic fn ioTable() -> Int32
-
 /// The address of the UTF-8 DFA table `utf8Valid` walks.
 export intrinsic fn utf8Table() -> Int32
 

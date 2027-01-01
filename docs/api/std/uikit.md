@@ -7,8 +7,8 @@ field takes its label as a prop with no default, so a field without a name does 
 compile, and its `name` is its id, which the ids of its hint and its error follow.
 
 ```vyrn
-import { componentsWith } from "std/vyx"
-import { signup } from componentsWith("./components", "std/uikit")
+import { components } from "std/vyx"
+import { signup } from components("./components", "std/uikit")
 ```
 
 ## FieldKind

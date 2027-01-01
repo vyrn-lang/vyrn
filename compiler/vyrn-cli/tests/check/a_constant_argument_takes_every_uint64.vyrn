@@ -1,0 +1,8 @@
+// A constant past `Int64.max` is the number it spells, not the negative one its bits are.
+
+fn most<N: UInt64>(x: Int64) -> UInt64 { return UInt64(N) }
+
+fn main() -> Int64 {
+    let m = most<18446744073709551615>(0)
+    return if m == UInt64(0) - 1 { 0 } else { 1 }
+}

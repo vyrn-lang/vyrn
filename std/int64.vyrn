@@ -2,34 +2,13 @@
 /// needs no import.
 
 import { assertEq } from "std/assert"
+import { signed } from "std/num"
 
 impl Int64 {
     /// The whole number that `s` writes: digits, with an optional `-` before them.
-    /// The result is `None` for any other text. A number too large for an `Int64`
-    /// wraps around: `"9223372036854775808"` gives `Int64.min`.
+    /// The result is `None` for any other text and for a number that does not fit.
     fn parse(s: String) -> Option<Int64> {
-        let n = s.byteLength
-        let mut i = 0
-        if n > 0 && Int64(s[0]) == 45 {
-            i = 1
-        }
-        if i == n {
-            return None
-        }
-        let mut acc: Int64 = 0
-        let mut at = i
-        while at < n {
-            let c = Int64(s[at])
-            if c < 48 || c > 57 {
-                return None
-            }
-            acc = acc * 10 + c - 48
-            at = at + 1
-        }
-        if i == 1 {
-            return Some(0 - acc)
-        }
-        return Some(acc)
+        return signed(s, 0, s.byteLength, 64)
     }
 }
 
@@ -40,6 +19,17 @@ test "parse reads an optional minus and digits, and nothing else" {
     assertEq(Int64.parse("-") ?? 1, 1)
     assertEq(Int64.parse("+3") ?? 1, 1)
     assertEq(Int64.parse("1x") ?? 1, 1)
+    assertEq(Int64.parse(" 1") ?? 0, 0)
+    assertEq(Int64.parse("1.5") ?? 0, 0)
+}
+
+test "parse refuses a number that does not fit" {
+    assertEq(Int64.parse("9223372036854775807") ?? 0, 9223372036854775807)
+    assertEq(Int64.parse("9223372036854775808") ?? 0, 0)
+    assertEq(Int64.parse("-9223372036854775808") ?? 0, -9223372036854775808)
+    assertEq(Int64.parse("-9223372036854775809") ?? 0, 0)
+    assertEq(Int64.parse("18446744073709551617") ?? 0, 0)
+    assertEq(Int64.parse("0000000000000000000000000000001") ?? 0, 1)
 }
 
 /// A whole number from -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807.

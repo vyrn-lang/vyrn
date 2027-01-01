@@ -568,6 +568,9 @@ pub struct Program {
     /// found after the load has read the names a program spells, so the load
     /// reaches what it calls.
     pub keyed: bool,
+    /// Each protocol this module's own parse wrote in an `any P`, as it spelled
+    /// it; a link keeps none.
+    pub anys: std::collections::BTreeSet<String>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
@@ -1898,6 +1901,9 @@ pub struct GivenNames {
 }
 
 impl GivenNames {
+    /// What stands among the names of a body that writes `await`.
+    pub const AWAIT: &str = "await";
+
     /// The names `text[at]` holds, each followed by one space.
     ///
     /// # Panics
@@ -1988,7 +1994,10 @@ impl Function {
     /// Whether the body writes `await` ([`Block::writes_await`]), so a call of
     /// the function waits, unless all it waits for is a function it is given.
     pub fn writes_await(&self) -> bool {
-        self.body.written().is_some_and(Block::writes_await)
+        match &self.body {
+            Body::Written(b) => b.writes_await(),
+            Body::Given(names) => names.iter().any(|n| n == GivenNames::AWAIT),
+        }
     }
 
     /// Marks the call of a function [`short_name`] names, whose full one waits.
@@ -2000,6 +2009,12 @@ impl Function {
         {
             *mark = Mark::Await;
         }
+    }
+
+    /// Whether an import line may run the function: an exported `gen fn`, or
+    /// what a call of one that leaves arguments out runs ([`short_name`]).
+    pub fn generates(&self) -> bool {
+        self.is_gen && (self.exported || full_name(&self.name).is_some())
     }
 
     /// Returns a function no source spells: line 0, column 0, in the root
@@ -2462,6 +2477,14 @@ impl From<Vec<Arg>> for Args {
     }
 }
 
+/// One allocation, where the iterator knows its length.
+impl FromIterator<Arg> for Args {
+    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
+        let args: std::sync::Arc<[Arg]> = args.into_iter().collect();
+        Args((!args.is_empty()).then_some(args))
+    }
+}
+
 impl From<&[Arg]> for Args {
     fn from(args: &[Arg]) -> Args {
         Args((!args.is_empty()).then(|| args.into()))
@@ -2471,12 +2494,6 @@ impl From<&[Arg]> for Args {
 impl<const N: usize> From<[Arg; N]> for Args {
     fn from(args: [Arg; N]) -> Args {
         Args((N > 0).then(|| args.into()))
-    }
-}
-
-impl FromIterator<Arg> for Args {
-    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
-        args.into_iter().collect::<Vec<_>>().into()
     }
 }
 

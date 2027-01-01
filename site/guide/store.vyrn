@@ -1,10 +1,11 @@
 import { env } from "std/env"
 import { print } from "std/io"
 import { S3, S3Error, S3Keys } from "std/s3"
+import { Duration } from "std/duration"
 
 fn share(photos: S3, name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
-    await photos.putBytes(name, photo, "image/jpeg")?
-    return Ok(photos.link(name, 3600))
+    await photos.put(name, photo, "image/jpeg")?
+    return Ok(photos.link(name, Duration.hours(1)))
 }
 
 fn main() -> Int64 {

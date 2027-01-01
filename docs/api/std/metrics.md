@@ -5,20 +5,24 @@ and the tools that read its format collect.
 
 ```vyrn
 import { Request, Response } from "std/message"
-import { countOne, metricsPage } from "std/metrics"
+import { Counter, metricsPage } from "std/metrics"
+
+let views = Counter.of("page_views_total", "Pages shown")
 
 fn handle(req: Request) -> Response {
     if req.path == "/metrics" {
         return metricsPage()
     }
-    countOne("page_views_total", ["page": "home"])
+    views.add(1.0, ["page": "home"])
     return Response.text(200, "text/plain", "hello")
 }
 ```
 
-A metric starts at its first use, and its name has one kind from then on.
-Each set of labels is a series of its own that stays until the program
-ends, so a label takes few values: a route, not a user's id.
+A metric is declared once, by a `let` of a module, and shown from its first
+number on. A second declaration of a name is the same metric if it says the
+same, and otherwise traps. Each set of labels is a series of its own that
+stays until the program ends, so a label takes few values: a route, not a
+user's id.
 
 ## MetricName
 
@@ -37,47 +41,89 @@ type Labels = Map<String, String>
 
 The labels of a series, by name.
 
-## describeMetric
+## Counter
 
 ```vyrn
-fn describeMetric(name: MetricName, help: String) -> Unit
+type Counter = { at: Int64 }
 ```
 
-Says what metric `name` means, for whoever reads it.
+A number that only grows, such as the requests answered.
 
-## countOne
+## Counter.of
 
 ```vyrn
-fn countOne(name: MetricName, labels: Labels) -> Unit
+fn Counter.of(name: MetricName, help: String) -> Counter
 ```
 
-Adds 1 to the counter `name`.
+The counter `name`; `help` says what it counts.
 
-## countBy
+## Counter.add
 
 ```vyrn
-fn countBy(name: MetricName, labels: Labels, n: Float64) -> Unit
+fn Counter.add(self: Counter, n: Float64 = 1, labels: Labels = [..:..]) -> Unit
 ```
 
-Adds `n` to the counter `name`, which only grows: an `n` below
-0 traps.
+Adds `n` to the series with `labels`. An `n` below 0 traps.
 
-## setGauge
+## Gauge
 
 ```vyrn
-fn setGauge(name: MetricName, labels: Labels, v: Float64) -> Unit
+type Gauge = { at: Int64 }
 ```
 
-Sets the gauge `name`, a number that goes up and down, to `v`.
+A number that goes up and down, such as the length of a queue.
 
-## observe
+## Gauge.of
 
 ```vyrn
-fn observe(name: MetricName, labels: Labels, v: Float64) -> Unit
+fn Gauge.of(name: MetricName, help: String) -> Gauge
 ```
 
-Adds the observation `v`, a time in seconds, to the histogram `name`. Its
-buckets reach from 5 milliseconds to 10 seconds.
+The gauge `name`; `help` says what it measures.
+
+## Gauge.set
+
+```vyrn
+fn Gauge.set(self: Gauge, v: Float64, labels: Labels = [..:..]) -> Unit
+```
+
+Makes the series with `labels` be `v`.
+
+## Gauge.add
+
+```vyrn
+fn Gauge.add(self: Gauge, n: Float64, labels: Labels = [..:..]) -> Unit
+```
+
+Adds `n`, which may be below 0, to the series with `labels`.
+
+## Histogram
+
+```vyrn
+type Histogram = { at: Int64 }
+```
+
+How many observations fell in each range of values, such as the times or
+the sizes of answers.
+
+## Histogram.of
+
+```vyrn
+fn Histogram.of(name: MetricName, help: String, bounds: Array<Float64> = [..]) -> Histogram
+```
+
+The histogram `name`; `help` says what it observes. `bounds` holds the
+upper bound of each bucket, in rising order; one more bucket takes what lies
+above the last. Left out, they suit a time in seconds, from 5 milliseconds
+to 10 seconds, as Prometheus's own clients choose them.
+
+## Histogram.observe
+
+```vyrn
+fn Histogram.observe(self: Histogram, v: Float64, labels: Labels = [..:..]) -> Unit
+```
+
+Adds the observation `v` to the series with `labels`.
 
 ## metricsText
 
@@ -85,7 +131,7 @@ buckets reach from 5 milliseconds to 10 seconds.
 fn metricsText() -> String
 ```
 
-Every metric in the text form, in the order of first use.
+Every metric that has a number in the text form, in the order of declaration.
 
 ## metricsPage
 

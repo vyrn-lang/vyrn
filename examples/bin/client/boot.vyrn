@@ -3,16 +3,16 @@
 /// soft-navigates to the new paste through the takeNav extern.
 import { client } from "std/rpc"
 import * as api from client("../server/api")
-import { componentsThemed } from "std/vyx"
-import { createForm } from componentsThemed("../app/widgets", "../theme.json")
+import { components } from "std/vyx"
+import { createForm } from components("../app/widgets", "", "../theme.json")
 import { RawCreate, draft, draftIssues, takeTarget } from "./draft"
 import { fireEvent, mountedView, patchView } from "std/dom"
 import { Html, toHtmlString } from "std/html"
 // The universal page bundle: the same app/routes/ tree compiled for the
 // client, exporting renderPage(payloadJson) so a soft nav renders the next page
 // itself (vyrn-nav v3) instead of fetching HTML.
-import { pagesClientWith } from "std/ui"
-import { renderPage, resolvePage } from pagesClientWith("../app/routes", "", "..")
+import { pagesClient } from "std/ui"
+import { renderPage, resolvePage } from pagesClient("../app/routes", "", "..")
 import { assert, assertEq } from "std/assert"
 
 fn view() -> Html {

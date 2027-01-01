@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Connection, Listener, NetError } from "std/net"
+import { Connection, Listener, NetError, Socket } from "std/net"
 
 fn answerOne(listener: Listener) -> Result<Bool, NetError> {
     let client = await listener.accept()?

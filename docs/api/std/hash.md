@@ -11,18 +11,10 @@ it for hash tables, content-addressed ids and checksums, not for security.
 ## fnv1a
 
 ```vyrn
-fn fnv1a(data: Array<UInt8>) -> UInt64
+fn fnv1a<B>(data: B) -> UInt64
 ```
 
-The FNV-1a-64 hash of a byte array.
-
-## fnv1aStr
-
-```vyrn
-fn fnv1aStr(s: String) -> UInt64
-```
-
-The FNV-1a-64 hash of a String's UTF-8 bytes.
+The FNV-1a-64 hash of `data`, text or bytes.
 
 ## shaPadding
 

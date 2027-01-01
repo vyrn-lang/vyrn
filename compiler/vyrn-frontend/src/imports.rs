@@ -191,8 +191,10 @@ pub fn missing_imports(d: &Diagnostic, exports: &[Export]) -> Vec<(String, Strin
                 def_module: module,
                 ..
             }
-            | Rule::NotImportedList {
-                name, list: module, ..
+            | Rule::MemberNotImported {
+                protocol: name,
+                module,
+                ..
             },
         ) => vec![(text(name), text(module))],
         Some(Rule::UnknownFunction { name } | Rule::UnknownType { n: name }) => {
