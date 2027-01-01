@@ -1,7 +1,7 @@
 /// Finds which of many shapes are near a place, within a box or first on a ray, without looking at each.
 
 import { assert, assertEq, panic } from "std/assert"
-import { Ball, Box, Hit, Ray, Shape, distance, dot, enters, length } from "std/geometry"
+import { Ball, Box, Hit, Ray, Shape, begins, distance, dot, reach } from "std/geometry"
 import { Vec2, Vec3, Vector, vec2, vec3 } from "std/graphics/vector"
 import { max, min } from "std/math"
 import { float32FromBits } from "std/numbers"
@@ -18,7 +18,7 @@ export type Nearby<S, V> = { shapes: Array<S>, order: Array<Int32>, boxes: Array
 export type Near<V> = { export index: Int64, export distance: Float32, export at: V }
 
 /// The first shape a ray meets, and where.
-export type Seen<V> = { export index: Int64, export hit: Hit<V> }
+export type First<V> = { export index: Int64, export hit: Hit<V> }
 
 // A node holds no more shapes than this unless it has children.
 let LEAF: Int64 = 8
@@ -107,8 +107,8 @@ impl<S: Shape<Place = V>, V: Vector> Nearby<S, V> {
     }
 
     /// The first shape `ray` meets that is at most `far` away.
-    fn first(self, ray: Ray<V>, far: Float32 = float32FromBits(2139095040)) -> Option<Seen<V>> {
-        let mut seen: Option<Seen<V>> = None
+    fn first(self, ray: Ray<V>, far: Float32 = float32FromBits(2139095040)) -> Option<First<V>> {
+        let mut seen: Option<First<V>> = None
         // The greatest `Float32`: a box that the ray misses is at infinity.
         let mut most = min(far, float32FromBits(2139095039))
         if self.shapes.length > 0 {
@@ -278,7 +278,7 @@ fn inside<S: Shape<Place = V>, V: Vector>(
         for i in lo..hi {
             let index = Int64(t.order[i])
             let at = t.shapes[index].nearest(p)
-            let d = length(p - at)
+            let d = reach(p - at)
             if d <= radius {
                 found.push(Near { index: index, distance: d, at: at })
             }
@@ -322,7 +322,7 @@ fn look<S: Shape<Place = V>, V: Vector>(
     lo: Int64,
     hi: Int64,
     most: modify Float32,
-    seen: modify Option<Seen<V>>,
+    seen: modify Option<First<V>>,
 ) {
     if hi - lo <= LEAF {
         for i in lo..hi {
@@ -330,14 +330,14 @@ fn look<S: Shape<Place = V>, V: Vector>(
             if let Some(hit) = t.shapes[index].hit(ray) {
                 if hit.distance <= most {
                     most = hit.distance
-                    seen = Some(Seen { index: index, hit: hit })
+                    seen = Some(First { index: index, hit: hit })
                 }
             }
         }
         return
     }
     let middle = (lo + hi) / 2
-    let (a, b) = (enters(t.boxes[node * 2 + 1], ray), enters(t.boxes[node * 2 + 2], ray))
+    let (a, b) = (begins(t.boxes[node * 2 + 1], ray), begins(t.boxes[node * 2 + 2], ray))
     if a <= b && a <= most {
         look(t, ray, node * 2 + 1, lo, middle, most, seen)
     }

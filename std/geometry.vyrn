@@ -47,7 +47,7 @@ export type Plane = { normal: Vec3, height: Float32 }
 
 /// The ray from `from` in the direction `along`, which may have any length but 0.
 export fn ray<V: Vector>(from: V, along: V) -> Ray<V> {
-    return Ray { from: from.copy(), way: scale(along, 1.0 / length(along)) }
+    return Ray { from: from.copy(), way: scale(along, 1.0 / reach(along)) }
 }
 
 impl<V: Vector> Ray<V> {
@@ -90,7 +90,7 @@ impl Plane {
 
 /// How far `p` is from `shape`: 0 inside it.
 export fn distance<S: Shape<Place = V>, V: Vector>(shape: S, p: V) -> Float32 {
-    return length(p - shape.nearest(p))
+    return reach(p - shape.nearest(p))
 }
 
 /// Whether `ball` and `shape` have a place in common.
@@ -111,7 +111,7 @@ export to "std/geometry/nearby" fn dot<V: Vector>(a: V, b: V) -> Float32 {
 fn scale<V: Vector>(v: V, k: Float32) -> V { return V.of(i -> v.part(i) * k) }
 
 /// The length of `v`, for a type that only its bound names.
-export to "std/geometry/nearby" fn length<V: Vector>(v: V) -> Float32 { return dot(v, v).sqrt() }
+export to "std/geometry/nearby" fn reach<V: Vector>(v: V) -> Float32 { return dot(v, v).sqrt() }
 
 // The part of a ray inside a shape without dents, from `in` to `out`. It misses if `out` is less.
 type Span = { enter: Float32, leave: Float32 }
@@ -155,7 +155,7 @@ impl<V: Vector> Shape for Ball<V> {
 
     fn nearest(self, p: V) -> V {
         let d = p - self.at
-        let long = length(d)
+        let long = reach(d)
         return if long <= self.radius { p.copy() } else { self.at + scale(d, self.radius / long) }
     }
 
@@ -163,7 +163,7 @@ impl<V: Vector> Shape for Ball<V> {
         let Some(far) = first(ballSpan(self.at, self.radius, ray)) else { return None }
         let at = ray.at(far)
         let out = at - self.at
-        return Some(Hit { distance: far, at: at, normal: scale(out, 1.0 / length(out)) })
+        return Some(Hit { distance: far, at: at, normal: scale(out, 1.0 / reach(out)) })
     }
 
     fn bounds(self) -> Box<V> { return Box.around(self.at).grown(self.radius) }
@@ -224,7 +224,7 @@ fn between<V: Vector>(box: Box<V>, ray: Ray<V>, i: Int64) -> Span {
 }
 
 /// How far along `ray` the box begins: 0 if the ray starts inside, and infinity if it misses.
-export to "std/geometry/nearby" fn enters<V: Vector>(box: Box<V>, ray: Ray<V>) -> Float32 {
+export to "std/geometry/nearby" fn begins<V: Vector>(box: Box<V>, ray: Ray<V>) -> Float32 {
     let s = boxSpan(box, ray)
     return if s.enter <= s.leave && s.leave >= 0.0 { max(s.enter, 0.0) } else { infinity() }
 }
@@ -289,14 +289,14 @@ impl<V: Vector> Shape for Capsule<V> {
 
     fn hit(self, ray: Ray<V>) -> Option<Hit<V>> {
         // The two round ends and the tube between them. They overlap, so the ray is inside from the
-        // first place it enters one to the last where it leaves one.
+        // first place it begins one to the last where it leaves one.
         let s = tubeSpan(self, ray)
             .join(ballSpan(self.a, self.radius, ray))
             .join(ballSpan(self.b, self.radius, ray))
         let Some(far) = first(s) else { return None }
         let at = ray.at(far)
         let out = at - onLine(self.a, self.b, at)
-        return Some(Hit { distance: far, at: at, normal: scale(out, 1.0 / length(out)) })
+        return Some(Hit { distance: far, at: at, normal: scale(out, 1.0 / reach(out)) })
     }
 
     fn bounds(self) -> Box<V> {
@@ -307,7 +307,7 @@ impl<V: Vector> Shape for Capsule<V> {
 // The part of `ray` within the radius of the line through both ends, and between the two.
 fn tubeSpan<V: Vector>(c: Capsule<V>, ray: Ray<V>) -> Span {
     let line = c.b - c.a
-    let long = length(line)
+    let long = reach(line)
     if long == 0.0 {
         return none()
     }
