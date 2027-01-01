@@ -869,7 +869,7 @@ policy.
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
 | `roles` | directory to module contract, for example `"routes": "std/web/pages:Page"` |
-| `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/vyx/hints`) |
+| `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/generator/vyrn-hints`, `std/vyx/hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
 | `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |

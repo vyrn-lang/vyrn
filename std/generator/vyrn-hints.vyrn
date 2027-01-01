@@ -1,0 +1,163 @@
+/// A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
+///
+/// A project turns it on by importing it in one module. `vyrn check` of that module
+/// then checks every `.vyrn` file under the folder:
+///
+/// ```vyrn
+/// import { vyrnHints } from "std/generator/vyrn-hints"
+/// import * as _hints from vyrnHints("./app")
+/// ```
+///
+/// `style/if-chain` finds three or more branches that compare one value with constants:
+///
+/// ```vyrn
+/// if unit == "px" {
+///     return 1.0
+/// } else if unit == "rem" {
+///     return 16.0
+/// } else if unit == "pt" {
+///     return 1.33
+/// }
+/// ```
+///
+/// A `match` states the value once. "Turn into `match`" in the editor writes it. Bounds
+/// such as `c >= '0' && c <= '9'` count as a constant, because `'0'..='9'` is a pattern.
+///
+/// It is a warning unless the project sets another level in a JSON file
+/// (`std/generator/hint-levels`), which `vyrnHints("./app", "./vyrn.json")` reads:
+///
+/// ```json
+/// { "hints": { "style/if-chain": "error" } }
+/// ```
+///
+/// `// vyrn-ignore style/if-chain: why` on the line of the first `if`, or on the line
+/// above it, keeps one chain as it is.
+
+import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
+import {
+    Finding, HintPolicy, noPolicy, policyIn, reports, unusedWaivers,
+} from "std/generator/hint-levels"
+import { join } from "std/generator/code"
+import { assertEq } from "std/assert"
+import { listDir, readFile } from "std/files"
+
+/// Checks every `.vyrn` file under `dir`. Emits the reports and one declaration for the
+/// import to bind, `vyrnHintsChecked()`, the number of files.
+///
+/// `config` is a JSON document whose `"hints"` object sets the levels. If it cannot be
+/// read or is no such document, that is an error and no file is checked. A file that
+/// does not parse has no findings, since its own check says why.
+export gen fn vyrnHints(dir: String, config: String = "") -> Code {
+    return match policyIn(config) {
+        Ok(policy) => checkedUnder(policy, dir),
+        Err(why) => reportHere(Error, "vyrn-hints: \{why}") + counted(0),
+    }
+}
+
+gen fn checkedUnder(policy: HintPolicy, dir: String) -> Code {
+    let mut out: Array<Code> = []
+    let checked = scan(policy, dir, out)
+    return join(out, vyrn"") + counted(checked)
+}
+
+gen fn counted(checked: Int64) -> Code {
+    return vyrn"""
+        export fn vyrnHintsChecked() -> Int64 { return \{checked} }
+
+        """
+}
+
+/// Adds the reports of each file under `dir` to `out`, and returns how many files it read.
+gen fn scan(policy: HintPolicy, dir: String, out: modify Array<Code>) -> Int64 {
+    let mut checked = 0
+    match listDir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = dir + "/" + entry.name
+                if entry.isDir {
+                    checked += scan(policy, path, out)
+                } else if entry.name.endsWith(".vyrn") {
+                    checked += 1
+                    out.push(reportsOf(policy, path))
+                }
+            }
+        }
+        Err(why) => {
+            out.push(reportHere(Error, "vyrn-hints: cannot read the directory `\{dir}`: \{why}"))
+        }
+    }
+    return checked
+}
+
+gen fn reportsOf(policy: HintPolicy, path: String) -> Code {
+    return match readFile(path) {
+        Ok(src) => reports(policy, src, path, findingsIn(policy, src)),
+        Err(why) => reportHere(Error, "vyrn-hints: cannot read `\{path}`: \{why}"),
+    }
+}
+
+/// What the rule finds in `src`, and the waivers there that waive nothing.
+gen fn findingsIn(policy: HintPolicy, src: String) -> Array<Finding> {
+    let mut found: Array<Finding> = []
+    for c in valueChains(src) {
+        found.push(Finding {
+            code: "style/if-chain",
+            dflt: Warning,
+            line: c.line,
+            col: c.col,
+            message: "\{c.branches} branches compare `\{c.subject}` with constants \u{2014} write `match \{c.subject}`",
+        })
+    }
+    if src.contains("vyrn-ignore") {
+        for w in unusedWaivers(policy, waiversIn(src), found) {
+            found.push(w)
+        }
+    }
+    return found
+}
+
+/// `src` with every line emptied but those with a comment that waives a rule of this
+/// module. Text that only shows a marker, such as a doc comment or a string, waives nothing.
+fn waiversIn(src: String) -> String {
+    let marker = " // vyrn-ignore " + "style/"
+    return String.join(
+        src.split("\n").map(l -> if " \{l}".contains(marker) { l.copy() } else { "" }),
+        "\n",
+    )
+}
+
+/// The findings of `src` as `line:col code`, which a test can compare.
+gen fn placesIn(src: String) -> Array<String> {
+    return findingsIn(noPolicy(), src).map(f -> "\{f.line}:\{f.col} \{f.code}")
+}
+
+test "three branches on one value are one finding, at the first if" {
+    let src = "fn f(n: Int64) -> Int64 {\n    if n == 1 { return 1 }\n    if n == 2 { return 2 }\n    if n == 3 { return 3 }\n    return 0\n}\n"
+    assertEq(placesIn(src), ["2:5 style/if-chain"])
+}
+
+test "two branches, or branches on two values, are none" {
+    assertEq(
+        placesIn(
+            "fn f(n: Int64) -> Int64 {\n    if n == 1 { return 1 }\n    if n == 2 { return 2 }\n    return 0\n}\n",
+        ),
+        [],
+    )
+    assertEq(
+        placesIn(
+            "fn f(n: Int64, m: Int64) -> Int64 {\n    if n == 1 { return 1 }\n    if m == 2 { return 2 }\n    if n == 3 { return 3 }\n    return 0\n}\n",
+        ),
+        [],
+    )
+}
+
+test "a waiver with no chain below it is reported" {
+    assertEq(
+        placesIn("// vyrn-ignore style/if-chain: fast\nfn f() -> Int64 { return 0 }\n"),
+        ["1:0 hint/unused-waiver"],
+    )
+}
+
+test "a marker in a text, or for another library's rule, is no waiver" {
+    assertEq(placesIn("let a = \"// vyrn-ignore style/if-chain\"\n// vyrn-ignore a/b\n"), [])
+}

@@ -732,7 +732,17 @@ fn main() -> Int64 {
             f.params.iter().for_each(|p| add(&p.ty));
             add(&f.ret);
         }
-        names.extend(["Code", "Name", "Token", "VyrnNode", "AnnotationInfo"].map(String::from));
+        names.extend(
+            [
+                "Code",
+                "Name",
+                "Token",
+                "VyrnNode",
+                "ValueChain",
+                "AnnotationInfo",
+            ]
+            .map(String::from),
+        );
         for n in names.iter().filter(|n| prelude::ambient_type(n).is_none()) {
             let own = format!(
                 "type {n} = {{ q: Int64 }} \n\

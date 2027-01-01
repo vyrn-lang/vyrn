@@ -267,6 +267,7 @@ Site {
                         "generator/hint-levels",
                         "generator/imports",
                         "generator/syntax",
+                        "generator/vyrn-hints",
                         "gpu",
                         "gpu/kernel-tests",
                         "gpu/kernels",

@@ -3,7 +3,8 @@
 Policy for checking libraries: per-project rule levels and per-line waivers.
 
 A rule is a `code`, a string this module never interprets; an input file is
-text with lines. `std/vyx/hints` uses only this public surface.
+text with lines. `std/vyx/hints` and `std/generator/vyrn-hints` use only this public
+surface.
 
 A library's rules record [`Finding`](#finding)s as data; [`reports`](#reports) applies the
 project's levels and waivers once and returns the reports:
@@ -77,6 +78,16 @@ Reads a policy from the top-level `key` of `configText`.
 `Ok(noPolicy())` when the key is absent. `Err` when the document does not
 parse, the key is not an object of strings, or a level is not `off`,
 `warning` or `error`.
+
+## policyIn
+
+```vyrn
+fn policyIn(config: String) -> Result<HintPolicy, String>
+```
+
+The policy of a generator's `config` input, a JSON file with a `"hints"` object, or the
+empty one where `config` is `""`. `Err` if the file cannot be read or [`policyOf`](#policyof)
+refuses it: a generator reports it and checks nothing.
 
 ## levelOf
 

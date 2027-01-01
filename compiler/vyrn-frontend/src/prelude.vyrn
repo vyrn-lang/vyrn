@@ -233,6 +233,10 @@ type Token = { kind: String, text: String, line: Int64, col: Int64, start: Int64
 // indices of this list, and `start` and `stop` are byte offsets.
 type VyrnNode = { rule: String, start: Int64, stop: Int64, kids: Array<Int64> }
 
+// One `if` chain of `valueChains`: where its first `if` stands, how many
+// branches it has, and the value they compare as source spells it.
+type ValueChain = { line: Int64, col: Int64, branches: Int64, subject: String }
+
 // One annotation of a reflected type (`TypeInfo.annotations`). `name` is its
 // declaration as written and `module` the specifier of that declaration's
 // module, as `TypeInfo.module` spells one. `member` is the field, variant or

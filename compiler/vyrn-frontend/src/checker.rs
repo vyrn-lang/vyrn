@@ -171,6 +171,7 @@ pub const GEN_ENTRY_MODULE_CODE: &str = "__vyrnGenModuleCode";
 pub const GEN_ENTRY_LEX: &str = "__vyrnGenLex";
 pub const GEN_ENTRY_CODE_RUNS: &str = "__vyrnGenCodeRuns";
 pub const GEN_ENTRY_TEST_IMPORTS: &str = "__vyrnGenTestImports";
+pub const GEN_ENTRY_VALUE_CHAINS: &str = "__vyrnGenValueChains";
 pub const GEN_ENTRY_VYRN_MODULE: &str = "__vyrnGenVyrnModule";
 pub const GEN_ENTRY_VYRN_TYPE: &str = "__vyrnGenVyrnType";
 pub const GEN_ENTRY_TYPE_ARG: &str = "__vyrnGenTypeArg";

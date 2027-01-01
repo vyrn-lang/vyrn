@@ -46,6 +46,7 @@
 - [std/generator/symbol-map](std/generator/symbol-map.md) — The symbol map of a generated module: for each
 - [std/generator/syntax](std/generator/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 - [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/generator/vyrn-hints](std/generator/vyrn-hints.md) — A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.

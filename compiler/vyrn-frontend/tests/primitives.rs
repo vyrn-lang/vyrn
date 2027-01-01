@@ -117,6 +117,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("render", Compiler, "a code quote back to text"),
     ("lex", Compiler, "the compiler's OWN lexer"),
     ("codeRuns", Compiler, "the compiler's OWN classifier"),
+    ("valueChains", Compiler, "the finder the editor's rewrite reads, over the compiler's OWN recognizer"),
     ("testImports", Compiler, "the loader's OWN rule for an import only tests use"),
     ("vyrnModule", Compiler, "the compiler's OWN recognizer, reading a module's nodes"),
     ("vyrnType", Compiler, "the compiler's OWN recognizer, reading a type's nodes"),

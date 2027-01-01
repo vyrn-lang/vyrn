@@ -1523,6 +1523,10 @@ fn table() -> Vec<Builtin> {
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
             .takes(&[1], takes_one)
             .typed_as_declared(None),
+        b("valueChains")
+            .spec(Spec::Routes(crate::checker::GEN_ENTRY_VALUE_CHAINS))
+            .takes(&[1], takes_one)
+            .typed_as_declared(None),
         // The parser a grammar writes, or the report of why it writes none.
         b("syntaxParser")
             .spec(Spec::Host)
