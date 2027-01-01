@@ -1,0 +1,21 @@
+{
+  "qu": {
+    "number": {"percent": "#,##0 %"},
+    "symbol": {"BBD": "BBG", "BMD": "DBM", "BZD": "DBZ", "CAD": "$CA", "PEN": "S/", "USD": "$US", "PHP": null},
+    "narrow": {"GHS": "GHC", "PHP": "₱"},
+    "clock": {"hours": "12"},
+    "date": {"month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE, d MMMM, y", "year-month-day-weekday medium": "E, d MMM, y", "year-month-day-weekday short": "E, dd/MM/y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sab"], "EEEE": ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"], "MMM": ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"], "MMMM": ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"], "a": ["a.m.", "p.m."], "ccc": ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sab"], "cccc": ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"], "ccccc": ["D", "L", "M", "X", "J", "V", "S"]}
+  },
+  "qu-BO": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "symbol": {"BOB": "Bs", "PEN": null},
+    "narrow": {"BOB": null}
+  },
+  "qu-EC": {
+    "symbol": {"USD": "$", "PEN": null},
+    "narrow": {"USD": null}
+  }
+}

@@ -1,0 +1,22 @@
+import { attr, el, Html, toHtmlString } from "std/html"
+import { print } from "std/io"
+import { i18n } from "std/i18n"
+import { setLocale, tAccept, tAcceptText, En, Uk } from i18n("../locales")
+
+fn link(to: String, text: Array<Html>) -> Html {
+    return el("a", [attr("href", to.copy())], text.copy())
+}
+
+fn show() {
+    let content: Array<Html> = tAccept(text -> link("/terms", text))
+    print(toHtmlString(el("p", [], content)))
+    print(tAcceptText())
+}
+
+fn main() -> Int64 {
+    setLocale(En)
+    show()
+    setLocale(Uk)
+    show()
+    return 0
+}

@@ -1,0 +1,14 @@
+{
+  "bg": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"one": "i % 10 = 1 and i % 100 != 11", "two": "i % 10 = 2 and i % 100 != 12", "few": "i % 10 = 3,4 and i % 100 != 13,14"},
+    "list": {"end": "{0} и {1}", "2": "{0} и {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"BGN": "лв.", "USD": "щ.д.", "AUD": null, "BRL": null, "CAD": null, "CNY": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "VND": null, "XCD": null},
+    "narrow": {"AFN": "Af", "GBP": "£", "AMD": null, "ARS": null, "AUD": null, "AZN": null, "BBD": null, "BDT": null, "BMD": null, "BND": null, "BSD": null, "BZD": null, "CAD": null, "CLP": null, "CNY": null, "COP": null, "CRC": null, "CUP": null, "DOP": null, "FJD": null, "FKP": null, "GHS": null, "GIP": null, "GYD": null, "HKD": null, "JMD": null, "KHR": null, "KYD": null, "KZT": null, "LAK": null, "LRD": null, "MNT": null, "MXN": null, "NAD": null, "NGN": null, "NZD": null, "PYG": null, "RON": null, "SBD": null, "SGD": null, "SRD": null, "SSP": null, "TRY": null, "TTD": null, "TWD": null, "UAH": null, "UYU": null},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, d", "month-day long": "d MMMM", "month-day medium": "d.MM.", "month-day short": "d.MM.", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d.MM.", "month-day-weekday short": "E, d.MM.", "year-month-day long": "d MMMM y г.", "year-month-day medium": "d.MM.y г.", "year-month-day short": "d.MM.yy г.", "year-month-day-weekday long": "EEEE, d MMMM y г.", "year-month-day-weekday medium": "E, d.MM.y г.", "year-month-day-weekday short": "E, d.MM.yy г."},
+    "time": {"hour": "HH 'ч'.", "hour 12": "h 'ч'. a", "minute": "H:mm", "minute 12": "h:mm 'ч'. a", "second": "H:mm:ss", "second 12": "h:mm:ss 'ч'. a"},
+    "joined": {"long": "{1} 'в' {0}", "medium": "{1}, {0} 'ч'.", "short": "{1}, {0} 'ч'."},
+    "names": {"E": ["нд", "пн", "вт", "ср", "чт", "пт", "сб"], "EEEE": ["неделя", "понеделник", "вторник", "сряда", "четвъртък", "петък", "събота"], "MMMM": ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври", "ноември", "декември"], "a": ["am", "pm"], "ccc": ["нд", "пн", "вт", "ср", "чт", "пт", "сб"], "cccc": ["неделя", "понеделник", "вторник", "сряда", "четвъртък", "петък", "събота"], "ccccc": ["н", "п", "в", "с", "ч", "п", "с"], "MMM": null}
+  }
+}

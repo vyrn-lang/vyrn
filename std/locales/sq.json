@@ -1,0 +1,22 @@
+{
+  "sq": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"one": "n = 1", "many": "n % 10 = 4 and n % 100 != 14"},
+    "list": {"end": "{0} dhe {1}", "2": "{0} dhe {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"ALL": "Lekë", "THB": "฿", "XCG": "ANG", "BRL": null, "PHP": null},
+    "narrow": {"AUD": "AUD", "CAD": "CAD", "CNY": "CNY", "GBP": "GBP", "HKD": "HKS", "ILS": "ILS", "INR": "INR", "JPY": "JPY", "KRW": "KRW", "MXN": "MXN", "NZD": "NZD", "THB": "THB", "TWD": "TWD", "USD": "USD", "VND": "VND", "XCD": "XCD", "AFN": null, "AMD": null, "AOA": null, "ARS": null, "AZN": null, "BAM": null, "BBD": null, "BDT": null, "BMD": null, "BND": null, "BOB": null, "BSD": null, "BWP": null, "BZD": null, "CLP": null, "COP": null, "CRC": null, "CUC": null, "CUP": null, "CZK": null, "DKK": null, "DOP": null, "EGP": null, "FJD": null, "FKP": null, "GEL": null, "GIP": null, "GNF": null, "GTQ": null, "GYD": null, "HNL": null, "HRK": null, "HUF": null, "IDR": null, "ISK": null, "JMD": null, "KHR": null, "KMF": null, "KPW": null, "KYD": null, "KZT": null, "LAK": null, "LBP": null, "LKR": null, "LRD": null, "MGA": null, "MMK": null, "MNT": null, "MUR": null, "MYR": null, "NAD": null, "NGN": null, "NIO": null, "NOK": null, "NPR": null, "PKR": null, "PLN": null, "PYG": null, "RON": null, "RUB": null, "RWF": null, "SBD": null, "SEK": null, "SGD": null, "SHP": null, "SRD": null, "SSP": null, "STN": null, "SYP": null, "TOP": null, "TRY": null, "TTD": null, "UAH": null, "UYU": null, "ZAR": null, "ZMW": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, d", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d.M", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, d.M", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "d.M.yy", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, d.M.yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["die", "hën", "mar", "mër", "enj", "pre", "sht"], "EEEE": ["e diel", "e hënë", "e martë", "e mërkurë", "e enjte", "e premte", "e shtunë"], "MMM": ["jan", "shk", "mar", "pri", "maj", "qer", "korr", "gush", "sht", "tet", "nën", "dhj"], "MMMM": ["janar", "shkurt", "mars", "prill", "maj", "qershor", "korrik", "gusht", "shtator", "tetor", "nëntor", "dhjetor"], "a": ["p.d.", "m.d."], "ccc": ["die", "hën", "mar", "mër", "enj", "pre", "sht"], "cccc": ["e diel", "e hënë", "e martë", "e mërkurë", "e enjte", "e premte", "e shtunë"], "ccccc": ["d", "h", "m", "m", "e", "p", "sh"]}
+  },
+  "sq-MK": {
+    "symbol": {"MKD": "den"},
+    "clock": {"hours": ""}
+  },
+  "sq-XK": {
+    "clock": {"hours": ""}
+  }
+}

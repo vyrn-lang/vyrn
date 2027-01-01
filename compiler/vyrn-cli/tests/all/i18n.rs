@@ -78,7 +78,7 @@ fn emit_gen_shows_the_synthesized_translation_module() {
     );
 
     assert!(
-        src.contains("export fn tCartItems(count: Int64) -> String"),
+        src.contains("export fn tCartItems<T1: Figures>(count: T1) -> String"),
         "plural fn:\n{src}"
     );
     assert!(
@@ -98,12 +98,9 @@ fn emit_gen_shows_the_synthesized_translation_module() {
         "plural doc:\n{src}"
     );
 
-    // The CLDR operand is the absolute value: a negative count takes its
-    // magnitude's branch.
+    // The rules of a language are those CLDR states.
     assert!(
-        src.contains(
-            "(if count < 0 { 0 - count } else { count }) % 10 == 1 && (if count < 0 { 0 - count } else { count }) % 100 != 11",
-        ),
+        src.contains("(o.v == 0) && (o.i % 10 == 1) && !(o.i % 100 == 11)"),
         "uk one rule:\n{src}"
     );
 
@@ -114,7 +111,7 @@ fn emit_gen_shows_the_synthesized_translation_module() {
 
     // Every key also exports an un-prefixed alias for `import * as t`.
     assert!(
-        src.contains("export fn cartItems(count: Int64) -> String"),
+        src.contains("export fn cartItems<T1: Figures>(count: T1) -> String"),
         "un-prefixed plural fn:\n{src}"
     );
     assert!(
@@ -227,9 +224,8 @@ fn unsupported_value_fails_generation() {
 }
 
 #[test]
-fn plural_in_a_locale_without_a_rule_fails() {
+fn a_format_in_a_language_cldr_does_not_have_fails() {
     let dir = scratch("noplural");
-    // `xx` has no CLDR plural rule in the starter table.
     write(
         &dir.join("locales/xx.json"),
         "{ \"n\": \".input {$count :number} .match $count one {{{$count} x}} * {{{$count} xs}}\" }",
@@ -247,13 +243,15 @@ fn plural_in_a_locale_without_a_rule_fails() {
         .expect("run");
     assert!(
         !out.status.success(),
-        "a plural in a ruleless locale must fail"
+        "a plural in an unknown language must fail"
     );
     let err =
         String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
     assert!(
-        err.contains("locale `xx` has no plural rule"),
-        "no-plural-rule diagnostic:\n{err}"
+        err.contains(
+            "key `n` formats `{$count}`, and Unicode CLDR has no formats for the locale `xx`"
+        ),
+        "unknown-language diagnostic:\n{err}"
     );
 }
 
@@ -455,4 +453,110 @@ fn a_catalogue_links_beside_a_program_s_own_i18n() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "hello\nbad row\n");
+}
+
+/// Runs `main` beside `locales` and returns what it prints, or the refusal.
+fn printed(tag: &str, locales: &[(&str, &str)], main: &str) -> Result<String, String> {
+    let dir = scratch(tag);
+    for (name, body) in locales {
+        write(&dir.join(format!("locales/{name}.json")), body);
+    }
+    write(
+        &dir.join("app.vyrn"),
+        &format!(
+            "import {{ i18n }} from \"std/i18n\"\nimport * as t from i18n(\"./locales\")\n\
+             import {{ print }} from \"std/io\"\n{main}"
+        ),
+    );
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .unwrap();
+    let text = |b: &[u8]| String::from_utf8_lossy(b).replace(['\u{a0}', '\u{202f}'], " ");
+    if out.status.success() {
+        Ok(text(&out.stdout))
+    } else {
+        Err(text(&out.stderr) + &text(&out.stdout))
+    }
+}
+
+/// A tag is the program's: any type with `FromString` is content. Each language places
+/// the tags where it wants them, and the lambda needs no written type.
+#[test]
+fn a_tag_is_what_the_program_makes_of_it() {
+    let out = printed(
+        "tags",
+        &[
+            (
+                "en",
+                r#"{ "ok": "I accept {#a}the {#b}terms{/b}{/a}{#br/}, {$who}." }"#,
+            ),
+            ("uk", r#"{ "ok": "{$who}: {#br/}{#a}{#b}умови{/b}{/a}." }"#),
+        ],
+        r#"
+type Ink = { shown: String }
+impl FromString for Ink { fn fromString(s: consume String) -> Ink { return Ink { shown: s } } }
+fn all(inks: Array<Ink>) -> String { return String.join(inks.map(i -> i.shown.copy()), "") }
+fn ink(mark: String, inks: Array<Ink>) -> Ink { return Ink { shown: mark + all(inks) + mark } }
+fn show() {
+    let line: Array<Ink> = t.ok(xs -> ink("_", xs), xs -> ink("*", xs), () -> Ink { shown: "/" }, "Ada")
+    print(all(line))
+    print(t.okText("Ada"))
+}
+fn main() -> Int64 { show() t.setLocale(t.Uk) show() return 0 }
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "I accept _the *terms*_/, Ada.\nI accept the terms, Ada.\nAda: /_*умови*_.\nAda: умови.\n"
+    );
+}
+
+#[test]
+fn a_tag_one_language_leaves_out_is_named() {
+    let err = printed(
+        "tagdrift",
+        &[
+            ("en", r#"{ "ok": "I accept {#a}the terms{/a}." }"#),
+            ("uk", r#"{ "ok": "Я приймаю умови." }"#),
+        ],
+        "fn main() -> Int64 { return 0 }\n",
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("key `ok` takes no arguments here and `{#a}..{/a}` in `en`"),
+        "{err}"
+    );
+}
+
+/// A price, a date and a percentage are written as each language writes them, and a
+/// program's own type is a number with one impl.
+#[test]
+fn a_value_is_written_as_its_language_writes_it() {
+    let message =
+        r#"{ "m": "{$sum :currency} {$off :percent} {$day :date length=long} {$n :number}" }"#;
+    let out = printed(
+        "formats",
+        &[("en", message), ("uk", message), ("de-CH", message)],
+        r#"
+import { Money } from "std/money"
+import { Decimal } from "std/decimal"
+import { Figures } from "std/figures"
+import { civilOfDay } from "std/time"
+type Cents = { value: Int64 }
+impl Figures for Cents { fn figures(self) -> String { return (Float64(self.value) / 100.0).toString() } }
+fn show(l: t.Locale) {
+    t.setLocale(l)
+    print(t.m(Money { amount: Decimal.of(1234), currency: "EUR" }, 0.15, civilOfDay(20000), Cents { value: 123456 }))
+}
+fn main() -> Int64 { show(t.En) show(t.Uk) show(t.DeCH) return 0 }
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "€1,234.00 15% October 4, 2024 1,234.56\n\
+         1 234,00 EUR 15% 4 жовтня 2024 р. 1 234,56\n\
+         EUR 1'234.00 15% 4. Oktober 2024 1'234.56\n"
+    );
 }

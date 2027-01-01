@@ -1,0 +1,13 @@
+{
+  "cs": {
+    "plural": {"one": "i = 1 and v = 0", "few": "i = 2..4 and v = 0", "many": "v != 0"},
+    "list": {"end": "{0} a {1}", "2": "{0} a {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AUD": "AU$", "CSK": "Kčs", "CZK": "Kč", "XEU": "ECU", "ILS": null, "INR": null, "PHP": null, "VND": null, "XXX": null},
+    "narrow": {"BYN": "р.", "ILS": "₪", "INR": "₹", "PHP": "₱", "RON": "L", "RUR": "р.", "VND": "₫", "CZK": null, "TWD": null},
+    "date": {"day-weekday long": "EEEE d.", "day-weekday medium": "E d.", "day-weekday short": "E dd.", "month-day long": "d. MMMM", "month-day medium": "d. M.", "month-day short": "dd. MM.", "month-day-weekday long": "EEEE d. MMMM", "month-day-weekday medium": "E d. M.", "month-day-weekday short": "E dd. MM.", "year-month-day long": "d. MMMM y", "year-month-day medium": "d. M. y", "year-month-day short": "dd.MM.yy", "year-month-day-weekday long": "EEEE d. MMMM y", "year-month-day-weekday medium": "E d. M. y", "year-month-day-weekday short": "E dd. MM. yy"},
+    "time": {"hour": "H", "minute": "H:mm", "minute 12": "h:mm a", "second": "H:mm:ss", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'v' {0}"},
+    "names": {"E": ["ne", "po", "út", "st", "čt", "pá", "so"], "EEEE": ["neděle", "pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota"], "MMMM": ["ledna", "února", "března", "dubna", "května", "června", "července", "srpna", "září", "října", "listopadu", "prosince"], "a": ["dop.", "odp."], "ccc": ["ne", "po", "út", "st", "čt", "pá", "so"], "cccc": ["neděle", "pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota"], "ccccc": ["N", "P", "Ú", "S", "Č", "P", "S"], "MMM": null}
+  }
+}

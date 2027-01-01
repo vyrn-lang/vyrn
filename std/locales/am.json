@@ -1,0 +1,13 @@
+{
+  "am": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "list": {"start": "{0}፣ {1}", "middle": "{0}፣ {1}", "end": "{0} እና {1}", "2": "{0} እና {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "ETB": "ብር", "THB": "฿", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "THB": null, "TWD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day short": "dd/MM", "month-day-weekday long": "EEEE፣ MMMM d", "month-day-weekday medium": "E፣ MMM d", "month-day-weekday short": "E፣ dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd/MM/y", "year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E፣ MMM d y", "year-month-day-weekday short": "E፣ dd/MM/y"},
+    "time": {"hour": "H", "hour 12": "a h"},
+    "names": {"E": ["እሑድ", "ሰኞ", "ማክሰ", "ረቡዕ", "ሐሙስ", "ዓርብ", "ቅዳሜ"], "EEEE": ["እሑድ", "ሰኞ", "ማክሰኞ", "ረቡዕ", "ሐሙስ", "ዓርብ", "ቅዳሜ"], "MMM": ["ጃን", "ፌብ", "ማርች", "ኤፕሪ", "ሜይ", "ጁን", "ጁላይ", "ኦገስ", "ሴፕቴ", "ኦክቶ", "ኖቬም", "ዲሴም"], "MMMM": ["ጃንዋሪ", "ፌብሩዋሪ", "ማርች", "ኤፕሪል", "ሜይ", "ጁን", "ጁላይ", "ኦገስት", "ሴፕቴምበር", "ኦክቶበር", "ኖቬምበር", "ዲሴምበር"], "a": ["ጥዋት", "ከሰዓት"], "ccc": ["እሑድ", "ሰኞ", "ማክሰ", "ረቡዕ", "ሐሙስ", "ዓርብ", "ቅዳሜ"], "cccc": ["እሑድ", "ሰኞ", "ማክሰኞ", "ረቡዕ", "ሐሙስ", "ዓርብ", "ቅዳሜ"], "ccccc": ["እ", "ሰ", "ማ", "ረ", "ሐ", "ዓ", "ቅ"]}
+  }
+}

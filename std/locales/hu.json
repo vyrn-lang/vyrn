@@ -1,0 +1,13 @@
+{
+  "hu": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"one": "n = 1,5"},
+    "list": {"end": "{0} és {1}", "2": "{0} és {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"HUF": "Ft", "JPY": "¥", "AUD": null, "BRL": null, "CAD": null, "CNY": null, "EUR": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XCD": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "EUR": "€", "GBP": "£", "ILS": "₪", "INR": "₹", "KRW": "₩", "PHP": "₱", "TWD": "NT$", "VND": "₫", "HUF": null, "JPY": null},
+    "date": {"day-weekday long": "d., EEEE", "day-weekday medium": "d., E", "day-weekday short": "dd., E", "month-day long": "MMMM d.", "month-day medium": "MMM d.", "month-day short": "MM. dd.", "month-day-weekday long": "MMMM d., EEEE", "month-day-weekday medium": "MMM d., E", "month-day-weekday short": "MM. dd., E", "year-month-day long": "y. MMMM d.", "year-month-day medium": "y. MMM d.", "year-month-day short": "y. MM. dd.", "year-month-day-weekday long": "y. MMMM d., EEEE", "year-month-day-weekday medium": "y. MMM d., E", "year-month-day-weekday short": "y. MM. dd., E"},
+    "time": {"hour": "H", "hour 12": "a h", "minute": "H:mm", "minute 12": "a h:mm", "second": "H:mm:ss", "second 12": "a h:mm:ss"},
+    "names": {"E": ["V", "H", "K", "Sze", "Cs", "P", "Szo"], "EEEE": ["vasárnap", "hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat"], "MMM": ["jan.", "febr.", "márc.", "ápr.", "máj.", "jún.", "júl.", "aug.", "szept.", "okt.", "nov.", "dec."], "MMMM": ["január", "február", "március", "április", "május", "június", "július", "augusztus", "szeptember", "október", "november", "december"], "a": ["de.", "du."], "ccc": ["V", "H", "K", "Sze", "Cs", "P", "Szo"], "cccc": ["vasárnap", "hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat"], "ccccc": ["V", "H", "K", "Sz", "Cs", "P", "Sz"]}
+  }
+}

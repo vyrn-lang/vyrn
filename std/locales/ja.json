@@ -1,0 +1,11 @@
+{
+  "ja": {
+    "list": {"start": "{0}、{1}", "middle": "{0}、{1}", "end": "{0}、{1}", "2": "{0}、{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"CNY": "元", "JPY": "￥", "USD": "$", "XCG": "Cg", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "CNY": "￥", "PHP": "₱", "RON": "レイ", "JPY": null, "USD": null},
+    "date": {"day-weekday long": "d日EEEE", "day-weekday medium": "dd日(E)", "day-weekday short": "dd日(E)", "month-day long": "M月d日", "month-day medium": "MM/dd", "month-day short": "MM/dd", "month-day-weekday long": "M月d日EEEE", "month-day-weekday medium": "MM/dd(E)", "month-day-weekday short": "MM/dd(E)", "year-month-day long": "y年M月d日", "year-month-day medium": "y/MM/dd", "year-month-day short": "y/MM/dd", "year-month-day-weekday long": "y年M月d日EEEE", "year-month-day-weekday medium": "y/MM/dd(E)", "year-month-day-weekday short": "y/MM/dd(E)"},
+    "time": {"hour": "H時", "hour 12": "aK時", "minute": "H:mm", "minute 12": "aK:mm", "second": "H:mm:ss", "second 12": "aK:mm:ss"},
+    "names": {"E": ["日", "月", "火", "水", "木", "金", "土"], "EEEE": ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"], "a": ["午前", "午後"], "ccc": ["日", "月", "火", "水", "木", "金", "土"], "cccc": ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"], "ccccc": ["日", "月", "火", "水", "木", "金", "土"], "MMM": null, "MMMM": null}
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "he": {
+    "plural": {"one": "i = 1 and v = 0 or i = 0 and v != 0", "two": "i = 2 and v = 0"},
+    "list": {"end": "{0} ו{1}", "2": "{0} ו{1}"},
+    "number": {"minus": "‎-", "plus": "‎+", "currency": "‏#,##0.00 ‏¤;‏-#,##0.00 ‏¤", "currency by letters": "‏#,##0.00 ‏¤;‏-#,##0.00 ‏¤", "accounting": "‏#,##0.00 ‏¤;‏-#,##0.00 ‏¤", "accounting by letters": "‏#,##0.00 ‏¤;‏-#,##0.00 ‏¤"},
+    "symbol": {"CNY": "‎CN¥‎", "ILP": "ל״י", "JPY": "¥", "THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р", "PHP": "₱", "JPY": null, "THB": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "EEEE ה-d", "day-weekday medium": "E ה-d", "day-weekday short": "E ה-d", "month-day long": "d בMMMM", "month-day medium": "d בMMM", "month-day short": "d.M", "month-day-weekday long": "EEEE, d בMMMM", "month-day-weekday medium": "E, d בMMM", "month-day-weekday short": "E, d.M", "year-month-day long": "d בMMMM y", "year-month-day medium": "d בMMM y", "year-month-day short": "d.M.y", "year-month-day-weekday long": "EEEE, d בMMMM y", "year-month-day-weekday medium": "E, d בMMM y", "year-month-day-weekday short": "E, d.M.y"},
+    "time": {"hour": "H", "hour 12": "‏h a", "minute": "H:mm", "second": "H:mm:ss"},
+    "joined": {"long": "{1} בשעה {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["יום א׳", "יום ב׳", "יום ג׳", "יום ד׳", "יום ה׳", "יום ו׳", "שבת"], "EEEE": ["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "יום שבת"], "MMM": ["ינו׳", "פבר׳", "מרץ", "אפר׳", "מאי", "יוני", "יולי", "אוג׳", "ספט׳", "אוק׳", "נוב׳", "דצמ׳"], "MMMM": ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"], "ccc": ["יום א׳", "יום ב׳", "יום ג׳", "יום ד׳", "יום ה׳", "יום ו׳", "שבת"], "cccc": ["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "יום שבת"], "ccccc": ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"]}
+  }
+}
