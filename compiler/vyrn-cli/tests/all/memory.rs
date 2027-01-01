@@ -5642,3 +5642,44 @@ fn a_part_before_an_early_return_is_freed() {
         want,
     );
 }
+
+/// A lambda and a case with its own release, before a part that returns.
+const HELD_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+type Quiet = {}
+type Loud = { n: Int64 }
+type Q = Quiet | Loud
+impl Owned for Quiet { fn release(consume self) { print("released") } }
+type F = { f: fn() -> String, b: String }
+type C = { q: Q, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn lambda(n: Int64) -> Option<String> {
+  let s = rep(n)
+  let x = F { f: () -> s.copy(), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn case(n: Int64) -> Option<String> {
+  let x = C { q: Quiet, b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lambda(n) ?? "none")
+    print(case(n) ?? "none")
+  }
+  return 0
+}
+"#;
+
+/// A `?` releases a lambda and a case that stand before it in the same value.
+#[test]
+fn an_early_return_releases_a_lambda_and_a_case() {
+    let dir = common::scratch("held-before-a-part");
+    let want = "o\nreleased\no\nnone\nreleased\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        HELD_BEFORE_A_PART,
+        "a lambda before an early return",
+        want,
+    );
+}

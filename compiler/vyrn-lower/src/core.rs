@@ -9172,6 +9172,7 @@ impl<'a> Builder<'a> {
                 let ty = ty.into_owned();
                 let t = self.no_parts(name, &ty, *line);
                 out.push(St::Let(t, case_value(name, Vec::new(), &ty)));
+                self.hold(t);
                 Ok(Val::Name(t))
             }
             _ => {
@@ -9236,6 +9237,7 @@ impl<'a> Builder<'a> {
         };
         let t = self.no_parts(name, &ty, line);
         out.push(St::Let(t, rhs));
+        self.hold(t);
         Ok(Val::Name(t))
     }
 
@@ -9271,6 +9273,7 @@ impl<'a> Builder<'a> {
         self.body.names[t.index()].closure_reads = self.closure_reads(e, &caps);
         let key = self.lambda_frame(e, &caps)?;
         out.push(St::Let(t, Rhs::Prim(Op::Closure(key), caps, Some(ty))));
+        self.hold(t);
         Ok(Val::Name(t))
     }
 
