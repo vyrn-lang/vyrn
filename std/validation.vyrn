@@ -265,7 +265,7 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
                 i = i + 1
             }
             if xs.length == v.length {
-                got.push(xs)
+                \{arrayOf(n)}
             }
             """
     }
@@ -327,6 +327,28 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
             \{arms}
         }
         """
+}
+
+/// Adds the array of the elements in `xs` to `got`. An `Array<T, N>` is a literal of
+/// `N` elements, which leave `xs` from its end.
+gen fn arrayOf(n: TypeNode) -> Code {
+    for m in n.members {
+        let mut out = vyrn""
+        let mut items = vyrn""
+        let mut sep = vyrn""
+        let size = Int64.parse(m.name) ?? 0
+        for i in 0..size {
+            let last = size - 1 - i
+            out = out + vyrn"""
+                let \{name("e" + last.toString())} = xs.swapRemove(\{last})
+
+                """
+            items = items + sep + vyrn"\{name("e" + i.toString())}"
+            sep = vyrn", "
+        }
+        return out + vyrn"got.push([\{items}])"
+    }
+    return vyrn"got.push(xs)"
 }
 
 /// Checks each field of the record `n`, then `rules`, each where its fields are valid.

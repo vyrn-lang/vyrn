@@ -1152,6 +1152,9 @@ pub fn unruled(ty: &Type, types: &dyn Decls) -> Option<Type> {
     if let Some(t) = r.array_of() {
         return unruled(t, types).map(Type::array);
     }
+    if let Some((of @ Intrinsic::ArrayN, t, n)) = r.as_inline() {
+        return unruled(t, types).map(|t| Type::inline(of, t, n));
+    }
     if let Some((k, v)) = r.map_of() {
         let (a, b) = (unruled(k, types), unruled(v, types));
         return (a.is_some() || b.is_some())
@@ -1185,7 +1188,11 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
         Ok(Wire::Str) => "{\"type\":\"string\"}".to_string(),
         // Optionality is omission from the object's `required` list.
         Ok(Wire::Option(inner)) => type_schema(&inner, cx),
-        Ok(Wire::Array(inner) | Wire::FixedArray(inner, _)) => {
+        Ok(Wire::FixedArray(inner, n)) => format!(
+            "{{\"type\":\"array\",\"items\":{},\"minItems\":{n},\"maxItems\":{n}}}",
+            type_schema(&inner, cx)
+        ),
+        Ok(Wire::Array(inner)) => {
             format!(
                 "{{\"type\":\"array\",\"items\":{}}}",
                 type_schema(&inner, cx)

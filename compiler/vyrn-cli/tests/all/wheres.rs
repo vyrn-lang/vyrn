@@ -83,6 +83,27 @@ fn main() -> Int64 {
     );
 }
 
+/// An `Array<T, N>` has a `raw` form with the same length, and its checked elements keep
+/// their order.
+#[test]
+fn validate_checks_each_element_of_an_array_of_a_fixed_length() {
+    let src = r#"import { print } from "std/io"
+type Port = Int64 where low: value < 100
+type Pair = { at: Array<Port, 3> }
+type Draft = { at: Array<Int64, 3> }
+fn main() -> Int64 {
+    for n in [1, 200] {
+        match validate<Pair>(Draft { at: [n, 7, 8] }) {
+            Valid(p) => print("valid \{p.at[0]} \{p.at[1]} \{p.at[2]}"),
+            Invalid(issues) => { for i in issues { print("\{i.path} \{i.rule}") } }
+        }
+    }
+    return 0
+}
+"#;
+    assert_eq!(prints("fixed", src), "valid 1 7 8\nat[0] Port.low\n");
+}
+
 /// An `Issue` holds a `Map`, whose runtime functions a program that writes no map links by
 /// the name `Issue` alone.
 #[test]
