@@ -21,19 +21,16 @@ fn vyrn(verb: &str, file: &std::path::Path) -> String {
 /// own function (`Array.push`) is no top-level name.
 fn names() -> Vec<String> {
     let rows = (vyrn_frontend::prelude::builtins().iter()).map(|b| b.name.to_string());
-    let std = std::fs::read_dir(common::examples_dir().join("../std")).unwrap();
-    let intrinsics = std
-        .map(|f| f.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
-        .flat_map(|p| {
-            let text = std::fs::read_to_string(p).unwrap();
-            let decl = |l: &str| {
-                let l = l.strip_prefix("export ").unwrap_or(l);
-                let name = l.strip_prefix("intrinsic fn ")?.split(['(', '<']).next()?;
-                Some(name.to_string())
-            };
-            text.lines().filter_map(decl).collect::<Vec<_>>()
-        });
+    let std = common::std_files(&common::examples_dir().join("../std"));
+    let intrinsics = (std.into_iter()).flat_map(|p| {
+        let text = std::fs::read_to_string(p).unwrap();
+        let decl = |l: &str| {
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            let name = l.strip_prefix("intrinsic fn ")?.split(['(', '<']).next()?;
+            Some(name.to_string())
+        };
+        text.lines().filter_map(decl).collect::<Vec<_>>()
+    });
     let mut out: Vec<String> = rows
         .chain(intrinsics)
         .filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric()))

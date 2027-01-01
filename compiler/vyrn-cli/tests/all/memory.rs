@@ -5541,3 +5541,43 @@ fn a_constant_a_modify_call_replaces_is_freed() {
     let want = "azzz z cz 2 1 r1 az o1\n021\n";
     prints(&dir.join("s.vyrn"), LENT_CONSTANT, "a lent constant", want);
 }
+
+/// Two tasks read module state declared without `mut` across their waits.
+const LENT_ACROSS_WAITS: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { sleep, join } from "std/task"
+type R = { names: Array<String>, m: Map<String, Int64> }
+let g = R { names: ["ada\{1 + 1}", "grace"], m: ["a": 1] }
+let t = "text\{3 + 4}"
+fn f(r: R, s: String, ms: Int64) -> String {
+  let mut out = ""
+  for n in r.names { await sleep(Duration.millis(ms))
+    out = out + n + s }
+  return out + (r.m["a"] ?? 0).toString()
+}
+fn bg() -> Int64 { print(await f(g, t, 2))
+return 0 }
+export fn main() -> Int64 {
+  let b = fork bg()
+  let a = g.names
+  print(await f(g, t, 1))
+  print(await f(g, t, 1))
+  await join(b)
+  print(a[0])
+  return 0
+}
+"#;
+
+/// Nothing stores into module state without `mut`, so a borrow of it lasts
+/// across an `await` and is read where it lies.
+#[test]
+fn module_state_without_mut_is_read_across_waits() {
+    let dir = common::scratch("lent-across-waits");
+    let want = "ada2text7gracetext71\nada2text7gracetext71\nada2text7gracetext71\nada2\n";
+    prints(
+        &dir.join("s.vyrn"),
+        LENT_ACROSS_WAITS,
+        "state lent across waits",
+        want,
+    );
+}

@@ -1,0 +1,18 @@
+import { print } from "std/io"
+import { Bump, units } from "std/places"
+
+fn main() -> Int64 {
+    let mut memory = Bump.of(units(4000))
+    let mut names = ["Ada"]
+    region in memory {
+        let mut more = names.copy()
+        for i in 0..1000 {
+            more.push("guest \{i}")
+        }
+        names = more
+    } else {
+        print("too many guests")
+    }
+    print("names: \{names.length}")
+    return 0
+}

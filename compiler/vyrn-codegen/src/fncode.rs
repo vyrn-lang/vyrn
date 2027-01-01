@@ -69,6 +69,7 @@ pub enum Alone {
     Leading,
     Trailing,
     Ones,
+    Root,
 }
 
 /// What a row does; `std/fncode` says what each means.
@@ -968,6 +969,12 @@ impl<'b> Frame<'_, '_, 'b> {
             (Kind::Int(_), Kind::Int(_) | Kind::Float32) => {
                 Ok(self.make(to, |t| Step::Convert(t, v)))
             }
+            // It takes the nearest integer of 64 bits first, and a narrower one is its low bits.
+            (Kind::Float32, Kind::Int(n)) => {
+                let wide = Kind::Int(Num { bits: 64, ..n });
+                let v = self.make(wide, |t| Step::Convert(t, v));
+                self.converted(v, to)
+            }
             _ => Err("a conversion no kernel makes".into()),
         }
     }
@@ -1289,6 +1296,15 @@ impl<'b> Frame<'_, '_, 'b> {
             };
             let v = self.val(v, from)?;
             return Ok(Some(self.make(to, |to| Step::Bits(to, v))));
+        }
+        if callee == "@sqrt" {
+            if self.kind_of(v)? != Some(Kind::Float32) {
+                return Err("a square root of a `Float64`".into());
+            }
+            let v = self.val(v, Kind::Float32)?;
+            return Ok(Some(
+                self.make(Kind::Float32, |to| Step::Unary(Alone::Root, to, v)),
+            ));
         }
         let does = match callee {
             "@clz" => Alone::Leading,

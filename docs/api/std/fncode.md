@@ -241,10 +241,18 @@ type Ones = {  }
 
 How many of an integer's bits are 1.
 
+## Root
+
+```vyrn
+type Root = {  }
+```
+
+The square root of a `Float32`, rounded to nearest even. It is NaN below zero.
+
 ## UnaryOp
 
 ```vyrn
-type UnaryOp = Negate | Not | Leading | Trailing | Ones
+type UnaryOp = Negate | Not | Leading | Trailing | Ones | Root
 ```
 
 ## Const
@@ -273,7 +281,9 @@ type Binary = { op: BinaryOp, to: Int64, a: Int64, b: Int64 }
 type Convert = { to: Int64, a: Int64 }
 ```
 
-Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`.
+Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`. A
+`Float32` loses its fraction and becomes an integer of 64 bits: the nearest one if it is out of
+range, and 0 if it is NaN.
 
 ## Bits
 

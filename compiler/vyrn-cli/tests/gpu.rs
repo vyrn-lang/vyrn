@@ -90,9 +90,15 @@ fn modules(dir: &Path, src: &Path, flags: &[&str]) -> Vec<Vec<u32>> {
         .output()
         .expect("vyrn build");
     assert!(out.status.success(), "{}", norm(&out.stderr));
-    let bytes = std::fs::read(&wasm).unwrap();
-    let magic = 0x0723_0203u32.to_le_bytes();
-    let starts = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&magic));
+    held(&wasm, 3)
+}
+
+/// Each SPIR-V module of version 1.`minor` that the file `built` holds.
+fn held(built: &Path, minor: u32) -> Vec<Vec<u32>> {
+    let bytes = std::fs::read(built).unwrap();
+    let mut head = 0x0723_0203u32.to_le_bytes().to_vec();
+    head.extend((1u32 << 16 | minor << 8).to_le_bytes());
+    let starts = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&head));
     starts.map(|i| module(&bytes[i..])).collect()
 }
 
@@ -217,7 +223,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("floats.vyrn", 0, 3, ""),
         ("arrays.vyrn", 4, 0, ""),
         ("sums.vyrn", 0, 5, ""),
-        ("kernels.vyrn", 148, 64, ""),
+        ("kernels.vyrn", 148, 73, ""),
         ("subnormals.vyrn", 0, 17, ""),
         ("records.vyrn", 5, 0, "error: array index 5 out of bounds"),
         (
@@ -463,6 +469,126 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
         ran += lanes;
     }
     println!("{ran} kernels");
+}
+
+/// Each program of `tests/scene` draws and reads its pixels, on a device with mesh shaders and
+/// integers of 64 bits and
+/// on one with neither. If the driver opens no device that draws, a kernel still runs.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
+    let dir = scratch("gpu-scene");
+    let real = loader(&dir, "plain_gpu.c");
+    let plain = [
+        ("LD_LIBRARY_PATH", dir.to_str().unwrap()),
+        ("REAL_VULKAN", &real),
+    ];
+    for (name, says) in [
+        ("shapes", "10 frames as they should be\n"),
+        ("kernels", "40 frames as they should be\n"),
+        ("layers", "0 pixels are wrong\n"),
+        (
+            "sparse",
+            "1: 0 pixels are wrong\n4096: 0 pixels are wrong\n4000: 0 pixels are wrong\n\
+             4096: 0 pixels are wrong\n5000000: 0 pixels are wrong\n",
+        ),
+        (
+            "pictures",
+            "a picture whose last row is short\n3 frames as they should be\n",
+        ),
+        (
+            "limits",
+            "4294967297 by 8: true\n8 by 4294967304: true\n1000000 by 1: true\n\
+             64 of 64 pixels are white\n",
+        ),
+        (
+            "patches",
+            "1: 0 of 4096 pixels are wrong\n2: 0 of 4096 pixels are wrong\n\
+             8: 0 of 4096 pixels are wrong\n64: 0 of 4096 pixels are wrong\n\
+             400: 0 pixels are bare\n",
+        ),
+    ] {
+        let src = program(&format!("../scene/{name}.vyrn"));
+        let exe = dir.join(format!("{name}-exe"));
+        let out = (vyrn().args(["build", "-o"]).args([&exe, &src]).output()).expect("vyrn build");
+        assert!(out.status.success(), "{}", norm(&out.stderr));
+        let run = |env: &[(&str, &str)]| {
+            let out = (Command::new(&exe).env("VYRN_GPU", &gpu::devices()[0].0))
+                .envs(env.iter().copied())
+                .output()
+                .expect("the program runs");
+            let why = match name {
+                "patches" => "a check of `corner` failed in a shader",
+                "sparse" => "a check of `size` failed in a shader",
+                "layers" => "the pipeline has 4 layers, and the pictures to draw into are 1",
+                _ => "",
+            };
+            let said = norm(&out.stderr);
+            assert!(
+                said.contains(why) && said.is_empty() == why.is_empty(),
+                "{said}"
+            );
+            norm(&out.stdout)
+        };
+        assert_eq!(run(&[]), says);
+        assert_eq!(run(&plain), says);
+        if name == "shapes" {
+            let refused = run(&[plain[0], plain[1], ("REFUSES_DRAWING", "1")]);
+            assert!(refused.contains("driver cannot draw"), "{refused}");
+            assert!(refused.ends_with("a kernel still runs\n"), "{refused}");
+        }
+        // Mesh shaders are of version 1.4. The validator refuses each of them, for a rule that the
+        // Khronos validation layer does not find broken.
+        let shaders = held(&exe, 3);
+        assert!(!shaders.is_empty(), "{name}");
+        for words in shaders {
+            validate(&dir, &words);
+        }
+    }
+}
+
+/// A draw the GPU cannot take stops the program with the reason: one past the largest count, one into
+/// a picture of another renderer, and one the GPU has no room for.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_draw_that_fails_stops_the_program_with_its_reason() {
+    let dir = scratch("gpu-draws");
+    let real = loader(&dir, "full_gpu.c");
+    let exe = dir.join("limits-exe");
+    let out = (vyrn().args(["build", "-o"]))
+        .args([&exe, &program("../scene/limits.vyrn")])
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let full = [
+        ("LD_LIBRARY_PATH", dir.to_str().unwrap()),
+        ("REAL_VULKAN", &real),
+        ("ALL_FULL", "1"),
+        ("FULL_AFTER", "20"),
+    ];
+    for (how, env, why) in [
+        (
+            "count",
+            &full[..0],
+            "a draw of 5000000000, and 4294967295 is the most",
+        ),
+        ("picture", &full[..0], "a picture of another renderer"),
+        (
+            "",
+            &full[..],
+            "a draw failed: the GPU has no memory left (vkAllocateDescriptorSets)",
+        ),
+    ] {
+        let out = (Command::new(&exe).arg(how))
+            .env("VYRN_GPU", &gpu::devices()[0].0)
+            .envs(env.iter().copied())
+            .output()
+            .expect("the program runs");
+        let said = norm(&out.stderr);
+        assert!(!out.status.success() && said.contains(why), "{how}: {said}");
+    }
 }
 
 /// The first device of a group takes all lanes, and gives every total, where the second has no
