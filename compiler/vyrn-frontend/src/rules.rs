@@ -716,6 +716,7 @@ rules! {
     AlternativeTypes { name, a, b }
         "`{name}` is {a} in one alternative and {b} in another, and the arm has one body: \
         write an arm for each";
+    PatternEmptyRange {} "this range holds no value: it ends before it starts";
     PatternUnreached {}
         "this pattern never runs: the patterns above it take every value it matches, and \
         `_` or a name does not stand for the variants a `match` leaves out";

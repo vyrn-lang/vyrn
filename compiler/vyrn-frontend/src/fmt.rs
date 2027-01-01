@@ -283,7 +283,9 @@ fn wants_space(
     if matches!(next, RParen | RBracket) {
         return false;
     }
-    if matches!(prev, Dot | ColonColon | DotDot) || matches!(next, Dot | ColonColon | DotDot) {
+    if matches!(prev, Dot | ColonColon | DotDot | DotDotEq)
+        || matches!(next, Dot | ColonColon | DotDot | DotDotEq)
+    {
         return false;
     }
     if matches!(next, Comma | Semi | Colon | Question) {

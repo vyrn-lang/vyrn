@@ -6537,6 +6537,7 @@ impl<'a> Checker<'a> {
                     return Err(match &f.why {
                         Why::Unbound(name) => cerr_at!(line, (col, end), PatternUnbound, name),
                         Why::Twice(name) => cerr_at!(line, (col, end), PatternNameTwice, name),
+                        Why::Empty => cerr_at!(line, (col, end), PatternEmptyRange),
                         Why::Unreached => cerr_at!(line, (col, end), PatternUnreached),
                         Why::Cases(count) => {
                             let limit = crate::patterns::CASES;
@@ -7363,12 +7364,12 @@ impl<'a> Checker<'a> {
             Type::Named(n) => self.decl(n),
             _ => None,
         };
-        let refused = |l: &&Literal| {
+        let refused = |l: &Literal| {
             let rule = decl.and_then(|d| crate::validate::constant_verdict(&l.expr(), d));
             !l.is_of(base) || rule.is_some_and(|(holds, _)| !holds)
         };
         match p {
-            Pattern::Literals(ls, at) => match ls.iter().find(refused) {
+            Pattern::Literals(ls, at) => match ls.iter().flat_map(Values::ends).find(refused) {
                 Some(l) => {
                     let (at, col) = at.start();
                     let at = if at == 0 { line } else { at };
