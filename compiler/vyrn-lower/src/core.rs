@@ -3017,8 +3017,13 @@ impl<'a> Builder<'a> {
             Ok(None) => return Ok(None),
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
         };
+        let first = self.body.names.len();
         for s in &p.prologue {
             self.stmt(s, out)?;
+        }
+        // A refusal names the site, not the line of the projection's own module.
+        for n in &mut self.body.names[first..] {
+            n.line = line;
         }
         // The yield is a borrow of the receiver (`-> read T`), so read it
         // through `Builder::place`: `Builder::rhs`'s field arm would take a
