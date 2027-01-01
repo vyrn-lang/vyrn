@@ -4111,8 +4111,8 @@ fn lower_body(
         b.ins(&Instruction::LocalGet(*own));
         b.ins(&cx.store(ty, 0));
     }
-    // A waiting frame's done exit frees it and returns its status; a suspension keeps every
-    // local in it and returns its address.
+    // A waiting frame's done exit frees it and returns its status; a suspension keeps the
+    // locals in it and returns its address.
     let status = resume.map(|r| {
         let status = b.addr_local();
         b.ins(&Instruction::LocalGet(b.base()))
@@ -4122,7 +4122,11 @@ fn lower_body(
             .ins(&Instruction::LocalSet(status))
             .ins(&Instruction::Br(1))
             .ins(&Instruction::End);
-        b.save_locals();
+        let parts = match (words, &sig.ret) {
+            (Some(first), Ret::Words(fl)) => first..first + fl.parts.len() as u32,
+            _ => 0..0,
+        };
+        b.save_locals(&held.into_iter().chain(parts).collect::<Vec<_>>());
         b.ins(&Instruction::LocalGet(b.base()))
             .ins(&Instruction::LocalSet(status))
             .ins(&Instruction::End);

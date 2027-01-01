@@ -988,8 +988,9 @@ The module's shape:
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
   into a frame that does not wait is a plain call, never suspended at. A
-  suspension saves every local into the frame (`Frame::save_locals`) and
-  returns. A resume restores them, and at each structured construct on the
+  suspension saves into the frame each local that the body may read before it
+  writes it (`Frame::save_locals`, `live::first_read`), or every local in a
+  debugger's module, and returns. A resume restores them, and at each structured construct on the
   path to the point a `br_table` enters the arm that holds it
   (`Fn_::resume_dispatch`), so no relooper exists. A cancelled callee sends
   the caller down the row's cancellation edge, then out with status 1
