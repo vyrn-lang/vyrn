@@ -827,6 +827,28 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0, hi: Int64 where value > lo 
     );
 }
 
+/// No program holds the records that only a generator reads (`prelude::gen_record`), and
+/// the kernel's model of a generator reads their fields, so a test of a length drops its check.
+#[test]
+fn a_generator_drops_a_check_of_a_record_only_it_reads() {
+    let src = "gen fn first(f: FnCode) -> Code {
+    if f.params.length == 1 {
+        let ty = f.params[0].ty
+        return vyrn\"takes(\\{ty})\"
+    }
+    return vyrn\"none\"
+}
+";
+    let (_dir, file) = program(src, "");
+    let why = vyrn().args(["why", "--goals"]).arg(&file).output().unwrap();
+    let out = norm(&why.stdout);
+    assert!(
+        out.contains("closed by auto: index check proved")
+            && out.contains("1 closed, 0 kept as checks"),
+        "{out}"
+    );
+}
+
 /// A quotient by a literal of `d >= 1` is at most `d - 1` (`facts::divided`),
 /// so the research's `goalQd` proves the read it bounds.
 #[test]
