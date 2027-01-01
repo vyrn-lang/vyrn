@@ -1,0 +1,3 @@
+a_host_function_may_call_an_export_that_writes_lent_state.vyrn:17:0: `names` is written here while `names` still reads out of it
+line 17: ... and `names` is read by `first(..)` again here
+  fix: `names.copy()` on line 17, so `names` is a value of its own

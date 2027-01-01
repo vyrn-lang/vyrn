@@ -627,8 +627,10 @@ fn taskEnd(id: Int64, st: Int32) {
     }
 }
 
-/// A task for the root the host is starting as `host`, which runs from here.
+/// A task for the root the host is starting as `host`, which runs from here. Returns the
+/// task that ran before: the host may start one while it answers a call of that task.
 fn taskBegin(root: Int32, host: Int64) -> Int64 {
+    let was = running
     started = started + 1
     enter(Run {
         id: started,
@@ -642,7 +644,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
         watch: 0,
     })
     running = started
-    return started
+    return was
 }
 
 /// A task `fork` starts with its root `root` over its block `block`, which
@@ -792,11 +794,13 @@ fn taskResult(result: Int64) {
     }
 }
 
-/// Ends the first step of task `id`, whose root answered `st`: 0 or 1 when it
-/// ended, else the frame it waits in. The tasks the step made ready run then,
-/// since the host may have nothing to wake them for.
-fn taskSettle(id: Int64, st: Int32) {
-    running = 0
+/// Ends the first step of the running task, whose root answered `st`: 0 or 1
+/// when it ended, else the frame it waits in. `was` runs again. The host may have
+/// nothing to wake the ready tasks for, and a call of the program may be in the
+/// middle of reading what they write, so a timer wakes them.
+fn taskSettle(was: Int64, st: Int32) {
+    let id = running
+    running = was
     if UInt32(st) < 2 {
         taskEnd(id, st)
     } else {
@@ -805,7 +809,14 @@ fn taskSettle(id: Int64, st: Int32) {
             runs[i].frame = st
         }
     }
-    drain()
+    if readyAt < ready.length {
+        fork nudge()
+    }
+}
+
+/// The host's next step, which runs the ready tasks.
+fn nudge() {
+    await hostSleep(0)
 }
 
 /// The running task ended: `main`'s end calls it before the exit. After a

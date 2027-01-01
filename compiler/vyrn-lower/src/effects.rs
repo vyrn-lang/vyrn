@@ -121,6 +121,8 @@ pub struct Judged<'a> {
     globals: &'a [&'a str],
     /// The frames a host import may call back.
     doors: &'a [usize],
+    /// The globals those store into before they wait.
+    restored: BTreeSet<vyrn_frontend::ast::Name>,
 }
 
 /// Where a judged frame comes from, for a refusal that names its lines.
@@ -206,6 +208,9 @@ impl Judged<'_> {
                             .flat_map(|j| self.own_stores[*j].iter().cloned())
                             .collect(),
                     ),
+                    Callee::Atom(a) if !stores_any(Some(*a)) && !a.has(Effect::Waits) => {
+                        (self.restored.clone(), self.restored.clone())
+                    }
                     _ => (all(), all()),
                 };
             if gs.is_empty() {
@@ -1092,16 +1097,22 @@ pub fn judge<'a>(
     for i in lanes(frames, &resolved, &callees) {
         solved[i].0 = solved[i].0.join(lane);
     }
-    let own_stores = solved.iter().map(|f| f.1.clone()).collect();
+    let mut own_stores: Vec<BTreeSet<_>> = solved.iter().map(|f| f.1.clone()).collect();
     let late = late(frames, &resolved, &callees);
     let reentered: BTreeSet<_> = (doors.iter())
         .flat_map(|d| solved[*d].3.iter().cloned())
         .collect();
-    for Fact(e, writes, _, uses) in &mut solved {
+    // A host's function may call an export, which runs to its end or its first wait.
+    let restored: BTreeSet<_> = (doors.iter())
+        .flat_map(|d| own_stores[*d].iter().cloned())
+        .collect();
+    for (Fact(e, writes, _, uses), own) in solved.iter_mut().zip(&mut own_stores) {
         if e.has(Effect::Waits) {
             writes.extend(globals.iter().map(|g| vyrn_frontend::ast::Name::from(*g)));
         }
         if e.has(Effect::Extern) {
+            writes.extend(restored.iter().cloned());
+            own.extend(restored.iter().cloned());
             uses.extend(reentered.iter().cloned());
         }
     }
@@ -1113,6 +1124,7 @@ pub fn judge<'a>(
             }
             Callee::Atom(a) => {
                 (stores_any(Some(*a)) || a.has(Effect::Waits)) && !globals.is_empty()
+                    || a.has(Effect::Extern) && !restored.is_empty()
             }
             Callee::Pure | Callee::Empty | Callee::Unknown => false,
         })
@@ -1134,6 +1146,7 @@ pub fn judge<'a>(
         late,
         globals,
         doors,
+        restored,
     }
 }
 

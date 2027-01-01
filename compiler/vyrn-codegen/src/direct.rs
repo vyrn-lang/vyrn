@@ -1080,7 +1080,7 @@ fn compile_linked(
         // wakes it through `__vyrn_wake`.
         match (queue, main_done) {
             (Some((_, begin, settle)), Some(done)) => {
-                let (task, code, st) = (
+                let (was, code, st) = (
                     b.local(ValType::I64),
                     b.local(ValType::I64),
                     b.local(ValType::I32),
@@ -1088,12 +1088,12 @@ fn compile_linked(
                 b.ins(&Instruction::I32Const(0))
                     .ins(&Instruction::I64Const(0))
                     .ins(&Instruction::Call(begin))
-                    .ins(&Instruction::LocalSet(task))
+                    .ins(&Instruction::LocalSet(was))
                     .ins(&Instruction::I32Const(0))
                     .ins(&Instruction::Call(main))
                     .ins(&Instruction::LocalSet(st))
                     .ins(&Instruction::LocalSet(code))
-                    .ins(&Instruction::LocalGet(task))
+                    .ins(&Instruction::LocalGet(was))
                     .ins(&Instruction::LocalGet(st))
                     .ins(&Instruction::Call(settle))
                     .ins(&Instruction::LocalGet(st))
@@ -1152,11 +1152,11 @@ fn compile_linked(
                 };
                 let root = roots.len() as i32 + i32::from(roots.is_empty());
                 let step = m.func(&takes, &[], &[], 0, |b| {
-                    let (task, st) = (b.local(ValType::I64), b.local(ValType::I32));
+                    let (was, st) = (b.local(ValType::I64), b.local(ValType::I32));
                     b.ins(&Instruction::I32Const(root))
                         .ins(&Instruction::LocalGet(0))
                         .ins(&Instruction::Call(begin))
-                        .ins(&Instruction::LocalSet(task));
+                        .ins(&Instruction::LocalSet(was));
                     for i in 1..takes.len() as u32 {
                         b.ins(&Instruction::LocalGet(i));
                     }
@@ -1170,7 +1170,7 @@ fn compile_linked(
                             .ins(&Instruction::LocalGet(st))
                             .ins(&Instruction::Call(done));
                     }
-                    b.ins(&Instruction::LocalGet(task))
+                    b.ins(&Instruction::LocalGet(was))
                         .ins(&Instruction::LocalGet(st))
                         .ins(&Instruction::Call(settle));
                 });

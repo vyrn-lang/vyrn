@@ -1482,7 +1482,7 @@ export contract Page {
 
 `extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. An extern has no `effects` clause: its effect is `extern`. The clock and entropy are `intrinsic fn` declarations in `std/time` and `std/random`, so only std reads them.
 
-`export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it.
+`export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it. The host may call it while it answers a call of an `extern fn`. So a call of an `extern fn` counts as a write of every module state that an export of the program writes before it first waits: what the caller still reads there needs a `.copy()`.
 
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool`, `String` and `Array<UInt8>`, which is a `Uint8Array` in JavaScript. Any other type is refused at the declaration.
 
