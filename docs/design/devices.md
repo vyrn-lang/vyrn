@@ -321,6 +321,20 @@ kernels whose time is in the table.
 `robustBufferAccess` is on: a module that reads past an array gets a value of the
 program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
 
+`scan`, `filter` and `sort` (`std/gpu/rearrange`) on the same T4 on 2027-01-01, over
+`Int32` elements that are on the device already, the best of 6 in milliseconds. `filter` keeps
+half of them. The CPU is one thread of that machine, with the same member of `Cpu`:
+
+| | T4, 1,000,000 | CPU | T4, 10,000,000 | CPU |
+|---|---|---|---|---|
+| `scan` | 1.2 | 4.6 | 15.4 | 46.8 |
+| `filter` | 1.1 | 1.7 | 7.4 | 20.0 |
+| `sort` | 8.3 | 84.1 | 62.0 | 1,029.0 |
+
+A `Cpu` also keeps the runs of `scan`; a plain loop over 10,000,000 elements takes 24 ms. So one
+`scan` or `filter` alone is not worth sending an array for. The first call on a device takes up
+to 110 ms, in which the driver compiles the kernels.
+
 ## What the language has, and lacks
 
 Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes

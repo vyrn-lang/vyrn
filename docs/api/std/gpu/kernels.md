@@ -5,7 +5,7 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn scan(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>; fn filter(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>; fn sort(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>; fn lanes(self, n: Int64) -> Turns }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
@@ -41,6 +41,21 @@ elements. The CPU's threads, and a group of devices, are done when it returns.
 ### `fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
 `reduce` of an array on the device, which stays there.
+
+### `fn scan(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>`
+
+The running folds of `xs` by `f`: element `i` of the answer is `xs[0]` to `xs[i]`
+folded. Where `f` rounds, each device still gives one answer: a run of 64 elements
+folds from its first, and the answers of the runs before it are scanned the same way.
+
+### `fn filter(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>`
+
+The elements of `xs` that `f` holds for, in order.
+
+### `fn sort(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>`
+
+The elements of `xs` in the order `O` of `std/sorting`, such as `Asc<Person, age>`.
+Two that tie stay in the order they had.
 
 ### `fn lanes(self, n: Int64) -> Turns`
 
@@ -124,8 +139,9 @@ type DeviceArray<T> = { xs: Array<T> }
 ```
 
 An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
-`await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
-changes, so where its elements are shows in the time alone.
+`await a.get(i)` brings one element back and `await a.toArray()` all of them. The
+turns of a `parallel` loop may write their own elements of it, and on its device these
+stay there too. Where its elements are shows in the time alone.
 
 ## DeviceArray.get
 
