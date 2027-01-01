@@ -1,0 +1,66 @@
+# The release build of `vyrn` on Windows, its suite and its times. This branch only tries them
+# and never lands.
+name: vyrn.exe as the release builds it
+
+on:
+  push:
+    branches: [try-windows-libraries]
+
+permissions:
+  contents: read
+concurrency:
+  group: try-windows-libraries
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -C strip=symbols -C target-feature=+crt-static
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build as release.yml does
+        working-directory: compiler
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --quiet --profile dist --locked -p vyrn-cli --target ${{ matrix.target }}
+      - name: What it loads at its start, and a prompt
+        run: |
+          exe=compiler/target/${{ matrix.target }}/dist/vyrn.exe
+          llvm=$(ls -d "/c/Program Files/LLVM/bin" 2>/dev/null || true)
+          "$llvm/llvm-readobj" --coff-imports "$exe" > imports.txt || true
+          grep -E "^(Import|DelayImport)|Name: .*\.(dll|DLL)" imports.txt || true
+          "$exe" check examples/nbody.vyrn
+          "$exe" test site/guide/tests.vyrn
+          printf 'let a = 20\na + 22\n"ab" =~ "a."\n' | "$exe" repl
+      - name: Times against Bun
+        if: always()
+        continue-on-error: true
+        run: |
+          npm install --global bun@1.5.0
+          git fetch --depth 1 origin main-page-build-and-tools
+          git checkout FETCH_HEAD -- bench/harness/tools.py bench/harness/tests
+          export VYRN="$PWD/compiler/target/${{ matrix.target }}/dist/vyrn.exe"
+          for i in 1 2; do python bench/harness/tools.py --only check,format,test --rounds 20 --out times-$i.json; done
+      - name: The suite, with the same flags
+        if: always()
+        working-directory: compiler
+        run: |
+          cargo build --quiet --release --locked -p vyrn-cli
+          sh ../scripts/ci/nextest.sh release run --no-fail-fast --status-level fail --final-status-level slow
