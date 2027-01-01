@@ -8,7 +8,7 @@ fn link(to: String, text: Array<Html>) -> Html {
 }
 
 fn show() {
-    let content: Array<Html> = tAccept(text -> link("/terms", text))
+    let content: Array<Html> = tAccept(terms: text -> link("/terms", text))
     print(toHtmlString(el("p", [], content)))
     print(tAcceptText())
 }
