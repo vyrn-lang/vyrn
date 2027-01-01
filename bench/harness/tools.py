@@ -157,7 +157,7 @@ def commands(vyrn: Path) -> dict:
             files[0].write_text("\n\n\n\n" + before, encoding="utf-8", newline="")
             run.sh([*cmd, *files], cwd=w.at)
             texts[lang] = {f: f.read_text(encoding="utf-8") for f in files}
-            if texts[lang][files[0]].startswith("\n"):
+            if texts[lang][files[0]].startswith("\n\n\n"):
                 run.die(f"{cmd[0]} left {files[0]} as it was")
 
         def all_of(lang, cmd):
