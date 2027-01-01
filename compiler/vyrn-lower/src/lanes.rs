@@ -944,7 +944,8 @@ pub(crate) fn joins(b: &Body, body: &[St]) -> BTreeSet<Name> {
     };
     let (every, within) = (uses(&b.stmts), uses(body));
     let bound = bound(&b.stmts);
-    let made = |n: &Name| b.names[n.index()].source.starts_with('@') && !bound.contains(n);
+    let given = |n: &Name| bound.contains(n) || b.params.contains(n);
+    let made = |n: &Name| b.names[n.index()].source.starts_with('@') && !given(n);
     (within.into_iter())
         .filter(|(n, k)| made(n) && every.get(n) == Some(k))
         .map(|(n, _)| n)

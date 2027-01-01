@@ -220,9 +220,6 @@ impl<'p> Fn_<'_, 'p> {
                 said_file(body)
             ));
         }
-        if !self.fn_binds.is_empty() {
-            return here("the function it is in takes a function");
-        }
         let Some(mut out) = vyrn_lower::lanes::outline(body, lanes) else {
             return here("it reads module state, or an element borrowed before it");
         };
