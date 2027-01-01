@@ -215,7 +215,7 @@ HomePage {
                     Try {
                         label: "Editor",
                         code: Marked { marked: "adults.vyrn" },
-                        note: "",
+                        note: "Point at a mark to read why it is there.",
                         drawing: Bare {},
                     },
                     Try {

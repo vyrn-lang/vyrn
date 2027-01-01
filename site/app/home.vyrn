@@ -12,7 +12,6 @@ import { metaOf, stripTags } from "./meta"
 import { staticHref } from "std/static"
 import { Tab } from "std/components"
 import { Markup, TrustedMarkup } from "std/html"
-import { fromJson } from "std/json"
 import { max } from "std/math"
 import { parseInt64 } from "std/num"
 import { isSome } from "std/option"
@@ -34,7 +33,7 @@ export fn panelOf(shown: Shown) -> Panel {
     return match shown {
         Written(file) => Panel {
             file: file.copy(),
-            code: TrustedMarkup(String.join(homeLines(file), "\n")),
+            code: if file.endsWith(".syntax") { codeMarkup("syntax", plain(String.join(homeLines(file), "\n"))) } else { TrustedMarkup(String.join(homeLines(file), "\n")) },
             mark: TrustedMarkup(if homeRefused(file) { errorMark(homeLines(file), homeSays(file)) } else { "" }),
             says: TrustedMarkup(said(homeSays(file))),
             refused: homeRefused(file),
@@ -76,7 +75,10 @@ export type Stand = { export at: Int64, export by: Int64, export col: Int64, exp
 export fn stepsOf(shown: Shown) -> Array<Stand> {
     return match shown {
         Played(file, moves, steps) => standsIn(homeLines(file), steps),
-        _ => [],
+        Written(file) => [],
+        Marked(file) => [],
+        Booked(id) => [],
+        Typed(typed, program) => [],
     }
 }
 
@@ -195,7 +197,7 @@ fn lineAt(lines: Array<String>, start: String) -> Int64 {
 }
 
 fn plain(line: String) -> String {
-    return stripTags(line).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+    return stripTags(line).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 }
 
 /// A wave under the word that `says`, a message such as `age.vyrn:4:19: ..`, points at. The

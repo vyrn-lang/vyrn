@@ -6,16 +6,86 @@ function untilUsed(root, stop) {
   for (const kind of ["pointerdown", "keydown", "focusin"]) root.addEventListener(kind, stop, { once: true });
 }
 
-// Opens the tabs one after another, once.
-function walk(root) {
-  const tabs = $$('[role="tab"]', root);
+// Runs a program step by step: the line it stands at, the tag that moves along its lines,
+// and what it printed so far. A step is an item of the list of notes.
+function player(pane, onView) {
+  const box = $(".player", pane);
+  const steps = $$("li", box);
+  const line = $(".at", pane);
+  const tag = $(".tag", pane);
+  const printed = $$(".out .ol", pane);
+  const [go, next] = $$("button", box);
   let at = 0;
-  const timer = setInterval(() => {
-    at += 1;
-    if (!root.isConnected || at >= tabs.length) return clearInterval(timer);
-    tabs[at].click();
-  }, 2200);
-  untilUsed(root, () => clearInterval(timer));
+  let timer = 0;
+  const show = (to) => {
+    at = to;
+    const now = steps[at];
+    steps.forEach((s, i) => s.toggleAttribute("data-now", i === at));
+    line.style.setProperty("--at", now.dataset.at);
+    tag.classList.toggle("gone", !now.dataset.tag);
+    // A tag that goes keeps its last words and place.
+    if (now.dataset.tag) {
+      tag.textContent = now.dataset.tag;
+      tag.style.setProperty("--at", now.dataset.by);
+      tag.style.setProperty("--col", now.dataset.col);
+    }
+    printed.forEach((p, i) => p.classList.toggle("later", i >= Number(now.dataset.printed)));
+  };
+  const stop = () => {
+    clearInterval(timer);
+    timer = 0;
+    go.textContent = "Run";
+  };
+  const run = () => {
+    show(0);
+    go.textContent = "Stop";
+    timer = setInterval(() => {
+      if (!pane.isConnected || at + 1 >= steps.length) return stop();
+      show(at + 1);
+    }, 1700);
+  };
+  go.addEventListener("click", () => (timer ? stop() : run()));
+  next.addEventListener("click", () => {
+    stop();
+    show((at + 1) % steps.length);
+  });
+  show(0);
+  // A closed tab has its place on the page too, so it waits until it is opened.
+  onView(box, (animate) => {
+    if (!animate) return;
+    const open = () => pane.dataset.state === "active";
+    if (open()) return run();
+    const opened = new MutationObserver(() => {
+      if (!open()) return;
+      opened.disconnect();
+      run();
+    });
+    opened.observe(pane, { attributeFilter: ["data-state"] });
+  });
+}
+
+// A mark in the code shows its reason under it. Until a reader points at one, each has a turn.
+function tips(plate, onView) {
+  const marks = $$(".glyph", plate);
+  const reasons = $$(".tips p", plate);
+  const show = (at) => {
+    marks.forEach((m, i) => m.toggleAttribute("data-now", i === at));
+    reasons.forEach((r, i) => r.toggleAttribute("data-now", i === at));
+  };
+  marks.forEach((m, i) => {
+    for (const kind of ["pointerenter", "focus", "click"]) m.addEventListener(kind, () => show(i));
+  });
+  show(0);
+  onView(plate, (animate) => {
+    if (!animate) return;
+    let at = 0;
+    const timer = setInterval(() => {
+      at += 1;
+      if (!plate.isConnected || at >= marks.length) return clearInterval(timer);
+      show(at);
+    }, 1700);
+    for (const kind of ["pointerover", "focusin"]) plate.addEventListener(kind, () => clearInterval(timer), { once: true });
+  });
 }
 
 // The recorded refusal is for one number. Each number under the rule's gets the same
@@ -61,11 +131,9 @@ function ageBox(root, onView) {
 
 export function homeWidgets(root, onView) {
   for (const box of $$("[data-age]", root)) ageBox(box, onView);
+  for (const box of $$(".player", root)) player(box.closest('[role="tabpanel"]'), onView);
+  for (const box of $$(".tips", root)) tips(box.closest(".plate"), onView);
   for (const stage of $$(".stage", root)) {
-    onView(stage, (animate) => {
-      if (!animate) return;
-      stage.classList.add("seen");
-      for (const tabs of $$('[data-walk="true"]', stage)) walk(tabs);
-    });
+    onView(stage, (animate) => { if (animate) stage.classList.add("seen"); });
   }
 }

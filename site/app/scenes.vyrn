@@ -66,7 +66,7 @@ fn figuresHtml(figures: Array<Figure>) -> String {
 fn boardHtml(effects: Array<Line>, lit: Array<Line>) -> String {
     let mut out = "<div class=\"board\" aria-hidden=\"true\">"
     for effect in effects {
-        let on = if lit.contains(effect) { " class=\"on\"" } else { "" }
+        let on = if lit.includes(effect) { " class=\"on\"" } else { "" }
         out = out + "<span\{on}><i></i>\{escapeHtml(effect)}</span>"
     }
     return out + "</div>"
