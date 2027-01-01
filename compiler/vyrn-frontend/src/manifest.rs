@@ -1235,6 +1235,9 @@ fn prune_builds(root: &Path, own: &Path) {
 
 /// Reads this build's cached entry under `key`.
 pub fn gen_cache_get(key: &str) -> Option<String> {
+    if crate::pack::holds(key) {
+        return crate::pack::get(key);
+    }
     std::fs::read_to_string(gen_build_dir().join(key)).ok()
 }
 
@@ -1244,6 +1247,9 @@ pub fn gen_cache_put(key: &str, value: &str) {
     let dir = gen_build_dir();
     let _ = std::fs::create_dir_all(dir);
     let _ = write_whole(&dir.join(key), value.as_bytes());
+    if crate::pack::holds(key) {
+        crate::pack::keep(key, value);
+    }
 }
 
 /// Writes `bytes` to `path` so that a concurrent reader sees the old file or
