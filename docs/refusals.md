@@ -3478,6 +3478,14 @@ line {here}: ... and `{s}` is {what} again here
 
 [Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
+## StateCaptured
+
+`{place}` {written} while the function given to {by} still reads it at line {here}
+
+- Fix: copy it to a name of its own before this line, `let own = {place}.copy()`, and read `own` in the function
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_called_after_a_wait_reads_no_module_state.vyrn)
+
 ## OperandChanged
 
 `{s}` is {what} here, but a later part of the same expression changes it first
