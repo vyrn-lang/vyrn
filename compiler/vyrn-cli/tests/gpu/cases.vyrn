@@ -1,0 +1,124 @@
+// Unions, `Option` and `Result` as the elements, the captures and the values of a kernel.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+
+type Hit = { at: Int64, id: Int64 }
+type Dark = {}
+type Light = Hit | Dark
+type Empty = {}
+type Wall = { n: Int32 }
+type Door = { open: Bool, width: Float32 }
+type Cell = Empty | Wall | Door | Hit
+type Small = Empty | Wall
+type Tag = Empty | Dark
+type Lamp = { level: Int32, cell: Cell, last: Option<Int32>, tag: Tag }
+
+fn small(i: Int64) -> Small {
+    return if i % 2 == 0 { Empty {} } else { Wall { n: Int32(i) } }
+}
+
+fn step(c: Cell, i: Int64) -> Cell {
+    return match c {
+        Empty => small(i),
+        Wall { n } => if n > 5 { Door { open: n % 2 == 0, width: Float32(i) } } else { Empty {} },
+        Door { open, width } => if open { Hit { at: i, id: 7 } } else { Wall { n: Int32(width) } },
+        Hit { at, id } => if at > 4 { Empty {} } else { Door { open: true, width: 1.5 } },
+    }
+}
+
+fn weight(c: Cell) -> Int64 {
+    return match c {
+        Empty => 0,
+        Wall { n } => Int64(n),
+        Door { open, width } => (if open { 100 } else { 200 }) + Int64(width * 2.0),
+        Hit { at, id } => at * 1000 + id,
+    }
+}
+
+fn bump(c: modify Cell, i: Int64) {
+    c = step(c, i)
+}
+
+fn light(i: Int64) -> Light {
+    if i % 4 == 0 {
+        return Dark {}
+    }
+    return Hit { at: i, id: -i }
+}
+
+fn half(i: Int64) -> Result<Int32, Bool> {
+    if i % 2 == 1 {
+        return Err(i > 4)
+    }
+    return Ok(Int32(i / 2))
+}
+
+fn twice(i: Int64) -> Result<Int32, Bool> {
+    let h = half(i)?
+    return Ok(h * 10)
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open<Float32>() ?? Cpu.threads()
+    let base: Cell = Door { open: true, width: 2.5 }
+    let maybe: Option<Int32> = Some(-4)
+    let none: Option<Int32> = None
+    let cells = await dev.fill(
+        12,
+        i -> if i % 2 == 0 { step(base, i) } else { step(small(i), i + 3) },
+    )
+    let lamps = await dev.fill(12, i -> {
+        let last: Option<Int32> = if i % 3 == 0 { None } else { Some(Int32(-i)) }
+        let tag: Tag = if i % 2 == 0 { Empty {} } else { Dark {} }
+        return Lamp {
+            level: Int32(i) + (maybe ?? 0) + (none ?? 50),
+            cell: step(cells[i], i),
+            last: last,
+            tag: tag,
+        }
+    })
+    let kept = await dev.keep(12, i -> {
+        let mut c = lamps[i].cell
+        bump(c, i)
+        return c
+    })
+    let sums = await dev.fill(
+        12,
+        i -> weight(kept[i]) + weight(lamps[i].cell) + Int64(lamps[i].last ?? 9),
+    )
+    for i in 0..12 {
+        print("\{weight(cells[i])} \{lamps[i].level} \{sums[i]} \{lamps[i].tag == Empty {}}")
+    }
+    let lights = await dev.fill(8, i -> match light(i) {
+        Hit { at, id } => at - id,
+        Dark => -1,
+    })
+    let all = await dev.fill(8, i -> light(i))
+    let t = await dev.fill(8, i -> twice(i))
+    let eq = await dev.fill(8, i -> light(i) == light(5) || half(i) == half(2))
+    for i in 0..8 {
+        let x = match t[i] {
+            Ok(v) => Int64(v),
+            Err(b) => if b { -1 } else { -2 },
+        }
+        let y = match all[i] {
+            Hit { at, id } => at * 2 + id,
+            Dark => 99,
+        }
+        print("\{lights[i]} \{y} \{x} \{eq[i]}")
+    }
+    let some = await dev.fill(8, i -> {
+        let mut best: Option<Int64> = None
+        for k in 0..i {
+            if k * k % 5 == 1 {
+                best = Some(k)
+            }
+        }
+        return best
+    })
+    for s in some {
+        print("\{s ?? -9}")
+    }
+    return 0
+}

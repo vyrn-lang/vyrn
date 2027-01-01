@@ -837,6 +837,54 @@ pub fn leaves(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<St
         .collect()
 }
 
+/// The field of a union that says which case it is, and the one of its word `k`, in a path of
+/// [`cells`]. No field of a program starts with `@`.
+pub const CASE: &str = "@case";
+pub fn word(k: usize) -> String {
+    format!("@{k}")
+}
+
+/// Which `Int64` of a union the field `name` of it is: its case, or a word.
+pub fn cell_of(name: &str) -> Option<usize> {
+    match name {
+        CASE => Some(0),
+        _ => name.strip_prefix('@')?.parse().ok().map(|k: usize| k + 1),
+    }
+}
+
+/// [`leaves`] of a `ty` in memory, where a union is its case and then its words, each an `Int64`.
+/// One with a payload in a box of its own is one leaf.
+pub fn cells(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
+    (leaves(ty, types).into_iter())
+        .flat_map(|(path, leaf)| match words(&leaf, types) {
+            None => vec![(path, leaf)],
+            Some(n) => std::iter::once(CASE.to_string())
+                .chain((0..n).map(word))
+                .map(|f| ([&path[..], &[f]].concat(), Type::Int))
+                .collect(),
+        })
+        .collect()
+}
+
+/// How many words the payloads of the union `ty` take; `None` where it is none, or one of
+/// them has a box.
+fn words(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Option<usize> {
+    use vyrn_frontend::layout::{payload_boxed, payload_words};
+    let Type::Enum(cases) = vyrn_frontend::types::resolve(ty, types) else {
+        return None;
+    };
+    let held = |t: &Type| vyrn_frontend::types::resolve(t, types);
+    let boxed = |t: &Type| {
+        t.is_string() || payload_boxed(t, types) || matches!(held(t), Type::Fn(..) | Type::Lazy(_))
+    };
+    (!cases.iter().any(|c| c.payload.iter().any(boxed))).then(|| {
+        let taken = |c: &vyrn_frontend::ast::EnumVariant| {
+            c.payload.iter().map(|t| payload_words(t, types)).sum()
+        };
+        cases.iter().map(taken).max().unwrap_or(0)
+    })
+}
+
 /// The form of the frame `b` of row `id` by its own types, the names in order
 /// and then the result, or the first whose type no kernel holds.
 fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, Unfit> {
@@ -854,7 +902,7 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
     };
     // A record of numbers alone: an element, or a result.
     let numbers = |t: &Type| {
-        (leaves(t, decls).iter()).try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&scalar(leaf)?)))
+        (cells(t, decls).iter()).try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&scalar(leaf)?)))
     };
     let mut form = Form::Native;
     for (i, info) in b.names.iter().enumerate() {
@@ -863,7 +911,7 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
             !matches!(&info.borrow_kind, Some(BorrowKind::Param { cap, .. }) if *cap != "read");
         // An array is a borrow or a parameter, alone or in a record.
         let lent = info.borrow || b.params.iter().any(|p| p.index() == i);
-        let kind = leaves(&ty, decls)
+        let kind = cells(&ty, decls)
             .iter()
             .try_fold(Form::Native, |f, (_, leaf)| {
                 let leaf = resolve(leaf);

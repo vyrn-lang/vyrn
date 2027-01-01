@@ -358,9 +358,12 @@ a lambda:
 
 ## Open
 
-- A union, an `Option` or an array of fixed size as an element or a result. A kernel holds
-  integers, `Bool`, `Float32`, records of them and `read` arrays of either, and `vyrn check`
-  refuses any other function by its calls and line.
+- An array of fixed size in a kernel, and a union whose payload has a box of its own, such as
+  an `Option` of a record that is not two `Int64`. A kernel holds integers, `Bool`, `Float32`,
+  records and unions of them and `read` arrays of these, and `vyrn check` refuses any other
+  function by its calls and line. In memory a union is the number of its case and then its
+  words, as on the CPU. In a kernel it is that number and the payloads of each case, so a
+  `match` reads its own and converts nothing.
 
 ## Not built
 

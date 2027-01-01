@@ -10,11 +10,11 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use vyrn_frontend::ast::{
-    BinOp, Capability, Expr, FnId, Function, Id, Program, Type, TypeDecl, UnOp,
+    BinOp, Capability, EnumVariant, Expr, FnId, Function, Id, Program, Type, TypeDecl, UnOp,
 };
 use vyrn_frontend::core::check::{Atom, Check, Guard, Raises, Side};
 use vyrn_frontend::core::{
-    rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Val,
+    rows, Arg, Arm, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Test, Val,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::gen::Untranslated;
@@ -38,6 +38,12 @@ pub enum Kind {
 
 /// `Int64`, which counts elements and turns.
 const PLAIN: Kind = Kind::Int(Num::PLAIN);
+
+/// The bits of a `Float32`.
+const BITS: Kind = Kind::Int(Num {
+    bits: 32,
+    signed: false,
+});
 
 /// A number an element of an array holds: the fields to it, and its bytes from the element's
 /// first.
@@ -447,6 +453,19 @@ struct Reading {
     line: usize,
 }
 
+/// A scalar or an array a value holds, below the fields `path`. In a union it is a part of the
+/// payload of one case, and `case` says which: the case and the word of the union it takes.
+struct Leaf {
+    path: Vec<String>,
+    ty: Type,
+    case: Option<(usize, usize)>,
+}
+
+/// The field of a union that payload `i` of its case `name` is.
+fn payload(name: &str, i: usize) -> String {
+    format!("@{name}.{i}")
+}
+
 /// What a place is.
 enum Spot {
     Held(Held),
@@ -460,7 +479,7 @@ enum Held {
     Value(usize),
     /// The array it borrows, by its number in the function.
     Array(usize),
-    /// The record it borrows: what each of its [`verdict::leaves`] is.
+    /// The record or union it borrows: what each of its [`Writer::leaves`] is.
     Record(Vec<(Vec<String>, Held)>),
 }
 
@@ -628,7 +647,7 @@ impl<'p> Writer<'p> {
     }
 
     /// Adds the parts of `ty`, which stands `at` bytes into an element below the fields `path`,
-    /// in the order of [`verdict::leaves`].
+    /// in the order of [`verdict::cells`].
     fn parts(
         &self,
         ty: &Type,
@@ -638,6 +657,16 @@ impl<'p> Writer<'p> {
     ) -> Result<(), String> {
         let types = self.world.ownership.proto.types();
         let Some(fields) = vyrn_frontend::types::record_fields(ty, types) else {
+            // The case of a union and its words, one after another.
+            let cells = verdict::cells(ty, types);
+            if cells.iter().any(|(cell, _)| !cell.is_empty()) {
+                out.extend((0..).zip(cells).map(|(k, (cell, _))| Part {
+                    path: [&path[..], &cell].concat(),
+                    kind: PLAIN,
+                    at: at + 8 * k,
+                }));
+                return Ok(());
+            }
             out.push(Part {
                 path: path.clone(),
                 kind: self.kind(ty)?,
@@ -654,25 +683,85 @@ impl<'p> Writer<'p> {
         Ok(())
     }
 
-    /// [`verdict::leaves`] of `ty`.
-    fn leaves(&self, ty: &Type) -> Vec<(Vec<String>, Type)> {
-        verdict::leaves(ty, self.world.ownership.proto.types())
+    /// The cases of the union `ty`, in the order of their numbers; `None` where it is none.
+    fn cases(&self, ty: &Type) -> Option<Vec<EnumVariant>> {
+        match vyrn_frontend::types::resolve(ty, self.world.ownership.proto.types()) {
+            Type::Enum(cases) => Some(cases),
+            _ => None,
+        }
     }
 
-    /// The values `body` answers, one for each leaf of its result.
-    fn results(&self, body: &Body) -> Result<Vec<Kind>, String> {
-        let id = body.id.ok_or("a frame with no row")?;
-        let ty = match self.returns.get(&id) {
-            Some(ty) => ty.clone(),
-            None => verdict::result(self.program, self.world, id).ok_or("a result with no type")?,
-        };
-        match ty {
-            Type::Unit => Ok(Vec::new()),
-            ty => (self.leaves(&ty).iter())
-                .map(|(_, leaf)| self.kind(leaf))
-                .collect::<Result<_, _>>()
-                .map_err(|why| why.replacen("a ", "a result of ", 1)),
+    /// Each scalar and array a value of `ty` holds, in memory order. A union holds the number of
+    /// its case and the payloads of every case, of which a kernel reads that one's.
+    fn leaves(&self, ty: &Type) -> Vec<Leaf> {
+        let types = self.world.ownership.proto.types();
+        let mut out = Vec::new();
+        for (path, leaf) in verdict::leaves(ty, types) {
+            let below = |f: String| [&path[..], &[f]].concat();
+            let Some(cases) = self.cases(&leaf) else {
+                let case = None;
+                out.push(Leaf {
+                    path,
+                    ty: leaf,
+                    case,
+                });
+                continue;
+            };
+            out.push(Leaf {
+                path: below(verdict::CASE.into()),
+                ty: Type::Int,
+                case: None,
+            });
+            for (n, case) in cases.iter().enumerate() {
+                let mut word = 0;
+                for (i, ty) in case.payload.iter().enumerate() {
+                    let words = layout::payload_words(ty, types);
+                    // A payload of two words is a record of two `Int64`, and any other record has
+                    // a box, which no kernel reads.
+                    let held = match words {
+                        2 => verdict::leaves(ty, types),
+                        _ => vec![(Vec::new(), ty.clone())],
+                    };
+                    for (k, (inside, ty)) in held.into_iter().enumerate() {
+                        if ty != Type::Unit {
+                            let mut path = below(payload(&case.name, i));
+                            path.extend(inside);
+                            let case = Some((n, word + k));
+                            out.push(Leaf { path, ty, case });
+                        }
+                    }
+                    word += words;
+                }
+            }
         }
+        out
+    }
+
+    /// The kind of each of the leaves of `ty`.
+    fn kinds(&self, ty: &Type) -> Result<Vec<Kind>, String> {
+        self.leaves(ty).iter().map(|l| self.kind(&l.ty)).collect()
+    }
+
+    /// What `body` answers.
+    fn answers(&self, body: &Body) -> Result<Type, String> {
+        let id = body.id.ok_or("a frame with no row")?;
+        match self.returns.get(&id) {
+            Some(ty) => Ok(ty.clone()),
+            None => {
+                verdict::result(self.program, self.world, id).ok_or("a result with no type".into())
+            }
+        }
+    }
+
+    /// The values `body` answers, one for each leaf of its result, or for each cell in memory of
+    /// what a `host` reads.
+    fn results(&self, body: &Body, host: bool) -> Result<Vec<Kind>, String> {
+        let kinds = match self.answers(body)? {
+            Type::Unit => Ok(Vec::new()),
+            ty if host => (self.element_of(&ty)).map(|e| e.parts.iter().map(|p| p.kind).collect()),
+            ty => self.kinds(&ty),
+        };
+        kinds.map_err(|why| why.replacen("a ", "a result of ", 1))
     }
 
     /// What `body` assumes of its arguments, which a caller proves or a check row at the call
@@ -711,7 +800,7 @@ impl<'p> Writer<'p> {
 
     /// The entry that runs `body`.
     fn entry(&mut self, body: &Body, targets: &[Target], written: &[bool]) -> Result<(), String> {
-        if written.is_empty() && self.results(body)?.is_empty() {
+        if written.is_empty() && self.results(body, false)?.is_empty() {
             // A record with no field holds nothing, and says so.
             let ty = body.id.and_then(|id| self.returns.get(&id));
             let why = ty
@@ -723,7 +812,7 @@ impl<'p> Writer<'p> {
         }
         let mut arrays = Vec::new();
         for (i, p) in body.params.iter().enumerate() {
-            for (_, ty) in self.leaves(&body.names[p.index()].ty) {
+            for Leaf { ty, .. } in self.leaves(&body.names[p.index()].ty) {
                 arrays.extend(self.element(&ty)?.map(|element| Array {
                     element,
                     written: written.get(i) == Some(&true),
@@ -731,7 +820,8 @@ impl<'p> Writer<'p> {
                 }));
             }
         }
-        self.function(body, targets, &arrays, written).map(drop)
+        self.function(body, targets, &arrays, written, true)
+            .map(drop)
     }
 
     /// Reads the loop `body` as [`turns`] says.
@@ -777,7 +867,7 @@ impl<'p> Writer<'p> {
             if self.text(&info.ty) {
                 continue;
             }
-            for (path, ty) in self.leaves(&info.ty) {
+            for (path, ty) in verdict::cells(&info.ty, self.world.ownership.proto.types()) {
                 let mut whole = at.clone();
                 whole.1.extend(path.iter().cloned());
                 let element = self.element(&ty).map_err(|why| {
@@ -824,7 +914,7 @@ impl<'p> Writer<'p> {
         }
         entry.params.push(Param::Value(turn));
         self.out.push(entry);
-        let callee = self.function(body, &[], &arrays, &[])?;
+        let callee = self.function(body, &[], &arrays, &[], true)?;
         self.out[0].rows.push(Row {
             line: 0,
             does: Step::Call(callee, Vec::new(), args),
@@ -833,13 +923,15 @@ impl<'p> Writer<'p> {
     }
 
     /// The function of `body` whose array parameters are `arrays`, in order. Each parameter
-    /// `modified` marks is the caller's value.
+    /// `modified` marks is the caller's value. A `host` gives its arguments and takes its result
+    /// as memory holds them.
     fn function(
         &mut self,
         body: &Body,
         targets: &[Target],
         arrays: &[Array],
         modified: &[bool],
+        host: bool,
     ) -> Result<usize, String> {
         let of = body.id.ok_or("a frame with no row")?;
         if (self.path.iter()).any(|p| p.of == of && p.targets == targets) {
@@ -860,7 +952,7 @@ impl<'p> Writer<'p> {
         self.out.push(Func {
             name: said(body, &body.name),
             file: body.file.as_deref().map(str::to_string),
-            results: self.results(body)?,
+            results: self.results(body, host)?,
             ..Func::default()
         });
         self.made.push((key, at));
@@ -870,6 +962,8 @@ impl<'p> Writer<'p> {
             arrays: arrays.to_vec(),
             loops: Vec::new(),
             says: None,
+            answers: self.answers(body)?,
+            host,
             body,
             w: self,
         };
@@ -880,7 +974,14 @@ impl<'p> Writer<'p> {
                 continue;
             }
             let mut held = Vec::new();
-            for (path, ty) in f.w.leaves(&body.names[p.index()].ty) {
+            let whole = &body.names[p.index()].ty;
+            let given = match host {
+                true => verdict::cells(whole, f.w.world.ownership.proto.types()),
+                false => (f.w.leaves(whole).into_iter())
+                    .map(|l| (l.path, l.ty))
+                    .collect(),
+            };
+            for (path, ty) in given {
                 if f.w.element(&ty)?.is_some() {
                     let n = next.next().ok_or("an array parameter with no array")?;
                     let Array {
@@ -896,6 +997,9 @@ impl<'p> Writer<'p> {
                     false => Param::Value(v),
                 });
                 held.push((path, Held::Value(v)));
+            }
+            if host {
+                held = f.unpacked(held, whole)?;
             }
             f.held[p.index()] = Some(Held::of(held));
         }
@@ -922,6 +1026,9 @@ struct Frame<'w, 'p, 'b> {
     loops: Vec<bool>,
     /// What the `panic` prints whose trap is the next row.
     says: Option<Says>,
+    /// The type of its result, and whether a host takes it and gives the arguments.
+    answers: Type,
+    host: bool,
 }
 
 type Bin = BinOp;
@@ -1126,9 +1233,7 @@ impl<'b> Frame<'_, '_, 'b> {
         {
             return Ok(None);
         }
-        let kinds = (self.w.leaves(&Type::Named(callee.clone().into())).iter())
-            .map(|(_, leaf)| self.w.kind(leaf))
-            .collect::<Result<Vec<_>, _>>()?;
+        let ty = Type::Named(callee.clone().into());
         let stated = vyrn_frontend::core::check::scalar_arg(rhs, types).is_some()
             || rhs.checks_rule(&self.body.names).is_some();
         if matches!(kind, Callee::Named) && !stated {
@@ -1136,7 +1241,7 @@ impl<'b> Frame<'_, '_, 'b> {
             let says = Says::new(self.broken(callee)?);
             self.require(holds, says);
         }
-        self.vals(v, &kinds).map(Some)
+        self.vals(v, &ty).map(Some)
     }
 
     /// Whether each of `atoms` holds.
@@ -1206,7 +1311,7 @@ impl<'b> Frame<'_, '_, 'b> {
     fn vars(&mut self, n: Name) -> Result<Vec<usize>, String> {
         if self.held[n.index()].is_none() {
             let mut held = Vec::new();
-            for (path, ty) in self.w.leaves(&self.body.names[n.index()].ty) {
+            for Leaf { path, ty, .. } in self.w.leaves(&self.body.names[n.index()].ty) {
                 let kind = self.w.kind(&ty)?;
                 held.push((path, Held::Value(self.value(kind, false))));
             }
@@ -1263,16 +1368,254 @@ impl<'b> Frame<'_, '_, 'b> {
         }
     }
 
-    /// The values of `v`, one for each of `kinds`.
-    fn vals(&mut self, v: &Val, kinds: &[Kind]) -> Result<Vec<usize>, String> {
+    /// The values of `v` as a `want`, one for each of its leaves.
+    fn vals(&mut self, v: &Val, want: &Type) -> Result<Vec<usize>, String> {
         if let Val::Name(n) = v {
-            if let Some(held @ Held::Record(_)) = &self.held[n.index()] {
-                return held.values().ok_or_else(|| "a record with an array".into());
-            }
+            let vs = self.vars(*n)?;
+            return self.fit(vs, &self.body.names[n.index()].ty, want);
         }
-        match kinds {
+        match self.w.kinds(want)?.as_slice() {
             [kind] => Ok(vec![self.val(v, *kind)?]),
             _ => Err("a record no row makes".into()),
+        }
+    }
+
+    /// `vs`, the leaves of a value of type `from`, as those of a `want`: a record may have more
+    /// fields than it, and a union fewer cases, or the record be one of them.
+    fn fit(&mut self, vs: Vec<usize>, from: &Type, want: &Type) -> Result<Vec<usize>, String> {
+        let (given, wants) = (self.w.leaves(from), self.w.leaves(want));
+        let same = given.len() == wants.len()
+            && given.len() == vs.len()
+            && given.iter().zip(&wants).all(|(a, b)| a.path == b.path);
+        if let (false, Some(to)) = (same, self.w.cases(want)) {
+            return self.fit_union(&vs, from, &given, &to, &wants);
+        }
+        let mut out = Vec::new();
+        for (i, leaf) in wants.iter().enumerate() {
+            let at = match same {
+                true => Some(i),
+                false => given.iter().position(|g| g.path == leaf.path),
+            };
+            let kind = self.w.kind(&leaf.ty)?;
+            out.push(match at.and_then(|i| vs.get(i)) {
+                Some(v) => self.converted(*v, kind)?,
+                // A payload of a case the value is not.
+                None if leaf.path.iter().any(|f| f.starts_with('@')) => self.number(kind, 0),
+                None => return Err("a record with a field nothing fills".into()),
+            });
+        }
+        Ok(out)
+    }
+
+    /// [`Frame::fit`] into the union of `to`, whose leaves are `wants`.
+    fn fit_union(
+        &mut self,
+        vs: &[usize],
+        from: &Type,
+        given: &[Leaf],
+        to: &[EnumVariant],
+        wants: &[Leaf],
+    ) -> Result<Vec<usize>, String> {
+        let at = |name: &str| to.iter().position(|c| c.name == name);
+        let other = || format!("a `{from}` as another union");
+        // The number of the case, and the leaf of `from` that each payload is.
+        let (case, name) = match self.w.cases(from) {
+            Some(cases) => {
+                let was = *vs.first().ok_or_else(other)?;
+                let case = self.value(PLAIN, false);
+                self.row(Step::Set(case, was));
+                for (n, c) in cases.iter().enumerate() {
+                    let n = n as i64;
+                    let to = at(&c.name).ok_or_else(other)? as i64;
+                    if to != n {
+                        let n = self.number(PLAIN, n);
+                        let is = self.two(BinOp::Eq, Kind::Bool, was, n);
+                        let (rows, ()) = self.block(|f| {
+                            let to = f.number(PLAIN, to);
+                            f.row(Step::Set(case, to));
+                            Ok(())
+                        })?;
+                        self.row(Step::If(is, rows, Vec::new()));
+                    }
+                }
+                (case, None)
+            }
+            None => {
+                let name = vyrn_frontend::types::decl_name(from).ok_or_else(other)?;
+                let n = at(name).ok_or_else(other)?;
+                (self.number(PLAIN, n as i64), Some(name))
+            }
+        };
+        let types = self.w.world.ownership.proto.types();
+        let stored = vyrn_frontend::types::case_fields(from, types);
+        let mut out = Vec::new();
+        for leaf in wants {
+            let kind = self.w.kind(&leaf.ty)?;
+            let held = match (leaf.case, name) {
+                (None, _) => {
+                    out.push(case);
+                    continue;
+                }
+                (_, None) => given.iter().position(|g| g.path == leaf.path),
+                (_, Some(name)) => given.iter().position(|g| {
+                    let field = stored.iter().position(|f| Some(&f.name) == g.path.first());
+                    field.is_some_and(|i| {
+                        let path = [&[payload(name, i)], &g.path[1..]].concat();
+                        path == leaf.path
+                    })
+                }),
+            };
+            out.push(match held {
+                Some(i) => self.converted(vs[i], kind)?,
+                None => self.number(kind, 0),
+            });
+        }
+        Ok(out)
+    }
+
+    /// The leaves of a `ty` that `cells` hold as memory does ([`verdict::cells`]).
+    fn unpacked(
+        &mut self,
+        cells: Vec<(Vec<String>, Held)>,
+        ty: &Type,
+    ) -> Result<Vec<(Vec<String>, Held)>, String> {
+        let leaves = self.w.leaves(ty);
+        if leaves.iter().all(|l| l.case.is_none()) {
+            return Ok(cells);
+        }
+        let mut out = Vec::new();
+        for leaf in leaves {
+            let find = |path: &[String]| cells.iter().find(|(p, _)| p == path).map(|c| &c.1);
+            let held = match leaf.case {
+                None => find(&leaf.path).cloned(),
+                Some((_, word)) => {
+                    let union = leaf.path.iter().position(|f| f.starts_with('@'));
+                    let union = &leaf.path[..union.unwrap_or(0)];
+                    let word = find(&[union, &[verdict::word(word)]].concat()).cloned();
+                    match (word, self.w.kind(&leaf.ty)?) {
+                        (Some(Held::Value(v)), kind) => Some(Held::Value(self.of_word(v, kind)?)),
+                        _ => None,
+                    }
+                }
+            };
+            out.push((leaf.path, held.ok_or("a union with a word nothing fills")?));
+        }
+        Ok(out)
+    }
+
+    /// [`Frame::unpacked`] of values.
+    fn opened(&mut self, cells: Vec<usize>, ty: &Type) -> Result<Vec<usize>, String> {
+        let paths = verdict::cells(ty, self.w.world.ownership.proto.types()).into_iter();
+        let held = paths
+            .zip(cells)
+            .map(|((path, _), v)| (path, Held::Value(v)));
+        let held = self.unpacked(held.collect(), ty)?;
+        let values = Held::Record(held).values();
+        values.ok_or_else(|| "a record with an array".into())
+    }
+
+    /// `vs`, the leaves of a `ty`, as memory holds it.
+    fn packed(&mut self, vs: Vec<usize>, ty: &Type) -> Result<Vec<usize>, String> {
+        let leaves = self.w.leaves(ty);
+        let cells = verdict::cells(ty, self.w.world.ownership.proto.types());
+        if leaves.len() == cells.len() && leaves.iter().all(|l| l.case.is_none()) {
+            return Ok(vs);
+        }
+        let mut out = Vec::new();
+        for (path, _) in cells {
+            if let Some(i) = leaves.iter().position(|l| l.path == path) {
+                out.push(vs[i]);
+                continue;
+            }
+            let (field, union) = path.split_last().ok_or("a union with no words")?;
+            let case = [union, &[verdict::CASE.to_string()]].concat();
+            let case =
+                (leaves.iter().position(|l| l.path == case)).ok_or("a union with no case")?;
+            // The word is the payload of the case the value is.
+            let word = self.number(PLAIN, 0);
+            let held = self.value(PLAIN, false);
+            self.row(Step::Set(held, word));
+            for (leaf, v) in leaves.iter().zip(&vs) {
+                let Some((n, word)) = leaf.case else { continue };
+                if verdict::word(word) != *field || !leaf.path.starts_with(union) {
+                    continue;
+                }
+                let n = self.number(PLAIN, n as i64);
+                let is = self.two(BinOp::Eq, Kind::Bool, vs[case], n);
+                let (rows, ()) = self.block(|f| {
+                    let v = f.to_word(*v)?;
+                    f.row(Step::Set(held, v));
+                    Ok(())
+                })?;
+                self.row(Step::If(is, rows, Vec::new()));
+            }
+            out.push(held);
+        }
+        Ok(out)
+    }
+
+    /// The `kind` a word of a union holds.
+    fn of_word(&mut self, v: usize, kind: Kind) -> Result<usize, String> {
+        match kind {
+            Kind::Int(_) => self.converted(v, kind),
+            Kind::Bool => {
+                let zero = self.number(PLAIN, 0);
+                Ok(self.two(BinOp::NotEq, Kind::Bool, v, zero))
+            }
+            Kind::Float32 => {
+                let bits = self.converted(v, BITS)?;
+                Ok(self.make(kind, |to| Step::Bits(to, bits)))
+            }
+        }
+    }
+
+    /// The word a union holds `v` in.
+    fn to_word(&mut self, v: usize) -> Result<usize, String> {
+        match self.f.values[v].0 {
+            Kind::Int(_) => self.converted(v, PLAIN),
+            Kind::Bool => {
+                let (word, zero) = (self.value(PLAIN, false), self.number(PLAIN, 0));
+                self.row(Step::Set(word, zero));
+                let (rows, ()) = self.block(|f| {
+                    let one = f.number(PLAIN, 1);
+                    f.row(Step::Set(word, one));
+                    Ok(())
+                })?;
+                self.row(Step::If(v, rows, Vec::new()));
+                Ok(word)
+            }
+            Kind::Float32 => {
+                let bits = self.make(BITS, |to| Step::Bits(to, v));
+                self.converted(bits, PLAIN)
+            }
+        }
+    }
+
+    /// The type of what `place` names.
+    fn place_type(&self, place: &Place) -> Result<Type, String> {
+        let types = self.w.world.ownership.proto.types();
+        let of = |base: &Place| {
+            Ok::<_, String>(vyrn_frontend::types::resolve(
+                &self.place_type(base)?,
+                types,
+            ))
+        };
+        match place {
+            Place::Name(n) => Ok(self.body.names[n.index()].ty.clone()),
+            Place::Field(base, f) => {
+                let whole = of(base)?;
+                let fields = vyrn_frontend::types::record_fields(&whole, types);
+                let field = fields
+                    .iter()
+                    .flat_map(|fs| fs.iter())
+                    .find(|x| x.name == *f);
+                // An array's one field is its length.
+                Ok(field.map_or(Type::Int, |f| f.ty.clone()))
+            }
+            Place::Elem(base, _) => {
+                (of(base)?.elem().cloned()).ok_or("an element of no array".into())
+            }
+            _ => Err("a place no kernel reads".into()),
         }
     }
 
@@ -1325,10 +1668,9 @@ impl<'b> Frame<'_, '_, 'b> {
             }
             (Some(Spot::Element(a, at, path)), _) => {
                 let at = self.val(&at, PLAIN)?;
-                let parts = self.below(a, &path);
-                Ok((parts.into_iter())
-                    .map(|part| self.load(a, at, part))
-                    .collect())
+                let parts = self.below(a, &path).into_iter();
+                let cells = parts.map(|part| self.load(a, at, part)).collect();
+                self.opened(cells, &self.place_type(place)?)
             }
             (None, Place::Name(n)) => self.vars(*n),
             (None, Place::Elem(..)) => Err("an element of no `read` array".into()),
@@ -1375,15 +1717,14 @@ impl<'b> Frame<'_, '_, 'b> {
 
     /// Stores `value` in the element or field `place`.
     fn write(&mut self, place: &Place, value: &Val) -> Result<(), String> {
+        let ty = self.place_type(place)?;
         if let Some(to) = self.whole(place).and_then(|held| held.values()) {
-            let kinds: Vec<Kind> = to.iter().map(|v| self.f.values[*v].0).collect();
-            let from = self.vals(value, &kinds)?;
+            let from = self.vals(value, &ty)?;
             return self.set(&to, &from);
         }
         let (a, at, parts) = self.target(place)?;
-        let kind = |p: &usize| self.arrays[a].element.parts[*p].kind;
-        let kinds: Vec<Kind> = parts.iter().map(kind).collect();
-        let from = self.vals(value, &kinds)?;
+        let from = self.vals(value, &ty)?;
+        let from = self.packed(from, &ty)?;
         for (part, v) in parts.into_iter().zip(from) {
             self.store(a, at, part, v)?;
         }
@@ -1422,10 +1763,43 @@ impl<'b> Frame<'_, '_, 'b> {
         for (f, _) in layout::in_layout_order(&declared, types) {
             let given = fields.iter().zip(vs).find(|(n, _)| **n == f.name);
             let (_, v) = given.ok_or("a record with a field nothing fills")?;
-            let kinds = (self.w.leaves(&f.ty).iter())
-                .map(|(_, leaf)| self.w.kind(leaf))
-                .collect::<Result<Vec<_>, _>>()?;
-            out.extend(self.vals(v, &kinds)?);
+            out.extend(self.vals(v, &f.ty)?);
+        }
+        Ok(out)
+    }
+
+    /// The values of the case `name` of the union `ty`, whose payloads are `args`.
+    fn case(
+        &mut self,
+        ty: &Type,
+        name: &str,
+        args: &[(Arg, Capability)],
+    ) -> Result<Vec<usize>, String> {
+        let cases = self.w.cases(ty).ok_or("a case of no union")?;
+        let n = cases.iter().position(|c| c.name == name);
+        let n = n.ok_or("a case its union does not have")?;
+        let mut given = Vec::new();
+        for ((arg, _), ty) in args.iter().zip(&cases[n].payload) {
+            if *ty == Type::Unit {
+                continue;
+            }
+            given.extend(match arg {
+                Arg::Val(v) => self.vals(v, ty)?,
+                Arg::Place(p) => {
+                    let vs = self.read(p)?;
+                    self.fit(vs, &self.place_type(p)?, ty)?
+                }
+            });
+        }
+        let mut given = given.into_iter();
+        let mut out = Vec::new();
+        for leaf in self.w.leaves(ty) {
+            let kind = self.w.kind(&leaf.ty)?;
+            out.push(match leaf.case {
+                None => self.number(PLAIN, n as i64),
+                Some((of, _)) if of == n => given.next().ok_or("a case with no payload")?,
+                Some(_) => self.number(kind, 0),
+            });
         }
         Ok(out)
     }
@@ -1589,7 +1963,22 @@ impl<'b> Frame<'_, '_, 'b> {
                 };
                 // A parameter is of its own type, which a number's name may not be.
                 let wants = self.w.leaves(ty);
-                for ((_, leaf), (_, want)) in leaves.into_iter().zip(wants) {
+                // Nor may a union have its cases.
+                let same = leaves.len() == wants.len()
+                    && leaves.iter().zip(&wants).all(|(a, b)| a.0 == b.path);
+                if let (false, Some(vs)) = (same, Held::Record(leaves.clone()).values()) {
+                    if *c == Capability::Modify {
+                        return Err("a call that modifies a value of another type".into());
+                    }
+                    let from = match arg {
+                        Arg::Val(Val::Name(n)) => self.body.names[n.index()].ty.clone(),
+                        Arg::Place(p) => self.place_type(p)?,
+                        Arg::Val(_) => ty.clone(),
+                    };
+                    given.extend(self.fit(vs, &from, ty)?);
+                    continue;
+                }
+                for ((_, leaf), Leaf { ty: want, .. }) in leaves.into_iter().zip(wants) {
                     given.push(match leaf {
                         Held::Array(a) => {
                             arrays.push(self.arrays[a].clone());
@@ -1602,9 +1991,6 @@ impl<'b> Frame<'_, '_, 'b> {
                 }
                 continue;
             }
-            let kinds = (self.w.leaves(ty).iter())
-                .map(|(_, leaf)| self.w.kind(leaf))
-                .collect::<Result<Vec<_>, _>>()?;
             if *c == Capability::Modify {
                 let place = match arg {
                     Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) => {
@@ -1616,31 +2002,36 @@ impl<'b> Frame<'_, '_, 'b> {
                 };
                 // A call takes a value of the function, so an element goes through some.
                 let (a, at, parts) = self.target(place)?;
-                for (part, want) in parts.into_iter().zip(kinds) {
-                    let v = self.load(a, at, part);
-                    let v = self.converted(v, want)?;
-                    let var = self.value(want, false);
+                let of = self.place_type(place)?;
+                let cells = parts.iter().map(|part| self.load(a, at, *part)).collect();
+                let vs = self.opened(cells, &of)?;
+                let mut vars = Vec::new();
+                for v in self.fit(vs, &of, ty)? {
+                    let var = self.value(self.f.values[v].0, false);
                     self.row(Step::Set(var, v));
-                    given.push(var);
-                    through.push((a, at, part, var));
+                    vars.push(var);
                 }
+                given.extend(&vars);
+                through.push((a, at, parts, vars, ty.clone(), of));
                 continue;
             }
             match arg {
-                Arg::Val(v) => given.extend(self.vals(v, &kinds)?),
+                Arg::Val(v) => given.extend(self.vals(v, ty)?),
                 Arg::Place(p) => {
-                    for (v, want) in self.read(p)?.into_iter().zip(kinds) {
-                        given.push(self.converted(v, want)?);
-                    }
+                    let vs = self.read(p)?;
+                    given.extend(self.fit(vs, &self.place_type(p)?, ty)?);
                 }
             }
         }
-        let callee = self.w.function(body, targets, &arrays, &modified)?;
-        let results = self.w.results(body)?.into_iter();
+        let callee = self.w.function(body, targets, &arrays, &modified, false)?;
+        let results = self.w.results(body, false)?.into_iter();
         let to: Vec<usize> = results.map(|kind| self.value(kind, true)).collect();
         self.row(Step::Call(callee, to.clone(), given));
-        for (a, at, part, var) in through {
-            self.store(a, at, part, var)?;
+        for (a, at, parts, vars, ty, of) in through {
+            let vs = self.fit(vars, &ty, &of)?;
+            for (part, v) in parts.into_iter().zip(self.packed(vs, &of)?) {
+                self.store(a, at, part, v)?;
+            }
         }
         Ok(to)
     }
@@ -1716,10 +2107,20 @@ impl<'b> Frame<'_, '_, 'b> {
                     self.held[n.index()] = Some(whole);
                     return Ok(true);
                 }
+                let ty = &self.body.names[n.index()].ty;
                 let from = match rhs {
                     // The literal names no type argument, and what it is bound to has them.
-                    Rhs::Make(Ctor::Record(_, fields), vs) => {
-                        self.record(&self.body.names[n.index()].ty, fields, vs)?
+                    Rhs::Make(Ctor::Record(_, fields), vs) => self.record(ty, fields, vs)?,
+                    Rhs::Call {
+                        callee,
+                        kind: Callee::Ctor,
+                        args,
+                        ..
+                    } => self.case(ty, callee, args)?,
+                    Rhs::Val(v @ Val::Name(_)) => self.vals(v, ty)?,
+                    Rhs::Read(p) => {
+                        let vs = self.read(p)?;
+                        self.fit(vs, &self.place_type(p)?, ty)?
                     }
                     rhs => self.rhs(rhs)?,
                 };
@@ -1732,8 +2133,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 ..
             } => {
                 let to = self.vars(*n)?;
-                let kinds: Vec<Kind> = to.iter().map(|v| self.f.values[*v].0).collect();
-                let from = self.vals(value, &kinds)?;
+                let from = self.vals(value, &self.body.names[n.index()].ty)?;
                 self.set(&to, &from)?;
             }
             St::Store { place, value, .. } => self.write(place, value)?,
@@ -1780,8 +2180,11 @@ impl<'b> Frame<'_, '_, 'b> {
                 return Ok(false);
             }
             St::Return { value: Some(v), .. } => {
-                let results = self.f.results.clone();
-                let vs = self.vals(v, &results)?;
+                let ty = self.answers.clone();
+                let mut vs = self.vals(v, &ty)?;
+                if self.host {
+                    vs = self.packed(vs, &ty)?;
+                }
                 self.row(Step::Return(vs));
                 return Ok(false);
             }
@@ -1789,7 +2192,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 self.row(Step::Return(Vec::new()));
                 return Ok(false);
             }
-            St::Switch { .. } => return Err("a `match`".into()),
+            St::Switch { on, arms, .. } => return self.switch(on, arms),
             St::Trap => {
                 let says = (self.says.take()).unwrap_or_else(|| Says::new(self.stopped()));
                 self.row(Step::Fail(says));
@@ -1797,6 +2200,63 @@ impl<'b> Frame<'_, '_, 'b> {
             }
         }
         Ok(true)
+    }
+
+    /// Runs the first of `arms` whose test holds of `on`, and returns whether control leaves its
+    /// end. One of them does, so the last is not asked.
+    fn switch(&mut self, on: &'b Val, arms: &'b [Arm]) -> Result<bool, String> {
+        let Some((arm, rest)) = arms.split_first() else {
+            return Ok(true);
+        };
+        let Val::Name(n) = on else {
+            return Err("a `match` of a literal".into());
+        };
+        let union = self.body.names[n.index()].ty.clone();
+        let holds = match arm.test {
+            _ if rest.is_empty() => None,
+            Test::Else => None,
+            Test::Holds(n) => Some(self.val(&Val::Name(n), Kind::Bool)?),
+            Test::Tag(k) => {
+                let case = *self.vars(*n)?.first().ok_or("a `match` of no union")?;
+                let k = self.number(PLAIN, k as i64);
+                Some(self.two(BinOp::Eq, Kind::Bool, case, k))
+            }
+        };
+        let Some(holds) = holds else {
+            return self.arm(*n, &union, arm);
+        };
+        let (then, a) = self.block(|f| f.arm(*n, &union, arm))?;
+        let (other, b) = self.block(|f| f.switch(on, rest))?;
+        self.row(Step::If(holds, then, other));
+        Ok(a || b)
+    }
+
+    /// Runs `arm`, which binds the payloads of the case of `on` it is for.
+    fn arm(&mut self, on: Name, union: &Type, arm: &'b Arm) -> Result<bool, String> {
+        let read = arm.reads(&Val::Name(on)).len();
+        if let (Test::Tag(k), [_, ..]) = (&arm.test, arm.binds.as_slice()) {
+            let cases = self.w.cases(union).ok_or("a `match` of no union")?;
+            let case = cases
+                .get(*k as usize)
+                .ok_or("a case its union does not have")?;
+            self.vars(on)?;
+            for (i, n) in arm.binds.iter().enumerate() {
+                let (Some(held), Some(ty)) = (&self.held[on.index()], case.payload.get(i)) else {
+                    continue;
+                };
+                if *ty == Type::Unit {
+                    continue;
+                }
+                let held = held.field(&payload(&case.name, i));
+                let vs = held
+                    .and_then(|h| h.values())
+                    .ok_or("a payload no kernel holds")?;
+                let from = self.fit(vs, ty, &self.body.names[n.index()].ty)?;
+                let to = self.vars(*n)?;
+                self.set(&to, &from)?;
+            }
+        }
+        self.stmts(&arm.body[read..])
     }
 }
 

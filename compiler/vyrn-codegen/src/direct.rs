@@ -5961,6 +5961,11 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     fn field_of(&self, ty: &Type, field: &str, line: usize) -> Result<(u32, Type), String> {
+        // The case of a union and its words, as a caller that copies it cell by cell names them
+        // (`vyrn_lower::verdict::cells`).
+        if let Some(cell) = vyrn_lower::verdict::cell_of(field) {
+            return Ok((8 * cell as u32, Type::Int));
+        }
         let fs = self
             .cx
             .fields(ty)
@@ -15704,7 +15709,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut captures = Vec::new();
         for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
-            for (path, leaf) in vyrn_lower::verdict::leaves(&ty, cx.types) {
+            for (path, leaf) in vyrn_lower::verdict::cells(&ty, cx.types) {
                 captures.push((v, path, leaf));
             }
         }
@@ -15760,7 +15765,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// What the role of a span says of elements of `elem`: [`SPAN_PARTS`] or nothing.
     fn span_parts(&self, elem: &Type) -> i32 {
-        match vyrn_lower::verdict::leaves(elem, self.cx.types).len() {
+        match vyrn_lower::verdict::cells(elem, self.cx.types).len() {
             0 | 1 => 0,
             _ => SPAN_PARTS,
         }
