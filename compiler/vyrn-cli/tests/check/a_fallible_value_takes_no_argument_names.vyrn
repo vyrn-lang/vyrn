@@ -1,0 +1,10 @@
+// `Age?(n)` builds a value of a type with a rule, which is no call of a function.
+type Age = Int64 where value >= 0
+
+fn read(n: Int64) -> Option<Age> {
+    return Age?(value: n)
+}
+
+fn main() -> Int64 {
+    return 0
+}
