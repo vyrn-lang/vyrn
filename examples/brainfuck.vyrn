@@ -58,24 +58,23 @@ fn run(p: Program) -> UInt32 {
     let mut pc = 0
     while pc < p.ops.length {
         let op = p.ops[pc]
-        if op == '+' {
-            tape.cells[tape.at] += 1
-        } else if op == '-' {
-            tape.cells[tape.at] -= 1
-        } else if op == '>' {
-            right(tape)
-        } else if op == '<' {
-            left(tape)
-        } else if op == '[' {
-            if tape.cells[tape.at] == 0 {
-                pc = p.jumps[pc]
+        match op {
+            '+' => { tape.cells[tape.at] += 1 }
+            '-' => { tape.cells[tape.at] -= 1 }
+            '>' => right(tape),
+            '<' => left(tape),
+            '[' => {
+                if tape.cells[tape.at] == 0 {
+                    pc = p.jumps[pc]
+                }
             }
-        } else if op == ']' {
-            if tape.cells[tape.at] != 0 {
-                pc = p.jumps[pc]
+            ']' => {
+                if tape.cells[tape.at] != 0 {
+                    pc = p.jumps[pc]
+                }
             }
-        } else if op == '.' {
-            result = (result << 2) + UInt32(tape.cells[tape.at])
+            '.' => { result = (result << 2) + UInt32(tape.cells[tape.at]) }
+            _ => {}
         }
         pc += 1
     }

@@ -3667,12 +3667,13 @@ impl<'a> Build<'a> {
         crate::types::is_sized(name) && !self.answers.contains(name)
     }
 
-    /// The grammar's `Literal`, where one is next.
+    /// The grammar's `Literal`, or a pattern's byte, where one is next.
     fn literal(&mut self) -> Option<Literal> {
         let negative = self.eat(&Tok::Minus);
         let l = match self.peek() {
             Tok::Int(n) if negative => Literal::Int(-i128::from(*n as u64)),
             Tok::Int(n) => Literal::Int(i128::from(*n as u64)),
+            Tok::Byte(b) => Literal::Int(i128::from(*b)),
             Tok::True => Literal::Bool(true),
             Tok::False => Literal::Bool(false),
             Tok::Str(s) => Literal::Str(s.clone()),

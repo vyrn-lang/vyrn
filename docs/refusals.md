@@ -4441,7 +4441,7 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_byte_literal_arm_no_value_reaches_is_refused.vyrn)
 
 ## MissingVariant
 
@@ -4465,4 +4465,4 @@ duplicate `{v}` arm
 
 the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_byte_literal_arm_no_value_reaches_is_refused.vyrn)

@@ -917,8 +917,9 @@ Commands:
   an environment override, or discovered).
 
 A toolchain pin is a `tool:<name>@<version>/<platform>` line in the same lock,
-for the four platforms `x86_64-linux`, `aarch64-linux`, `aarch64-macos` and
-`x86_64-windows`. Discovery order is the environment override (reported as
+for the five platforms `x86_64-linux`, `aarch64-linux`, `aarch64-macos`,
+`x86_64-windows` and `aarch64-windows`. wabt and Lean publish no build for the last,
+so its lines name their x86-64 one, which Windows on ARM emulates. Discovery order is the environment override (reported as
 one), then the pin, then `PATH` or the `tools/` walk only when nothing is
 pinned. A pin that cannot resolve fails; it never falls back to `PATH`. clang
 is never pinned, because a native clang links against the host's libc and

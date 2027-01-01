@@ -4172,6 +4172,7 @@ impl Recognizer<'_> {
                 || { me.back(p0); false }
             })
             || me._literal()?
+            || me.eat_if(matches!(me.peek(), Tok::Byte(_)))
             || ({
                 let p0 = me.save();
                 (me._ident()?
