@@ -1454,6 +1454,12 @@ fn census() -> Vec<Row> {
             "std has no module `std/filesystem`: import `readFile` from `std/fs`",
             Kernel::Elsewhere,
         ),
+        row(
+            "r417_a_kept_array_read_outside_a_kernel.vyrn",
+            "the elements may be on the device alone, and an index cannot wait for them",
+            "`main` reads what a device holds, and only a kernel may",
+            Kernel::Its,
+        ),
     ]
 }
 

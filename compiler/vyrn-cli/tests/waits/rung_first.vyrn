@@ -1,0 +1,31 @@
+// A bell rings and a race is decided before the host has anything to wait for.
+import { print } from "std/io"
+import { Bell, First, Second, join, race } from "std/task"
+
+fn waiter(b: Bell) -> Int64 {
+    await b.wait()
+    print("rung")
+    return 1
+}
+
+fn atOnce(b: Bell, wait: Bool) -> Int64 {
+    if wait {
+        await b.wait()
+    }
+    return 2
+}
+
+fn main() -> Int64 {
+    let b = Bell.new()
+    let t = fork waiter(b)
+    b.ring()
+    print("main")
+    print("\{await join(t)}")
+    let never = Bell.new()
+    let won = match await race(fork waiter(never), fork atOnce(never, false)) {
+        First(v) => v,
+        Second(v) => v,
+    }
+    print("\{won}")
+    return 0
+}

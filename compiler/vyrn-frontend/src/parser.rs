@@ -1504,6 +1504,13 @@ impl<'a> Build<'a> {
         matches!(self.event(), Event::Word(_)) && matches!(self.peek(), Tok::Ident(w) if w == word)
     }
 
+    /// Whether the next words are `await parallel`.
+    fn at_await_parallel(&self) -> bool {
+        self.at_word("await")
+            && matches!(self.events.get(self.at + 1), Some(Event::Word(_)))
+            && matches!(self.peek_next(), Tok::Ident(w) if w == "parallel")
+    }
+
     /// Takes the word `word`, if a rule consumed it as one.
     fn eat_word(&mut self, word: &str) -> bool {
         let hit = self.at_word(word);
@@ -4097,20 +4104,31 @@ impl<'a> Build<'a> {
                     col,
                 }
             }
-            _ if self.at_word("parallel") => {
+            _ if self.at_word("parallel") || self.at_await_parallel() => {
+                let turns = match self.eat_word("await") {
+                    true => Turns::Awaited,
+                    false => Turns::AtOnce,
+                };
                 self.at += 1;
                 let col = self.col();
                 let var = self.ident();
                 self.eat(&Tok::In);
                 let iter = self.expr();
                 let body = self.counted(Self::block).0;
+                if turns == Turns::Awaited {
+                    let mut lands = Expr::call(crate::loader::TURNS_LANDED, Vec::new(), line);
+                    if let Expr::Call { mark, .. } = &mut lands {
+                        *mark = Mark::Await;
+                    }
+                    self.extra_stmts.push(Stmt::Expr(lands, Id::NEW));
+                }
                 Stmt::ForIn {
                     id: Id::NEW,
                     var,
                     iter,
                     body,
                     line,
-                    turns: Turns::AtOnce,
+                    turns,
                     col,
                 }
             }

@@ -7,6 +7,6 @@ fn main() -> Int64 {
     let g = [[1, 2], [3, 4]]
 
     let row = g[1]
-    parallel i in dev.lanes(2) { xs[i] = row[i] }
+    await parallel i in dev.lanes(2) { xs[i] = row[i] }
     return 0
 }

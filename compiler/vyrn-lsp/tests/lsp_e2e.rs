@@ -950,11 +950,11 @@ fn square(i: Int64) -> Int64 { return i * i }
 fn main() -> Int64 {
     let Some(gpu) = Gpu.open<Float32>() else { return 1 }
     let k = both(plain(2))
-    let a = gpu.fill(4, weigh)
-    let b = gpu.fill(4, both)
-    let c = gpu.fill(4, i -> square(i) + k)
+    let a = await gpu.fill(4, weigh)
+    let b = await gpu.fill(4, both)
+    let c = await gpu.fill(4, i -> square(i) + k)
     let mut out: Array<Int64> = [0, 0, 0, 0]
-    parallel i in gpu.lanes(4) {
+    await parallel i in gpu.lanes(4) {
         out[i] = turned(i)
     }
     print(\"\\{a[0]} \\{b[0]} \\{c[0]} \\{out[0]}\")

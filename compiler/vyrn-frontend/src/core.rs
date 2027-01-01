@@ -795,6 +795,9 @@ pub struct Lanes {
     pub counter: Name,
     pub count: Name,
     pub jobs: Name,
+    /// Whether the program waits for them after the loop ([`crate::ast::Turns::Awaited`]), or
+    /// for the turns around it, so a device may run them.
+    pub awaited: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1596,6 +1599,10 @@ pub struct Body {
     pub lambdas: Vec<Body>,
     /// The functions this body's own calls give parameters with an `effects` clause.
     pub bounds: Vec<crate::effects::Bound>,
+    /// Each `a[i]` of a type with its own `at`, by its line, its column and the name
+    /// `vyrn_lower::core::projection_id` gives that function: empty in a build,
+    /// which has the projection's own rows here. The editor expands none.
+    pub indexed: Vec<((usize, usize), String)>,
     /// Every construct that may take the value it was handed: its node, the
     /// value's name here, and its shape. `vyrn_lower::core::last_owner` decides whether it
     /// does, and the second build acts on that.

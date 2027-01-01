@@ -2008,6 +2008,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("task$taskLeave", Spec::Tasks),
             op("task$taskWait", Spec::HostWait(Unit)),
             op("task$hostResume", Spec::Resumes),
+            op("task$hostStop", Spec::Resumes),
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
@@ -2021,8 +2022,11 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayHeld", Spec::Away(Away::Home)),
+            op("arrayElement", Spec::Away(Away::Element)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
+            op("arrayAsk", Spec::Away(Away::About)),
             routed(
                 "fs$textAt",
                 "runtime$readFileV",
@@ -2067,7 +2071,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
 /// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
 /// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
 /// host has code for `x`.
-pub const HOST_OPS: [&str; 4] = ["hostFetch", "hostSocket", "hostProcess", "hostTls"];
+pub const HOST_OPS: [&str; 5] = [
+    "hostFetch",
+    "hostSocket",
+    "hostProcess",
+    "hostTls",
+    "hostForeign",
+];
 
 /// The field of the import module `vyrn_wait` that the host operation `name` calls.
 pub fn host_op_import(name: &str) -> String {
@@ -2231,8 +2241,13 @@ pub enum Away {
     Home,
     /// How many elements there are, here or away.
     Count,
+    /// One element of an array whose elements are away, which the host has brought into its place.
+    Element,
     /// Ends the device's hold.
     Forget,
+    /// A table of words about the array, which each device's host reads and may change until one
+    /// answers.
+    About,
     /// The array itself, a table of words the library's host has read and may have changed. It
     /// names no array a device holds.
     Ask,

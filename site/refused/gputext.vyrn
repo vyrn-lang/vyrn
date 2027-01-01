@@ -7,5 +7,5 @@ fn digits(i: Int64) -> Int64 {
 
 fn main() -> Int64 {
     let device = Gpu.open() ?? Cpu.threads()
-    return device.fill(1000, i -> digits(i))[999]
+    return (await device.fill(1000, i -> digits(i)))[999]
 }

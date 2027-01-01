@@ -3817,6 +3817,10 @@ pub enum Turns {
     Consume,
     /// `parallel i in run`: turns that may run at once, of a value that implements `Lanes`.
     AtOnce,
+    /// `await parallel i in run`: [`Turns::AtOnce`], and a device may still run them where the
+    /// statement after the loop begins. That one waits for them
+    /// ([`crate::loader::TURNS_LANDED`]).
+    Awaited,
 }
 
 /// A statement. `if` also has an expression form, [`Expr::IfExpr`]; `match` is

@@ -114,6 +114,15 @@ impl Expansions {
         })
     }
 
+    /// An empty table that keeps its trees if this one does. The trees are keyed by node,
+    /// so a table that two programs use answers one with a tree of the other.
+    pub fn another(&self) -> std::sync::Arc<Expansions> {
+        match self.shared {
+            true => Expansions::shared(),
+            false => Default::default(),
+        }
+    }
+
     /// Whether this table keeps its trees ([`Expansions::shared`]).
     pub fn is_shared(&self) -> bool {
         self.shared

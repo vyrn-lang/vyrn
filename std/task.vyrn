@@ -38,8 +38,13 @@ intrinsic fn taskWait(op: Int64) effects waits
 
 /// One more step of the task `root` started, whose frame is at `frame`: 0
 /// when it ended, 1 when it was cancelled, else its frame. It runs the task's
-/// code, which may trap.
+/// code, which may trap. It may change any module state too, so it is called
+/// only where no function reads some: from the host, or after a wait.
 intrinsic fn hostResume(root: Int32, frame: Int32) -> Int32 effects trap
+
+/// `hostResume` inside a call that may not have waited: a caller may be reading
+/// module state then.
+intrinsic fn hostStop(root: Int32, frame: Int32) -> Int32 effects trap + moduleState
 
 /// Waits while the host runs other tasks, until `time` after the
 /// deadline of the wake this task runs in, or after the start of the program
@@ -129,14 +134,14 @@ export fn runningTask() -> Int64 {
 /// Ends `t` where it waits, releasing what it holds, or releases its result
 /// when it returned. Does not wait.
 export fn cancel<T>(t: consume Task<T>) {
-    stop(taskId(t))
+    stopNow(taskId(t))
     drop t
 }
 
 /// Cancels task `task`, whose number `runningTask` answered there, where it
 /// waits. One that ended is left as it is. Does not wait.
 export fn stopTask(task: Int64) {
-    stop(task)
+    stopNow(task)
 }
 
 /// A bell that tasks wait at until another task rings it. It is a plain value,
@@ -247,7 +252,9 @@ impl<T> Owned for Task<T> {
 export fn both<A, B>(first: consume Task<A>, second: consume Task<B>) -> Both<A, B> {
     let a = taskId(first)
     let b = taskId(second)
+    let mut waited = false
     while (stateOf(a) == 2 || stateOf(b) == 2) && stateOf(a) != 1 && stateOf(b) != 1 {
+        waited = true
         let op = newOp()
         watch(a, op)
         watch(b, op)
@@ -257,6 +264,9 @@ export fn both<A, B>(first: consume Task<A>, second: consume Task<B>) -> Both<A,
         }
     }
     if stateOf(a) == 1 || stateOf(b) == 1 {
+        if !waited {
+            await ownStep()
+        }
         stop(a)
         stop(b)
     }
@@ -273,7 +283,8 @@ export fn both<A, B>(first: consume Task<A>, second: consume Task<B>) -> Both<A,
 export fn race<A, B>(first: consume Task<A>, second: consume Task<B>) -> Race<A, B> {
     let a = taskId(first)
     let b = taskId(second)
-    if stateOf(a) == 2 && stateOf(b) == 2 {
+    let waits = stateOf(a) == 2 && stateOf(b) == 2
+    if waits {
         let op = newOp()
         watch(a, op)
         watch(b, op)
@@ -282,11 +293,17 @@ export fn race<A, B>(first: consume Task<A>, second: consume Task<B>) -> Race<A,
             stop(b)
         }
     }
-    if stateOf(a) == 0 || stateOf(b) == 2 {
-        cancel(second)
+    let won = stateOf(a) == 0 || stateOf(b) == 2
+    if !waits && stateOf(if won { b } else { a }) == 2 {
+        await ownStep()
+    }
+    if won {
+        stop(b)
+        drop second
         return First(await join(first))
     }
-    cancel(first)
+    stop(a)
+    drop first
     return Second(await join(second))
 }
 
@@ -353,7 +370,9 @@ impl<T> Group<T> {
 /// cancelled. If one was, or the caller is cancelled while it waits here,
 /// cancels them all, and the caller is cancelled.
 fn settle(ids: Array<Int64>, limit: Int64) {
+    let mut waited = false
     while unended(ids) >= limit && !anyCancelled(ids) {
+        waited = true
         let op = newOp()
         for id in ids {
             watch(id, op)
@@ -363,6 +382,9 @@ fn settle(ids: Array<Int64>, limit: Int64) {
         }
     }
     if anyCancelled(ids) {
+        if !waited {
+            await ownStep()
+        }
         stopAll(ids)
         await cancelled()
     }
@@ -605,8 +627,10 @@ fn taskEnd(id: Int64, st: Int32) {
     }
 }
 
-/// A task for the root the host is starting as `host`, which runs from here.
+/// A task for the root the host is starting as `host`, which runs from here. Returns the
+/// task that ran before: the host may start one while it answers a call of that task.
 fn taskBegin(root: Int32, host: Int64) -> Int64 {
+    let was = running
     started = started + 1
     enter(Run {
         id: started,
@@ -620,7 +644,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
         watch: 0,
     })
     running = started
-    return started
+    return was
 }
 
 /// A task `fork` starts with its root `root` over its block `block`, which
@@ -697,26 +721,48 @@ fn forget(id: Int64) {
 }
 
 /// Runs task `id` down its cancellation edges in this step: every wait it
-/// reaches answers cancelled. A task that ended is left as it is.
+/// reaches answers cancelled. A task that ended is left as it is. What the task
+/// releases may change module state, so the caller has waited (`ownStep`).
 fn stop(id: Int64) {
     let i = taskAt(id)
     if i == runs.length || runs[i].state != 2 {
         return
     }
-    let was = running
-    running = id
-    cancelBegin()
-    let st = hostResume(runs[i].root, runs[i].frame)
-    cancelEnd()
-    running = was
-    taskEnd(id, st)
+    let was = cancelBegin(id)
+    cancelEnd(id, was, hostResume(runs[i].root, runs[i].frame))
+}
+
+/// `stop` for a caller that may not have waited.
+fn stopNow(id: Int64) {
+    let i = taskAt(id)
+    if i == runs.length || runs[i].state != 2 {
+        return
+    }
+    let was = cancelBegin(id)
+    cancelEnd(id, was, hostStop(runs[i].root, runs[i].frame))
+}
+
+/// Waits until the host's next step or until no other task is ready. What runs
+/// after it is in no caller's step, so no caller reads module state then.
+fn ownStep() {
+    if cancelling == 0 {
+        let op = newOp()
+        hang(op, 3, true)
+        ready.push(running)
+        await taskWait(op)
+    }
 }
 
 /// The start of `taskWait(op)`: the running task waits on `op` unless a
-/// delivery came first. Answers as `delivery` does.
+/// delivery came first. Answers as `delivery` does. A wait with code 3
+/// (`ownStep`) is delivered already, and its task waits all the same.
 fn waitFor(op: Int64) -> Int32 {
-    if waitAt(op) == waits.length {
+    let i = waitAt(op)
+    if i == waits.length {
         waitOn(op)
+    } else if waits[i].code == 3 {
+        waits[i].code = 0
+        return 2
     }
     return delivery(op)
 }
@@ -748,18 +794,29 @@ fn taskResult(result: Int64) {
     }
 }
 
-/// Ends the first step of task `id`, whose root answered `st`: 0 or 1 when it
-/// ended, else the frame it waits in.
-fn taskSettle(id: Int64, st: Int32) {
-    running = 0
+/// Ends the first step of the running task, whose root answered `st`: 0 or 1
+/// when it ended, else the frame it waits in. `was` runs again. The host may have
+/// nothing to wake the ready tasks for, and a call of the program may be in the
+/// middle of reading what they write, so a timer wakes them.
+fn taskSettle(was: Int64, st: Int32) {
+    let id = running
+    running = was
     if UInt32(st) < 2 {
         taskEnd(id, st)
-        return
+    } else {
+        let i = taskAt(id)
+        if i < runs.length {
+            runs[i].frame = st
+        }
     }
-    let i = taskAt(id)
-    if i < runs.length {
-        runs[i].frame = st
+    if readyAt < ready.length {
+        fork nudge()
     }
+}
+
+/// The host's next step, which runs the ready tasks.
+fn nudge() {
+    await hostSleep(0)
 }
 
 /// The running task ended: `main`'s end calls it before the exit. After a
@@ -818,12 +875,19 @@ fn payloadOf(id: Int64) -> Int64 {
 /// `stop` cancels a task by resuming it between `cancelBegin` and
 /// `cancelEnd`: every wait the step reaches is cancelled, so each frame of the
 /// task takes its cancellation edge.
-fn cancelBegin() {
+/// Returns the task that ran before.
+fn cancelBegin(id: Int64) -> Int64 {
+    let was = running
+    running = id
     cancelling = cancelling + 1
+    return was
 }
 
-fn cancelEnd() {
+/// Task `id` ended with status `st`, and `was` runs again.
+fn cancelEnd(id: Int64, was: Int64, st: Int32) {
     cancelling = cancelling - 1
+    running = was
+    taskEnd(id, st)
 }
 
 /// `__vyrn_wake`: the host's operation `id` ended with `code`, 0 completed
@@ -853,6 +917,7 @@ let mut exiting: Bool = false
 /// `main` ended with exit code `code`, 0 to 255. Answers whether a task still
 /// runs: the exit then waits until `exitDue` answers the code.
 fn mainEnd(code: Int64) -> Bool {
+    drain()
     if pending() == 0 {
         return false
     }

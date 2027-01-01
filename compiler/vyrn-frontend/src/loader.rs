@@ -737,8 +737,9 @@ pub struct LoadOptions {
     pub proved: crate::manifest::Proved,
     /// The C libraries the manifest names.
     pub libraries: Vec<String>,
-    /// The projection expansions of this compile, stamped on the program the
-    /// load links. A compile passes [`crate::project::Expansions::shared`].
+    /// Whether the program keeps its projection expansions: a compile passes
+    /// [`crate::project::Expansions::shared`]. Each load gives its program a table of its
+    /// own ([`crate::project::Expansions::another`]), so options may serve many loads.
     pub expansions: std::sync::Arc<crate::project::Expansions>,
     /// The host's session, stamped on every program the load links, a
     /// generator's included; `None` keeps nothing between loads.
@@ -1653,6 +1654,20 @@ pub const TURNS_CALLS: [&str; 8] = [
     "turns$unrun",
 ];
 
+/// What waits for the turns of `await parallel`, which the parser writes after the loop.
+pub const TURNS_LANDED: &str = "turns$landed";
+
+/// What links `std/task`: each host operation that waits, and [`TURNS_LANDED`].
+const WAITS: [&str; crate::prelude::HOST_OPS.len() + 1] = {
+    let mut all = [TURNS_LANDED; crate::prelude::HOST_OPS.len() + 1];
+    let mut i = 0;
+    while i < crate::prelude::HOST_OPS.len() {
+        all[i] = crate::prelude::HOST_OPS[i];
+        i += 1;
+    }
+    all
+};
+
 /// The allocators a program writes, and the regions that use them.
 pub const PLACES_SPEC: &str = "std/places";
 
@@ -1814,7 +1829,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &crate::prelude::HOST_OPS,
+        desugared: &WAITS,
         always: false,
         global: true,
         entries: Entries::Named(&[
@@ -1830,8 +1845,6 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$waitOn",
             "task$delivery",
             "task$payloadOf",
-            "task$cancelBegin",
-            "task$cancelEnd",
             "task$taskUnowned",
             "task$mainEnd",
             "task$exitDue",
@@ -1845,7 +1858,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: TURNS_SPEC,
         prefix: "turns$",
-        desugared: &[],
+        desugared: &[TURNS_LANDED],
         always: false,
         global: true,
         entries: Entries::Named(&TURNS_CALLS),
@@ -2126,7 +2139,7 @@ pub fn load_with_origins(
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
                 member_clauses(&mut p);
                 member_effects(&mut p);
-                p.expansions = opts.expansions.clone();
+                p.expansions = opts.expansions.another();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
                 crate::held::mark(&mut p, &opts.held);
@@ -8903,10 +8916,11 @@ fn link(
     let declares_intrinsic = |m: &Module, name: &str| {
         (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
     };
-    // The names `x.f()` spells that a type's own function answers.
+    // The names `x.f()` spells that a type's own function answers. Two modules' functions of
+    // one name are linked as `F.g__from0` and `F.g__from1`, and a call spells `g`.
     let owned_short: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
-        .filter_map(|f| Some(crate::ast::owner_of(&f.name)?.1))
+        .filter_map(|f| Some(crate::ast::owner_of(spellings.written(&f.name))?.1))
         .collect();
     for m in &modules {
         // Foreign names imported here, and what its `T.f(..)` calls name.
@@ -9175,7 +9189,10 @@ fn link(
                             rs.contains(decl) && owner.get(**p) == Some(&(md.as_str(), true))
                         })
                         .map_or(decl.as_str(), |(p, _)| p);
-                    (unprefixed(wider), spoken(&m.key, md, opts))
+                    (
+                        unprefixed(spellings.written(wider)),
+                        spoken(&m.key, md, opts),
+                    )
                 })
                 .collect();
             from.sort_unstable();

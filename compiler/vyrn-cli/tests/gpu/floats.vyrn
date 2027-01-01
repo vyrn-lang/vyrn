@@ -13,10 +13,10 @@ fn part(i: Int64) -> Part {
 fn main() -> Int64 {
     let dev = Gpu.open<Float32>() ?? Cpu.threads()
     let half: Float32 = 0.1
-    for x in dev.fill(5, i -> Float32(i) * half + half) {
+    for x in await dev.fill(5, i -> Float32(i) * half + half) {
         print("\{float32Bits(x)}")
     }
-    for x in dev.fill(5, i -> Float32(part(i)) + half) {
+    for x in await dev.fill(5, i -> Float32(part(i)) + half) {
         print("\{float32Bits(x)}")
     }
     return 0

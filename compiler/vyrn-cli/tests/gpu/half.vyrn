@@ -32,7 +32,7 @@ fn normal(x: Float16) -> Float16 {
 }
 
 fn mixes<D: Kernels>(dev: D, hs: Array<Float16>, n: Int64) -> Array<Float16> {
-    return dev.fill(n, i -> normal(mixed(hs, i)))
+    return await dev.fill(n, i -> normal(mixed(hs, i)))
 }
 
 fn show(name: String, xs: Array<Float16>) {
@@ -46,7 +46,7 @@ fn show(name: String, xs: Array<Float16>) {
 fn main() -> Int64 {
     let dev = Gpu.open<Float16>() ?? Cpu.threads()
     let hs = Cpu.threads().fill(65536, i -> normal(toFloat16(float32FromBits(UInt32(i * 65537)))))
-    show("mixed", mixes(dev, hs, 200000))
-    show("chain", dev.map(hs, chain))
+    show("mixed", await mixes(dev, hs, 200000))
+    show("chain", await dev.map(hs, chain))
     return 0
 }

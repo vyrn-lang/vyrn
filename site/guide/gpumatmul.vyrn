@@ -6,7 +6,7 @@ fn main() -> Int64 {
     let device = Gpu.open() ?? Cpu.threads()
     let weights: Array<Int8> = [1, 2, 3, 4, 5, 6]
     let input: Array<Int8> = [10, 20, 30]
-    let product = device.matmul(device.send(weights), device.send(input), 3)
-    print("\{product.toArray()}")
+    let product = await device.matmul(device.send(weights), device.send(input), 3)
+    print("\{await product.toArray()}")
     return 0
 }

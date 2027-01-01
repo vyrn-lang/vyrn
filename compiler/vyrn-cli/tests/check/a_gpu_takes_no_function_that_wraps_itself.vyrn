@@ -3,10 +3,10 @@ import { Cpu, Kernels } from "std/kernels"
 
 fn go(n: Int64, f: fn(Int64) -> Int64 effects trap) -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
-    if n <= 0 { return dev.map([1, 2], f)[0] }
-    return go(n - 1, i -> f(i + 1))
+    if n <= 0 { return (await dev.map([1, 2], f))[0] }
+    return await go(n - 1, i -> f(i + 1))
 }
 
 fn main() -> Int64 {
-    return go(5, x -> x * 10)
+    return await go(5, x -> x * 10)
 }

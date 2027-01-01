@@ -415,8 +415,9 @@ Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(E
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
 // `for i in a..b` counts from `a` to the value before `b`.
 For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
-// The turns of a loop that may run at once.
-Parallel = &('parallel' ident 'in') 'parallel' Ident 'in' +nostruct(Expr) Block
+// The turns of a loop that may run at once, and with `await` on a device's lanes.
+Parallel = &('parallel' ident 'in') 'parallel' Lanes / &('await' 'parallel' ident 'in') 'await' 'parallel' Lanes
+Lanes = Ident 'in' +nostruct(Expr) Block
 // A name, or the parts of a tuple or a record by name.
 Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
 Region = 'region' ('in' +nostruct(Expr) Block ('else' Block)? / Block)

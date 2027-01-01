@@ -1,0 +1,2 @@
+a_function_called_after_a_wait_reads_no_module_state.vyrn:16:0: `heights` may be written by another task during this `await` while the function given to `later(..)` still reads it at line 16
+  fix: copy it to a name of its own before this line, `let own = heights.copy()`, and read `own` in the function

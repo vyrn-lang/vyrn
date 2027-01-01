@@ -258,6 +258,26 @@ unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
     std::ptr::null()
 }
 
+/// Calls the function of a C library that `request` holds the address of, with the two arguments
+/// after it, and returns once it did, as `wasi_foreign.c` does for a native program.
+pub fn wait(request: &[u8]) {
+    let word = |k: usize| {
+        request
+            .get(8 * k..8 * k + 8)
+            .map(|b| b.try_into().expect("8 bytes"))
+    };
+    let (Some(f), Some(of), Some(number)) = (word(0), word(1), word(2)) else {
+        return;
+    };
+    let address = |b| u64::from_ne_bytes(b) as usize as *const std::ffi::c_void;
+    // SAFETY: std alone calls `hostForeign`, with what a library of it answered: a function of
+    // this shape, which any thread may call, and its arguments.
+    unsafe {
+        let f: unsafe extern "C" fn(*const std::ffi::c_void, u64) = std::mem::transmute(address(f));
+        f(address(of), u64::from_ne_bytes(number));
+    }
+}
+
 /// The function of [`BUILT_IN`] that `r` calls, if any.
 fn built_in(r: &Row) -> Option<Call> {
     let name = foreign::spoken(&r.import);

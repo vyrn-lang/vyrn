@@ -23,6 +23,7 @@ pub mod attempts;
 pub mod decide;
 pub mod facts;
 mod fixpoint;
+mod held;
 mod idle;
 pub mod insight;
 mod join;
@@ -1753,7 +1754,8 @@ fn run_at<'f>(
 }
 
 /// The generic instances the program's copies run
-/// ([`vyrn_frontend::own::Ownership::copied`]), and the ones that check a `where`
+/// ([`vyrn_frontend::own::Ownership::copied`]), the releases of its values
+/// ([`vyrn_frontend::own::Ownership::owned`]), and the ones that check a `where`
 /// rule ([`vyrn_frontend::own::Ownership::ruled`]). A function value names none: what
 /// it captures is listed where the lambda is written.
 fn copies<'f>(
@@ -1763,6 +1765,11 @@ fn copies<'f>(
     let mut out: Vec<(&'f str, HashMap<String, Bound>)> = Vec::new();
     for ty in &own.copied {
         (own.proto).parts(vyrn_frontend::declared::Walk::Copy, ty, &mut |f, at| {
+            run_at(f, at, by_name, &mut out)
+        });
+    }
+    for ty in &own.owned {
+        (own.proto).parts(vyrn_frontend::declared::Walk::Release, ty, &mut |f, at| {
             run_at(f, at, by_name, &mut out)
         });
     }

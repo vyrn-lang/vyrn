@@ -1,0 +1,2 @@
+a_turn_waits_for_no_other_turns.vyrn:6:0: the turns of this `parallel` loop run at once, so their effects are at most `alloc`, `trap`, `unbounded`, and a turn also has `module-state`, `waits`, `device`
+  fix: do that work before or after the loop

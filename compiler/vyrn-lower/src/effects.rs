@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::declared::{Owned, Walk as Kind};
 use vyrn_frontend::floor;
-use vyrn_frontend::own::StateCallees;
+use vyrn_frontend::own::{StateCall, StateCallees};
 
 use vyrn_frontend::core::{
     rows, Arg, Body, BorrowKind, Made, NameInfo, Place, Rhs, St, Target, Val,
@@ -113,10 +113,16 @@ pub struct Judged<'a> {
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
     /// and whether it opens, joined in the fixpoint `effects` comes from.
     solved: Vec<Fact>,
+    /// Per body, the globals it may store into itself, waits left out.
+    own_stores: Vec<BTreeSet<vyrn_frontend::ast::Name>>,
+    /// Per body, whether it may still read each parameter once it waited.
+    late: Vec<Vec<bool>>,
     /// Every global declared `mut`, which a wait may store into.
     globals: &'a [&'a str],
     /// The frames a host import may call back.
     doors: &'a [usize],
+    /// The globals those store into before they wait.
+    restored: BTreeSet<vyrn_frontend::ast::Name>,
 }
 
 /// Where a judged frame comes from, for a refusal that names its lines.
@@ -191,17 +197,53 @@ impl Judged<'_> {
             if !self.stores[*k] {
                 continue;
             }
-            let gs: BTreeSet<vyrn_frontend::ast::Name> = match &self.callees[*k] {
-                Callee::Bodies(idx) | Callee::Dispatched(idx) => (idx.iter())
-                    .flat_map(|j| self.solved[*j].1.iter().cloned())
-                    .collect(),
-                _ => self.globals.iter().map(|g| (*g).into()).collect(),
-            };
-            if !gs.is_empty() && !out.iter().any(|(m, _)| *m == c.callee) {
-                out.push((c.callee.clone(), gs.into_iter().collect()));
+            let all = || self.globals.iter().map(|g| (*g).into()).collect();
+            let (gs, own): (BTreeSet<vyrn_frontend::ast::Name>, BTreeSet<_>) =
+                match &self.callees[*k] {
+                    Callee::Bodies(idx) | Callee::Dispatched(idx) => (
+                        (idx.iter())
+                            .flat_map(|j| self.solved[*j].1.iter().cloned())
+                            .collect(),
+                        (idx.iter())
+                            .flat_map(|j| self.own_stores[*j].iter().cloned())
+                            .collect(),
+                    ),
+                    Callee::Atom(a) if !stores_any(Some(*a)) && !a.has(Effect::Waits) => {
+                        (self.restored.clone(), self.restored.clone())
+                    }
+                    _ => (all(), all()),
+                };
+            if gs.is_empty() {
+                continue;
+            }
+            let held = self.held(*k);
+            match out.iter_mut().find(|m| m.callee == c.callee) {
+                // Two instances of one callee are two bodies, and the row answers for both.
+                Some(m) => m.held = both_held(m.held.take(), held),
+                None => out.push(StateCall {
+                    callee: c.callee.clone(),
+                    stores: gs.into_iter().collect(),
+                    own: own.into_iter().collect(),
+                    held,
+                }),
             }
         }
         out
+    }
+
+    /// [`StateCall::held`] of the callee `k`.
+    fn held(&self, k: usize) -> Option<Vec<(bool, bool)>> {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return None;
+        };
+        // A body that marks no `await` ends before another task runs.
+        (idx.iter().filter(|j| !self.late[**j].is_empty()))
+            .map(|j| {
+                let fns = self.frames[*j].held.iter().map(|h| h.function);
+                Some(fns.zip(self.late[*j].iter().copied()).collect())
+            })
+            .reduce(both_held)
+            .flatten()
     }
 
     /// Whether a call to the callee `k` may wait.
@@ -458,12 +500,42 @@ impl Judged<'_> {
                 });
                 let (most, over) = (most.quoted(), over.quoted());
                 let rule = match l.rows {
-                    Rows::Turn => rule!(LaneEffects, most, over, why),
+                    Rows::Turn | Rows::Lane => rule!(LaneEffects, most, over, why),
                     Rows::Else => rule!(ElseEffects, over, why),
                 };
                 (l.line, rule)
             })
         })
+    }
+
+    /// The refusal of frame `i`, the body of `name` that no kernel runs, if it does what only a
+    /// kernel may, with the line where it does.
+    pub fn outside_rule(&self, i: usize, name: &str, src: &Sources) -> Option<(usize, Rule)> {
+        if !self.effects[i].has(Effect::Lane) {
+            return None;
+        }
+        let f = self.frames[i];
+        let built = || {
+            let mut all = f.lambdas.iter().map(|d| i + d);
+            let l = all.find(|l| {
+                let name = &self.frames[*l].name;
+                self.effects[*l].has(Effect::Lane) && !gives(f, name)
+            })?;
+            Some((lambda_line(&self.frames[l].name)?, true))
+        };
+        let called = (f.calls.iter().zip(&self.resolved[i]).enumerate())
+            .find(|(at, (_, k))| self.effects_of(**k).has(Effect::Lane) && !in_lane(f, *at))
+            .map(|(_, (c, k))| (c.line, !self.own_bodies(*k, Effect::Lane, src).is_empty()));
+        let (line, far) = called.or_else(built)?;
+        let name = match name.split_once('@') {
+            Some((kind, _)) => Hole::Text(format!("this {kind}")),
+            None => Hole::Parts(named(name).into()),
+        };
+        let why = match far {
+            true => self.whys(Effects::of(Effect::Lane), i, src, |_| vec![i]),
+            false => Hole::Text(String::new()),
+        };
+        Some((line, rule!(LaneOutside, name, why)))
     }
 
     /// What frame `i`, the body of `name`, does beyond `most`, the bound of the
@@ -541,7 +613,11 @@ impl Judged<'_> {
             if e == Effect::Unbounded && self.cyclic[j] {
                 break ("is recursive", None, None);
             }
-            let calls = || f.calls.iter().zip(&self.resolved[j]);
+            let calls = || {
+                let all = f.calls.iter().zip(&self.resolved[j]).enumerate();
+                all.filter(|(at, _)| e != Effect::Lane || !in_lane(f, *at))
+                    .map(|(_, c)| c)
+            };
             let ends = calls().find(|(c, k)| {
                 let bodies = matches!(self.callees[**k], Callee::Bodies(_) | Callee::Dispatched(_));
                 let here = self.effects_of(**k).has(e) || (e == Effect::Alloc && c.born && !bodies);
@@ -554,6 +630,7 @@ impl Judged<'_> {
                 calls().flat_map(|(c, k)| own(*k).into_iter().map(move |j| (j, c.line, Some(c))));
             let built = (f.lambdas.iter().map(|d| j + d))
                 .filter(|l| self.effects[*l].has(e))
+                .filter(|l| e != Effect::Lane || !gives(f, &self.frames[*l].name))
                 .map(|l| (l, lambda_line(&self.frames[l].name).unwrap_or(0), None));
             for (to, line, call) in called.chain(built) {
                 if met.iter().all(|m| m.0 != to) {
@@ -602,7 +679,8 @@ impl Judged<'_> {
         }
         out.push(text(&format!(" {does}")));
         out.extend(line.map(|l| place(met[at].0, l)));
-        if let Some(callee) = via {
+        // A library reads what a device holds by an intrinsic of its own, which says nothing here.
+        if let Some(callee) = via.filter(|_| !e.given()) {
             out.push(text(" via "));
             out.extend(named(callee));
         }
@@ -638,6 +716,7 @@ impl Judged<'_> {
             u.effects = u.effects.join(*e);
             u.opens |= opens;
             u.writes.append(&mut writes);
+            u.names.extend(f.state.iter().map(|(g, _)| g.clone()));
             u.via = u.via.or(step.and_then(|j| refs.get(j)?.id));
             u.awaits_at = u.awaits_at.or(f
                 .calls
@@ -696,6 +775,8 @@ pub struct StateUse {
     pub effects: Effects,
     /// The globals it may store into.
     pub writes: BTreeSet<vyrn_frontend::ast::Name>,
+    /// The globals its own statements name.
+    pub names: BTreeSet<vyrn_frontend::ast::Name>,
     /// The frame a call into it reaches module state through, one step on a
     /// shortest call path ([`crate::World::state_path`]). `None` where its own
     /// statements touch module state, and where it touches none.
@@ -709,18 +790,70 @@ pub struct StateUse {
     pub opens: bool,
 }
 
-/// The globals a call to `callee` in the frame `frame` may store into, by
+/// What a call to `callee` in the frame `frame` may store into module state, by
 /// `state`, the effect judgment of the program being placed. A frame without
-/// a row has none. The kernel ends every borrow of one of them at the call.
+/// a row stores into none.
+pub fn state_call<'s>(
+    state: &'s StateCallees,
+    frame: Option<FnId>,
+    callee: &str,
+) -> Option<&'s StateCall> {
+    (frame.and_then(|f| state.get(&f)))?
+        .iter()
+        .find(|c| c.callee == callee)
+}
+
+/// The globals a call to `callee` in the frame `frame` may store into
+/// ([`state_call`]). The kernel ends every borrow of one of them at the call.
 pub fn writes_state(
     state: &StateCallees,
     frame: Option<FnId>,
     callee: &str,
 ) -> Vec<vyrn_frontend::ast::Name> {
-    (frame.and_then(|f| state.get(&f)))
-        .and_then(|cs| cs.iter().find(|(c, _)| c == callee))
-        .map(|(_, gs)| gs.clone())
-        .unwrap_or_default()
+    (state_call(state, frame, callee)).map_or_else(Vec::new, |c| c.stores.clone())
+}
+
+/// What two bodies a call may run still read of the parameters once they waited.
+/// `None` where they take different ones.
+fn both_held(
+    a: Option<Vec<(bool, bool)>>,
+    b: Option<Vec<(bool, bool)>>,
+) -> Option<Vec<(bool, bool)>> {
+    let (mut a, b) = (a?, b?);
+    let same = a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a.0 == b.0);
+    (a.iter_mut().zip(&b)).for_each(|(a, b)| a.1 |= b.1);
+    same.then_some(a)
+}
+
+/// Per frame, whether it may still read each parameter once it waited: its own rows do,
+/// or a call it hands the parameter to.
+fn late(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<Vec<bool>> {
+    let mut late: Vec<Vec<bool>> = (frames.iter())
+        .map(|f| f.held.iter().map(|h| h.late).collect())
+        .collect();
+    let reads = |late: &[Vec<bool>], k: usize, slot| match &callees[k] {
+        Callee::Bodies(idx) | Callee::Dispatched(idx) => idx.iter().any(|j| {
+            let fns = frames[*j].held.iter().map(|h| h.function);
+            // A frame that marks no `await` ends before another task runs.
+            !late[*j].is_empty() && crate::held::taken(fns, slot).is_none_or(|p| late[*j][p])
+        }),
+        Callee::Pure | Callee::Empty => false,
+        Callee::Atom(_) | Callee::Unknown => true,
+    };
+    // Each round but the last sets a flag, and no round clears one.
+    let mut grew = true;
+    while std::mem::take(&mut grew) {
+        for (i, f) in frames.iter().enumerate() {
+            for (p, h) in f.held.iter().enumerate() {
+                if !late[i][p]
+                    && (h.into.iter()).any(|(c, slot)| reads(&late, resolved[i][*c], *slot))
+                {
+                    (late[i][p], grew) = (true, true);
+                }
+            }
+        }
+    }
+    late
 }
 
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
@@ -802,6 +935,7 @@ pub fn judge<'a>(
     // since the task runs to its first wait there and no other task does.
     let mut forks: Vec<(usize, usize)> = Vec::new();
     let waits = Effects::of(Effect::Waits);
+    let lane = Effects::of(Effect::Lane);
     let mut bounds = Vec::with_capacity(frames.len());
     for (i, f) in frames.iter().enumerate() {
         let given = (f.bounds.iter()).map(|b| {
@@ -843,7 +977,7 @@ pub fn judge<'a>(
             let k = match (&c.through, most) {
                 // The clause on the value's parameter answers for it.
                 (_, Some(most)) => {
-                    callees.push(Callee::Atom(most));
+                    callees.push(Callee::Atom(most.minus(lane)));
                     callees.len() - 1
                 }
                 (None, None) => {
@@ -873,9 +1007,10 @@ pub fn judge<'a>(
             let callee = &callees[k];
             opens |=
                 c.through.is_some() || matches!(callee, Callee::Dispatched(_) | Callee::Unknown);
+            anywhere |= matches!(callee, Callee::Atom(a) if stores_any(Some(*a)));
             match callee {
-                Callee::Atom(a) if c.mark == Mark::Fork => e = e.join(a.minus(waits)),
-                Callee::Atom(a) => e = e.join(*a),
+                Callee::Atom(a) if c.mark == Mark::Fork => e = e.join(a.minus(waits.join(lane))),
+                Callee::Atom(a) => e = e.join(a.minus(lane)),
                 Callee::Bodies(_) | Callee::Dispatched(_) if c.mark == Mark::Fork => {
                     forks.push((i, k))
                 }
@@ -959,14 +1094,25 @@ pub fn judge<'a>(
         },
     };
     let mut solved = solved;
+    for i in lanes(frames, &resolved, &callees) {
+        solved[i].0 = solved[i].0.join(lane);
+    }
+    let mut own_stores: Vec<BTreeSet<_>> = solved.iter().map(|f| f.1.clone()).collect();
+    let late = late(frames, &resolved, &callees);
     let reentered: BTreeSet<_> = (doors.iter())
         .flat_map(|d| solved[*d].3.iter().cloned())
         .collect();
-    for Fact(e, writes, _, uses) in &mut solved {
+    // A host's function may call an export, which runs to its end or its first wait.
+    let restored: BTreeSet<_> = (doors.iter())
+        .flat_map(|d| own_stores[*d].iter().cloned())
+        .collect();
+    for (Fact(e, writes, _, uses), own) in solved.iter_mut().zip(&mut own_stores) {
         if e.has(Effect::Waits) {
             writes.extend(globals.iter().map(|g| vyrn_frontend::ast::Name::from(*g)));
         }
         if e.has(Effect::Extern) {
+            writes.extend(restored.iter().cloned());
+            own.extend(restored.iter().cloned());
             uses.extend(reentered.iter().cloned());
         }
     }
@@ -978,6 +1124,7 @@ pub fn judge<'a>(
             }
             Callee::Atom(a) => {
                 (stores_any(Some(*a)) || a.has(Effect::Waits)) && !globals.is_empty()
+                    || a.has(Effect::Extern) && !restored.is_empty()
             }
             Callee::Pure | Callee::Empty | Callee::Unknown => false,
         })
@@ -995,9 +1142,62 @@ pub fn judge<'a>(
         callees,
         stores,
         solved,
+        own_stores,
+        late,
         globals,
         doors,
+        restored,
     }
+}
+
+/// Whether frame `f` gives the lambda `name` to a parameter that answers for what only a lane
+/// may do ([`Effect::given`]).
+fn gives(f: &Walked, name: &str) -> bool {
+    (f.bounds.iter())
+        .any(|b| b.most.has(Effect::Lane) && matches!(&b.given, Given::Lambda(n) if **n == *name))
+}
+
+/// Whether the call at `at` of frame `f` is one of a loop a device may run.
+fn in_lane(f: &Walked, at: usize) -> bool {
+    (f.bounded.iter()).any(|l| l.rows == Rows::Lane && l.calls.contains(&at))
+}
+
+/// The frames that do what only a lane of a device may, outside what they give a device.
+fn lanes(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<usize> {
+    let atom = |k: usize| matches!(&callees[k], Callee::Atom(a) if a.has(Effect::Lane));
+    if !(0..callees.len()).any(atom) {
+        return Vec::new();
+    }
+    let calls = |i: usize| {
+        let ks = resolved[i].iter().copied().enumerate();
+        ks.filter(move |(at, _)| !in_lane(frames[i], *at))
+            .map(|(_, k)| k)
+    };
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); frames.len()];
+    for (i, f) in frames.iter().enumerate() {
+        for k in calls(i) {
+            if let Callee::Bodies(idx) | Callee::Dispatched(idx) = &callees[k] {
+                idx.iter().for_each(|j| callers[*j].push(i));
+            }
+        }
+        let built = f.lambdas.iter().map(|d| i + d);
+        for l in built.filter(|l| !gives(f, &frames[*l].name)) {
+            callers[l].push(i);
+        }
+    }
+    let mut met: Vec<usize> = (0..frames.len()).filter(|i| calls(*i).any(atom)).collect();
+    let mut seen = vec![false; frames.len()];
+    met.iter().for_each(|i| seen[*i] = true);
+    let mut at = 0;
+    while let Some(&i) = met.get(at) {
+        for &c in &callers[i] {
+            if !std::mem::replace(&mut seen[c], true) {
+                met.push(c);
+            }
+        }
+        at += 1;
+    }
+    met
 }
 
 /// Whether a call no body answers for, of the effects `set`, may store into any global
@@ -1026,6 +1226,16 @@ fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a HashSet<&'a str>>) ->
     let mut w = Walk::new(b, own.types());
     w.waits = waits;
     w.out.bounds = b.bounds.clone();
+    for ((line, _), at) in &b.indexed {
+        w.call(
+            (at, None),
+            (None, None),
+            *line,
+            (false, false),
+            Mark::None,
+            Vec::new(),
+        );
+    }
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
         let own = w.out.own;
@@ -1069,6 +1279,11 @@ fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a HashSet<&'a str>>) ->
         let calls = from..w.out.calls.len();
         w.out.bounded[at].calls.extend(calls);
     }
+    let marked = w.out.calls.iter().enumerate();
+    let marked: Vec<usize> = (marked.filter(|(_, c)| c.mark.awaits()))
+        .map(|(i, _)| i)
+        .collect();
+    w.out.held = crate::held::held(b, &marked);
     w
 }
 
@@ -1103,6 +1318,7 @@ impl<'a> Walk<'a> {
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
                 bounded: Vec::new(),
+                held: Vec::new(),
             },
         }
     }
@@ -1129,7 +1345,13 @@ impl<'a> Walk<'a> {
                 body,
                 lanes: Some(l),
                 ..
-            } => self.bounds(Rows::Turn, self.body.names[l.turn.index()].line, body),
+            } => {
+                let rows = match l.awaited {
+                    true => Rows::Lane,
+                    false => Rows::Turn,
+                };
+                self.bounds(rows, self.body.names[l.turn.index()].line, body)
+            }
             St::Block {
                 body,
                 memory: vyrn_frontend::core::Memory::Placed,
@@ -1661,8 +1883,15 @@ pub(crate) fn judge_built<R>(
     // so it is judged too.
     let projected =
         (places.iter()).filter_map(|(p, b)| Some((p.func.name.as_str(), b.as_ref().ok()?)));
+    let ids: Vec<String> = (places.iter())
+        .map(|(p, _)| crate::core::projection_id(p.func))
+        .collect();
+    let mut own_ids = (places.iter().zip(&ids)).filter(|((_, b), _)| b.is_ok());
     for (name, b) in projected.chain(generic.iter().map(|(n, b)| (*n, b))) {
         place_tops.entry(name).or_default().push(refs.len());
+        if let Some((_, id)) = own_ids.next() {
+            place_tops.entry(id).or_default().push(refs.len());
+        }
         for f in b.frames() {
             refs.push(f);
         }

@@ -10,7 +10,8 @@ order: 3
 [gpufill](../../guide/gpufill.vyrn)
 
 1. `Gpu.open()` The GPU, or `None` on a machine without one. `Cpu.threads()` is the replacement.
-2. `device.fill` Calls the function with 0, 1, 2 and so on up to 999, and stores the results in order.
+2. `await` Waits for the result. Other tasks of the program run meanwhile.
+3. `device.fill` Calls the function with 0, 1, 2 and so on up to 999, and stores the results in order.
 
 [The program is the same with and without a GPU](../../pictures.von#fill)
 
@@ -42,12 +43,12 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 
 ## Go on while the GPU works {#start}
 
-`fill` waits for the result. `start` returns at once:
+`start` returns at once, and the program waits for the result later:
 
 [gpustart](../../guide/gpustart.vyrn#gpufill)
 
 1. `device.start` Hands the work to the GPU. On the CPU, the work is done when `start` returns.
-2. `running.finish()` Waits for the GPU and returns the array.
+2. `await running.finish()` Waits for the GPU and returns the array.
 
 ## Multiply matrices {#matmul}
 
@@ -57,7 +58,7 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 
 1. `device.send` Copies an array to the GPU, where it can be used many times.
 2. `3` The size both matrices share: the columns of `weights` and the rows of `input`. Each array holds its rows one after another.
-3. `product.toArray()` Copies the product back, an array of `Int32`.
+3. `await product.toArray()` Copies the product back, an array of `Int32`.
 
 A GPU with a matrix unit uses it, with the same result.
 
@@ -100,7 +101,7 @@ This function builds a string:
 
 ```console
 $ vyrn check site/refused/gputext.vyrn
-site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `digits` at line 10, which allocates at line 5 via `toString`
+site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `trap`, `lane`, and the function given here also has `alloc`; the lambda calls `digits` at line 10, which allocates at line 5 via `toString`
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 ```
 
@@ -138,4 +139,5 @@ The GPU needs an installed driver for Vulkan 1.2 or later. In a program built fo
 | --- | --- |
 | `VYRN_GPU=off` | `Gpu.open()` returns `None` |
 | `VYRN_GPU=Radeon` | uses only GPUs whose name contains `Radeon` |
+| `VYRN_GPU_SHARE=0` | copies each array, even if the GPU can read the program's memory |
 | `VYRN_GPU_LOG=1` | prints the device that ran each call |

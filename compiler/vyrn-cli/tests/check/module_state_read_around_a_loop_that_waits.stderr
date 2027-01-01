@@ -1,0 +1,3 @@
+module_state_read_around_a_loop_that_waits.vyrn:21:0: `heights` may be written by another task during this `await` while `heights` still reads out of it
+line 21: ... and `heights` is read by `slowly(..)` again here
+  fix: `heights.copy()` on line 21, so `heights` is a value of its own

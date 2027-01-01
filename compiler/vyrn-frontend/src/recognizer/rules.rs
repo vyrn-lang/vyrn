@@ -3196,10 +3196,28 @@ impl Recognizer<'_> {
     fn _parallel(&mut self) -> R {
         let me = self;
         let hit = ({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "parallel") && matches!(me.ahead(1), Tok::Ident(_)) && matches!(me.ahead(2), Tok::In))
+                    && (me.word("parallel") || (me.committed(p0) && me.expected("\"parallel\"")?))
+                    && (me._lanes()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            })
+            || ({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "await") && matches!(me.ahead(1), Tok::Ident(w) if w == "parallel") && matches!(me.ahead(2), Tok::Ident(_)) && matches!(me.ahead(3), Tok::In))
+                    && (me.word("await") || (me.committed(p0) && me.expected("\"await\"")?))
+                    && (me.word("parallel") || (me.committed(p0) && me.expected("\"parallel\"")?))
+                    && (me._lanes()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                || { me.back(p0); false }
+            });
+        Ok(hit)
+    }
+
+    fn _lanes(&mut self) -> R {
+        let me = self;
+        let hit = ({
             let p0 = me.save();
-            ((matches!(me.peek(), Tok::Ident(w) if w == "parallel") && matches!(me.ahead(1), Tok::Ident(_)) && matches!(me.ahead(2), Tok::In))
-                && (me.word("parallel") || (me.committed(p0) && me.expected("\"parallel\"")?))
-                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+            (me._ident()?
                 && (me.eat(&Tok::In) || (me.committed(p0) && me.expected("In")?))
                 && (({ let old = std::mem::replace(&mut me.flags.nostruct, true); let hit = me._expr()?; me.flags.nostruct = old; hit }) || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?))
                 && (me._block()? || (me.committed(p0) && me.expected("LBrace")?)))

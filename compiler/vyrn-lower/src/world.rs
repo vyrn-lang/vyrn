@@ -1620,6 +1620,16 @@ impl World {
         self.state_uses.get(&f)
     }
 
+    /// The module state a kernel may read while the program waits for it. An array of the state
+    /// reaches a kernel down a chain of calls, and the first names the state. No chain goes
+    /// through a body nobody knows: such a call borrows no state while it waits.
+    pub fn device_state(&self) -> std::collections::BTreeSet<vyrn_frontend::ast::Name> {
+        (self.state_uses.values())
+            .filter(|u| u.effects.has(vyrn_frontend::effects::Effect::Device))
+            .flat_map(|u| u.names.iter().cloned())
+            .collect()
+    }
+
     /// What the call `rhs` may do. `None` where the world cannot name the body
     /// it runs, or a caller supplies one: then it may do anything.
     pub(crate) fn call_effects(&self, rhs: &Rhs) -> Option<Effects> {

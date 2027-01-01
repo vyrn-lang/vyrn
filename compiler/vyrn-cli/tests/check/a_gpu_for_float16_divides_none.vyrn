@@ -4,9 +4,9 @@ import { Float16 } from "std/narrow"
 
 fn ones(xs: Array<Float16>) -> Array<Float16> {
     let dev = Gpu.open<Float16>() ?? Cpu.threads()
-    return dev.map(xs, x -> x / x)
+    return await dev.map(xs, x -> x / x)
 }
 
 fn main() -> Int64 {
-    return ones([]).length
+    return (await ones([])).length
 }

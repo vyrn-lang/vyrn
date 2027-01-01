@@ -1250,6 +1250,10 @@ rules! {
         "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
         also has {over}{why}"
         fix "do that work before or after the loop";
+    LaneOutside { name, why }
+        "{name} reads what a device holds, and only a kernel may{why}"
+        fix "read it in a function or loop the device runs, or with a call that waits, such as \
+        `await a.get(i)`";
     ElseLeaves { what }
         "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
         it ends"
@@ -1772,6 +1776,11 @@ rules! {
         "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here"
         fix "`{src}.copy()` on line {at}, so `{s}` is a value of its own";
+    // Module state that a lambda reads, captured at the call that takes the lambda.
+    StateCaptured { place, written, here, by }
+        "`{place}` {written} while the function given to {by} still reads it at line {here}"
+        fix "copy it to a name of its own before this line, `let own = {place}.copy()`, and read \
+        `own` in the function";
     // An operand that a later operand of its expression writes, at the operand.
     OperandChanged { s, what }
         "`{s}` is {what} here, but a later part of the same expression changes it first"
