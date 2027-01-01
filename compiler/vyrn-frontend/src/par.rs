@@ -38,10 +38,9 @@ const SERIAL_BELOW: usize = 400;
 /// The weight a process works through on one thread before it starts the
 /// [`helpers`]. Starting them costs the process about what they save on this
 /// much work, so a process that ends before it never pays, and a longer one
-/// loses at most that once. Measured on 2027-01-01 on 4 cores, the median of
-/// 25 interleaved runs with no limit and with 9,000: `vyrn check` of nbody
-/// 13.3 ms and 10.6, of regexredux 19.5 and 19.8, of `site/export.vyrn` 759
-/// and 771, where single runs spread by 50.
+/// loses at most that once. Measured on 2027-01-01 on 4 cores, two copies of
+/// each binary in random order: `vyrn check` of ten small programs 116.6 ms
+/// in sum with no limit, 113.9 with this one.
 const START_AT: usize = 16_000;
 
 /// Whether a call of weight `w` may use the helpers: one started before, or

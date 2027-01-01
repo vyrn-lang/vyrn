@@ -2415,7 +2415,7 @@ fn load_modules(
                 .map_err(|e| vec![refuse!("load", 0, 0, CannotLoad, key, why = e)])?,
         };
         drop(_read);
-        crate::prof::read_lines(text.lines().count());
+        crate::prof::read_lines(&text);
         let is_root = key == root_key;
         let hash = text_hash(&text);
 
