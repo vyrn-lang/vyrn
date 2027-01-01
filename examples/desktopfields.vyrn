@@ -10,6 +10,7 @@ import { Modifiers } from "std/window"
 
 let mut note = "AV AVO\nOO"
 let mut picked = "v"
+let mut many = 12
 
 fn write(said: String) {
     note = said.copy()
@@ -37,6 +38,14 @@ fn view() -> Html {
             attr("name", "pick"), attr("value", picked.copy()), on("change", onInput(e -> choose(e.value))),
         ], choices),
     ])
+}
+
+fn long() -> Html {
+    let mut choices: Array<Html> = []
+    for i in 0..many {
+        choices.push(el("option", [], [text("V".repeat(i + 1))]))
+    }
+    return el("main", [], [el("select", [], choices)])
 }
 
 fn press(page: modify AppPage, key: String, with: Modifiers) {
@@ -122,5 +131,18 @@ fn main() -> Int64 {
     page.show(view())
     print("chosen by a click: \{picked}")
     print("pixels without it: \{sum(page)}")
+
+    page.show(long())
+    page.click(3.0, 5.0)
+    page.show(long())
+    for turn in 0..12 {
+        page.scroll(5.0)
+    }
+    print("the wheel moves a list of \{many}: \{page.choices()[0].0} is its first")
+    let (_, low) = page.choices()[6]
+    many = 9
+    page.show(long())
+    print("and of \{many}: \{page.choices()[0].0} is its first")
+    print("the pointer finds its last option: \{page.move(low.x + 2.0, low.y + 2.0)}")
     return 0
 }
