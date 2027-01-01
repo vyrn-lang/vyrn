@@ -946,7 +946,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 `{form}` reads a union, a record, an integer, a Bool or a String, found {sty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn)
 
 ## PatternLiteral
 
@@ -1020,6 +1020,12 @@ the pattern binds `{name}` twice, and a name holds one value
 `{name}` is {a} in one alternative and {b} in another, and the arm has one body: write an arm for each
 
 [Example](../compiler/vyrn-cli/tests/check/row_alternative_types.vyrn)
+
+## PatternEmptyRange
+
+this range holds no value: it ends before it starts
+
+[Example](../compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn)
 
 ## PatternUnreached
 
@@ -2945,6 +2951,12 @@ this `push` has no place to write back to, so it would silently do nothing. Its 
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
+## PatRangeEnd
+
+a range in a pattern ends at an integer or a byte literal, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/a_range_ends_at_a_literal.vyrn)
+
 ## UnexpectedToken
 
 unexpected token in expression: {found}
@@ -4509,7 +4521,7 @@ duplicate `{v}` arm
 
 `match` is missing `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn)
 
 ## WildListed
 

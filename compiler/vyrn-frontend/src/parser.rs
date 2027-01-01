@@ -3710,6 +3710,21 @@ impl<'a> Build<'a> {
         Some(l)
     }
 
+    /// The values a pattern takes that starts with `first`: itself, or the range
+    /// from it, whose end `..=` takes and `..` leaves out.
+    fn values(&mut self, first: Literal) -> Values {
+        let past = match self.peek() {
+            Tok::DotDotEq => 0,
+            Tok::DotDot => 1,
+            _ => return Values::One(first),
+        };
+        self.at += 1;
+        match (first, self.literal()) {
+            (Literal::Int(lo), Some(Literal::Int(hi))) => Values::range(lo, hi - past),
+            (first, _) => Values::One(first),
+        }
+    }
+
     // Statements.
 
     fn block(&mut self) -> Block {
@@ -3880,7 +3895,7 @@ impl<'a> Build<'a> {
             _ => format!("{variant}(..)"),
         };
         let msg = format!("let `{shape}` did not match");
-        let twice = pat.twice().is_some();
+        let twice = pat.fault().is_some();
         let (variant, binds) = match (pat, &scrut) {
             (Written::Flat(v, binds, _), Expr::Var { .. })
                 if els.is_none() && !twice && binds.iter().any(|b| b.name != "_") =>
@@ -5116,7 +5131,7 @@ impl<'a> Build<'a> {
             };
         }
         if let Some(l) = self.literal() {
-            return Written::Nested(Pat::Literal(l, at));
+            return Written::Nested(Pat::Literal(self.values(l), at));
         }
         let mut name = self.ident();
         if name == "_" {

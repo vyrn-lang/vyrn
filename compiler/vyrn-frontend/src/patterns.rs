@@ -37,8 +37,9 @@ pub enum Pat {
     Variant(String, Vec<Pat>, Id),
     /// A record's name over the fields it reads, each with its pattern.
     Fields(String, Vec<(String, Pat)>, Id),
-    /// A constant the value equals. The slot starts where it is spelled.
-    Literal(Literal, Id),
+    /// A constant the value equals, or a range of them. The slot starts where it
+    /// is spelled.
+    Literal(Values, Id),
     /// A name for the value, or `_`.
     Bind(Binder),
     /// The patterns between `|`.
@@ -74,14 +75,18 @@ impl Written {
         }
     }
 
-    /// The refusal of the first name it binds twice.
-    pub fn twice(&self) -> Option<Fault> {
+    /// The refusal of the first name it binds twice, or of a range with no value.
+    pub fn fault(&self) -> Option<Fault> {
         let mut seen = Vec::new();
         let again = match self {
             Written::Flat(_, binds, _) => binds.iter().find(|b| b.again(&mut seen)),
             Written::Nested(p) => p.again(&mut seen),
         };
-        again.map(|b| Pat::Bind(b.clone()).fault(Why::Twice(b.name.clone())))
+        let twice = again.map(|b| Pat::Bind(b.clone()).fault(Why::Twice(b.name.clone())));
+        twice.or_else(|| match self {
+            Written::Flat(..) => None,
+            Written::Nested(p) => p.empty().map(|p| p.fault(Why::Empty)),
+        })
     }
 
     /// Whether it holds alternatives.
@@ -97,8 +102,8 @@ pub struct Arms {
     nested: Vec<(Pat, ArmBody)>,
     /// How many cases each body holds, up to the last that holds one.
     inner: Vec<usize>,
-    /// The first pattern that binds a name twice.
-    twice: Option<Fault>,
+    /// The refusal of the first pattern that has one alone.
+    fault: Option<Fault>,
 }
 
 impl Arms {
@@ -107,14 +112,14 @@ impl Arms {
             flat: Vec::with_capacity(arms),
             nested: Vec::new(),
             inner: Vec::new(),
-            twice: None,
+            fault: None,
         }
     }
 
     /// Adds an arm whose body holds `cases` cases.
     pub fn push(&mut self, pattern: Written, body: ArmBody, cases: usize) {
         self.holds(self.flat.len() + self.nested.len(), cases);
-        self.twice = self.twice.take().or_else(|| pattern.twice());
+        self.fault = self.fault.take().or_else(|| pattern.fault());
         match pattern {
             Written::Flat(name, binds, at) if self.nested.is_empty() => {
                 let pattern = Pattern::Variant(name, binds, at);
@@ -159,7 +164,7 @@ impl Arms {
                     .map(|(p, b)| MatchArm::new(p, b)),
             );
             self.flat.extend(els.map(|(b, _)| last_arm(b)));
-            let nest = self.twice.map(|fault| {
+            let nest = self.fault.map(|fault| {
                 Box::new(Nest {
                     fault: Some(fault),
                     ..Nest::default()
@@ -171,7 +176,7 @@ impl Arms {
         self.holds(bodies, els.as_ref().map_or(0, |e| e.1));
         self.inner.resize(bodies + 1, 0);
         let (arms, mut nest) = flat(self.nested, els.map(|e| e.0), &self.inner, line, cases);
-        if let (Some(n), Some(fault)) = (&mut nest, self.twice) {
+        if let (Some(n), Some(fault)) = (&mut nest, self.fault) {
             n.fault = Some(fault);
         }
         (arms, nest)
@@ -265,6 +270,16 @@ impl Pat {
         }
     }
 
+    /// The first range with no value.
+    fn empty(&self) -> Option<&Pat> {
+        match self {
+            Pat::Literal(Values::Range(lo, hi), _) => (lo > hi).then_some(self),
+            Pat::Bind(_) | Pat::Literal(..) => None,
+            Pat::Variant(_, ps, _) | Pat::Any(ps) => ps.iter().find_map(Pat::empty),
+            Pat::Fields(_, ps, _) => ps.iter().find_map(|(_, p)| p.empty()),
+        }
+    }
+
     /// Whether `self` holds alternatives.
     pub fn has_alternatives(&self) -> bool {
         match self {
@@ -348,7 +363,46 @@ enum Head {
     Variant(String, usize),
     /// A record's name, whose rows each name the fields they read.
     Fields(String),
-    Literal(Literal),
+    Literal(Values),
+    /// Runs of integers whose rows are the same, where a row names a range.
+    Runs(Vec<Values>),
+}
+
+impl Head {
+    /// Whether a row that tests for `row` goes on under `self`.
+    fn takes(&self, row: &Head) -> bool {
+        match (self, row) {
+            (Head::Runs(runs), Head::Literal(r)) => r.covers(&runs[0]),
+            _ => self == row,
+        }
+    }
+}
+
+/// The heads of rows that test for `tests`, where a range may hold a part of
+/// another: the integers between two ends go to the same rows, and the runs that
+/// go to the same rows are one head. The heads stand in the order of their first row.
+fn cells(tests: &[Values]) -> Vec<Head> {
+    let spans: Vec<(i128, i128)> = tests.iter().filter_map(Values::span).collect();
+    let mut cuts: Vec<i128> = spans.iter().flat_map(|(lo, hi)| [*lo, hi + 1]).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut cells: Vec<(Vec<usize>, Vec<Values>)> = Vec::new();
+    for w in cuts.windows(2) {
+        let run = Values::range(w[0], w[1] - 1);
+        let rows: Vec<usize> = (0..tests.len())
+            .filter(|i| tests[*i].covers(&run))
+            .collect();
+        match cells.iter_mut().find(|(r, _)| *r == rows) {
+            _ if rows.is_empty() => {}
+            Some((_, runs)) => runs.push(run),
+            None => cells.push((rows, vec![run])),
+        }
+    }
+    cells.sort_by(|a, b| a.0.cmp(&b.0));
+    cells
+        .into_iter()
+        .map(|(_, runs)| Head::Runs(runs))
+        .collect()
 }
 
 /// `a.Dup` and `b.Dup` are records of two modules; a bare `Dup` beside one of
@@ -486,13 +540,22 @@ impl Tree<'_> {
                 heads.push(k);
             }
         }
+        if (heads.iter()).any(|h| matches!(h, Head::Literal(Values::Range(..)))) {
+            let one = |h: Head| match h {
+                Head::Literal(l) => Some(l),
+                _ => None,
+            };
+            heads = cells(&heads.into_iter().filter_map(one).collect::<Vec<_>>());
+        }
         // The values a literal leaves over are the rows' that name none. An
         // enum's variants can be listed, so there a row stands under each.
-        let open = heads.iter().any(|h| matches!(h, Head::Literal(_)));
+        let open = heads
+            .iter()
+            .any(|h| matches!(h, Head::Literal(_) | Head::Runs(_)));
         let mut out = Vec::new();
         for head in heads {
             let taken: Vec<&Row> = (rows.iter())
-                .filter(|r| key(r).is_none_or(|k| k == head))
+                .filter(|r| key(r).is_none_or(|k| head.takes(&k)))
                 .collect();
             let first = (taken.iter().find_map(|r| test(r))).expect("a row tests the head");
             let mut next: Vec<Row> = taken.iter().map(|r| (*r).clone()).collect();
@@ -546,7 +609,14 @@ impl Tree<'_> {
                     let made = format!("{} {{ {slots} }}", last(&name));
                     (made, fields(&name, read.into_iter(), binds, at))
                 }
-                Pat::Literal(l, at) => (l.to_string(), Pattern::Literals(vec![l], at)),
+                Pat::Literal(_, at) => {
+                    let ls = match head {
+                        Head::Literal(l) => vec![l],
+                        Head::Runs(runs) => runs,
+                        _ => unreachable!("a literal's head is one"),
+                    };
+                    (spelled(&ls), Pattern::Literals(ls, at))
+                }
                 Pat::Bind(_) | Pat::Any(_) => unreachable!("a row's test has a head"),
             };
             let seen = seen.replacen(&format!("{part}@"), &made, 1);
@@ -657,6 +727,14 @@ fn within(seen: &str, part: &str) -> String {
         out.push_str(after);
     }
     out
+}
+
+/// The constants of one arm as source spells them.
+pub fn spelled(ls: &[Values]) -> String {
+    match ls {
+        [l] => l.to_string(),
+        _ => (ls.iter().map(Values::to_string).collect::<Vec<_>>()).join(" | "),
+    }
 }
 
 /// The variant a dotted name ends in.

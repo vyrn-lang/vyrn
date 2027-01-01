@@ -4240,8 +4240,24 @@ impl Recognizer<'_> {
                     && (me.eat(&Tok::RParen) || (me.committed(p0) && me.expected("RParen")?)))
                 || { me.back(p0); false }
             })
+            || ({
+                let p0 = me.save();
+                (me._end()?
+                    && ({ let _ = ({
+                    let p0 = me.save();
+                    ((
+                        me.eat(&Tok::DotDotEq)
+                        || me.eat(&Tok::DotDot)
+                    )
+                        && ((
+                        me._end()?
+                        || me.refuse((me.here().0, me.here().1), |me| rule!(PatRangeEnd, found = me.found()))?
+                    ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(PatRangeEnd, found = me.found()))?)))
+                    || { me.back(p0); false }
+                }); true }))
+                || { me.back(p0); false }
+            })
             || me._literal()?
-            || me.eat_if(matches!(me.peek(), Tok::Byte(_)))
             || ({
                 let p0 = me.save();
                 (me._ident()?
@@ -4286,6 +4302,18 @@ impl Recognizer<'_> {
             }); true }))
             || { me.back(p0); false }
         });
+        Ok(hit)
+    }
+
+    fn _end(&mut self) -> R {
+        let me = self;
+        let hit = ({
+                let p0 = me.save();
+                (({ let _ = me.eat(&Tok::Minus); true })
+                    && (me.eat_if(matches!(me.peek(), Tok::Int(_))) || (me.committed(p0) && me.expected("\"\"")?)))
+                || { me.back(p0); false }
+            })
+            || me.eat_if(matches!(me.peek(), Tok::Byte(_)));
         Ok(hit)
     }
 
