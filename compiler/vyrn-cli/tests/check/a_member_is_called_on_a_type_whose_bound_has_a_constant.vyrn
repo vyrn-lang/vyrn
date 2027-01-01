@@ -1,0 +1,27 @@
+//! An impl for every `Ball<V>` whose `V` has a constant gives its members to `Ball<Int64>`, and a
+//! member reads the constant.
+
+protocol Parts {
+    let PARTS: Int64
+}
+
+impl Parts for Int64 {
+    let PARTS: Int64 = 7
+}
+
+type Ball<V> = { at: V }
+
+protocol Counted {
+    fn count(self) -> Int64
+}
+
+impl<V: Parts> Counted for Ball<V> {
+    fn count(self) -> Int64 { return V.PARTS }
+}
+
+fn twice<V: Parts>(b: Ball<V>) -> Int64 { return b.count() * 2 }
+
+fn main() -> Int64 {
+    let b = Ball { at: 1 }
+    return b.count() * 2 - twice(b)
+}

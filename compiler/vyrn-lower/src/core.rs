@@ -7130,6 +7130,7 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
+        crate::solve_consts(g, &self.program.impls, &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()

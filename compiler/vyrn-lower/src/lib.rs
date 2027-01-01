@@ -842,13 +842,14 @@ impl<'a, 'r> Walk<'a, 'r> {
                     .collect()
             })
             .unwrap_or_default();
-        let solved = member_args(
+        let mut solved = member_args(
             target,
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &checked,
             self.decls,
         );
+        solve_consts(target, self.impls, &mut solved);
         self.calls.push((f, solved));
     }
 
@@ -879,6 +880,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.decls,
         );
         solved.extend(on);
+        solve_consts(target, self.impls, &mut solved);
         self.calls.push((callee, solved));
     }
 
@@ -1825,6 +1827,33 @@ pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Ro
         let renders = spec.is_some_and(|s| matches!(s, Spec::Renders(_)));
         renders.then_some(Role::Show)
     })
+}
+
+/// Solves each parameter `B.SIZE` of `target` from what `solved` gives `B`: the constant its impl
+/// binds ([`vyrn_frontend::types::Impls::assoc_const`]), or the caller's own `C.SIZE` if `B` is the
+/// caller's parameter `C`. No argument's type names such a parameter.
+pub(crate) fn solve_consts(
+    target: &Function,
+    impls: &vyrn_frontend::types::Impls,
+    solved: &mut HashMap<String, Bound>,
+) {
+    use vyrn_frontend::norm::Norm;
+    for p in &target.type_params {
+        let Some((owner, name)) = p.name.split_once('.') else {
+            continue;
+        };
+        let value = match solved.get(owner) {
+            Some(Bound::Type(Type::Param(c))) => Some(Norm::param(format!("{c}.{name}"))),
+            Some(Bound::Type(t)) => impls
+                .assoc_const(t, name)
+                .and_then(Result::ok)
+                .map(Norm::lit),
+            _ => None,
+        };
+        if let Some(v) = value {
+            solved.insert(p.name.clone(), Bound::Const(v));
+        }
+    }
 }
 
 /// The type arguments of `target`, an impl member, at a call whose
