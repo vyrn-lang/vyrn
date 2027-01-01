@@ -2223,9 +2223,11 @@ examples/intsizes.vyrn	0	cbf29ce484222325	20	16	15e334c32c07b421
 examples/isort.vyrn	0	cbf29ce484222325	20	19	8b4b2364475f7628
 examples/jchain.vyrn	0	cbf29ce484222325	20	16	2a16b030bfe22694
 examples/joinedcalls.vyrn	0	cbf29ce484222325	20	17	c8091009ff595577
+examples/joinedcounts.vyrn	0	cbf29ce484222325	20	17	3e5932bf9fc6292a
 examples/joinedexits.vyrn	0	cbf29ce484222325	20	13	e31d72db7ff3ef87
 examples/joinedloops.vyrn	0	cbf29ce484222325	20	17	e89c8d97a52455ee
 examples/joinedmaps.vyrn	0	cbf29ce484222325	20	17	51b24b962e34ef56
+examples/joinedreleases.vyrn	0	cbf29ce484222325	20	17	b4af6f897b68f61f
 examples/joinedvalues.vyrn	0	cbf29ce484222325	20	19	ad5283d393267d9f
 examples/jsonbytes.vyrn	0	cbf29ce484222325	20	18	8ec5abd6aabddb51
 examples/jsoncodec.vyrn	0	cbf29ce484222325	20	18	8d20a50fbb96f722
@@ -2303,7 +2305,7 @@ examples/match_in_each_branch.vyrn	0	cbf29ce484222325	20	18	593e27038a35c6f4
 examples/matchown.vyrn	0	cbf29ce484222325	20	17	ffb8ba6dbce5298b
 examples/matmul.vyrn	0	cbf29ce484222325	20	18	3fea0272d85b2132
 examples/maxof.vyrn	0	cbf29ce484222325	20	19	98754ccbb6c93836
-examples/membench.vyrn	0	cbf29ce484222325	20	16	7d57c8ba0bd700d2
+examples/membench.vyrn	0	cbf29ce484222325	20	18	e11462b269856313
 examples/membersoftemps.vyrn	0	cbf29ce484222325	20	16	561e5f3f23d8b211
 examples/method_named_like_a_std_types.vyrn	0	cbf29ce484222325	20	19	ee4ae76ac2437776
 examples/methodnames.vyrn	0	cbf29ce484222325	20	19	a65a04810a3566fb
