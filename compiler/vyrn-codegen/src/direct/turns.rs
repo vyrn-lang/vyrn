@@ -182,9 +182,6 @@ impl<'p> Fn_<'_, 'p> {
             )),
             false => Ok(false),
         };
-        if self.resume.is_some() {
-            return here("the function it is in waits");
-        }
         if !self.fn_binds.is_empty() {
             return here("the function it is in takes a function");
         }

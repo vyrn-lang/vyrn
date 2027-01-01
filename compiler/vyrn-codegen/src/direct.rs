@@ -2745,7 +2745,9 @@ impl<'a> Cx<'a> {
         if let Some(p) = (self.reg.borrow().mono.insts.iter()).find(|p| p.key == key) {
             return Ok(p.sig.clone());
         }
-        let s = self.signature(&f, &core_key)?;
+        let mut s = self.signature(&f, &core_key)?;
+        // A turn never waits, and its loop may stand in a function that does.
+        s.waits &= !matches!(key, Key::Turns(_));
         let (wp, wr) = self.wasm_sig(&s, f.line)?;
         let sig = Sig {
             index: m.func(Owner::Inst(wp, wr)),
