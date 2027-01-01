@@ -1,0 +1,36 @@
+// Every `where` is a rule of its own, and all of them hold, wherever a clause may stand.
+import { print } from "std/io"
+
+type Age = Int64 where adult: value >= 18 where value <= 150
+
+type Booking = {
+    start: Int64 where 0 <= value < 100,
+    end: Int64 where early: value >= 0 where late: value < 100,
+} where inOrder: start < end
+
+fn middle(lo: Int64, hi: Int64 where above: value > lo where value < 1000) -> Int64
+        where inside: lo <= value < hi
+        where value < 1000 {
+    return lo
+}
+
+fn halvings(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    let mut turns = 0
+    while k > 0
+            where positive: k >= 0
+            where k <= n
+            decreases k {
+        k = k / 2
+        turns = turns + 1
+    }
+    return turns
+}
+
+fn main() -> Int64 {
+    let small: Int64 where low: value >= 0 where value < 5 = 3
+    let b = Booking { start: 1, end: 5 }
+    print("\{middle(1, 5)} \{halvings(9)} \{small} \{b.end - b.start}")
+    print("\{Age?(halvings(9))} \{Age?(20)}")
+    return 0
+}

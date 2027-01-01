@@ -14,7 +14,7 @@
 /// export gen fn plugin(path: String) -> Code {
 ///     let mut out = vyrn""
 ///     for issue in checkContract(moduleInterface(path), contractOf(Plugin)) {
-///         out = out + reportHere(Error, issue.message)
+///         out = out + reportHere(Error, issue.message())
 ///     }
 ///     return out
 /// }
@@ -46,6 +46,7 @@
 /// ```
 
 import { panic, assertEq } from "std/assert"
+import { issue } from "std/validation"
 
 /// The Damerau-Levenshtein distance within which an unknown export gets a "did you mean".
 fn nearThreshold() -> Int64 {
@@ -214,10 +215,6 @@ fn contractSite(c: ContractInfo) -> String {
     return "contract `\{c.name}`, \{c.module}"
 }
 
-fn issue(key: String, path: String, message: String) -> Issue {
-    return Issue { key: key.copy(), path: path.copy(), message: message.copy() }
-}
-
 /// The member name closest to `name` within `nearThreshold()`; a tie goes to the first declared.
 fn didYouMean(c: ContractInfo, name: String) -> Option<String> {
     let mut best = ""
@@ -375,8 +372,8 @@ export fn checkContract(iface: ModuleInterface, c: ContractInfo) -> Array<Issue>
         if at < 0 {
             if nameOptional(alts) == false {
                 issues.push(issue(
-                    "contract.missing",
                     name,
+                    "contract.missing",
                     "module must export `\{name}`: `\{want}` (\{site})",
                 ))
             }
@@ -386,8 +383,8 @@ export fn checkContract(iface: ModuleInterface, c: ContractInfo) -> Array<Issue>
                 let got = exportSpelling(e)
                 let verb = if alts.length > 1 { "must be one of" } else { "must be" }
                 issues.push(issue(
-                    "contract.type",
                     name,
+                    "contract.type",
                     "`\{name}` \{verb} `\{want}`, found `\{got}` (\{site})",
                 ))
             }
@@ -403,22 +400,22 @@ export fn checkContract(iface: ModuleInterface, c: ContractInfo) -> Array<Issue>
                     let want = memberSpelling(rule)
                     let got = exportSpelling(e)
                     issues.push(issue(
-                        "contract.open",
                         e.name,
+                        "contract.open",
                         "`\{e.name}` must match the open rule `\{want}`, found `\{got}` (\{site})",
                     ))
                 }
             } else {
                 if let Some(near) = didYouMean(c, e.name) {
                     issues.push(issue(
-                        "contract.unknown.didYouMean",
                         e.name,
+                        "contract.unknown.didYouMean",
                         "unknown export `\{e.name}` \u{2014} did you mean `\{near}`? (\{site})",
                     ))
                 } else {
                     issues.push(issue(
-                        "contract.unknown",
                         e.name,
+                        "contract.unknown",
                         "unknown export `\{e.name}` (\{site} is closed)",
                     ))
                 }

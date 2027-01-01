@@ -123,5 +123,6 @@ mod warnings;
 mod wasmabi;
 mod wasmhash;
 mod wasmio;
+mod wheres;
 mod whyproofs;
 mod workers;

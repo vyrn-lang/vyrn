@@ -1663,7 +1663,7 @@ fn main() -> Int64 {
         print("\{x.name}\t\{matchedMember(m, c, x.name)}")
     }
     for i in checkContract(m, c) {
-        print("\{i.key}\t\{i.path}\t\{i.message}")
+        print("\{i.rule}\t\{i.path}\t\{i.message()}")
     }
     return 0
 }
@@ -2393,7 +2393,10 @@ fn ruled(name: &str) -> Option<(&'static str, &str)> {
     use vyrn_frontend::ctor;
     match name.strip_prefix(ctor::PRED_PREFIX) {
         Some(ty) => Some(("rule", ty)),
-        None => Some(("check", name.strip_prefix(ctor::CTOR_PREFIX)?)),
+        None => match name.strip_prefix(ctor::RULE_PREFIX) {
+            Some(of) => Some(("rule", of.split_once('$')?.1)),
+            None => Some(("check", name.strip_prefix(ctor::CTOR_PREFIX)?)),
+        },
     }
 }
 

@@ -59,9 +59,9 @@ $ vyrn run site/guide/booksrest.vyrn
 GET /booksapi -> 200 {"books":[{"id":1,"title":"Dune"},{"id":2,"title":"Emma"}]}
 GET /booksapi/2 -> 200 {"Ok":{"id":2,"title":"Emma"}}
 GET /booksapi/9 -> 404 {"Err":"no such book"}
-GET /booksapi/zero -> 422 {"issues":[{"key":"json.type","path":"id","message":"expected integer, found string"}]}
+GET /booksapi/zero -> 422 {"issues":[{"path":"id","rule":"json.type","values":{},"text":"expected integer, found string"}]}
 POST /booksapi -> 201 /booksapi/3{"id":3,"title":"Ulysses"}
-POST /booksapi -> 422 {"issues":[{"key":"validate","path":"title","message":"validation failed for `Title`"}]}
+POST /booksapi -> 422 {"issues":[{"path":"title","rule":"Title","values":{"minLength":1,"maxLength":60}}]}
 ```
 
 [std/http](/docs/std/http.html) lists the other settings of a route.

@@ -227,7 +227,7 @@ A connection to another program, over TCP or a Unix socket. `peerHost` and
 ## Connection.open
 
 ```vyrn
-fn Connection.open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Connection, NetError>
+fn Connection.open(host: String, port: Int64 where 0 <= value && value <= 65535) -> Result<Connection, NetError>
 ```
 
 Connects to `port` of `host`, a name or an address. Each address of a
@@ -252,7 +252,7 @@ What takes connections: a port of this machine or a Unix socket.
 ## Listener.open
 
 ```vyrn
-fn Listener.open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Listener, NetError>
+fn Listener.open(host: String, port: Int64 where 0 <= value && value <= 65535) -> Result<Listener, NetError>
 ```
 
 Listens on `port` of `host`: `127.0.0.1` reaches it from this machine
@@ -297,7 +297,7 @@ any order.
 ## Datagrams.open
 
 ```vyrn
-fn Datagrams.open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Datagrams, NetError>
+fn Datagrams.open(host: String, port: Int64 where 0 <= value && value <= 65535) -> Result<Datagrams, NetError>
 ```
 
 Takes `port` of this machine at the address `host`, or a free one for 0:

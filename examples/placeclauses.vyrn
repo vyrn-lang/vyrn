@@ -8,7 +8,7 @@ type Desk = { queue: Queue }
 
 let mut history: Array<Int64> = [1, 2, 3]
 
-fn leave(line: modify Array<Int64>, at: Int64 where value >= 0 && value < line.length) -> Int64 {
+fn leave(line: modify Array<Int64>, at: Int64 where 0 <= value < line.length) -> Int64 {
     return line.removeAt(at)
 }
 

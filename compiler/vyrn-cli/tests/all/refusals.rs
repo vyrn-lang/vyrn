@@ -4139,14 +4139,14 @@ impl EditedStd {
 /// refused at the function.
 #[test]
 fn a_std_result_clause_may_not_weaken() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
     let (ok, err) =
         EditedStd::new("law-weaker", "order", from, to).run(&["check", "std/order.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:235:0: `lowerBound` no longer promises `value <= xs.length`, which \
+        "std/order.vyrn:245:0: `lowerBound` no longer promises `value <= xs.length`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -4187,7 +4187,7 @@ fn a_std_parameter_clause_may_not_strengthen() {
 /// A stronger std result clause is accepted, and `vyrn laws` records it.
 #[test]
 fn a_std_result_clause_may_strengthen() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 && value <= xs.length && value <= xs.length + 1 {";
     let std = EditedStd::new("law-stronger", "order", from, to);
     let (ok, err) = std.run(&["check", "std/order.vyrn"]);
@@ -4201,7 +4201,7 @@ fn a_std_result_clause_may_strengthen() {
 /// `vyrn laws` writes nothing where a law weakens; `vyrn laws accept` does.
 #[test]
 fn only_accept_records_a_weaker_std_law() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
     let std = EditedStd::new("law-accept", "order", from, to);
     let before = std.lock();
@@ -4221,7 +4221,7 @@ fn only_accept_records_a_weaker_std_law() {
 /// its laws.
 #[test]
 fn a_std_module_named_from_inside_std_keeps_its_laws() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
     let std = EditedStd::new("law-inside", "order", from, to);
     let out = vyrn()
@@ -4233,7 +4233,7 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
     assert!(
-        err.starts_with("order.vyrn:235:0: `lowerBound` no longer promises"),
+        err.starts_with("order.vyrn:245:0: `lowerBound` no longer promises"),
         "{err}"
     );
 }

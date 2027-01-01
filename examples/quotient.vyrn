@@ -15,7 +15,7 @@ fn rest(a: Int64, b: Int64) -> Int64 {
 }
 
 // Halving loses at most one, on either side of 0.
-fn half(a: Int64 where -1000 <= value && value <= 1000) -> Int64 where value * 2 <= a + 1 && a - 1 <= value * 2 {
+fn half(a: Int64 where -1000 <= value <= 1000) -> Int64 where a - 1 <= value * 2 <= a + 1 {
     return a / 2
 } proof {
     case result => omega

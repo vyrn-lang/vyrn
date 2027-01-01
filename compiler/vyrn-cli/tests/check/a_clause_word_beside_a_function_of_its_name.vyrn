@@ -1,4 +1,4 @@
-// `old` and `decreases` are words of a clause alone, whatever a module declares: this one,
+// `old` is a word of a clause alone and `decreases` of a loop alone, whatever a module declares: this one,
 // the one it imports, and std/order, whose clauses read `old(xs)`.
 import { grow, halved } from "./a_clause_word_beside_a_function_of_its_name_lib"
 import { print } from "std/io"
@@ -19,7 +19,7 @@ where xs.length == old(xs.length) - 1 || old(xs.length) == 0 && xs.length == 0 {
 fn main() -> Int64 {
     let mut xs = sort<Asc<Int64>>([3, 1])
     grow(xs, 2)
-    while xs.length > 0 where decreases(xs.length) { take(xs) }
+    while xs.length > 0 decreases xs.length { take(xs) }
     let age: Age = 70
     print("\{old(age)} \{decreases(xs.length)} \{halved(9)}")
     return 0

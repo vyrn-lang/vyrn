@@ -28,7 +28,7 @@ export type MarkdownLook = {
     /// The HTML of a block of code, by its language, which may be "", and its text.
     export code: fn(String, String) -> String,
     /// How many levels a heading goes down: 1 makes `#` an `h2`, for a page that has an `h1`.
-    export under: Int64 where value >= 0 && value <= 5,
+    export under: Int64 where 0 <= value <= 5,
 }
 
 /// The look that changes nothing: each address as written, and code with no colours.

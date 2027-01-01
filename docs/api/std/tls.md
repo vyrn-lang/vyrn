@@ -43,7 +43,7 @@ address of the `Connection` under it.
 ## TlsConnection.open
 
 ```vyrn
-fn TlsConnection.open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<TlsConnection, NetError>
+fn TlsConnection.open(host: String, port: Int64 where 0 <= value && value <= 65535) -> Result<TlsConnection, NetError>
 ```
 
 Connects to `port` of `host` and speaks TLS from the first byte. The

@@ -843,7 +843,7 @@ gen fn uiErrHere(message: String) -> UiErr {
 gen fn uiContractErrs(errs: Array<UiErr>, iface: ModuleInterface, path: String) -> Array<UiErr> {
     let mut out = errs.copy()
     for iss in checkContract(iface, contractOf(Page)) {
-        out.push(uiPageErrAt(path, iss.message))
+        out.push(uiPageErrAt(path, iss.message()))
     }
     return out
 }
@@ -1438,7 +1438,7 @@ fn uiRouteNotFound() -> Response {
     return uiDocument(404, noHead(), "Not Found", el("main", [], [el("h1", [], [text("404 \u{2014} Not Found")])]))
 }
 fn uiRouteIssue(iss: Issue) -> Html {
-    return el("li", [], [text(iss.path + ": " + iss.message)])
+    return el("li", [], [text(iss.path + ": " + iss.message())])
 }
 fn uiRouteError(issues: Array<Issue>) -> Html {
     let mut items: Array<Html> = []
@@ -1462,7 +1462,7 @@ fn uiIssuesToError(issues: Array<Issue>) -> PageError {
         if i > 0 {
             msg = msg + "; "
         }
-        msg = msg + iss.path + ": " + iss.message
+        msg = msg + iss.path + ": " + iss.message()
         i = i + 1
     }
     return PageError { status: 422, message: msg }
@@ -2294,7 +2294,7 @@ gen fn uiLayoutErrs(layouts: Array<UiChrome>) -> Array<UiErr> {
         let path = l.modPath + ".vyx"
         // `vyxLayout` reports a layout it cannot read.
         for iss in checkContract(vyxPageInterface(uiReadVyx(path).src), contractOf(Layout)) {
-            errs.push(uiPageErrAt(path, iss.message))
+            errs.push(uiPageErrAt(path, iss.message()))
         }
     }
     return errs

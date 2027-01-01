@@ -19,7 +19,7 @@ impl<T> Length for Deque<T> {
 }
 
 /// The end that holds place `i` from the front, and the position there.
-fn end<T>(d: Deque<T>, i: Int64) -> Int64 where value >= 0 && value < 2 {
+fn end<T>(d: Deque<T>, i: Int64) -> Int64 where 0 <= value < 2 {
     return if i < d.ends[0].length { 0 } else { 1 }
 }
 
@@ -116,7 +116,7 @@ impl<T> Deque<T> {
 /// nearer to it. The rest stay, so the next share is as many pops away.
 /// The checks on `from` and `to` stay in the loops, because a call that changes
 /// `d` ends what the prover knows of it.
-fn share<T>(d: modify Deque<T>, to: Int64 where value >= 0 && value < 2) {
+fn share<T>(d: modify Deque<T>, to: Int64 where 0 <= value < 2) {
     let from = 1 - to
     let n = d.ends[from].length
     if d.ends[to].length > 0 || n == 0 {

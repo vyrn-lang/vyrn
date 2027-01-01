@@ -208,7 +208,7 @@ ImportName = Ident ('as' Ident)?
 DeclName = Ident
 Source = plainStr / &(ident '(') ident Values / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
-TypeDecl = 'type' DeclName DeclBinder? '=' +collect(Type) ('where' Expr)? ';'?
+TypeDecl = 'type' DeclName DeclBinder? '=' +collect(Type) Rules? ';'?
 // A proposition by its rules: each states a claim it proves, as a theorem does.
 PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' '{' list PRule sep ',' until '}' '}' ';'?
 PRule = doc* Ident Params? 'where' +nostruct(Expr)
@@ -219,7 +219,7 @@ Setting = 'setting' DeclName ':' Type '=' Expr ';'?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
-FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? ('where' Guard? +nostruct(Expr))? Effects? SkimBody Proof?
+FnDecl = 'fn' name:DeclName TypeBinder? +annotated(+defaults(Params)) Ret? +nostruct(Clause)? Effects? SkimBody Proof?
 // The tactics that close the body's obligations, each named as `vcgen` names it:
 // `loop.keeps`, `loop2.entry`, `result`, `fits`, `pre(f)`, `promise(x)`.
 Proof = &('proof' '{') 'proof' '{' (&'}' ^ProofEmpty / many PCase until '}') '}'
@@ -246,13 +246,18 @@ DParam = TName (':' Type)? ('=' TypeArg)?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'
-// A clause that holds only where its type parameters meet these bounds:
-// `where K: LawfulHash => self.has(k)`.
-Guard = &(Ident ':' Ident) Bound (',' Bound)* '=>'
+// The rules of a type, a parameter, a result or a loop, which all hold. Each may have a
+// name, and a failure says which one is false: `where adult: value >= 18`.
+Rules = ('where' RuleName? Expr)+
+RuleName = &(Ident ':') Ident ':'
+// The rules of a result, each of which may hold only where type parameters meet bounds:
+// `where K: LawfulHash => found: self.has(k)`. The `=>` tells a guard from a name.
+Clause = ('where' Guard? RuleName? Expr)+
+Guard = &(Bound (',' Bound)* '=>') Bound (',' Bound)* '=>'
 Bound = Ident ':' Ident ('+' Ident)*
 // A parameter of a `fn` type may bound the effects of the function it takes. A function
 // with a body may give a default, which a call that leaves the argument out passes.
-Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? ('where' Expr)? Default?
+Param = (?annotated Annotation* / &'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? Rules? Default?
 Default = ?defaults '=' Expr / &'=' ^ParamDefault
 CapWord = 'read' / 'modify' / 'consume'
 Cap = &(CapWord (ident / '(' / 'fn')) CapWord
@@ -268,13 +273,15 @@ Foreign = &('extern' plainStr ('fn' / 'type')) 'extern' plainStr
 // A function the machine supplies: a signature, a doc, the clause a call assumes and the
 // effects a call has. Its name is no PName, so it answers to no method spelling: the
 // module that declares a builtin's method (std/arrays) still calls the builtin.
-Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params Ret? ('where' Expr)? Effects? ';'?
+Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params Ret? Rules? Effects? ';'?
 // A type the compiler supplies: its spelling and operations are the compiler's, and the
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
-IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ('where' Expr)? ';'?
+IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? Rules? ';'?
 // A theorem the logic takes with no proof: its statement alone.
 Axiom = &('intrinsic' 'theorem') 'intrinsic' 'theorem' DeclName Params 'where' +nostruct(Expr) ';'?
+// What a loop counts down, so that it ends: `decreases xs.length - i`.
+Measure = 'decreases' Expr
 Effects = &('effects' ident) 'effects' Ident ('+' Ident)*
 Test = &('test' plainStr) 'test' plainStr TestBody
 Bench = &('bench' plainStr) 'bench' plainStr TestBody
@@ -321,7 +328,7 @@ DBinders = '(' Ident (',' Ident)* ')'
 POperator = &('operator' (ident / '-' / '~')) 'operator' Expr '=>' Expr ';'?
 // An associated constant: each impl binds it with a value.
 PLet = 'let' Ident ':' Type ';'?
-PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? ('where' Expr)? Effects? ';'?
+PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? Rules? Effects? ';'?
 // A member's name, which the host reads as a method spelling of the module. Its binder's
 // names are in scope until the member closes.
 PName = DeclName
@@ -355,15 +362,15 @@ IItem = doc* ( &'}' / &'@' ^AnnotationTarget / ?methods t:'type' n:Ident ^ImplAs
 ITheorem = &('theorem' ident) 'theorem' Ident Tactics
 ILet = 'let' Ident ':' Type '=' Expr ';'?
 IMethod = &('intrinsic' 'fn') 'intrinsic' ISig ';'? / ISig Effects? SkimBody
-ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type ('where' Guard? +nostruct(Expr))?)?
+ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type +nostruct(Clause)?)?
 // A type's own function: a method takes `self` first, a static takes none.
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // A builtin's declaration. No name in an `impl` is a PName: a method answers its own
 // receivers alone, so it takes the builtin's spelling from no other type.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
-             Ret? ('where' Guard? Expr)? ';'?
+             Ret? Clause? ';'?
 OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
-      Ret? ('where' Guard? +nostruct(Expr))? Effects? SkimBody
+      Ret? +nostruct(Clause)? Effects? SkimBody
 
 // ------------------------------------------------------------------ types
 
@@ -392,8 +399,8 @@ TypeName = Ident
 // Only the outermost record of a `type` declaration may refine a field.
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)
 RecordBody = '{' (Alone / list Field sep ',' until '}') '}'
-Field = (?named doc* Annotation* / &'@' ^AnnotationAnonymous / &doc ^DocAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' Expr (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
-                  / Type (w:'where' Expr (?named / ^WhereAnonymous@w))? )
+Field = (?named doc* Annotation* / &'@' ^AnnotationAnonymous / &doc ^DocAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
+                  / Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w))? )
 
 // ------------------------------------------------------------- statements
 
@@ -405,14 +412,14 @@ Stmt = Let / Return / Break / Continue / If / While / For / Parallel / Region / 
 Let = l:'let' ( &('mut' ident ('(' / '{')) 'mut' v:ident ^LetMutPattern(variant=v)@(l,v)
               / &('mut' '(') 'mut' p:'(' ^LetMutTuple@(l,p)
               / &('(' / ident ('.' ident)* ('(' / '{')) RefLet
-              / 'mut'? Ident (':' Type ('where' Expr)?)? '=' Expr ';'? )
+              / 'mut'? Ident (':' Type Rules?)? '=' Expr ';'? )
 RefLet = Pattern '=' Expr ('else' Block)? ';'?
 Return = 'return' (&(';' / '}' / eof) / Expr) ';'?
 Break = 'break' ';'?
 Continue = 'continue' ';'?
 If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?)
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
-While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
+While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr Rules? Measure?) Block)
 // `for i in a..b` counts from `a` to the value before `b`.
 For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 // The turns of a loop that may run at once, and with `await` on a device's lanes.

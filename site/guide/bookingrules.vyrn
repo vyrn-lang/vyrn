@@ -1,0 +1,23 @@
+import { print } from "std/io"
+
+type Booking = {
+    age: Int64 where adult: value >= 18,
+    seats: Int64 where available: 1 <= value <= 8,
+    from: Int64,
+    until: Int64,
+} where inOrder: from < until
+
+type Draft = { age: Int64, seats: Int64, from: Int64, until: Int64 }
+
+fn main() -> Int64 {
+    let draft = Draft { age: 12, seats: 2, from: 9, until: 7 }
+    match validate<Booking>(draft) {
+        Valid(b) => print("booked \{b.seats}"),
+        Invalid(issues) => {
+            for i in issues {
+                print("\{i.path}: \{i.rule} \{i.values}")
+            }
+        }
+    }
+    return 0
+}

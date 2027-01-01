@@ -126,7 +126,7 @@ pub(crate) fn hosts_alone(program: &Program) -> HashSet<String> {
     let predicates = program
         .type_decls
         .iter()
-        .filter_map(|t| t.predicate.as_ref());
+        .filter_map(|t| t.predicate.as_deref());
     for e in (program.globals.iter().map(|g| &g.init)).chain(predicates) {
         walk_bare(&mut e.clone(), &mut |e| read(None, e));
     }

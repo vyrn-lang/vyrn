@@ -9,7 +9,8 @@
 //! FnInfo   { name: String, params: Array<ParamInfo>, ret: String, retSchema: Schema, retUncodable: String, mutates: Bool, origin: Origin }
 //! ParamInfo{ name: String, spelling: String, schema: Schema, uncodable: String }
 //! TypeInfo { name: String, source: String, module: String, schema: Schema, origin: Origin, shape: Array<TypeNode>, annotations: Array<AnnotationInfo> }
-//! TypeNode { kind: String, name: String, spelling: String, args: Array<Int64>, members: Array<TypeMember>, predicate: String }
+//! TypeNode { kind: String, name: String, spelling: String, args: Array<Int64>, members: Array<TypeMember>, predicate: String, rules: Array<TypeRule> }
+//! TypeRule { rule: String, named: Bool, values: Array<RuleValue>, call: String, reads: Array<Int64>, traps: Bool }
 //! Origin   { file: String, line: Int64, col: Int64, name: String }
 //! AnnotationInfo { name: String, module: String, member: String, value: String, origin: Origin }
 //! ```
@@ -263,7 +264,7 @@ pub fn module_lit(
                 let (info, shape) = type_info(t);
                 let nodes = shape
                     .into_iter()
-                    .map(|(n, spelling)| arg_node(n, spelling, Vec::new()));
+                    .map(|(n, spelling)| arg_node(n, spelling, Vec::new(), none()));
                 type_codes.push(struct_lit(
                     "TypeCode",
                     vec![
@@ -545,7 +546,7 @@ pub fn annotated_lit(
     let (own, shape) = info(t);
     let nodes = shape
         .into_iter()
-        .map(|(n, spelling)| arg_node(n, spelling, Vec::new()));
+        .map(|(n, spelling)| arg_node(n, spelling, Vec::new(), none()));
     let code = struct_lit(
         "TypeCode",
         vec![
@@ -568,13 +569,12 @@ pub fn annotated_lit(
 /// each with its spelling, parents before children, node 0 the root.
 fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, String)> {
     let mut nodes = Vec::new();
-    let pred = t.predicate.as_ref().map(crate::checker::pred_summary);
-    push_node(&t.base, pred, &t.member_docs, types, &mut nodes);
+    push_node(&t.base, Some(t), &t.member_docs, types, &mut nodes);
     nodes
 }
 
 /// Appends the node for `ty` and its descendants to `nodes`, and returns its
-/// index and its spelling. `pred` is the `where` written on `ty`, and `docs` are
+/// index and its spelling. `of` is the declaration whose base `ty` is, and `docs` are
 /// its members' `///` docs.
 ///
 /// Recursion follows the written type expression, never a declaration, so it
@@ -584,15 +584,16 @@ fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, St
 /// members, so such a field spells as written, not as `Parent.field`.
 fn push_node(
     ty: &Type,
-    pred: Option<String>,
+    of: Option<&TypeDecl>,
     docs: &[MemberDoc],
     types: &HashMap<String, TypeDecl>,
     nodes: &mut Vec<(Expr, String)>,
 ) -> (i64, String) {
     if let Some(d) = synthetic_decl(ty, |n| types.get(n)) {
-        let pred = d.predicate.as_ref().map(crate::checker::pred_summary);
-        return push_node(&d.base, pred, docs, types, nodes);
+        return push_node(&d.base, Some(d), docs, types, nodes);
     }
+    let pred = of.and_then(|d| d.predicate.as_deref());
+    let pred = pred.map(crate::checker::pred_summary);
     let fields = |fs: &[Field]| {
         fs.iter()
             .map(|f| (f.name.clone(), vec![f.ty.clone()]))
@@ -681,6 +682,7 @@ fn push_node(
         Some(p) => format!("{written} where {p}"),
         None => written.clone(),
     };
+    let rules = of.map_or_else(Vec::new, |d| rule_lits(d, |_| String::new()));
     let node = struct_lit(
         "TypeNode",
         vec![
@@ -697,6 +699,7 @@ fn push_node(
             ("args", args),
             ("members", array_lit(lits)),
             ("predicate", Expr::str(pred.unwrap_or_default())),
+            ("rules", array_lit(rules)),
         ],
     );
     nodes[at] = (node, spelling.clone());
@@ -785,11 +788,16 @@ const PH: &str = "VyrnRt_";
 pub(crate) const PLACEHOLDERS: &[(&str, &str)] = &[
     (PH, crate::loader::RT_PREFIX),
     ("VyrnRd_", crate::loader::JSONDEC_PREFIX),
+    ("VyrnVd_", crate::loader::VALIDATION_PREFIX),
 ];
 
 /// The placeholder prefix of a `where` type's predicate
 /// ([`crate::ctor::pred_name`]), followed by the name of the type's node.
 pub(crate) const RULE: &str = "VyrnWp_";
+
+/// The placeholder prefix of the function of one rule ([`crate::ctor::rule_name`]), followed
+/// by the rule's place, `_` and the name of the type's node.
+const ONE_RULE: &str = "VyrnWr_";
 
 /// The placeholder prefix of a variant whose linked name no source spells
 /// ([`TypeDecl::written`]), followed by its union's node and its index.
@@ -866,19 +874,17 @@ impl ArgWalk<'_> {
                     self.rule(&n, &m.to_string());
                     ms.push(member(n, Vec::new()));
                 }
-                let why = crate::trap::validation_of(&decl);
-                self.nodes[i] = type_node("union", &key, ty, vec![base], ms, why);
+                self.nodes[i] = self.ruled("union", &key, ty, base, ms, &decl, Vec::new());
                 return Some(i);
             }
             self.rule(&node_name(&key), &decl.name);
-            let why = crate::trap::validation_of(&decl);
             if let Some(l) = crate::types::only_value(ty, self.types) {
                 let text = match &l {
                     crate::ast::Literal::Str(s) => s.clone(),
                     l => l.to_string(),
                 };
                 let ms = vec![member(text, Vec::new())];
-                self.nodes[i] = type_node("literal", &key, ty, vec![base], ms, why);
+                self.nodes[i] = self.ruled("literal", &key, ty, base, ms, &decl, Vec::new());
                 return Some(i);
             }
             let binds = crate::types::predicate_binds(&decl)
@@ -886,7 +892,15 @@ impl ArgWalk<'_> {
                 .filter(|(_, _, field)| field.is_some())
                 .map(|(n, _, _)| member(n, Vec::new()))
                 .collect();
-            self.nodes[i] = type_node("where", &key, ty, vec![base], binds, why);
+            let node = node_name(&key);
+            let mut calls = Vec::new();
+            for (k, _) in decl.predicate.iter().flat_map(|r| r.each()).enumerate() {
+                let call = format!("{ONE_RULE}{k}_{node}");
+                let real = crate::ctor::rule_name(&decl.name, k);
+                self.folds.insert(call.clone(), real);
+                calls.push(call);
+            }
+            self.nodes[i] = self.ruled("where", &key, ty, base, binds, &decl, calls);
             return Some(i);
         }
         let scalar = |t: Type| (t.to_string(), Vec::new(), Vec::new());
@@ -961,9 +975,47 @@ impl ArgWalk<'_> {
             }
         }
         let members = members.into_iter().map(|(n, ix)| member(n, ix)).collect();
-        let shape = type_shape(&kind, &key, ty, args, members, tagged);
-        self.nodes[i] = arg_node(shape, spell(ty), ctors);
+        let shape = type_shape(&kind, &key, ty, args, members, tagged, Vec::new());
+        self.nodes[i] = self.arg_node(shape, ty, ctors);
         Some(i)
+    }
+
+    /// The node of `ty`, which `decl` declares with a rule over `base`. `calls` name the
+    /// function of each rule; with none, the clause is one rule that `kind` says how to ask.
+    #[allow(clippy::too_many_arguments)]
+    fn ruled(
+        &self,
+        kind: &str,
+        key: &str,
+        ty: &Type,
+        base: usize,
+        members: Vec<Expr>,
+        decl: &TypeDecl,
+        calls: Vec<String>,
+    ) -> Expr {
+        let name = decl.written().to_string();
+        let rules = match calls.is_empty() {
+            true => vec![rule_lit(
+                name.clone(),
+                false,
+                Vec::new(),
+                String::new(),
+                Vec::new(),
+                false,
+            )],
+            false => rule_lits(decl, |k| calls[k].clone()),
+        };
+        let shape = type_shape(kind, key, ty, vec![base], members, name, rules);
+        self.arg_node(shape, ty, Vec::new())
+    }
+
+    /// [`arg_node`] of the type `ty`.
+    fn arg_node(&self, shape: Expr, ty: &Type, ctors: Vec<Expr>) -> Expr {
+        let raw = match crate::types::unruled(ty, self.types) {
+            Some(t) => crate::sums::some(type_code(spell(&t))),
+            None => none(),
+        };
+        arg_node(shape, spell(ty), ctors, raw)
     }
 
     /// Lets the generated code call the predicate of the `where` type `ty`,
@@ -1002,17 +1054,46 @@ fn node_name(key: &str) -> String {
     format!("t{key}")
 }
 
-/// A `TypeArgNode` of no sum: the node's shape, paired with its type as `Code`.
-fn type_node(
-    kind: &str,
-    key: &str,
-    ty: &Type,
-    args: Vec<usize>,
-    members: Vec<Expr>,
-    predicate: String,
+/// A `TypeRule` for each rule of `decl`'s `where`, in order. `call` names its function.
+fn rule_lits(decl: &TypeDecl, call: impl Fn(usize) -> String) -> Vec<Expr> {
+    let rules = decl.predicate.iter().flat_map(|r| r.each()).enumerate();
+    let lit = |(k, r): (usize, WhereRule<'_>)| {
+        let whole = decl.written();
+        let name = r.name.map_or(whole.to_string(), |n| format!("{whole}.{n}"));
+        let reads = match &decl.base {
+            Type::Record(_) => crate::ctor::rule_reads(decl, r.holds),
+            _ => Vec::new(),
+        };
+        let values = crate::types::rule_values(r.holds);
+        let traps = crate::ctor::rule_traps(r.holds);
+        rule_lit(name, r.name.is_some(), values, call(k), reads, traps)
+    };
+    rules.map(lit).collect()
+}
+
+fn rule_lit(
+    rule: String,
+    named: bool,
+    values: Vec<(&'static str, i64)>,
+    call: String,
+    reads: Vec<usize>,
+    traps: bool,
 ) -> Expr {
-    let shape = type_shape(kind, key, ty, args, members, predicate);
-    arg_node(shape, spell(ty), Vec::new())
+    let value = |(name, n): (&str, i64)| {
+        let fields = vec![("name", Expr::str(name)), ("value", Expr::int(n))];
+        struct_lit("RuleValue", fields)
+    };
+    struct_lit(
+        "TypeRule",
+        vec![
+            ("rule", Expr::str(rule)),
+            ("named", Expr::Bool(named, Id::NEW)),
+            ("values", array_lit(values.into_iter().map(value).collect())),
+            ("call", Expr::str(call)),
+            ("reads", ints(reads)),
+            ("traps", Expr::Bool(traps, Id::NEW)),
+        ],
+    )
 }
 
 fn type_shape(
@@ -1022,6 +1103,7 @@ fn type_shape(
     args: Vec<usize>,
     members: Vec<Expr>,
     predicate: String,
+    rules: Vec<Expr>,
 ) -> Expr {
     struct_lit(
         "TypeNode",
@@ -1032,19 +1114,21 @@ fn type_shape(
             ("args", ints(args)),
             ("members", array_lit(members)),
             ("predicate", Expr::str(predicate)),
+            ("rules", array_lit(rules)),
         ],
     )
 }
 
-/// A `TypeArgNode`: `shape`, paired with `spelling` as `Code` and with the
-/// constructor of each case of a sum.
-fn arg_node(shape: Expr, spelling: String, ctors: Vec<Expr>) -> Expr {
+/// A `TypeArgNode`: `shape`, paired with `spelling` as `Code`, with the constructor of each
+/// case of a sum, and with the type without its rules.
+fn arg_node(shape: Expr, spelling: String, ctors: Vec<Expr>, raw: Expr) -> Expr {
     struct_lit(
         "TypeArgNode",
         vec![
             ("shape", shape),
             ("code", type_code(spelling)),
             ("ctors", array_lit(ctors)),
+            ("raw", raw),
         ],
     )
 }
@@ -1105,13 +1189,11 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
     }
     // A cross-field `where` stays on the declaration, and so does a limit of its
     // parameters: dropping one would lose it on re-emission.
-    let clause: Vec<String> = (t.limit.iter().chain(&t.predicate))
-        .map(crate::checker::pred_summary)
-        .collect();
-    if !clause.is_empty() {
+    if let Some(limit) = &t.limit {
         out.push_str(" where ");
-        out.push_str(&clause.join(" && "));
+        out.push_str(&crate::checker::pred_summary(limit));
     }
+    out.extend(t.predicate.iter().map(crate::checker::rules_summary));
     out
 }
 
@@ -1145,10 +1227,10 @@ pub(crate) fn field_text<'a>(
             predicate: Some(p),
             ..
         }) => format!(
-            "{}: {} where {}",
+            "{}: {}{}",
             f.name,
             spell(base),
-            crate::checker::pred_summary(p)
+            crate::checker::rules_summary(p)
         ),
         _ => format!("{}: {}", f.name, spell(&f.ty)),
     }

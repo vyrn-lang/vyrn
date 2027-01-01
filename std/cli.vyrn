@@ -44,6 +44,7 @@
 import { join } from "std/code"
 import { panic, assert, assertEq } from "std/assert"
 import { Parse } from "std/parse"
+import { issue } from "std/validation"
 
 /// One declared option, as the generated spec describes it to the walk.
 export to "./cli" type CliOpt = {
@@ -67,10 +68,6 @@ export type CliRead = {
     hits: Array<CliHit>,
     free: Array<String>,
     issues: Array<Issue>,
-}
-
-fn cliIssueOf(key: String, path: String, message: String) -> Issue {
-    return Issue { key: key.copy(), path: path.copy(), message: message.copy() }
 }
 
 /// The index of the option `name` spells, or `-1`.
@@ -115,7 +112,7 @@ export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRe
             }
             let at = cliOptAt(opts, name)
             if at < 0 {
-                iss.push(cliIssueOf("cli.unknown", "", "unknown option `" + name + "`"))
+                iss.push(issue("", "cli.unknown", "unknown option `" + name + "`"))
             } else if opts[at].takesValue {
                 if inlined {
                     hits.push(CliHit { field: opts[at].field.copy(), value: inlineValue.copy() })
@@ -125,13 +122,13 @@ export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRe
                 } else {
                     let long = opts[at].long.copy()
                     iss.push(
-                        cliIssueOf("cli.value", opts[at].field, "option `" + long + "` needs a value"),
+                        issue(opts[at].field, "cli.value", "option `" + long + "` needs a value"),
                     )
                 }
             } else if inlined {
                 let long = opts[at].long.copy()
                 iss.push(
-                    cliIssueOf("cli.value", opts[at].field, "option `" + long + "` takes no value"),
+                    issue(opts[at].field, "cli.value", "option `" + long + "` takes no value"),
                 )
             } else {
                 hits.push(CliHit { field: opts[at].field.copy(), value: "" })
@@ -168,7 +165,7 @@ export to "./cli" fn cliValue(r: CliRead, field: String) -> Option<String> {
 export to "./cli" fn cliIssues(r: CliRead) -> Array<Issue> {
     let mut out: Array<Issue> = []
     for e in r.issues {
-        out.push(cliIssueOf(e.key, e.path, e.message))
+        out.push(e.copy())
     }
     return out
 }
@@ -189,7 +186,7 @@ export fn wantsHelp(argv: Array<String>) -> Bool {
 
 /// A required option nobody gave.
 export to "./cli" fn cliMissing(field: String, long: String) -> Issue {
-    return cliIssueOf("cli.missing", field, "required option `" + long + "` is missing")
+    return issue(field, "cli.missing", "required option `" + long + "` is missing")
 }
 
 /// The value of the option field `field`, read by its type's own `parse`. A
@@ -233,18 +230,18 @@ export to "./cli" fn cliFree<T: Parse>(
 
 /// A positional its type refused.
 export to "./cli" fn cliRefusedFree(field: String, text: String, want: String) -> Issue {
-    return cliIssueOf("cli.invalid", field, "argument `" + text + "` is refused: expects " + want)
+    return issue(field, "cli.invalid", "argument `" + text + "` is refused: expects " + want)
 }
 
 /// A value the field's own type refused. `want` is that type's rule, worded from
 /// its `Schema` by the generator.
 export to "./cli" fn cliRefused(field: String, long: String, want: String) -> Issue {
-    return cliIssueOf("cli.invalid", field, "option `" + long + "` expects " + want)
+    return issue(field, "cli.invalid", "option `" + long + "` expects " + want)
 }
 
 /// A free argument in a command that declares no positionals.
 export to "./cli" fn cliUnexpected(value: String) -> Issue {
-    return cliIssueOf("cli.unexpected", "", "unexpected argument `" + value + "`")
+    return issue("", "cli.unexpected", "unexpected argument `" + value + "`")
 }
 
 /// One option, fully decided: what it is called, what it holds, and what its
@@ -735,8 +732,8 @@ test "a spec makes a dash-leading value a value" {
 test "an unknown option is an Issue, in the library's own words" {
     let a = readArgv(twoOpts(), ["--porrt", "80"])
     assertEq(a.issues.length, 1)
-    assertEq(a.issues[0].key, "cli.unknown")
-    assertEq(a.issues[0].message, "unknown option `--porrt`")
+    assertEq(a.issues[0].rule, "cli.unknown")
+    assertEq(a.issues[0].message(), "unknown option `--porrt`")
     // The stray value is a free argument, not a second complaint.
     assertEq(a.free.length, 1)
 }
@@ -744,11 +741,11 @@ test "an unknown option is an Issue, in the library's own words" {
 test "a value with no value, and a flag with one" {
     let a = readArgv(twoOpts(), ["--port"])
     assertEq(a.issues.length, 1)
-    assertEq(a.issues[0].message, "option `--port` needs a value")
+    assertEq(a.issues[0].message(), "option `--port` needs a value")
     assertEq(a.issues[0].path, "port")
     let b = readArgv(twoOpts(), ["--verbose=1"])
     assertEq(b.issues.length, 1)
-    assertEq(b.issues[0].message, "option `--verbose` takes no value")
+    assertEq(b.issues[0].message(), "option `--verbose` takes no value")
 }
 
 test "the terminator ends option parsing" {

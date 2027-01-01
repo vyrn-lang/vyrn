@@ -53,6 +53,10 @@ const STD: &[(&str, &str)] = &[
         include_str!("../../../std/jsondec.vyrn"),
     ),
     (
+        "std/validation.vyrn",
+        include_str!("../../../std/validation.vyrn"),
+    ),
+    (
         "std/jsonread.vyrn",
         include_str!("../../../std/jsonread.vyrn"),
     ),

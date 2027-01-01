@@ -1,0 +1,1 @@
+a_loop_rule_that_fails_is_named.vyrn:4:0: the invariant of the loop on line 4, `small: k <= 5 && k >= 0`, does not hold where the loop starts: it needs `n <= 5`, and `n` is a parameter, so the function cannot know what its callers pass; add `where value <= 5` to `n`, and each call checks it where the caller cannot show it

@@ -1,9 +1,9 @@
 import { FileError } from "std/fs"
 import { loadFileOr, writeAtomic } from "std/storage"
 
-export type Author = String where value.byteLength > 0 && value.byteLength <= 40
+export type Author = String where 0 < value.byteLength <= 40
 
-export type Words = String where value.byteLength > 0 && value.byteLength <= 400
+export type Words = String where 0 < value.byteLength <= 400
 
 export type Entry = { export name: Author, export words: Words }
 

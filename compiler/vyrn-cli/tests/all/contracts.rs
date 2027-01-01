@@ -77,7 +77,7 @@ export contract Views {
 gen fn report(fnName: String, issues: Array<Issue>) -> Code {
     let mut items: Array<Code> = []
     for i in issues {
-        let line = i.key + " | " + i.message
+        let line = i.rule + " | " + i.message()
         items.push(vyrn"\{line}")
     }
     let f = name(fnName)
@@ -413,7 +413,7 @@ export contract Shaped {
 gen fn report(fnName: String, issues: Array<Issue>) -> Code {
     let mut items: Array<Code> = []
     for iss in issues {
-        let line = iss.key + ": " + iss.message
+        let line = iss.rule + ": " + iss.message()
         items.push(vyrn"\{line}")
     }
     let f = name(fnName)

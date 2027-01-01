@@ -1008,7 +1008,7 @@ export gen fn languagesIn(dir: String) -> Code {
                     read.push(LanguageRead { id: n.substring(0, n.byteLength - 5), path: path, file: file })
                 },
                 Invalid(issues) => {
-                    faults.push(report(Error, path, 1, 1, "\{issues[0].path}: \{issues[0].message}"))
+                    faults.push(report(Error, path, 1, 1, "\{issues[0].path}: \{issues[0].message()}"))
                 },
             }
         } else {
@@ -1400,7 +1400,7 @@ test "a context that takes itself over is a fault, and so is one no file has" {
 fn contextLike(name: String) -> ContextFile {
     return match fromJson<ContextFile>("{\"like\": \"" + name + "\"}") {
         Valid(c) => c,
-        Invalid(issues) => panic(issues[0].message),
+        Invalid(issues) => panic(issues[0].message()),
     }
 }
 

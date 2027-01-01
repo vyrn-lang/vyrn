@@ -108,7 +108,7 @@ fn marksOf(file: String) -> EditorMarks {
             return marks
         },
         Invalid(issues) => {
-            return panic("\{file}: \{issues[0].path}: \{issues[0].message}")
+            return panic("\{file}: \{issues[0].path}: \{issues[0].message()}")
         },
     }
 }

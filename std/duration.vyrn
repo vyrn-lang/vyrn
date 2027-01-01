@@ -22,29 +22,29 @@ impl Duration {
         return Duration { ns: n }
     }
 
-    fn micros(n: Int64 where value >= -9223372036854775 && value <= 9223372036854775) -> Duration {
+    fn micros(n: Int64 where -9223372036854775 <= value <= 9223372036854775) -> Duration {
         return Duration { ns: n * 1000 }
     }
 
-    fn millis(n: Int64 where value >= -9223372036854 && value <= 9223372036854) -> Duration {
+    fn millis(n: Int64 where -9223372036854 <= value <= 9223372036854) -> Duration {
         return Duration { ns: n * 1000000 }
     }
 
-    fn seconds(n: Int64 where value >= -9223372036 && value <= 9223372036) -> Duration {
+    fn seconds(n: Int64 where -9223372036 <= value <= 9223372036) -> Duration {
         return Duration { ns: n * 1000000000 }
     }
 
-    fn minutes(n: Int64 where value >= -153722867 && value <= 153722867) -> Duration {
+    fn minutes(n: Int64 where -153722867 <= value <= 153722867) -> Duration {
         return Duration { ns: n * 60000000000 }
     }
 
-    fn hours(n: Int64 where value >= -2562047 && value <= 2562047) -> Duration {
+    fn hours(n: Int64 where -2562047 <= value <= 2562047) -> Duration {
         return Duration { ns: n * 3600000000000 }
     }
 
     /// `n` times 24 hours, which is not always the same time tomorrow: a day on
     /// which the clocks change has 23 or 25.
-    fn days(n: Int64 where value >= -106751 && value <= 106751) -> Duration {
+    fn days(n: Int64 where -106751 <= value <= 106751) -> Duration {
         return Duration { ns: n * 86400000000000 }
     }
 

@@ -49,7 +49,7 @@ export type HtmlSpec = {
 export fn htmlSpec() -> HtmlSpec {
     return match fromJson<HtmlSpec>(embedded()) {
         Valid(s) => s,
-        Invalid(issues) => panic("htmlspec: std/htmlspec.json: \{issues[0].path}: \{issues[0].message}"),
+        Invalid(issues) => panic("htmlspec: std/htmlspec.json: \{issues[0].path}: \{issues[0].message()}"),
     }
 }
 

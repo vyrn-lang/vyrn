@@ -9,7 +9,7 @@ import { Connection, NetError, NotTrusted, Socket } from "std/net"
 import { stringFromBytes } from "std/text"
 import { TlsConnection } from "std/tls"
 
-type Port = Int64 where value >= 0 && value <= 65535
+type Port = Int64 where 0 <= value <= 65535
 
 /// Where a request goes. `authority` is the `Host` header: the host as the URL
 /// spells it, and the port if it is not the scheme's own.

@@ -296,8 +296,7 @@ fn parse_with(
 /// to a call, out of the clause, as the function that answers it ([`crate::ast::claim_name`]).
 /// What is left is about the values of a call.
 fn claim_of(f: &mut Function) -> Option<Function> {
-    let mut parts = Vec::new();
-    crate::core::check::split(f.ret_clause.as_ref()?, &mut parts);
+    let rules = f.ret_clause.as_ref()?;
     let own = crate::ast::owner_of(&f.name);
     let names_it = |e: &Expr| match (e, own) {
         (Expr::Var { name, .. }, None) => *name == *f.name,
@@ -314,11 +313,24 @@ fn claim_of(f: &mut Function) -> Option<Function> {
         });
         about
     };
-    let (own, rest): (Vec<&Expr>, Vec<&Expr>) = parts.into_iter().partition(about_it);
-    let line = own.first()?.line();
     let joined = |parts: Vec<Expr>| {
         (parts.into_iter()).fold(None, |a, b| crate::limits::clause_of(a, Some(b)))
     };
+    // A rule keeps its name for what it says of the values.
+    let (mut own, mut rest) = (Vec::new(), None);
+    for rule in rules.each() {
+        let mut parts = Vec::new();
+        crate::core::check::split(rule.holds, &mut parts);
+        let (about, of_values): (Vec<&Expr>, Vec<&Expr>) = parts.into_iter().partition(about_it);
+        own.extend(about);
+        let left = joined(of_values.into_iter().cloned().collect());
+        let left = left.map(|e| Rules::one(rule.name.map(String::from), e));
+        rest = Rules::join(rest, left);
+    }
+    if let Some(rest) = &mut rest {
+        rest.mixed = rules.mixed;
+    }
+    let line = own.first()?.line();
     // A member is a value by the name it links under.
     fn link(e: &mut Expr, names_it: &dyn Fn(&Expr) -> bool, to: &str) {
         match e {
@@ -347,7 +359,6 @@ fn claim_of(f: &mut Function) -> Option<Function> {
         line,
         id: Id::NEW,
     };
-    let rest = joined(rest.into_iter().cloned().collect());
     f.ret_clause = rest;
     f.claim = Some(said);
     Some(Function {
@@ -1161,9 +1172,11 @@ struct Build<'a> {
     /// Inline `field: T where pred` refinements collected in a `type` declaration's
     /// record, drained into synthetic validated types named `Decl.field`. `None`
     /// outside a type declaration.
-    field_preds: Option<Vec<(String, Expr)>>,
+    field_preds: Option<Vec<(String, Rules)>>,
     /// Whether the expression being read is a clause ([`Build::condition`]).
     in_clause: bool,
+    /// Set within every `where`, whose expression runs as often as a check needs it.
+    in_rule: bool,
     /// The annotations on a `type` declaration's fields and variants, in source
     /// order, drained into its [`TypeDecl::annotations`].
     member_anns: Vec<Annotation>,
@@ -1263,9 +1276,9 @@ struct TypeParts {
     type_params: Vec<TypeParam>,
     type_bounds: crate::ast::Bounds,
     base: Type,
-    predicate: Option<Expr>,
+    predicate: Option<Rules>,
     limit: Option<Expr>,
-    preds: Vec<(String, Expr)>,
+    preds: Vec<(String, Rules)>,
 }
 
 /// The conjuncts of the result clause `rule` that hold of a call which passes
@@ -1308,6 +1321,51 @@ fn put_in(rule: &Expr, name: &str, value: &Expr) -> Option<Expr> {
     })
 }
 
+/// The name a chained comparison binds its operand `k` to.
+fn link(k: usize) -> String {
+    format!("@link{k}")
+}
+
+/// Whether a second read of `e` costs and changes nothing: a place or a constant. An
+/// operator and an index may be a type's own member, which is a call.
+fn rereads(e: &Expr) -> bool {
+    match e {
+        Expr::Var { .. } => true,
+        Expr::Field { expr, .. } => rereads(expr),
+        _ => constant(e),
+    }
+}
+
+/// Whether `e` is built of literals alone, whose type is that of what it meets.
+fn constant(e: &Expr) -> bool {
+    match e {
+        Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) => true,
+        Expr::Unary { expr, .. } => constant(expr),
+        Expr::Binary { lhs, rhs, .. } => constant(lhs) && constant(rhs),
+        _ => false,
+    }
+}
+
+/// `e` as a value a name may hold: a copy of what it reads from a place.
+fn owned(e: Expr) -> Expr {
+    let place = match &e {
+        Expr::Var { .. } | Expr::Field { .. } => true,
+        Expr::Call { name, .. } => name == crate::project::AT,
+        _ => false,
+    };
+    if !place {
+        return e;
+    }
+    let line = e.line();
+    let member = crate::prelude::Role::Copy.member(0);
+    let name = crate::prelude::method_builtin(member).unwrap_or(member);
+    let mut copy = Expr::call(name, vec![e], line);
+    if let Expr::Call { form, .. } = &mut copy {
+        *form = CallForm::Method;
+    }
+    copy
+}
+
 impl<'a> Build<'a> {
     /// The read after the run, which takes each token's payload.
     fn take(
@@ -1324,6 +1382,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             in_clause: false,
+            in_rule: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -1349,6 +1408,7 @@ impl<'a> Build<'a> {
             aliases: Default::default(),
             field_preds: None,
             in_clause: false,
+            in_rule: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),
@@ -1409,42 +1469,92 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// A function's `where` clause, with the bounds a guard puts on it:
+    /// A function's `where` clauses, with the bounds a guard puts on them:
     /// `where K: LawfulHash => self.has(k)`.
-    fn where_clause(&mut self) -> (crate::ast::Bounds, Option<Expr>) {
+    fn where_clause(&mut self) -> (crate::ast::Bounds, Option<Rules>) {
         let mut bounds = crate::ast::Bounds::default();
-        if !self.eat(&Tok::Where) {
-            return (bounds, None);
-        }
-        let guarded = matches!(self.peek(), Tok::Ident(_))
-            && *self.peek_next() == Tok::Colon
-            && matches!(self.peek_nth(2), Tok::Ident(_));
-        if guarded {
-            loop {
-                let tp = self.ident();
-                self.eat(&Tok::Colon);
-                let mut bs = vec![Bounded::plain(self.ident())];
-                while self.eat(&Tok::Plus) {
-                    bs.push(Bounded::plain(self.ident()));
+        let mut rules: Option<Rules> = None;
+        while self.eat(&Tok::Where) {
+            let before = std::mem::take(&mut bounds);
+            if self.guarded() {
+                loop {
+                    let tp = self.ident();
+                    self.eat(&Tok::Colon);
+                    let mut bs = vec![Bounded::plain(self.ident())];
+                    while self.eat(&Tok::Plus) {
+                        bs.push(Bounded::plain(self.ident()));
+                    }
+                    bounds.extend(&tp, bs);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
                 }
-                bounds.extend(&tp, bs);
-                if !self.eat(&Tok::Comma) {
-                    break;
-                }
+                self.eat(&Tok::FatArrow);
             }
-            self.eat(&Tok::FatArrow);
+            let differs = rules.is_some() && before != bounds;
+            rules = Rules::join(rules, Some(self.rule(true)));
+            if let (true, Some(rules)) = (differs, &mut rules) {
+                rules.mixed = true;
+            }
         }
-        (bounds, Some(self.condition()))
+        (bounds, rules)
     }
 
-    /// The expression of a function's, a parameter's, a `let`'s or a loop's `where`.
-    /// Its words are calls no program can spell ([`crate::core::check::word`]), so no
-    /// pass takes one for a call of a declared function of that name.
-    fn condition(&mut self) -> Expr {
-        self.in_clause = true;
+    /// Whether a guard stands here, `K: LawfulHash, V: Eq + Ord =>`. Its first tokens are
+    /// those of a named rule, so the `=>` after the bounds is what tells.
+    fn guarded(&self) -> bool {
+        let mut n = 0;
+        while matches!(self.peek_nth(n), Tok::Ident(_)) {
+            n += 1;
+            if !matches!(self.peek_nth(n), Tok::Colon | Tok::Plus | Tok::Comma) {
+                return *self.peek_nth(n) == Tok::FatArrow;
+            }
+            n += 1;
+        }
+        false
+    }
+
+    /// The rules of every `where` that stands here: of a parameter, a result, a `let` or a
+    /// loop if `words`, where `old` is a word, and of a type otherwise.
+    fn rules(&mut self, words: bool) -> Option<Rules> {
+        let mut rules = None;
+        while self.eat(&Tok::Where) {
+            rules = Rules::join(rules, Some(self.rule(words)));
+        }
+        rules
+    }
+
+    /// One rule after its `where`: `adult: value >= 18`, or the rule alone.
+    fn rule(&mut self, words: bool) -> Rules {
+        let named = matches!(self.peek(), Tok::Ident(_)) && *self.peek_next() == Tok::Colon;
+        let name = named.then(|| {
+            let name = self.ident();
+            self.eat(&Tok::Colon);
+            name
+        });
+        Rules::one(name, self.condition(words))
+    }
+
+    /// The expression of a rule. Its words are calls no program can spell
+    /// ([`crate::core::check::word`]), so no pass takes one for a call of a declared
+    /// function of that name.
+    fn condition(&mut self, words: bool) -> Expr {
+        (self.in_rule, self.in_clause) = (true, words);
         let e = self.expr();
-        self.in_clause = false;
+        (self.in_rule, self.in_clause) = (false, false);
         e
+    }
+
+    /// The rules of a loop and what it counts down, which is their last conjunct.
+    fn loop_rules(&mut self) -> Option<Rules> {
+        let rules = self.rules(true);
+        let at = self.binder_pos();
+        let measure = self.eat_word("decreases").then(|| {
+            self.words.push(at);
+            let m = self.condition(true);
+            Rules::from(Expr::call(crate::core::check::DECREASES, vec![m], at.0))
+        });
+        Rules::join(rules, measure)
     }
 
     /// The token the event after the next consumed, as [`Self::peek`].
@@ -1791,7 +1901,7 @@ impl<'a> Build<'a> {
                     }
                     self.eat(&Tok::RBrace);
                 }
-                let limit = self.eat(&Tok::Where).then(|| self.expr());
+                let limit = self.rules(false).map(Rules::whole);
                 self.consts.close(mark);
                 self.eat_semi();
                 program.intrinsic_types.push(IntrinsicType {
@@ -2040,7 +2150,7 @@ impl<'a> Build<'a> {
             } else {
                 Type::Unit
             };
-            let clause = self.eat(&Tok::Where).then(|| self.condition());
+            let clause = self.rules(true);
             let effects = self.effects().unwrap_or_default();
             self.eat_semi();
             self.consts.close(mark);
@@ -2572,7 +2682,7 @@ impl<'a> Build<'a> {
         let mark = self.scope(&type_params);
         let params = self.params(None);
         self.eat(&Tok::Where);
-        let claim = self.expr();
+        let claim = self.condition(false);
         let stated = self.last_end();
         // A protocol's theorem may state the proof of an impl that writes
         // none.
@@ -2847,7 +2957,7 @@ impl<'a> Build<'a> {
         self.field_preds = Some(Vec::new());
         let base = self.type_();
         let preds = self.field_preds.take().unwrap_or_default();
-        let predicate = self.eat(&Tok::Where).then(|| self.expr());
+        let predicate = self.rules(false);
         let (limit, predicate) = crate::limits::split(predicate, &type_params);
         self.eat_semi();
         self.consts.close(mark);
@@ -2879,7 +2989,7 @@ impl<'a> Build<'a> {
         // Only the outermost record of a `type` declaration collects refinements:
         // `take()` hides the collector from nested, anonymous records.
         let outer = self.field_preds.take();
-        let mut local: Vec<(String, Expr)> = Vec::new();
+        let mut local: Vec<(String, Rules)> = Vec::new();
         let mut fields = Vec::new();
         let mut at = 0;
         self.list_to(&Tok::RBrace, |b| {
@@ -2903,9 +3013,7 @@ impl<'a> Build<'a> {
             let lazy = b.eat_word("lazy");
             let ty = b.type_();
             let ty = if lazy { Type::Lazy(Box::new(ty)) } else { ty };
-            if b.eat(&Tok::Where) {
-                local.push((name.clone(), b.expr()));
-            }
+            local.extend(b.rules(false).map(|r| (name.clone(), r)));
             fields.push(Field { name, ty });
         });
         if let Some(mut prev) = outer {
@@ -3171,7 +3279,7 @@ impl<'a> Build<'a> {
             let capability = b.capability();
             let ty = b.type_();
             let effects = b.effects();
-            let clause = b.eat(&Tok::Where).then(|| b.condition());
+            let clause = b.rules(true);
             let value = b.eat(&Tok::Eq).then(|| b.expr());
             let default = value.as_ref().map(crate::checker::pred_summary);
             b.defaults.extend(value);
@@ -3308,7 +3416,13 @@ impl<'a> Build<'a> {
         let mut shorter: Vec<Function> = Vec::with_capacity(defaults.len());
         for (k, value) in defaults.into_iter().enumerate().rev() {
             let n = first + k;
-            rule = rule.and_then(|r| put_in(&r, &f.params[n].name, &value));
+            rule = (rule.into_iter())
+                .flat_map(Rules::into_rules)
+                .filter_map(|(of, r)| {
+                    let put = put_in(&r, &f.params[n].name, &value)?;
+                    Some(Rules::one(of, put))
+                })
+                .reduce(Rules::and);
             let params: Vec<Param> = (f.params[..n].iter())
                 .map(|p| Param {
                     id: Id::NEW,
@@ -3395,7 +3509,7 @@ impl<'a> Build<'a> {
                 _ => Vec::new(),
             };
             b.eat(&Tok::Where);
-            let claim = (over.into_iter().rev()).fold(b.expr(), |body, p| Expr::Forall {
+            let claim = (over.into_iter().rev()).fold(b.condition(false), |body, p| Expr::Forall {
                 id: Id::NEW,
                 var: p.name.as_str().to_string(),
                 ty: p.ty,
@@ -3993,7 +4107,7 @@ impl<'a> Build<'a> {
                 let col = self.binder_pos().1;
                 let name = self.ident();
                 let ty = self.eat(&Tok::Colon).then(|| self.type_());
-                let clause = (ty.is_some() && self.eat(&Tok::Where)).then(|| self.condition());
+                let clause = ty.as_ref().and_then(|_| self.rules(true));
                 self.eat(&Tok::Eq);
                 let value = self.expr();
                 self.eat_semi();
@@ -4056,7 +4170,7 @@ impl<'a> Build<'a> {
                     };
                 }
                 let cond = self.expr();
-                let invariant = self.eat(&Tok::Where).then(|| self.condition());
+                let invariant = self.loop_rules();
                 let body = self.block();
                 Stmt::While {
                     id: Id::NEW,
@@ -4268,6 +4382,12 @@ impl<'a> Build<'a> {
             let op = binop(self.peek());
             self.at += 1;
             let rhs = self.expr();
+            if let Some(op) = op.filter(|op| self.chains(*op)) {
+                lhs = self.chain(lhs, op, rhs, line);
+                lhs.starts(at);
+                lhs.ends(self.last_end());
+                continue;
+            }
             lhs = match op {
                 Some(op) => Expr::Binary {
                     id: Id::NEW,
@@ -4283,6 +4403,82 @@ impl<'a> Build<'a> {
         }
         self.at += 1;
         lhs
+    }
+
+    /// Whether the comparison `op` goes on: `a < b <= c`, where both turn the same way.
+    fn chains(&self, op: BinOp) -> bool {
+        let rises = |op| match op {
+            BinOp::Lt | BinOp::LtEq => Some(true),
+            BinOp::Gt | BinOp::GtEq => Some(false),
+            _ => None,
+        };
+        let next = match self.event() {
+            Event::Close(_) => None,
+            _ => binop(self.peek()),
+        };
+        rises(op).is_some() && next.and_then(rises) == rises(op)
+    }
+
+    /// `a < b < c` from its first comparison on: `a < b && b < c`, where `b` is read once.
+    /// A middle that computes is bound before both comparisons, by a `match` on a tuple of
+    /// one part, since an operator may be a type's own; a place reads the same twice.
+    fn chain(&mut self, first: Expr, op: BinOp, middle: Expr, line: usize) -> Expr {
+        let (mut ops, mut of) = (vec![(op, line)], vec![first, middle]);
+        while self.chains(op) {
+            let line = self.line();
+            ops.extend(binop(self.peek()).map(|op| (op, line)));
+            self.at += 1;
+            of.push(self.expr());
+        }
+        let bound = |k: usize, e: Expr, body: Expr, line: usize| {
+            let name = Pattern::variant(TUPLE, vec![Binder::synthetic(link(k))]);
+            let arm = MatchArm::new(name, ArmBody::Expr(body));
+            Expr::matching(Expr::tuple(vec![owned(e)], line), vec![arm], line)
+        };
+        // Each operand after the first needs the one before it evaluated, so an operand is
+        // bound where the one after it is.
+        let last = of.len() - 1;
+        let calls: Vec<bool> = of.iter().map(|e| !self.in_rule && !rereads(e)).collect();
+        let binds = |k: usize, e: &Expr| {
+            k < last && (k > 0 && calls[k] || calls[k + 1] && k + 1 < last && !constant(e))
+        };
+        let names: Vec<bool> = of.iter().enumerate().map(|(k, e)| binds(k, e)).collect();
+        let read = |k: usize| match names[k] {
+            true => Expr::var(link(k), ops[k.min(last - 1)].1),
+            false => of[k].clone(),
+        };
+        let mut all = None;
+        for k in (0..last).rev() {
+            let (op, line) = ops[k];
+            let mut pair = Expr::Binary {
+                id: Id::NEW,
+                op,
+                lhs: Box::new(read(k)),
+                rhs: Box::new(read(k + 1)),
+                line,
+            };
+            pair.starts(of[k].start());
+            pair.ends(of[k + 1].end());
+            let rest = match all.take() {
+                Some(rest) => Expr::Binary {
+                    id: Id::NEW,
+                    op: BinOp::And,
+                    lhs: Box::new(pair),
+                    rhs: Box::new(rest),
+                    line,
+                },
+                None => pair,
+            };
+            all = Some(match names[k + 1] {
+                true => bound(k + 1, of[k + 1].clone(), rest, line),
+                false => rest,
+            });
+        }
+        let all = all.expect("a chain compares twice");
+        match names[0] {
+            true => bound(0, of[0].clone(), all, line),
+            false => all,
+        }
     }
 
     /// Desugars `a ?? b` to a `match` on the two type-agnostic patterns,
@@ -4883,6 +5079,7 @@ impl<'a> Build<'a> {
             aliases: std::mem::take(&mut self.aliases),
             field_preds: None,
             in_clause: false,
+            in_rule: false,
             member_anns: Vec::new(),
             defaults: Vec::new(),
             member_docs: Vec::new(),

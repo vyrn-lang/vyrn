@@ -742,7 +742,7 @@ fn layout_head_and_error_pages_route_end_to_end() {
          return paramQuery(fetch)\n}\n\
          fn fetch(p: Params) -> Validation<Data> {\n\
          if p.id > 0 {\n    return Valid(Data { n: p.id })\n}\n\
-         return Invalid([Issue { key: \"id.pos\", path: \"id\", message: \"must be positive\" }])\n}\n\
+         return Invalid([Issue { path: \"id\", rule: \"id.pos\", values: [:], text: Some(\"must be positive\") }])\n}\n\
          type Data = { export n: Int64 }\n</script>\n\
          <template>\n<p class=\"book\">n {{ data.n }}</p>\n</template>\n",
     );

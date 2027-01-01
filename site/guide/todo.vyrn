@@ -20,7 +20,7 @@ fn load(path: String) -> Result<Array<Item>, String> {
         Loaded(items) => Ok(items),
         Missing => Ok([]),
         Unreadable(why) => Err("\{why}"),
-        Corrupt(issues) => Err("\{path} is damaged: \{issues[0].message}"),
+        Corrupt(issues) => Err("\{path} is damaged: \{issues[0].message()}"),
     }
 }
 
@@ -65,7 +65,7 @@ fn main() -> Int64 {
         }
         Invalid(issues) => {
             for i in issues {
-                printError("\{i.path}: \{i.message}")
+                printError("\{i.path}: \{i.message()}")
             }
             return 2
         }

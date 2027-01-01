@@ -220,7 +220,7 @@ Drawn over everything before it, near or far.
 ## DrawStyle.layers
 
 ```vyrn
-fn DrawStyle.layers(self: DrawStyle, count: Int32 where value >= 1 && value <= 4) -> DrawStyle
+fn DrawStyle.layers(self: DrawStyle, count: Int32 where 1 <= value && value <= 4) -> DrawStyle
 ```
 
 Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.

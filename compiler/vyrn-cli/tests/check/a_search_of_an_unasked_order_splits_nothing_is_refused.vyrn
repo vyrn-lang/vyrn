@@ -8,7 +8,7 @@ fn search<O: Order>(xs: Array<Elem<O>>, key: Elem<O>) -> Found
 where (value == Missing(p) ==> all(k in 0..p, before<O>(xs[k], key))) && (value == Missing(p) ==> all(k in p..xs.length, before<O>(key, xs[k]))) {
     let mut lo = 0
     let mut hi = xs.length
-    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, before<O>(xs[k], key)) && all(k in hi..xs.length, before<O>(key, xs[k])) && decreases(hi - lo) {
+    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, before<O>(xs[k], key)) && all(k in hi..xs.length, before<O>(key, xs[k])) decreases hi - lo {
         let mid = lo + (hi - lo) / 2
         if before<O>(xs[mid], key) {
             lo = mid + 1

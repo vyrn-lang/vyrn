@@ -6,7 +6,7 @@ fn same<T: Eq>(a: T, b: T) -> Bool {
 
 fn every<T: Eq>(xs: Array<T>, c: T) -> Bool where value ==> all(k in 0..xs.length, same(xs[k], c)) {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, same(xs[k], c)) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, same(xs[k], c)) decreases xs.length - i {
         if !same(xs[i], c) {
             return false
         }

@@ -16,7 +16,7 @@ contract Plugin {
 export gen fn plugin(path: String) -> Code {
     let mut out = vyrn""
     for issue in checkContract(moduleInterface(path), contractOf(Plugin)) {
-        out = out + reportHere(Error, issue.message)
+        out = out + reportHere(Error, issue.message())
     }
     return out
 }

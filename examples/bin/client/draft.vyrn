@@ -16,8 +16,8 @@ let mut draftLang: String = "text"
 
 /// The current rejection, structured so the form attaches each issue to its field.
 /// A client-side prevalidation and a server 422 both land here as the
-/// SAME `Array<RpcIssue>`, so the form renders one shape whichever side rejected.
-let mut issues: Array<api.RpcIssue> = []
+/// SAME `Array<Issue>`, so the form renders one shape whichever side rejected.
+let mut issues: Array<Issue> = []
 
 /// The soft-nav target after a successful create, or "" for none. takeNav hands
 /// it to the host, which clears it.
@@ -29,8 +29,8 @@ let mut navTarget: String = ""
 /// carried on a 200) as a form-level issue (empty path), so it renders through the
 /// SAME field-attached path — an empty path matches no field, so the form shows it
 /// on its form-level line.
-fn oneIssue(msg: String) -> Array<api.RpcIssue> {
-    return [api.RpcIssue { key: "app", path: "", message: msg.copy() }]
+fn oneIssue(msg: String) -> Array<Issue> {
+    return [Issue { path: "", rule: "app", values: [:], text: Some(msg.copy()) }]
 }
 
 // ---- RPC completion callback ------------------------------------------------
@@ -53,7 +53,7 @@ fn afterCreate(r: api.PasteResult) {
 fn goToPaste(p: api.Paste) {
     navTarget = "/p/\{p.id}"
 }
-fn setIssues(s: Array<api.RpcIssue>) {
+fn setIssues(s: Array<Issue>) {
     issues = s.copy()
 }
 
@@ -74,7 +74,7 @@ export fn setDraftLang(value: String) {
 export fn submitCreate() {
     match fromJson<api.CreateReq>(toJson(draft())) {
         Valid(req) => api.pastesCreate(req, onPastesCreate),
-        Invalid(iss) => setIssues(api.rpcIssuesFrom(iss)),
+        Invalid(iss) => setIssues(iss.copy()),
     }
 }
 
@@ -94,6 +94,6 @@ export fn draft() -> RawCreate {
     return RawCreate { title: draftTitle.copy(), body: draftBody.copy(), lang: draftLang.copy() }
 }
 
-export fn draftIssues() -> Array<api.RpcIssue> {
+export fn draftIssues() -> Array<Issue> {
     return issues.copy()
 }

@@ -364,7 +364,7 @@ impl S3 {
 }
 
 /// How long a store lets an address work.
-type LinkSeconds = Int64 where value >= 1 && value <= 604800
+type LinkSeconds = Int64 where 1 <= value <= 604800
 
 /// A request before it is signed.
 type Wanted = { method: String, path: String, query: String, kind: String, body: Array<UInt8> }

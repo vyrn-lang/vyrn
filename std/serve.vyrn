@@ -45,7 +45,7 @@ import { monotonic } from "std/time"
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
 /// it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
 /// one, which the line on standard error names.
-export type Listen = { export host: String, export port: Int64 where value >= 0 && value <= 65535 }
+export type Listen = { export host: String, export port: Int64 where 0 <= value <= 65535 }
 
 /// What a server takes at most: the bytes of a request's body, and
 /// how long a client may take to send a request, how long a connection
@@ -247,7 +247,7 @@ type Serve = {
     maxBody: Option<ByteCount>,
 }
 
-type Port = Int64 where value >= 0 && value <= 65535
+type Port = Int64 where 0 <= value <= 65535
 
 type ByteCount = Int64 where value >= 0
 
@@ -271,7 +271,7 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
         }
         Invalid(issues) => {
             for i in issues {
-                printError("error: \{i.message}")
+                printError("error: \{i.message()}")
             }
             return 2
         }

@@ -58,7 +58,7 @@ A type describes the JSON a request may contain:
 
 [webnotes](../../guide/webnotes.vyrn)
 
-1. `where value.byteLength` The rule for the text: 1 to 80 bytes.
+1. `where 0 < value.byteLength <= 80` The rule for the text: 1 to 80 bytes.
 2. `let mut notes` A variable of the module. It keeps its value between requests and is lost when the server stops.
 3. `fromJson<NewNote>` Reads the body and checks the rule.
 4. `Invalid(issues)` The client receives the list of problems.
@@ -67,7 +67,7 @@ A type describes the JSON a request may contain:
 $ curl localhost:8080/notes -d '{"text":"buy milk"}'
 {"id":1,"text":"buy milk"}
 $ curl localhost:8080/notes -d '{"text":""}'
-[{"key":"validate","path":"text","message":"validation failed for `NewNote.text`"}]
+[{"path":"text","rule":"NewNote.text","values":{"minLength":1,"maxLength":80}}]
 ```
 
 ## Forms and uploads {#forms}

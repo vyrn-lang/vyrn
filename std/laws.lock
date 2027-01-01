@@ -398,8 +398,6 @@ jsondec	tagOf
 jsondec	pushType
 jsondec	pushLength
 jsondec	pushMissing
-jsondec	pushValidate
-jsondec	fieldPath
 jsondec	indexPath
 jsondec	pathAt
 jsondec	openDoc
@@ -1011,6 +1009,17 @@ uikit	initials
 uint64	UIntN.clz
 uint64	UIntN.ctz
 uint64	UIntN.popcount
+validation	issue
+validation	pushRule
+validation	pushCheck
+validation	issuesOf
+validation	fieldPath
+validation	validators
+validation	ruleChecks
+validation	ruleLists
+validation	rulesOver
+validation	ruleCalls
+validation	ruleSteps
 vector	vec2
 vector	vec3
 vector	vec4

@@ -3,5 +3,12 @@
     "greeting": "Hello, {$name}!",
     "items": ".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}",
     "accept": "I accept {#terms}the terms{/terms}.",
-    "order": "Order of {$day :date length=long}: {$total :currency}, {$off :percent} off"
+    "order": "Order of {$day :date length=long}: {$total :currency}, {$off :percent} off",
+    "rules": {
+        "Booking": {
+            "age": { "adult": ".input {$min :number}\n.match $min\none {{You must be at least {$min} year old.}}\n* {{You must be at least {$min} years old.}}" },
+            "inOrder": "The start must be before the end."
+        },
+        "invalid": "This value is not valid."
+    }
 }
