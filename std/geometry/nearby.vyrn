@@ -18,7 +18,7 @@ export type Nearby<S, V> = { shapes: Array<S>, order: Array<Int32>, boxes: Array
 export type Near<V> = { export index: Int64, export distance: Float32, export at: V }
 
 /// The first shape a ray meets, and where.
-export type First<V> = { export index: Int64, export hit: Hit<V> }
+export type Met<V> = { export index: Int64, export hit: Hit<V> }
 
 // A node holds no more shapes than this unless it has children.
 let LEAF: Int64 = 8
@@ -107,8 +107,8 @@ impl<S: Shape<Place = V>, V: Vector> Nearby<S, V> {
     }
 
     /// The first shape `ray` meets that is at most `far` away.
-    fn first(self, ray: Ray<V>, far: Float32 = float32FromBits(2139095040)) -> Option<First<V>> {
-        let mut seen: Option<First<V>> = None
+    fn first(self, ray: Ray<V>, far: Float32 = float32FromBits(2139095040)) -> Option<Met<V>> {
+        let mut seen: Option<Met<V>> = None
         // The greatest `Float32`: a box that the ray misses is at infinity.
         let mut most = min(far, float32FromBits(2139095039))
         if self.shapes.length > 0 {
@@ -322,7 +322,7 @@ fn look<S: Shape<Place = V>, V: Vector>(
     lo: Int64,
     hi: Int64,
     most: modify Float32,
-    seen: modify Option<First<V>>,
+    seen: modify Option<Met<V>>,
 ) {
     if hi - lo <= LEAF {
         for i in lo..hi {
@@ -330,7 +330,7 @@ fn look<S: Shape<Place = V>, V: Vector>(
             if let Some(hit) = t.shapes[index].hit(ray) {
                 if hit.distance <= most {
                     most = hit.distance
-                    seen = Some(First { index: index, hit: hit })
+                    seen = Some(Met { index: index, hit: hit })
                 }
             }
         }

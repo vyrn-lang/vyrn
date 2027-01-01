@@ -23,10 +23,10 @@ type Near<V> = { index: Int64, distance: Float32, at: V }
 
 A shape that a search found: its index, how far it is, and its nearest place.
 
-## First
+## Met
 
 ```vyrn
-type First<V> = { index: Int64, hit: Hit<V> }
+type Met<V> = { index: Int64, hit: Hit<V> }
 ```
 
 The first shape a ray meets, and where.
@@ -89,7 +89,7 @@ Every shape whose box has a place in common with `box`, in no special order.
 ## Nearby.first
 
 ```vyrn
-fn Nearby.first<S, V>(self: Nearby<S, V>, ray: Ray<V>, far: Float32 = float32FromBits(..)) -> Option<First<V>>
+fn Nearby.first<S, V>(self: Nearby<S, V>, ray: Ray<V>, far: Float32 = float32FromBits(..)) -> Option<Met<V>>
 ```
 
 The first shape `ray` meets that is at most `far` away.
