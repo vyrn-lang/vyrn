@@ -243,13 +243,18 @@ const DEFAULT_NATIVE_TARGET: NativeTarget = NativeTarget::V2;
 ///   assembly is identical with and without it.
 /// - `-falign-loops=64`: a short loop that crosses a cache line runs at two
 ///   thirds of its speed on x86-64, and clang's default is 16, so any change of
-///   the code before a loop could move its time.
+///   the code before a loop could move its time. Not on Windows on ARM, where
+///   clang cannot write a function's unwind row with a loop so aligned in it
+///   ("Failed to evaluate function length in SEH unwind info", clang 22).
 /// - `-pthread`: worker threads. Win32 threads need no flag.
 /// - `-mmacosx-version-min`: the oldest macOS a binary runs on, the value the
 ///   rustls-ffi library is built for too (`VYRN_MACOS_MIN`, `build.rs`), so ld
 ///   links no object built for a newer one.
 fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
-    cmd.args(["-O2", "-ffp-contract=off", "-falign-loops=64"]);
+    cmd.args(["-O2", "-ffp-contract=off"]);
+    if !cfg!(all(windows, target_arch = "aarch64")) {
+        cmd.arg("-falign-loops=64");
+    }
     if cfg!(target_os = "macos") {
         cmd.arg(concat!("-mmacosx-version-min=", env!("VYRN_MACOS_MIN")));
     }
