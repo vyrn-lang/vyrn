@@ -4129,8 +4129,9 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks a type declaration with its const parameters and its bounds in
-    /// scope.
+    /// Checks a type declaration in its module, with its const parameters and
+    /// its bounds in scope. An implied impl its fields rest on reads the private
+    /// fields of that module.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(
             &mut self.frame.borrow_mut().consts,
@@ -4142,10 +4143,11 @@ impl<'a> Checker<'a> {
             }
         }
         let bounds = std::mem::replace(&mut self.frame.borrow_mut().bounds, t.type_bounds.clone());
+        let here = std::mem::replace(&mut self.frame.borrow_mut().here, t.module.clone());
         let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         let mut frame = self.frame.borrow_mut();
-        (frame.consts, frame.bounds) = (outer, bounds);
+        (frame.consts, frame.bounds, frame.here) = (outer, bounds, here);
         r
     }
 
