@@ -1,0 +1,13 @@
+import { Html, el, text } from "std/html"
+
+export fn cartPage(goods: Array<String>) -> Html {
+    return el("ul", [], goods.map(g -> el("li", [], [text(g.copy())])))
+}
+
+export fn statusOf(path: String) -> Int64 {
+    return if path == "/health" { 200 } else { 404 }
+}
+
+export fn refund(order: Int64) -> Bool {
+    return order > 0
+}

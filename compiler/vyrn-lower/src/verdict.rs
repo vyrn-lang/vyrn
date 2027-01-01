@@ -20,9 +20,9 @@
 
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{BinOp, FnId, Program, Type, TypeDecl, UnOp};
+use vyrn_frontend::ast::{FnId, Program, Type, TypeDecl};
 use vyrn_frontend::core::check::Invariant;
-use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Op, Rhs, St, Val};
+use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St, Val};
 use vyrn_frontend::effects::{atom, Effect, Effects};
 
 use crate::World;
@@ -124,9 +124,6 @@ pub enum Unfit {
     /// A parameter, local or result is not an integer, `Float32` or `Bool`,
     /// or a `read` array or record of them: who, its type as spelled, and the type's kind.
     Type(String, String, Scalar),
-    /// An operation on `Float32` that Vulkan does not round as the CPU does
-    /// ([`exact`]), as spelled, and its line.
-    Inexact(String, usize),
     /// A loop that is no counter loop ([`crate::elide::counter_loop`]) and
     /// states no measure, at its first line.
     Loop(usize),
@@ -203,9 +200,6 @@ impl Unfit {
                         "no integer, Float32, Bool, record of them or read array of either",
                 }
             ),
-            Unfit::Inexact(what, l) => {
-                format!("a GPU rounds {what}{} in its own way", line(l))
-            }
             Unfit::Loop(l) => format!("the loop{} is no counter loop", line(l)),
             Unfit::Callee(f, l) => format!("it calls `{f}`{}, which is not a kernel", line(l)),
             Unfit::Param(p, cap) => format!("it takes `{p}` by `{cap}`"),
@@ -329,7 +323,6 @@ impl<'w> Graph<'w> {
         b: &'w Body,
         erased: Option<&Erased>,
     ) -> (Option<Cause>, Option<Cause>, Vec<Call>) {
-        let sums = world.summaries();
         let (mut own, mut hard): (Option<Cause>, Option<Cause>) = (None, None);
         let mut calls = Vec::new();
         let mut cause = |trap: Trap, line: usize| {
@@ -385,7 +378,7 @@ impl<'w> Graph<'w> {
             let f = world.fn_id(r);
             let generic = f.and_then(|f| program.functions.get(f.index()));
             match generic.filter(|d| !d.type_params.is_empty()) {
-                Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
+                Some(_) => (f.into_iter().flat_map(|f| world.instances_of(f)))
                     .for_each(|i| into(b.speech().name(r), Some(i), line, &mut cause)),
                 None => into(b.speech().name(r), f, line, &mut cause),
             }
@@ -475,7 +468,7 @@ pub(crate) fn unstated(
         Callee::Named => (vyrn_frontend::validate::of(types.get(callee.as_str())))
             .is_some_and(|d| !integer_rule(d) && !matches!(d.base, Type::Record(_))),
         Callee::Fn(_) => {
-            let to = world.summaries().runs(rhs).and_then(|id| world.body_at(id));
+            let to = world.called(rhs).and_then(|id| world.body_at(id));
             let params = to
                 .iter()
                 .flat_map(|to| to.params.iter().map(move |p| (to, p)));
@@ -512,7 +505,7 @@ fn call_traps_under(world: &World, b: &Body, rhs: &Rhs, open: &mut Vec<FnId>) ->
         Rhs::Call {
             kind: Callee::Fn(_),
             ..
-        } => world.summaries().runs(rhs),
+        } => world.called(rhs),
         Rhs::Call {
             kind: Callee::Bound,
             callee,
@@ -580,7 +573,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
             Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name())),
-            _ => Reach::Runs(world.summaries().runs(rhs)),
+            _ => Reach::Runs(world.called(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {
             Reach::Free
@@ -700,10 +693,6 @@ impl Graph<'_> {
                     (_, Some(trap)) => Err(trap),
                     _ if cyclic => Err(Unfit::Recursive),
                     _ => own()
-                        .and_then(|f| match rules {
-                            Rules::Kernel => inexact(world, b).map_or(Ok(f), Err),
-                            Rules::Erased => Ok(f),
-                        })
                         .and_then(|f| unbounded_loop(b).map_or(Ok(f), |l| Err(Unfit::Loop(l))))
                         .and_then(callees),
                 };
@@ -763,7 +752,7 @@ fn effect_call(world: &World, s: &St) -> Option<FnId> {
     else {
         return None;
     };
-    world.summaries().runs(rhs)
+    world.called(rhs)
 }
 
 /// The judgment of every row a call row for its effect runs, in the bodies
@@ -909,44 +898,6 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
             Scalar::Other,
         )),
     }
-}
-
-/// Whether Vulkan gives `op` on a `Float32` operand, or into one, the result
-/// the CPU gives: it rounds `+`, `-`, `*` and a conversion from an integer
-/// correctly, and a comparison and a negation round nothing. It allows a
-/// quotient an error, and leaves a conversion out of an integer's range open.
-fn exact(op: &Op, to_float: bool) -> bool {
-    match op {
-        Op::Un(o) => *o == UnOp::Neg,
-        Op::Bin(o) => o.compare().is_some() || matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul),
-        Op::Conv(_) => to_float,
-        Op::Closure(_) => false,
-    }
-}
-
-/// The first operation of `b` on `Float32` that is not [`exact`].
-fn inexact(world: &World, b: &Body) -> Option<Unfit> {
-    let float =
-        |t: &Type| vyrn_frontend::types::resolve(t, world.ownership.proto.types()) == Type::Float32;
-    let named = |v: &Val| matches!(v, Val::Name(n) if float(&b.names[n.index()].ty));
-    rows(&b.stmts).find_map(|(s, _)| {
-        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
-            return None;
-        };
-        let Rhs::Prim(op, vs, _) = rhs else {
-            return None;
-        };
-        let to_float = matches!(op, Op::Conv(t) if float(t));
-        if exact(op, to_float) || !(to_float || vs.iter().any(named)) {
-            return None;
-        }
-        let what = match op {
-            Op::Bin(BinOp::Div) => "a division".into(),
-            Op::Conv(t) => format!("the conversion to {}", b.speech().ty(t)),
-            _ => "an operation".into(),
-        };
-        Some(Unfit::Inexact(what, line_of(s, b).unwrap_or(0)))
-    })
 }
 
 /// The result type of row `id`, with an instance's type arguments in place.

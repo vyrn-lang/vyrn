@@ -37,6 +37,21 @@ export protocol Kernels {
     fn lanes(self, n: Int64) -> Turns where value.count == n
 }
 
+/// A device that multiplies matrices. A matrix is an array of its rows, one after another.
+export protocol Tensors: Kernels {
+    /// The product of `a`, whose rows have `inner` elements, and `b`, which has `inner` rows. Each
+    /// element of it is a sum of `inner` products that wraps to an `Int32`: up to 131,071 products
+    /// it never does.
+    fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32>
+}
+
+/// Stops the program if `a` and `b` are not matrices that can be multiplied.
+export to "std/gpu" fn checkSizes(a: Int64, b: Int64, inner: Int64) {
+    if inner < 1 || a % inner != 0 || b % inner != 0 {
+        panic("`matmul` of \{a} and \{b} elements: each count must be a multiple of \{inner}, the size they share")
+    }
+}
+
 /// How a device is attached to the machine: `"other"` if its driver does not say.
 export type DeviceKind = "discrete" | "integrated" | "virtual" | "software" | "other"
 
@@ -386,6 +401,38 @@ fn joined<T>(runs: consume Array<Array<T>>, n: Int64) -> Array<T> {
         }
     }
     return out
+}
+
+/// The rows of the product of `a`, rows of `inner` elements, and `b`.
+fn rowsTimes(a: Array<Int8>, b: Array<Int8>, inner: Int64) -> Array<Int32> effects alloc + trap {
+    let columns = b.length / inner
+    let mut out: Array<Int32> = []
+    out.reserve(a.length / inner * columns)
+    for row in 0..a.length / inner {
+        let from = out.length
+        for column in 0..columns {
+            out.push(0)
+        }
+        for k in 0..inner {
+            let x = Int32(a[row * inner + k])
+            for column in 0..columns {
+                out[from + column] += x * Int32(b[k * columns + column])
+            }
+        }
+    }
+    return out
+}
+
+impl Tensors for Cpu {
+    fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32> {
+        if !arrayHome(a.xs) || !arrayHome(b.xs) {
+            lost()
+        }
+        checkSizes(a.length, b.length, inner)
+        let size = (a.length / inner / (self.count * 4) + 1) * inner
+        let parts = parRuns(a.xs, size, some -> rowsTimes(some, b.xs, inner))
+        return deviceArray(joined(parts, a.length / inner * (b.length / inner)))
+    }
 }
 
 // A thread takes a run of indexes at a time, four for each thread, so one that

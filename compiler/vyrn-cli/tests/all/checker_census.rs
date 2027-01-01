@@ -115,7 +115,6 @@ fn sections() -> Vec<Section> {
         sec("fn check_match_enum", Judgment),
         sec("fn binop_type", Surface),
         sec("fn vector_call", Surface),
-        sec("fn show_dispatch", Judgment),
         sec("fn call", Surface),
         sec("fn check_declared_call", Judgment),
         sec("fn solve_fn_param", Judgment),

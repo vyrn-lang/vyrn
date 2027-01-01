@@ -1,0 +1,24 @@
+type Box<T> = { size: Int64 }
+type Empty = {}
+type Held<T> = Box<T> | Empty
+type Numbers = Held<Int64>
+
+protocol Counts { fn count(self) -> Int64 }
+
+impl<T> Counts for Box<T> {
+    fn count(self) -> Int64 { return self.size }
+}
+
+impl Counts for Empty {
+    fn count(self) -> Int64 { return 0 }
+}
+
+impl<T> Counts for Held<T> {}
+
+fn counted(xs: Numbers) -> Int64 {
+    return xs.count()
+}
+
+fn main() -> Int64 {
+    return counted(Empty {}) + counted(Box { size: 2 }) - 2
+}

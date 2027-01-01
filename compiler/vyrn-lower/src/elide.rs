@@ -56,8 +56,8 @@ use vyrn_frontend::core::check::{
     Raises, Side, Site, Verdict, Why,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, HeadTerm, Lit, Name, NameInfo, Op, Place, Rhs,
-    St, Target, Test, Val,
+    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Ensured, HeadTerm, Lit, Name, NameInfo, Op,
+    Place, Rhs, St, Target, Test, Val,
 };
 use vyrn_frontend::par::in_parallel;
 
@@ -684,11 +684,26 @@ impl Summaries {
     }
 
     /// The summaries a demanded walk reads ([`demanded`]): each callee's
-    /// declared result clause, by the row a direct call names, and nothing
-    /// inferred. A call to a generic function reads none.
-    pub fn declared(clauses: impl IntoIterator<Item = (FnId, Ensures)>) -> Summaries {
+    /// declared result clause at its type arguments, by the row a direct call
+    /// names, and nothing inferred. Two instances of one function whose
+    /// clauses differ share its row, so the second reads none.
+    pub fn declared(clauses: impl IntoIterator<Item = Ensured>) -> Summaries {
         let mut s = Summaries::default();
-        for (f, e) in clauses {
+        for Ensured {
+            id: f,
+            solved,
+            clause: e,
+        } in clauses
+        {
+            let known = s.at.get(&f).map(|i| &s.values[*i].ensures);
+            let same = known.map(|k| k.as_ref() == Some(&e));
+            if same != Some(false) && !solved.is_empty() {
+                let of = Arc::make_mut(&mut s.instances).entry(f).or_default();
+                of.push((solved, f));
+            }
+            if same.is_some() {
+                continue;
+            }
             s.at.insert(f, s.values.len());
             s.values.push(Summary {
                 params: Vec::new(),
@@ -707,25 +722,6 @@ impl Summaries {
     pub fn decided(&self, f: FnId) -> Option<Body> {
         self.decided.get(&f)?.lock().ok()?.take()
     }
-
-    /// The row whose body the call row `rhs` runs ([`runs`]).
-    pub(crate) fn runs(&self, rhs: &Rhs) -> Option<FnId> {
-        runs(&self.instances, rhs)
-    }
-
-    /// The instances of the generic function `g`, each by its type arguments.
-    pub(crate) fn instances(&self, g: FnId) -> &[(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)] {
-        self.instances.get(&g).map_or(&[], Vec::as_slice)
-    }
-
-    /// The rows of the instances of the generic function `g`.
-    pub(crate) fn instances_of(&self, g: FnId) -> impl Iterator<Item = FnId> + '_ {
-        self.instances
-            .get(&g)
-            .into_iter()
-            .flatten()
-            .map(|(_, f)| *f)
-    }
 }
 
 /// Whether the model's contracts read term `t` of a fact a body states: the
@@ -743,7 +739,10 @@ fn part(t: &Term) -> bool {
 /// Per generic function's row, each instance's row under the type arguments
 /// that spell it, by parameter name in the function's order: the body the
 /// emitter runs for a call row whose `solved` they equal.
-pub type Instances = HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>>;
+pub type Instances = HashMap<FnId, Vec<Instance>>;
+
+/// An instance's type arguments and its row.
+pub type Instance = (Vec<(String, vyrn_frontend::ast::Bound)>, FnId);
 
 /// [`Summaries`] borrowed: the solver's values while one body is walked.
 #[derive(Clone, Copy)]

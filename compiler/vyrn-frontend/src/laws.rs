@@ -222,24 +222,31 @@ pub fn refused<'a>(
     out
 }
 
-/// std's modules: each `.vyrn` file in the std directory `dir`, by file
-/// name, with its stem.
+/// std's modules: each `.vyrn` file under the std directory `dir`, in the order of
+/// the paths, with its path below `dir` without the extension, as an import names it.
 ///
 /// # Errors
 ///
-/// The directory cannot be read.
+/// A directory cannot be read.
 pub fn std_modules(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut files: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
-        .collect();
-    files.sort();
-    let stem = |f: &PathBuf| f.file_stem()?.to_str().map(str::to_string);
-    Ok(files
-        .into_iter()
-        .filter_map(|f| Some((stem(&f)?, f)))
-        .collect())
+    let mut out = Vec::new();
+    let mut folders = vec![(String::new(), dir.to_path_buf())];
+    while let Some((prefix, folder)) = folders.pop() {
+        let entries =
+            std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        for path in entries.filter_map(|e| Some(e.ok()?.path())) {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if path.is_dir() {
+                folders.push((format!("{prefix}{name}/"), path));
+            } else if let Some(stem) = name.strip_suffix(".vyrn") {
+                out.push((format!("{prefix}{stem}"), path));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    Ok(out)
 }
 
 /// The rows the modules `modules` state, each a name and its file.

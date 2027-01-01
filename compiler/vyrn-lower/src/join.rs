@@ -32,6 +32,7 @@ use vyrn_frontend::effects::{Effect, Effects};
 use crate::World;
 
 mod copies;
+mod counted;
 mod placed;
 mod swapped;
 
@@ -43,6 +44,10 @@ const COPIED: usize = 256;
 /// The most rows the bodies placed in one body add. Two functions that loop
 /// over each other's answers would add rows without an end.
 const PLACED: usize = 512;
+
+/// The most rows of a called body that is placed only to count. A count saves the array
+/// alone, so a long body costs more code than it is worth.
+const COUNTED: usize = 32;
 
 /// `body` with every pair of loops joined that may be; `None` where there is
 /// none.
@@ -116,12 +121,21 @@ fn releases_once(body: &Body, world: &World) -> bool {
 /// The array the row `list[a]` makes and the end of its reader, if a loop reads it to
 /// its end, in the list or in a function called there, and each body called can be
 /// placed. It copies nothing.
-fn candidate(list: &[St], a: usize, body: &Body, pass: Pass) -> Option<(Name, usize)> {
+fn candidate(list: &[St], a: usize, body: &Body, pass: Pass) -> Option<(Name, usize, bool)> {
     let out = maybe(&list[a])?;
+    // Joined, each item is released as its turn ends and not with the array, which a
+    // release that the program declares could tell.
+    if !body.names[out.index()].runs.is_empty() {
+        return None;
+    }
+    // Each look below goes over the rows after this one, so only an array is worth it.
+    let types = pass.world.ownership.proto.types();
+    vyrn_frontend::types::resolved(&body.names[out.index()].ty, types).elem()?;
     let loops = read_once(list, a + 1, out, pass.leaves);
-    let call = match &loops {
-        Some(_) => None,
-        None => Some(read_by_call(list, a, out)?),
+    let counts = counted::asked(list, a, out);
+    let call = match (&loops, counts) {
+        (None, None) => Some(read_by_call(list, a, out)?),
+        _ => None,
     };
     let reads = match call {
         Some((_, rhs)) => Some(placed::called(rhs, body, pass)?),
@@ -137,14 +151,19 @@ fn candidate(list: &[St], a: usize, body: &Body, pass: Pass) -> Option<(Name, us
     let (turn, end) = match (&loops, &reads, call) {
         (Some(r), ..) => (Rows(&r.turn, body), r.end),
         (_, Some(c), Some((at, _))) => (c.reads(out)?, at),
+        _ if counts.is_some() => (Rows(&[], body), counts?),
         _ => return None,
     };
+    let counts = loops.is_none() && call.is_none();
     if let Some(made) = &made {
+        if counts && rows(made.makes()?.0).count() > COUNTED {
+            return None;
+        }
         if !made.makes()?.apart(turn, pass.world) {
             return None;
         }
     }
-    Some((out, end))
+    Some((out, end, counts))
 }
 
 /// The call that reads `out`, the array `list[a]` makes, if after it only the array's own
@@ -236,15 +255,30 @@ fn maybe(s: &St) -> Option<Name> {
 fn in_list(list: &mut Vec<St>, body: &mut Body, left: &mut usize, pass: Pass) -> bool {
     let (mut a, mut any) = (0, false);
     while a < list.len() {
-        if let Some((out, end)) = candidate(list, a, body, pass) {
+        if let Some((out, mut end, counts)) = candidate(list, a, body, pass) {
+            let names = body.names.len();
+            let asks = counts.then(|| counted::ask(&list[end + 1..], out, body));
+            let count = asks.flatten().map(|s| {
+                let n = bound(&s);
+                end += 1;
+                list.insert(end, s);
+                n
+            });
             if let Some(new) = at_row(list, a..end + 1, out, body, left, pass) {
                 // The array's own release goes with it.
-                let after = list.split_off(end + 1);
+                let mut after = list.split_off(end + 1);
+                if let Some(n) = count.flatten() {
+                    counted::answer(&mut after, out, n);
+                }
                 list.truncate(a);
                 list.extend(new);
                 list.extend(after.into_iter().filter(|s| !releases(s, out)));
                 any = true;
                 continue;
+            }
+            if count.is_some() {
+                list.remove(end);
+                body.names.truncate(names);
             }
         }
         // What a call allocates comes from outside an arena open around it.
@@ -309,7 +343,10 @@ fn with_bodies(
             whole.extend(new.rows);
             grows = new.grows.map(|b| (*to, b));
         }
-        s => whole.push(s.clone()),
+        s => match counted::length(s, out) {
+            Some(n) => whole.extend(counted::loops(n, out, body)),
+            None => whole.push(s.clone()),
+        },
     }
     let joined = pair([before, tail], &whole, made, out, body, pass)?;
     if let Some((to, binding)) = grows {
@@ -899,6 +936,10 @@ fn push(
             (v, None) => Rhs::Val(v.clone()),
         },
     )];
+    // A reader that only counts reads no item.
+    if !rows(&r.turn).any(|(s, _)| names(s, r.x)) {
+        turn.clear();
+    }
     turn.extend(r.turn.iter().cloned());
     if !first {
         turn = placed::Fresh::copy(&mut body.names, &turn)?;

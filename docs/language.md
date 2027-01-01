@@ -211,7 +211,7 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole takes what `print` takes: an integer that fits an `Int64` is an `IntVal`, and a value that is no integer, `String` or `Bool` is the `StrVal` of its text, so `\{1.5}` arrives as `"1.5"` and a `UInt64` as its digits. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
 A tag may take its holes as a type of its own. Where its second parameter is an `Array<T>` and the module of `T` declares `hole` in `impl T`, each hole is `T.hole(x)`, so its signature says what a hole holds. `std/sql` takes every type that implements `ToSql`:
 
@@ -459,7 +459,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - `==` and `!=` between a constant and a value whose rule the constant fails are refused, because the answer never changes: ``a `Method` is never "get" (predicate `where value == "GET" || value == "POST"` is false), so this comparison is always `false` ``. The rule holds for every refinement type: `0 != p` for a `Port` too.
 - A union has no name of its own, so it has no constructor and no `?` form. An alias of one is transparent: `Open` and `Port | Age` assign to each other. A `where` over a union is refused, as over any non-scalar base.
 - A join decays to its base in every pass after the checker. So where a join meets a written union the boundary check runs, and a `let mut` binding of a join holds its base.
-- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias of a record with arguments builds the record: after `type Names = Bag<String>`, `Names { .. }` is a `Bag<String>` and `Names.of(xs)` calls `Bag`'s `of`. An alias has no constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
+- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias of a record with arguments builds the record: after `type Names = Bag<String>`, `Names { .. }` is a `Bag<String>` and `Names.of(xs)` calls `Bag`'s `of`. An alias of a union with arguments is that union, with its methods. An alias has no constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
@@ -543,7 +543,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
 - A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike. The same holds for a member of a bound: `await db.query(q)` with `db: D` and `D: Database` is accepted for every `D`, and finishes at its start for a type that never waits.
 - A `gen fn`, a module-state initializer and a `where` predicate cannot wait: a build is deterministic, state is set before `main` runs, and a predicate calls only comptime-pure functions.
-- Other tasks may run while one waits, so an `await` may write every global. It ends every borrow of module state and every fact about it, as a call that writes the global does: a borrow of a module-state field held across an `await` and read after it is refused.
+- Other tasks may run while one waits, so an `await` may write every `let mut` of a module. It ends every borrow of such state and every fact about it, as a call that writes it does: a borrow of a field of it held across an `await` and read after it is refused, and so is lending it to the call that waits. A module-level `let` without `mut` never changes, so a borrow of it lasts across an `await`.
 - `vyrn why --cost` shows `waits` in a function's effect set, and the editor's hover of a function that waits says so.
 
 Waiting code runs the same on every engine. A `main` that waits is the first task, and each call of an `export extern fn` that waits starts one more, whose result the host reads once the task ends; a call from Vyrn code is an ordinary awaited call. The host delivers each completion through the module's `__vyrn_wake`, and the module resumes the task that waited on it, in the order the completions arrive. So the same deliveries print the same bytes everywhere.
@@ -811,8 +811,8 @@ fn main() -> Int64 {
 The arrays the loop reads and writes are copied to the GPU, and those it writes
 are copied back. A `DeviceArray` the loop reads is there already. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
-elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
-`Float32`. Any other loop that a GPU may run is refused, also if the machine has
+elements it reads and writes are integers, `Bool` or, on a
+`Gpu<Float32>`, `Float32`. Any other loop that a GPU may run is refused, also if the machine has
 no GPU:
 
 ```
@@ -1100,6 +1100,26 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 ```
 
 A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type where it stands alone in a slot, then from the expected type, then from its default, or takes it written, `make<8>()`. A default trails: `type Pool<T, N: UInt32 = 64>`, so `Pool<String>` is `Pool<String, 64>`, and a parameter without one after one with one is refused.
+
+A type parameter may have a default too: a type, which may name the parameters before it.
+
+```vyrn
+type Metres = {}
+type Length<U = Metres> = { n: Int64 }
+
+impl<U> Length<U> {
+    fn of(n: Int64) -> Length<U> { .. }
+}
+
+fn show(l: Length) { .. }             // Length<Metres>
+let a = Length.of(3)                  // Length<Metres>
+let b = Length.of<Feet>(3)            // Length<Feet>
+let c: Length<Feet> = Length.of(3)    // Length<Feet>
+```
+
+- A type written without the argument takes the default. A call of a member takes it if no argument, expected type or written argument fixes the parameter.
+- A record written by its fields takes no default. The compiler asks for the type: `let l: Length = Length { n: 3 }`.
+- The default satisfies the parameter's bounds: `type Sorted<T: Ord = fn() -> Int64>` is refused. A default that leaves out its own declaration's argument, `type Node<T = Node>`, is refused.
 
 A constant argument is arithmetic over literals, const parameters and module `let`s that fold to an integer (`let SIZE: UInt32 = 8`, never a `let mut`), a parameter of the same name shadowing the `let`: `+`, `-`, `*`, `/` and `%` as on integers, `min(..)` and `max(..)`, with parentheses: `fn grow<T, N: UInt32>(xs: SmallArray<T, N>) -> SmallArray<T, N + 1>`. Its parameters share one integer type, and a type never reads a fact: two constants are equal when their polynomials are (`2 * (N + 1)` is `2 * N + 2`), and `(2 * N) / 2` is not `N`. Arithmetic solves no parameter, so a parameter that appears only under it is written at the call. A result outside the parameter's range, or a division by zero, refuses the instance at the call that builds it.
 

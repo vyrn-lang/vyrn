@@ -7,6 +7,7 @@ issued, and the identity of the container that issued it. It owns no heap, so
 it copies freely and is never released.
 
 ```vyrn
+import { print } from "std/io"
 import { Slots } from "std/slots"
 
 type Person = { name: String }

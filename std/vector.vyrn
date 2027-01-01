@@ -1,0 +1,133 @@
+/// Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+
+import { assertEq } from "std/assert"
+
+/// A pair, such as a place in a picture.
+export type Vec2 = { export x: Float32, export y: Float32 }
+
+/// A place or a direction in space, or a color as its red, green and blue.
+export type Vec3 = { export x: Float32, export y: Float32, export z: Float32 }
+
+/// A place with its divisor `w`, or a color with its alpha.
+export type Vec4 = { export x: Float32, export y: Float32, export z: Float32, export w: Float32 }
+
+export fn vec2(x: Float32, y: Float32) -> Vec2 { return Vec2 { x: x, y: y } }
+
+export fn vec3(x: Float32, y: Float32, z: Float32) -> Vec3 { return Vec3 { x: x, y: y, z: z } }
+
+export fn vec4(x: Float32, y: Float32, z: Float32, w: Float32) -> Vec4 { return Vec4 { x: x, y: y, z: z, w: w } }
+
+impl Add for Vec2 {
+    type Other = Vec2
+    type Output = Vec2
+    fn add(self, other: Vec2) -> Vec2 { return vec2(self.x + other.x, self.y + other.y) }
+}
+
+impl Sub for Vec2 {
+    type Other = Vec2
+    type Output = Vec2
+    fn sub(self, other: Vec2) -> Vec2 { return vec2(self.x - other.x, self.y - other.y) }
+}
+
+impl Mul for Vec2 {
+    type Other = Float32
+    type Output = Vec2
+    fn mul(self, k: Float32) -> Vec2 { return vec2(self.x * k, self.y * k) }
+}
+
+impl Add for Vec3 {
+    type Other = Vec3
+    type Output = Vec3
+    fn add(self, other: Vec3) -> Vec3 { return vec3(self.x + other.x, self.y + other.y, self.z + other.z) }
+}
+
+impl Sub for Vec3 {
+    type Other = Vec3
+    type Output = Vec3
+    fn sub(self, other: Vec3) -> Vec3 { return vec3(self.x - other.x, self.y - other.y, self.z - other.z) }
+}
+
+impl Mul for Vec3 {
+    type Other = Float32
+    type Output = Vec3
+    fn mul(self, k: Float32) -> Vec3 { return vec3(self.x * k, self.y * k, self.z * k) }
+}
+
+impl Add for Vec4 {
+    type Other = Vec4
+    type Output = Vec4
+    fn add(self, other: Vec4) -> Vec4 { return vec4(self.x + other.x, self.y + other.y, self.z + other.z, self.w + other.w) }
+}
+
+impl Sub for Vec4 {
+    type Other = Vec4
+    type Output = Vec4
+    fn sub(self, other: Vec4) -> Vec4 { return vec4(self.x - other.x, self.y - other.y, self.z - other.z, self.w - other.w) }
+}
+
+impl Mul for Vec4 {
+    type Other = Float32
+    type Output = Vec4
+    fn mul(self, k: Float32) -> Vec4 { return vec4(self.x * k, self.y * k, self.z * k, self.w * k) }
+}
+
+impl Vec2 {
+    /// Each part times the same part of `other`, as a colored light does with a color.
+    fn times(self, other: Vec2) -> Vec2 { return vec2(self.x * other.x, self.y * other.y) }
+
+    fn dot(self, other: Vec2) -> Float32 { return self.x * other.x + self.y * other.y }
+
+    fn length(self) -> Float32 { return self.dot(self).sqrt() }
+
+    /// The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
+    fn unit(self) -> Vec2 { return self * (1.0 / self.length()) }
+
+    /// The vector the part `k` of the way to `other`.
+    fn mix(self, other: Vec2, k: Float32) -> Vec2 { return self + (other - self) * k }
+}
+
+impl Vec3 {
+    /// Each part times the same part of `other`, as a colored light does with a color.
+    fn times(self, other: Vec3) -> Vec3 { return vec3(self.x * other.x, self.y * other.y, self.z * other.z) }
+
+    /// Above 0 if both point to one side. That of two unit vectors is the cosine of their angle.
+    fn dot(self, other: Vec3) -> Float32 { return self.x * other.x + self.y * other.y + self.z * other.z }
+
+    /// The vector at a right angle to both. It points to the viewer if `other` is a turn of `self` against the clock.
+    fn cross(self, other: Vec3) -> Vec3 {
+        return vec3(self.y * other.z - self.z * other.y, self.z * other.x - self.x * other.z, self.x * other.y - self.y * other.x)
+    }
+
+    fn length(self) -> Float32 { return self.dot(self).sqrt() }
+
+    /// The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
+    fn unit(self) -> Vec3 { return self * (1.0 / self.length()) }
+
+    /// The vector the part `k` of the way to `other`.
+    fn mix(self, other: Vec3, k: Float32) -> Vec3 { return self + (other - self) * k }
+}
+
+impl Vec4 {
+    /// Each part times the same part of `other`, as a colored light does with a color.
+    fn times(self, other: Vec4) -> Vec4 { return vec4(self.x * other.x, self.y * other.y, self.z * other.z, self.w * other.w) }
+
+    fn dot(self, other: Vec4) -> Float32 { return self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w }
+
+    /// The vector the part `k` of the way to `other`.
+    fn mix(self, other: Vec4, k: Float32) -> Vec4 { return self + (other - self) * k }
+}
+
+test "a cross product stands at a right angle to both" {
+    let (a, b) = (vec3(1.0, 2.0, 3.0), vec3(-4.0, 1.0, 2.0))
+    let c = a.cross(b)
+    assertEq(c, vec3(1.0, -14.0, 9.0))
+    assertEq((a.dot(c), b.dot(c)), (0.0, 0.0))
+    assertEq(vec3(1.0, 0.0, 0.0).cross(vec3(0.0, 1.0, 0.0)), vec3(0.0, 0.0, 1.0))
+}
+
+test "each part counts for itself" {
+    assertEq(vec2(1.0, 2.0) * 3.0 - vec2(1.0, 1.0), vec2(2.0, 5.0))
+    assertEq(vec3(1.0, 2.0, 3.0).times(vec3(2.0, 0.5, 1.0)), vec3(2.0, 1.0, 3.0))
+    assertEq(vec4(1.0, 2.0, 3.0, 4.0).mix(vec4(3.0, 2.0, 1.0, 0.0), 0.5), vec4(2.0, 2.0, 2.0, 2.0))
+    assertEq((vec3(2.0, 3.0, 6.0).length(), vec2(0.0, 8.0).unit()), (7.0, vec2(0.0, 1.0)))
+}

@@ -48,6 +48,20 @@ The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn 
 its own elements of an array from outside the loop, so the turns may run at once, and
 the loop gives what it gives in order.
 
+## Tensors
+
+```vyrn
+protocol Tensors { fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32> }
+```
+
+A device that multiplies matrices. A matrix is an array of its rows, one after another.
+
+### `fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32>`
+
+The product of `a`, whose rows have `inner` elements, and `b`, which has `inner` rows. Each
+element of it is a sum of `inner` products that wraps to an `Int32`: up to 131,071 products
+it never does.
+
 ## DeviceKind
 
 ```vyrn

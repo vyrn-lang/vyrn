@@ -1,0 +1,53 @@
+// A hole of a tag that takes `Array<Value>` holds every value `print` takes:
+// the case of its own type, `IntVal` for an integer `Int64` holds, and its
+// text otherwise. A generic body's hole is what each instance makes of it.
+import { print } from "std/io"
+
+type Own = { a: Int64 }
+
+impl Show for Own {
+    fn toString(self) -> String {
+        return "own"
+    }
+}
+
+type Point = { x: Int64, name: String }
+
+type Small = Int64 where value < 9
+
+type Loud = String where value.byteLength < 9
+
+impl Show for Loud {
+    fn toString(self) -> String {
+        return "LOUD"
+    }
+}
+
+fn tag(parts: Array<String>, holes: consume Array<Value>) -> String {
+    let mut out = ""
+    for h in holes {
+        out += match h {
+            IntVal(n) => "int \{n};",
+            StrVal(s) => "text \{s};",
+            BoolVal(b) => "bool \{b};",
+        }
+    }
+    return out
+}
+
+fn each<T: Show>(x: T) -> String {
+    return tag"\{x}\{x}"
+}
+
+fn main() -> Int64 {
+    let s = "k".repeat(2)
+    let p = Point { x: 1, name: "q".repeat(2) }
+    let xs = ["x".repeat(2), "y"]
+    let loud: Loud = "abc"
+    let small: Small = 4
+    print(tag"\{1}\{s}\{s + "z"}\{s == "kk"}\{p.name}\{xs[0]}")
+    print(tag"\{Own { a: 1 }}\{p}\{xs}\{loud}\{small}\{Some(2)}")
+    print(tag"\{UInt8(200)}\{Int32(0 - 5)}\{UInt64(7)}\{1.5}\{Float32(2.5)}")
+    print(each(4) + each(UInt8(3)) + each(1.25) + each(s) + each(p))
+    return 0
+}

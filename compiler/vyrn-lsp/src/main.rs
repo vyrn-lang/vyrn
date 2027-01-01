@@ -3747,6 +3747,8 @@ fn check_language(connection: &Connection, server: &Server, uri: &Url, claim: Re
                 return;
             };
             vyrn_frontend::audience::input_check(&claim, &file, &opts, &resolver, Some(&*engine()))
+                .and_then(Result::ok)
+                .unwrap_or_default()
         }
         (Ok(()), None) => Vec::new(),
     };
@@ -3776,7 +3778,8 @@ fn language_runs(server: &Server, uri: &Url) -> Option<Vec<vyrn_syntax::colour::
         &opts,
         &resolver,
         Some(&*engine),
-    )?;
+    )
+    .ok()??;
     let g = vyrn_syntax::load(&resolver.read(&grammar).ok()?).ok()?;
     Some(vyrn_syntax::colour::runs(
         &g,

@@ -21,6 +21,7 @@ use vyrn_frontend::core::{
 };
 use vyrn_frontend::prelude::{Spec, LENGTH};
 use vyrn_frontend::rule;
+use vyrn_frontend::types;
 
 /// A name and the fields from it to an array.
 pub type Path = (Name, Vec<String>);
@@ -414,11 +415,15 @@ impl<'a> Windows<'a> {
     }
 }
 
+/// A translator, and the type passed to it, if any.
+pub type Translator = (String, Option<Type>);
+
 /// The functions that may answer turns a device's lanes run ([`Spec::DeviceTurns`]).
 #[derive(Default)]
 pub struct Devices {
-    /// Each translator the program names for such turns, and whether a row may answer turns of it.
-    of: Vec<(String, Vec<bool>)>,
+    /// Each translator the program names for such turns under one type, and whether a row may
+    /// answer turns of it.
+    of: Vec<(Translator, Vec<bool>)>,
     /// The function that hosts the device of each.
     by: Vec<String>,
     hosts: Vec<String>,
@@ -426,7 +431,7 @@ pub struct Devices {
 
 impl Devices {
     pub fn of(world: &World) -> Devices {
-        let mut seeds: Vec<(String, Vec<FnId>)> = Vec::new();
+        let mut seeds: Vec<(Translator, Vec<FnId>)> = Vec::new();
         let (mut by, mut hosts) = (Vec::new(), Vec::<String>::new());
         for id in (0..world.fn_rows().len()).map(FnId::nth) {
             let Some(b) = world.body_at(id) else {
@@ -437,11 +442,16 @@ impl Devices {
                     hosts.push(host.to_string());
                 }
             }
-            for (with, host) in crate::sends::translators(b) {
-                match seeds.iter_mut().find(|(n, _)| n == with) {
+            for (with, given, host) in crate::sends::translators(b) {
+                // The body of a generic function runs as its instances alone.
+                if given.is_some_and(types::mentions_param) {
+                    continue;
+                }
+                let with = (with.to_string(), given.cloned());
+                match seeds.iter_mut().find(|(n, _)| *n == with) {
                     Some((_, at)) => at.push(id),
                     None => {
-                        seeds.push((with.to_string(), vec![id]));
+                        seeds.push((with, vec![id]));
                         by.push(host.to_string());
                     }
                 }
@@ -469,15 +479,17 @@ impl Devices {
         self.hosts.iter().map(String::as_str)
     }
 
-    /// The `jobs` that says a loop's turns are lanes of a kernel the translator `with` writes.
-    pub fn jobs(&self, with: &str) -> Option<i64> {
-        let at = self.of.iter().position(|(n, _)| n == with)?;
+    /// The `jobs` that says a loop's turns are lanes of a kernel the translator `with` writes
+    /// under the type `given`.
+    pub fn jobs(&self, with: &str, given: Option<&Type>) -> Option<i64> {
+        let is = |(n, of): &Translator| n == with && of.as_ref() == given;
+        let at = self.of.iter().position(|(n, _)| is(n))?;
         Some(-1 - at as i64)
     }
 
     /// The translators that may write the turns `lanes` of `b`, each with its [`Devices::jobs`].
     /// Turns no call of `b` answers may be any translator's.
-    pub fn runs(&self, world: &World, b: &Body, lanes: Lanes) -> Vec<(i64, String)> {
+    pub fn runs(&self, world: &World, b: &Body, lanes: Lanes) -> Vec<(i64, Translator)> {
         let made = |n: Name| {
             rows(&b.stmts).find_map(|(s, _)| match s {
                 St::Let(m, rhs) if *m == n => Some(rhs),
@@ -492,7 +504,7 @@ impl Devices {
                 (Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)), _) => made(*n)?,
                 _ => return None,
             };
-            world.summaries().runs(run)
+            world.called(run)
         };
         let by = of();
         (self.of.iter().enumerate())

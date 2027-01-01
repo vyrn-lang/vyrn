@@ -318,6 +318,11 @@ it, and prints `ok`. It also runs the instantiation bound, so a `check` that
 passes predicts that `build` terminates. `run` refuses what `check` refuses,
 with the same sentence.
 
+A file in another language is checked by the module that reads it: the one its
+`languages` entry in `vyrn.json` names, or `std/grammar` for a `.syntax` file.
+`vyrn check orders.calc` prints what the editor shows on `orders.calc`. Any other
+command that takes a program refuses such a file.
+
 Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
@@ -355,7 +360,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -371,6 +376,18 @@ With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` o
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 `wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+With `--quick`, the build takes a fraction of the time and the program runs slower.
+Every runtime check stays, so no time goes into proving that one can go, and
+`vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
+carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
+that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
+and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
+program prints what a build without `--quick` prints. This works on Linux, macOS and
+Windows, each with an x86-64 or an ARM processor (AArch64). On any other machine, and for
+a program that uses something `vyrn-x64` does not know yet, clang compiles the program's
+code too, and the build says why. Theorems and contracts are proved or refused as in
+every build.
 
 A repeat build compiles only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
@@ -415,7 +432,9 @@ prints `no tests` and exits 0. Timers wake in the order every host gives them wi
 waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
 `assertEq` are legal only inside a test body. The root's test blocks are type-checked
 with the program and stripped from `run` and `build`; an imported module's are neither
-parsed nor checked.
+parsed nor checked. Every check at run time stays, also the ones a build proves away:
+a test is over sooner than such a proof. Under `--profile` the tests run as a build
+ships them.
 
 With no file, inside a project, it runs every module under the manifest's directory
 that declares a test; with a directory, every one under that. Each file runs in a
@@ -681,8 +700,7 @@ compile, except `--contract`.
   no effect but `trap`; it traps only by a kept check or a `panic`, which ends
   the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
-  and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
+  array or record of them, so `Float64` is a named reason; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
   integers and `Bool`, `packed` for 8- and 16-bit integers held in `u32`

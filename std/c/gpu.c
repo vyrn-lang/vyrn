@@ -41,6 +41,8 @@
 #define X(f) static PFN_##f f;
 INSTANCE_FUNCTIONS
 #undef X
+/* NULL where no device has a matrix unit. */
+static PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR matrix_sizes;
 
 #define VULKAN_1_2 ((1u << 22) | (2u << 12))
 #define MOST_KERNELS 64
@@ -62,10 +64,15 @@ struct gpu {
     VkDeviceSize largest;
     char driver[VYRN_TEXT_BYTES], id[2 * VK_UUID_SIZE + 1];
     VkPhysicalDeviceMemoryProperties memory;
-    struct vyrn_gpu_floats floats;
-    /* Whether it has integers of 64 bits, and arrays of 16 and 8. */
-    VkBool32 int64, small16, small8;
+    struct vyrn_gpu_floats floats[2];
+    /* Whether it has integers of 64 bits, floats of 16, and arrays of 16 and 8. */
+    VkBool32 int64, float16, small16, small8;
+    /* The constants of a module for its matrix unit, 0 where it has none. */
+    uint32_t tile[3];
     uint32_t family;
+    /* Whether its queue draws, and what `vyrn_gpu_shared` says of the device. */
+    int graphics;
+    struct vyrn_gpu_shared shared;
     /* 0 unopened, 1 open, -1 refused or lost. */
     int state;
     VkDevice device;
@@ -81,6 +88,10 @@ struct gpu {
 #undef X
 };
 
+static PFN_vkGetInstanceProcAddr g_get;
+static VkInstance g_instance;
+/* Whether the instance shows pictures in windows. */
+static int g_windows;
 static struct gpu g_gpus[VYRN_MOST_DEVICES];
 static uint32_t g_gpu_count;
 
@@ -144,9 +155,12 @@ static int suits(struct gpu* g, VkPhysicalDevice physical) {
     if (p3.maxMemoryAllocationSize < g->largest) g->largest = p3.maxMemoryAllocationSize;
     snprintf(g->driver, sizeof g->driver, p12.driverInfo[0] ? "%.120s %.120s" : "%.120s", p12.driverName, p12.driverInfo);
     for (size_t i = 0; i < VK_UUID_SIZE; i++) snprintf(g->id + 2 * i, 3, "%02x", ids.deviceUUID[i]);
-    g->floats.subnormals = p12.shaderDenormPreserveFloat32;
-    g->floats.round_to_even = p12.shaderRoundingModeRTEFloat32;
-    g->floats.signed_zero_inf_nan = p12.shaderSignedZeroInfNanPreserveFloat32;
+    g->floats[0].subnormals = p12.shaderDenormPreserveFloat32;
+    g->floats[0].round_to_even = p12.shaderRoundingModeRTEFloat32;
+    g->floats[0].signed_zero_inf_nan = p12.shaderSignedZeroInfNanPreserveFloat32;
+    g->floats[1].subnormals = p12.shaderDenormPreserveFloat16;
+    g->floats[1].round_to_even = p12.shaderRoundingModeRTEFloat16;
+    g->floats[1].signed_zero_inf_nan = p12.shaderSignedZeroInfNanPreserveFloat16;
 
     VkPhysicalDeviceVulkan12Features v12 = {0};
     v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -158,14 +172,20 @@ static int suits(struct gpu* g, VkPhysicalDevice physical) {
     has.pNext = &v11;
     vkGetPhysicalDeviceFeatures2(physical, &has);
     g->int64 = has.features.shaderInt64;
+    g->float16 = v12.shaderFloat16;
     g->small16 = v11.storageBuffer16BitAccess;
     g->small8 = v12.storageBuffer8BitAccess;
 
     VkQueueFamilyProperties families[32];
     uint32_t n = 32;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &n, families);
-    for (g->family = 0; g->family < n; g->family++)
-        if (families[g->family].queueFlags & VK_QUEUE_COMPUTE_BIT) break;
+    g->family = n;
+    for (uint32_t i = n; i-- > 0;) {
+        const int draws = (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0;
+        if (!(families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) || (g->graphics && !draws)) continue;
+        g->family = i;
+        g->graphics = draws;
+    }
     if (g->family == n) return 0;
     VkPhysicalDeviceMemoryProperties2 memory = {0};
     memory.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
@@ -180,6 +200,28 @@ static void name_device(uint32_t i) {
     for (uint32_t k = 0; k < i; k++) same += !strcmp(g_gpus[k].of.deviceName, g_gpus[i].of.deviceName);
     struct gpu* g = &g_gpus[i];
     snprintf(g->name, sizeof g->name, same > 1 ? "%.*s (%u)" : "%.*s", (int)sizeof g->name - 16, g->of.deviceName, same);
+}
+
+/* Whether `some` has the extension `name`. */
+static int among(const VkExtensionProperties* some, uint32_t n, const char* name) {
+    for (uint32_t i = 0; i < n; i++)
+        if (!strcmp(some[i].extensionName, name)) return 1;
+    return 0;
+}
+
+/* The extensions that show a picture in a window, of those the loader has; the first is what the
+   others build on. */
+static uint32_t window_extensions(PFN_vkGetInstanceProcAddr get, const char** out) {
+    static const char* const names[] = {"VK_KHR_surface", "VK_KHR_win32_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface", "VK_EXT_metal_surface", "VK_EXT_swapchain_colorspace"};
+    static VkExtensionProperties some[256];
+    uint32_t n = 256, kept = 0;
+    PFN_vkEnumerateInstanceExtensionProperties all = (PFN_vkEnumerateInstanceExtensionProperties)get(NULL, "vkEnumerateInstanceExtensionProperties");
+    if (!all) return 0;
+    const VkResult got = all(NULL, &n, some);
+    if ((got != VK_SUCCESS && got != VK_INCOMPLETE) || !among(some, n, names[0])) return 0;
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++)
+        if (among(some, n, names[i])) out[kept++] = names[i];
+    return kept;
 }
 
 /* Finds the devices, once. */
@@ -197,11 +239,18 @@ static void find(void) {
     VkInstanceCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     info.pApplicationInfo = &app;
+    const char* windows[8];
+    info.enabledExtensionCount = window_extensions(get, windows);
+    info.ppEnabledExtensionNames = windows;
     VkInstance instance;
     if (create(&info, NULL, &instance) != VK_SUCCESS) return;
+    g_get = get;
+    g_instance = instance;
+    g_windows = info.enabledExtensionCount > 0;
 #define X(f) if (!(f = (PFN_##f)get(instance, #f))) return;
     INSTANCE_FUNCTIONS
 #undef X
+    matrix_sizes = (PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR)get(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR");
     VkPhysicalDevice all[VYRN_MOST_DEVICES];
     uint32_t n = VYRN_MOST_DEVICES;
     /* VK_INCOMPLETE still fills the array. */
@@ -216,16 +265,55 @@ static int offers(VkPhysicalDevice physical, const char* name) {
     VkExtensionProperties some[512];
     uint32_t n = 512;
     VkResult got = vkEnumerateDeviceExtensionProperties(physical, NULL, &n, some);
-    if (got != VK_SUCCESS && got != VK_INCOMPLETE) return 0;
-    for (uint32_t i = 0; i < n; i++)
-        if (!strcmp(some[i].extensionName, name)) return 1;
-    return 0;
+    return (got == VK_SUCCESS || got == VK_INCOMPLETE) && among(some, n, name);
 }
 
-static int open_device(struct gpu* g) {
-    if (g->state) return g->state > 0;
-    g->state = -1;
-    because("%s could not be opened", g->name);
+/* Fills the sizes of the tile that the matrix unit of `g` multiplies, if it has one for `Int8`
+   whose sums wrap as the CPU's do. */
+static void find_tile(struct gpu* g) {
+    if (!matrix_sizes || !g->small8 || !offers(g->physical, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) || !offers(g->physical, VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME)) return;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices = {0};
+    matrices.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    VkPhysicalDeviceSubgroupSizeControlFeatures full = {0};
+    full.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    full.pNext = &matrices;
+    VkPhysicalDeviceVulkan12Features v12 = {0};
+    v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    v12.pNext = &full;
+    VkPhysicalDeviceFeatures2 has = {0};
+    has.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    has.pNext = &v12;
+    vkGetPhysicalDeviceFeatures2(g->physical, &has);
+    VkPhysicalDeviceSubgroupProperties subgroup = {0};
+    subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    VkPhysicalDeviceProperties2 props = {0};
+    props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props.pNext = &subgroup;
+    vkGetPhysicalDeviceProperties2(g->physical, &props);
+    if (!matrices.cooperativeMatrix || !full.computeFullSubgroups || !v12.vulkanMemoryModel || !v12.shaderInt8) return;
+    if (!subgroup.subgroupSize || VYRN_GROUP % subgroup.subgroupSize) return;
+    VkCooperativeMatrixPropertiesKHR some[64];
+    uint32_t n = 64;
+    memset(some, 0, sizeof some);
+    for (uint32_t i = 0; i < n; i++) some[i].sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
+    VkResult got = matrix_sizes(g->physical, &n, some);
+    if (got != VK_SUCCESS && got != VK_INCOMPLETE) return;
+    for (uint32_t i = 0; i < n; i++) {
+        const VkCooperativeMatrixPropertiesKHR* m = &some[i];
+        if (m->AType != VK_COMPONENT_TYPE_SINT8_KHR || m->BType != VK_COMPONENT_TYPE_SINT8_KHR || m->CType != VK_COMPONENT_TYPE_SINT32_KHR || m->ResultType != VK_COMPONENT_TYPE_SINT32_KHR) continue;
+        if (m->saturatingAccumulation || m->scope != VK_SCOPE_SUBGROUP_KHR || !m->MSize || !m->NSize || !m->KSize) continue;
+        if (VYRN_TILE_SIDE % m->MSize || VYRN_TILE_SIDE % m->NSize || VYRN_TILE_DEPTH % m->KSize) continue;
+        /* A subgroup computes one tile, and there is one for each `subgroupSize` elements. */
+        if (m->MSize * m->NSize < subgroup.subgroupSize) continue;
+        g->tile[0] = m->MSize;
+        g->tile[1] = m->NSize;
+        g->tile[2] = m->KSize;
+        return;
+    }
+}
+
+/* Makes the device of `g`, with what `scene.c` draws with if `draws` is not 0. */
+static VkResult make_device(struct gpu* g, int draws) {
     float priority = 1;
     VkDeviceQueueCreateInfo queue = {0};
     queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -235,6 +323,20 @@ static int open_device(struct gpu* g) {
     VkPhysicalDeviceVulkan12Features v12 = {0};
     v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
     v12.storageBuffer8BitAccess = g->small8;
+    v12.shaderFloat16 = g->float16;
+    find_tile(g);
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices = {0};
+    matrices.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+    matrices.cooperativeMatrix = VK_TRUE;
+    VkPhysicalDeviceSubgroupSizeControlFeatures full = {0};
+    full.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES;
+    full.pNext = &matrices;
+    full.computeFullSubgroups = VK_TRUE;
+    if (g->tile[0]) {
+        v12.pNext = &full;
+        v12.shaderInt8 = VK_TRUE;
+        v12.vulkanMemoryModel = VK_TRUE;
+    }
     VkPhysicalDeviceVulkan11Features v11 = {0};
     v11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     v11.pNext = &v12;
@@ -243,22 +345,80 @@ static int open_device(struct gpu* g) {
     base.shaderInt64 = g->int64;
     /* A module that reads past an array then reads a value of this program or 0. */
     base.robustBufferAccess = VK_TRUE;
-    /* A device on another API than Vulkan must be asked for this. */
-    const char* subset = "VK_KHR_portability_subset";
+    /* A device on another API than Vulkan must be asked for the first of these. The next two are for
+       its matrix unit, and the others for `scene.c`. */
+    const char* with[6];
+    uint32_t extensions = 0;
+    if (offers(g->physical, "VK_KHR_portability_subset")) with[extensions++] = "VK_KHR_portability_subset";
+    if (g->tile[0]) {
+        with[extensions++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
+        with[extensions++] = VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME;
+    }
+    VkPhysicalDeviceVulkan12Features has12 = {0};
+    has12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 has = {0};
+    has.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    has.pNext = &has12;
+    VkPhysicalDeviceMeshShaderFeaturesEXT meshes = {0};
+    meshes.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+    VkPhysicalDeviceDynamicRenderingFeatures rendering = {0};
+    rendering.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+    struct vyrn_gpu_shared* shared = &g->shared;
+    shared->shows = shared->meshes = 0;
+    shared->draws = draws && offers(g->physical, "VK_KHR_dynamic_rendering");
+    const int mesh = shared->draws && offers(g->physical, "VK_EXT_mesh_shader");
+    if (shared->draws) {
+        if (mesh) has12.pNext = &meshes;
+        vkGetPhysicalDeviceFeatures2(g->physical, &has);
+        /* The pixels of one draw read any picture, and each shader says what check failed. */
+        shared->draws = has12.shaderSampledImageArrayNonUniformIndexing && has.features.fragmentStoresAndAtomics && has.features.vertexPipelineStoresAndAtomics;
+    }
+    if (shared->draws) {
+        with[extensions++] = "VK_KHR_dynamic_rendering";
+        shared->shows = g_windows && offers(g->physical, "VK_KHR_swapchain");
+        if (shared->shows) with[extensions++] = "VK_KHR_swapchain";
+        shared->meshes = mesh && meshes.meshShader && meshes.taskShader;
+        if (shared->meshes) with[extensions++] = "VK_EXT_mesh_shader";
+        meshes = (VkPhysicalDeviceMeshShaderFeaturesEXT){0};
+        meshes.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT;
+        meshes.meshShader = meshes.taskShader = VK_TRUE;
+        rendering.dynamicRendering = VK_TRUE;
+        meshes.pNext = v12.pNext;
+        rendering.pNext = shared->meshes ? &meshes : v12.pNext;
+        v12.pNext = &rendering;
+        v12.descriptorIndexing = has12.descriptorIndexing;
+        v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        base.fragmentStoresAndAtomics = VK_TRUE;
+        base.vertexPipelineStoresAndAtomics = VK_TRUE;
+    }
     VkDeviceCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     info.pNext = &v11;
     info.queueCreateInfoCount = 1;
     info.pQueueCreateInfos = &queue;
     info.pEnabledFeatures = &base;
-    info.enabledExtensionCount = (uint32_t)offers(g->physical, subset);
-    info.ppEnabledExtensionNames = &subset;
-    if (vkCreateDevice(g->physical, &info, NULL, &g->device) != VK_SUCCESS) return 0;
+    info.enabledExtensionCount = extensions;
+    info.ppEnabledExtensionNames = with;
+    return vkCreateDevice(g->physical, &info, NULL, &g->device);
+}
+
+static int open_device(struct gpu* g) {
+    if (g->state) return g->state > 0;
+    g->state = -1;
+    because("%s could not be opened", g->name);
+    /* A driver may refuse to draw and still compute. */
+    if ((!g->graphics || make_device(g, 1) != VK_SUCCESS) && make_device(g, 0) != VK_SUCCESS) return 0;
 #define X(f) if (!(g->f = (PFN_##f)vkGetDeviceProcAddr(g->device, #f))) return 0;
     DEVICE_FUNCTIONS
 #undef X
     g->vkGetDeviceQueue(g->device, g->family, 0, &g->queue);
-
+    struct vyrn_gpu_shared* shared = &g->shared;
+    shared->get = (void*)g_get;
+    shared->instance = g_instance;
+    shared->physical = g->physical;
+    shared->device = g->device;
+    shared->queue = g->queue;
+    shared->family = g->family;
     g->state = 1;
     return 1;
 }
@@ -266,28 +426,37 @@ static int open_device(struct gpu* g) {
 /* The numbers of the SPIR-V specification `vyrn_gpu_adapt` reads. */
 enum { OP_CAPABILITY = 17, OP_EXECUTION_MODE = 16, OP_MODULE_PROCESSED = 330 };
 
+/* Whether a device with `floats` may be asked for the execution mode `mode` for floats of
+   `width` bits. One that is no float control it may. */
+static int has_mode(const struct vyrn_gpu_floats floats[2], uint32_t mode, uint32_t width) {
+    const struct vyrn_gpu_floats* f = &floats[width == 16];
+    if (mode == VYRN_DENORM_PRESERVE_MODE) return f->subnormals != 0;
+    if (mode == VYRN_ROUND_RTE_MODE) return f->round_to_even != 0;
+    return mode != VYRN_SIGNED_ZERO_MODE || f->signed_zero_inf_nan;
+}
+
+/* Whether it has the capability `c`, which is for floats of any width. */
+static int has_control(const struct vyrn_gpu_floats floats[2], uint32_t c) {
+    uint32_t mode = c == VYRN_DENORM_PRESERVE ? VYRN_DENORM_PRESERVE_MODE
+                    : c == VYRN_ROUND_RTE     ? VYRN_ROUND_RTE_MODE
+                    : c == VYRN_SIGNED_ZERO   ? VYRN_SIGNED_ZERO_MODE
+                                              : 0;
+    return has_mode(floats, mode, 32) || has_mode(floats, mode, 16);
+}
+
 /* Where the device `floats` tells of lacks a float control the module `code` of `*words`
    words asks for, removes the request; 0 where the module was not built with
    `--set std/spirv.nativeFloat=true`, which no such device may run. */
-int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* floats) {
-    const struct {
-        uint32_t capability, mode, has;
-    } controls[] = {
-        {VYRN_DENORM_PRESERVE, VYRN_DENORM_PRESERVE_MODE, floats->subnormals},
-        {VYRN_ROUND_RTE, VYRN_ROUND_RTE_MODE, floats->round_to_even},
-        {VYRN_SIGNED_ZERO, VYRN_SIGNED_ZERO_MODE, floats->signed_zero_inf_nan},
-    };
+int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats floats[2]) {
     int native = 0, dropped = 0;
     size_t to = 5;
     for (size_t at = 5; at < *words;) {
         uint32_t op = code[at] & 0xffff, len = code[at] >> 16;
         if (!len || at + len > *words) return 0;
         int keep = 1;
-        for (size_t c = 0; c < 3; c++)
-            if (!controls[c].has &&
-                ((op == OP_CAPABILITY && code[at + 1] == controls[c].capability) ||
-                 (op == OP_EXECUTION_MODE && code[at + 2] == controls[c].mode)))
-                keep = 0;
+        if (op == OP_CAPABILITY) keep = has_control(floats, code[at + 1]);
+        /* The mode for the size of a group has other operands and a number of its own. */
+        if (op == OP_EXECUTION_MODE) keep = has_mode(floats, code[at + 2], code[at + 3]);
         if (op == OP_MODULE_PROCESSED && !strcmp((const char*)&code[at + 1], VYRN_NATIVE)) native = 1;
         if (keep) {
             memmove(&code[to], &code[at], len * sizeof *code);
@@ -300,33 +469,57 @@ int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* 
     return native || !dropped;
 }
 
-/* Whether `g` has each capability the module `code` of `words` words names. */
-static int is_able(const struct gpu* g, const uint8_t* code, size_t words) {
-    const struct {
-        uint32_t capability, has;
-    } needs[] = {{VYRN_INT64, g->int64}, {VYRN_STORAGE_16, g->small16}, {VYRN_STORAGE_8, g->small8}};
+/* Whether the module `code` of `words` words names the capability `c`. */
+static int asks_for(const uint8_t* code, size_t words, uint32_t c) {
     /* The capabilities come first. */
     for (size_t at = 5; at + 2 <= words; at += 2) {
         uint32_t op[2];
         memcpy(op, code + 4 * at, sizeof op);
-        if (op[0] != (2u << 16 | OP_CAPABILITY)) break;
-        for (size_t n = 0; n < sizeof needs / sizeof *needs; n++)
-            if (op[1] == needs[n].capability && !needs[n].has) return 0;
+        if (op[0] != (2u << 16 | OP_CAPABILITY)) return 0;
+        if (op[1] == c) return 1;
     }
+    return 0;
+}
+
+/* Whether `g` has each capability the module `code` of `words` words names. */
+static int is_able(const struct gpu* g, const uint8_t* code, size_t words) {
+    const struct {
+        uint32_t capability, has;
+    } needs[] = {{VYRN_INT64, g->int64}, {VYRN_FLOAT16, g->float16}, {VYRN_STORAGE_16, g->small16}, {VYRN_STORAGE_8, g->small8}, {VYRN_MATRICES, g->tile[0]}};
+    for (size_t n = 0; n < sizeof needs / sizeof *needs; n++)
+        if (!needs[n].has && asks_for(code, words, needs[n].capability)) return 0;
     return 1;
 }
 
-/* The first form of the kernel `*code` that `g` is able to run, and its bytes in `*len`; 0 if
+/* Whether `g` offers each float control the module `code` of `words` words asks for, or the
+   module takes any device. */
+static int is_exact(const struct gpu* g, const uint8_t* code, size_t words) {
+    int lacks = 0;
+    for (size_t at = 5; at + 4 <= words;) {
+        uint32_t word[4];
+        memcpy(word, code + 4 * at, sizeof word);
+        uint32_t op = word[0] & 0xffff, len = word[0] >> 16;
+        /* What follows is no longer about the whole module. */
+        if (!len || (op > OP_CAPABILITY && op != OP_MODULE_PROCESSED)) break;
+        if (op == OP_EXECUTION_MODE) lacks |= !has_mode(g->floats, word[2], word[3]);
+        if (op == OP_MODULE_PROCESSED && !strcmp((const char*)code + 4 * at + 4, VYRN_NATIVE)) return 1;
+        at += len;
+    }
+    return !lacks || because("%s does not promise exact floats", g->name);
+}
+
+/* The first form of the kernel `*code` that `g` runs with the CPU's results, and its bytes in `*len`; 0 if
    there is none. Each form is a module after its number of words (`std/spirv`). */
 static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
     const uint8_t* at = *code;
+    because("%s has no form of it to run", g->name);
     for (size_t left = *len; left >= 4;) {
         uint32_t words;
         memcpy(&words, at, sizeof words);
         at += 4;
         left -= 4;
         if (words > left / 4) break;
-        if (is_able(g, at, words)) {
+        if (is_able(g, at, words) && is_exact(g, at, words)) {
             *code = at;
             *len = 4 * (size_t)words;
             return 1;
@@ -334,7 +527,7 @@ static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
         at += 4 * (size_t)words;
         left -= 4 * (size_t)words;
     }
-    return because("%s has no form of it to run", g->name);
+    return 0;
 }
 
 /* The kernel `code`, made on first use; NULL where the device refuses it. */
@@ -365,11 +558,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
     k->pipeline = VK_NULL_HANDLE;
     g->made++;
     size_t count = len / 4;
-    if (!vyrn_gpu_adapt(words, &count, &g->floats)) {
-        because("%s does not promise exact floats", g->name);
-        free(words);
-        return NULL;
-    }
+    vyrn_gpu_adapt(words, &count, g->floats);
     VkDescriptorSetLayoutBinding bindings[VYRN_MOST_SPANS];
     memset(bindings, 0, sizeof bindings);
     for (uint32_t b = 0; b < buffers; b++) {
@@ -401,6 +590,13 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
         info.stage.module = module;
         info.stage.pName = VYRN_ENTRY;
         info.layout = k->layout;
+        VkSpecializationMapEntry constants[3];
+        for (uint32_t i = 0; i < 3; i++) constants[i] = (VkSpecializationMapEntry){i, 4 * i, 4};
+        const VkSpecializationInfo tile = {3, constants, sizeof g->tile, g->tile};
+        if (asks_for(code, len / 4, VYRN_MATRICES)) {
+            info.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
+            info.stage.pSpecializationInfo = &tile;
+        }
         if (g->vkCreateComputePipelines(g->device, VK_NULL_HANDLE, 1, &info, NULL, &k->pipeline) != VK_SUCCESS)
             k->pipeline = VK_NULL_HANDLE;
         g->vkDestroyShaderModule(g->device, module, NULL);
@@ -436,7 +632,7 @@ static void destroy_room(struct gpu* g, struct room* r) {
     /* A lost device may still use it. */
     if (g->state > 0) {
         /* A job that runs may read a buffer no one else holds. */
-        if (g->running) g->vkQueueWaitIdle(g->queue);
+        if (g->running || g->shared.renderers) g->vkQueueWaitIdle(g->queue);
         g->vkDestroyBuffer(g->device, r->buffer, NULL);
         g->vkFreeMemory(g->device, r->memory, NULL);
     }
@@ -731,6 +927,11 @@ static int settle(struct held* h) {
 
 static void forget(struct held* h) {
     settle(h);
+    /* A frame that is not on the queue yet may draw with it. `drawn` forgets it then. */
+    if (h->on->shared.open) {
+        h->key = 0;
+        return;
+    }
     /* A job that runs may still read the buffer. What takes it next writes it from the same
        queue, after that job. */
     free_room(h->on, &h->room);
@@ -1081,10 +1282,10 @@ static int run(struct part* parts, uint32_t of, const struct run* r) {
     return good;
 }
 
-const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats) {
+const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats floats[2]) {
     find();
     if (device >= g_gpu_count) return NULL;
-    *floats = g_gpus[device].floats;
+    memcpy(floats, g_gpus[device].floats, sizeof g_gpus[device].floats);
     return g_gpus[device].name;
 }
 
@@ -1212,12 +1413,47 @@ static int tell_device(int32_t* work, int32_t words) {
     return answer(work, words, which == VYRN_TEXT_DRIVER ? g->driver : which == VYRN_TEXT_ID ? g->id : g->name);
 }
 
+/* The buffer in which `gpu` holds the `len` bytes of `key`, after the job that makes them; 0 where no
+   device holds them, and `VYRN_KEPT_LOST` where they are gone. */
+static uint64_t kept_shared(void* gpu, uint64_t key, uint32_t len) {
+    struct gpu* g = gpu;
+    const struct vyrn_gpu_span span = {NULL, len, 0, key};
+    struct held* h = held(key, g);
+    struct held* there = h ? h : held(key, NULL);
+    if (!there) return 0;
+    if (!settle(there) || there->len != len) return VYRN_KEPT_LOST;
+    if (!h && (!cross(g, &span, there) || !(h = held(key, g)))) return VYRN_KEPT_LOST;
+    return (uint64_t)h->room.buffer;
+}
+
+/* Releases the arrays of `gpu` that a program let go of while a frame was open. */
+static void drawn_shared(void* gpu) {
+    for (uint32_t i = g_held_count; i-- > 0;)
+        if (!g_held[i].key && g_held[i].on == gpu) forget(&g_held[i]);
+}
+
+static int pick_shared(const void* gpu, const uint8_t** code, size_t* len) { return pick_form(gpu, code, len); }
+
+static int share_device(int32_t* work, int32_t words) {
+    const uint32_t i = (uint32_t)work[VYRN_WORK_DEVICE];
+    find();
+    if (words < VYRN_TEXT_END || i >= g_gpu_count || !open_device(&g_gpus[i])) return 0;
+    const int64_t at = (int64_t)(intptr_t)&g_gpus[i].shared;
+    g_gpus[i].shared.gpu = &g_gpus[i];
+    g_gpus[i].shared.pick = pick_shared;
+    g_gpus[i].shared.kept = kept_shared;
+    g_gpus[i].shared.drawn = drawn_shared;
+    memcpy(&work[VYRN_TEXT_AT], &at, sizeof at);
+    return 1;
+}
+
 int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
     /* A table that asks for an answer is the program's to change. */
     int32_t* work = (int32_t*)(uintptr_t)table;
     if (words <= VYRN_WORK_DEVICE) return 0;
     if (work[VYRN_WORK_ASKED] == VYRN_ASKED_TELL) return tell_device(work, words);
     if (work[VYRN_WORK_ASKED] == VYRN_ASKED_NAMED) return answer(work, words, getenv("VYRN_GPU"));
+    if (work[VYRN_WORK_ASKED] == VYRN_ASKED_SHARED) return share_device(work, words);
     if (work[VYRN_WORK_ASKED] == VYRN_ASKED_WHY) return answer(work, words, g_why);
     if (words < VYRN_WORK_SPANS + 3) return 0;
     uint8_t* memory = (uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];

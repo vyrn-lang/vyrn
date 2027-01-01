@@ -1,7 +1,7 @@
 /// Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
-/// formats, the OCP MX block, the NVFP4 block and packed Int4. A program
-/// widens a value to `Float32`, computes, and narrows the result; the narrow
-/// types have no arithmetic of their own.
+/// formats, the OCP MX block, the NVFP4 block and packed Int4. `Float16` has the
+/// operators of a number. A program widens a value of any other type to `Float32`,
+/// computes, and narrows the result.
 ///
 /// Every conversion is integer code over the `Float32` bit view, so every
 /// engine gives the same bits. `toFloat32` is exact. A narrowing rounds half to
@@ -10,7 +10,7 @@
 /// to the format's NaN code with the sign cleared. `BFloat16` is `Float32`
 /// rounded to its upper 16 bits, subnormals kept.
 ///
-/// A `FloatGpu` runs these conversions too (`std/gpu`), so an array of `Float16` takes half the
+/// A `Gpu<Float32>` runs these conversions too (`std/gpu`), so an array of `Float16` takes half the
 /// memory of one of `Float32` there as well.
 
 import { clamp, max, min } from "std/math"
@@ -134,7 +134,10 @@ export protocol Narrow {
 }
 
 /// IEEE-754 binary16: a sign, 5 exponent bits with bias 15 and 10 mantissa
-/// bits. Its largest finite value is 65504 and its NaN code 0x7E00.
+/// bits. Its largest finite value is 65504 and its NaN code 0x7E00. `+`, `-`, `*`
+/// and `/` round once, half to even, as IEEE-754 states for binary16, and a NaN they
+/// give is the NaN code. `==` compares the numbers, so a NaN equals nothing. There is
+/// no `<`: compare the `Float32` values.
 export type Float16 = { f16: UInt16 }
 
 impl Narrow for Float16 {
@@ -146,6 +149,51 @@ impl Narrow for Float16 {
 /// The `Float16` nearest `x`: infinity if `x` rounds past 65504.
 export fn toFloat16(x: Float32) -> Float16 {
     return Float16 { f16: UInt16(encode(x, f16(), false)) }
+}
+
+// `Float32` has more than twice the mantissa bits of a `Float16` and two, so the
+// rounding to `Float32` changes no result of the rounding to `Float16`.
+
+impl Add for Float16 {
+    fn add(self, other: Float16) -> Float16 {
+        return toFloat16(self.toFloat32() + other.toFloat32())
+    }
+}
+
+impl Sub for Float16 {
+    fn sub(self, other: Float16) -> Float16 {
+        return toFloat16(self.toFloat32() - other.toFloat32())
+    }
+}
+
+impl Mul for Float16 {
+    fn mul(self, other: Float16) -> Float16 {
+        return toFloat16(self.toFloat32() * other.toFloat32())
+    }
+}
+
+impl Div for Float16 {
+    fn div(self, other: Float16) -> Float16 {
+        return toFloat16(self.toFloat32() / other.toFloat32())
+    }
+}
+
+impl Neg for Float16 {
+    fn neg(self) -> Float16 {
+        return Float16 { f16: self.f16 ^ 32768 }
+    }
+}
+
+impl Eq for Float16 {
+    fn eq(self, other: Float16) -> Bool {
+        return self.toFloat32() == other.toFloat32()
+    }
+}
+
+impl Show for Float16 {
+    fn toString(self) -> String {
+        return self.toFloat32().toString()
+    }
 }
 
 /// The `Float16` nearest `x`: 65504 if `x` rounds past it.
@@ -520,6 +568,26 @@ test "Float16 widens as F16C does and BFloat16 as a shift" {
         c = c + 1
     }
     assertEq(h, 11876987533077745645)
+}
+
+test "Float16 arithmetic rounds once" {
+    // FNV-1a over the codes of the four operators, which a C program rounded from the exact results.
+    let mut h: UInt64 = 14695981039346656037
+    for i in 0..16384 {
+        let a = Float16 { f16: UInt16(i * 4 + (i >> 7 & 3)) }
+        let b = Float16 { f16: UInt16(i * 40503 >> 3 & 65535) }
+        for r in [a + b, a - b, a * b, a / b] {
+            h = (h ^ UInt64(r.f16)) * 1099511628211
+        }
+    }
+    assertEq(h, 11228605142046632641)
+}
+
+test "Float16 compares and prints as a number" {
+    let zero = toFloat16(0.0)
+    assert(zero == -zero)
+    assert(zero / zero != zero / zero)
+    assertEq((toFloat16(1.5) + toFloat16(0.25)).toString(), "1.75")
 }
 
 test "the scalar formats round, overflow and keep a NaN's class" {

@@ -1,0 +1,12 @@
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { Float16 } from "std/narrow"
+
+fn twice(xs: Array<Float16>) -> Array<Float16> {
+    let dev = Gpu.open() ?? Cpu.threads()
+    return dev.map(xs, x -> x + x)
+}
+
+fn main() -> Int64 {
+    return twice([]).length
+}

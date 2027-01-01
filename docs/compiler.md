@@ -51,6 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
+| `vyrn-x64` | the native generator of `vyrn build --quick`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -439,6 +440,8 @@ The pass joins two loops if
 - only the pushes, the reader and the array's release name the array,
 - neither loop reads a name that the other writes,
 - no push stands in a `region`, whose memory the reader's values would outlive,
+- no release of an item runs a function that the program declares, because each item goes
+  as its turn ends and not with the array (`examples/joinedreleases.vyrn`),
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
@@ -453,6 +456,13 @@ second its answer waits in locals until the maker has ended. So the answer must 
 of numbers and `Bool`s there: a path that keeps no answer would have no value to release.
 The two loops stay if the answer is a text, for example. They also stay if the `return`
 stands in a loop inside the turn, or if the reader takes its items with `consume`.
+
+A body that only asks an array's `length` needs no array either. The pass reads the
+question as a loop that adds one for each item, so `xs.filter(p).length` counts in the
+loop that would push. Each row that asks gets that one count. The array stays if the code
+that makes it asks the length too, or if a row reads an item. A call also stays if its
+body has more than 32 rows from the array on, as `split` has: a count would save the
+array alone, and a copy of the body costs more code than that is worth.
 
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
@@ -469,7 +479,8 @@ pass reads, so two builds of one source are the same.
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`,
-`examples/joinedmaps.vyrn` and `examples/joinedexits.vyrn` say of each function what stays.
+`examples/joinedmaps.vyrn`, `examples/joinedexits.vyrn` and
+`examples/joinedcounts.vyrn` say of each function what stays.
 
 ### Copies read in place
 
@@ -524,8 +535,8 @@ The kernel knows no surface syntax. It judges core bodies.
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
   those globals, its own arguments' too. A frame whose own atoms wait may
-  write every global, so each waiting call ends every borrow of module state
-  and every fact about it. The judgment states the waiting rules
+  write every global declared `mut`, so each waiting call ends every borrow of
+  one and every fact about it. The judgment states the waiting rules
   (`effects::Judged::wait_rules`) over every frame, served ones and each
   module-state initializer, which no call enters, included: a waiting call
   is marked `await`, a marked call waits, and an initializer waits nowhere.
@@ -1044,7 +1055,7 @@ when the wasm route inlines runtime leaf calls.
 `translated(f, with)` of `std/fncode` is constant bytes: what the library
 function `with` makes of `f`'s checked code while the program compiles. The
 compiler holds no GPU knowledge. `std/spirv` is one such library, and
-`std/gpu` calls `translated(f, spirv)`.
+`std/gpu` calls `translated<F>(f, spirv)`, where `F` is what the device was opened for.
 
 `vyrn_codegen::fncode` writes `f` from the same core bodies the wasm emitter
 reads, as the value `CheckedCode` of `std/fncode`: one `Func` per function it
@@ -1098,8 +1109,17 @@ kernel has such an integer. The second (`Module.plain`) needs none of them: an i
 a store clears its bits and sets them by two atomic steps. `gpu.c` runs the first form whose
 capabilities the device has (`pick_form`).
 
-`spirv` takes integers and `Bool`, and `floatSpirv` also `Float32`. A module
-that computes with `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
+`matmul` of `std/gpu` calls `translated<NoFloats>(f, matrixProduct)`, where `f` computes one
+element of the product. `matrixProduct` of `std/spirv` puts one more form first
+(`writeProduct`), whose lanes do not run `f`: a group of them loads tiles of both matrices,
+multiplies them with the device's matrix unit and stores a tile (`SPV_KHR_cooperative_matrix`).
+The sizes of a tile are constants `gpu.c` sets from what the driver lists (`find_tile`).
+`matmul` first fills the matrices with zeros up to multiples of 16 rows, 16 columns and 32
+products, which the tiles divide.
+
+`spirv` takes integers and `Bool`, and also `Float32` if the call is
+`translated<Float32>(f, spirv)`. `CheckedCode.given` holds that type as data. A module
+written for `Float32` asks for `DenormPreserve`, `RoundingModeRTE` and
 `SignedZeroInfNanPreserve`, and forbids contraction. A driver need not offer all
 three: NVIDIA's 610.88 lacks the first. So `std/gpu`'s C passes the module
 through `vyrn_gpu_adapt` (`std/c/gpu.c`), which refuses such a device, or removes what it
@@ -1124,7 +1144,7 @@ kernel stores in parts, which `gpu.c` makes in the device's own memory and then 
 come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
-`FloatGpu.open()` run a kernel of one lane and answer `None` on it, so a program
+`Gpu.open<Float32>()` run a kernel of one lane and answer `None` on it, so a program
 knows before its first fill.
 
 `device` is a set of bits, one for each device of the host's list. A library may also hand
@@ -1183,7 +1203,7 @@ turns write is bound for writing, the host copies it in, and copies it back if n
 lane failed. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach, through the instances of
-generic functions too (`World::runners`), the intrinsic `laneTurns(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with`
+generic functions too (`World::runners`), the intrinsic `laneTurns<F>(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with` and `F`
 among the program's translators, and in the high half the devices (`Fn_::on_device`). What a thread cannot have, a loop runs in order; what a GPU
 cannot have is refused, because nothing falls back in silence.
 
