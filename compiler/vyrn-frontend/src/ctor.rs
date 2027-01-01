@@ -1443,7 +1443,14 @@ fn forwarded_to(
                     .collect(),
                 line,
             );
-            if let Expr::Call { form, mark, .. } = &mut call {
+            if let Expr::Call {
+                form,
+                mark,
+                type_args,
+                ..
+            } = &mut call
+            {
+                *type_args = passed_types(sig);
                 *form = crate::ast::CallForm::Protocol(protocol.as_str().into());
                 *mark = marked(awaits(program, protocol, m, name));
             }
@@ -1562,6 +1569,15 @@ fn awaits(program: &Program, protocol: &str, ty: &Type, name: &str) -> bool {
     })
 }
 
+/// The type arguments a forwarded call of `sig` writes: the member's own, which
+/// its arguments may not fix. None where one is a constructor, which no call
+/// writes.
+fn passed_types(sig: &crate::ast::MethodSig) -> Vec<Arg> {
+    let written = (sig.type_params.iter()).filter(|p| !p.name.contains('.'));
+    let args = written.map(|p| p.bound().arg()).collect::<Option<_>>();
+    args.unwrap_or_default()
+}
+
 fn marked(waits: bool) -> crate::ast::Mark {
     match waits {
         true => crate::ast::Mark::Await,
@@ -1595,7 +1611,14 @@ fn any_arm(
         let args = params[1..].iter().map(|p| Expr::var(&p.name, line));
         let args = std::iter::once(Expr::var(on, line)).chain(args).collect();
         let mut call = Expr::call(sig.name.clone(), args, line);
-        if let Expr::Call { form, mark, .. } = &mut call {
+        if let Expr::Call {
+            form,
+            mark,
+            type_args,
+            ..
+        } = &mut call
+        {
+            *type_args = passed_types(sig);
             *form = CallForm::Protocol(protocol.into());
             *mark = marked(waits);
         }

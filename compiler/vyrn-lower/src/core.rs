@@ -1399,11 +1399,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
-                // honoured if accepted. A method call reads none.
-                if !d.recv && !type_args.is_empty() && d.type_params == 0 {
+                // honoured if accepted.
+                if !type_args.is_empty() && d.type_params == 0 {
                     return Some(rule!(NoTypeParams, shown));
                 }
-                if !d.recv && type_args.len() > d.type_params {
+                if type_args.len() > d.type_params {
                     let (want, got) = (d.type_params, type_args.len());
                     return Some(rule!(TypeArity, name = shown, want, got));
                 }
