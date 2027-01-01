@@ -5581,3 +5581,64 @@ fn module_state_without_mut_is_read_across_waits() {
         want,
     );
 }
+
+/// Values made of parts, where a later part returns or waits.
+const LEFT_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { cancel, sleep } from "std/task"
+type O = { a: Option<String>, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn late(n: Int64) -> Option<String> {
+  await sleep(Duration.millis(5))
+  return opt(n)
+}
+fn tag(parts: Array<String>, holes: consume Array<Value>) -> String {
+  return match holes[1] { StrVal(s) => s.copy(), IntVal(_) => "int", BoolVal(_) => "bool" }
+}
+fn template(n: Int64) -> Option<String> { return Some(tag"\{rep(n)}\{opt(n)?}") }
+fn array(n: Int64) -> Option<String> {
+  let x = [[rep(n)], [opt(n)?], [rep(n)]]
+  return Some(x[1][0] + x[2][0])
+}
+fn record(n: Int64) -> Option<String> {
+  let x = O { a: Some(rep(n)), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn tuple(n: Int64) -> Option<String> {
+  let x = ([rep(n)], opt(n)?)
+  return Some(x.1.copy())
+}
+fn waits(n: Int64) -> Option<String> {
+  let x = [Some(rep(n)), Some(await late(n)?), Some(rep(n))]
+  return x[1].copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(template(n) ?? "none")
+    print(array(n) ?? "none")
+    print(record(n) ?? "none")
+    print(tuple(n) ?? "none")
+    print(await waits(n) ?? "none")
+  }
+  let t = fork waits(1)
+  await sleep(Duration.millis(1))
+  cancel(t)
+  await sleep(Duration.millis(10))
+  return 0
+}
+"#;
+
+/// A part made before one that may leave the function has storage of its own, freed
+/// where the function leaves.
+#[test]
+fn a_part_before_an_early_return_is_freed() {
+    let dir = common::scratch("left-before-a-part");
+    let want = "o\noa\no\no\no\nnone\nnone\nnone\nnone\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        LEFT_BEFORE_A_PART,
+        "an early return",
+        want,
+    );
+}
