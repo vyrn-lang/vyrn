@@ -88,6 +88,22 @@ pub fn load_admitting(
     }
 }
 
+/// Takes the `main` of the root out of `program`, whose blocks a host runs and not its `main`
+/// ([`vyrn_frontend::bodies::lift`]), and returns it with the World of what is left. `world` is
+/// `program`'s, and stands where the root has no `main`.
+pub fn without_main(
+    program: &mut ast::Program,
+    world: Arc<crate::World>,
+) -> (Option<ast::Function>, Arc<crate::World>) {
+    match vyrn_frontend::bodies::leave_main(program) {
+        None => (None, world),
+        own => {
+            drop(world);
+            (own, crate::analyze(program))
+        }
+    }
+}
+
 /// Type-checks `program` and synthesizes what its builtins need into it
 /// ([`vyrn_frontend::check_and_synthesize`]) with `engine`, then judges
 /// ownership and the floor. Returns every diagnostic found.
@@ -114,6 +130,7 @@ fn check(
     // function values the given bodies store and pass; the program keeps a
     // copy only where a host that emits may analyze it again.
     let mut sources = Vec::new();
+    let doors = linker.and_then(|(_, opts, _)| opts.doors.as_ref());
     if let Some((_, opts, resolver)) = linker {
         match crate::stdrows::Given::read(program, opts, resolver, engine) {
             Ok(mut given) => {
@@ -147,6 +164,11 @@ fn check(
         vyrn_frontend::check_and_synthesize(program, engine, linker);
     if let (true, true, Some(record)) = (diags.is_empty(), movecheck::emitting(), &mut record) {
         crate::swaps::state(program, record, &[]);
+    }
+    if let (true, Some(doors), Some(record)) = (diags.is_empty(), doors, &mut record) {
+        if let Some(at) = vyrn_frontend::bodies::lift(program, record, doors) {
+            record.extend(checker::check_appended(program, at, None).1);
+        }
     }
     let islands = (record.iter().flat_map(|r| &r.islands))
         .filter(|s| s.module.is_none())

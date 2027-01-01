@@ -52,7 +52,9 @@ token LtEq '<='
 token GtEq '>='
 token AndAnd '&&'
 token OrOr '||'
-// `a..b` is the range of a bounded quantifier.
+// `a..=b` is a pattern's range with `b` in it.
+token DotDotEq '..='
+// `a..b` is the range of a `for`, of a pattern and of a bounded quantifier.
 token DotDot '..'
 // Maximal munch, so two postfix `?` are written `(x?)?`.
 token QuestionQuestion '??'
@@ -510,8 +512,10 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
-nest PatAtom = '(' Pattern (',' Pattern)* ')' / Literal / byte / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
+nest PatAtom = '(' Pattern (',' Pattern)* ')' / End (('..=' / '..') (End / ^PatRangeEnd(found=found)))? / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
 PatField = Ident (':' Pattern)?
+// An integer a pattern compares with, alone or as the end of a range.
+End = '-'? whole / byte
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

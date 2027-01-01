@@ -1,0 +1,16 @@
+type Port = Int64 where value >= 1 && value <= 65535
+
+fn a(c: UInt8) -> Int64 { return match c { 9..=0 => 1, _ => 2 } }
+fn b(c: UInt8) -> Int64 { return match c { 5..5 => 1, _ => 2 } }
+fn c(c: UInt8) -> Int64 { return match c { 0..=9 => 1, 5 => 2, _ => 3 } }
+fn d(c: UInt8) -> Int64 { return match c { 0..5 => 1, 5..=9 => 2, 3..=7 => 3, _ => 4 } }
+fn e(c: UInt8) -> Int64 { return match c { 0..=127 => 1, 128..=255 => 2, _ => 3 } }
+fn f(c: UInt8) -> Int64 { return match c { 0..=127 => 1, 200..=255 => 2 } }
+fn g(c: UInt8) -> Int64 { return match c { 0..=256 => 1, _ => 2 } }
+fn h(p: Port) -> Int64 { return match p { 0..=80 => 1, _ => 2 } }
+fn i(s: String) -> Int64 { return match s { 1..=2 => 1, _ => 2 } }
+fn j(o: Option<UInt8>) -> Int64 { return match o { Some(0..=9) => 1, Some(3) => 2, Some(_) => 3, None => 4 } }
+fn k(o: Option<UInt8>) -> Int64 { return match o { Some(0..=9) => 1, Some(20..=255) => 2, None => 3 } }
+fn l(c: UInt8) -> Int64 { return match c { 0..=9 => 1, 0..=9 => 2, _ => 3 } }
+fn m(c: Float64) -> Int64 { return match c { 0..=9 => 1, _ => 3 } }
+fn main() -> Int64 { return 0 }

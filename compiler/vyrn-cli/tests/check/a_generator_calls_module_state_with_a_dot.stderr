@@ -1,0 +1,1 @@
+a_generator_calls_module_state_with_a_dot.vyrn:4:8: `gen fn text` is not comptime-pure: it reads or writes module state (generators run at compile time: they may not use `extern`, module state, `print`, `writeFile`, `readLine`, `args`, the clock, or entropy)

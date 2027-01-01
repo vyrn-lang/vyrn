@@ -27,6 +27,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::Program;
+use vyrn_frontend::bodies::{self, Doors};
 use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::glyphs;
@@ -44,7 +45,7 @@ use vyrn_frontend::runs::Act;
 use vyrn_frontend::schema::Json;
 use vyrn_frontend::symbolmap::same_file;
 use vyrn_frontend::symbols::{After, RunNote, ShownGoal};
-use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
+use vyrn_frontend::{analyze_judged, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
     analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
     semantic_tokens, string_context, string_literal_completions, type_hint_label, Analysis,
@@ -863,24 +864,18 @@ fn options(expansions: std::sync::Arc<vyrn_frontend::project::Expansions>) -> Lo
 fn load(
     src: &str,
     project: &Project,
-    expansions: std::sync::Arc<vyrn_frontend::project::Expansions>,
+    opts: &LoadOptions,
 ) -> (
     Result<(Program, std::sync::Arc<vyrn_lower::World>), Vec<Diagnostic>>,
     Vec<Diagnostic>,
 ) {
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
-    vyrn_lower::load_warned(
-        src,
-        project.root(),
-        &project.options(expansions),
-        &*files,
-        Some(&*engine),
-    )
+    vyrn_lower::load_warned(src, project.root(), opts, &*files, Some(&*engine))
 }
 
 fn check_json(src: &str, project: &Project) -> String {
-    let (result, warnings) = load(src, project, Default::default());
+    let (result, warnings) = load(src, project, &project.options(Default::default()));
     let mut all = match result {
         Ok((program, _)) if vyrn_codegen::fncode::claims(&program) => unsettled(src, project),
         Ok(_) => Vec::new(),
@@ -1049,7 +1044,7 @@ fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
 }
 
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
-    module_or_diags(src, project, |program, world| {
+    module_or_diags(src, project, None, |program, world| {
         if vyrn_codegen::fncode::claims(program) {
             if let Some(d) = unsettled(src, project).first() {
                 return Err(d.message.clone());
@@ -1108,24 +1103,30 @@ fn unsettled(src: &str, project: &Project) -> Vec<Diagnostic> {
     vyrn_codegen::fncode::unsettled(src, project.root(), &opts, &*files, &*engine)
 }
 
-/// The module `compile` makes of the checked program, or the diagnostics of one
-/// that did not check or compile.
+/// The module `compile` makes of the checked program, whose blocks `doors` opens, or the
+/// diagnostics of one that did not check or compile.
 fn module_or_diags(
     src: &str,
     project: &Project,
+    doors: Option<Doors>,
     compile: impl FnOnce(&Program, std::sync::Arc<vyrn_lower::World>) -> Result<Vec<u8>, String>,
 ) -> Vec<u8> {
     // The load and the backend must walk one expansion of each desugared site
     // (`schemaOf<T>()`, a user container's `a[i]`), or the core's rows, keyed
     // by the load's nodes, miss the backend's.
-    let (mut program, world) =
-        match load(src, project, vyrn_frontend::project::Expansions::shared()).0 {
-            Ok(p) => p,
-            Err(diags) => {
-                return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes()
-            }
-        };
+    let opts = LoadOptions {
+        doors,
+        ..project.options(vyrn_frontend::project::Expansions::shared())
+    };
+    let (mut program, world) = match load(src, project, &opts).0 {
+        Ok(p) => p,
+        Err(diags) => return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes(),
+    };
     vyrn_lower::sends::place_in_page(&mut program, &given_by_page());
+    let world = match opts.doors {
+        Some(_) => vyrn_lower::without_main(&mut program, world).1,
+        None => world,
+    };
     match compile(&program, world) {
         Ok(bytes) => bytes,
         // A backend refusal is a diagnostic with no position.
@@ -1135,6 +1136,12 @@ fn module_or_diags(
         }
     }
 }
+
+/// Every `test` block.
+const TESTS: Doors = Doors {
+    bench: false,
+    named: None,
+};
 
 /// The `test` blocks of a text in declaration order, `{"tests":[{"name","line"}]}`.
 /// Call `k` of the module [`play_test`] answers runs the one at index `k`.
@@ -1154,22 +1161,20 @@ pub extern "C" fn play_tests(src_len: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
-        module_or_diags(src, project, |program, _| {
+        module_or_diags(src, project, Some(TESTS), |program, world| {
             if let Some(t) = program.tests.iter().find(|t| t.marked) {
                 return Err(format!(
                     "the test {:?} carries a mark, which only `vyrn test` reads",
                     t.name
                 ));
             }
-            let lifted = bodies::lift(program, &program.tests);
-            let world = vyrn_lower::analyze(&lifted);
-            let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
+            let reach = vyrn_codegen::direct::gen_reach(program, &world);
             match (0..program.tests.len()).find(|k| reach.contains(&bodies::door(*k))) {
                 Some(k) => Err(format!(
                     "the test {:?} calls a generator, which runs only under `vyrn test`",
                     program.tests[k].name
                 )),
-                None => compiled(&lifted, world, project),
+                None => compiled(program, world, project),
             }
         })
     })
@@ -2530,14 +2535,9 @@ mod tests {
     #[test]
     fn tests_compile_to_one_export_each() {
         let src = "import { assertEq } from \"std/assert\"\n\nfn two() -> Int64 {\n    return 2\n}\n\ntest \"holds\" {\n    assertEq(two(), 2)\n}\n\ntest \"fails\" {\n    assertEq(two(), 3)\n}\n";
-        let bytes = module_or_diags(src, &Project::default(), |p, _| {
+        let bytes = module_or_diags(src, &Project::default(), Some(TESTS), |p, world| {
             assert_eq!(p.tests.len(), 2);
-            let lifted = bodies::lift(p, &p.tests);
-            vyrn_codegen::direct::compile(
-                &lifted,
-                vyrn_lower::analyze(&lifted),
-                &vyrn_codegen::direct::no_translator,
-            )
+            vyrn_codegen::direct::compile(p, world, &vyrn_codegen::direct::no_translator)
         });
         assert!(
             bytes.starts_with(b"\0asm"),

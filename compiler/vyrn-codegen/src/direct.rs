@@ -40,7 +40,8 @@ use vyrn_frontend::core::{
 use vyrn_frontend::gen::GenError;
 use vyrn_frontend::loader::{
     RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ABANDON, PLACES_ALLOCATE,
-    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, RUNTIME_CALLS_FOR,
+    TASK_PREFIX,
 };
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
@@ -998,7 +999,8 @@ fn compile_linked(
         // Both trap paths write to fd 2 first, so need no flush.
         flush(b, cx.rt.write_all);
         if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown) {
-            let code = b.local(ValType::I64);
+            // A normal build has no teardown, so nothing here is the program's own work.
+            let (code, from) = (b.local(ValType::I64), b.here());
             b.ins(&Instruction::LocalSet(code))
                 .ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Load(word()))
@@ -1007,9 +1009,8 @@ fn compile_linked(
                 .ins(&Instruction::I32Const(at as i32))
                 .ins(&Instruction::I32Const(1))
                 .ins(&Instruction::I32Store(word()))
-                .ins(&Instruction::Call(ti));
-            b.instrument_since(b.here() - 1);
-            b.ins(&Instruction::LocalGet(code))
+                .ins(&Instruction::Call(ti))
+                .ins(&Instruction::LocalGet(code))
                 .ins(&Instruction::Call(end))
                 .ins(&Instruction::If(BlockType::Empty));
             if let Some(ran) = ran {
@@ -1019,6 +1020,7 @@ fn compile_linked(
                 .ins(&Instruction::End)
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
+            b.instrument_since(from);
         }
         // After the flush, so a leaking program's output precedes the report, and before the
         // exit, because the report replaces the exit code with 135.
@@ -12580,6 +12582,8 @@ impl VyrnRt {
             .iter()
             .map(|(k, ..)| *k)
             .filter(|k| !self.filled.contains(k))
+            // The sweep refuses a call of a row the loader left out.
+            .filter(|k| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == k))
             .collect();
         if missing.is_empty() {
             return Ok(());

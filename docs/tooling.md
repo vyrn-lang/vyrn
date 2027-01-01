@@ -981,8 +981,9 @@ It serves diagnostics, hover, go-to-definition (across files), completion
 (the names in scope, with the locals the enclosing function binds above the
 cursor, and `.member` completion from protocol impls and record fields),
 document symbols, document highlight, find all references and rename (both
-across the project and across a generator boundary), formatting (the same `fmt`), code actions,
-inlay hints and semantic tokens. Colour and hover use one resolution order, so
+across the project and across a generator boundary), formatting (the same `fmt`), code actions
+(fixes, and "Turn into `match`" on three or more `if`s that compare one value with
+constants), inlay hints and semantic tokens. Colour and hover use one resolution order, so
 they agree. Find all references and rename read one list
 (`references::in_project`): every `.vyrn` file and generator input under the
 project's root whose text holds the name and whose imports reach the

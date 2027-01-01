@@ -134,6 +134,10 @@ pub fn is_panic(name: &str) -> bool {
     name == "panic" || name == PANIC_AT
 }
 
+/// A map from nodes. Every pass asks one at every node, so it hashes quickly.
+pub type NodeMap<V> = crate::hash::QuickMap<NodeId, V>;
+pub type NodeSet = std::collections::HashSet<NodeId, crate::hash::Quickly>;
+
 /// Names one syntax node for the side tables that passes key by node.
 ///
 /// An id is the node's unit and its index in that unit. [`Program::number`]
@@ -571,6 +575,9 @@ pub struct Program {
     /// Each protocol this module's own parse wrote in an `any P`, as it spelled
     /// it; a link keeps none.
     pub anys: std::collections::BTreeSet<String>,
+    /// The name of each intrinsic type and float type this module's own parse wrote, a map
+    /// literal's `Map` included; a link keeps none.
+    pub heads: std::collections::BTreeSet<&'static str>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
@@ -2346,6 +2353,77 @@ impl std::fmt::Display for Literal {
     }
 }
 
+/// The values a pattern of constants takes: `"GET"`, `-1`, `'0'..='9'`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Values {
+    One(Literal),
+    /// The integers from the first to the second, both taken. None where the
+    /// first is greater, which the checker refuses.
+    Range(i128, i128),
+}
+
+impl Values {
+    /// The integers from `lo` to `hi`, both taken.
+    pub fn range(lo: i128, hi: i128) -> Values {
+        match lo == hi {
+            true => Values::One(Literal::Int(lo)),
+            false => Values::Range(lo, hi),
+        }
+    }
+
+    /// The first and the last integer taken; `None` for a `Bool` or a text.
+    pub fn span(&self) -> Option<(i128, i128)> {
+        match self {
+            Values::One(Literal::Int(n)) => Some((*n, *n)),
+            Values::One(_) => None,
+            Values::Range(lo, hi) => Some((*lo, *hi)),
+        }
+    }
+
+    /// The constants the source spells, or the last one before an end it leaves out.
+    pub fn ends(&self) -> impl Iterator<Item = Literal> {
+        let (first, last) = match self {
+            Values::One(l) => (l.clone(), None),
+            Values::Range(lo, hi) => (Literal::Int(*lo), Some(Literal::Int(*hi))),
+        };
+        std::iter::once(first).chain(last)
+    }
+
+    /// Whether `self` takes each value `other` does.
+    pub fn covers(&self, other: &Values) -> bool {
+        match (self.span(), other.span()) {
+            (Some((a, b)), Some((lo, hi))) => a <= lo && hi <= b,
+            _ => self == other,
+        }
+    }
+
+    /// The first run of the integers from `lo` to `hi` that none of `taken` takes.
+    pub fn gap<'v>(
+        (lo, hi): (i128, i128),
+        taken: impl Iterator<Item = &'v Values>,
+    ) -> Option<Values> {
+        let mut spans: Vec<(i128, i128)> = taken.filter_map(Values::span).collect();
+        spans.sort_unstable();
+        let mut at = lo;
+        for (a, b) in spans {
+            if a > at {
+                return (at <= hi).then(|| Values::range(at, hi.min(a - 1)));
+            }
+            at = at.max(b + 1);
+        }
+        (at <= hi).then(|| Values::range(at, hi))
+    }
+}
+
+impl std::fmt::Display for Values {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Values::One(l) => l.fmt(f),
+            Values::Range(lo, hi) => write!(f, "{lo}..={hi}"),
+        }
+    }
+}
+
 /// A type. A validated type is a [`Type::Named`] whose [`TypeDecl`] carries the
 /// predicate.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -3248,6 +3326,17 @@ impl Type {
             Head::Intrinsic(Intrinsic::Map),
             [Arg::Type(k), Arg::Type(v)].into(),
         )
+    }
+
+    /// The name a program's use of this type is noted by in [`Program::heads`]: an intrinsic
+    /// constructor's or a float's.
+    pub(crate) fn called_head(&self) -> Option<&'static str> {
+        match self {
+            Type::App(Head::Intrinsic(i), _) => Some(i.name()),
+            Type::Float => Some("Float64"),
+            Type::Float32 => Some("Float32"),
+            _ => None,
+        }
     }
 
     /// Returns the key and value types of `Map<K, V>`.
@@ -4162,6 +4251,8 @@ pub enum Why {
     Unbound(String),
     /// The name it binds twice.
     Twice(String),
+    /// It holds a range with no value.
+    Empty,
     /// No value reaches the pattern.
     Unreached,
     /// The cases the patterns stand for, as the refusal words the count.
@@ -4201,9 +4292,9 @@ pub enum Pattern {
     /// [`Pattern::Variant`] with a `_` for each field it leaves out, so past the
     /// checker there is none.
     Fields(Box<FieldPattern>),
-    /// `"GET"`, or `1 | 2`: the values equal to one of the literals. The slot
+    /// `"GET"`, `1 | 2` or `'0'..='9'`: the constants an arm takes. The slot
     /// starts where the first is spelled.
-    Literals(Vec<Literal>, Id),
+    Literals(Vec<Values>, Id),
     /// `_`: every value no arm above takes, of a type whose values cannot be
     /// listed.
     Wild(Id),
@@ -5705,6 +5796,8 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 self.0.push(name)
             }
             Expr::Field { field, .. } => self.0.push(field),
+            Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
+            Expr::Float(..) => self.0.push("Float64"),
             _ => {}
         }
         true
@@ -5712,9 +5805,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target. A local and a field count too, so the names hold every
-/// function and module state `b` reaches, before the link or after it: a
-/// namespace member `ns.f` is a field until the link resolves it.
+/// a store target, and the type of a map or a float literal. A local and a
+/// field count too, so the names hold every function and module state `b`
+/// reaches, before the link or after it: a namespace member `ns.f` is a field
+/// until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
     spelled_keyed(b, out, &mut |_, _| false);
 }

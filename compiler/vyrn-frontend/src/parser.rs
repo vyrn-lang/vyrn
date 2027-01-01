@@ -1081,6 +1081,7 @@ fn build(
         // The loader fills this once every module is linked.
         keyed: false,
         anys: Default::default(),
+        heads: Default::default(),
         words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
@@ -1116,6 +1117,7 @@ fn build(
     }
     program.keyed = b.keyed;
     program.anys = b.anys;
+    program.heads = b.heads;
     program.words = b.words;
     (program, bodies)
 }
@@ -1191,6 +1193,8 @@ struct Build<'a> {
     args: Vec<Arg>,
     /// [`Program::anys`].
     anys: std::collections::BTreeSet<String>,
+    /// [`Program::heads`].
+    heads: std::collections::BTreeSet<&'static str>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1330,6 +1334,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1354,6 +1359,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -3672,6 +3678,7 @@ impl<'a> Build<'a> {
         let args = self.args.drain(from..);
         if let Some(t) = t {
             drop(args);
+            self.heads.extend(t.called_head());
             if let Some((key, _)) = t.map_of() {
                 self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }
@@ -3708,6 +3715,21 @@ impl<'a> Build<'a> {
         };
         self.at += 1;
         Some(l)
+    }
+
+    /// The values a pattern takes that starts with `first`: itself, or the range
+    /// from it, whose end `..=` takes and `..` leaves out.
+    fn values(&mut self, first: Literal) -> Values {
+        let past = match self.peek() {
+            Tok::DotDotEq => 0,
+            Tok::DotDot => 1,
+            _ => return Values::One(first),
+        };
+        self.at += 1;
+        match (first, self.literal()) {
+            (Literal::Int(lo), Some(Literal::Int(hi))) => Values::range(lo, hi - past),
+            (first, _) => Values::One(first),
+        }
     }
 
     // Statements.
@@ -3880,7 +3902,7 @@ impl<'a> Build<'a> {
             _ => format!("{variant}(..)"),
         };
         let msg = format!("let `{shape}` did not match");
-        let twice = pat.twice().is_some();
+        let twice = pat.fault().is_some();
         let (variant, binds) = match (pat, &scrut) {
             (Written::Flat(v, binds, _), Expr::Var { .. })
                 if els.is_none() && !twice && binds.iter().any(|b| b.name != "_") =>
@@ -4680,6 +4702,14 @@ impl<'a> Build<'a> {
     /// An array literal `[a, b, c]`, or a map literal `[:]` / `["k": v]`, the
     /// bracket consumed. A `:` after the first element marks a map.
     fn array_literal(&mut self, line: usize) -> Expr {
+        let e = self.bracketed(line);
+        if let Expr::MapLit { .. } = e {
+            self.heads.insert(Intrinsic::Map.name());
+        }
+        e
+    }
+
+    fn bracketed(&mut self, line: usize) -> Expr {
         // `[:]`: the empty map; its value type comes from the expected `Map` type.
         if self.eat(&Tok::Colon) {
             self.at += 1;
@@ -4862,11 +4892,13 @@ impl<'a> Build<'a> {
             keyed: self.keyed,
             args: Vec::new(),
             anys: std::mem::take(&mut self.anys),
+            heads: std::mem::take(&mut self.heads),
             words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
         self.anys = std::mem::take(&mut sub.anys);
+        self.heads = std::mem::take(&mut sub.heads);
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
@@ -5117,7 +5149,7 @@ impl<'a> Build<'a> {
             };
         }
         if let Some(l) = self.literal() {
-            return Written::Nested(Pat::Literal(l, at));
+            return Written::Nested(Pat::Literal(self.values(l), at));
         }
         let mut name = self.ident();
         if name == "_" {
