@@ -325,6 +325,8 @@ impl RecordVisit for RecordForms<'_> {
             Expr::Call {
                 form: crate::ast::CallForm::Plain,
                 mark: crate::ast::Mark::Plain,
+                // The checker refuses a name here.
+                given: crate::ast::Given::InOrder,
                 name,
                 type_args,
                 ..
@@ -2044,6 +2046,7 @@ fn value_ctors(program: &mut Program) {
     crate::project::walk_program(program, &mut |e| {
         let (name, type_args, args, line, fallible) = match e {
             Expr::Call {
+                given: crate::ast::Given::InOrder,
                 name,
                 type_args,
                 args,

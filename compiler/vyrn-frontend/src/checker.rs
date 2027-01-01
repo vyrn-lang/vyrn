@@ -8497,6 +8497,26 @@ impl<'a> Checker<'a> {
             self.receiver(&args[0], scope, fn_ret)?;
         }
         let Some(params) = self.given_params(name, (node, form), args, line, scope, fn_ret)? else {
+            let decl = self.decl(name);
+            let case = decl.is_some() || crate::sums::of_variant(name).is_some();
+            if case && self.lookup(scope, name).is_none() {
+                let n = &names[0];
+                let span = (n.id.col(), n.id.col() + n.name.chars().count());
+                let fields = match decl.map(|d| &d.base) {
+                    Some(Type::Record(fs)) => {
+                        fs.iter().map(|f| format!("{}: ..", f.name)).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                let fix = match fields.is_empty() {
+                    true => "leave the names out".to_string(),
+                    false => format!(
+                        "leave the names out, or write them in braces, as in `{{ {} }}`",
+                        fields.join(", ")
+                    ),
+                };
+                return Err(cerr_at!(n.line, span, ArgNamesCase, name = shown(), fix));
+            }
             // What the call lacks besides is the better refusal.
             self.call(name, (node, form), args, &[], line, scope, None, fn_ret)?;
             return Err(cerr!(line, ArgNamesNothing, name = shown()));

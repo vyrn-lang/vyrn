@@ -6,5 +6,5 @@ argument_names_a_call_cannot_have.vyrn:26:12: the call of `rule` leaves out `by`
 argument_names_a_call_cannot_have.vyrn:30:12: `f` is not a declared function, so its arguments have no names
   fix: leave the names out
 argument_names_a_call_cannot_have.vyrn:34:12: `two` argument 2 expects Int64, found String
-argument_names_a_call_cannot_have.vyrn:38:12: `Age` is not a declared function, so its arguments have no names
+argument_names_a_call_cannot_have.vyrn:38:16: `Age(..)` takes its values without names
   fix: leave the names out

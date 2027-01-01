@@ -1633,6 +1633,7 @@ rules! {
     ArgNamesNothing { name }
         "`{name}` is not a declared function, so its arguments have no names"
         fix "leave the names out";
+    ArgNamesCase { name, fix } "`{name}(..)` takes its values without names" fix "{fix}";
     ArgNoParam { name, arg, has } "`{name}` has no parameter `{arg}`; it has {has}";
     ArgGivenTwice { name, arg } "the call gives `{arg}` of `{name}` twice";
     ArgBeforeNamed {} "an argument without a name comes before those with one";
