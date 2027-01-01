@@ -1888,7 +1888,8 @@ int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
     const uint32_t mask = (uint32_t)work[VYRN_WORK_DEVICE];
     switch (work[VYRN_WORK_ASKED]) {
     case VYRN_ASKED_RUN: {
-        const struct run r = {memory + (uint32_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], (uint32_t)work[VYRN_WORK_HOW]};
+        const uint32_t how = (uint32_t)work[VYRN_WORK_HOW];
+        const struct run r = {memory + (uint32_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], how == VYRN_HOW_TRY ? VYRN_HOW_BACK : how};
         return run_kernel(mask, &r);
     }
     case VYRN_ASKED_SEND: return send(mask, &spans[0]);

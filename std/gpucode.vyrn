@@ -1,0 +1,16 @@
+/// The translators of `std/gpu`: what its devices run is SPIR-V.
+
+import { CheckedCode, Machine, Translation } from "std/fncode"
+import { matrixProduct, spirv } from "std/spirv"
+
+/// The kernel `code`, as `spirv` writes it.
+@Machine { name: "GPU" }
+export gen fn kernel(code: CheckedCode) -> Translation {
+    return spirv(code)
+}
+
+/// An element of a matrix product, as `matrixProduct` writes it.
+@Machine { name: "GPU" }
+export gen fn matrixKernel(code: CheckedCode) -> Translation {
+    return matrixProduct(code)
+}
