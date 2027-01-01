@@ -1,0 +1,13 @@
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    let speed = [3, 1, 4, 1]
+    let mut place = [10, 20, 30, 40]
+    parallel i in cpu.lanes(place.length) {
+        place[i] += speed[i]
+    }
+    print(place)
+    return 0
+}

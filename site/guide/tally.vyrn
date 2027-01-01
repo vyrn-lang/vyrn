@@ -1,0 +1,13 @@
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    let rolls = [1, 3, 3, 0, 2, 3]
+    let mut counts = [0, 0, 0, 0]
+    parallel i in cpu.lanes(rolls.length) {
+        counts[rolls[i]] += 1
+    }
+    print(counts)
+    return 0
+}
