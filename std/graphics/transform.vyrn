@@ -1,0 +1,131 @@
+/// How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
+///
+/// A program that only moves and turns things needs a `Pose`. A `Transform` can also stretch and lean, a
+/// shader reads it, and it takes 48 bytes.
+
+import { assert, assertEq, panic } from "std/assert"
+import { isNone } from "std/option"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+
+/// Three rows of a matrix. Row `x` gives the `x` of a point's new place, and its `w` is added.
+export type Transform = { export x: Vec4, export y: Vec4, export z: Vec4 }
+
+fn first(row: Vec4) -> Vec3 { return vec3(row.x, row.y, row.z) }
+
+// Row `row` of `inner` and then of the transform that `row` is from.
+fn under(row: Vec4, inner: Transform) -> Vec4 {
+    return inner.x * row.x + inner.y * row.y + inner.z * row.z + vec4(0.0, 0.0, 0.0, row.w)
+}
+
+impl Transform {
+    /// The transform that changes nothing.
+    fn none() -> Transform {
+        return Transform.axes(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0))
+    }
+
+    /// Takes the points 1 along `x`, `y` and `z` to the vectors `x`, `y` and `z`, and then moves by `by`.
+    fn axes(x: Vec3, y: Vec3, z: Vec3, by: Vec3 = vec3(0.0, 0.0, 0.0)) -> Transform {
+        return Transform {
+            x: vec4(x.x, y.x, z.x, by.x),
+            y: vec4(x.y, y.y, z.y, by.y),
+            z: vec4(x.z, y.z, z.z, by.z),
+        }
+    }
+
+    /// Moves by `by`.
+    fn move(by: Vec3) -> Transform {
+        return Transform.axes(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), by)
+    }
+
+    /// Makes things `by.x` times as large along `x`, and so on.
+    fn stretch(by: Vec3) -> Transform {
+        return Transform.axes(vec3(by.x, 0.0, 0.0), vec3(0.0, by.y, 0.0), vec3(0.0, 0.0, by.z))
+    }
+
+    /// Where the point `p` goes.
+    fn point(self, p: Vec3) -> Vec3 {
+        let q = vec4(p.x, p.y, p.z, 1.0)
+        return vec3(self.x.dot(q), self.y.dot(q), self.z.dot(q))
+    }
+
+    /// The way from one point to another after the transform, if `v` was the way before. Moving both
+    /// changes nothing.
+    fn direction(self, v: Vec3) -> Vec3 {
+        return vec3(first(self.x).dot(v), first(self.y).dot(v), first(self.z).dot(v))
+    }
+
+    /// The direction that stands on a surface after the transform, for one that stood on it before.
+    /// Its length changes.
+    fn normal(self, n: Vec3) -> Vec3 {
+        let (a, b, c) = (first(self.x), first(self.y), first(self.z))
+        return vec3(b.cross(c).dot(n), c.cross(a).dot(n), a.cross(b).dot(n))
+    }
+
+    /// This transform and then `next`.
+    fn then(self, next: Transform) -> Transform {
+        return Transform { x: under(next.x, self), y: under(next.y, self), z: under(next.z, self) }
+    }
+
+    /// How many times as large the transform makes a volume. Less than 0 if it also mirrors, and 0 if
+    /// it makes everything flat.
+    fn volume(self) -> Float32 { return first(self.x).dot(first(self.y).cross(first(self.z))) }
+
+    /// The transform that undoes this one, or `None` if this one makes everything flat.
+    fn back(self) -> Option<Transform> {
+        let size = self.volume()
+        if size == 0.0 || size - size != 0.0 {
+            return None
+        }
+        let (a, b, c) = (first(self.x), first(self.y), first(self.z))
+        let k = 1.0 / size
+        let turned = Transform.axes(b.cross(c) * k, c.cross(a) * k, a.cross(b) * k)
+        let by = turned.direction(vec3(self.x.w, self.y.w, self.z.w))
+        return Some(turned.then(Transform.move(by * -1.0)))
+    }
+
+    /// The transform `k` times as large, to add up to a mean with others.
+    fn times(self, k: Float32) -> Transform {
+        return Transform { x: self.x * k, y: self.y * k, z: self.z * k }
+    }
+
+    fn plus(self, other: Transform) -> Transform {
+        return Transform { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
+}
+
+fn near(a: Vec3, b: Vec3) -> Bool { return (a - b).length() < 0.00001 }
+
+test "the first of two transforms comes first" {
+    let big = Transform.stretch(vec3(2.0, 2.0, 2.0))
+    let up = Transform.move(vec3(0.0, 1.0, 0.0))
+    assertEq(big.then(up).point(vec3(1.0, 1.0, 1.0)), vec3(2.0, 3.0, 2.0))
+    assertEq(up.then(big).point(vec3(1.0, 1.0, 1.0)), vec3(2.0, 4.0, 2.0))
+    assertEq(up.then(big).direction(vec3(1.0, 1.0, 1.0)), vec3(2.0, 2.0, 2.0))
+}
+
+test "the way back takes each point to where it was" {
+    let lean = Transform.axes(
+        vec3(1.0, 0.5, 0.0),
+        vec3(0.0, 2.0, -1.0),
+        vec3(0.25, 0.0, 3.0),
+        vec3(4.0, 5.0, 6.0),
+    )
+    let Some(back) = lean.back() else { panic("it makes nothing flat") }
+    let p = vec3(1.0, -2.0, 3.0)
+    assert(near(back.point(lean.point(p)), p))
+    assert(near(lean.point(back.point(p)), p))
+    assert(isNone(Transform.stretch(vec3(1.0, 1.0, 0.0)).back()))
+}
+
+test "a normal stays at a right angle to its surface" {
+    let wide = Transform.stretch(vec3(4.0, 1.0, 1.0))
+    // A slope of 45 degrees, and the way down it.
+    let (normal, way) = (vec3(1.0, 1.0, 0.0), vec3(1.0, -1.0, 0.0))
+    assertEq(wide.normal(normal).dot(wide.direction(way)), 0.0)
+}
+
+test "a mean of two transforms is halfway" {
+    let a = Transform.move(vec3(2.0, 0.0, 0.0)).times(0.5)
+    let b = Transform.move(vec3(0.0, 4.0, 0.0)).times(0.5)
+    assertEq(a.plus(b).point(vec3(0.0, 0.0, 0.0)), vec3(1.0, 2.0, 0.0))
+}
