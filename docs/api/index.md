@@ -8,6 +8,7 @@
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
+- [std/collections/bit-set](std/collections/bit-set.md) — `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.
 - [std/collections/columns](std/collections/columns.md) — A record type laid out as one array per field.
 - [std/collections/deque](std/collections/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/collections/heap](std/collections/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.

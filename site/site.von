@@ -161,6 +161,7 @@ Site {
                     modules: [
                         "arrays",
                         "bigint",
+                        "collections/bit-set",
                         "collections/deque",
                         "collections/heap",
                         "collections/ring",
