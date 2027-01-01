@@ -32,7 +32,7 @@
 
 import { reportHere, Severity, Warning, Error } from "std/diag"
 import { Finding, earned, findingsText, noPolicy, policyOf, reports, unusedWaivers, HintPolicy } from "std/hints"
-import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsComponent, vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate } from "std/vyx"
+import { vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent, vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate } from "std/vyx"
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/code"
@@ -185,7 +185,7 @@ gen fn vhModule(checked: Int64) -> Code {
 gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) -> Array<Finding> {
     let mut found: Array<Finding> = []
     let src = set[at].src
-    vhNodes(set[at].ast.nodes, spec, bytes(src), false, false, false, found)
+    vhNodes(set[at].ast.nodes, spec, bytes(src), false, false, false, false, found)
     let top = VhAt { tree: at, frame: -1, site: -1, loop: false, cond: false }
     let mut open: Array<VhOpen> = []
     let mut frames: Array<VhFrame> = []
@@ -249,13 +249,15 @@ type VhId = { id: String, site: Int64 }
 
 gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String) -> VhTree {
     let path = dir + "/" + tag + ".vyx"
-    let mut folders = vyxFolders(src, dir, tag)
-    if kit != "" {
-        folders.push(VyxFolder { alias: "", dir: kit.copy() })
-    }
     let t = vyxParseTemplate(src)
     let mut nodes: Array<VhNode> = []
     let top = vhPlant(spec, t.nodes, bytes(src), false, nodes)
+    // A namespace whose tags are all calls, such as a file of messages, holds no component.
+    let of = nodes.filter(n -> vyxIsCall(n.tag) == false).map(n -> vyxTagOf(n.tag).ns)
+    let mut folders = vyxFolders(src, dir, tag).filter(f -> of.includes(f.alias))
+    if kit != "" {
+        folders.push(VyxFolder { alias: "", dir: kit.copy() })
+    }
     return VhTree { tag: tag.copy(), dir: dir.copy(), folders: folders, path: path, src: src.copy(), ast: consume t, nodes: nodes, top: top }
 }
 
@@ -418,6 +420,9 @@ fn vhWalk(set: Array<VhTree>, first: Int64, only: Option<String>, at: VhAt, open
                 }
                 vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, out)
             }
+        } else if vyxIsCall(n.tag) {
+            // A call writes its children where it stands, and no tag of its own.
+            vhWalk(set, n.kid, None, here, open, frames, ids, out)
         } else if callee >= 0 {
             if vhCalling(callee, at, frames) == false {
                 frames.push(VhFrame { kid: n.kid, text: n.text, from: here.copy() })
@@ -565,6 +570,8 @@ fn vhIdOnce(id: String, mine: VhOpen, at: VhAt, mark: VhMark, ids: modify Array<
     }
 }
 
+/// The rules over `nodes`, which are the children of a call when `inCall`: a message
+/// puts its text in them.
 fn vhNodes(
     nodes: Array<vx.VyxNode>,
     spec: HtmlSpec,
@@ -572,6 +579,7 @@ fn vhNodes(
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
+    inCall: Bool,
     out: modify Array<Finding>,
 ) {
     for n in nodes {
@@ -579,9 +587,9 @@ fn vhNodes(
             // `<slot/>` is where a caller's markup goes, which its own file checks.
             if e.tag.text != "slot" {
                 if let Some(kids) = e.body {
-                    vhElem(e, kids.nodes, spec, ba, inLabel, inForm, inForeign, out)
+                    vhElem(e, kids.nodes, spec, ba, inLabel, inForm, inForeign, inCall, out)
                 } else {
-                    vhElem(e, [], spec, ba, inLabel, inForm, inForeign, out)
+                    vhElem(e, [], spec, ba, inLabel, inForm, inForeign, inCall, out)
                 }
             }
         }
@@ -597,6 +605,7 @@ fn vhElem(
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
+    inCall: Bool,
     out: modify Array<Finding>,
 ) {
     let tag = e.tag.text
@@ -605,7 +614,7 @@ fn vhElem(
     // A component call renders markup its tag name does not reveal; its own
     // file is checked on its own terms, so only its children are walked.
     if isComp == false {
-        vhElemRules(tag, attrs, kids, spec, lineAt(ba, e.start), ba, inLabel, inForm, inForeign, out)
+        vhElemRules(tag, attrs, kids, spec, lineAt(ba, e.start), ba, inLabel, inForm, inForeign, inCall, out)
     }
     vhNodes(
         kids,
@@ -614,6 +623,7 @@ fn vhElem(
         inLabel || tag == "label",
         inForm || tag == "form",
         inForeign || tag == "svg" || tag == "math",
+        vyxIsCall(tag),
         out,
     )
 }
@@ -630,6 +640,7 @@ fn vhElemRules(
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
+    inCall: Bool,
     out: modify Array<Finding>,
 ) {
     let el = htmlElement(spec, tag)
@@ -833,7 +844,7 @@ fn vhElemRules(
     }
     // a11y/control-name. Fires only on empty or whitespace children: any other
     // child may be the name.
-    if vhNamedByContent(tag) && vhHasContent(kids) == false {
+    if vhNamedByContent(tag) && inCall == false && vhHasContent(kids) == false {
         if vhHasAny(attrs, "aria-label", "aria-labelledby", "title") == false {
             out.push(Finding {
                 code: "a11y/control-name",
@@ -1334,6 +1345,14 @@ test "a child is judged in the slot it fills, and a fallback where it stands" {
     assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part>x</Part></a>") == "")
     assert(beside("<i><slot><button type=\"button\">b</button></slot></i>", "<a href=\"/x\"><Part/></a>").contains("`<button>` (from `<Part>`) is inside `<a>`"))
     assert(fires(part, "html/content-model"))
+}
+
+test "the children of a call are judged where the call stands, and its text names them" {
+    let link = "<msg.accept><a slot=\"terms\" href=\"/terms\"></a></msg.accept>"
+    assert(fires("<p>" + link + "</p>", "html/content-model") == false)
+    assert(fires("<button>" + link + "</button>", "html/content-model"))
+    assert(fires("<p>" + link + "</p>", "a11y/control-name") == false)
+    assert(fires("<p><base.Card><a slot=\"terms\" href=\"/terms\"></a></base.Card></p>", "a11y/control-name"))
 }
 
 test "a component that calls itself is walked once" {

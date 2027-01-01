@@ -721,7 +721,7 @@ export to "./vyx-hints" fn vyxIsComponent(tag: String) -> Bool {
 /// Whether `tag` calls a function, such as a message of `std/i18n`: it names a member of
 /// a namespace that starts with a lowercase letter. Each child with a `slot` is then the
 /// argument of that name.
-fn vyxIsCall(tag: String) -> Bool {
+export to "./vyx-hints" fn vyxIsCall(tag: String) -> Bool {
     let t = vyxTagOf(tag)
     let ba = bytes(t.name)
     return t.ns != "" && ba.length > 0 && ba[0] >= 'a' && ba[0] <= 'z'

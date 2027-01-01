@@ -2162,6 +2162,19 @@ fn a_child_of_a_message_is_the_tag_it_names() {
     assert_eq!(out.trim(), format!("{en}\n{uk}"));
 }
 
+/// The messages lie outside the folder of components, which the checks may not read.
+#[test]
+fn the_checks_of_templates_read_no_folder_of_messages() {
+    let call = r#"<p><msg.hello :n="n" who="Ada"/></p>"#;
+    let dir = messages_project("msghints", call);
+    write(
+        &dir.join("app.vyrn"),
+        "import { vyxHints } from \"std/vyx-hints\"\nimport * as _hints from vyxHints(\"./c\")\nfn main() -> Int64 { return 0 }\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+}
+
 #[test]
 fn a_call_of_a_message_is_refused_in_its_file() {
     let both = r#"<a slot="privacy"></a><i slot="icon"/>"#;
