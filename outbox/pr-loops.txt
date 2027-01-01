@@ -1,0 +1,62 @@
+kind: pr
+head: loops-that-stop-early-joined
+base: main
+title: perf(lower): a loop that stops early joins the code that makes its array
+
+A loop that reads an array and stops early, by `break`, `return` or `?`, now runs as one loop with the code that makes the array. Until now one `break` in the reader kept both loops and the array.
+
+## What changed
+
+- `vyrn_lower::join` joins such a reader, in one function and across a call, so `firstOver(xs.map(f), k)` makes no array.
+- A flag keeps that the reader stopped, and no turn of it runs after that.
+- The loop that makes the items stops too if it shows nothing, cannot fail and always ends. Otherwise it runs to its end, because its prints and failures must stay, and an answer made of numbers and `Bool`s waits for it.
+- A computed value that the reader needs, such as `-1`, may now move before both loops. Only a literal or a plain read could before. A division stays behind its check.
+- Two loops stay apart if a push stands in a `region`, because what the reader makes could outlive the region's memory. I found no program that went wrong, on main or here, but nothing ruled it out.
+- The ownership kernel judges each new body. If it refuses one, the body is built without the early exits joined.
+- docs/compiler.md, "Joined loops". examples/joinedexits.vyrn says of 18 functions what stays.
+
+Not covered: an answer that is a text while the maker must run on, a `return` in a loop inside the turn in that case, and a reader that takes its items with `consume`.
+
+`split` is such a maker. It holds calls of `panic` and a loop with no measure, so the compiler cannot show that it never fails and always ends. A search in its parts saves the array and still splits the whole text. Stating that in std is the next gain.
+
+## Numbers
+
+Native, synthetic, best of 9 interleaved runs:
+
+| | before | after |
+|---|---|---|
+| a search that returns early in 1,000 mapped numbers | 645 ms | 3 ms |
+| the same search where nothing matches | 725 ms | 84 ms |
+| a search that returns early in 1,000 mapped texts | 193 ms | 6 ms |
+| a search in the 100 parts of a `split` text | 111 ms | 107 ms |
+| wasm build of site/export.vyrn, best of 7 | 1,700 ms | 1,694 ms |
+| allocations of that build | 10,931,720 | 10,941,181 (+0.087%) |
+| lines in compiler/*/src | | +597, -79 |
+| refusals lost / gained | | 0 / 0 |
+
+The allocations are against #663, and the times are from before the join.
+
+The change adds lines because it is a new ability. The recorded wasm of three older examples moves: joinedloops, joinedmaps and provedswaps.
+
+## Gates
+
+On the join with one-name-per-generator dfa994744 (#663):
+
+- [x] `cargo fmt --all --check`, and the same for vyrn-lsp and vyrn-genwasm
+- [x] `cargo nextest run --release --workspace`: 2,483 passed
+- [x] census, parse, fn-verdicts, wasm, fixture, leanexport and refusal pins, written again: against #663 only the programs of this change differ
+- [x] editor server and vyrn-genwasm tests
+- [x] `scripts/check-allocs.sh` against #663: 399 roots, none over 0.1%
+
+On the branch before the join, which starts at main 67a977b8e:
+
+- [x] `cargo fmt --all --check`, and the same for vyrn-lsp and vyrn-genwasm
+- [x] `cargo nextest run --release --workspace`: 2,472 passed
+- [x] vyrn-cli, vyrn-lower and vyrn-codegen with debug assertions: 1,579 passed
+- [x] corpus diff against main: the 2,868 files on main say the same. The new example is the only difference
+- [x] the ignored suites: 59 of 61 passed. The other two need two Vulkan devices, so `scripts/ci/gpu.sh` ran them on lavapipe, and they pass
+- [x] census, parse, fn-verdicts, wasm, fixture, leanexport and refusal pins
+- [x] editor server, vyrn-genwasm, vyrn-play, web and VS Code tests, `vyrn test` of the site, its export and its 168 node tests
+- [x] random programs with early exits print, exit and free the same as with main's compiler: 250 on this head, and 1,950 on versions of it before the last edits
+
+std does not change, so std/proofs.lock does not either.
