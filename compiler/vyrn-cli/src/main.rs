@@ -805,7 +805,14 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
             passed(p.compile(path, &program, world).map(drop))
         })?;
     }
+    keep_to_exit((program, world));
     Ok(())
+}
+
+/// Leaves `v` for the process to end with: a command that is done returns to the shell
+/// sooner than it frees a whole program, node by node.
+fn keep_to_exit<T>(v: T) {
+    std::mem::forget(v);
 }
 
 /// A pass's `Err` printed as `error: ..`, exit 1.

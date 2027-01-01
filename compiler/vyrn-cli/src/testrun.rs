@@ -515,6 +515,7 @@ pub(super) fn test_cmd(call: &Call) -> Outcome {
 }
 
 fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
+    wasmrun::warm();
     let p = Project::of(Some(path), call.flags.clone())?;
     let source = read_source(path)?;
     let doors = Doors {
@@ -770,6 +771,7 @@ fn run_bodies(
     let bodies: Vec<NamedBlock> = doors.of(&prog).into_iter().cloned().collect();
     prog.host.cover = asked.covers();
     let (main, world) = vyrn_lower::without_main(&mut prog, world);
+    keep_to_exit(world.clone());
     // A body that reaches a `gen fn` compiles the module as a generator host;
     // otherwise it pays for no `vyrn_gen` import.
     let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
@@ -1008,6 +1010,7 @@ fn run_bodies(
         let args = [format!("vyrn {kind}")];
         keep_profile(measured, &prog, &table, &spelled, path, &args, stamp);
     }
+    keep_to_exit((prog, main, res));
     Ok(run)
 }
 
