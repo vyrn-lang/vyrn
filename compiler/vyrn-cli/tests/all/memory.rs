@@ -5683,3 +5683,43 @@ fn an_early_return_releases_a_lambda_and_a_case() {
         want,
     );
 }
+
+/// A field taken out and only read.
+const TAKEN_TO_READ: &str = r#"import { print } from "std/io"
+type R = { a: String, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn read(a: String, b: String) -> String { return a + b }
+fn lent(n: Int64) -> Option<String> {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  let t = read(consume r.a, opt(n)?)
+  return Some(t + r.b)
+}
+fn compared(n: Int64) -> String {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  if (consume r.a) == "a" {
+    return "one"
+  }
+  return r.b.copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lent(n) ?? "none")
+    print(compared(n))
+  }
+  return 0
+}
+"#;
+
+/// `consume r.a` where a value is read is freed after the read.
+#[test]
+fn a_field_taken_to_be_read_is_freed() {
+    let dir = common::scratch("taken-to-read");
+    let want = "aob\none\nnone\nbbb\n";
+    prints(
+        &dir.join("s.vyrn"),
+        TAKEN_TO_READ,
+        "a field taken to be read",
+        want,
+    );
+}
