@@ -7,6 +7,7 @@
 
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
+import { Figures } from "std/figures"
 import { Parse } from "std/parse"
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
@@ -33,6 +34,12 @@ export type Rounding = HalfUp | HalfEven | Truncate
 impl Eq for Decimal {}
 
 impl Hashable for Decimal {}
+
+impl Figures for Decimal {
+    fn figures(self) -> String {
+        return self.toString()
+    }
+}
 
 impl Ord for Decimal {
     fn less(self, other: Decimal) -> Bool {
