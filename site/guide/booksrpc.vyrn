@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { rpcInProcess } from "std/rpc"
+import { rpcInProcess } from "std/web/rpc"
 import { byId, RpcReply, Done, Rejected, Failed } from rpcInProcess("./booksapi")
 import { ByIdReq, Found } from "./booksapi"
 

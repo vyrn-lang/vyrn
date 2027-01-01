@@ -29,7 +29,7 @@ A patch of several files is shown as a tree beside the changes:
 Set `undo` to a label, and each group of changed lines gets a button with it. Your script handles the click:
 
 1. Read the number of the group from the button's `data-undo`.
-2. Call `withoutHunk` of [std/textdiff](/docs/std/textdiff.html). It returns the new text without that group.
+2. Call `withoutHunk` of [std/text/diff](/docs/std/text/diff.html). It returns the new text without that group.
 
 ## Props {#props}
 

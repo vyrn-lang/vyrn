@@ -1,5 +1,5 @@
 /// The item procedures. Every export is a procedure of the derived surface
-/// (contract `std/rpc:Api`), reached at `<module>/<name>` — here `items/byId`.
+/// (contract `std/web/rpc:Api`), reached at `<module>/<name>` — here `items/byId`.
 ///
 /// There is no forwarding layer: the body calls the store directly, because the
 /// store is a sibling under `server/`.

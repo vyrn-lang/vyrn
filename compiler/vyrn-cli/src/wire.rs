@@ -1,6 +1,6 @@
 //! The one encoding of a value that crosses the host boundary as a String: a
 //! list of fields, each its byte length in decimal ASCII, `:`, then its bytes.
-//! The requests and replies of the host operations use it: `std/packed`, the C
+//! The requests and replies of the host operations use it: `std/runtime/host-fields`, the C
 //! hosts and `web/wasi-min.js` write the same bytes.
 
 /// Appends `field` to `out`.

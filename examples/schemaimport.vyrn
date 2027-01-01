@@ -12,7 +12,7 @@ fn mk(name: String, n: Int64) -> User {
 fn say(s: read State) -> String {
     return match s {
         Failed(why) => "failed: \{why}",
-        Done => "done"
+        Done => "done",
     }
 }
 
@@ -33,7 +33,7 @@ fn main() -> Int64 {
     print(toJson(job)) // {"tone":"High","state":{"Failed":{"why":"disk"}},"out":{"Ok":3}}
     match fromJson<Tone>("\"Mid\"") { // an `enum` is a union of literals
         Valid(tone) => print(tone),
-        Invalid(issues) => print(issues[0].message) // validation failed for `Tone`
+        Invalid(issues) => print(issues[0].message()), // validation failed for `Tone`
     }
     print(jsonSchema<State>())
     return 0

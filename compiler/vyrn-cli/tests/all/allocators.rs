@@ -1,4 +1,4 @@
-//! `region in a { .. }` takes its memory from an allocator the program writes (`std/places`). The
+//! `region in a { .. }` takes its memory from an allocator the program writes (`std/allocators`). The
 //! programs under `tests/allocators/` run on every host under the free audit, and each wrong
 //! allocator below ends with a message before its block reaches the program.
 
@@ -139,7 +139,7 @@ fn a_wrong_allocator_ends_the_program() {
     for (place, room, want) in PLACES {
         let source = format!(
             r#"import {{ print }} from "std/io"
-import {{ Places }} from "std/places"
+import {{ Places }} from "std/allocators"
 
 type Mine = {{ n: Int64 }}
 

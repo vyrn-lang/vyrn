@@ -1,0 +1,1 @@
+the_guards_of_one_result_differ.vyrn:1:4: the `where` clauses of `put` hold under different bounds, and one function has one: write the same `K: Bound =>` on each, or move a rule to a function of its own

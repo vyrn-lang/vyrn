@@ -63,7 +63,7 @@ A function type can list the effects it accepts:
 fn each<T, R>(xs: Array<T>, f: fn(T) -> R effects alloc + trap) -> Array<R>
 ```
 
-A function that prints or reads a file has other effects, and passing it to `each` is a compile error. [std/par](/docs/std/par.html) uses this for the jobs it runs on several threads.
+A function that prints or reads a file has other effects, and passing it to `each` is a compile error. [std/parallel](/docs/std/parallel.html) uses this for the jobs it runs on several threads.
 
 A function can also list its own effects. `pure` means that it has none:
 

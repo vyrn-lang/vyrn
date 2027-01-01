@@ -1,5 +1,5 @@
 <script>
-import { Head } from "std/ui"
+import { Head } from "std/web/pages"
 import { pageHeadOf } from "../nav"
 import { Tab } from "std/components"
 import { Panel, sections, benchMachine, benchRuns, envRows, run1File, run1Href } from "../bench"

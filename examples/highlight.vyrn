@@ -14,7 +14,10 @@ import { embedded as notesMd } from embedFile("./highlight/notes.md.txt")
 import { embedded as rowJson } from embedFile("./highlight/row.json.txt")
 import { embedded as siteYaml } from embedFile("./highlight/site.yaml.txt")
 import { embedded as countSql } from embedFile("./highlight/count.sql.txt")
-import { Ink, Languages, hasLanguage, inkClasses, inkHtml, inksOf, languageOf, languagesIn, readOn, reading } from "std/highlight"
+import {
+    Ink, Languages, hasLanguage, inkClasses, inkHtml, inksOf, languageOf, languagesIn, readOn,
+    reading,
+} from "std/highlight"
 import { languages } from languagesIn("std/highlight")
 
 /// The parts of `src`, read one line at a time.
@@ -67,12 +70,21 @@ fn main() -> Int64 {
     print(inkHtml("a < \"b\"", inksOf(all, "js", "a < \"b\"")))
     // Type arguments may stand before the `(` of a call. A `<` that compares opens none.
     for lang in ["vyrn", "ts", "rust", "java", "cpp", "js"] {
-        for src in ["fn f<T>(a: T)", "a.g<A<T>, fn(T) -> T>(1)", "k::<T>(1)", "a<b && c>(d)", "h(a<b) > (c)", "for a<b; c>(d)"] {
+        for src in [
+            "fn f<T>(a: T)",
+            "a.g<A<T>, fn(T) -> T>(1)",
+            "k::<T>(1)",
+            "a<b && c>(d)",
+            "h(a<b) > (c)",
+            "for a<b; c>(d)",
+        ] {
             print("\{lang}: \{inkHtml(src, inksOf(all, lang, src))}")
         }
     }
     // Unfinished text, no text and an unknown language are coloured as far as they go.
     print(inkHtml("f(\"a", inksOf(all, "js", "f(\"a")))
-    print("[\{inkHtml("", inksOf(all, "js", ""))}] \{inkHtml("a & b", inksOf(all, "cobol", "a & b"))} \{hasLanguage(all, "cobol")} [\{languageOf(all, "a/README")}]")
+    print(
+        "[\{inkHtml("", inksOf(all, "js", ""))}] \{inkHtml("a & b", inksOf(all, "cobol", "a & b"))} \{hasLanguage(all, "cobol")} [\{languageOf(all, "a/README")}]",
+    )
     return 0
 }

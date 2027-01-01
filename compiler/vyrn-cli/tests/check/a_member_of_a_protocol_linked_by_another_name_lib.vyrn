@@ -1,4 +1,4 @@
-import { Bump } from "std/places"
+import { Bump } from "std/allocators"
 
 export fn small() -> Bump {
     return Bump.of(4096)

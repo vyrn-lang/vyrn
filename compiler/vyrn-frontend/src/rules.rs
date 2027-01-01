@@ -390,6 +390,9 @@ rules! {
     ClauseBoundNotParam { name, tp }
         "`{name}`'s clause names a bound on `{tp}`, which is no type parameter of \
         `{name}`: a clause's bound is met or not at each call, by the type there";
+    ClauseGuardsDiffer { name }
+        "the `where` clauses of `{name}` hold under different bounds, and one function has \
+        one: write the same `K: Bound =>` on each, or move a rule to a function of its own";
     ClauseBoundUnknown { name, b }
         "`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no \
         protocol, so no type meets it";
@@ -471,10 +474,14 @@ rules! {
         "no string matches the patterns of `{name}`, so no value of it exists";
     ConstFailsPredicate { cv, name, pred }
         "{cv} does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ConstFailsRule { cv, rule, name, pred }
+        "{cv} does not satisfy `{rule}` of `{name}` (`{pred}` is false)";
     ConstUndecided { cv, name, pred }
         "consteval cannot decide whether {cv} satisfies `{name}` (predicate `where {pred}`)";
     ValueFailsPredicate { name, pred }
         "this value does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ValueFailsRule { rule, name, pred }
+        "this value does not satisfy `{rule}` of `{name}` (`{pred}` is false)";
     InterpolationFailsPredicate { witness, name, pred }
         "\"{witness}\" (a possible value of this interpolation) \
         does not satisfy `{name}` (predicate `where {pred}` is false)";
@@ -549,6 +556,9 @@ rules! {
     FnTypeTakesFn {} "a function type may not take another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
+    RuleNameTaken { name, ty }
+        "`{ty}` has two rules or a rule and a field named `{name}`, and a failure names one: \
+        give the rule a name of its own";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
     GenericRefinement { name, param }
         "`{name}` is a refinement type, so it takes no type parameter `{param}`: declare \
@@ -872,7 +882,7 @@ rules! {
         (expected String, number, Bool, Name or Code)";
     GenArity { name, want, got } "`{name}` takes {want} arguments, got {got}";
     QuoteSpliceArray {} "cannot splice an `Array<Code>` into a code quote"
-        fix "join the elements with `join(xs, sep)` from `std/code`";
+        fix "join the elements with `join(xs, sep)` from `std/generator/code`";
     QuoteSpliceOption {} "cannot splice an `Option<Code>` into a code quote"
         fix "write `x ?? vyrn\"\"` for nothing in its place";
     QuoteGlued { t } "a hole glued to a word writes part of a name, so it takes a `Name`, found {t}"
@@ -914,6 +924,11 @@ rules! {
         "`contractOf` needs a declared contract name; \
         `{cn}` is not a contract";
     ContractOfName {} "`contractOf` needs a contract name";
+    NoRuleToCheck { name, t }
+        "`{name}` has no rule of `{t}` to check: neither it nor a part of it states a `where`, \
+        or the part is in a union of records or a type that holds itself, whose values are \
+        checked where they are made";
+    UnruledArg { name, got, raw } "`{name}` takes a value of `{raw}`, got {got}";
     ToJsonArity { got } "`toJson` takes 1 argument (a value), got {got}";
     ToJsonUncodable { off } "`toJson` cannot encode `{off}` (not a codable type)";
     ListType { other } "`@list` needs an Array, found {other}";
@@ -1121,8 +1136,11 @@ rules! {
         "`old(e)` is the value of `e` where a call starts, so only a result clause \
         names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter";
     MeasureForm { line }
-        "the loop on line {line} states at most one measure, `decreases(m)` with `m` an \
-        `Int64` sum of its names and integer literals";
+        "the loop on line {line} counts down something other than a number: `decreases m` \
+        takes an `Int64` sum of its names and integer literals";
+    MeasureInside {}
+        "`decreases(m)` inside a `where` is now a clause of its own, after the rules: \
+        `while k > 0 where k >= 0 decreases k`";
     MeasureStart { line, m, why }
         "the measure of the loop on line {line}, `{m}`, may be negative where the loop \
         turns: {why}";

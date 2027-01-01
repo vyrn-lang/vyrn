@@ -1,4 +1,4 @@
-import { Asc, Order } from "std/order"
+import { Asc, Order } from "std/sorting"
 
 fn mark<O: Order>(x: Int64) -> Bool {
     return x > 0

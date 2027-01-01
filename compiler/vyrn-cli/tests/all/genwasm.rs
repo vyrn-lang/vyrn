@@ -258,7 +258,7 @@ fn a_splice_with_no_rule_traps() {
 
 /// `note` returns a data-segment literal through a call the plan says transfers.
 /// If the append trusted that, the first `+` would grow the literal in place over
-/// its neighbour in the string pool (`std/graphql`'s `sdl` has this shape). The
+/// its neighbour in the string pool (`std/web/graphql`'s `sdl` has this shape). The
 /// all-ones capacity decides instead (`std/runtime.vyrn`'s `strAppend`).
 #[test]
 fn an_accumulator_seeded_by_a_call_does_not_grow_a_literal_in_place() {
@@ -349,7 +349,7 @@ fn a_read_outside_the_declared_inputs_traps() {
         "export gen fn peek(dir: String) -> Code {\n\
          \x20   let s = match readFile(dir + \"/../secret.txt\") { Ok(t) => t, Err(e) => \"\" }\n\
          \x20   return vyrn\"export fn n() -> Int64 { return \\{s.byteLength} }\"\n\
-         }\nimport { readFile } from \"std/fs\"\n",
+         }\nimport { readFile } from \"std/files\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -394,7 +394,7 @@ fn a_generator_reads_the_bytes_of_a_file_that_is_not_utf8() {
          \x20       Err(e) => {}\n\
          \x20   }\n\
          \x20   return vyrn\"export fn n() -> Int64 { return \\{n} }\"\n\
-         }\nimport { readFileBytes } from \"std/fs\"\n",
+         }\nimport { readFileBytes } from \"std/files\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -659,7 +659,7 @@ fn a_generator_that_holds_a_generated_module_is_cached_under_its_inputs() {
     .unwrap();
     std::fs::write(
         dir.join("gen.vyrn"),
-        "import { syntax } from \"std/syntax\"\n\
+        "import { syntax } from \"std/generator/syntax\"\n\
          import * as g from syntax(\"./g.syntax\")\n\
          export gen fn mk() -> Code {\n\
          \x20   let n = match g.parseDoc(\"abc\") {\n\
@@ -806,7 +806,7 @@ struct StdTool {
 
 impl StdTool {
     const TOOL: &'static str = "import { helpValue } from \"std/toolhelp\"\n\
-         import { syntax } from \"std/syntax\"\n\
+         import { syntax } from \"std/generator/syntax\"\n\
          import * as g from syntax(\"./tool.syntax\")\n\
          export gen fn mk(tag: String) -> Code {\n\
          \x20   let n = match g.parseDoc(\"abc\") {\n\
@@ -1195,7 +1195,7 @@ fn a_generator_call_leaves_out_its_defaults() {
     write("near.txt", "near");
     write(
         "gen.vyrn",
-        r#"import { readFile } from "std/fs"
+        r#"import { readFile } from "std/files"
 
 fn twice(s: String) -> String {
     return s + s

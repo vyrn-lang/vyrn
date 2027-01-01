@@ -1,11 +1,11 @@
-/// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
+/// Cuts the record with `indexOf` instead of parsing it: `std/json/reader` is too slow under the interpreter.
 import { von } from "std/content"
 import { document } from von("../bench.von")
 import { Amount } from "./pictures"
 import { BenchGroup, BenchProgram, Engine, Line } from "./shape"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// Times in integer microseconds; -1 marks a field the reader could not cut.
 export type Measure = {
@@ -29,7 +29,18 @@ export type Prog = { key: String, name: String, n: String, note: String, about: 
 export type NumGroup = { name: String, rows: Array<Array<String>> }
 
 /// One engine's time to an answer. `style` sets the bar's share of the track and each segment's share of the bar; `runText` is written inside the run segment. The readout, the expanded list and `say` print `groups`.
-export type Lane = { key: String, export name: String, export tone: String, href: String, export style: String, runText: String, export total: String, mem: String, say: String, groups: Array<NumGroup> }
+export type Lane = {
+    key: String,
+    export name: String,
+    export tone: String,
+    href: String,
+    export style: String,
+    runText: String,
+    export total: String,
+    mem: String,
+    say: String,
+    groups: Array<NumGroup>,
+}
 
 /// A record on a sparkline: `groups` read like a lane's.
 export type SparkStep = { key: String, name: String, say: String, groups: Array<NumGroup> }
@@ -38,10 +49,28 @@ export type SparkStep = { key: String, name: String, say: String, groups: Array<
 export type Trace = { key: String, tone: String, points: String, x: String, y: String }
 
 /// Vyrn's p50 for one program in every committed record, one step per record, on one scale from zero. `first` and `last` are Vyrn native's first and latest p50.
-export type Spark = { first: String, last: String, say: String, traces: Array<Trace>, pts: Array<SparkStep> }
+export type Spark = {
+    first: String,
+    last: String,
+    say: String,
+    traces: Array<Trace>,
+    pts: Array<SparkStep>,
+}
 
 /// `lanes` run fastest first; the readout shows the first until a reader points at another. `ratio` is Vyrn native's p50 over that of the engine `base`.
-export type Panel = { key: String, name: String, n: String, cause: String, label: String, ratio: String, base: String, verdict: String, page: String, lanes: Array<Lane>, spark: Spark }
+export type Panel = {
+    key: String,
+    name: String,
+    n: String,
+    cause: String,
+    label: String,
+    ratio: String,
+    base: String,
+    verdict: String,
+    page: String,
+    lanes: Array<Lane>,
+    spark: Spark,
+}
 
 /// A section of the page: one group of the data with its programs measured.
 export type Section = { about: BenchGroup, panels: Array<Panel> }
@@ -116,7 +145,15 @@ fn unescaped(text: String) -> String {
             start = i
             continue
         }
-        let named = if c == 'n' { "\n" } else if c == 't' { "\t" } else if c == 'r' { "\r" } else { "" }
+        let named = if c == 'n' {
+            "\n"
+        } else if c == 't' {
+            "\t"
+        } else if c == 'r' {
+            "\r"
+        } else {
+            ""
+        }
         out = out + named
         // Any other escaped character opens the next slice as itself.
         start = if named.byteLength > 0 { i + 2 } else { i + 1 }
@@ -426,7 +463,19 @@ export fn front() -> BenchGroup {
 fn summed() -> Array<Measure> {
     let mut out: Array<Measure> = []
     for s in document().engines {
-        let mut sum = Measure { program: "", contestant: s.key.copy(), p50Us: 0, p99Us: 0 - 1, startUs: 0, cpuUs: 0, peakBytes: 0, makeUs: 0, makePeakBytes: 0 - 1, gzBytes: 0, artifactBytes: 0 }
+        let mut sum = Measure {
+            program: "",
+            contestant: s.key.copy(),
+            p50Us: 0,
+            p99Us: 0 - 1,
+            startUs: 0,
+            cpuUs: 0,
+            peakBytes: 0,
+            makeUs: 0,
+            makePeakBytes: 0 - 1,
+            gzBytes: 0,
+            artifactBytes: 0,
+        }
         for p in front().programs {
             let c = cellOf(p.key, s.key)
             sum.p50Us = sum.p50Us + c.p50Us
@@ -453,7 +502,12 @@ export fn frontLanes() -> Array<Lane> {
 }
 
 /// A chart of one number per engine, the least first.
-export type Chart = { export id: String, export label: String, export note: String, export bars: Array<Amount> }
+export type Chart = {
+    export id: String,
+    export label: String,
+    export note: String,
+    export bars: Array<Amount>,
+}
 
 /// What the main page compares of the engines `keys`: their times, their memory and their
 /// start, over the programs of the first group. `ours` is the engine whose bars stand out.
@@ -478,9 +532,24 @@ export fn charts(keys: Array<Line>, ours: String) -> Array<Chart> {
     }
     let spread = rustSpread()
     return [
-        Chart { id: "speed-time", label: "Run time", note: "The ten Benchmarks Game programs, added up. Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust.", bars: time.sortBy(a -> a.size) },
-        Chart { id: "speed-memory", label: "Memory", note: "The most memory each of the ten programs holds at once, added up.", bars: memory.sortBy(a -> a.size) },
-        Chart { id: "speed-start", label: "Start", note: "An empty program, from its start to its end.", bars: start.sortBy(a -> a.size) },
+        Chart {
+            id: "speed-time",
+            label: "Run time",
+            note: "The ten Benchmarks Game programs, added up. Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust.",
+            bars: time.sortBy(a -> a.size),
+        },
+        Chart {
+            id: "speed-memory",
+            label: "Memory",
+            note: "The most memory each of the ten programs holds at once, added up.",
+            bars: memory.sortBy(a -> a.size),
+        },
+        Chart {
+            id: "speed-start",
+            label: "Start",
+            note: "An empty program, from its start to its end.",
+            bars: start.sortBy(a -> a.size),
+        },
     ]
 }
 
@@ -535,8 +604,14 @@ fn lanesOf(ms: Array<Measure>, full: Bool) -> Array<Lane> {
             key: s.key.copy(),
             name: s.name.copy(),
             tone: s.tone.copy(),
-            href: if c.program.byteLength == 0 { "/benchmarks.html" } else { srcHref(c.program, c.contestant) },
-            style: "--w: " + thousandthsText(end * 1000 / top) + "; --b: " + shareOf(build, end) + "; --s: " + shareOf(start, end) + "; --r: " + shareOf(p50 - start, end) + "; --t: " + shareOf(end - build - p50, end),
+            href: if c.program.byteLength == 0 {
+                "/benchmarks.html"
+            } else {
+                srcHref(c.program, c.contestant)
+            },
+            style: "--w: " + thousandthsText(end * 1000 / top) + "; --b: " + shareOf(build, end)
+                + "; --s: " + shareOf(start, end) + "; --r: " + shareOf(p50 - start, end)
+                + "; --t: " + shareOf(end - build - p50, end),
             runText: "run " + msOf(p50),
             total: msOf(total),
             mem: memOf(c.peakBytes),
@@ -548,7 +623,10 @@ fn lanesOf(ms: Array<Measure>, full: Bool) -> Array<Lane> {
 }
 
 fn fullGroups(c: Measure, total: Int64, best: Int64) -> Array<NumGroup> {
-    let mut run: Array<Array<String>> = [["startup", msOf(c.startUs), "start"], ["p50", msOf(c.p50Us), "run"]]
+    let mut run: Array<Array<String>> = [
+        ["startup", msOf(c.startUs), "start"],
+        ["p50", msOf(c.p50Us), "run"],
+    ]
     if c.p99Us >= 0 {
         run.push(["p99", msOf(c.p99Us), "tail"])
         run.push(["p99/p50", ratioText(hundredths(c.p99Us, c.p50Us)), ""])
@@ -556,10 +634,32 @@ fn fullGroups(c: Measure, total: Int64, best: Int64) -> Array<NumGroup> {
     run.push(["peak", memOf(c.peakBytes), ""])
     run.push(["cpu", secsOf(c.cpuUs) + " s", ""])
     return [
-        NumGroup { name: "build", rows: [["time", buildOf(c.makeUs), "build"], ["peak", if c.makeUs == 0 { "none" } else { memOf(c.makePeakBytes) }, "build"]] },
+        NumGroup {
+            name: "build",
+            rows: [
+                ["time", buildOf(c.makeUs), "build"],
+                ["peak", if c.makeUs == 0 { "none" } else { memOf(c.makePeakBytes) }, "build"],
+            ],
+        },
         NumGroup { name: "run", rows: run },
-        NumGroup { name: "size", rows: [["source gz", sizeOf(c.gzBytes), ""], ["output", sizeOf(c.artifactBytes) + if c.makeUs == 0 { ", the source" } else { "" }, ""]] },
-        NumGroup { name: "total", rows: [["time", msOf(total), ""], ["vs fastest", ratioText(hundredths(total, best)), ""]] },
+        NumGroup {
+            name: "size",
+            rows: [
+                ["source gz", sizeOf(c.gzBytes), ""],
+                [
+                    "output",
+                    sizeOf(c.artifactBytes) + if c.makeUs == 0 { ", the source" } else { "" },
+                    "",
+                ],
+            ],
+        },
+        NumGroup {
+            name: "total",
+            rows: [
+                ["time", msOf(total), ""],
+                ["vs fastest", ratioText(hundredths(total, best)), ""],
+            ],
+        },
     ]
 }
 
@@ -567,8 +667,17 @@ fn fullGroups(c: Measure, total: Int64, best: Int64) -> Array<NumGroup> {
 fn frontGroups(c: Measure, total: Int64, best: Int64) -> Array<NumGroup> {
     return [
         NumGroup { name: "build", rows: [["time", buildOf(c.makeUs), "build"]] },
-        NumGroup { name: "run", rows: [["p50", msOf(c.p50Us), "run"], ["peak", memOf(c.peakBytes), ""]] },
-        NumGroup { name: "total", rows: [["time", msOf(total), ""], ["vs fastest", ratioText(hundredths(total, best)), ""]] },
+        NumGroup {
+            name: "run",
+            rows: [["p50", msOf(c.p50Us), "run"], ["peak", memOf(c.peakBytes), ""]],
+        },
+        NumGroup {
+            name: "total",
+            rows: [
+                ["time", msOf(total), ""],
+                ["vs fastest", ratioText(hundredths(total, best)), ""],
+            ],
+        },
     ]
 }
 
@@ -708,7 +817,13 @@ fn sparkOf(program: String) -> Spark {
             i = i + 1
         }
         if at.length > 0 {
-            traces.push(Trace { key: keys[j].copy(), tone: seriesOf(keys[j]).tone.copy(), points: String.join(at, " "), x: x, y: y })
+            traces.push(Trace {
+                key: keys[j].copy(),
+                tone: seriesOf(keys[j]).tone.copy(),
+                points: String.join(at, " "),
+                x: x,
+                y: y,
+            })
         }
         j = j + 1
     }
@@ -722,7 +837,10 @@ fn sparkOf(program: String) -> Spark {
             p50s.push([seriesOf(keys[j]).name, msOf(usAt(series[j], i)), ""])
             j = j + 1
         }
-        let groups: Array<NumGroup> = [NumGroup { name: "built at", rows: [["vyrn", commit, ""]] }, NumGroup { name: "p50", rows: p50s }]
+        let groups: Array<NumGroup> = [
+            NumGroup { name: "built at", rows: [["vyrn", commit, ""]] },
+            NumGroup { name: "p50", rows: p50s },
+        ]
         let mut said: Array<String> = []
         for g in groups {
             for r in g.rows {
@@ -730,7 +848,12 @@ fn sparkOf(program: String) -> Spark {
             }
         }
         let name = files[i].substring(0, files[i].byteLength - 5)
-        pts.push(SparkStep { key: name.copy(), name: name.copy(), say: name + ": " + String.join(said, ", "), groups: groups })
+        pts.push(SparkStep {
+            key: name.copy(),
+            name: name.copy(),
+            say: name + ": " + String.join(said, ", "),
+            groups: groups,
+        })
         i = i + 1
     }
     return Spark {
@@ -769,7 +892,9 @@ export fn benchMachine() -> String {
     let hw = objectAt(env, "    ", "hardware")
     let vyrn = objectAt(env, "    ", "vyrn")
     let wasmtime = objectAt(env, "    ", "wasmtime")
-    return textAt(hw, "      ", "cpu") + ", " + textAt(env, "    ", "os") + ", " + textAt(vyrn, "      ", "version") + ", wasmtime " + textAt(wasmtime, "      ", "version") + ", " + benchDate()
+    return textAt(hw, "      ", "cpu") + ", " + textAt(env, "    ", "os") + ", "
+        + textAt(vyrn, "      ", "version") + ", wasmtime " + textAt(wasmtime, "      ", "version")
+        + ", " + benchDate()
 }
 
 fn benchDate() -> String {
@@ -790,7 +915,11 @@ export fn envRows() -> Array<Array<String>> {
     // No host row: a machine's name is private.
     return [
         ["Operating system", textAt(env, "    ", "os")],
-        ["CPU", textAt(hw, "      ", "cpu") + " (" + scalarAt(hw, "      ", "cores") + " logical cores)"],
+        [
+            "CPU",
+            textAt(hw, "      ", "cpu") + " (" + scalarAt(hw, "      ", "cores")
+                + " logical cores)",
+        ],
         ["Memory", scalarAt(hw, "      ", "ram_gib") + " GiB"],
         ["clang", textAt(env, "    ", "clang")],
         ["rustc", textAt(env, "    ", "rustc")],
@@ -798,8 +927,16 @@ export fn envRows() -> Array<Array<String>> {
         ["bun", textAt(env, "    ", "bun")],
         ["python", textAt(env, "    ", "python")],
         ["vyrn", textAt(vyrn, "      ", "version") + " at " + textAt(vyrn, "      ", "commit")],
-        ["wasmtime", textAt(wasmtime, "      ", "version") + ", sha256 " + textAt(wasmtime, "      ", "lock_sha256")],
-        ["wasm-opt", textAt(wasmOpt, "      ", "version") + ", sha256 " + textAt(wasmOpt, "      ", "lock_sha256")],
+        [
+            "wasmtime",
+            textAt(wasmtime, "      ", "version") + ", sha256 "
+                + textAt(wasmtime, "      ", "lock_sha256"),
+        ],
+        [
+            "wasm-opt",
+            textAt(wasmOpt, "      ", "version") + ", sha256 "
+                + textAt(wasmOpt, "      ", "lock_sha256"),
+        ],
         ["C flags", textAt(flags, "      ", "c")],
         ["Rust flags", textAt(flags, "      ", "rust")],
         ["JavaScript on node", textAt(flags, "      ", "js")],
@@ -1045,13 +1182,25 @@ test "a lane's accessible name carries every number its readout shows" {
 
 test "every row points at the program behind it" {
     for p in programs() {
-        assertEq(srcHref(p.key, "c"), "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/c/" + p.key + ".c")
-        assertEq(srcHref(p.key, "rust"), "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/rust/" + p.key + ".rs")
-        assertEq(srcHref(p.key, "js"), "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/js/" + p.key + ".js")
+        assertEq(
+            srcHref(p.key, "c"),
+            "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/c/" + p.key + ".c",
+        )
+        assertEq(
+            srcHref(p.key, "rust"),
+            "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/rust/" + p.key + ".rs",
+        )
+        assertEq(
+            srcHref(p.key, "js"),
+            "https://github.com/vyrn-lang/vyrn/blob/main/bench/harness/js/" + p.key + ".js",
+        )
         assertEq(srcHref(p.key, "bun"), srcHref(p.key, "js"))
         assertEq(srcHref(p.key, "vyrn-native"), srcHref(p.key, "vyrn-wasm"))
         assertEq(srcHref(p.key, "vyrn-wasm-opt"), srcHref(p.key, "vyrn-wasm"))
-        assertEq(srcHref(p.key, "vyrn-native"), "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/" + p.key + ".vyrn")
+        assertEq(
+            srcHref(p.key, "vyrn-native"),
+            "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/" + p.key + ".vyrn",
+        )
     }
 }
 
@@ -1079,7 +1228,9 @@ test "a row with nothing to explain explains nothing" {
 }
 
 test "the page names no design record and no internal symbol" {
-    let banned = ["RFC-", "std/", "noalias", "malloc", "sqrt", "()", "Int64", "wasm ", "UTF-8", "V8"]
+    let banned = [
+        "RFC-", "std/", "noalias", "malloc", "sqrt", "()", "Int64", "wasm ", "UTF-8", "V8",
+    ]
     for row in listed() {
         for word in banned {
             assert(!row.cause.contains(word))
@@ -1189,4 +1340,5 @@ test "no lane's bar or total crosses into the memory column" {
         assert(widest >= 1)
     }
 }
+
 import { stringFromBytes } from "std/text"

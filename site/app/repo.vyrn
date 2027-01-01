@@ -1,5 +1,8 @@
 import { repoFacts } from "./facts"
-import { exampleCount as genExamples, stdCount as genStd, stdModules as genModules, releaseTag as genTag, releaseDate as genDate } from repoFacts("../../examples", "../../std", "../release.txt")
+import {
+    exampleCount as genExamples, stdCount as genStd, stdModules as genModules, releaseTag as genTag,
+    releaseDate as genDate,
+} from repoFacts("../../examples", "../../std", "../release.txt")
 import { ghBlob, ghRelease } from "./github"
 import { Release, releaseRows } from "./history"
 import { assert, assertEq } from "std/assert"
@@ -78,7 +81,9 @@ test "the module list is as long as the module count" {
 test "the baked release is a tag, a date, and a rule about the suffix" {
     if hasRelease() {
         assertEq(releaseUrl(), "https://github.com/vyrn-lang/vyrn/releases/tag/" + releaseTag())
-        assert(releaseUrl().byteLength > "https://github.com/vyrn-lang/vyrn/releases/tag/".byteLength)
+        assert(
+            releaseUrl().byteLength > "https://github.com/vyrn-lang/vyrn/releases/tag/".byteLength,
+        )
         assert(releaseDate().byteLength == 10)
         assertEq(releasePre(), releaseTag().contains("-"))
     } else {

@@ -1,4 +1,4 @@
-//! The six `std/codecs` functions, pinned over the surface where two codecs can
+//! The six `std/encoding` functions, pinned over the surface where two codecs can
 //! differ. The corpus program prints one line per answer and the
 //! test pins the SHA-256 of the transcript; spot pins give a failure a readable
 //! neighbour. The corpus generator is deterministic, so a digest replaces a
@@ -235,7 +235,7 @@ fn decoder_corpus() -> Vec<String> {
 
 /// The corpus program's preamble. `dump` renders a payload as hex without
 /// calling `hexEncode`, so the report does not depend on the code under test.
-const PREAMBLE: &str = r#"import { base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode } from "std/codecs"
+const PREAMBLE: &str = r#"import { base64Decode, base64Encode, hexDecode, hexEncode, urlDecode, urlEncode } from "std/encoding"
 import { stringFromBytes } from "std/text"
 
 fn nib(n: UInt8) -> UInt8 {
@@ -392,17 +392,17 @@ fn the_codec_builtins_answer_exactly_this_over_the_whole_surface() {
 
 /// Reaches `std/json` by injection (`toJson`), `std/text` both injected and
 /// imported (`decodeUtf8`), `std/strings` by its `impl String` (`charCount`,
-/// `contains`), and `std/codecs` by plain import. The user declares names those modules hold privately or
+/// `contains`), and `std/encoding` by plain import. The user declares names those modules hold privately or
 /// export; injection keeps them apart with the `$` prefix, a plain import with
 /// name-privacy renaming.
 #[test]
 fn four_runtime_modules_link_at_once_and_the_users_names_win() {
-    let src = r#"import { hexEncode } from "std/codecs"
+    let src = r#"import { hexEncode } from "std/encoding"
 import { decodeUtf8 } from "std/text"
 
 type Point = { x: Int64, y: Int64 }
 
-/// Every name `std/codecs` declares privately, plus one from `std/text`.
+/// Every name `std/encoding` declares privately, plus one from `std/text`.
 /// All of them must mean THESE functions here.
 fn hexDigit(n: Int64) -> Int64 {
     return n + 1000

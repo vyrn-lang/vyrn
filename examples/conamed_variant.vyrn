@@ -1,5 +1,5 @@
 // A type and another module's variant may share a name where no module sees both:
-// `m.get` links `Key` of std/keys, and std/html has a variant `Key`.
+// `m.get` links `Key` of std/map/known-keys, and std/html has a variant `Key`.
 
 import { print } from "std/io"
 import { el, toHtmlString, text } from "std/html"

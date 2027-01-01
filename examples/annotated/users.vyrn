@@ -2,7 +2,10 @@ import { Access, Method, Query, Route, Get, Post, Anyone, Role } from "./route_g
 
 /// Lists the users whose name holds `text`.
 @Route { path: "/users", method: Get, access: Anyone, tags: ["users", "search"] }
-export fn findUsers(@Query { name: "q", fallback: None } text: String, @Query { name: "max", fallback: Some(20) } limit: Int64) -> Array<String> {
+export fn findUsers(
+    @Query { name: "q", fallback: None } text: String,
+    @Query { name: "max", fallback: Some(20) } limit: Int64,
+) -> Array<String> {
     return []
 }
 

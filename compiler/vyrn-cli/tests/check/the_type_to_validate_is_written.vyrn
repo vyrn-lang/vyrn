@@ -1,0 +1,11 @@
+// A type parameter names no rules, so the generic function is refused.
+type Seats = { count: Int64 where value > 0 }
+
+fn checked<T>(v: T) -> Validation<T> {
+    return validate<T>(v)
+}
+
+fn main() -> Int64 {
+    let v = checked<Seats>(Seats { count: 1 })
+    return 0
+}

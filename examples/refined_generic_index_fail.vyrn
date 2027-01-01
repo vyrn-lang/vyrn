@@ -3,7 +3,7 @@
 
 import { print } from "std/io"
 
-type Idx = Int64 where value >= 0 && value < 8
+type Idx = Int64 where 0 <= value < 8
 
 fn twice<T: Num>(v: T) -> T {
     return v + v

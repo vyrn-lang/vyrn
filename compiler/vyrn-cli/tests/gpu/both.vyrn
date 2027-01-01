@@ -1,9 +1,9 @@
 /// `Float32` and `Float16` in one kernel.
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 import { print } from "std/io"
-import { float32Bits, float32FromBits } from "std/num"
-import { Float16, Narrow, toFloat16 } from "std/narrow"
+import { float32Bits, float32FromBits } from "std/numbers"
+import { Float16, Narrow, toFloat16 } from "std/narrow-numbers"
 
 /// Rounds a `Float32` of any sign and exponent, and adds in both.
 fn rounded(i: Int64) -> Float16 {

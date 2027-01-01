@@ -1,6 +1,10 @@
 /// The main page: the program beside its heading, the groups of key features, the engines
 /// its charts compare, what comes with the language, and where a reader goes next.
-import type { HomePage, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare, Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack, Door } from "./app/shape"
+import type {
+    HomePage, Feature, Tried, Charted, Try, Written, Played, Step, Marked, Booked, Typed, Bare,
+    Gate, Columns, Odds, Figures, Figure, Board, Lanes, Lane, Parsed, Bit, Browser, Grid, Rack,
+    Door,
+} from "./app/shape"
 
 HomePage {
     opening: "age.vyrn",
@@ -60,11 +64,41 @@ HomePage {
                             played: "seat.vyrn",
                             moves: "owned",
                             steps: [
-                                Step { at: "let t =", printed: 0, tag: "12A", by: "let t =", note: "`main` makes the ticket and owns it." },
-                                Step { at: "print(\"seat", printed: 1, tag: "12A", by: "let t =", note: "`show` reads the ticket. `main` still owns it." },
-                                Step { at: "print(\"\\{t.seat} taken", printed: 2, tag: "12A", by: "print(\"\\{t.seat} taken", note: "`redeem` takes the ticket, and `main` has it no more." },
-                                Step { at: "print(\"\\{self.seat}", printed: 3, tag: "12A", by: "print(\"\\{self.seat}", note: "`redeem` ends, and its ticket is freed there." },
-                                Step { at: "print(\"the end", printed: 4, tag: "", by: "let t =", note: "`main` goes on without it." },
+                                Step {
+                                    at: "let t =",
+                                    printed: 0,
+                                    tag: "12A",
+                                    by: "let t =",
+                                    note: "`main` makes the ticket and owns it.",
+                                },
+                                Step {
+                                    at: "print(\"seat",
+                                    printed: 1,
+                                    tag: "12A",
+                                    by: "let t =",
+                                    note: "`show` reads the ticket. `main` still owns it.",
+                                },
+                                Step {
+                                    at: "print(\"\\{t.seat} taken",
+                                    printed: 2,
+                                    tag: "12A",
+                                    by: "print(\"\\{t.seat} taken",
+                                    note: "`redeem` takes the ticket, and `main` has it no more.",
+                                },
+                                Step {
+                                    at: "print(\"\\{self.seat}",
+                                    printed: 3,
+                                    tag: "12A",
+                                    by: "print(\"\\{self.seat}",
+                                    note: "`redeem` ends, and its ticket is freed there.",
+                                },
+                                Step {
+                                    at: "print(\"the end",
+                                    printed: 4,
+                                    tag: "",
+                                    by: "let t =",
+                                    note: "`main` goes on without it.",
+                                },
                             ],
                         },
                         note: "",
@@ -97,13 +131,24 @@ HomePage {
                         label: "Every case",
                         code: Written { written: "shapes.vyrn" },
                         note: "Each shape has its line in `match`.",
-                        drawing: Figures { figures: [Figure { kind: "circle", says: "circle of radius 2" }, Figure { kind: "square", says: "square of side 3" }] },
+                        drawing: Figures {
+                            figures: [
+                                Figure { kind: "circle", says: "circle of radius 2" },
+                                Figure { kind: "square", says: "square of side 3" },
+                            ],
+                        },
                     },
                     Try {
                         label: "A new case",
                         code: Written { written: "line.vyrn" },
                         note: "`Shape` gains a line, and `match` lacks it.",
-                        drawing: Figures { figures: [Figure { kind: "circle", says: "circle of radius 2" }, Figure { kind: "square", says: "square of side 3" }, Figure { kind: "line", says: "" }] },
+                        drawing: Figures {
+                            figures: [
+                                Figure { kind: "circle", says: "circle of radius 2" },
+                                Figure { kind: "square", says: "square of side 3" },
+                                Figure { kind: "line", says: "" },
+                            ],
+                        },
                     },
                 ],
             },
@@ -126,19 +171,37 @@ HomePage {
                         label: "Pure",
                         code: Written { written: "double.vyrn" },
                         note: "`double` only computes.",
-                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random", "process"], lit: [] },
+                        drawing: Board {
+                            effects: [
+                                "alloc", "write-output", "read-input", "fs-read", "fs-write",
+                                "socket", "clock", "random", "process",
+                            ],
+                            lit: [],
+                        },
                     },
                     Try {
                         label: "Prints",
                         code: Written { written: "noisy.vyrn" },
                         note: "The same clause with a `print` inside does not compile.",
-                        drawing: Board { effects: ["alloc", "write-output", "read-input", "fs-read", "fs-write", "socket", "clock", "random", "process"], lit: ["write-output"] },
+                        drawing: Board {
+                            effects: [
+                                "alloc", "write-output", "read-input", "fs-read", "fs-write",
+                                "socket", "clock", "random", "process",
+                            ],
+                            lit: ["write-output"],
+                        },
                     },
                     Try {
                         label: "On every core",
                         code: Written { written: "squares.vyrn" },
-                        note: "`parMap` runs a function on all CPU threads.",
-                        drawing: Lanes { lanes: [Lane { name: "thread 1", gets: "1", gives: "1" }, Lane { name: "thread 2", gets: "2", gives: "4" }, Lane { name: "thread 3", gets: "3", gives: "9" }] },
+                        note: "`parallelMap` runs a function on all CPU threads.",
+                        drawing: Lanes {
+                            lanes: [
+                                Lane { name: "thread 1", gets: "1", gives: "1" },
+                                Lane { name: "thread 2", gets: "2", gives: "4" },
+                                Lane { name: "thread 3", gets: "3", gives: "9" },
+                            ],
+                        },
                     },
                 ],
             },
@@ -161,25 +224,56 @@ HomePage {
                         label: "Your own",
                         code: Written { written: "ledger.vyrn" },
                         note: "An amount is a number, and `lots` is not.",
-                        drawing: Parsed { bits: [Bit { text: "pay", name: "word", tone: "plain" }, Bit { text: "rent", name: "account", tone: "good" }, Bit { text: "1200", name: "amount", tone: "good" }, Bit { text: "pay", name: "word", tone: "plain" }, Bit { text: "power", name: "account", tone: "good" }, Bit { text: "lots", name: "amount?", tone: "bad" }] },
+                        drawing: Parsed {
+                            bits: [
+                                Bit { text: "pay", name: "word", tone: "plain" },
+                                Bit { text: "rent", name: "account", tone: "good" },
+                                Bit { text: "1200", name: "amount", tone: "good" },
+                                Bit { text: "pay", name: "word", tone: "plain" },
+                                Bit { text: "power", name: "account", tone: "good" },
+                                Bit { text: "lots", name: "amount?", tone: "bad" },
+                            ],
+                        },
                     },
                     Try {
                         label: "Its grammar",
                         code: Written { written: "ledger.syntax" },
                         note: "This file is the whole language. The parser and its types are generated from it.",
-                        drawing: Parsed { bits: [Bit { text: "'pay'", name: "word", tone: "plain" }, Bit { text: "[a-z]+", name: "account", tone: "good" }, Bit { text: "[0-9]+", name: "amount", tone: "good" }] },
+                        drawing: Parsed {
+                            bits: [
+                                Bit { text: "'pay'", name: "word", tone: "plain" },
+                                Bit { text: "[a-z]+", name: "account", tone: "good" },
+                                Bit { text: "[0-9]+", name: "amount", tone: "good" },
+                            ],
+                        },
                     },
                     Try {
                         label: "Regular expressions",
                         code: Written { written: "slug.vyrn" },
                         note: "A pattern is compiled with the program, and a `]` is missing here.",
-                        drawing: Parsed { bits: [Bit { text: "[a-z]+", name: "letters", tone: "good" }, Bit { text: "(-", name: "group", tone: "plain" }, Bit { text: "[a-z+)*", name: "no ]", tone: "bad" }] },
+                        drawing: Parsed {
+                            bits: [
+                                Bit { text: "[a-z]+", name: "letters", tone: "good" },
+                                Bit { text: "(-", name: "group", tone: "plain" },
+                                Bit { text: "[a-z+)*", name: "no ]", tone: "bad" },
+                            ],
+                        },
                     },
                     Try {
                         label: "SQL",
                         code: Written { written: "query.vyrn" },
                         note: "The name travels beside the query, never as a part of its text.",
-                        drawing: Parsed { bits: [Bit { text: "SELECT seat FROM tickets WHERE name =", name: "text", tone: "plain" }, Bit { text: "?", name: "place", tone: "good" }, Bit { text: "x' OR 1 = 1", name: "value", tone: "good" }] },
+                        drawing: Parsed {
+                            bits: [
+                                Bit {
+                                    text: "SELECT seat FROM tickets WHERE name =",
+                                    name: "text",
+                                    tone: "plain",
+                                },
+                                Bit { text: "?", name: "place", tone: "good" },
+                                Bit { text: "x' OR 1 = 1", name: "value", tone: "good" },
+                            ],
+                        },
                     },
                 ],
             },
@@ -224,9 +318,27 @@ HomePage {
                             played: "largest.vyrn",
                             moves: "watched",
                             steps: [
-                                Step { at: "if x > best", printed: 0, tag: "x = -3, best = 0", by: "if x > best", note: "The program stops here. -3 is not above 0." },
-                                Step { at: "if x > best", printed: 0, tag: "x = -7, best = 0", by: "if x > best", note: "The next turn of the loop. -7 is not above 0 either." },
-                                Step { at: "return best", printed: 0, tag: "best = 0", by: "return best", note: "0 is not in the array: `best` has to start at `xs[0]`." },
+                                Step {
+                                    at: "if x > best",
+                                    printed: 0,
+                                    tag: "x = -3, best = 0",
+                                    by: "if x > best",
+                                    note: "The program stops here. -3 is not above 0.",
+                                },
+                                Step {
+                                    at: "if x > best",
+                                    printed: 0,
+                                    tag: "x = -7, best = 0",
+                                    by: "if x > best",
+                                    note: "The next turn of the loop. -7 is not above 0 either.",
+                                },
+                                Step {
+                                    at: "return best",
+                                    printed: 0,
+                                    tag: "best = 0",
+                                    by: "return best",
+                                    note: "0 is not in the array: `best` has to start at `xs[0]`.",
+                                },
                             ],
                         },
                         note: "",
@@ -240,7 +352,10 @@ HomePage {
                     },
                     Try {
                         label: "Tests",
-                        code: Typed { typed: "$ vyrn test site/guide/tests.vyrn", program: "tests" },
+                        code: Typed {
+                            typed: "$ vyrn test site/guide/tests.vyrn",
+                            program: "tests",
+                        },
                         note: "A test stands beside the code it covers.",
                         drawing: Bare {},
                     },
@@ -272,12 +387,19 @@ HomePage {
                         label: "Web server",
                         code: Booked { booked: "webhello" },
                         note: "`vyrn serve` calls `handle` for each request.",
-                        drawing: Browser { address: "localhost:8080/greet/ada", body: "hello, ada" },
+                        drawing: Browser {
+                            address: "localhost:8080/greet/ada",
+                            body: "hello, ada",
+                        },
                     },
                 ],
             },
             items: [
-                Door { label: "Native and WebAssembly", text: "", path: "/tooling/commands#output" },
+                Door {
+                    label: "Native and WebAssembly",
+                    text: "",
+                    path: "/tooling/commands#output",
+                },
                 Door { label: "GPU", text: "", path: "/guide/gpu" },
                 Door { label: "C libraries", text: "", path: "/tooling/projects#c" },
                 Door { label: "Server and browser", text: "", path: "/web/api" },
@@ -290,17 +412,49 @@ HomePage {
         Rack {
             heading: "Standard library",
             items: [
-                Door { label: "Web", text: "Servers, routes, WebSockets and HTML.", path: "/web/server" },
-                Door { label: "APIs", text: "RPC, REST, GraphQL and OpenAPI from one module.", path: "/web/api" },
-                Door { label: "User interfaces", text: "Forms, menus, tables, diffs and file trees.", path: "/vyx" },
-                Door { label: "Data", text: "JSON, dates, decimals, maps, queues and heaps.", path: "/guide/collections" },
-                Door { label: "Security", text: "Password hashes, ids and tokens.", path: "/howto/passwords" },
+                Door {
+                    label: "Web",
+                    text: "Servers, routes, WebSockets and HTML.",
+                    path: "/web/server",
+                },
+                Door {
+                    label: "APIs",
+                    text: "RPC, REST, GraphQL and OpenAPI from one module.",
+                    path: "/web/api",
+                },
+                Door {
+                    label: "User interfaces",
+                    text: "Forms, menus, tables, diffs and file trees.",
+                    path: "/vyx",
+                },
+                Door {
+                    label: "Data",
+                    text: "JSON, dates, decimals, maps, queues and heaps.",
+                    path: "/guide/collections",
+                },
+                Door {
+                    label: "Security",
+                    text: "Password hashes, ids and tokens.",
+                    path: "/howto/passwords",
+                },
             ],
         },
     ],
     doors: [
-        Door { label: "Guide", text: "The language from the first program on, one short chapter at a time.", path: "/guide" },
-        Door { label: "How-to", text: "Programs to copy: sort records, read files, call a server.", path: "/howto" },
-        Door { label: "Reference", text: "Every module of the standard library and every name it exports.", path: "/docs" },
+        Door {
+            label: "Guide",
+            text: "The language from the first program on, one short chapter at a time.",
+            path: "/guide",
+        },
+        Door {
+            label: "How-to",
+            text: "Programs to copy: sort records, read files, call a server.",
+            path: "/howto",
+        },
+        Door {
+            label: "Reference",
+            text: "Every module of the standard library and every name it exports.",
+            path: "/docs",
+        },
     ],
 }

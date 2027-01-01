@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { Group, sleep } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {

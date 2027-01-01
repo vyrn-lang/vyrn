@@ -8,7 +8,7 @@ protocol Owned {
 
 type Ring = {
     label: String,
-    slots: Array<Int64>
+    slots: Array<Int64>,
 }
 
 impl Owned for Ring {
@@ -22,7 +22,7 @@ impl Owned for Ring {
 }
 
 type Tally = {
-    total: Int64
+    total: Int64,
 }
 
 impl Owned for Tally {

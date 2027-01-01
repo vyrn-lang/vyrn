@@ -1,4 +1,4 @@
-import { join } from "std/code"
+import { join } from "std/generator/code"
 
 export gen fn csv(t: TypeCode, iface: ModuleInterface) -> Code {
     let mut titles: Array<String> = []

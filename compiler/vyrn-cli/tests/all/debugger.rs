@@ -322,7 +322,7 @@ raw: Array<UInt8> = [1, 2]
     assert_eq!(d.go("continue"), "exit 0");
 }
 
-const STEPS: &str = r#"import { Duration } from "std/duration"
+const STEPS: &str = r#"import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 fn fact(n: Int64) -> Int64 {
@@ -378,7 +378,7 @@ fn steps_go_into_calls_over_them_and_out() {
     assert_eq!(d.go("continue"), "exit 0");
 }
 
-const WAITS: &str = r#"import { Duration } from "std/duration"
+const WAITS: &str = r#"import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 import { print } from "std/io"
 
@@ -536,7 +536,7 @@ fn a_program_that_never_ends_pauses_and_takes_a_breakpoint() {
 
 #[test]
 fn a_server_stops_in_the_request_a_breakpoint_is_set_for() {
-    let source = r#"import { Request, Response } from "std/message"
+    let source = r#"import { Request, Response } from "std/http"
 
 let mut hits = 0
 

@@ -6,7 +6,7 @@ type Method = "GET" | "POST"
 
 type Circle = { kind: "circle", r: Int64 }
 
-type Reply = { status: 200 | 404 | -1, cached: Option < true > }
+type Reply = { status: 200 | 404 | -1, cached: Option<true> }
 
 fn asks(m: Method) -> Bool {
     return m == "GET"
@@ -38,7 +38,7 @@ fn main() -> Int64 {
             Valid(v) => print(v.r),
             Invalid(issues) => {
                 for i in issues {
-                    print("\{i.path}: \{i.message}")
+                    print("\{i.path}: \{i.message()}")
                 }
             }
         }

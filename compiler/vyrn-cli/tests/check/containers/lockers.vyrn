@@ -1,7 +1,7 @@
 // Containers whose clauses callers in another module read: a shelf's map is
 // a public field, a locker's a private one behind a public predicate.
 
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 /// A shelf: its map is public, so its clauses name it.
 export type Shelf<V> = { export items: Map<Int64, V> }

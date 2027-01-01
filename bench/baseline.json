@@ -299,7 +299,7 @@
       "iters": 128
     },
     {
-      "name": "std/slots insert/set/get/get/remove, 1000 times",
+      "name": "std/collections/slots insert/set/get/get/remove, 1000 times",
       "minNs": 131326,
       "medianNs": 134218,
       "meanNs": 134412,
@@ -307,7 +307,7 @@
       "iters": 8
     },
     {
-      "name": "std/slots build and release, 1000 containers of 16",
+      "name": "std/collections/slots build and release, 1000 containers of 16",
       "minNs": 695693,
       "medianNs": 701048,
       "meanNs": 702173,

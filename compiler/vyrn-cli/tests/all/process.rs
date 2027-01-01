@@ -74,7 +74,7 @@ fn a_cancelled_command_lets_go_of_what_its_children_hold() {
     let dir = scratch("letsgo");
     let src = r#"import { print } from "std/io"
 import { Command, runCommand } from "std/process"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, timeout } from "std/task"
 
 fn main() -> Int64 {
@@ -116,8 +116,8 @@ fn an_exit_in_a_request_ends_the_server() {
     let dir = scratch("exits");
     let src = r#"import { print } from "std/io"
 import { exit } from "std/process"
-import { Request, Response } from "std/message"
-import { Listen, serve } from "std/serve"
+import { Request, Response } from "std/http"
+import { Listen, serve } from "std/web/server"
 
 fn handle(req: Request) -> Response {
     let xs = [1]

@@ -19,7 +19,7 @@ _Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
 
 /* A text of the module as C takes one: in `small`, 256 bytes, where it fits,
    else in a block `vyrn_drop_text` frees; NULL where there is no memory for
-   it. The byte before the text says which it is. `std/c` checked that it holds
+   it. The byte before the text says which it is. `std/runtime/c` checked that it holds
    no NUL. */
 VYRN_UNUSED static const char* vyrn_text(const unsigned char* p, uint64_t n, char* small) {
     char* to = n < 255 ? small : malloc(n + 2);

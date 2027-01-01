@@ -3,16 +3,16 @@
 /// `now()` and `monotonic()` are host effects, so generators and comptime code
 /// cannot call them; the parity harness fixes the clock with `VYRN_FIXED_TIME`.
 /// Everything else is pure. The calendar is the Gregorian one, before 1582
-/// too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
+/// too, and it reads UTC: `std/time/zone` gives the clocks of a time zone. No locale.
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { assertEq } from "std/assert"
 import { floorDiv, floorMod } from "std/math"
 
 /// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
 /// million days either way, as in JavaScript. A distinct type, so a timestamp
 /// does not mix with a plain count.
-export type Instant = Int64 where value >= -8640000000000000 && value <= 8640000000000000
+export type Instant = Int64 where -8640000000000000 <= value <= 8640000000000000
 
 /// A calendar date.
 export type Civil = { export year: Int64, export month: Int64, export day: Int64 }
@@ -345,7 +345,7 @@ export fn parseDate(s: String) -> Option<Civil> {
 
 /// The wall-clock time `YYYY-MM-DDTHH:MM` that `s` writes, with `:SS` and
 /// `.mmm` if it has them, and no zone: what `<input type="datetime-local">`
-/// sends. A `Zone` of `std/zone` gives its instant.
+/// sends. A `Zone` of `std/time/zone` gives its instant.
 export fn parseDateTime(s: String) -> Option<DateTime> {
     let mut c = Cursor { text: s.copy(), at: 0, ok: true }
     let date = dateAt(c)

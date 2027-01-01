@@ -1,6 +1,6 @@
-// `std/slots`. The run ends in the dead-handle trap on purpose.
+// `std/collections/slots`. The run ends in the dead-handle trap on purpose.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 type Person = { name: String, age: Int64 }

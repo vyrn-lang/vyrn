@@ -5,7 +5,7 @@
 //! ([`crate::ast::Derive`]) where every field implements what the derivation
 //! asks of a field, and where the code that asks may read each field. It is
 //! what `impl P for T {}` writes. A tuple has one by the same rule. An array
-//! and a map have the impl std/builtins writes with a body. An impl the program
+//! and a map have the impl std/types/builtins writes with a body. An impl the program
 //! writes wins.
 //!
 //! None is implied where it might disagree with something written: for a union
@@ -67,7 +67,7 @@ pub(crate) fn of<'a>(protocols: &'a [ProtocolDecl], p: &'a ProtocolDecl) -> Opti
     Some(out)
 }
 
-/// The impl of `protocol` that std/builtins writes with a body for the
+/// The impl of `protocol` that std/types/builtins writes with a body for the
 /// built-in type `ty`: `Eq` for an array of `Eq` elements.
 fn written_home(protocol: &str, ty: &Type) -> Option<&'static ImplBlock> {
     let key = type_key(ty)?;
@@ -166,7 +166,7 @@ pub fn may(base: &Type) -> bool {
 
 impl Implied<'_> {
     /// Whether `ty` implements `protocol`, by an impl the program or
-    /// std/builtins writes or by an implied one, for code in the module
+    /// std/types/builtins writes or by an implied one, for code in the module
     /// `here`. Each implied impl the answer rests on is added to `asks`, which
     /// a `false` leaves with entries that mean nothing.
     pub fn holds(

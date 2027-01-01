@@ -125,7 +125,7 @@ impl Wasi {
     }
 
     /// Returns the index and signature of the call `name` spells, in the table's snake_case or
-    /// in `std/mem`'s lowerCamelCase.
+    /// in `std/runtime/memory`'s lowerCamelCase.
     fn find(&self, name: &str) -> Option<(u32, &'static [RtWord], &'static [RtWord])> {
         let snake = crate::wasi_snake(name);
         let at = crate::WASI_IMPORTS.iter().position(|(n, ..)| *n == snake)?;
@@ -647,7 +647,7 @@ fn compile_linked(
     }
     base.seed = cx.caches.into_inner();
     (base.sigs, base.globals, base.aliasing, base.gappend) = (sigs, globals, aliasing, gappend);
-    // Every allocation and release a lowering writes goes where `std/places` sends it
+    // Every allocation and release a lowering writes goes where `std/allocators` sends it
     // ([`Fn_::placed_sig`]).
     if let [Some(new), Some(free)] = [PLACES_ALLOCATE, PLACES_RELEASE].map(|f| base.sigs.get(f)) {
         (base.rt.fns.malloc, base.rt.fns.free) = (new.index, free.index);
@@ -2239,7 +2239,7 @@ fn emit_here<'p>(
 /// What every body's emitter reads and none writes: the program's tables and the indices and
 /// addresses fixed before the first body.
 struct Base<'a> {
-    /// The width of an address, as `std/mem` declares it.
+    /// The width of an address, as `std/runtime/memory` declares it.
     width: Width,
     program: &'a Program,
     types: &'a HashMap<String, TypeDecl>,
@@ -2247,8 +2247,8 @@ struct Base<'a> {
     /// [`vyrn_lower::check::Mode::Count`]; `None` in every other build.
     oracle: Option<Oracle>,
     sigs: HashMap<String, Sig>,
-    /// The function `std/par`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
-    /// `std/turns`.
+    /// The function `std/parallel`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
+    /// `std/parallel/turns`.
     turns_run: Option<u32>,
     /// Which loops a device's lanes may run.
     /// Found for the first `parallel` loop, because it reads the body of every function.
@@ -2298,7 +2298,7 @@ struct Base<'a> {
     /// The functions [`gen_reach`] leaves out of the module. A call to one
     /// refuses at its own site, naming it.
     skipped: std::collections::HashSet<String>,
-    /// The `std/mem` intrinsics by linked name: the primitive [`mem_ins`] lowers, and the
+    /// The `std/runtime/memory` intrinsics by linked name: the primitive [`mem_ins`] lowers, and the
     /// declaration that states its types.
     mem: HashMap<&'a str, (&'a str, &'a Function)>,
     /// The program's analysis: the release steps placed per function, the `Owned` table they
@@ -2330,16 +2330,16 @@ struct Base<'a> {
 /// later calls `__vyrn_wake` with that id (`std/task`'s run queue).
 pub const WAIT_IMPORTS: &str = "vyrn_wait";
 
-/// The import module of the host's worker instances (`std/par`).
+/// The import module of the host's worker instances (`std/parallel`).
 pub const PAR_IMPORTS: &str = "vyrn_par";
 
-/// The exports of `std/par` a host calls for a job on a worker: `room(size) -> at` empties the
+/// The exports of `std/parallel` a host calls for a job on a worker: `room(size) -> at` empties the
 /// heap and returns where the job's image goes, `run(at, by) -> at` runs it, `by` being the
 /// distance the image travelled, and returns where its result's image starts, and `end() -> at`
 /// says where that ends.
 pub const PAR_EXPORTS: [&str; 3] = ["parRoom", "parRun", "parEnd"];
 
-/// Each host function `std/par` declares, which is its field in [`PAR_IMPORTS`]: how many
+/// Each host function `std/parallel` declares, which is its field in [`PAR_IMPORTS`]: how many
 /// workers there are, start a job, join it and take its result.
 pub const PAR_HOST: [&str; 6] = [
     "hostWorkers",
@@ -2355,14 +2355,14 @@ pub const PAR_HOST: [&str; 6] = [
 pub const TURNS_EXPORT: &str = "__vyrn_turns";
 
 /// What a device's host is asked to do: the second word of the table a library's
-/// `fn(Array<Int64>) -> Bool` gets (`std/kernels`, `Work`).
+/// `fn(Array<Int64>) -> Bool` gets (`std/gpu/kernels`, `Work`).
 #[derive(Clone, Copy)]
 enum Asked {
     Run,
     Send,
     Home,
     Drop,
-    /// For a text that says why it did not run (`std/turns`, `textOf`).
+    /// For a text that says why it did not run (`std/parallel/turns`, `textOf`).
     Why,
 }
 
@@ -2796,7 +2796,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// The index of `std/places`' function `name`.
+    /// The index of `std/allocators`' function `name`.
     fn places(&self, name: &str) -> Result<u32, String> {
         match self.sigs.get(name) {
             Some(sig) => Ok(sig.index),
@@ -3261,8 +3261,8 @@ struct PartAt {
     ty: Type,
 }
 
-/// The wasm one `std/mem` primitive lowers to: the instructions under its arguments, then the
-/// ones after them. `None` for a name with no row. `std/mem.vyrn` declares the types
+/// The wasm one `std/runtime/memory` primitive lowers to: the instructions under its arguments, then the
+/// ones after them. `None` for a name with no row. `std/runtime/memory.vyrn` declares the types
 /// ([`Cx::mem`]); `every_mem_declaration_has_a_row` holds the two lists together.
 ///
 /// A host import is one `call` of its [`crate::WASI_IMPORTS`] row. The `vyrn_gen` pair exists
@@ -5604,7 +5604,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
-    /// `std/inline`'s `concat(x, y)`: a slot of its own holding the elements of `x`, then those
+    /// `std/arrays/fixed`'s `concat(x, y)`: a slot of its own holding the elements of `x`, then those
     /// of `y`. Both operands are consumed, so their bytes move and neither is released.
     fn concat(
         &mut self,
@@ -6398,7 +6398,7 @@ impl<'p> Fn_<'_, 'p> {
     /// A `=~` pattern's DFA in the data segment: `(table, accept, start)`. Interned at the use
     /// site; [`Module::data`] shares identical bytes, so no pre-pass is needed.
     ///
-    /// ponytail: a full 256-wide `u32` table is 1 KB per state (`twdemo`'s `Tw`: 781 states,
+    /// ponytail: a full 256-wide `u32` table is 1 KB per state (`twdemo`'s `UtilityClasses`: 781 states,
     /// 799,744 bytes). Byte equivalence classes would cut it if size matters.
     fn regex_dfa(
         &mut self,
@@ -6942,7 +6942,7 @@ impl<'p> Fn_<'_, 'p> {
             .ins(&Instruction::LocalGet(buf));
     }
 
-    /// Formats the float on the stack with `std/num`'s formatter for its width, leaving a
+    /// Formats the float on the stack with `std/numbers`'s formatter for its width, leaving a
     /// String. `print` and `@str` both use it.
     fn f64_str(&mut self, b: &mut Frame, ty: &Type, line: usize) -> Result<(), String> {
         let f = match ty {
@@ -6950,9 +6950,12 @@ impl<'p> Fn_<'_, 'p> {
             _ => vyrn_frontend::loader::F64_STR,
         };
         let Some(sig) = self.cx.sigs.get(f) else {
-            // `std/num` is injected wherever `print` or `@str` appears; this is a build with no
+            // `std/numbers` is injected wherever `print` or `@str` appears; this is a build with no
             // std root.
-            return unsupported("formatting a `Float64` with no `std/num` in the link", line);
+            return unsupported(
+                "formatting a `Float64` with no `std/numbers` in the link",
+                line,
+            );
         };
         b.ins(&Instruction::Call(sig.index));
         Ok(())
@@ -7070,7 +7073,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(())
     }
 
-    /// Emits a `std/mem` primitive from a core row, by [`mem_ins`]'s table.
+    /// Emits a `std/runtime/memory` primitive from a core row, by [`mem_ins`]'s table.
     #[allow(clippy::too_many_arguments)]
     fn core_mem(
         &mut self,
@@ -7094,10 +7097,13 @@ impl<'p> Fn_<'_, 'p> {
             };
         }
         let Some((under, after)) = mem_ins(self.cx, prim) else {
-            return unsupported(&format!("the `std/mem` primitive `{prim}`"), line);
+            return unsupported(
+                &format!("the `std/runtime/memory` primitive `{prim}`"),
+                line,
+            );
         };
         if args.len() != decl.params.len() {
-            return internal(&format!("`std/mem.{prim}` at this arity"), line);
+            return internal(&format!("`std/runtime/memory.{prim}` at this arity"), line);
         }
         for i in &under {
             b.ins(i);
@@ -12579,9 +12585,9 @@ struct Rt {
     /// The runtime functions, which call sites read through `Deref`.
     fns: Fns,
     /// `wasi_snapshot_preview1.proc_exit`, so a lowering outside `runtime` can end the
-    /// process: `std/mem`'s `trap` primitive is a write to descriptor 2 and this call.
+    /// process: `std/runtime/memory`'s `trap` primitive is a write to descriptor 2 and this call.
     proc_exit: u32,
-    /// The host-import table, so [`mem_ins`] can lower a `std/mem` import to its `call`.
+    /// The host-import table, so [`mem_ins`] can lower a `std/runtime/memory` import to its `call`.
     wasi: Wasi,
     /// The address of the UTF-8 DFA table `utf8Valid` walks, interned by
     /// `runtime`; every caller passes it as the third argument.
@@ -12638,7 +12644,7 @@ const LIT: u32 = 8;
 /// How many `region` scopes may be open at once; the language owns the number.
 use vyrn_frontend::trap::REGION_MAX;
 
-/// The offset of a word of `std/runtime` or `std/places` that the emitter reads or writes
+/// The offset of a word of `std/runtime` or `std/allocators` that the emitter reads or writes
 /// too, by the field the `intrinsic type` there states.
 fn part(path: &str, w: Width) -> u32 {
     let (at, _) = vyrn_frontend::layout::header_part(path, w).expect("a field std states");
@@ -15096,8 +15102,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         })
     }
 
-    /// `std/par`'s blocks: `blockFor(like)` is a fresh block with room for the
-    /// value `like` may hold, `blockPut(at, x)`, which is `std/places`' `moveInto` too,
+    /// `std/parallel`'s blocks: `blockFor(like)` is a fresh block with room for the
+    /// value `like` may hold, `blockPut(at, x)`, which is `std/allocators`' `moveInto` too,
     /// moves `x` into one, and `blockMoved(at, by)` is the value of the block at `at`, which
     /// another instance filled at `at - by` and whose every block lies `by` bytes past the
     /// address it names. The value owns its blocks; the one at `at` is freed.
@@ -15117,7 +15123,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             for i in 0..2 {
                 self.core_arg(m, b, callee, args, i, Some(&addr), line)?;
             }
-            // No image starts turns in a program that does not link `std/turns`.
+            // No image starts turns in a program that does not link `std/parallel/turns`.
             b.ins(&match self.cx.turns_run {
                 Some(run) => Instruction::Call(run),
                 None => Instruction::Unreachable,
@@ -15197,7 +15203,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.core_read(m, b, &place, line).map(drop)
     }
 
-    /// `std/kernels`' operations on an array `xs` a device holds. One whose elements are on the
+    /// `std/gpu/kernels`' operations on an array `xs` a device holds. One whose elements are on the
     /// device alone is away: its length is 0 and its capacity the count below zero ([`arr_count`]).
     /// So an index of it fails its check, and nothing else asks where an array is.
     ///
@@ -15463,7 +15469,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// `device`: an array is known by where it is.
     ///
     /// A memory with no number has no array on a device, so only a [`Asked::Send`] asks for one.
-    /// It is the memory of a thread of `std/par` that ran no kernel.
+    /// It is the memory of a thread of `std/parallel` that ran no kernel.
     fn ask(
         &mut self,
         b: &mut Frame,
@@ -15864,7 +15870,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         line: usize,
     ) -> Result<Type, String> {
         let body = self.body();
-        // A `std/mem` intrinsic is its instructions, never a call; [`mem_ins`] holds the table.
+        // A `std/runtime/memory` intrinsic is its instructions, never a call; [`mem_ins`] holds the table.
         if let Some(&(prim, decl)) = self.cx.mem.get(callee) {
             return self.core_mem(m, b, prim, decl, args, ret, line);
         }
@@ -16242,7 +16248,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         })
     }
 
-    /// `sig`, the signature of `callee`, or that of `std/places`' function in its stead: in a
+    /// `sig`, the signature of `callee`, or that of `std/allocators`' function in its stead: in a
     /// program that links the module, the runtime's `malloc` and `free` are the heap under its
     /// `allocate` and `release`, which alone call them. So does a runtime function whose block
     /// outlives every region ([`HEAP_KEEPERS`]).
@@ -16855,7 +16861,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Emits a region with an `else`: `then`, and `els` where the region's memory runs out in
-    /// it. `std/places` throws the region's buffer then, out of every function on the way here.
+    /// it. `std/allocators` throws the region's buffer then, out of every function on the way here.
     ///
     /// ```text
     /// block $done
@@ -18879,7 +18885,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// The signature this walk calls a [`Callee::Fn`] through; `None` for a callee whose
     /// emission is more than a `call`. `Cx::sigs` holds only the functions this module defines,
-    /// without generics, higher-order shells and `std/mem` declarations.
+    /// without generics, higher-order shells and `std/runtime/memory` declarations.
     fn core_sig(
         &self,
         callee: &str,
@@ -19264,7 +19270,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.coerce(m, b, &got, want, line)
     }
 
-    /// The result of a `std/mem` primitive call; `None` for another callee or an arity the
+    /// The result of a `std/runtime/memory` primitive call; `None` for another callee or an arity the
     /// table does not state.
     fn core_mem_ty(&self, callee: &str, args: usize) -> Option<Type> {
         let &(prim, decl) = self.cx.mem.get(callee)?;
@@ -19671,7 +19677,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 matches!(args.as_slice(), [(Arg::Val(Val::Name(n)), _)]
                                 if matches!(self.cx.repr(&body.names[n.index()].ty, 0), Ok(Repr::Agg(_))))
                             }
-                            // `std/mem`'s `adopt` hands its operand's slot on.
+                            // `std/runtime/memory`'s `adopt` hands its operand's slot on.
                             _ => {
                                 self.cx
                                     .mem
@@ -20739,7 +20745,10 @@ mod tests {
                     "std/runtime.vyrn",
                     include_str!("../../../std/runtime.vyrn"),
                 ),
-                ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
+                (
+                    "std/runtime/memory.vyrn",
+                    include_str!("../../../std/runtime/memory.vyrn"),
+                ),
                 // The runtime's `intStr` makes a `String` from bytes, whose check is
                 // `std/text`'s, so every linked program needs the module.
                 ("std/text.vyrn", include_str!("../../../std/text.vyrn")),
@@ -20816,7 +20825,7 @@ mod tests {
                         prim,
                         "addr" | "adopt" | "addrBytes" | "addrShift" | "addrMax" | "fieldBytes"
                     ) || prim.ends_with("At")),
-                    "`std/mem.{prim}`"
+                    "`std/runtime/memory.{prim}`"
                 );
             }
         }

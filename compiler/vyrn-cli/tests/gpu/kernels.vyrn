@@ -1,9 +1,9 @@
-//! The shared kernels of `std/kerneltests` on the GPU.
+//! The shared kernels of `std/gpu/kernel-tests` on the GPU.
 
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
-import { floatKernels, integerKernels } from "std/kerneltests"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { floatKernels, integerKernels } from "std/gpu/kernel-tests"
 
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()

@@ -1,6 +1,6 @@
 // A trap runs no more code in its task, and the handles it held detach: the
 // held task runs on.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 let mut ran: Bool = false

@@ -37,7 +37,7 @@ fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", "hits=\{hits.toString()}")
 }
 import { print } from "std/io"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 /// A running `vyrn serve` child plus drained stdout/stderr buffers. Dropping
@@ -180,7 +180,7 @@ fn handle(req: Request) -> Response {
         .with("Set-Cookie", "a=1")
         .with("Set-Cookie", "b=2")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 /// A body crosses both ways as bytes, NUL and invalid UTF-8 included, and a
@@ -236,7 +236,7 @@ fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", req.path + String.fromBytesOr(req.body, "?"))
 }
 import { panic } from "std/assert"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     for s in servers(src) {
         let mut c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
@@ -285,10 +285,10 @@ fn a_duration_is_waited_out_and_refused_where_it_cannot_be_one() {
     let file = dir.join("main.vyrn");
     std::fs::write(
         &file,
-        r#"import { Duration } from "std/duration"
+        r#"import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { Response } from "std/message"
-import { Limits, Listen, serveWithin, usualLimits } from "std/serve"
+import { Response } from "std/http"
+import { Limits, Listen, serveWithin, usualLimits } from "std/web/server"
 import { sleep } from "std/task"
 import { monotonic } from "std/time"
 
@@ -326,7 +326,7 @@ fn main() -> Int64 {
 #[test]
 fn a_server_refuses_an_unknown_argument() {
     let file = write_temp_source(
-        "import { Request, Response } from \"std/message\"\n\
+        "import { Request, Response } from \"std/http\"\n\
          fn handle(req: Request) -> Response { return Response.text(200, \"text/plain\", \"\") }\n",
     );
     let run = |args: &[&str]| {
@@ -365,8 +365,8 @@ fn handle(req: Request) -> Response {
         },
     }
 }
-import { formOf } from "std/forms"
-import { Request, Response } from "std/message"
+import { formOf } from "std/web/forms"
+import { Request, Response } from "std/http"
 "#;
     let file = write_temp_source(src);
     let exe = TempFile {
@@ -419,7 +419,7 @@ fn handle(req: Request) -> Response {
 }
 let views = Counter.of("views_total", "Pages shown")
 import { Counter, metricsPage } from "std/metrics"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     let s = start_server_on(src, &[]);
     for path in ["/", "/a", "/b"] {
@@ -453,9 +453,9 @@ fn handle(req: Request) -> Response {
     }
     return Response.text(200, "text/plain", "done")
 }
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     let stops = |mut s: Serve| {
         let ask = |path: &str| {
@@ -521,7 +521,7 @@ import { twice } from "./LIB"
 fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", "\{twice(2)}")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     let s = start_server_on(&src.replace("LIB", &lib), &[]);
     assert_eq!(get(s.server.port, "/").1, "4");
@@ -574,7 +574,7 @@ fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", got.toString())
 }
 import { panic } from "std/assert"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     for s in servers(src) {
         for _ in 0..65 {
@@ -703,7 +703,7 @@ fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", "echo:\{req.path}")
 }
 import { print } from "std/io"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 #[test]
@@ -754,7 +754,7 @@ fn handle(req: Request) -> Response {
     }
     return Response.text(200, "text/plain", "ok")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#,
         &["--workers", "2"],
     );
@@ -784,7 +784,7 @@ fn bump() -> Int64 {
 fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", bump().toString())
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     let err = workers_refusal(src);
     assert!(
@@ -814,7 +814,7 @@ fn apply(f: fn(Int64) -> Int64, x: Int64) -> Int64 {
 fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", apply(bump, 1).toString())
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     let err = workers_refusal(src);
     assert!(
@@ -840,8 +840,8 @@ fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", "\{greeting} \{hexEncode(secret)}")
 }
 import { randomBytes } from "std/crypto"
-import { hexEncode } from "std/codecs"
-import { Request, Response } from "std/message"
+import { hexEncode } from "std/encoding"
+import { Request, Response } from "std/http"
 "#,
         &["--workers", "4"],
     );
@@ -874,8 +874,8 @@ fn main() -> Int64 {
 fn handle(req: Request) -> Response {
     return Response.text(200, "text/plain", "ok")
 }
-import { Listener } from "std/net"
-import { Request, Response } from "std/message"
+import { Listener } from "std/sockets"
+import { Request, Response } from "std/http"
 "#,
     );
     assert!(
@@ -916,7 +916,7 @@ fn handle(req: Request) -> Response {
     hits = hits + base()
     return Response.text(200, "text/plain", hits.toString())
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     std::fs::write(dir.join("srv.vyrn"), src).expect("write the server");
     let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
@@ -946,7 +946,7 @@ fn sequential_default_is_unchanged_for_stateful_handles() {
 }
 
 /// The host end of the response header map: what the writer puts on
-/// the wire. `std/http`'s projections that produce these are in `tests/all/http.rs`.
+/// the wire. `std/web/routes`'s projections that produce these are in `tests/all/http.rs`.
 const HEADER_SRC: &str = r#"
 fn handle(req: Request) -> Response {
     if req.path == "/cond" {
@@ -956,7 +956,7 @@ fn handle(req: Request) -> Response {
     }
     return Response.text(200, "text/plain", "ok").with("ETag", "\"abc\"").with("Cache-Control", "max-age=60")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 #[test]
@@ -1008,14 +1008,14 @@ fn request_raw(port: u16, raw: &str) -> (String, String) {
 
 // The streaming response and the disconnect signal: a
 // client that vanishes runs the producer's release before the next event. The
-// source calls `serveStream` directly, below `std/http`, to pin the mechanism.
+// source calls `serveStream` directly, below `std/web/routes`, to pin the mechanism.
 // Two witnesses, because "production stopped" and "the release ran" differ:
 // `/steps` counts the step function's runs and must stop moving; `/probe` reads
 // the stream's cursor cell through the `Ref` the step parked, and traps
 // ("slots: handle is not alive") once the release has freed it.
 const SSE_SRC: &str = r#"
 import { Cursor, cursorGet, cursorSet, unfold } from "std/stream"
-import { serveStream } from "std/answer"
+import { serveStream } from "std/web/stream-answer"
 
 let mut steps: Int64 = 0
 let mut saved: Cursor = Cursor { slot: 0 - 1, gen: 0 }
@@ -1073,7 +1073,7 @@ fn handle(req: Request) -> Response {
     }
     return Response.text(404, "text/plain", "no")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 /// Waits until the count at `/steps` stands still, which is when the server found
@@ -1251,15 +1251,15 @@ fn a_mapped_feed_streams_and_its_release_walks_the_chain() {
     assert!(err.contains("error: slots: handle is not alive"), "{err}");
 }
 
-// WebSockets as a program mounts them (`std/live`, `std/websocket`).
+// WebSockets as a program mounts them (`std/web/live-routes`, `std/web/websocket`).
 const WS_SRC: &str = r#"
-import { Request, Response } from "std/message"
-import { Live, Route, SocketRoute, mount } from "std/http"
-import { ws } from "std/live"
-import { WebSocket, publishTo } from "std/websocket"
+import { Request, Response } from "std/http"
+import { Live, Route, SocketRoute, mount } from "std/web/routes"
+import { ws } from "std/web/live-routes"
+import { WebSocket, publishTo } from "std/web/websocket"
 import { panic } from "std/assert"
-import { clientAddress } from "std/serve"
-import { Duration } from "std/duration"
+import { clientAddress } from "std/web/server"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 let mut steps: Int64 = 0
@@ -1436,7 +1436,7 @@ fn write_client_frame(s: &mut TcpStream, opcode: u8, payload: &[u8], mask: bool)
     let _ = s.flush();
 }
 
-/// `std/wsclient` talks with `std/websocket` over the frames the tests below write by hand.
+/// `std/web/websocket-client` talks with `std/web/websocket` over the frames the tests below write by hand.
 #[test]
 fn a_program_is_a_client_of_a_socket() {
     let _deadline = common::deadline("a_program_is_a_client_of_a_socket", 240);
@@ -1763,7 +1763,7 @@ fn main() -> Int64 {
 fn handle(req: Request) -> Response {
     return Response.text(200, "text/html", "<p>\{msg()}</p>")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 fn start_dev() -> Dev {
@@ -1932,7 +1932,7 @@ fn counted(s: &Serve) {
     let p = answered(root_of(s), 3);
     let named = |name: &str| p.funcs.iter().find(|f| f.name == name);
     assert!(named("handle").unwrap().line > 0);
-    // `std/serve` runs in the program, and each function of it is placed in its module.
+    // `std/web/server` runs in the program, and each function of it is placed in its module.
     assert!(named("connection").unwrap().file.is_some());
     assert_eq!(named("?"), None);
     // No exit has counted blocks.
@@ -2004,7 +2004,7 @@ fn dev_profiles_each_build_of_the_server_and_leaves_the_client_plain() {
 /// others wrote across its wait. `/boom` traps once its wait ends. `/parked`
 /// answers at once how many requests reached their wait ([`wait_parked`]).
 const WAITING_SRC: &str = r#"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 let mut count: Int64 = 0
@@ -2037,7 +2037,7 @@ fn handle(req: Request) -> Response {
     ended = ended + 1
     return reply(200, "\{req.path} before=\{before} after=\{count} ended=\{ended}")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 /// Returns once `/parked` answers `n`: that many requests reached their wait.
@@ -2128,7 +2128,7 @@ fn a_trap_in_one_of_two_waiting_requests_answers_500_for_it_alone() {
 fn dev_answers_a_request_parked_across_a_rebuild_with_503() {
     let d = start_dev_on(
         r#"import { msg } from "./msg"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 let mut parked: Int64 = 0
@@ -2143,7 +2143,7 @@ fn handle(req: Request) -> Response {
     }
     return Response.text(200, "text/plain", msg())
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#,
     );
     let slow = get_later(d.server.port, "/slow", Duration::ZERO);
@@ -2164,7 +2164,7 @@ import { Request, Response } from "std/message"
 
 /// A `handle` that waits and reads no module state, for `--workers`.
 const WAITING_FREE_SRC: &str = r#"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 fn handle(req: Request) -> Response {
@@ -2175,7 +2175,7 @@ fn handle(req: Request) -> Response {
     await sleep(Duration.millis(ms))
     return Response.text(200, "text/plain", req.path.copy())
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
 
 /// Each worker's instance interleaves its own requests: with one worker, the
@@ -2303,7 +2303,7 @@ fn upstream() -> Upstream {
 fn fetching_src(port: u16) -> String {
     r#"
 import { fetchText, FetchError } from "std/fetch"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { race, Race, timeout, First, Second } from "std/task"
 
 fn upstream() -> String {
@@ -2343,7 +2343,7 @@ fn handle(req: Request) -> Response {
         Err(_) => reply("failed"),
     }
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#
     .replace("PORT", &port.to_string())
 }
@@ -2479,7 +2479,7 @@ fn handle(req: Request) -> Response {
     }
     return Response.text(200, "text/plain", "\{msg()} \{body}")
 }
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#;
     let d = start_dev_on(&src.replace("PORT", &up.port.to_string()));
     assert_eq!(get(d.server.port, "/now").1, "one now");

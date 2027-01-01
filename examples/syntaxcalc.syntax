@@ -1,5 +1,5 @@
 // A small language: the form of every line of syntax.syntax, read by
-// examples/syntaxcalc.vyrn through std/syntax.
+// examples/syntaxcalc.vyrn through std/generator/syntax.
 syntax Calc
 
 keyword Let 'let'

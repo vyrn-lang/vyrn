@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { join, sleep } from "std/task"
 import { unfold, Cursor } from "std/stream"
 fn step(c: Cursor) -> Option<Int64> {

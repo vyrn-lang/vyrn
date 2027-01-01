@@ -1,10 +1,16 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
-import { listDir, readFile } from "std/fs"
+import { listDir, readFile } from "std/files"
 import { isSome } from "std/option"
 
-type Block = { id: String, src: String, names: Array<String>, recorded: Option<String>, playable: Bool }
+type Block = {
+    id: String,
+    src: String,
+    names: Array<String>,
+    recorded: Option<String>,
+    playable: Bool,
+}
 
 export type Imports = { export uses: Array<String>, names: Array<String>, standalone: Bool }
 
@@ -14,7 +20,7 @@ gen fn fromAfter(toks: Array<Token>, i: Int64) -> Int64 {
         if toks[j].text == "from" {
             return j
         }
-        if toks[j].col == 1 && toks[j].text != "import" {
+        if toks[j].col == 1 && toks[j].text != "import" && toks[j].text != "}" {
             return 0 - 1
         }
         j = j + 1
@@ -83,7 +89,11 @@ gen fn callsOf(toks: Array<Token>) -> Array<String> {
     while i + 2 < toks.length {
         if toks[i].text == "." && toks[i + 1].kind == "ident" && toks[i + 2].text == "(" {
             let of = toks[i - 1]
-            let owner = if of.kind == "ident" && isUpper(bytes(of.text)[0]) { of.text.copy() } else { "" }
+            let owner = if of.kind == "ident" && isUpper(bytes(of.text)[0]) {
+                of.text.copy()
+            } else {
+                ""
+            }
             out.push(owner + "." + toks[i + 1].text)
         }
         i = i + 1

@@ -1,5 +1,7 @@
 import { guideCode } from "./guidecode"
-import { guideBlocks, guideFile, guideSrc, guideLines, guideUses, guidePlayable, guideOutput } from guideCode("../guide")
+import {
+    guideBlocks, guideFile, guideSrc, guideLines, guideUses, guidePlayable, guideOutput,
+} from guideCode("../guide")
 import { content, ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
@@ -12,17 +14,23 @@ import { pictureHtml, pictureId, pictureIds } from "./pictures"
 import { compared } from "./compared"
 import { comparison } from compared("../compare")
 import { Snippet } from "./snippets"
-import { base64Encode } from "std/codecs"
+import { base64Encode } from "std/encoding"
 import { codeMarkup, coloured, escapeHtml, escapeText, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
 import { componentKeys, demoNames, demoOf, demoText, vyxHtml, vyxKey } from "./kit"
 import { blurbFrom, stripTags } from "./meta"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { isSome } from "std/option"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
-export type Program = { id: String, lines: Array<String>, export output: String, play: String, source: String }
+export type Program = {
+    id: String,
+    lines: Array<String>,
+    export output: String,
+    play: String,
+    source: String,
+}
 
 fn playHref(src: String) -> String {
     let raw = base64Encode(src)
@@ -54,7 +62,8 @@ fn sizeOf(src: String) -> String {
 fn blockHtml(b: Program, marks: String) -> String {
     if b.play.byteLength == 0 {
         let mut plain = "<div class=\"plate block\">"
-        plain = plain + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + b.source + "\">site/guide/" + b.id + ".vyrn</a></div>"
+        plain = plain + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + b.source
+            + "\">site/guide/" + b.id + ".vyrn</a></div>"
         plain = plain + "<pre class=\"code\">" + String.join(b.lines, "\n") + marks + "</pre>"
         if b.output.byteLength > 0 {
             plain = plain + "<div class=\"out\">" + terminalHtml(b.output) + "</div>"
@@ -63,18 +72,26 @@ fn blockHtml(b: Program, marks: String) -> String {
     }
     let src = blockSource(b.id)
     let mut out = "<div class=\"plate block play\" data-widget=\"playhero\">"
-    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + b.source + "\">site/guide/" + b.id + ".vyrn</a>"
-    out = out + "<span class=\"spacer\"></span><span class=\"eyebrow\" data-play-status>Built</span>"
+    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + b.source
+        + "\">site/guide/" + b.id + ".vyrn</a>"
+    out = out
+        + "<span class=\"spacer\"></span><span class=\"eyebrow\" data-play-status>Built</span>"
     out = out + "<button type=\"button\" class=\"btn jsonly\" data-play-reset>Reset</button>"
-    out = out + "<button type=\"button\" class=\"btn primary jsonly\" data-play-run title=\"Ctrl+Enter\">Run</button></div>"
+    out = out
+        + "<button type=\"button\" class=\"btn primary jsonly\" data-play-run title=\"Ctrl+Enter\">Run</button></div>"
     out = out + "<div class=\"editor\" data-play-editor style=\"" + sizeOf(src) + "\">"
-    out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>" + String.join(b.lines, "\n") + "</code>" + marks + "</pre>"
-    out = out + "<textarea data-play-src readonly=\"readonly\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">" + escapeText(src.trimEnd()) + "</textarea></div>"
+    out = out + "<pre class=\"code hl\" aria-hidden=\"true\"><code data-play-hl>"
+        + String.join(b.lines, "\n") + "</code>" + marks + "</pre>"
+    out = out
+        + "<textarea data-play-src readonly=\"readonly\" spellcheck=\"false\" autocapitalize=\"off\" autocorrect=\"off\" autocomplete=\"off\" wrap=\"off\" aria-label=\"Vyrn source, editable after the first press\">"
+        + escapeText(src.trimEnd()) + "</textarea></div>"
     out = out + "<div class=\"diags\" data-play-diags hidden=\"hidden\" aria-live=\"polite\"></div>"
     if b.output.byteLength > 0 {
-        out = out + "<div class=\"out\" data-play-out aria-live=\"polite\">" + terminalHtml(b.output) + "</div>"
+        out = out + "<div class=\"out\" data-play-out aria-live=\"polite\">"
+            + terminalHtml(b.output) + "</div>"
     } else {
-        out = out + "<div class=\"out\" data-play-out aria-live=\"polite\"><span class=\"dim\">Prints nothing.</span></div>"
+        out = out
+            + "<div class=\"out\" data-play-out aria-live=\"polite\"><span class=\"dim\">Prints nothing.</span></div>"
     }
     return out + "</div>"
 }
@@ -144,7 +161,8 @@ export fn fileText(name: String) -> String {
 fn fileHtml(name: String, marks: String) -> String {
     let code = markupString(codeMarkup(endingOf(name), guideFile(name).trimEnd()))
     let mut out = "<div class=\"plate block\">"
-    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + blob("site/guide/" + name) + "\">site/guide/" + name + "</a></div>"
+    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\""
+        + blob("site/guide/" + name) + "\">site/guide/" + name + "</a></div>"
     return out + "<pre class=\"code\">" + code + marks + "</pre></div>"
 }
 
@@ -168,7 +186,9 @@ fn stemOf(target: String, ending: String) -> Option<String> {
         return None
     }
     let name = target.split("/")
-    return Some(name[name.length - 1].substring(0, name[name.length - 1].byteLength - ending.byteLength))
+    return Some(
+        name[name.length - 1].substring(0, name[name.length - 1].byteLength - ending.byteLength),
+    )
 }
 
 /// The ids of the programs a section shows, in order.
@@ -330,13 +350,20 @@ export fn chapterNumber(area: String, path: String) -> Int64 {
 /// The Markdown `text` of the data on the area at `area`, as HTML. `{pages}` is the
 /// number of its pages and `{programs}` the number of programs in the book.
 export fn areaIntro(area: String, text: String) -> Markup {
-    let counted = text.replace("{pages}", areaChapters(area).length.toString()).replace("{programs}", guideBlocks().length.toString())
+    let counted = text.replace("{pages}", areaChapters(area).length.toString())
+        .replace("{programs}", guideBlocks().length.toString())
     return say(counted)
 }
 
 /// A program of the book that shows an export: the chapter and the section that hold
 /// it.
-export type Demo = { export block: String, export chapter: String, export section: String, export title: String, export play: String }
+export type Demo = {
+    export block: String,
+    export chapter: String,
+    export section: String,
+    export title: String,
+    export play: String,
+}
 
 /// The programs of the book that show `name` of `std/<module>`, in reading order.
 export fn demosFor(module: String, name: String) -> Array<Demo> {
@@ -354,7 +381,13 @@ export fn demosFor(module: String, name: String) -> Array<Demo> {
         for s in p.sections {
             for id in programsOf(s) {
                 if shown.includes(id) {
-                    out.push(Demo { block: id.copy(), chapter: p.path.copy(), section: s.anchor.copy(), title: p.header.title.copy(), play: playHref(guideSrc(id)) })
+                    out.push(Demo {
+                        block: id.copy(),
+                        chapter: p.path.copy(),
+                        section: s.anchor.copy(),
+                        title: p.header.title.copy(),
+                        play: playHref(guideSrc(id)),
+                    })
                 }
             }
         }
@@ -372,7 +405,10 @@ fn shows(id: String, module: String, name: String) -> Bool {
     let dot = name.indexOf(".")
     for used in guideUses(id) {
         let called = match dot {
-            Some(at) => used == name || used.startsWith(".") && used == name.substring(at, name.byteLength) && !shared.includes(used),
+            Some(at) => used == name
+                || used.startsWith(".")
+                    && used == name.substring(at, name.byteLength)
+                    && !shared.includes(used),
             None => false,
         }
         if used == wanted || called {
@@ -480,7 +516,11 @@ test "a playground link is base64url of the source, with no padding" {
             let code = href.substring(13, href.byteLength)
             assert(code.byteLength > 0)
             for b in bytes(code) {
-                let ok = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+                let ok = (b >= 'A' && b <= 'Z')
+                    || (b >= 'a' && b <= 'z')
+                    || (b >= '0' && b <= '9')
+                    || b == '-'
+                    || b == '_'
                 assert(ok)
             }
         }
@@ -500,8 +540,12 @@ test "the block on the page is the program that ran" {
     }
 }
 
+test "a program that reads a file of its own does not run in the page, its import over several lines too" {
+    assert(!guidePlayable("sums"))
+}
+
 test "an export a program in the book imports or calls carries that program" {
-    let d = demosFor("order", "sort")[0]
+    let d = demosFor("sorting", "sort")[0]
     assert(d.chapter.startsWith("/"))
     assert(d.section.byteLength > 0)
     assert(d.play.startsWith("/play.html#c="))
@@ -510,5 +554,5 @@ test "an export a program in the book imports or calls carries that program" {
     // An array has a `slice` too, and a call does not say whose it is.
     assertEq(demosFor("arrays", "Array.slice").length, 0)
     assertEq(demosFor("strings", "String.editDistance").length, 0)
-    assertEq(demosFor("graphql", "graphqlSdl").length, 0)
+    assertEq(demosFor("web/graphql", "graphqlSdl").length, 0)
 }

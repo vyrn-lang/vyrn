@@ -1,1 +1,1 @@
-a_member_of_a_protocol_linked_by_another_name.vyrn:10:0: `place` is a member of the protocol `Places`, which is not imported here: add `import { Places } from "std/places"`
+a_member_of_a_protocol_linked_by_another_name.vyrn:10:0: `place` is a member of the protocol `Places`, which is not imported here: add `import { Places } from "std/allocators"`

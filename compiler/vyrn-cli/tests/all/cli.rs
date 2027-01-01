@@ -263,8 +263,9 @@ fn the_profile_counts_blocks_per_line() {
         ),
         "{table}"
     );
+    let tally = common::line_of(&root.join("examples/knucleotide.vyrn"), "tally(");
     for row in [
-        "examples/knucleotide.vyrn:60  countKmers  ",
+        &format!("examples/knucleotide.vyrn:{tally}  countKmers  ") as &str,
         "`tally(..)` may allocate",
         "allocates in `String.toUpper(..)` from std/strings",
     ] {

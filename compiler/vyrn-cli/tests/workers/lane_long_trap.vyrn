@@ -3,7 +3,7 @@
 
 import { panic } from "std/assert"
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn checked(i: Int64, x: Int64) -> Int64 {
     let mut s = x

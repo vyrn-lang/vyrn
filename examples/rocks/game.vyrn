@@ -1,11 +1,17 @@
 /// The rules of Rocks: a ship moves aside, and rocks fly at it. Nothing here draws.
 import { assert, assertEq } from "std/assert"
-import { Vec2, vec2 } from "std/vector"
+import { Vec2, vec2 } from "std/graphics/vector"
 
 export type Rock = { export at: Vec2, export size: Float32, export shape: Float32 }
 
 /// `ship` is how far right the ship is, and `move` is -1, 0 or 1.
-export type Game = { export ship: Float32, export move: Float32, export rocks: Array<Rock>, export passed: Int64, export over: Bool }
+export type Game = {
+    export ship: Float32,
+    export move: Float32,
+    export rocks: Array<Rock>,
+    export passed: Int64,
+    export over: Bool,
+}
 
 /// How far to each side the ship and the rocks go.
 export fn side() -> Float32 { return 6.0 }
@@ -14,7 +20,11 @@ export fn side() -> Float32 { return 6.0 }
 fn chance(i: Int64) -> Float32 { return Float32((i * 7919 + 13) % 97) / 96.0 }
 
 fn rock(i: Int64, y: Float32) -> Rock {
-    return Rock { at: vec2((chance(i) * 2.0 - 1.0) * side(), y), size: 0.45 + chance(i + 31) * 0.5, shape: chance(i + 7) }
+    return Rock {
+        at: vec2((chance(i) * 2.0 - 1.0) * side(), y),
+        size: 0.45 + chance(i + 31) * 0.5,
+        shape: chance(i + 7),
+    }
 }
 
 export fn newGame(count: Int64) -> Game {

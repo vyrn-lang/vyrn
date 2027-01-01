@@ -12,11 +12,11 @@
 /// Nothing here is a compiler feature. The rules, their wording and their
 /// severities are this file's business, and a third-party generator — one that
 /// emits SQL, protobuf, a Makefile, anything — writes its own the same way. The
-/// compiler's whole contribution is `std/diag`: a severity, an anchor, a
+/// compiler's whole contribution is `std/generator/diagnostics`: a severity, an anchor, a
 /// message.
 
-import { report, reportHere, Severity, Warning, Error } from "std/diag"
-import { readFile } from "std/fs"
+import { report, reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
+import { readFile } from "std/files"
 
 export gen fn table(path: String) -> Code {
     let text = match readFile(path) {
@@ -68,25 +68,25 @@ export gen fn table(path: String) -> Code {
             let typeCol = typeStart - start + 1
             if contains(names, name) {
                 reports = reports
-                + report(
-                    Error,
-                    path,
-                    lineNo,
-                    nameCol,
-                    "column `\{name}` is declared twice; a table has one column per name",
-                )
+                    + report(
+                        Error,
+                        path,
+                        lineNo,
+                        nameCol,
+                        "column `\{name}` is declared twice; a table has one column per name",
+                    )
             } else {
                 names.push(name.copy())
             }
             if ty == "String" {
                 reports = reports
-                + report(
-                    Warning,
-                    path,
-                    lineNo,
-                    typeCol,
-                    "column `\{name}` has no length limit; write `String(120)`",
-                )
+                    + report(
+                        Warning,
+                        path,
+                        lineNo,
+                        typeCol,
+                        "column `\{name}` has no length limit; write `String(120)`",
+                    )
             }
         }
         i = i + 1

@@ -4,7 +4,7 @@
 /// leaves the calls below a level out of the program.
 
 import { print, printError } from "std/io"
-import { appendFile } from "std/fs"
+import { appendFile } from "std/files"
 import { stringFromBytes } from "std/text"
 import { assert, assertEq } from "std/assert"
 
@@ -368,15 +368,18 @@ test "setLogging drops the lines below its level and gives back what was set" {
 test "a field keeps its kind, and its text cannot forge a field or a line" {
     let nothing: Option<Int64> = None
     let log = logger("api").with("user", -42).with("ok", true)
-    .with("ratio", 1.5).with("far", 1.0 / 0.0).with("none", nothing)
-    .with("empty", "").with("name", "a b=\"c\\\"\n\u{1b}é")
+        .with("ratio", 1.5).with("far", 1.0 / 0.0).with("none", nothing)
+        .with("empty", "").with("name", "a b=\"c\\\"\n\u{1b}é")
     let line = LogLine {
         level: Info,
         logger: "api",
         message: "in",
         fields: log.fields.copy(),
     }
-    assertEq(line.text(), "[INFO] api: in user=-42 ok=true ratio=1.5 far=inf none=none empty=\"\" name=\"a b=\\\"c\\\\\\\"\\n\\x1bé\"")
+    assertEq(
+        line.text(),
+        "[INFO] api: in user=-42 ok=true ratio=1.5 far=inf none=none empty=\"\" name=\"a b=\\\"c\\\\\\\"\\n\\x1bé\"",
+    )
     let odd = LogLine {
         level: Error,
         logger: "a\nb",

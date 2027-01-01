@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Shade = { by: Int32, on: Bool }
 

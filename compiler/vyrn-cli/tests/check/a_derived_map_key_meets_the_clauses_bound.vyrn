@@ -1,6 +1,6 @@
 // `m[k] = v` states `m.has(k)` where `K: LawfulHash`. A derived key's impls
 // prove both laws, so the store gives the fact.
-import { LawfulEq, LawfulHash } from "std/lawful"
+import { LawfulEq, LawfulHash } from "std/logic/lawful-equality"
 
 type Point = { x: Int64, y: Int64 }
 impl Eq for Point {}

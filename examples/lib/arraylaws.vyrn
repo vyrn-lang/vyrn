@@ -27,14 +27,16 @@ fn listed<A, B>(xs: List<A>, f: fn(A) -> B) -> List<B> {
     }
 }
 
-theorem listedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B) where listed(append(xs, Cons(v, Nil)), f) == append(listed(xs, f), Cons(f(v), Nil)) {
+theorem listedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B)
+        where listed(append(xs, Cons(v, Nil)), f) == append(listed(xs, f), Cons(f(v), Nil)) {
     induction xs {
         Nil => simp(append, listed),
         Cons(h, t), ih => simp(append, listed, ih),
     }
 }
 
-theorem listedTwice<A, B, C>(xs: List<A>, f: fn(A) -> B, g: fn(B) -> C) where listed(listed(xs, f), g) == listed(xs, x -> g(f(x))) {
+theorem listedTwice<A, B, C>(xs: List<A>, f: fn(A) -> B, g: fn(B) -> C)
+        where listed(listed(xs, f), g) == listed(xs, x -> g(f(x))) {
     induction xs {
         Nil => simp(listed),
         Cons(h, t), ih => simp(listed, ih),
@@ -49,7 +51,8 @@ theorem mappedIs<A, B>(xs: Array<A>, f: fn(A) -> B) where mapped(xs, f) == liste
     simp(listedNext, kept)
 }
 
-theorem bothIs<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C) where mappedBoth(xs, f, g) == listed(xs, x -> g(f(x))) {
+theorem bothIs<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C)
+        where mappedBoth(xs, f, g) == listed(xs, x -> g(f(x))) {
     turns
     simp(listed)
     intro(before, x, rest, more, out, kept, next)
@@ -58,7 +61,7 @@ theorem bothIs<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C) where mapped
 }
 
 export theorem mappedTwice<A, B, C>(xs: Array<A>, f: fn(A) -> B, g: fn(B) -> C)
-where mapped(mapped(xs, f), g) == mappedBoth(xs, f, g) {
+        where mapped(mapped(xs, f), g) == mappedBoth(xs, f, g) {
     simp(mappedIs, bothIs, listedTwice)
 }
 
@@ -99,15 +102,18 @@ fn someBoth<A, B>(xs: List<A>, f: fn(A) -> B, p: fn(B) -> Bool) -> Bool {
     }
 }
 
-theorem someListed<A, B>(xs: List<A>, f: fn(A) -> B, p: fn(B) -> Bool) where some(listed(xs, f), p) == someBoth(xs, f, p) {
+theorem someListed<A, B>(xs: List<A>, f: fn(A) -> B, p: fn(B) -> Bool)
+        where some(listed(xs, f), p) == someBoth(xs, f, p) {
     induction xs {
         Nil => simp(some, listed, someBoth),
-        Cons(h, t), ih => simp(some, listed, someBoth) cases p(f(h)) == true { true, z => simp(z), false, n => exact ih },
+        Cons(h, t), ih =>
+            simp(some, listed, someBoth)
+            cases p(f(h)) == true { true, z => simp(z), false, n => exact ih },
     }
 }
 
 export theorem anyMapped<A, B>(xs: Array<A>, f: fn(A) -> B, p: fn(B) -> Bool)
-where anyOf(mapped(xs, f), p) == anyOf(xs, x -> p(f(x))) {
+        where anyOf(mapped(xs, f), p) == anyOf(xs, x -> p(f(x))) {
     simp(anyIs, mappedIs, someListed)
 }
 
@@ -129,6 +135,6 @@ theorem renamedIs<K: Eq>(xs: Array<K>, f: fn(K) -> K) where renamed(xs, f) == li
 }
 
 export theorem renamedTwice<K: Eq>(xs: Array<K>, f: fn(K) -> K, g: fn(K) -> K)
-where renamed(renamed(xs, f), g) == renamed(xs, x -> g(f(x))) {
+        where renamed(renamed(xs, f), g) == renamed(xs, x -> g(f(x))) {
     simp(renamedIs, listedTwice)
 }

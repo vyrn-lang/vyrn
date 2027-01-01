@@ -2,7 +2,7 @@
 
 import { print } from "std/io"
 import { Device, Gpu } from "std/gpu"
-import { Claimed, Cpu, Kernels } from "std/kernels"
+import { Claimed, Cpu, Kernels } from "std/gpu/kernels"
 
 fn order(n: Int64) -> Array<Int64> {
     let mut to: Array<Int64> = []

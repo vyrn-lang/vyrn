@@ -8,17 +8,18 @@
 /// carries a `V` (`readFileV` for `readFile`), because the builtin's name is
 /// reserved.
 
-export module to "std/task", "std/par", "std/places", "std/turns"
+export module to "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
 
 import {
     Addr, UAddr, addrBytes, addrMax, addrShift, fieldBytes, partAt, loadAddr, storeAddr,
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, load8At, load32At, load64At, loadAddrAt, store8At, store32At, store64At, storeAddrAt,
+    addr, adopt, load8At, load32At, load64At, loadAddrAt, store8At, store32At, store64At,
+    storeAddrAt,
     utf8Table, site, procExit,
     fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
     pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
     environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
-} from "std/mem"
+} from "std/runtime/memory"
 import { panic } from "std/assert"
 
 /// `strlen`: the bytes before the NUL at `p`, a C string WASI hands over.
@@ -319,7 +320,15 @@ export fn free(p: Addr) {
 
 /// The instrument's block: the live count, the live bytes, four interned wordings and
 /// the address of the profile table, 0 when no site is counted.
-intrinsic type Audit { live: Int32, bytes: Int32, pre: Addr, mid: Addr, post: Addr, twice: Addr, table: Addr }
+intrinsic type Audit {
+    live: Int32,
+    bytes: Int32,
+    pre: Addr,
+    mid: Addr,
+    post: Addr,
+    twice: Addr,
+    table: Addr,
+}
 
 /// A class's payload size, the inverse of `malloc`'s `cls`.
 fn classSize(cls: Int32) -> Addr {
@@ -393,7 +402,7 @@ fn auditDeath(p: Addr, cls: Int32) {
     }
 }
 
-/// Counts a block another instance made, which `std/par` moved into this memory.
+/// Counts a block another instance made, which `std/parallel` moved into this memory.
 fn auditArrive(p: Addr) {
     auditBirth(p, classSize(Int32(load32(p - 4))))
 }
@@ -1272,7 +1281,7 @@ export fn strOf(s: Addr, from: Int64, to: Int64) -> Option<Int64> {
     return Some(Int64(UAddr(buf)))
 }
 
-// I/O, over the host imports `std/mem` declares. The `@.io.*` wording is never
+// I/O, over the host imports `std/runtime/memory` declares. The `@.io.*` wording is never
 // spelled here: the emitter interns each message's halves from `trap.rs`'s
 // `io_message_parts` and passes them in. A `dest` is the caller's slot for an
 // aggregate the emitter reads back.
@@ -1678,7 +1687,13 @@ export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> In
         // Systems differ on why a directory is no file to open, and a file no
         // directory: it is `isdir` (31) or `notdir` (54).
         let there = typeUnder(fd, path)
-        worst = if there == 0 || (there == 3) == (oflags == 2) { worse(worst, e) } else if there == 3 { 31 } else { 54 }
+        worst = if there == 0 || (there == 3) == (oflags == 2) {
+            worse(worst, e)
+        } else if there == 3 {
+            31
+        } else {
+            54
+        }
         fd = fd + 1
     }
     store32At(heapBase(), "Heap.slurped", UInt32(worst))
@@ -1725,7 +1740,7 @@ fn readAll(fd: Int32) -> Addr {
     return buf
 }
 
-/// The errno a slurp or `openAt` left in `Heap.slurped`, as the `Err` that `std/fs` makes a
+/// The errno a slurp or `openAt` left in `Heap.slurped`, as the `Err` that `std/files` makes a
 /// `FileError` of.
 fn failed() -> Result<Int64, Int64> {
     return Err(Int64(load32At(heapBase(), "Heap.slurped")))
@@ -1827,13 +1842,13 @@ fn writeBytesAt(path: Addr, p: Addr, n: Addr, append: Bool) -> Result<Int64, Int
     return Ok(1)
 }
 
-/// `std/fs`'s `writeFile`: the array's elements and length.
+/// `std/files`'s `writeFile`: the array's elements and length.
 export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
     let h = addr(b)
     return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), false))
 }
 
-/// `std/fs`'s `appendFile`.
+/// `std/files`'s `appendFile`.
 export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
     let h = addr(b)
     return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), true))
@@ -1886,14 +1901,11 @@ fn onPath(op: Int32, path: Addr, out: Addr) -> Int32 {
     let mut fd: Int32 = 3
     let mut worst: Int32 = 76
     while fdPrestatGet(fd, sc) == 0 {
-        let e = if op == 0 {
-            pathCreateDirectory(fd, p, n)
-        } else if op == 1 {
-            pathRemoveDirectory(fd, p, n)
-        } else if op == 2 {
-            pathUnlinkFile(fd, p, n)
-        } else {
-            pathFilestatGet(fd, 1, p, n, out)
+        let e = match op {
+            0 => pathCreateDirectory(fd, p, n),
+            1 => pathRemoveDirectory(fd, p, n),
+            2 => pathUnlinkFile(fd, p, n),
+            _ => pathFilestatGet(fd, 1, p, n, out),
         }
         if e == 0 {
             return 0
@@ -1978,7 +1990,7 @@ fn fsyncAt(path: Addr) -> Result<Int64, Int64> {
 /// of an `Array<UInt8>`, its length in `Heap.slurped`; or 0 with the errno there when the
 /// directory cannot be read. The encoding is the generator host's, so
 /// `splitNames` takes either. `.` and `..` are dropped, and a directory's name
-/// gets a `/`. The order is the host's; `std/fs` sorts.
+/// gets a `/`. The order is the host's; `std/files` sorts.
 ///
 /// `fd_readdir` fills the buffer with as many entries as fit and may cut the
 /// last; asking again from its predecessor's `d_next` cookie re-reads it. A
@@ -2187,7 +2199,7 @@ export fn appPathGenV(path: String) -> String {
 
 // Traps and the printer. Parity compares stderr, so every `error:` line in
 // the corpus tests these. A trap writes through `writeAll`, so the stdout
-// buffer is flushed first; `std/mem`'s `trap` is that write and
+// buffer is flushed first; `std/runtime/memory`'s `trap` is that write and
 // `proc_exit(1)`, and does not return.
 
 /// Writes the decimal digits of `v` backwards from `buf + end` and returns the
@@ -2262,4 +2274,5 @@ export fn trapAt(rule: Int32, v: Int64, table: Addr) {
     writeAll(2, at, buf + 32 - at)
     trap(post + 16, Addr(load64At(post, "Array.len")))
 }
+
 import { stringFromBytes } from "std/text"

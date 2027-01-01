@@ -1,4 +1,4 @@
-//! `std/par` runs jobs on worker instances: each program under `tests/workers/` prints the same
+//! `std/parallel` runs jobs on worker instances: each program under `tests/workers/` prints the same
 //! bytes, exits the same and frees every block on one worker, two and eight, under `vyrn run`,
 //! natively and in the browser shim. The runs on `vyrn run` count the jobs its workers ended, so
 //! a silent fall back to the program's own thread fails here.
@@ -76,8 +76,8 @@ fn the_same_in_place(name: &str) -> (Outcome, usize) {
 }
 
 /// Strings, maps, enums, closures and recursive types cross both ways, a job may itself call
-/// `std/par`, every reducing form equals its sequential loop, and a program that waits and
-/// releases what prints calls `std/par` with functions that hold neither.
+/// `std/parallel`, every reducing form equals its sequential loop, and a program that waits and
+/// releases what prints calls `std/parallel` with functions that hold neither.
 #[test]
 fn a_program_prints_the_same_at_any_number_of_workers() {
     for name in [
@@ -173,7 +173,7 @@ fn turns_in_place_give_what_they_give_in_order() {
     ] {
         let (one, ran) = the_same_in_place(name);
         assert_eq!(one.code, code, "{name}");
-        // A worker of `std/par` that takes a job runs the job's loops itself.
+        // A worker of `std/parallel` that takes a job runs the job's loops itself.
         assert!(ran >= loops, "{name}: {ran} loops");
         // A native build wakes threads for the long loops alone.
         let hosts = on_every_host(&workers_dir(), name);

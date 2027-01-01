@@ -3,7 +3,7 @@
 fn missing(xs: Array<Int64>, key: Int64) -> Bool
 where (value ==> all(k in 0..xs.length, !(xs[k] == key))) && (!value ==> any(k in 0..xs.length, !(xs[k] != key))) {
     let mut i = 0
-    while i < xs.length where 0 <= i && all(k in 0..i, !(xs[k] == key)) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && all(k in 0..i, !(xs[k] == key)) decreases xs.length - i {
         if xs[i] == key {
             return false
         }
@@ -14,7 +14,7 @@ where (value ==> all(k in 0..xs.length, !(xs[k] == key))) && (!value ==> any(k i
 
 fn other(xs: Array<Int64>, key: Int64) -> Bool where value ==> any(k in 0..xs.length, xs[k] != key) {
     let mut i = 0
-    while i < xs.length where 0 <= i && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i decreases xs.length - i {
         if xs[i] != key {
             return true
         }

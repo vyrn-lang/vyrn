@@ -1,4 +1,4 @@
-import { Asc } from "std/order"
+import { Asc } from "std/sorting"
 
 type Person = { name: String, tags: Array<String> }
 type ByTags = Asc<Person, tags>

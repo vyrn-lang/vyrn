@@ -17,7 +17,12 @@ fn countRolling(seq: Array<UInt8>, k: Int64) -> Map<Int64, Int64> {
     let mut i = 0
     while i < seq.length {
         let b = seq[i]
-        let c = match b { 'A' => 0, 'C' => 1, 'G' => 2, _ => 3 }
+        let c = match b {
+            'A' => 0,
+            'C' => 1,
+            'G' => 2,
+            _ => 3,
+        }
         key = (key * 4 + c) % modulus
         if i >= k - 1 {
             m.tally(key, 1)

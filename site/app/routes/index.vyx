@@ -1,5 +1,5 @@
 <script>
-import { Head, stylesheet } from "std/ui"
+import { Head, stylesheet } from "std/web/pages"
 import { Feature, InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"

@@ -1,6 +1,6 @@
 fn spin(n: Int64) -> Int64 {
     let mut k = n
-    while k > 0 where decreases(k) {
+    while k > 0 decreases k {
         k = k + 0
     }
     return k

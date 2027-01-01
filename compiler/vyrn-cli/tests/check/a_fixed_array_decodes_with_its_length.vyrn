@@ -18,7 +18,7 @@ type Long = Array<String, 21>
 
 fn issues(is: Array<Issue>) {
     for i in is {
-        print("\{i.key} \{i.path}: \{i.message}")
+        print("\{i.rule} \{i.path}: \{i.message()}")
     }
 }
 

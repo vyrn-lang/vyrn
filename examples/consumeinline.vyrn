@@ -1,7 +1,7 @@
 // `for x in consume xs` over a container that holds its elements in place takes
 // each element out once, and a loop that ends early releases the rest.
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Named = { name: String, n: Int64 }
 

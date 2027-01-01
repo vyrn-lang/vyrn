@@ -71,7 +71,12 @@ fn repeatFasta(header: String, b: Array<UInt8> where value.length >= 1, count: I
     }
 }
 
-fn randomFasta(header: String, syms: Array<UInt8>, cum: Array<Float64> where value.length <= syms.length, count: Int64) {
+fn randomFasta(
+    header: String,
+    syms: Array<UInt8>,
+    cum: Array<Float64> where value.length <= syms.length,
+    count: Int64,
+) {
     print(header)
     let mut todo = count
     let mut w: Array<UInt8> = []
@@ -101,11 +106,20 @@ fn humanWeights() -> Array<Float64> {
 
 fn run(n: Int64) {
     repeatFasta(">ONE Homo sapiens alu", bytes(alu), n * 2)
-    randomFasta(">TWO IUB ambiguity codes", bytes("acgtBDHKMNRSVWY"), cumulative(iubWeights()), n * 3)
+    randomFasta(
+        ">TWO IUB ambiguity codes",
+        bytes("acgtBDHKMNRSVWY"),
+        cumulative(iubWeights()),
+        n * 3,
+    )
     randomFasta(">THREE Homo sapiens frequency", bytes("acgt"), cumulative(humanWeights()), n * 5)
 }
 
-fn generate(syms: Array<UInt8>, cum: Array<Float64> where value.length <= syms.length, count: Int64) -> Int64 {
+fn generate(
+    syms: Array<UInt8>,
+    cum: Array<Float64> where value.length <= syms.length,
+    count: Int64,
+) -> Int64 {
     let mut written = 0
     let mut todo = count
     let mut w: Array<UInt8> = []
@@ -132,4 +146,5 @@ fn main() -> Int64 {
     run(order)
     return 0
 }
+
 import { stringFromBytes } from "std/text"

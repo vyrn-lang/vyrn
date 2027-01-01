@@ -1,6 +1,6 @@
 // A branch on `!c` is a branch on `c` with its sides exchanged, so an early
 // return leaves what the call answered.
-import { Key } from "std/keys"
+import { Key } from "std/map/known-keys"
 import { print } from "std/io"
 
 fn need(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {

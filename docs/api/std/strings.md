@@ -67,7 +67,7 @@ character boundaries. Without `end`, the rest of `self`.
 point `i` lands on a continuation byte. The range is checked before the
 boundary, as `examples/strpredbytes.vyrn` pins.
 
-It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/scan`
+It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/generator/text-scanner`
 slices once per token, so a whole-string copy per call would be quadratic.
 
 ## String.chars

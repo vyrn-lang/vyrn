@@ -1,0 +1,21 @@
+/// The translators of `std/gpu` in a page, whose GPU runs WGSL.
+
+import { CheckedCode, Machine, Translation } from "std/generator/checked-code"
+import { matrixProduct, spirv } from "std/gpu/spirv"
+import { wgsl } from "std/gpu/wgsl"
+
+// What std/gpu/spirv refuses is refused in a page too, so a kernel builds for both or for neither.
+
+/// The kernel `code`, as `wgsl` writes it.
+@Machine { name: "GPU" }
+export gen fn kernel(code: CheckedCode) -> Translation {
+    let native = spirv(code)
+    return if native.text.startsWith("-") { native } else { wgsl(code) }
+}
+
+/// An element of a matrix product, as `wgsl` writes it.
+@Machine { name: "GPU" }
+export gen fn matrixKernel(code: CheckedCode) -> Translation {
+    let native = matrixProduct(code)
+    return if native.text.startsWith("-") { native } else { wgsl(code) }
+}

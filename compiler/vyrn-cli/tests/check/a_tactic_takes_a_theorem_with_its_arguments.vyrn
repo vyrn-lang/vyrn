@@ -2,10 +2,10 @@
 // arguments, each a proof or a value, and finds its type arguments and what
 // their bounds give from them.
 import { Nat, List, Zero, Succ } from "std/logic"
-import { LawfulEq } from "std/lawful"
-import { Semiring } from "std/arith"
-import { lengthOf, snoc } from "std/seqmodel"
-import * as seq from "std/seqmodel"
+import { LawfulEq } from "std/logic/lawful-equality"
+import { Semiring } from "std/logic/arithmetic"
+import { lengthOf, snoc } from "std/logic/array-model"
+import * as seq from "std/logic/array-model"
 
 type Reach(a: Nat, b: Nat) -> Prop = {
     Here(n: Nat) where Reach(n, n),

@@ -1,5 +1,5 @@
-import { Duration } from "std/duration"
-import { Bump } from "std/places"
+import { Duration } from "std/time/duration"
+import { Bump } from "std/allocators"
 import { sleep } from "std/task"
 
 fn main() -> Int64 {

@@ -4,7 +4,7 @@ The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 
 `components(dir)` reads every `<Name>.vyx` in `dir` at compile time and
 synthesizes one module that exports one pure view function per component,
-built from `std/html` calls. `std/ui`'s `pages` compiles `.vyx` pages,
+built from `std/html` calls. `std/web/pages`'s `pages` compiles `.vyx` pages,
 layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
 [`vyxParseTemplate`](#vyxparsetemplate) gives a generator or a tool the parsed `<template>`.
 
@@ -54,7 +54,7 @@ class the template does not name, unless a `:class` builds classes at run time.
 
 Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
 rules per component with a block, in directory order, then the chunks of each
-components module its scripts import. `std/ui`'s router serves the
+components module its scripts import. `std/web/pages`'s router serves the
 chunks of every page, layout and error page it routes, each once, at
 `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
 rule. A component only a client program reaches is outside the server's
@@ -70,12 +70,12 @@ Template grammar (Vue-flavored):
 | `slot="x"` on a child | Fills the slot named `x`. The view holds a named slot as `slot_x: Array<Html>` and the unnamed one as `children`. |
 | `v-if="c"`, `v-else-if="c"`, `v-else` | One branch of the chain, or nothing. Each `v-else-if` and `v-else` is the next sibling element. Whitespace and comments may stand between. |
 | `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
-| `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/attr:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
+| `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/html/attributes:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
 | `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
 | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
 | `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
-| `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/event`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
+| `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/html/events`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
 
 State. The `state` block says what each copy of the component keeps between
 renders. The template and the code of an event read it as `state`, only the code of
@@ -102,7 +102,7 @@ fn toggle(state: modify State) {
 A copy is known by its place in the template and the `:key` of each `v-for` around
 it, so a row that moves keeps its state and one that goes loses it. A starting value
 follows the props until an event changes the copy. State is stored as JSON
-(`std/viewstate`), so its type must be one `toJson` takes, and a changed copy is read
+(`std/html/component-state`), so its type must be one `toJson` takes, and a changed copy is read
 back on each render: large data belongs in a module. A view called from Vyrn code
 twice is one copy; `popup_at(place, ...)` takes the place that tells two apart.
 The view of a component with state reads module state, which
@@ -113,7 +113,7 @@ same-line whitespace run is one space; other runs collapse to single spaces.
 `<!-- ... -->` comments are inert, and a lone `{` in text is literal. The grammar
 is `std/vyx.syntax`, and each of its rows has its sentence in `std/vyx.errors`.
 
-Every generation failure is a `std/diag` report at the `.vyx` line it came
+Every generation failure is a `std/generator/diagnostics` report at the `.vyx` line it came
 from. `vyrn emit-gen <file>` shows the synthesized module.
 
 Generation-time components. A capitalized tag resolves first
@@ -147,7 +147,7 @@ export gen fn Icon(attrs: String, file: String, line: Int64, col: Int64) -> Code
 ```
 
 - `attrs`: the tag's static attributes as a JSON object of strings, in source order, or
-  `{}` if it has none. `std/json` writes it, and `std/jsonread` reads it back exactly.
+  `{}` if it has none. `std/json` writes it, and `std/json/reader` reads it back exactly.
 - `file`: the `.vyx` file that holds the tag.
 - `line`: the tag's line in that file, counted from 1.
 - `col`: always 1, because a template node carries no column.
@@ -188,7 +188,7 @@ fn vyxParseTemplate(source: String) -> VyxTemplate
 ```
 
 Parses the `<template>` section of the `.vyx` text `source` into its tree, for a
-generator or a checker such as `std/vyx-hints`. It reads no props or imports,
+generator or a checker such as `std/vyx/hints`. It reads no props or imports,
 resolves no component and groups no directive: `v-if`, `v-for` and `v-html` stay
 attributes, a comment is no node, and `<slot/>` is an element. `err` is set when
 `source` has no `<template>`, or it does not parse. Call it during generation only.
@@ -197,7 +197,7 @@ A generator that writes the outline of a template, saved as `outline.vyrn`:
 
 ```vyrn
 // outline.vyrn
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { vyxParseTemplate } from "std/vyx"
 
@@ -289,7 +289,7 @@ resolves to a sibling file, then to an imported provider, then to a file of the
 kit.
 
 `theme` is a theme file, and without one a `theme.json` in the kit is the theme
-of both folders. With a theme the module imports `tw(<theme>)` as `vyxTheme`, a
-static class literal is checked against `Tw` at compile time at its `.vyx`
+of both folders. With a theme the module imports `utilityCss(<theme>)` as `vyxTheme`, a
+static class literal is checked against `UtilityClasses` at compile time at its `.vyx`
 position, and a dynamic `:class` is coerced at run time. Without one no class
 is checked.

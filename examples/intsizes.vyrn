@@ -40,7 +40,11 @@ fn gap<N: UInt32>(k: UInt<N>, m: UInt<N> where k < value) -> UInt<N> where value
 }
 
 fn name<N: UInt32>(x: UInt<N>) -> String {
-    return match x { 0 => "zero", 1 => "one", _ => "many" }
+    return match x {
+        0 => "zero",
+        1 => "one",
+        _ => "many",
+    }
 }
 
 fn counts<N: UInt32>(x: UInt<N>) -> String {

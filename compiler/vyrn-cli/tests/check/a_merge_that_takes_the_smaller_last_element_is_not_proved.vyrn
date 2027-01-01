@@ -1,6 +1,6 @@
 // The merge takes the smaller of the two last elements, so its result is not in
 // reverse order.
-import { Order, Desc, Asc, Elem, before, sorted } from "std/order"
+import { Order, Desc, Asc, Elem, before, sorted } from "std/sorting"
 
 fn mergeDown<O: Order>(
     a: consume Array<Elem<O>> where sorted<O>(value),

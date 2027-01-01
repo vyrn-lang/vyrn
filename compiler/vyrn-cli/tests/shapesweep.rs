@@ -1962,7 +1962,7 @@ fn fn_decls(i: usize, sh: &FnShape) -> (String, bool) {
 }
 
 const FN_PRELUDE: &str =
-    "import { Duration } from \"std/duration\"\nimport { sleep, timeout } from \"std/task\"
+    "import { Duration } from \"std/time/duration\"\nimport { sleep, timeout } from \"std/task\"
 
 type Box = { run: fn() -> Unit }
 

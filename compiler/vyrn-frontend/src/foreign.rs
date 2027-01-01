@@ -23,11 +23,11 @@ use crate::rules::refuse;
 const ADDRESS: &str = "c$address";
 
 /// The library whose functions `vyrn_codegen::cglue` writes itself: how
-/// `std/c` reads the text a library hands back. Only std names it.
+/// `std/runtime/c` reads the text a library hands back. Only std names it.
 pub const HOST: &str = "vyrn";
 
 /// The module the functions [`expand`] writes call.
-pub const SPEC: &str = "std/c";
+pub const SPEC: &str = "std/runtime/c";
 
 /// What ends the name of the function that crosses. The one around it has the
 /// name the program wrote.

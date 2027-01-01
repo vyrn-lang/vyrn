@@ -1,4 +1,4 @@
-import { Asc, before, sorted } from "std/order"
+import { Asc, before, sorted } from "std/sorting"
 
 type P = { age: Int64, id: Int64 }
 

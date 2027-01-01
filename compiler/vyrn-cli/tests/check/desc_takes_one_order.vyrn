@@ -1,4 +1,4 @@
-import { Asc, Desc } from "std/order"
+import { Asc, Desc } from "std/sorting"
 
 type Twice = Desc<Asc<Int64>, Asc<Int64>>
 

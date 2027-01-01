@@ -1,5 +1,5 @@
 <script>
-import { Head } from "std/ui"
+import { Head } from "std/web/pages"
 import { InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"

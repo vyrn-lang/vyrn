@@ -216,7 +216,7 @@ theorem rev_rev {a : Type} (xs : List a) : rev (rev xs) = xs := by
 In place, over an array, with a `modify` parameter:
 
 ```vyrn
-import { sorted, Asc } from "std/order"
+import { sorted, Asc } from "std/sorting"
 import { perm, sortedRange, all } from "std/logic"
 
 fn insertionSort(xs: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) && perm(xs, old(xs)) {
@@ -458,7 +458,7 @@ Every existing prover becomes an untrusted search whose output the logic kernel 
 
 - The linear search (`facts::Prover`, `elide::Walk`) keeps finding certificates. A `facts::Cert` becomes a term by reflection: `std/logic` defines `Lin`, `Cert` and `Cert.check : Cert -> Goal -> Bool` in Vyrn, and proves once `check_sound : check c g = true -> eval g`. A proved row's proof is `check_sound c g rfl`; the kernel evaluates `check` on literals. This is how Lean's `bv_decide` checks LRAT certificates and how `decide` works. It replaces `facts::Cert::verify` (about 80 lines of Rust) with a checked function. Lean's `omega` is the model for the search's place: 3,405 lines of Lean that produce proof terms [verified, counted].
 - The premises the walk derived (joins, Houdini's loop-head facts, record facts, `fits`) become candidate invariants. The vcgen states each as a loop invariant and proves it inductive, so a wrong Houdini round is a rejected proof, not an unsound elision.
-- `fact_flow` (opaque atoms, `==>`, `sorted`, `strict`, `payload`, `prefix`, `update`) is replaced at stage 5: `sorted` and `perm` get their Vyrn bodies as logic definitions, `order::Known`'s three rules become three theorems of `std/order`, and the clause-only intrinsics of `std/option` become definitions. `fact_flow.rs` (2,072 lines) and the special cases in `vyrn-frontend/src/order.rs` (406 lines) leave [verified line counts; the deletion is a judgement].
+- `fact_flow` (opaque atoms, `==>`, `sorted`, `strict`, `payload`, `prefix`, `update`) is replaced at stage 5: `sorted` and `perm` get their Vyrn bodies as logic definitions, `order::Known`'s three rules become three theorems of `std/sorting`, and the clause-only intrinsics of `std/option` become definitions. `fact_flow.rs` (2,072 lines) and the special cases in `vyrn-frontend/src/order.rs` (406 lines) leave [verified line counts; the deletion is a judgement].
 - `canon` (2,108 lines) decides relation identity, not proofs. It stays, and may serve `decide` on Boolean structure.
 
 ## 3. Run-time values are modeled; specifications read mathematical integers

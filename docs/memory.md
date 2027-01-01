@@ -66,8 +66,8 @@ A value that holds a type with a release and no `impl Copy`, such as a
 holds where a copy is made for you: a closure that outlives its call, `m.keys()`
 and `for k in m`.
 
-Write an `impl Copy` that answers a value equal to its receiver. `parMap` and
-the other functions of `std/par` hand each job a copy where they run on workers
+Write an `impl Copy` that answers a value equal to its receiver. `parallelMap` and
+the other functions of `std/parallel` hand each job a copy where they run on workers
 and the value itself where they do not, so a copy that answers another value
 gives the two runs different results.
 
@@ -187,7 +187,7 @@ function has no receiver to outlive the access.
 `-> read Option<T>` is an optional projection. Its body is a prologue, one
 `if <miss> { return None }`, a prologue that runs only on a hit, and
 `return Some(<place>)`. It is consumed only by `if let`; the `Some` arm binds
-the place, and no `Option` is built. `std/slots` `tryAt` and `std/json`
+the place, and no `Option` is built. `std/collections/slots` `tryAt` and `std/json`
 `tryField` are the models.
 
 ## Loops and patterns borrow unless they say `consume`
@@ -248,12 +248,12 @@ consume` is refused. Copy it with `.copy()`.
 ## Identity is a handle into a container you own
 
 A program that needs a graph, a free list or two names for one node keeps the
-nodes in `std/slots`. `Slots<T>` is a container; `Handle<T>` is a plain value
+nodes in `std/collections/slots`. `Slots<T>` is a container; `Handle<T>` is a plain value
 that owns no heap and copies freely. `slots[h]` traps on a dead handle, as
 `a[i]` traps out of range. `slots.get(h)` answers `Option<T>` and
 `slots.tryAt(h)` lends the element under `if let`. `remove(slots, h)` hands
 the element back and bumps the slot's generation, and dropping the container releases every node. A dead
-handle is a value-level miss, never a use after free. `std/slots` is ordinary
+handle is a value-level miss, never a use after free. `std/collections/slots` is ordinary
 Vyrn.
 
 ## A type can say how it is released and that it must be used
@@ -291,7 +291,7 @@ release of its own runs it then, after the body's own statements.
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or
 `drop`. A `read` or `modify` parameter borrows the value, so the caller keeps
-the obligation and the callee may not dispose of it. `std/builtins` declares
+the obligation and the callee may not dispose of it. `std/types/builtins` declares
 `impl MustUse` for `Stream<T>`, whose release closes it, so `drop s` and
 `close(s)` both dispose of a stream, and `for .. in` takes it as a `consume`
 parameter does. A must-use type with a release and no `impl Copy` has no
@@ -336,7 +336,7 @@ functions allocate.
 
 ```vyrn
 import { print } from "std/io"
-import { Bump, Places, units } from "std/places"
+import { Bump, Places, units } from "std/allocators"
 
 fn page(rows: Int64) -> String {
     let mut out = ""
@@ -366,7 +366,7 @@ Add an `else`, and the program goes on:
 
 ```vyrn
 import { print } from "std/io"
-import { Bump, units } from "std/places"
+import { Bump, units } from "std/allocators"
 
 fn main() -> Int64 {
     let mut memory = Bump.of(units(4000))
@@ -403,7 +403,7 @@ region ends. Such a region can do less than others:
   module state. Do the rest after the region.
 - `return`, `?`, `break` and `continue` may not leave it. Set a variable, and
   leave after the region.
-- Work given to `std/par` and `parallel` runs on one thread inside it.
+- Work given to `std/parallel` and `parallel` runs on one thread inside it.
 
 If a region without an `else` is full and stands inside one with an `else`, that
 outer `else` runs. Any other error, such as an index out of range, still ends the
@@ -411,13 +411,13 @@ program.
 
 ### Write your own allocator
 
-`std/places` has two allocators. `Bump` never reuses memory before the region
+`std/allocators` has two allocators. `Bump` never reuses memory before the region
 ends. `FreeLists` uses freed blocks again. To write your own, implement
 `Places`:
 
 ```vyrn
 import { print } from "std/io"
-import { Places } from "std/places"
+import { Places } from "std/allocators"
 
 /// Places each block before the one before it.
 type Down = { size: Int64, low: Int64 }
@@ -613,7 +613,7 @@ The target is wasm32. A pointer is 4 bytes.
 
 The allocator is a segregated free list in `std/runtime`, four size classes
 per power of two, with an eight-byte block header. The region arena routes
-through `strNew`. Only `std/runtime` may import `std/mem`, the raw loads,
+through `strNew`. Only `std/runtime` may import `std/runtime/memory`, the raw loads,
 stores and host calls; the loader refuses any other importer.
 
 ## Where the rules live
@@ -758,7 +758,7 @@ function, the path that called it, and its counters. A rewritten body
 it; a function already on the path enters the record it has. The audit hooks, their
 operands and the site writes are marked as the instrument's and left out, and
 the calls they make count against a scratch record, so the sum equals what the
-module executes without the instrument. `std/mem`'s `site(size)` counts a block
+module executes without the instrument. `std/runtime/memory`'s `site(size)` counts a block
 at the path that allocates it. The heap begins at `STATICS_LIMIT` with the
 instrument's statics or without them, so the allocation at which `memory.grow`
 runs is the plain build's.

@@ -15,6 +15,15 @@ intrinsic fn toJson<T>(x: T) -> String
 /// The value that the JSON text `s` holds, checked against every `where` of `T`, or a list of all problems with their paths.
 intrinsic fn fromJson<T>(s: String) -> Validation<T>
 
+/// `v` as a `T`, checked against every `where` of `T`, or a list of all failed rules with their paths. `v` has the fields of `T` without their rules.
+intrinsic fn validate<T>(v: T) -> Validation<T>
+
+/// Every rule of `T` with whether `v` keeps it, the kept ones included. `v` has the fields of `T` without their rules.
+intrinsic fn checkRules<T>(v: T) -> Array<RuleCheck>
+
+/// Every rule of the type `T`, none of them checked.
+intrinsic fn rulesOf<T>() -> Array<RuleCheck>
+
 /// The JSON Schema document of the type `T`.
 intrinsic fn jsonSchema<T>() -> String
 
@@ -62,7 +71,7 @@ intrinsic fn render(c: Code) -> String effects genOnly
 /// `s` as a `Name`, checked to be one identifier.
 intrinsic fn name(s: String) -> Name effects genOnly
 
-/// A report of `severity`, `warning` or `error`, with the text `message`. `at` is where it shows, as `file:line:col`, or `-` for the generated line. `report` of std/diag writes it.
+/// A report of `severity`, `warning` or `error`, with the text `message`. `at` is where it shows, as `file:line:col`, or `-` for the generated line. `report` of std/generator/diagnostics writes it.
 intrinsic fn diag(severity: String, at: String, message: String) -> Code effects genOnly
 
 /// `text`, copied from the input at `path` that the generator read. The build stops if the input holds another text at `line` and `col`.

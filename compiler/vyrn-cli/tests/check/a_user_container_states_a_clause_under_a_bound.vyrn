@@ -2,7 +2,7 @@
 // a bound, as Map's members do. A call whose types meet the bound reads the
 // fact on the field; one whose types do not reads nothing, naming the missing
 // impl. Any write of the container, a `modify` call included, drops the fact.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 type Shelf<V> = { items: Map<Int64, V> }
 

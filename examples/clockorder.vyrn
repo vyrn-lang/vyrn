@@ -2,7 +2,7 @@
 // the work before it. `late` sleeps 3 ms at once; `busy` computes for longer
 // than that and then sleeps 1 ms, so it is due first and wakes first, on every
 // host and however long the work takes.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { both, sleep } from "std/task"
 import { print } from "std/io"
 

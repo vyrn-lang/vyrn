@@ -1,0 +1,1 @@
+a_measure_inside_a_where_says_the_clause_it_is_now.vyrn:3:0: `decreases(m)` inside a `where` is now a clause of its own, after the rules: `while k > 0 where k >= 0 decreases k`

@@ -110,7 +110,7 @@ impl String {
     /// point `i` lands on a continuation byte. The range is checked before the
     /// boundary, as `examples/strpredbytes.vyrn` pins.
     ///
-    /// It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/scan`
+    /// It reads `self[i]` and `self.byteLength`, never `bytes(self)`: `std/generator/text-scanner`
     /// slices once per token, so a whole-string copy per call would be quadratic.
     fn slice(self, start: Int64, end: Int64 = self.byteLength) -> Result<String, SliceError> {
         let n = self.byteLength
@@ -196,10 +196,10 @@ impl String {
             Ok(v) => v,
             Err(e) => match e {
                 OutOfRange(i) => panic(
-                    "substring: byte offset \{i} is out of range for a String of \{self.byteLength} bytes"
+                    "substring: byte offset \{i} is out of range for a String of \{self.byteLength} bytes",
                 ),
                 SplitsCharacter(i) => panic(
-                    "substring: byte offset \{i} is inside a multi-byte UTF-8 character"
+                    "substring: byte offset \{i} is inside a multi-byte UTF-8 character",
                 ),
             },
         }
@@ -276,7 +276,9 @@ impl String {
             }
             break
         }
-        out.push(self.slice(start, self.byteLength) ?? panic("split: the tail after the last separator"))
+        out.push(
+            self.slice(start, self.byteLength) ?? panic("split: the tail after the last separator"),
+        )
         return out
     }
 
@@ -298,7 +300,10 @@ impl String {
             i = i + 1
         }
         if start < self.byteLength {
-            out.push(self.slice(start, self.byteLength) ?? panic("lines: the tail after the last newline"))
+            out.push(
+                self.slice(start, self.byteLength)
+                    ?? panic("lines: the tail after the last newline"),
+            )
         }
         return out
     }
@@ -312,7 +317,11 @@ impl String {
         while i < n {
             let w = spaceAt(self, i)
             if w > 0 && i > start {
-                out.push(self.slice(start, i) ?? panic("splitWhitespace: a run bounded by scalar starts"))
+                out.push(
+                    self.slice(start, i) ?? panic(
+                        "splitWhitespace: a run bounded by scalar starts",
+                    ),
+                )
             }
             i = i + if w > 0 { w } else { 1 }
             if w > 0 {
@@ -425,7 +434,9 @@ impl String {
         while a < b && (self[a] == ' ' || (self[a] >= 9 && self[a] <= 13 && self[a] != 11)) {
             a = a + 1
         }
-        while b > a && (self[b - 1] == ' ' || (self[b - 1] >= 9 && self[b - 1] <= 13 && self[b - 1] != 11)) {
+        while b > a
+                && (self[b - 1] == ' '
+                    || (self[b - 1] >= 9 && self[b - 1] <= 13 && self[b - 1] != 11)) {
             b = b - 1
         }
         // Each cut sits at an end or beside an ASCII byte, so `slice` answers `Ok`.
@@ -448,20 +459,23 @@ impl String {
             // Each search is its own `if let`'s subject, as in `split`.
             if prepared {
                 if let Some(at) = findSkipping(self, from, i, skip) {
-                    out = out + (self.slice(start, at) ?? panic("replace: a cut at a needle match")) + to
+                    out = out + (self.slice(start, at)
+                        ?? panic("replace: a cut at a needle match")) + to
                     start = at + fl
                     i = at + fl
                     continue
                 }
             } else if let Some(at) = findPlain(self, from, i) {
-                out = out + (self.slice(start, at) ?? panic("replace: a cut at a needle match")) + to
+                out = out + (self.slice(start, at)
+                    ?? panic("replace: a cut at a needle match")) + to
                 start = at + fl
                 i = at + fl
                 continue
             }
             break
         }
-        out = out + (self.slice(start, self.byteLength) ?? panic("replace: the tail after the last match"))
+        out = out + (self.slice(start, self.byteLength)
+            ?? panic("replace: the tail after the last match"))
         return out
     }
 
@@ -622,7 +636,12 @@ fn worthPreparing(needle: String, haystackBytes: Int64) -> Bool {
 /// [`findPlain`] with a table from [`skipTable`]: it compares from the end of
 /// the window and, on a mismatch, skips by the table entry for the window's
 /// last byte, so it visits about `n / m` positions.
-fn findSkipping(s: String, needle: String, from: Int64 where value >= 0, skip: Array<UInt32> where value.length >= 256) -> Option<Int64> {
+fn findSkipping(
+    s: String,
+    needle: String,
+    from: Int64 where value >= 0,
+    skip: Array<UInt32> where value.length >= 256,
+) -> Option<Int64> {
     let n = s.byteLength
     let nl = needle.byteLength
     // The window's last byte is `s[i + nl - 1]`, so an empty needle has none.
@@ -655,7 +674,12 @@ fn scalarAt(s: String, i: Int64) -> Int64 {
     let n = s.byteLength
     let b = if i >= 0 && i < n { Int64(s[i]) } else { 0 }
     let w = if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
-    let mut c = b & (if w == 1 { 127 } else if w == 2 { 31 } else if w == 3 { 15 } else { 7 })
+    let mut c = b & (match w {
+        1 => 127,
+        2 => 31,
+        3 => 15,
+        _ => 7,
+    })
     let mut k = i + 1
     while k < i + w {
         c = c * 64 + ((if k >= 0 && k < n { Int64(s[k]) } else { 0 }) & 63)
@@ -678,8 +702,15 @@ fn spaceAt(s: String, i: Int64) -> Int64 {
     }
     let x = scalarAt(s, i)
     let c = x / 8
-    let space = c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
-    c == 8287 || c == 12288
+    let space = c == 133
+        || c == 160
+        || c == 5760
+        || (c >= 8192 && c <= 8202)
+        || c == 8232
+        || c == 8233
+        || c == 8239
+        || c == 8287
+        || c == 12288
     return if space { x % 8 } else { 0 }
 }
 
@@ -1213,7 +1244,13 @@ fn caseOf(c: Int64, upper: Bool) -> Int64 {
     // the tables.
     let mut pass = 0
     while pass < 2 {
-        let t = if pass == 0 { if upper { upperFull } else { lowerFull } } else if upper { upperRuns } else { lowerRuns }
+        let t = if pass == 0 {
+            if upper { upperFull } else { lowerFull }
+        } else if upper {
+            upperRuns
+        } else {
+            lowerRuns
+        }
         let mut lo = 0
         let mut hi = t.byteLength / 17
         while lo < hi {
@@ -1232,7 +1269,10 @@ fn caseOf(c: Int64, upper: Bool) -> Int64 {
         if lo > 0 && pass == 0 && off == 0 {
             return 0 - (f1 + f2 * 2097152 + f3 * 4398046511104)
         }
-        if lo > 0 && pass == 1 && !(f2 == 2 && off % 2 != 0) && (if f2 == 2 { off / 2 } else { off }) < f1 {
+        if lo > 0
+                && pass == 1
+                && !(f2 == 2 && off % 2 != 0)
+                && (if f2 == 2 { off / 2 } else { off }) < f1 {
             return c + f3 - 524288
         }
         pass = pass + 1
@@ -1273,8 +1313,9 @@ fn caseMapped(s: String, upper: Bool) -> String {
                 }
                 let before = scalarAt(s, p) / 8
                 let after = if i + w < n { scalarAt(s, i + w) / 8 } else { 0 - 1 }
-                if (caseOf(before, true) != before || caseOf(before, false) != before) && caseOf(after, true) == after &&
-                caseOf(after, false) == after {
+                if (caseOf(before, true) != before || caseOf(before, false) != before)
+                        && caseOf(after, true) == after
+                        && caseOf(after, false) == after {
                     m = 962
                 }
             }
@@ -1327,7 +1368,11 @@ test "a scalar count is not a byte count, except on ASCII" {
     assertEq("\u{1f600}".charCount().toString() + "/" + "\u{1f600}".byteLength.toString(), "1/4")
     // All four widths in one string, to catch a scan that mishandles the
     // transition between sequences: 4 scalars, 1 + 2 + 3 + 4 = 10 bytes.
-    assertEq("a\u{e9}\u{20ac}\u{1f600}".charCount().toString() + "/" + "a\u{e9}\u{20ac}\u{1f600}".byteLength.toString(), "4/10")
+    assertEq(
+        "a\u{e9}\u{20ac}\u{1f600}".charCount().toString() + "/"
+            + "a\u{e9}\u{20ac}\u{1f600}".byteLength.toString(),
+        "4/10",
+    )
 }
 
 test "toHex writes sixteen zero-padded nibbles, low byte last" {
@@ -1347,7 +1392,10 @@ test "the predicates answer the same on ASCII and on multi-byte text" {
     assertEq("caf\u{e9} au lait".startsWith("caf\u{e9}"), true)
     assertEq("caf\u{e9} au lait".endsWith("lait"), true)
     assertEq("caf\u{e9} au lait".contains("\u{e9} a"), true)
-    assertEq("\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}".contains("\u{8a9e}\u{30c6}"), true)
+    assertEq(
+        "\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}".contains("\u{8a9e}\u{30c6}"),
+        true,
+    )
     assertEq("\u{65e5}\u{672c}\u{8a9e}\u{30c6}\u{30ad}\u{30b9}\u{30c8}".contains("zz"), false)
     // An empty needle is a prefix, a suffix, and a substring of everything.
     assertEq("".startsWith(""), true)
@@ -1388,6 +1436,7 @@ test "stringOf cuts at character boundaries and answers None inside one" {
     assertEq(stringOf("caf\u{e9}", 2, 2) ?? "None", "")
     assertEq(stringOf("caf\u{e9}", 5, 5) ?? "None", "")
 }
+
 /// Text, stored as UTF-8 bytes that are always valid. Every program can use it
 /// without an import.
 export type String = Array<UInt8> where validUtf8(value)
@@ -1420,7 +1469,10 @@ test "case mapping: empty, ASCII and Latin-1 round-trip, sharp s widens" {
 
 test "a capital sigma lowercases to final sigma only at the end of a cased word" {
     // ODYSSEUS in capitals: two medial sigmas, then a final one.
-    assertEq("\u{39f}\u{394}\u{3a5}\u{3a3}\u{3a3}\u{395}\u{3a5}\u{3a3}".toLower(), "\u{3bf}\u{3b4}\u{3c5}\u{3c3}\u{3c3}\u{3b5}\u{3c5}\u{3c2}")
+    assertEq(
+        "\u{39f}\u{394}\u{3a5}\u{3a3}\u{3a3}\u{395}\u{3a5}\u{3a3}".toLower(),
+        "\u{3bf}\u{3b4}\u{3c5}\u{3c3}\u{3c3}\u{3b5}\u{3c5}\u{3c2}",
+    )
     assertEq("\u{3a3}".toLower(), "\u{3c3}")
     assertEq("\u{391}\u{3a3} \u{3a3}\u{391}".toLower(), "\u{3b1}\u{3c2} \u{3c3}\u{3b1}")
     assertEq("\u{3c2}".toUpper(), "\u{3a3}")
@@ -1460,7 +1512,10 @@ test "trim and split take every White_Space scalar and nothing else" {
 }
 
 test "a scalar beside White_Space splits nothing" {
-    assertEq("\u{84}\u{a1}\u{1681}\u{1fff}\u{200b}\u{2030}\u{2060}\u{3001}".splitWhitespace().length, 1)
+    assertEq(
+        "\u{84}\u{a1}\u{1681}\u{1fff}\u{200b}\u{2030}\u{2060}\u{3001}".splitWhitespace().length,
+        1,
+    )
     assertEq("a\u{85}b\u{1680}c\u{200a}d\u{202f}e\u{205f}f\u{3000}g".splitWhitespace().length, 7)
 }
 

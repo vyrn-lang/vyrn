@@ -1,7 +1,7 @@
 <script>
 import { components } from "std/vyx"
 import * as code from components("std/codekit")
-import { fileDiff } from "std/textdiff"
+import { fileDiff } from "std/text/diff"
 </script>
 
 <template>

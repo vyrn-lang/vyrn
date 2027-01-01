@@ -2,17 +2,17 @@
 ///
 /// ```vyrn
 /// import { Json, JsonField, emit, emitPretty, jsonEq } from "std/json"
-/// import { parseJson } from "std/jsonread"
+/// import { parseJson } from "std/json/reader"
 /// ```
 ///
-/// The reader, `std/jsonread`, imports this module, never the reverse. So a
+/// The reader, `std/json/reader`, imports this module, never the reverse. So a
 /// caller that only serializes, such as `toJson`, links no parser. A `JNum`
 /// writes the number as it was read and objects keep their stored field order,
 /// so `emit` is byte-stable through a parse and generators can depend on the
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/num"
+import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/numbers"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -91,7 +91,8 @@ impl JsonNumber {
     /// The nearest `Float64`. Too large is `inf`, as `Float64.parse` reads it.
     fn toFloat64(self) -> Float64 {
         return match self.form {
-            PlacedNumber(digits, places) => placedFloat(digits, Int64(places)) ?? textFloat(self.toString()),
+            PlacedNumber(digits, places) => placedFloat(digits, Int64(places))
+                ?? textFloat(self.toString()),
             WrittenNumber(text) => textFloat(text),
         }
     }
@@ -118,7 +119,12 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
     }
     if digits <= 0 - 9007199254740992 || digits >= 9007199254740992 {
         let neg = digits < 0
-        return Some(exactInt(neg, if neg { 0 - UInt64(digits) } else { UInt64(digits) }, 0 - places, 53))
+        return Some(exactInt(
+            neg,
+            if neg { 0 - UInt64(digits) } else { UInt64(digits) },
+            0 - places,
+            53,
+        ))
     }
     // Both sides are exact as a `Float64`, so the division rounds once.
     let mut power = 1.0
@@ -131,13 +137,20 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
 }
 
 fn textFloat(text: String) -> Float64 {
-    return parseFloat64Range(text, 0, text.byteLength) ?? panic("json: a JSON number is a float's text")
+    return parseFloat64Range(text, 0, text.byteLength)
+        ?? panic("json: a JSON number is a float's text")
 }
 
 /// What `scanNumber` read: the offset after the number, and in `fault` what is
 /// wrong at that offset, as `numberFault` words it, or 0. If `placed`, the
 /// number is `digits / 10^places`.
-export type NumberScan = { export end: Int64, export fault: Int64, placed: Bool, digits: Int64, places: Int64 }
+export type NumberScan = {
+    export end: Int64,
+    export fault: Int64,
+    placed: Bool,
+    digits: Int64,
+    places: Int64,
+}
 
 /// Reads the JSON number that starts at `from`:
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. Every reader of JSON
@@ -201,7 +214,13 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
     if places > 255 || (neg && digits == 0) {
         placed = false
     }
-    return NumberScan { end: i, fault: 0, placed: placed, digits: if neg { 0 - digits } else { digits }, places: places }
+    return NumberScan {
+        end: i,
+        fault: 0,
+        placed: placed,
+        digits: if neg { 0 - digits } else { digits },
+        places: places,
+    }
 }
 
 fn badNumber(end: Int64, fault: Int64) -> NumberScan {
@@ -223,13 +242,17 @@ export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
         return JsonNumber { form: PlacedNumber(scan.digits, UInt8(scan.places)) }
     }
     // Not `String.slice`: with one caller, clang inlines it in `readJsonString`.
-    return JsonNumber { form: WrittenNumber(stringFromBytes(bytes(s, from, scan.end)) ?? panic("json: a number is ASCII")) }
+    return JsonNumber {
+        form: WrittenNumber(
+            stringFromBytes(bytes(s, from, scan.end)) ?? panic("json: a number is ASCII"),
+        ),
+    }
 }
 
 /// The reading projections: `j[i]` is an element of a `JArr` and
 /// `j.field(key)` a member of a `JObj`, read in place with no copy. Both trap on
 /// a kind mismatch or a miss, as `a[i]` traps out of range. For a result that
-/// outlives the document, use `elemAt` and `fieldAt` in `std/jsondec`.
+/// outlives the document, use `elemAt` and `fieldAt` in `std/json/decoder`.
 impl Index for Json {
     fn at(read self, i: Int64) -> read Json {
         let JArr(items) = self
@@ -358,23 +381,31 @@ export fn writeString(out: modify Array<UInt8>, s: String) -> Unit {
 /// Appends the escape of `b`, which is `"`, `\` or a C0 control.
 fn writeEscape(out: modify Array<UInt8>, b: UInt8) -> Unit {
     out.push('\\')
-    if b == '"' || b == '\\' {
-        out.push(b)
-    } else if b == '\x08' {
-        out.push('b')
-    } else if b == '\t' {
-        out.push('t')
-    } else if b == '\n' {
-        out.push('n')
-    } else if b == '\x0c' {
-        out.push('f')
-    } else if b == '\r' {
-        out.push('r')
-    } else {
-        let digits = "0123456789abcdef"
-        writeRaw(out, "u00")
-        out.push(digits[Int64(b >> 4)])
-        out.push(digits[Int64(b & 15)])
+    match b {
+        '"' | '\\' => {
+            out.push(b)
+        }
+        '\x08' => {
+            out.push('b')
+        }
+        '\t' => {
+            out.push('t')
+        }
+        '\n' => {
+            out.push('n')
+        }
+        '\x0c' => {
+            out.push('f')
+        }
+        '\r' => {
+            out.push('r')
+        }
+        _ => {
+            let digits = "0123456789abcdef"
+            writeRaw(out, "u00")
+            out.push(digits[Int64(b >> 4)])
+            out.push(digits[Int64(b & 15)])
+        }
     }
 }
 
@@ -628,22 +659,23 @@ fn keyHead(name: String) -> String {
 gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     // A `where` type or a union encodes as its base.
-    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
-        return jsonEncoderBody(t, n.args[0])
-    }
-    if n.kind == "record" {
-        return jsonFields(t, n, false)
-    }
-    if n.kind == "option" {
-        return vyrn"""
+    match n.kind {
+        "where" | "union" | "literal" => {
+            return jsonEncoderBody(t, n.args[0])
+        }
+        "record" => {
+            return jsonFields(t, n, false)
+        }
+        "option" => {
+            return vyrn"""
             match v {
                 Some(x) => \{jsonEncoder(t, n.args[0])}(out, x),
                 None => VyrnRt_writeRaw(out, "null"),
             }
             """
-    }
-    if n.kind == "array" {
-        return vyrn"""
+        }
+        "array" => {
+            return vyrn"""
             VyrnRt_writeMark(out, '[')
             for it in v {
                 VyrnRt_writeComma(out)
@@ -651,11 +683,15 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             }
             VyrnRt_writeMark(out, ']')
             """
-    }
-    if n.kind == "map" {
-        // A key is a `String` or the text `toString` writes.
-        let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
-        return vyrn"""
+        }
+        "map" => {
+            // A key is a `String` or the text `toString` writes.
+            let key = if t.nodes[n.args[0]].shape.kind == "String" {
+                vyrn"k"
+            } else {
+                vyrn"k.toString()"
+            }
+            return vyrn"""
             VyrnRt_writeMark(out, '{')
             for k in v.keys() {
                 if let Some(x) = v[k] {
@@ -665,36 +701,38 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             }
             VyrnRt_writeMark(out, '}')
             """
-    }
-    if n.kind == "result" {
-        let mut arms = vyrn""
-        let mut k = 0
-        for m in n.members {
-            arms = arms + jsonVariant(t, m, t.nodes[i].ctors[k]) + vyrn", "
-            k = k + 1
         }
-        return vyrn"match v { \{arms} }"
-    }
-    if n.kind == "cases" {
-        let mut arms = vyrn""
-        let mut k = 0
-        for m in n.members {
-            arms = arms + jsonCase(t, m, t.nodes[i].ctors[k], n.predicate != "") + vyrn", "
-            k = k + 1
+        "result" => {
+            let mut arms = vyrn""
+            let mut k = 0
+            for m in n.members {
+                arms = arms + jsonVariant(t, m, t.nodes[i].ctors[k]) + vyrn", "
+                k = k + 1
+            }
+            return vyrn"match v { \{arms} }"
         }
-        return vyrn"match v { \{arms} }"
-    }
-    if n.kind == "Bool" {
-        return vyrn"""VyrnRt_writeRaw(out, if v { "true" } else { "false" })"""
-    }
-    if n.kind == "String" {
-        return vyrn"VyrnRt_writeString(out, v)"
-    }
-    if n.kind == "Float64" {
-        return vyrn"VyrnRt_writeFloat64(out, v)"
-    }
-    if n.kind == "Float32" {
-        return vyrn"VyrnRt_writeFloat32(out, v)"
+        "cases" => {
+            let mut arms = vyrn""
+            let mut k = 0
+            for m in n.members {
+                arms = arms + jsonCase(t, m, t.nodes[i].ctors[k], n.predicate != "") + vyrn", "
+                k = k + 1
+            }
+            return vyrn"match v { \{arms} }"
+        }
+        "Bool" => {
+            return vyrn"""VyrnRt_writeRaw(out, if v { "true" } else { "false" })"""
+        }
+        "String" => {
+            return vyrn"VyrnRt_writeString(out, v)"
+        }
+        "Float64" => {
+            return vyrn"VyrnRt_writeFloat64(out, v)"
+        }
+        "Float32" => {
+            return vyrn"VyrnRt_writeFloat32(out, v)"
+        }
+        _ => {},
     }
     // Every other number is an integer that one of these two holds.
     if n.kind.startsWith("U") {
@@ -796,11 +834,17 @@ gen fn jsonTagged(tag: String, value: Code) -> Code {
         """
 }
 
-/// A cursor over one document, which `std/jsonread`'s functions read. It is
+/// A cursor over one document, which `std/json/reader`'s functions read. It is
 /// declared here so that `fromJson`'s generated decoders can name it. `depth`
 /// counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
 /// was refused.
-export type JsonReader = { export src: String, export n: Int64, export pos: Int64, export depth: Int64, export err: String }
+export type JsonReader = {
+    export src: String,
+    export n: Int64,
+    export pos: Int64,
+    export depth: Int64,
+    export err: String,
+}
 
 test "emits compact JSON with correct escaping" {
     assertEq(emit(JNull), "null")
@@ -815,7 +859,10 @@ test "emits compact JSON with correct escaping" {
 }
 
 test "emitPretty indents nested structures" {
-    let j: Json = JObj([JsonField { key: "a", value: JArr([JNum(JsonNumber.of(1)), JNum(JsonNumber.of(2))]) }])
+    let j: Json = JObj([JsonField {
+        key: "a",
+        value: JArr([JNum(JsonNumber.of(1)), JNum(JsonNumber.of(2))]),
+    }])
     assertEq(emitPretty(j, 2), "{\n  \"a\": [\n    1,\n    2\n  ]\n}")
     assertEq(emitPretty(JArr([]), 2), "[]")
     assertEq(emitPretty(JObj([]), 2), "{}")
@@ -839,10 +886,27 @@ test "sortKeys orders every object recursively and moves nothing stored" {
 
 test "a number keeps the text it was written with" {
     let texts = [
-        "0", "-0", "0.0", "-0.0", "1", "-1", "1.50", "-0.05", "0.00000714", "1e3", "-3.14E+2", "1.0e-7",
-        "9223372036854775807", "-9223372036854775807", "-9223372036854775808", "9223372036854775808",
-        "922337203685477580.7", "922337203685477580.8", "123456789012345678901234567890.5",
-        "0.0000000000000000000001", "0.00000000000000000000001",
+        "0",
+        "-0",
+        "0.0",
+        "-0.0",
+        "1",
+        "-1",
+        "1.50",
+        "-0.05",
+        "0.00000714",
+        "1e3",
+        "-3.14E+2",
+        "1.0e-7",
+        "9223372036854775807",
+        "-9223372036854775807",
+        "-9223372036854775808",
+        "9223372036854775808",
+        "922337203685477580.7",
+        "922337203685477580.8",
+        "123456789012345678901234567890.5",
+        "0.0000000000000000000001",
+        "0.00000000000000000000001",
     ]
     for text in texts {
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")
@@ -866,7 +930,10 @@ fn shown(n: Option<JsonNumber>) -> String {
 }
 
 test "text that is no JSON number has no JsonNumber" {
-    for text in ["", "-", "+1", "01", "-01", "00", ".5", "1.", "1.e3", "1e", "1e+", "0x1", "NaN", "inf", "1 ", " 1", "1,2", "--1"] {
+    for text in [
+        "", "-", "+1", "01", "-01", "00", ".5", "1.", "1.e3", "1e", "1e+", "0x1", "NaN", "inf",
+        "1 ", " 1", "1,2", "--1",
+    ] {
         assertEq(shown(JsonNumber.parse(text)), "none")
     }
     assertEq(shown(JsonNumber.ofFloat64(1.0 / 0.0)), "none")
@@ -874,7 +941,15 @@ test "text that is no JSON number has no JsonNumber" {
 }
 
 test "a number is an Int64 only if it is written as one that fits" {
-    let ints = ["42", "-9223372036854775808", "9223372036854775807", "9223372036854775808", "1.0", "1e3", "-0"]
+    let ints = [
+        "42",
+        "-9223372036854775808",
+        "9223372036854775807",
+        "9223372036854775808",
+        "1.0",
+        "1e3",
+        "-0",
+    ]
     let mut out = ""
     for text in ints {
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")

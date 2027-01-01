@@ -2,8 +2,8 @@
 
 import { print } from "std/io"
 
-type Port = Int64 where value >= 1 && value <= 65535
-type Age = Int64 where value >= 18 && value <= 150
+type Port = Int64 where 1 <= value <= 65535
+type Age = Int64 where 18 <= value <= 150
 type Open = Port | Age
 
 type Slug = String where value =~ "[a-z]+"
@@ -48,7 +48,7 @@ fn main() -> Int64 {
             Valid(v) => print(v.at),
             Invalid(issues) => {
                 for i in issues {
-                    print("\{i.path}: \{i.message}")
+                    print("\{i.path}: \{i.message()}")
                 }
             }
         }

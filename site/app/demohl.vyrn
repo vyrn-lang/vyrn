@@ -1,6 +1,6 @@
 import { highlightSrc } from "./hl"
 import { branch, lookup } from "./gensrc"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 export gen fn demoCode(path: String) -> Code {
     let raw = match readFile(path) {

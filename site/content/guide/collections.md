@@ -35,13 +35,13 @@ To sort by comparing two elements, pass a function to `sortWith`. [std/arrays](/
 A `SmallArray` stores its first elements inside the value. It suits lists that are short in most cases:
 
 ```vyrn
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 let mut tags: SmallArray<String, 8> = []
 tags.push("new")
 ```
 
-Heap memory is allocated when a ninth element is added. [std/smallarray](/docs/std/smallarray.html) lists its functions. If there are never more than eight, use `BoundedArray<String, 8>`, which needs no import and never allocates.
+Heap memory is allocated when a ninth element is added. [std/collections/small-array](/docs/std/collections/small-array.html) lists its functions. If there are never more than eight, use `BoundedArray<String, 8>`, which needs no import and never allocates.
 
 ## Maps {#maps}
 

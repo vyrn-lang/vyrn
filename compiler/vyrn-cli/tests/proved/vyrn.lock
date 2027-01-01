@@ -8,10 +8,10 @@ law:core/sumoddbad	sumOdd	n: value >= 0	n: value < 1000	-> value == n * n
 law:core/belowbad	countBelow	-> value >= 0	-> value <= xs.length
 law:core/maxbad	maxOf	xs: value.length >= 1	-> all(k in 0..xs.length, xs[k] <= value)	-> any(k in 0..xs.length, xs[k] == value)
 law:core/fillbad	fill	-> all(k in 0..xs.length, xs[k] == n)
-law:core/spanbad	width	s: 0 <= value.lo	s: value.lo <= value.hi	s: value.hi <= 1000	-> value == s.hi - s.lo
+law:core/spanbad	width	s: value.lo >= 0	s: value.lo <= value.hi	s: value.hi <= 1000	-> value == s.hi - s.lo
 law:core/optionbad	amount	-> value >= 0
 law:core/narrowbad	next	-> value >= 1
 law:core/unsignedbad	dec	-> value < n
-law:core/bytebad	byteAt	i: 0 <= value	i: value < xs.length	-> value <= 254
+law:core/bytebad	byteAt	i: value >= 0	i: value < xs.length	-> value <= 254
 law:core/spanwidth	width	a: value >= 0	a: value <= 100	b: value >= 0	b: value <= 100	-> value >= 0
 law:core/spanwidthbad	width	a: value >= 0	a: value <= 100	b: value >= 0	b: value <= 100	-> value >= 0

@@ -1,4 +1,4 @@
-import { perm } from "std/perm"
+import { perm } from "std/logic/permutations"
 
 type P = { a: Int64, b: Int64 }
 /// A record is no single word either.

@@ -391,7 +391,7 @@ fn the_shim_ends_each_program_as_vyrn_run_does() {
 
 /// Exports that wait, flagged in the section; a String argument lives as long as
 /// its task, and each task's result reaches the shim when the task ends.
-const WAITING_EXPORT: &str = r#"import { Duration } from "std/duration"
+const WAITING_EXPORT: &str = r#"import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 let mut total: Int64 = 0
@@ -465,7 +465,7 @@ fn the_shim_settles_the_task_an_export_starts() {
 
 /// Two waiting exports, each a task: the one that sleeps less ends first, though it
 /// started second.
-const TWO_TASKS: &str = r#"import { Duration } from "std/duration"
+const TWO_TASKS: &str = r#"import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 let mut seen: Int64 = 0

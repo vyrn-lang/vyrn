@@ -75,7 +75,7 @@ impl std::fmt::Display for Json {
 /// The parser recurses, and `find_manifest` reads a `vyrn.json` from every
 /// ancestor of the working directory, which the user may not own. Without a
 /// bound, one deep manifest ends every `vyrn` command in a stack overflow. The
-/// value matches `std/jsonread` and `std/von`: about two frames per level
+/// value matches `std/json/reader` and `std/von`: about two frames per level
 /// against the smallest stack of any build profile.
 pub const MAX_JSON_DEPTH: usize = 128;
 
@@ -181,7 +181,7 @@ impl P<'_> {
             self.ws();
             let v = self.value()?;
             // A repeated name has two meanings: `Json::get` reads the first pair and the
-            // `$defs` walk keeps the last. `std/von` and `std/jsonread` refuse it too.
+            // `$defs` walk keeps the last. `std/von` and `std/json/reader` refuse it too.
             if !seen.insert(k.clone()) {
                 return Err(format!("`{k}` is defined twice at offset {}", self.i));
             }
@@ -272,7 +272,7 @@ impl P<'_> {
     }
     /// Parses the RFC 8259 number grammar: `-? (0 | [1-9][0-9]*)`, then an
     /// optional fraction and exponent, each with its own digits. A leading zero
-    /// (`01`) and a bare trailing dot (`1.`) are refused, as `std/jsonread` and
+    /// (`01`) and a bare trailing dot (`1.`) are refused, as `std/json/reader` and
     /// [`crate::codec`] refuse them.
     fn num(&mut self) -> Result<Json, String> {
         let start = self.i;
@@ -443,7 +443,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         doc: None,
         type_params: Vec::new(),
         base,
-        predicate,
+        predicate: predicate.map(Rules::from),
         members: Vec::new(),
         annotations: Vec::new(),
         member_docs: Vec::new(),
@@ -1101,7 +1101,7 @@ mod tests {
     }
 
     /// A leading zero, a bare trailing dot and NBSP are refused, as the strict
-    /// readers (`std/jsonread`, [`crate::codec`]) refuse them.
+    /// readers (`std/json/reader`, [`crate::codec`]) refuse them.
     #[test]
     fn numbers_and_whitespace_are_strict_json() {
         assert_eq!(parse_json("[0, -0.5, 1e2, 17E+3]").unwrap(), {
@@ -1194,7 +1194,7 @@ mod tests {
         let matches = |pattern: &str, s: &str| {
             let doc = format!(r#"{{"title": "T", "type": "string", "pattern": "{pattern}"}}"#);
             let decls = synth(&doc);
-            let Some(Expr::Binary { rhs, .. }) = decls[0].predicate.as_ref() else {
+            let Some(Expr::Binary { rhs, .. }) = decls[0].predicate.as_deref() else {
                 panic!("a =~ clause");
             };
             let Expr::Str(whole, _) = &**rhs else {

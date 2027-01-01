@@ -9,6 +9,7 @@ import { print } from "std/io"
 /// A program's own protocol, implied as the prelude's are.
 protocol Weigh {
     fn weight(self) -> Int64
+
     derive weight {
         start => 0
         field(n, x) => n + x.weight()
@@ -115,7 +116,7 @@ fn main() -> Int64 {
     print((1, "a", (true, [2])))
     print([spot.copy()] == [(1, "a")])
     print("\{spot} \{same((1, 2), (1, 3))}")
-    let mut grid: Map < (Int64, Int64), String > = [:]
+    let mut grid: Map<(Int64, Int64), String> = [:]
     grid[(1, 2)] = "first"
     grid[(1, 2)] = "second"
     print("\{grid} \{grid[(2, 1)] == None}")

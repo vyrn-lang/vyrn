@@ -39,7 +39,7 @@ A program can be stopped in the middle of a write:
 | `writeFile` | cut short |
 | `writeAtomic` | the old content or the new content |
 
-After a power cut, the rename can be on disk while the content is not. For data that has to survive that, call `fsyncFile` as described in [std/storage](/docs/std/storage.html).
+After a power cut, the rename can be on disk while the content is not. For data that has to survive that, call `fsyncFile` as described in [std/files/safe-writes](/docs/std/files/safe-writes.html).
 
 ## Directories {#directories}
 
@@ -49,7 +49,7 @@ After a power cut, the rename can be on disk while the content is not. For data 
 | `listDir` | returns the entries sorted by name, each with `isDir` |
 | `removeDir`, `removeFile` | `Ok(true)` if something was removed, `Ok(false)` if the path did not exist |
 
-[std/fs](/docs/std/fs.html) lists all functions.
+[std/files](/docs/std/files.html) lists all functions.
 
 ## A value as a file {#values}
 

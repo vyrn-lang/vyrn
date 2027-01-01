@@ -80,10 +80,19 @@ test "the two validators agree on every malformed shape" {
     assertEq(verdict(['\x80']), "reject | reject: bytes are not valid UTF-8")
     assertEq(verdict(['\xe2', '\x82']), "reject | reject: bytes are not valid UTF-8")
     assertEq(verdict(['\xed', '\xa0', '\x80']), "reject | reject: bytes are not valid UTF-8")
-    assertEq(verdict(['\xf5', '\x80', '\x80', '\x80']), "reject | reject: bytes are not valid UTF-8")
-    assertEq(verdict(['\xf4', '\x90', '\x80', '\x80']), "reject | reject: bytes are not valid UTF-8")
+    assertEq(
+        verdict(['\xf5', '\x80', '\x80', '\x80']),
+        "reject | reject: bytes are not valid UTF-8",
+    )
+    assertEq(
+        verdict(['\xf4', '\x90', '\x80', '\x80']),
+        "reject | reject: bytes are not valid UTF-8",
+    )
     assertEq(verdict(['\xe0', '\x80', '\x80']), "reject | reject: bytes are not valid UTF-8")
-    assertEq(verdict(['\xf0', '\x80', '\x80', '\x80']), "reject | reject: bytes are not valid UTF-8")
+    assertEq(
+        verdict(['\xf0', '\x80', '\x80', '\x80']),
+        "reject | reject: bytes are not valid UTF-8",
+    )
     assertEq(verdict(['\xf4', '\x8f', '\xbf', '\xbf']), "accept 1114111 | accept 1114111")
     assertEq(verdict([]), "accept  | accept ")
     assertEq(verdict(['h', '\x00', 'i']), "accept 104,0,105 | accept 104,0,105")

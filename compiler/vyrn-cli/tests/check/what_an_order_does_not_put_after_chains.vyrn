@@ -1,6 +1,6 @@
 // `sorted` and `strict` state neighbours; any order carries them to any
 // distance, and carries `a` before `b` before `c` to `a` before `c`.
-import { Asc, Order, Elem, before, sorted, strict } from "std/order"
+import { Asc, Order, Elem, before, sorted, strict } from "std/sorting"
 
 fn ends<O: Order>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 0..xs.length, !before<O>(xs[k], xs[0])) {
     return sorted<O>(xs)

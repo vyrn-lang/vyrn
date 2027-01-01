@@ -1,8 +1,10 @@
 // Crash-safe persistence over the JSON codec.
 
-import { LoadResult, loadFile, loadFileOr, writeAtomic, Missing, Unreadable, Corrupt, Loaded } from "std/storage"
+import {
+    LoadResult, loadFile, loadFileOr, writeAtomic, Missing, Unreadable, Corrupt, Loaded,
+} from "std/files/safe-writes"
 import { print } from "std/io"
-import { readFile, fsyncFile } from "std/fs"
+import { readFile, fsyncFile } from "std/files"
 
 type Config = { version: Int64, name: String }
 
@@ -37,7 +39,9 @@ fn main() -> Int64 {
         Err(e) => "error: \{e}",
     }
     print(wrote)
-    print("broken:  \{describe(loadFile<Config>("data/broken.store.json", s -> fromJson<Config>(s)))}")
+    print(
+        "broken:  \{describe(loadFile<Config>("data/broken.store.json", s -> fromJson<Config>(s)))}",
+    )
 
     let fallback = Config { version: 0, name: "default" }
     let picked = loadFileOr("data/missing.store.json", config, fallback)

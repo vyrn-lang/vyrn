@@ -1,7 +1,7 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
-import { http, mount, Route, GET, POST } from "std/http"
-import { Request, Response } from "std/message"
+import { http, mount, Route, GET, POST } from "std/web/routes"
+import { Request, Response } from "std/http"
 import { add, byId, list } from http("./booksapi")
 
 fn routes() -> Array<Route> {
@@ -17,7 +17,12 @@ fn handle(req: Request) -> Response {
 }
 
 fn send(method: String, path: String, body: String) {
-    let r = handle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) })
+    let r = handle(Request {
+        method: method.copy(),
+        path: path.copy(),
+        headers: [:],
+        body: bytes(body),
+    })
     print("\{method} \{path} -> \{r.status} \{r.header("Location") ?? ""}\{r.bodyText() ?? ""}")
 }
 

@@ -1,4 +1,4 @@
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import * as ledger from syntax("./island.syntax")
 
 fn lines(text: ledger.LedgerText) -> Int64 {

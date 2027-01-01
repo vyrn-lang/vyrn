@@ -1,4 +1,4 @@
-import { join } from "std/code"
+import { join } from "std/generator/code"
 
 export gen fn squares() -> Code {
     let mut arms: Array<Code> = []

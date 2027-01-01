@@ -1,4 +1,4 @@
-// JSON as a grammar: the toy examples/syntaxjson.vyrn reads with std/syntax.
+// JSON as a grammar: the toy examples/syntaxjson.vyrn reads with std/generator/syntax.
 syntax Json
 
 expect ^Expected(token=token)

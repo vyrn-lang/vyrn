@@ -5,12 +5,12 @@ Wall-clock time at the host boundary, the calendar, and dates as text.
 `now()` and `monotonic()` are host effects, so generators and comptime code
 cannot call them; the parity harness fixes the clock with `VYRN_FIXED_TIME`.
 Everything else is pure. The calendar is the Gregorian one, before 1582
-too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
+too, and it reads UTC: `std/time/zone` gives the clocks of a time zone. No locale.
 
 ## Instant
 
 ```vyrn
-type Instant = Int64 where value >= -8640000000000000 && value <= 8640000000000000
+type Instant = Int64 where -8640000000000000 <= value && value <= 8640000000000000
 ```
 
 Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
@@ -253,7 +253,7 @@ fn parseDateTime(s: String) -> Option<DateTime>
 
 The wall-clock time `YYYY-MM-DDTHH:MM` that `s` writes, with `:SS` and
 `.mmm` if it has them, and no zone: what `<input type="datetime-local">`
-sends. A `Zone` of `std/zone` gives its instant.
+sends. A `Zone` of `std/time/zone` gives its instant.
 
 ## parseIso
 

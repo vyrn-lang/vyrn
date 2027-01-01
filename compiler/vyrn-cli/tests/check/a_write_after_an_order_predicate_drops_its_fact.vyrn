@@ -1,5 +1,5 @@
 // The answer of an order predicate is about the array as the call read it.
-import { Asc, lowerBound, sorted } from "std/order"
+import { Asc, lowerBound, sorted } from "std/sorting"
 
 fn main() -> Int64 {
     let mut xs: Array<Int64> = [1, 3]

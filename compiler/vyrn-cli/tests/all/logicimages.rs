@@ -34,7 +34,7 @@ enum Keep {
     Named(&'static str, String),
 }
 
-/// The theorems of the std module at the kernel path `name`, `std.arith`,
+/// The theorems of the std module at the kernel path `name`, `std.logic.arithmetic`,
 /// proved from its Vyrn source.
 fn proved(name: &str) -> (Env, String) {
     let path = repo_root().join(format!("{}.vyrn", name.replace('.', "/")));
@@ -63,7 +63,7 @@ fn proved(name: &str) -> (Env, String) {
 }
 
 /// Each image is a std module's theorems proved from its source:
-/// `logic.image` is std/logic, over nothing, `proofs.image` is std/arith and
+/// `logic.image` is std/logic, over nothing, `proofs.image` is std/logic/arithmetic and
 /// what it reads, over `logic.image`, `prove.image` the statements of it a
 /// check reads, `cert.image` the one theorem a removed check applies, and
 /// `prove.laws` what its theorems take by their bounds. With `VYRN_PIN=write`
@@ -74,34 +74,37 @@ fn proved(name: &str) -> (Env, String) {
 fn each_image_is_the_checked_export() {
     let pin = std::env::var("VYRN_PIN").is_ok_and(|v| v == "write");
     hold("logic.image", &image::write(&proved("std.logic").0), pin);
-    let (laws, path) = (proved("std.arith").1, logic_dir().join("prove.laws"));
+    let (laws, path) = (
+        proved("std.logic.arithmetic").1,
+        logic_dir().join("prove.laws"),
+    );
     if pin {
         std::fs::write(&path, &laws).expect("a writable logic directory");
     }
     let kept = std::fs::read_to_string(&path).expect("the committed laws");
     assert!(laws == kept, "prove.laws is stale: run with VYRN_PIN=write");
-    let arith = || proved("std.arith").0;
+    let arith = || proved("std.logic.arithmetic").0;
     let images: Vec<(Box<dyn Fn() -> Env>, &str, Keep)> = vec![
         (Box::new(arith), "proofs.image", Keep::All),
         (
             Box::new(arith),
             "prove.image",
-            Keep::Named("std.arith.", laws),
+            Keep::Named("std.logic.arithmetic.", laws),
         ),
         (
             Box::new(arith),
             "cert.image",
-            Keep::Names(&["std.arith.followsOf"]),
+            Keep::Names(&["std.logic.arithmetic.followsOf"]),
         ),
         (
-            Box::new(|| proved("std.seqmodel").0),
+            Box::new(|| proved("std.logic.array-model").0),
             "seq.image",
-            Keep::Prefix(&["std.seqmodel."]),
+            Keep::Prefix(&["std.logic.array-model."]),
         ),
         (
-            Box::new(|| proved("std.bodymodel").0),
+            Box::new(|| proved("std.logic.body-model").0),
             "body.image",
-            Keep::Prefix(&["std.bodymodel.", "std.arith.claimsGive"]),
+            Keep::Prefix(&["std.logic.body-model.", "std.logic.arithmetic.claimsGive"]),
         ),
     ];
     for (env, image_file, keep) in images {

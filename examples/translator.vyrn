@@ -1,7 +1,7 @@
 /// A translator of one's own reads a function's checked code while the program compiles. This
 /// one names each call, and writes the square root of its machine where the program calls `root`.
 import { print } from "std/io"
-import { CheckedCode, Translation, Call, translated, translation } from "std/fncode"
+import { CheckedCode, Translation, Call, translated, translation } from "std/generator/checked-code"
 
 fn root(n: Int64) -> Int64 {
     let mut r = 0

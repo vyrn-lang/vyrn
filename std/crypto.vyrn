@@ -21,7 +21,7 @@
 
 import { assert, assertEq } from "std/assert"
 import { readUIntBig } from "std/bytes"
-import { hexEncode } from "std/codecs"
+import { hexEncode } from "std/encoding"
 import { bigEndian, sha1, shaPadding } from "std/hash"
 
 /// `n` unpredictable bytes from the host's CSPRNG: a key, a salt or a session
@@ -136,7 +136,7 @@ let SHA256_K: Array<UInt32, 64> = [
 ]
 
 /// The 16 big-endian words of `data` from `at`.
-fn loaded(data: Array<UInt8>, at: Int64 where value >= 0 && value <= data.length - 64) -> Schedule {
+fn loaded(data: Array<UInt8>, at: Int64 where 0 <= value <= data.length - 64) -> Schedule {
     let mut w: Schedule = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for t in 0..16 {
         w[t] = readUIntBig(data, at + t * 4)
@@ -276,13 +276,22 @@ fn macHex(key: Array<UInt8>, data: String) -> String {
 }
 
 test "SHA-256 matches FIPS 180-4's examples" {
-    assertEq(hexEncode(sha256([])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
-    assertEq(hexEncode(sha256(bytes("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assertEq(
+        hexEncode(sha256([])),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    )
+    assertEq(
+        hexEncode(sha256(bytes("abc"))),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    )
     assertEq(
         hexEncode(sha256(bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))),
         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
     )
-    assertEq(hexEncode(sha256(repeated("a", 1000000))), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+    assertEq(
+        hexEncode(sha256(repeated("a", 1000000))),
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+    )
 }
 
 test "a hash is of the whole input, however it is cut" {
@@ -307,13 +316,22 @@ test "a hash is of the whole input, however it is cut" {
 
 test "HMAC-SHA-256 matches RFC 4231's cases" {
     // Cases 1, 2 and 6, whose key is longer than a block.
-    assertEq(macHex(repeated("\u{b}", 20), "Hi There"), "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
-    assertEq(macHex(bytes("Jefe"), "what do ya want for nothing?"), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+    assertEq(
+        macHex(repeated("\u{b}", 20), "Hi There"),
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+    )
+    assertEq(
+        macHex(bytes("Jefe"), "what do ya want for nothing?"),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+    )
     let mut long: Array<UInt8> = []
     for i in 0..131 {
         long.push(0xaa)
     }
-    assertEq(macHex(long, "Test Using Larger Than Block-Size Key - Hash Key First"), "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+    assertEq(
+        macHex(long, "Test Using Larger Than Block-Size Key - Hash Key First"),
+        "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+    )
 }
 
 test "HMAC takes another hash" {

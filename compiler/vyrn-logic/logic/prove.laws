@@ -3,130 +3,130 @@ takes 2 0 Mul mul
 takes 3 0 FromNat fromNat
 takes 4 0 Eq eq
 takes 5 0 Ord less
-takes 6 0 std.lawful.LawfulEq reflexive
-takes 7 0 std.lawful.LawfulEq sound
-takes 8 0 std.arith.Semiring sumSwap
-takes 9 0 std.arith.Semiring sumGroup
-takes 10 0 std.arith.Semiring sumZero
-takes 11 0 std.arith.Semiring timesSwap
-takes 12 0 std.arith.Semiring timesGroup
-takes 13 0 std.arith.Semiring timesSum
-takes 14 0 std.arith.Semiring timesZero
-takes 15 0 std.arith.Semiring timesOne
-takes 16 0 std.arith.Semiring numberNext
-takes 17 0 std.arith.Ordered loose
-takes 18 0 std.arith.Ordered reach
-takes 19 0 std.arith.Ordered shift
-takes 20 0 std.arith.Ordered next
-takes 21 0 std.arith.Ordered rise
-takes 22 0 std.arith.Ordered meet
-by std.arith.atLeastOf std.arith.atMostOf std.arith.beforeOf std.arith.meetOf std.arith.nextOf std.arith.orderOf
+takes 6 0 std.logic.lawful-equality.LawfulEq reflexive
+takes 7 0 std.logic.lawful-equality.LawfulEq sound
+takes 8 0 std.logic.arithmetic.Semiring sumSwap
+takes 9 0 std.logic.arithmetic.Semiring sumGroup
+takes 10 0 std.logic.arithmetic.Semiring sumZero
+takes 11 0 std.logic.arithmetic.Semiring timesSwap
+takes 12 0 std.logic.arithmetic.Semiring timesGroup
+takes 13 0 std.logic.arithmetic.Semiring timesSum
+takes 14 0 std.logic.arithmetic.Semiring timesZero
+takes 15 0 std.logic.arithmetic.Semiring timesOne
+takes 16 0 std.logic.arithmetic.Semiring numberNext
+takes 17 0 std.logic.arithmetic.Ordered loose
+takes 18 0 std.logic.arithmetic.Ordered reach
+takes 19 0 std.logic.arithmetic.Ordered shift
+takes 20 0 std.logic.arithmetic.Ordered next
+takes 21 0 std.logic.arithmetic.Ordered rise
+takes 22 0 std.logic.arithmetic.Ordered meet
+by std.logic.arithmetic.atLeastOf std.logic.arithmetic.atMostOf std.logic.arithmetic.beforeOf std.logic.arithmetic.meetOf std.logic.arithmetic.nextOf std.logic.arithmetic.orderOf
 takes 1 0 Add add
 takes 2 0 Mul mul
 takes 3 0 FromNat fromNat
 takes 4 0 Sub sub
 takes 5 0 Eq eq
 takes 6 0 Ord less
-takes 7 0 std.lawful.LawfulEq reflexive
-takes 8 0 std.lawful.LawfulEq sound
-takes 9 0 std.arith.Semiring sumSwap
-takes 10 0 std.arith.Semiring sumGroup
-takes 11 0 std.arith.Semiring sumZero
-takes 12 0 std.arith.Semiring timesSwap
-takes 13 0 std.arith.Semiring timesGroup
-takes 14 0 std.arith.Semiring timesSum
-takes 15 0 std.arith.Semiring timesZero
-takes 16 0 std.arith.Semiring timesOne
-takes 17 0 std.arith.Semiring numberNext
-takes 18 0 std.arith.Ring restore
-takes 19 0 std.arith.Ring undo
-takes 20 0 std.arith.Ordered loose
-takes 21 0 std.arith.Ordered reach
-takes 22 0 std.arith.Ordered shift
-takes 23 0 std.arith.Ordered next
-takes 24 0 std.arith.Ordered rise
-takes 25 0 std.arith.Ordered meet
-by std.arith.loweredOf std.arith.raisedOf
+takes 7 0 std.logic.lawful-equality.LawfulEq reflexive
+takes 8 0 std.logic.lawful-equality.LawfulEq sound
+takes 9 0 std.logic.arithmetic.Semiring sumSwap
+takes 10 0 std.logic.arithmetic.Semiring sumGroup
+takes 11 0 std.logic.arithmetic.Semiring sumZero
+takes 12 0 std.logic.arithmetic.Semiring timesSwap
+takes 13 0 std.logic.arithmetic.Semiring timesGroup
+takes 14 0 std.logic.arithmetic.Semiring timesSum
+takes 15 0 std.logic.arithmetic.Semiring timesZero
+takes 16 0 std.logic.arithmetic.Semiring timesOne
+takes 17 0 std.logic.arithmetic.Semiring numberNext
+takes 18 0 std.logic.arithmetic.Ring restore
+takes 19 0 std.logic.arithmetic.Ring undo
+takes 20 0 std.logic.arithmetic.Ordered loose
+takes 21 0 std.logic.arithmetic.Ordered reach
+takes 22 0 std.logic.arithmetic.Ordered shift
+takes 23 0 std.logic.arithmetic.Ordered next
+takes 24 0 std.logic.arithmetic.Ordered rise
+takes 25 0 std.logic.arithmetic.Ordered meet
+by std.logic.arithmetic.loweredOf std.logic.arithmetic.raisedOf
 takes 1 0 Add add
 takes 2 0 Mul mul
 takes 3 0 FromNat fromNat
 takes 4 0 Sub sub
-takes 5 0 std.arith.Semiring sumSwap
-takes 6 0 std.arith.Semiring sumGroup
-takes 7 0 std.arith.Semiring sumZero
-takes 8 0 std.arith.Semiring timesSwap
-takes 9 0 std.arith.Semiring timesGroup
-takes 10 0 std.arith.Semiring timesSum
-takes 11 0 std.arith.Semiring timesZero
-takes 12 0 std.arith.Semiring timesOne
-takes 13 0 std.arith.Semiring numberNext
-takes 14 0 std.arith.Ring restore
-takes 15 0 std.arith.Ring undo
-by std.arith.differenceOf
+takes 5 0 std.logic.arithmetic.Semiring sumSwap
+takes 6 0 std.logic.arithmetic.Semiring sumGroup
+takes 7 0 std.logic.arithmetic.Semiring sumZero
+takes 8 0 std.logic.arithmetic.Semiring timesSwap
+takes 9 0 std.logic.arithmetic.Semiring timesGroup
+takes 10 0 std.logic.arithmetic.Semiring timesSum
+takes 11 0 std.logic.arithmetic.Semiring timesZero
+takes 12 0 std.logic.arithmetic.Semiring timesOne
+takes 13 0 std.logic.arithmetic.Semiring numberNext
+takes 14 0 std.logic.arithmetic.Ring restore
+takes 15 0 std.logic.arithmetic.Ring undo
+by std.logic.arithmetic.differenceOf
 takes 1 0 Add add
 takes 2 0 Mul mul
 takes 3 0 FromNat fromNat
-takes 4 0 std.arith.Semiring sumSwap
-takes 5 0 std.arith.Semiring sumGroup
-takes 6 0 std.arith.Semiring sumZero
-takes 7 0 std.arith.Semiring timesSwap
-takes 8 0 std.arith.Semiring timesGroup
-takes 9 0 std.arith.Semiring timesSum
-takes 10 0 std.arith.Semiring timesZero
-takes 11 0 std.arith.Semiring timesOne
-takes 12 0 std.arith.Semiring numberNext
-by std.arith.ringOf
+takes 4 0 std.logic.arithmetic.Semiring sumSwap
+takes 5 0 std.logic.arithmetic.Semiring sumGroup
+takes 6 0 std.logic.arithmetic.Semiring sumZero
+takes 7 0 std.logic.arithmetic.Semiring timesSwap
+takes 8 0 std.logic.arithmetic.Semiring timesGroup
+takes 9 0 std.logic.arithmetic.Semiring timesSum
+takes 10 0 std.logic.arithmetic.Semiring timesZero
+takes 11 0 std.logic.arithmetic.Semiring timesOne
+takes 12 0 std.logic.arithmetic.Semiring numberNext
+by std.logic.arithmetic.ringOf
 type std.logic.Int
-has Add add std.arith.Add$Int$add
-has Eq eq std.lawful.Eq$Int$eq
-has FromNat fromNat std.arith.FromNat$Int$fromNat
-has Mul mul std.arith.Mul$Int$mul
-has Ord less std.arith.Ord$Int$less
-has Sub sub std.arith.Sub$Int$sub
-has std.arith.Ordered loose std.arith.Int.loose
-has std.arith.Ordered meet std.arith.Int.meet
-has std.arith.Ordered next std.arith.Int.next
-has std.arith.Ordered reach std.arith.Int.reach
-has std.arith.Ordered rise std.arith.Int.rise
-has std.arith.Ordered shift std.arith.Int.shift
-has std.arith.Ring restore std.arith.Int.restore
-has std.arith.Ring undo std.arith.Int.undo
-has std.arith.Semiring numberNext std.arith.Int.numberNext
-has std.arith.Semiring sumGroup std.arith.Int.sumGroup
-has std.arith.Semiring sumSwap std.arith.Int.sumSwap
-has std.arith.Semiring sumZero std.arith.Int.sumZero
-has std.arith.Semiring timesGroup std.arith.Int.timesGroup
-has std.arith.Semiring timesOne std.arith.Int.timesOne
-has std.arith.Semiring timesSum std.arith.Int.timesSum
-has std.arith.Semiring timesSwap std.arith.Int.timesSwap
-has std.arith.Semiring timesZero std.arith.Int.timesZero
-has std.lawful.LawfulEq reflexive std.lawful.Int.reflexive
-has std.lawful.LawfulEq sound std.lawful.Int.sound
+has Add add std.logic.arithmetic.Add$Int$add
+has Eq eq std.logic.lawful-equality.Eq$Int$eq
+has FromNat fromNat std.logic.arithmetic.FromNat$Int$fromNat
+has Mul mul std.logic.arithmetic.Mul$Int$mul
+has Ord less std.logic.arithmetic.Ord$Int$less
+has Sub sub std.logic.arithmetic.Sub$Int$sub
+has std.logic.arithmetic.Ordered loose std.logic.arithmetic.Int.loose
+has std.logic.arithmetic.Ordered meet std.logic.arithmetic.Int.meet
+has std.logic.arithmetic.Ordered next std.logic.arithmetic.Int.next
+has std.logic.arithmetic.Ordered reach std.logic.arithmetic.Int.reach
+has std.logic.arithmetic.Ordered rise std.logic.arithmetic.Int.rise
+has std.logic.arithmetic.Ordered shift std.logic.arithmetic.Int.shift
+has std.logic.arithmetic.Ring restore std.logic.arithmetic.Int.restore
+has std.logic.arithmetic.Ring undo std.logic.arithmetic.Int.undo
+has std.logic.arithmetic.Semiring numberNext std.logic.arithmetic.Int.numberNext
+has std.logic.arithmetic.Semiring sumGroup std.logic.arithmetic.Int.sumGroup
+has std.logic.arithmetic.Semiring sumSwap std.logic.arithmetic.Int.sumSwap
+has std.logic.arithmetic.Semiring sumZero std.logic.arithmetic.Int.sumZero
+has std.logic.arithmetic.Semiring timesGroup std.logic.arithmetic.Int.timesGroup
+has std.logic.arithmetic.Semiring timesOne std.logic.arithmetic.Int.timesOne
+has std.logic.arithmetic.Semiring timesSum std.logic.arithmetic.Int.timesSum
+has std.logic.arithmetic.Semiring timesSwap std.logic.arithmetic.Int.timesSwap
+has std.logic.arithmetic.Semiring timesZero std.logic.arithmetic.Int.timesZero
+has std.logic.lawful-equality.LawfulEq reflexive std.logic.lawful-equality.Int.reflexive
+has std.logic.lawful-equality.LawfulEq sound std.logic.lawful-equality.Int.sound
 type std.logic.List
-has Eq eq std.lawful.Eq$List$eq
-has std.lawful.LawfulEq reflexive std.lawful.List.reflexive
-has std.lawful.LawfulEq sound std.lawful.List.sound
+has Eq eq std.logic.lawful-equality.Eq$List$eq
+has std.logic.lawful-equality.LawfulEq reflexive std.logic.lawful-equality.List.reflexive
+has std.logic.lawful-equality.LawfulEq sound std.logic.lawful-equality.List.sound
 type std.logic.Nat
 has Add add std.logic.Nat.add
 has Eq eq std.logic.Nat.eq
 has FromNat fromNat std.logic.Nat.fromNat
 has Mul mul std.logic.Nat.mul
 has Ord less std.logic.Nat.less
-has std.arith.Natural floor std.arith.Nat.floor
-has std.arith.Ordered loose std.arith.Nat.loose
-has std.arith.Ordered meet std.arith.Nat.meet
-has std.arith.Ordered next std.arith.Nat.next
-has std.arith.Ordered reach std.arith.Nat.reach
-has std.arith.Ordered rise std.arith.Nat.rise
-has std.arith.Ordered shift std.arith.Nat.shift
-has std.arith.Semiring numberNext std.arith.Nat.numberNext
-has std.arith.Semiring sumGroup std.arith.Nat.sumGroup
-has std.arith.Semiring sumSwap std.arith.Nat.sumSwap
-has std.arith.Semiring sumZero std.arith.Nat.sumZero
-has std.arith.Semiring timesGroup std.arith.Nat.timesGroup
-has std.arith.Semiring timesOne std.arith.Nat.timesOne
-has std.arith.Semiring timesSum std.arith.Nat.timesSum
-has std.arith.Semiring timesSwap std.arith.Nat.timesSwap
-has std.arith.Semiring timesZero std.arith.Nat.timesZero
-has std.lawful.LawfulEq reflexive std.lawful.Nat.reflexive
-has std.lawful.LawfulEq sound std.lawful.Nat.sound
+has std.logic.arithmetic.Natural floor std.logic.arithmetic.Nat.floor
+has std.logic.arithmetic.Ordered loose std.logic.arithmetic.Nat.loose
+has std.logic.arithmetic.Ordered meet std.logic.arithmetic.Nat.meet
+has std.logic.arithmetic.Ordered next std.logic.arithmetic.Nat.next
+has std.logic.arithmetic.Ordered reach std.logic.arithmetic.Nat.reach
+has std.logic.arithmetic.Ordered rise std.logic.arithmetic.Nat.rise
+has std.logic.arithmetic.Ordered shift std.logic.arithmetic.Nat.shift
+has std.logic.arithmetic.Semiring numberNext std.logic.arithmetic.Nat.numberNext
+has std.logic.arithmetic.Semiring sumGroup std.logic.arithmetic.Nat.sumGroup
+has std.logic.arithmetic.Semiring sumSwap std.logic.arithmetic.Nat.sumSwap
+has std.logic.arithmetic.Semiring sumZero std.logic.arithmetic.Nat.sumZero
+has std.logic.arithmetic.Semiring timesGroup std.logic.arithmetic.Nat.timesGroup
+has std.logic.arithmetic.Semiring timesOne std.logic.arithmetic.Nat.timesOne
+has std.logic.arithmetic.Semiring timesSum std.logic.arithmetic.Nat.timesSum
+has std.logic.arithmetic.Semiring timesSwap std.logic.arithmetic.Nat.timesSwap
+has std.logic.arithmetic.Semiring timesZero std.logic.arithmetic.Nat.timesZero
+has std.logic.lawful-equality.LawfulEq reflexive std.logic.lawful-equality.Nat.reflexive
+has std.logic.lawful-equality.LawfulEq sound std.logic.lawful-equality.Nat.sound

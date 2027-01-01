@@ -2,11 +2,11 @@ import { print } from "std/io"
 
 /// The largest element: at least every element, and equal to one of them.
 fn maxOf(xs: Array<Int64> where value.length >= 1) -> Int64
-where all(k in 0..xs.length, xs[k] <= value) && any(k in 0..xs.length, xs[k] == value) {
+        where all(k in 0..xs.length, xs[k] <= value) && any(k in 0..xs.length, xs[k] == value) {
     let mut m = xs[0]
     let mut i = 1
     while i < xs.length
-    where 1 <= i && i <= xs.length && all(k in 0..i, xs[k] <= m) && any(k in 0..i, xs[k] == m) {
+            where 1 <= i <= xs.length && all(k in 0..i, xs[k] <= m) && any(k in 0..i, xs[k] == m) {
         if m < xs[i] {
             m = xs[i]
         }
@@ -19,7 +19,7 @@ where all(k in 0..xs.length, xs[k] <= value) && any(k in 0..xs.length, xs[k] == 
 fn halvings(n: Int64 where value >= 0) -> Int64 {
     let mut k = n
     let mut steps = 0
-    while k > 0 where k >= 0 && decreases(k) {
+    while k > 0 where k >= 0 decreases k {
         k /= 2
         steps += 1
     }
@@ -27,10 +27,10 @@ fn halvings(n: Int64 where value >= 0) -> Int64 {
 }
 
 /// A product is beyond the default proof, so the case names a tactic.
-fn sumOdd(n: Int64 where value >= 0 && value < 1000) -> Int64 where value == n * n {
+fn sumOdd(n: Int64 where 0 <= value < 1000) -> Int64 where value == n * n {
     let mut s = 0
     let mut i = 0
-    while i < n where 0 <= i && i <= n && s == i * i && decreases(n - i) {
+    while i < n where 0 <= i <= n && s == i * i decreases n - i {
         s += 2 * i + 1
         i += 1
     }

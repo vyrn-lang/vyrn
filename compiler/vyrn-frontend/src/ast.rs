@@ -629,7 +629,7 @@ pub struct Program {
     pub expansions: std::sync::Arc<crate::project::Expansions>,
     /// How a sentence spells a declaration the loader renamed apart.
     pub spellings: std::sync::Arc<Spellings>,
-    /// The linked names of `std/order`'s compiler-known declarations, which
+    /// The linked names of `std/sorting`'s compiler-known declarations, which
     /// the loader records at the link.
     pub orders: crate::order::Names,
     /// Each function's orders over its `Order` type parameters, as it
@@ -1012,8 +1012,7 @@ pub fn owned_name(ty: &str, f: &str) -> String {
 /// field's rule, belongs to the type's name ([`is_synthetic`]), and the one in
 /// `Show$lib.Meter$show`, an impl's member, to a type a namespace names.
 pub fn owner_of(name: &str) -> Option<(&str, &str)> {
-    let rule = [crate::ctor::PRED_PREFIX, crate::ctor::CTOR_PREFIX];
-    match rule.iter().any(|p| name.starts_with(p)) {
+    match name.starts_with(crate::ctor::PREFIX) {
         true => None,
         false => name.rsplit_once('.').filter(|(_, f)| !f.contains('$')),
     }
@@ -1082,7 +1081,7 @@ pub struct TypeDecl {
     pub type_bounds: Bounds,
     pub base: Type,
     /// A predicate over the variable `value`.
-    pub predicate: Option<Expr>,
+    pub predicate: Option<Rules>,
     /// The part of the `where` clause that names only type parameters: what
     /// each use of the type holds its arguments to ([`crate::limits`]).
     pub limit: Option<Expr>,
@@ -1383,7 +1382,7 @@ pub struct MethodSig {
     /// parameters. A prelude protocol's is read by the prelude's tables
     /// ([`crate::prelude::flows`]); a program protocol's becomes each impl
     /// member's result clause ([`crate::loader`]'s `member_clauses`).
-    pub clause: Option<Expr>,
+    pub clause: Option<Rules>,
     /// The words of the `effects` clause: the most an impl's member may do. Empty without one.
     pub effects: Vec<String>,
     pub line: usize,
@@ -1498,7 +1497,7 @@ impl ProtocolDecl {
 ///
 /// A contract is to a module what a [`ProtocolDecl`] is to a type. It is
 /// comptime-only: `contractOf(Page)` reflects one into a `ContractInfo` record,
-/// and `std/contract:checkContract` compares in Vyrn code.
+/// and `std/generator/contract:checkContract` compares in Vyrn code.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractDecl {
     pub name: String,
@@ -1829,7 +1828,7 @@ pub struct Function {
     /// `where ..` after the result type: a rule over `value`, the result,
     /// and the `read` parameters, which a check at every return states and
     /// every direct caller assumes ([`crate::core::check::ensures`]).
-    pub ret_clause: Option<Expr>,
+    pub ret_clause: Option<Rules>,
     /// The parts of that clause about the function itself, as a signature shows them. The
     /// function [`claim_name`] names answers them.
     pub claim: Option<Box<str>>,
@@ -1859,7 +1858,7 @@ pub struct Function {
     /// state, `writeFile`, `readLine`, or `args`.
     pub is_gen: bool,
     /// `mut fn`: declares that the function changes state. Nothing checks it.
-    /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus
+    /// Reflected as `FnInfo.mutates`, which `std/web/graphql` reads as Query versus
     /// Mutation.
     pub is_mut: bool,
     /// The last parameter is [`CALLER_LINE`] of a std function: the line of
@@ -2242,7 +2241,7 @@ pub struct Param {
     /// `where ..` after the type: a rule over `value` and the parameters
     /// before it, which every call checks and the body assumes
     /// ([`crate::core::check::clauses`]).
-    pub clause: Option<Expr>,
+    pub clause: Option<Rules>,
     /// The words of an `effects` clause after a `fn` type, as written: the most a
     /// function given here may do ([`crate::effects::Bound`]).
     pub effects: Option<Vec<String>>,
@@ -2471,7 +2470,7 @@ pub enum Type {
     /// `BoundedArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
     App(Head, Args),
-    /// An order of `std/order` in its normal form (`crate::order::name`). A
+    /// An order of `std/sorting` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
     /// `Elem<O>` of a type parameter `O`: the type the order compares, opaque
@@ -2485,7 +2484,7 @@ pub enum Type {
     /// `Fn([], T)`. Construction takes a thunk; each read forces it, with no
     /// memo.
     ///
-    /// Distinct from `std/ui`'s `lazy(..)` function; type position keeps `lazy`
+    /// Distinct from `std/web/pages`'s `lazy(..)` function; type position keeps `lazy`
     /// from becoming a keyword.
     Lazy(Box<Type>),
     /// The bottom type: only `panic(msg)` has it. `assignable(Never, _)` holds
@@ -3032,7 +3031,7 @@ impl Intrinsic {
 impl Intrinsic {
     /// The owner key of the members its `impl` block declares: `Array<T, N>`
     /// keeps `Array`'s spelling and needs a key of its own, and `Int` is a type
-    /// of std/arith.
+    /// of std/logic/arithmetic.
     pub fn key(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "ArrayN",
@@ -3824,6 +3823,154 @@ pub enum Turns {
     Awaited,
 }
 
+/// The rules of a declaration's `where` clauses, which all hold: `where a where b`. They
+/// read as one expression, `a && b`, so a pass that asks only what holds sees no names.
+#[derive(Clone, PartialEq)]
+pub struct Rules {
+    /// The rules joined by `&&` from the left.
+    all: Expr,
+    /// The name of each rule, in order; empty for one rule without a name.
+    names: Vec<Option<String>>,
+    /// Set where the rules of one result have different guards.
+    pub mixed: bool,
+}
+
+/// One rule of [`Rules`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WhereRule<'a> {
+    pub name: Option<&'a str>,
+    pub holds: &'a Expr,
+}
+
+impl Rules {
+    /// The rule `holds`, with the name its `where` gives it.
+    pub fn one(name: Option<String>, holds: Expr) -> Rules {
+        let names = name.map_or_else(Vec::new, |n| vec![Some(n)]);
+        Rules {
+            all: holds,
+            names,
+            mixed: false,
+        }
+    }
+
+    /// How many rules there are, one at least.
+    pub fn count(&self) -> usize {
+        self.names.len().max(1)
+    }
+
+    /// These rules, then those of `more`.
+    pub fn and(mut self, more: Rules) -> Rules {
+        if self.names.is_empty() {
+            self.names.push(None);
+        }
+        self.mixed |= more.mixed;
+        for (name, holds) in more.into_rules() {
+            self.names.push(name);
+            let line = holds.line();
+            self.all = Expr::Binary {
+                op: BinOp::And,
+                lhs: Box::new(self.all),
+                rhs: Box::new(holds),
+                line,
+                id: Id::NEW,
+            };
+        }
+        self
+    }
+
+    /// The rules of `first` and of `more`, where either may have none.
+    pub fn join(first: Option<Rules>, more: Option<Rules>) -> Option<Rules> {
+        match (first, more) {
+            (Some(a), Some(b)) => Some(a.and(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Each rule in the order written.
+    pub fn each(&self) -> Vec<WhereRule<'_>> {
+        let (mut at, mut out) = (&self.all, Vec::with_capacity(self.count()));
+        for k in (0..self.count()).rev() {
+            let name = self.names.get(k).and_then(|n| n.as_deref());
+            let holds = match at {
+                Expr::Binary { lhs, rhs, .. } if k > 0 => {
+                    at = lhs;
+                    rhs
+                }
+                _ => at,
+            };
+            out.push(WhereRule { name, holds });
+        }
+        out.reverse();
+        out
+    }
+
+    /// [`Rules::each`], owned.
+    pub fn into_rules(self) -> Vec<(Option<String>, Expr)> {
+        let count = self.count();
+        let (mut at, mut names) = (self.all, self.names);
+        names.resize(count, None);
+        let mut out = Vec::with_capacity(count);
+        while let Some(name) = names.pop() {
+            at = match at {
+                Expr::Binary { lhs, rhs, .. } if !names.is_empty() => {
+                    out.push((name, *rhs));
+                    *lhs
+                }
+                last => {
+                    out.push((name, last));
+                    break;
+                }
+            };
+        }
+        out.reverse();
+        out
+    }
+
+    /// The one expression all the rules make.
+    pub fn whole(self) -> Expr {
+        self.all
+    }
+
+    /// The names of the rules that have one.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().flatten().map(String::as_str)
+    }
+}
+
+/// One rule without a name prints as its expression, which is all it is.
+impl std::fmt::Debug for Rules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.names.is_empty() {
+            true => self.all.fmt(f),
+            false => f
+                .debug_tuple("Rules")
+                .field(&self.names)
+                .field(&self.all)
+                .finish(),
+        }
+    }
+}
+
+impl From<Expr> for Rules {
+    fn from(holds: Expr) -> Rules {
+        Rules::one(None, holds)
+    }
+}
+
+impl std::ops::Deref for Rules {
+    type Target = Expr;
+
+    fn deref(&self) -> &Expr {
+        &self.all
+    }
+}
+
+impl std::ops::DerefMut for Rules {
+    fn deref_mut(&mut self) -> &mut Expr {
+        &mut self.all
+    }
+}
+
 /// A statement. `if` also has an expression form, [`Expr::IfExpr`]; `match` is
 /// an [`Expr::Match`] whose position the checker reads.
 #[derive(Debug, Clone, PartialEq)]
@@ -3834,7 +3981,7 @@ pub enum Stmt {
         name: String,
         mutable: bool,
         ty: Option<Type>,
-        clause: Option<Expr>,
+        clause: Option<Rules>,
         value: Expr,
         line: usize,
         /// See [`Binder::col`].
@@ -3884,7 +4031,7 @@ pub enum Stmt {
     /// head ([`crate::core::check::Invariant`]).
     While {
         cond: Expr,
-        invariant: Option<Expr>,
+        invariant: Option<Rules>,
         body: Block,
         line: usize,
         id: Id,
@@ -3910,7 +4057,7 @@ pub enum Stmt {
     /// exits, and the checker refuses a value that escapes it.
     ///
     /// `region in a { .. }` takes its memory from the allocator `a`: `open` is the call
-    /// `open(a)` of `std/places`, and every allocation until the block ends comes from `a`.
+    /// `open(a)` of `std/allocators`, and every allocation until the block ends comes from `a`.
     Region {
         open: Option<Box<Stmt>>,
         body: Block,
@@ -4975,7 +5122,13 @@ impl Program {
         for t in &mut self.type_decls {
             let mut n = unit();
             let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-            for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
+            for e in t
+                .predicate
+                .as_deref_mut()
+                .into_iter()
+                .chain(&mut t.limit)
+                .chain(anns)
+            {
                 n.expr(e);
             }
         }

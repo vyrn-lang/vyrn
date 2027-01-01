@@ -1,6 +1,6 @@
 // A turn copies an array while other turns write it.
 
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut xs = [1, 2, 3]

@@ -1,7 +1,7 @@
 /// A local library module for examples/modules.vyrn. Only `export`ed names are
 /// importable; `double` is private to this file.
 
-export type Percent = Int64 where value >= 0 && value <= 100
+export type Percent = Int64 where 0 <= value <= 100
 
 export fn scale(value: Int64, pct: Percent) -> Int64 {
     return double(value) * pct / 200

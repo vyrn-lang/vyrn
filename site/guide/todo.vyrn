@@ -1,6 +1,8 @@
 import { args } from "std/env"
 import { cli, wantsHelp } from "std/cli"
-import { LoadResult, Loaded, Corrupt, Missing, Unreadable, loadFile, writeAtomic } from "std/storage"
+import {
+    LoadResult, Loaded, Corrupt, Missing, Unreadable, loadFile, writeAtomic,
+} from "std/files/safe-writes"
 import { print, printError } from "std/io"
 import { Item, Title, add, finish, shown } from "./todolist"
 
@@ -20,7 +22,7 @@ fn load(path: String) -> Result<Array<Item>, String> {
         Loaded(items) => Ok(items),
         Missing => Ok([]),
         Unreadable(why) => Err("\{why}"),
-        Corrupt(issues) => Err("\{path} is damaged: \{issues[0].message}"),
+        Corrupt(issues) => Err("\{path} is damaged: \{issues[0].message()}"),
     }
 }
 
@@ -65,7 +67,7 @@ fn main() -> Int64 {
         }
         Invalid(issues) => {
             for i in issues {
-                printError("\{i.path}: \{i.message}")
+                printError("\{i.path}: \{i.message()}")
             }
             return 2
         }

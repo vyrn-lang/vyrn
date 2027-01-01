@@ -1,5 +1,5 @@
 // `cancel` runs what the task releases, here a `release` that empties the array `view` reads.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { cancel, sleep } from "std/task"
 

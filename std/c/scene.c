@@ -1,5 +1,5 @@
-/* Draws with shaders: the C of `std/scene`. The device and its queue are those of `gpu.c`, so a
-   draw and a kernel share one. The module's side of the contract is `std/spirv`. Each failure is
+/* Draws with shaders: the C of `std/graphics/scene`. The device and its queue are those of `gpu.c`, so a
+   draw and a kernel share one. The module's side of the contract is `std/gpu/spirv`. Each failure is
    an answer of 0 or -1 with a reason in `g_why`. */
 #include "scene.h"
 #include "gpu.h"
@@ -52,7 +52,7 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 /* The frames the program is ahead of the device. */
 #define AHEAD 2
 #define MOST_SHOWN 16
-/* The bindings a shader has (`std/spirv`): in set 0 the slots and arrays, and in set 1 the list of
+/* The bindings a shader has (`std/gpu/spirv`): in set 0 the slots and arrays, and in set 1 the list of
    pictures and the ways to read one. From its low bits up a `Picture` is its way (2 bits),
    its place in the list (6) and the renderer. */
 #define MOST_ARRAYS 15
@@ -577,7 +577,7 @@ static bool new_frame(const struct scene* s, struct frame* f) {
            good(vkCreateSemaphore(g_device, &semaphore, NULL, &f->taken), "vkCreateSemaphore");
 }
 
-/* What a command hands its shaders (`std/spirv`): the first patch, how many there are, and how bright
+/* What a command hands its shaders (`std/gpu/spirv`): the first patch, how many there are, and how bright
    the first picture is drawn. */
 struct pushed {
     uint64_t from, count;

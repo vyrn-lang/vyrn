@@ -1,4 +1,4 @@
-import { Asc, sorted } from "std/order"
+import { Asc, sorted } from "std/sorting"
 
 fn grow(xs: modify Array<Int64> where sorted<Asc<Int64>>(value)) -> Unit {
     xs.push(0)

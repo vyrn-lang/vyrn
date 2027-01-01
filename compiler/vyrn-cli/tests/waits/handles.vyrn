@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, joinAll } from "std/task"
 
 fn later(ms: Int64, s: consume String) -> String {

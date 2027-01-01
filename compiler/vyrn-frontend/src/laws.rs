@@ -17,7 +17,7 @@
 //! A function with no clause keeps a row, so a first parameter clause reads
 //! as a stronger requirement, not as a new function.
 
-use crate::ast::{Expr, Function, Program};
+use crate::ast::{BinOp, Expr, Function, Program};
 use crate::rules::{rule, Rule};
 use std::path::{Path, PathBuf};
 
@@ -55,7 +55,7 @@ pub struct Law {
 /// its file stem.
 pub fn stated(module: &str, program: &Program) -> Vec<Law> {
     // An `intrinsic fn` of `std/methods` is a builtin every program calls
-    // unexported, and so is a member std/builtins gives a home's type.
+    // unexported, and so is a member std/types/builtins gives a home's type.
     let exported = (program.functions.iter()).filter(|f| f.exported || f.is_intrinsic);
     let given: Vec<Function> =
         crate::prelude::home_built_in_methods(&program.intrinsic_types).collect();
@@ -71,7 +71,8 @@ pub fn stated(module: &str, program: &Program) -> Vec<Law> {
                 .collect();
             clauses.extend(
                 f.ret_clause
-                    .iter()
+                    .as_deref()
+                    .into_iter()
                     .flat_map(conjuncts)
                     .map(|c| format!("{RESULT}{c}")),
             );
@@ -85,11 +86,43 @@ pub fn stated(module: &str, program: &Program) -> Vec<Law> {
         .collect()
 }
 
-/// The `&&` operands of `e`, spelled.
+/// The `&&` operands of `e`, spelled. A comparison has one spelling whichever way it is
+/// written: `value` first and a literal last, so `0 <= value < n` states the law that
+/// `value >= 0 && value < n` states.
 pub(crate) fn conjuncts(e: &Expr) -> impl Iterator<Item = String> + '_ {
     let mut out = Vec::new();
     crate::core::check::split(e, &mut out);
-    out.into_iter().map(crate::core::check::spelled)
+    out.into_iter().map(|e| {
+        let Expr::Binary {
+            op, lhs, rhs, line, ..
+        } = e
+        else {
+            return crate::core::check::spelled(e);
+        };
+        let rank = |e: &Expr| match e {
+            Expr::Var { name, .. } if name == "value" => 0,
+            Expr::Int(..) => 2,
+            Expr::Unary { expr, .. } if matches!(**expr, Expr::Int(..)) => 2,
+            _ => 1,
+        };
+        let turned = match op {
+            BinOp::Lt => BinOp::Gt,
+            BinOp::LtEq => BinOp::GtEq,
+            BinOp::Gt => BinOp::Lt,
+            BinOp::GtEq => BinOp::LtEq,
+            _ => return crate::core::check::spelled(e),
+        };
+        if rank(lhs) <= rank(rhs) {
+            return crate::core::check::spelled(e);
+        }
+        crate::core::check::spelled(&Expr::Binary {
+            op: turned,
+            lhs: rhs.clone(),
+            rhs: lhs.clone(),
+            line: *line,
+            id: crate::ast::Id::NEW,
+        })
+    })
 }
 
 impl Book {

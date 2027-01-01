@@ -30,7 +30,10 @@ export fn siteLink(target: String, image: Bool) -> String {
 }
 
 test "a data file's text is Markdown, and names an install command by its target" {
-    assertEq(markupString(say("Run `vyrn`, or [install](/install.html) it.")), "Run <code>vyrn</code>, or <a href=\"/install.html\">install</a> it.")
+    assertEq(
+        markupString(say("Run `vyrn`, or [install](/install.html) it.")),
+        "Run <code>vyrn</code>, or <a href=\"/install.html\">install</a> it.",
+    )
     assertEq(filled("`{unix}`"), "`" + installTargets()[0].cmd + "`")
     assertEq(sayMarkdown("[a](/a.html)"), "[a](" + siteOrigin() + "a.html)")
 }

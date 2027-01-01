@@ -1,6 +1,6 @@
-// `ring` and `omega` rest on the laws std/arith's protocols state, not on
+// `ring` and `omega` rest on the laws std/logic/arithmetic's protocols state, not on
 // `Nat`: under a bound they prove for every type that has them.
-import { Natural, Ordered, Semiring } from "std/arith"
+import { Natural, Ordered, Semiring } from "std/logic/arithmetic"
 
 theorem spread<T: Semiring>(a: T, b: T) where (a + b) * (a + b) == a * a + 2 * (a * b) + b * b {
     ring

@@ -146,7 +146,7 @@ fn main() -> Int64 { return pick(V0(\"a\")) }
 
     // Many private helpers whose facts are summaries: a binary tree of calls,
     // each leaf sorting, so every summary is solved and the root's is read.
-    let mut s = String::from("import { Asc, sort, lowerBound } from \"std/order\"\n");
+    let mut s = String::from("import { Asc, sort, lowerBound } from \"std/sorting\"\n");
     for i in 0..n {
         let ret = |k: usize| format!("return h{k}(xs, c)");
         let body = match (2 * i + 1 < n, 2 * i + 2 < n) {

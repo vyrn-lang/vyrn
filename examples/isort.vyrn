@@ -30,8 +30,8 @@ fn count(v: Nat, xs: List<Nat>) -> Nat {
 }
 
 theorem countInsertStep(v: Nat, x: Nat, h: Nat, t: List<Nat>)
-where count(v, insert(x, t)) == count(v, Cons(x, t))
-==> count(v, insert(x, Cons(h, t))) == count(v, Cons(x, Cons(h, t))) {
+        where count(v, insert(x, t)) == count(v, Cons(x, t))
+            ==> count(v, insert(x, Cons(h, t))) == count(v, Cons(x, Cons(h, t))) {
     intro(ih)
     simp(insert)
     cases x <= h {
@@ -50,7 +50,7 @@ where count(v, insert(x, t)) == count(v, Cons(x, t))
 }
 
 theorem countInsert(v: Nat, x: Nat, xs: List<Nat>)
-where count(v, insert(x, xs)) == count(v, Cons(x, xs)) {
+        where count(v, insert(x, xs)) == count(v, Cons(x, xs)) {
     induction xs {
         Nil => simp(insert),
         Cons(h, t), ih => apply countInsertStep exact ih,
@@ -107,7 +107,7 @@ fn transOk(x: Nat, h: Nat, t: List<Nat>) -> Bool {
 }
 
 theorem transStep(x: Nat, h: Nat, k: Nat, r: List<Nat>)
-where transOk(x, h, r) == true ==> transOk(x, h, Cons(k, r)) == true {
+        where transOk(x, h, r) == true ==> transOk(x, h, Cons(k, r)) == true {
     simp(transOk, atLeast)
     cases x <= h {
         false, a => intro(i) rfl,
@@ -138,7 +138,7 @@ fn insOk(y: Nat, x: Nat, t: List<Nat>) -> Bool {
 }
 
 theorem insStep(y: Nat, x: Nat, k: Nat, r: List<Nat>)
-where insOk(y, x, r) == true ==> insOk(y, x, Cons(k, r)) == true {
+        where insOk(y, x, r) == true ==> insOk(y, x, Cons(k, r)) == true {
     simp(insOk, insert)
     cases x <= k {
         true, a => simp(atLeast) cases y <= x {
@@ -176,8 +176,10 @@ fn sortedOk(x: Nat, xs: List<Nat>) -> Bool {
 }
 
 theorem sortedStep(x: Nat, h: Nat, t: List<Nat>)
-where transOk(x, h, t) == true ==> insOk(h, x, t) == true ==> sortedOk(x, t) == true
-==> sortedOk(x, Cons(h, t)) == true {
+        where transOk(x, h, t) == true
+            ==> insOk(h, x, t) == true
+            ==> sortedOk(x, t) == true
+            ==> sortedOk(x, Cons(h, t)) == true {
     simp(sortedOk, transOk, insOk, insert)
     cases x <= h {
         true, a => simp(sorted, atLeast) cases atLeast(h, t) == true {
@@ -211,7 +213,7 @@ theorem sortedAll(x: Nat, xs: List<Nat>) where sortedOk(x, xs) == true {
 }
 
 theorem fromOk(x: Nat, xs: List<Nat>)
-where sorted(xs) == true ==> sortedOk(x, xs) == true ==> sorted(insert(x, xs)) == true {
+        where sorted(xs) == true ==> sortedOk(x, xs) == true ==> sorted(insert(x, xs)) == true {
     intro(q)
     simp(sortedOk)
     intro(p)
@@ -219,7 +221,7 @@ where sorted(xs) == true ==> sortedOk(x, xs) == true ==> sorted(insert(x, xs)) =
 }
 
 theorem sortedInsert(x: Nat, xs: List<Nat>)
-where sorted(xs) == true ==> sorted(insert(x, xs)) == true {
+        where sorted(xs) == true ==> sorted(insert(x, xs)) == true {
     intro(q)
     apply fromOk
     exact q

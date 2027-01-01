@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { parMap } from "std/par"
+import { parallelMap } from "std/parallel"
 
 type Pool = { slots: Array<Int64> }
 
@@ -14,5 +14,5 @@ impl Owned for Pool {
 fn main() -> Int64 {
     let p = Pool { slots: [1, 2] }
     let xs: Array<Int64> = [1, 2]
-    return parMap(xs, x -> x + p.slots[1]).length
+    return parallelMap(xs, x -> x + p.slots[1]).length
 }

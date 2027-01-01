@@ -1,0 +1,1 @@
+a_type_with_no_rule_has_nothing_to_validate.vyrn:5:13: `validate` has no rule of `Point` to check: neither it nor a part of it states a `where`, or the part is in a union of records or a type that holds itself, whose values are checked where they are made

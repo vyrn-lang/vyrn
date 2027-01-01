@@ -33,7 +33,7 @@ The server renders a view to a complete HTML document, which is readable before 
 The browser program exports three functions for this:
 
 ```vyrn
-import { fireEvent, mountedView, patchView } from "std/dom"
+import { fireEvent, mountedView, patchView } from "std/web/dom"
 
 export extern fn vyrnPatch() -> String { return patchView(view()) }
 export extern fn vyrnView() -> String { return mountedView() }

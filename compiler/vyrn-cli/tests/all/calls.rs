@@ -187,6 +187,6 @@ fn handle(n: Int64) -> Int64 { print(n)
  let r = readFile(\"x\")
  return n * 2 }
 fn main() -> Int64 { return handle(other()) }
-import { print } from \"std/io\"\nimport { readFile } from \"std/fs\"\n";
+import { print } from \"std/io\"\nimport { readFile } from \"std/files\"\n";
     assert_eq!(state_path(src), None);
 }

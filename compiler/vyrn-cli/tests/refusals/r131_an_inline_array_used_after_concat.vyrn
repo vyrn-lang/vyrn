@@ -1,5 +1,5 @@
 // `concat` consumes both operands: their elements move into the result.
-import { concat } from "std/inline"
+import { concat } from "std/arrays/fixed"
 import { print } from "std/io"
 
 fn main() -> Int64 {

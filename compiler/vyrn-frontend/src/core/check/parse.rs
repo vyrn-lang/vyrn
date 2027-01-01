@@ -1089,11 +1089,11 @@ pub fn olds_in(e: &Expr) -> Vec<String> {
     out
 }
 
-/// The word of a loop clause that names its measure: `decreases(m)`.
-pub(super) const DECREASES: &str = "@decreases";
+/// The call a loop's `decreases m` is kept as, the last conjunct of its rules.
+pub(crate) const DECREASES: &str = "@decreases";
 
 /// The call a clause's word `name` stands for, in every clause of a function and of a
 /// loop: a declared function of that name is not callable there.
 pub fn word(name: &str) -> Option<&'static str> {
-    [OLD, DECREASES].into_iter().find(|w| w[1..] == *name)
+    [OLD].into_iter().find(|w| w[1..] == *name)
 }

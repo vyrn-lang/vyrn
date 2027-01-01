@@ -1,6 +1,6 @@
 <script>
 import { counted, countIn, diffId, patchTree } from "std/codekit"
-import { FileDiff } from "std/textdiff"
+import { FileDiff } from "std/text/diff"
 
 props {
     /// The files, such as `patchFiles(text)` of what `git diff` prints.

@@ -9,9 +9,9 @@ ok {"Circle":{"value":3}}
 ok {"Rect":{"width":2,"height":5}}
 json.missing@sur: missing required field `sur` | json.missing@kids: missing required field `kids`
 json.type@sur: expected string, found number | json.type@kids: expected array, found object
-validate@kids[0].age: validation failed for `Age` | json.missing@kids[1].name: missing required field `name` | validate@kids[1].age: validation failed for `Age`
+Age@kids[0].age: validation failed for `Age` | json.missing@kids[1].name: missing required field `name` | Age@kids[1].age: validation failed for `Age`
 json.type@i: expected integer, found number | json.type@i8v: expected integer, found number | json.type@u32v: expected integer, found number | json.type@u64v: expected integer, found boolean | json.type@f: expected number, found string | json.type@b: expected boolean, found number
-validate@: validation failed for `Age`
+Age@: validation failed for `Age`
 json.type@: expected integer, found string
 json.type@: expected one of `Red`, `Green`, found string
 json.type@: expected one of `Dot`, `Circle`, `Rect`, found object

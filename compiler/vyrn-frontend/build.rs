@@ -35,6 +35,13 @@ fn main() {
     let mut named = Vec::new();
     let mut sources = Vec::new();
     let mut pages = Vec::new();
+    let prelude = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prelude.vyrn");
+    println!("cargo:rerun-if-changed={}", prelude.display());
+    let prelude = std::fs::read_to_string(prelude).expect("the prelude reads");
+    let given: Vec<&str> = (prelude.lines())
+        .filter_map(|l| l.strip_prefix("type "))
+        .filter_map(|l| l.split(|c: char| !c.is_ascii_alphanumeric()).next())
+        .collect();
     let mut modules = Vec::new();
     walk(&std_dir, "", &mut modules);
     for (stem, path) in modules {
@@ -86,6 +93,11 @@ fn main() {
                 if !protocol || args.contains('_') {
                     ctor.push(ty.clone());
                 }
+                // A type of the prelude has its home where its inherent impl stands.
+                if !protocol && given.contains(&ty.as_str()) {
+                    rows.push(format!("    (\"{ty}\", \"std/{stem}\"),\n"));
+                    homes.push(ty.clone());
+                }
                 block = Some((ty, protocol));
             } else if line == "}" {
                 block = None;
@@ -100,7 +112,9 @@ fn main() {
                     .collect();
                 // A protocol member without `self` (`wrap`) is reached as
                 // `Array.wrap` alone, which the head links.
-                let params = rest.split_once('(').map_or("", |(_, p)| p);
+                // Its parameters may take several lines.
+                let at = rest.as_ptr() as usize - text.as_ptr() as usize;
+                let params = text[at..].split_once('(').map_or("", |(_, p)| p);
                 if *protocol && !params.split(')').next().unwrap_or("").contains("self") {
                     continue;
                 }

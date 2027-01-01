@@ -1,5 +1,5 @@
-import { Ink, Picture, Pixel, Shader, ink } from "std/scene"
-import { Vec3, Vec4, vec4 } from "std/vector"
+import { Ink, Picture, Pixel, Shader, ink } from "std/graphics/scene"
+import { Vec3, Vec4, vec4 } from "std/graphics/vector"
 
 fn half(x: Float32) -> Float32 where Shader.runs(half) {
     return x / 2.0

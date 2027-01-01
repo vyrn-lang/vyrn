@@ -1,8 +1,8 @@
 import { Gpu } from "std/gpu"
-import { Duration } from "std/duration"
-import { Ink, Pixel, Placed, Renderer, ink } from "std/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/vector"
-import { Closed, Window, windowEvents } from "std/window"
+import { Duration } from "std/time/duration"
+import { Ink, Pixel, Placed, Renderer, ink } from "std/graphics/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Closed, Window, windowEvents } from "std/graphics/window"
 
 type Scene = { corners: Array<Vec3> }
 
@@ -24,7 +24,9 @@ fn main() -> Int64 {
     let Ok(window) = Window.open("Triangle", 480, 320) else { return 1 }
     let Ok(renderer) = Renderer.of(gpu, window) else { return 1 }
     let Ok(pipeline) = renderer.pipeline(corner, color) else { return 1 }
-    let scene = Scene { corners: [vec3(0.0, 0.7, 0.0), vec3(-0.7, -0.7, 0.0), vec3(0.7, -0.7, 0.0)] }
+    let scene = Scene {
+        corners: [vec3(0.0, 0.7, 0.0), vec3(-0.7, -0.7, 0.0), vec3(0.7, -0.7, 0.0)],
+    }
     let mut open = true
     while open {
         for event in windowEvents(Duration.millis(0)) {

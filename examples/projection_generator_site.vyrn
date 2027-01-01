@@ -11,6 +11,7 @@ impl Index for Q {
     fn at(read self, i: Int64) -> read Int64 {
         return self.v[i]
     }
+
     fn pick(read self, i: Int64) -> read Int64 {
         return self.v[2]
     }

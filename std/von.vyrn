@@ -48,7 +48,12 @@ export type Von = VRecord | VVariant | VArray | VMap | VStr | VInt | VFloat | VB
 export type VonImport = { export names: Array<String>, module: String }
 
 /// A document: its header, its value, and the 1-based place where the value starts.
-export type VonDoc = { export imports: Array<VonImport>, export value: Von, export line: Int64, export col: Int64 }
+export type VonDoc = {
+    export imports: Array<VonImport>,
+    export value: Von,
+    export line: Int64,
+    export col: Int64,
+}
 
 // The reader walks `lex()`'s tokens. `lex` emits no token for `//`, and a
 // string literal is one token, so a `{` in a comment or a string is never
@@ -62,7 +67,14 @@ export type VonTok = { kind: String, text: String, line: Int64, col: Int64 }
 /// The reader cursor. The source bytes serve the number rule: a token carries
 /// the parsed integer, and `0777` and `777` parse alike. `lineAt` and `lineOff`
 /// cache the last line start `lineStartOffset` found.
-type VonP = { toks: Array<VonTok>, n: Int64, i: Int64, src: Array<UInt8>, lineAt: Int64, lineOff: Int64 }
+type VonP = {
+    toks: Array<VonTok>,
+    n: Int64,
+    i: Int64,
+    src: Array<UInt8>,
+    lineAt: Int64,
+    lineOff: Int64,
+}
 
 /// The current token's kind, or `""` past the end.
 fn kindAt(p: VonP) -> String {
@@ -218,7 +230,10 @@ fn rawNumber(p: modify VonP, line: Int64, col: Int64, isFloat: Bool) -> String {
     while i < p.src.length {
         let b = p.src[i]
         let signed = isFloat && i > start && isExponentByte(p.src[i - 1])
-        if isDecimalByte(b) || b == '_' || (b | 0x20 >= 'a' && b | 0x20 <= 'z') || (signed && isSignByte(b)) {
+        if isDecimalByte(b)
+                || b == '_'
+                || (b | 0x20 >= 'a' && b | 0x20 <= 'z')
+                || (signed && isSignByte(b)) {
             out.push(b)
             i = i + 1
         } else {
@@ -248,7 +263,8 @@ fn isSignByte(b: UInt8) -> Bool {
 fn notDecimal(raw: String, line: Int64, col: Int64, isFloat: Bool) -> String {
     for b in bytes(raw) {
         if !(isDecimalByte(b) || (isFloat && (isExponentByte(b) || isSignByte(b)))) {
-            return "line " + line.toString() + ", col " + col.toString() + ": `" + raw + "` is not a VON number \u{2014} VON writes a number in decimal: no hex, no binary, no digit separator"
+            return "line " + line.toString() + ", col " + col.toString() + ": `" + raw
+                + "` is not a VON number \u{2014} VON writes a number in decimal: no hex, no binary, no digit separator"
         }
     }
     return ""
@@ -275,7 +291,11 @@ fn readNumber(p: modify VonP, sign: String) -> Result<Von, String> {
         return Err(bad)
     }
     if hasLeadingZero(raw) {
-        return Err(errAt(p, "`" + raw + "` has a leading zero; write it as a decimal number, or quote it if it is text"))
+        return Err(errAt(
+            p,
+            "`" + raw
+                + "` has a leading zero; write it as a decimal number, or quote it if it is text",
+        ))
     }
     bump(p)
     if isFloat {
@@ -303,7 +323,7 @@ fn entryLine(seen: Map<String, Int64>, key: String) -> Int64 {
 }
 
 /// The deepest nesting `parseVon` accepts. Past the engine's call cap the
-/// recursion traps, which no `Err` arm catches; see `std/jsonread`'s
+/// recursion traps, which no `Err` arm catches; see `std/json/reader`'s
 /// `maxDepth`.
 fn vonMaxDepth() -> Int64 {
     return 128
@@ -331,7 +351,11 @@ fn readRecord(p: modify VonP, name: String, depth: Int64) -> Result<Von, String>
             return Ok(VRecord(name.copy(), fs))
         }
         if kindAt(p) == "keyword" {
-            return Err(errAt(p, "`" + textAt(p) + "` is a Vyrn keyword, so it is not a field name here \u{2014} VON is Vyrn's own grammar, and the same words are spoken for"))
+            return Err(errAt(
+                p,
+                "`" + textAt(p)
+                    + "` is a Vyrn keyword, so it is not a field name here \u{2014} VON is Vyrn's own grammar, and the same words are spoken for",
+            ))
         }
         if kindAt(p) != "ident" {
             return Err(errAt(p, "expected a field name, found " + showTok(p)))
@@ -340,7 +364,10 @@ fn readRecord(p: modify VonP, name: String, depth: Int64) -> Result<Von, String>
         let fline = tokLine(p)
         let dup = fieldLine(seen, fname)
         if dup >= 0 {
-            return Err(errAt(p, "duplicate field `" + fname + "` (first at line " + dup.toString() + ")"))
+            return Err(errAt(
+                p,
+                "duplicate field `" + fname + "` (first at line " + dup.toString() + ")",
+            ))
         }
         bump(p)
         if atPunct(p, ":") == false {
@@ -353,7 +380,10 @@ fn readRecord(p: modify VonP, name: String, depth: Int64) -> Result<Von, String>
         if atPunct(p, ",") {
             bump(p)
         } else if atPunct(p, "}") == false {
-            return Err(errAt(p, "expected `,` or `}` in record `" + name + "`, found " + showTok(p)))
+            return Err(errAt(
+                p,
+                "expected `,` or `}` in record `" + name + "`, found " + showTok(p),
+            ))
         }
     }
     return Err(errAt(p, "unterminated record `" + name + "`"))
@@ -374,7 +404,10 @@ fn readVariantArgs(p: modify VonP, name: String, depth: Int64) -> Result<Von, St
         if atPunct(p, ",") {
             bump(p)
         } else if atPunct(p, ")") == false {
-            return Err(errAt(p, "expected `,` or `)` in `" + name + "(\u{2026})`, found " + showTok(p)))
+            return Err(errAt(
+                p,
+                "expected `,` or `)` in `" + name + "(\u{2026})`, found " + showTok(p),
+            ))
         }
     }
     return Err(errAt(p, "unterminated `" + name + "(\u{2026})`"))
@@ -417,7 +450,10 @@ fn readMap(p: modify VonP, depth: Int64) -> Result<Von, String> {
         let kline = tokLine(p)
         let dup = entryLine(seen, key)
         if dup >= 0 {
-            return Err(errAt(p, "duplicate map key \"" + key + "\" (first at line " + dup.toString() + ")"))
+            return Err(errAt(
+                p,
+                "duplicate map key \"" + key + "\" (first at line " + dup.toString() + ")",
+            ))
         }
         bump(p)
         if atPunct(p, ":") == false {
@@ -481,7 +517,10 @@ fn readValue(p: modify VonP, depth: Int64) -> Result<Von, String> {
         return Ok(VStr(s))
     }
     if k == "template" {
-        return Err(errAt(p, "a VON string cannot interpolate: `\\{` needs a scope, and a VON document has none \u{2014} escape the backslash to mean it literally"))
+        return Err(errAt(
+            p,
+            "a VON string cannot interpolate: `\\{` needs a scope, and a VON document has none \u{2014} escape the backslash to mean it literally",
+        ))
     }
     if k == "int" || k == "float" {
         return readNumber(p, "")
@@ -506,7 +545,11 @@ fn readValue(p: modify VonP, depth: Int64) -> Result<Von, String> {
     if k == "" {
         return Err(errAt(p, "expected a value, found the end of the file"))
     }
-    return Err(errAt(p, showTok(p) + " is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings"))
+    return Err(errAt(
+        p,
+        showTok(p)
+            + " is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings",
+    ))
 }
 
 /// Reads `-` followed by a number. The sign must touch its digits: `- 5` is
@@ -529,7 +572,10 @@ fn readSigned(p: modify VonP) -> Result<Von, String> {
 fn readImport(p: modify VonP) -> Result<VonImport, String> {
     bump(p) // import
     if atKeyword(p, "type") == false {
-        return Err(errAt(p, "a VON header imports a TYPE: write `import type { \u{2026} } from \"\u{2026}\"`"))
+        return Err(errAt(
+            p,
+            "a VON header imports a TYPE: write `import type { \u{2026} } from \"\u{2026}\"`",
+        ))
     }
     bump(p)
     if atPunct(p, "{") == false {
@@ -608,7 +654,8 @@ fn layoutError(src: Array<UInt8>) -> String {
     }
     let tab = tabIndentLine(src)
     if tab >= 0 {
-        return "line " + tab.toString() + ", col 1: indent with spaces \u{2014} a tab is not indentation in VON, and indentation carries no meaning here anyway"
+        return "line " + tab.toString()
+            + ", col 1: indent with spaces \u{2014} a tab is not indentation in VON, and indentation carries no meaning here anyway"
     }
     return ""
 }
@@ -649,7 +696,10 @@ fn walkVon(toks: consume Array<VonTok>, src: String) -> Result<VonDoc, String> {
         skipDocs(p)
     }
     if imports.length == 0 {
-        return Err(errAt(p, "a VON document starts with its schema: `import type { T } from \"\u{2026}\"`"))
+        return Err(errAt(
+            p,
+            "a VON document starts with its schema: `import type { T } from \"\u{2026}\"`",
+        ))
     }
     let line = tokLine(p)
     let col = tokCol(p)
@@ -683,7 +733,8 @@ fn firstErrorToken(p: modify VonP) -> String {
     return ""
 }
 
-// The writer produces the `vyrn fmt` layout, indented for diffs. It escapes
+// The writer produces the `vyrn fmt` layout, indented for diffs, and breaks no
+// long line. It escapes
 // any string and map key, and panics on what VON cannot spell: a name that is
 // not an identifier and a number that is not a decimal literal. Both are
 // emitted verbatim, so both are checked where they are written.
@@ -713,25 +764,34 @@ fn emitString(s: String) -> String {
     let mut out: Array<UInt8> = []
     out.push('"')
     for b in ba {
-        if b == '"' {
-            out.push('\\')
-            out.push('"')
-        } else if b == '\\' {
-            out.push('\\')
-            out.push('\\')
-        } else if b == '\n' {
-            out.push('\\')
-            out.push('n')
-        } else if b == '\t' {
-            out.push('\\')
-            out.push('t')
-        } else if b == '\r' {
-            out.push('\\')
-            out.push('r')
-        } else if b < 32 {
-            pushUnicodeEscape(out, b)
-        } else {
-            out.push(b)
+        match b {
+            '"' => {
+                out.push('\\')
+                out.push('"')
+            }
+            '\\' => {
+                out.push('\\')
+                out.push('\\')
+            }
+            '\n' => {
+                out.push('\\')
+                out.push('n')
+            }
+            '\t' => {
+                out.push('\\')
+                out.push('t')
+            }
+            '\r' => {
+                out.push('\\')
+                out.push('r')
+            }
+            _ => {
+                if b < 32 {
+                    pushUnicodeEscape(out, b)
+                } else {
+                    out.push(b)
+                }
+            }
         }
     }
     out.push('"')
@@ -758,7 +818,10 @@ fn pushUnicodeEscape(out: modify Array<UInt8>, b: UInt8) -> Unit {
 /// it does for the JSON conversion.
 fn requireName(kind: String, n: String) {
     if isIdent(n) == false {
-        panic("von: `" + n + "` is not a usable " + kind + " name \u{2014} a name is a Vyrn identifier (a letter or `_`, then letters, digits or `_`) and not a keyword; text that is not one belongs in a VALUE, which is quoted and escaped")
+        panic(
+            "von: `" + n + "` is not a usable " + kind
+                + " name \u{2014} a name is a Vyrn identifier (a letter or `_`, then letters, digits or `_`) and not a keyword; text that is not one belongs in a VALUE, which is quoted and escaped",
+        )
     }
 }
 
@@ -816,7 +879,10 @@ fn numberOk(raw: String, kind: String) -> Bool {
 /// emits.
 fn emitNumber(kind: String, raw: String) -> String {
     if numberOk(raw, kind) == false {
-        panic("von: `" + raw + "` is not a usable " + kind + " \u{2014} a `VInt`/`VFloat` holds the RAW text of a decimal literal (an optional `-`, then digits with no leading zero, and for a float a `.` and more digits, an exponent, or both); VON has no hex and no digit separator")
+        panic(
+            "von: `" + raw + "` is not a usable " + kind
+                + " \u{2014} a `VInt`/`VFloat` holds the RAW text of a decimal literal (an optional `-`, then digits with no leading zero, and for a float a `.` and more digits, an exponent, or both); VON has no hex and no digit separator",
+        )
     }
     return raw.copy()
 }
@@ -986,7 +1052,8 @@ export fn emitVon(v: Von) -> String {
 export fn toVon(doc: VonDoc) -> String {
     let mut out = ""
     for im in doc.imports {
-        out = out + "import type { " + joinNames(im.names) + " } from " + emitString(im.module) + "\n"
+        out = out + "import type { " + joinNames(im.names) + " } from " + emitString(im.module)
+            + "\n"
     }
     return out + "\n" + emitAt(doc.value, 0) + "\n"
 }
@@ -1006,14 +1073,18 @@ fn joinNames(names: Array<String>) -> String {
     return out
 }
 
-// JSON to VON, the migration path. The caller parses with `std/jsonread`,
+// JSON to VON, the migration path. The caller parses with `std/json/reader`,
 // which refuses duplicate keys and trailing commas; this walk decides which member is a record field
 // and which is a map entry.
 
 /// The Vyrn keywords a JSON key must not be: a record field is an identifier,
 /// and these do not lex as one.
 fn isKeyword(s: String) -> Bool {
-    let kws = ["fn", "let", "mut", "if", "else", "while", "for", "in", "drop", "protocol", "import", "export", "impl", "self", "return", "true", "false", "type", "where", "match", "region", "break", "continue"]
+    let kws = [
+        "fn", "let", "mut", "if", "else", "while", "for", "in", "drop", "protocol", "import",
+        "export", "impl", "self", "return", "true", "false", "type", "where", "match", "region",
+        "break", "continue",
+    ]
     for k in kws {
         if k == s {
             return true
@@ -1035,7 +1106,10 @@ fn isIdent(s: String) -> Bool {
     let mut i = 1
     while i < ba.length {
         let b = ba[i]
-        if (b >= 'a' && b <= 'z') == false && (b >= 'A' && b <= 'Z') == false && (b >= '0' && b <= '9') == false && b != '_' {
+        if (b >= 'a' && b <= 'z') == false
+                && (b >= 'A' && b <= 'Z') == false
+                && (b >= '0' && b <= '9') == false
+                && b != '_' {
             return false
         }
         i = i + 1
@@ -1061,7 +1135,10 @@ fn vonNumber(raw: String) -> Von {
 /// One JSON value as VON; `path` is a dotted trail for errors.
 fn jsonValueToVon(j: Json, path: String) -> Result<Von, String> {
     return match j {
-        JNull => Err(path + ": VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`"),
+        JNull => Err(
+            path
+                + ": VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`",
+        ),
         JBool(b) => Ok(VBool(b)),
         JNum(n) => Ok(vonNumber(n.toString())),
         JStr(s) => Ok(VStr(s.copy())),
@@ -1098,7 +1175,10 @@ fn jsonTopToVon(fields: Array<JsonField>, typeName: String) -> Result<Von, Strin
     let mut fs: Array<VonField> = []
     for f in fields {
         if isIdent(f.key) == false {
-            return Err("`" + f.key + "` is not a Vyrn identifier, so it cannot be a field of `" + typeName + "` \u{2014} hold those members in a `Map<String, V>` field instead")
+            return Err(
+                "`" + f.key + "` is not a Vyrn identifier, so it cannot be a field of `" + typeName
+                    + "` \u{2014} hold those members in a `Map<String, V>` field instead",
+            )
         }
         let v = jsonValueToVon(f.value, f.key)?
         fs.push(VonField { name: f.key.copy(), value: v, line: 0 })
@@ -1127,7 +1207,11 @@ fn notAnObject() -> String {
     return "a VON document's top value is a named record, and this JSON document is not an object"
 }
 
-fn jsonTopDoc(fields: Array<JsonField>, typeName: String, module: String) -> Result<String, String> {
+fn jsonTopDoc(
+    fields: Array<JsonField>,
+    typeName: String,
+    module: String,
+) -> Result<String, String> {
     let top = jsonTopToVon(fields, typeName)?
     let im = VonImport { names: [typeName.copy()], module: module.copy() }
     return Ok(toVon(VonDoc { imports: [im], value: top, line: 0, col: 0 }))
@@ -1199,7 +1283,10 @@ N {
 }
 
 test "text that does not lex is refused where the lexer stops" {
-    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: '' }\n"), "line 3, col 8: empty byte literal; a byte literal holds exactly one byte, e.g. 'a' or '\\x0a'")
+    assertEq(
+        parseErr("import type { N } from \"./n\"\n\nN { a: '' }\n"),
+        "line 3, col 8: empty byte literal; a byte literal holds exactly one byte, e.g. 'a' or '\\x0a'",
+    )
 }
 
 test "a leading zero is an error, not an octal guess" {
@@ -1211,11 +1298,23 @@ N { mode: 0777 }
 
 test "a number is written in decimal" {
     let want = " is not a VON number \u{2014} VON writes a number in decimal: no hex, no binary, no digit separator"
-    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 0xff }\n"), "line 3, col 8: `0xff`" + want)
-    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 0xe5 }\n"), "line 3, col 8: `0xe5`" + want)
-    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: 1_000 }\n"), "line 3, col 8: `1_000`" + want)
+    assertEq(
+        parseErr("import type { N } from \"./n\"\n\nN { a: 0xff }\n"),
+        "line 3, col 8: `0xff`" + want,
+    )
+    assertEq(
+        parseErr("import type { N } from \"./n\"\n\nN { a: 0xe5 }\n"),
+        "line 3, col 8: `0xe5`" + want,
+    )
+    assertEq(
+        parseErr("import type { N } from \"./n\"\n\nN { a: 1_000 }\n"),
+        "line 3, col 8: `1_000`" + want,
+    )
     // `+1` applies an operator, and VON has none.
-    assertEq(parseErr("import type { N } from \"./n\"\n\nN { a: +1 }\n"), "line 3, col 8: `+` is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings")
+    assertEq(
+        parseErr("import type { N } from \"./n\"\n\nN { a: +1 }\n"),
+        "line 3, col 8: `+` is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings",
+    )
 }
 
 test "duplicates name both lines" {
@@ -1238,7 +1337,10 @@ R {
 }
 
 test "interpolation and expressions are refused" {
-    assertEq(parseErr("import type { R } from \"./r\"\n\nR { s: \"a\\{1}b\" }\n"), "line 3, col 8: a VON string cannot interpolate: `\\{` needs a scope, and a VON document has none \u{2014} escape the backslash to mean it literally")
+    assertEq(
+        parseErr("import type { R } from \"./r\"\n\nR { s: \"a\\{1}b\" }\n"),
+        "line 3, col 8: a VON string cannot interpolate: `\\{` needs a scope, and a VON document has none \u{2014} escape the backslash to mean it literally",
+    )
     assertEq(parseErr("""import type { R } from "./r"
 
 R { n: 1 + 2 }
@@ -1253,7 +1355,10 @@ R { region: "eu" }
 }
 
 test "the header is required and the document holds one value" {
-    assertEq(parseErr("R { a: 1 }\n"), "line 1, col 1: a VON document starts with its schema: `import type { T } from \"\u{2026}\"`")
+    assertEq(
+        parseErr("R { a: 1 }\n"),
+        "line 1, col 1: a VON document starts with its schema: `import type { T } from \"\u{2026}\"`",
+    )
     assertEq(parseErr("""import type { R } from "./r"
 
 R { a: 1 }
@@ -1262,11 +1367,14 @@ R { b: 2 }
 }
 
 test "a tab in indentation is an error" {
-    assertEq(parseErr("import type { R } from \"./r\"\n\nR {\n\ta: 1,\n}\n"), "line 4, col 1: indent with spaces \u{2014} a tab is not indentation in VON, and indentation carries no meaning here anyway")
+    assertEq(
+        parseErr("import type { R } from \"./r\"\n\nR {\n\ta: 1,\n}\n"),
+        "line 4, col 1: indent with spaces \u{2014} a tab is not indentation in VON, and indentation carries no meaning here anyway",
+    )
 }
 
 test "a container breaks a line only where a part is not flat" {
-    let src = """import type { Theme } from "std/tw"
+    let src = """import type { Theme } from "std/web/utility-css"
 
 Theme {
     colors: [
@@ -1320,7 +1428,10 @@ test "a JSON document converts to a VON starting point" {
         JsonField { key: "port", value: JNum(JsonNumber.of(8443)) },
         JsonField { key: "ratio", value: JNum(JsonNumber.parse("1.5e-9") ?? JsonNumber.of(0)) },
         JsonField { key: "debug", value: JBool(false) },
-        JsonField { key: "audience", value: JObj([JsonField { key: "server", value: JArr([JStr("server")]) }]) },
+        JsonField {
+            key: "audience",
+            value: JObj([JsonField { key: "server", value: JArr([JStr("server")]) }]),
+        },
     ])
     let want = """import type { Manifest } from "std/manifest"
 
@@ -1340,9 +1451,18 @@ Manifest {
 }
 
 test "the conversion refuses what VON has no spelling for" {
-    assertEq(converted(JObj([JsonField { key: "main", value: JNull }])), "ERR: main: VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`")
-    assertEq(converted(JObj([JsonField { key: "a-b", value: JNum(JsonNumber.of(1)) }])), "ERR: `a-b` is not a Vyrn identifier, so it cannot be a field of `Manifest` \u{2014} hold those members in a `Map<String, V>` field instead")
-    assertEq(converted(JArr([])), "ERR: a VON document's top value is a named record, and this JSON document is not an object")
+    assertEq(
+        converted(JObj([JsonField { key: "main", value: JNull }])),
+        "ERR: main: VON has no null \u{2014} a value that may be absent is an `Option` field, and an absent field is `None`",
+    )
+    assertEq(
+        converted(JObj([JsonField { key: "a-b", value: JNum(JsonNumber.of(1)) }])),
+        "ERR: `a-b` is not a Vyrn identifier, so it cannot be a field of `Manifest` \u{2014} hold those members in a `Map<String, V>` field instead",
+    )
+    assertEq(
+        converted(JArr([])),
+        "ERR: a VON document's top value is a named record, and this JSON document is not an object",
+    )
 }
 
 /// A document nested exactly `n` deep: `open` n times, then `close` n times,
@@ -1389,4 +1509,5 @@ P {
 }
 ")
 }
+
 import { stringFromBytes } from "std/text"

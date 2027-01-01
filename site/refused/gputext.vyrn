@@ -1,5 +1,5 @@
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn digits(i: Int64) -> Int64 {
     return "\{i}".byteLength

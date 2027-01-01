@@ -11,7 +11,7 @@
     { "name": "entity.name.label.syntax", "match": "\\^[A-Za-z_][A-Za-z0-9_.]*" },
     { "name": "variable.parameter.syntax", "match": "\\b[A-Za-z_][A-Za-z0-9_.]*(?=:)" },
     { "name": "keyword.control.syntax", "match": "\\b(?:alnum|alpha|digit|eof|hex|nest|nonl|punct|reserved|stmt|ws)\\b(?=\\s*(?:[ \\x09\\x0d]|[ \\x09]|[A-Za-z_]|\\!|\\&|\\'|\\(|\\)|\\*|\\+|\\,|\\-|\\.|\\/|\\/\\/|\\?|\\@|\\[|\\^|\\x0a|\\x0d|\\{|\\~|alnum\\b|alpha\\b|climb\\b|digit\\b|embed\\b|eof\\b|fail\\b|hex\\b|list\\b|many\\b|nonl\\b|punct\\b|recover\\b|reserved\\b|sep\\b|split\\b|until\\b|ws\\b))" },
-    { "name": "keyword.control.syntax", "match": "\\b(?:climb|expect|keyword|left|list|many|nest|right|row|split|syntax|token)\\b(?=\\s*(?:[ \\x09]))" },
+    { "name": "keyword.control.syntax", "match": "\\b(?:climb|expect|group|keyword|left|list|many|nest|right|row|split|syntax|token)\\b(?=\\s*(?:[ \\x09]))" },
     { "name": "keyword.control.syntax", "match": "\\b(?:decl|sep|until)\\b(?=\\s*(?:[ \\x09]|[A-Za-z_]|\\!|\\&|\\'|\\(|\\+|\\-|\\.|\\/\\/|\\?|\\@|\\[|\\^|\\x0a|\\x0d|\\~|alnum\\b|alpha\\b|climb\\b|digit\\b|embed\\b|eof\\b|hex\\b|list\\b|many\\b|nonl\\b|punct\\b|reserved\\b|split\\b|ws\\b))" },
     { "name": "keyword.control.syntax", "match": "\\b(?:trailing|wrap)\\b(?=\\s*(?:[ \\x09]|\\/\\/|\\=|\\x0a|\\x0d))" },
     { "name": "keyword.control.syntax", "match": "\\b(?:fail)\\b(?=\\s*(?:[ \\x09]|\\/\\/|\\^|\\x0a|\\x0d))" },

@@ -12,5 +12,8 @@ export fn band(width: Int64) -> Band {
 }
 
 export fn across(b: Band) -> Int64 {
-    return match b { Gap => 0, Ring(width) => width * 2 }
+    return match b {
+        Gap => 0,
+        Ring(width) => width * 2,
+    }
 }

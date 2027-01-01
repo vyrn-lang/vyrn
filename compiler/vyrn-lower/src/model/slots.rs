@@ -83,13 +83,25 @@ impl Kind {
     }
 }
 
+/// The declaration of `name`: the program's, or the prelude's of a record that only
+/// a generator reads, which no program holds.
+fn declared<'t>(name: &str, types: &'t Types) -> Option<&'t TypeDecl> {
+    types
+        .get(name)
+        .or_else(|| vyrn_frontend::prelude::gen_record(name))
+}
+
 /// The fields of the record `ty` names, where each is an integer or a
 /// `Bool` and there is one at least.
 fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     let fields = match ty {
         Type::Record(fs) => fs.clone(),
-        Type::Named(n) => match &types.get(n.as_str())?.base {
-            Type::Record(fs) if types[n.as_str()].type_params.is_empty() => fs.clone(),
+        Type::Named(n) => match declared(n, types)? {
+            TypeDecl {
+                base: Type::Record(fs),
+                type_params,
+                ..
+            } if type_params.is_empty() => fs.clone(),
             _ => return None,
         },
         _ => return None,
@@ -102,8 +114,12 @@ fn record_of(ty: &Type, types: &Types) -> Option<Vec<Field>> {
 pub(super) fn record_fields(ty: &Type, types: &Types) -> Option<Vec<Field>> {
     match ty {
         Type::Record(fs) => Some(fs.clone()),
-        Type::Named(n) => match &types.get(n.as_str())?.base {
-            Type::Record(fs) if types[n.as_str()].type_params.is_empty() => Some(fs.clone()),
+        Type::Named(n) => match declared(n, types)? {
+            TypeDecl {
+                base: Type::Record(fs),
+                type_params,
+                ..
+            } if type_params.is_empty() => Some(fs.clone()),
             _ => None,
         },
         Type::App(vyrn_frontend::ast::Head::Decl(_), _) => {
@@ -213,7 +229,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
             let elem = t.array_of().cloned().unwrap_or(Type::Int);
             return Ok(Kind::Array { elem });
         }
-        Type::Named(n) => match types.get(n.as_str()) {
+        Type::Named(n) => match declared(n, types) {
             // An alias of an array or a string reads as what it names.
             Some(d)
                 if d.type_params.is_empty()
@@ -313,7 +329,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
 /// rule of its own; `ty` itself otherwise.
 fn word_of<'t>(ty: &'t Type, types: &'t Types) -> &'t Type {
     let Type::Named(n) = ty else { return ty };
-    match types.get(n.as_str()) {
+    match declared(n, types) {
         Some(d) if d.type_params.is_empty() && bounds(&d.base).is_some() => &d.base,
         _ => ty,
     }
@@ -329,7 +345,7 @@ fn decides(ty: &Type, types: &Types) -> bool {
 /// Whether a name of type `ty` has parts or arrays a row reads: a record,
 /// a sum or an array, which [`kind_of`] reads part by part.
 fn composite(ty: &Type, types: &Types) -> bool {
-    let decl = |n: &str| types.get(n).map(|d| &d.base);
+    let decl = |n: &str| declared(n, types).map(|d| &d.base);
     match ty {
         Type::Record(_) | Type::Enum(_) => true,
         t if t.array_of().is_some() || t.is_string() => true,
@@ -394,7 +410,7 @@ pub struct Slots {
     pub(super) law: usize,
     /// The first of the [`GHOSTS`] slots [`Ghosts`] take.
     pub(super) ghost: usize,
-    /// The relations of `std/order`'s `before`, which are orders
+    /// The relations of `std/sorting`'s `before`, which are orders
     /// ([`Typing::o`]), and each `(t, (a, b))` where order `t` is `a` then
     /// `b` ([`Typing::t`]).
     orders: Vec<usize>,

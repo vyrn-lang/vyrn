@@ -1,6 +1,6 @@
 // The turns read a row through a name from before the loop, and one of them writes that row.
 
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut rows: Array<Array<Int64>> = [[1, 2], [3, 4], [5, 6]]

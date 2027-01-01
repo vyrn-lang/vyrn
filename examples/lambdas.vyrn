@@ -19,6 +19,7 @@ fn firstOf(f: fn(Int64) -> Counts) -> Int64 {
         None => 0 - 1,
     }
 }
+
 fn mapThenSum(xs: Array<Int64>, f: fn(Int64) -> Int64) -> Int64 {
     return sum(xs.map(f))
 }

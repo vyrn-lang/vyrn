@@ -1,6 +1,6 @@
 //! What theorems show of a function to `Prop` that a clause calls on arrays,
 //! an array read as the list of its elements ([`Claims`]). A theorem is read
-//! by its statement alone, over std/seqmodel's functions, which are the
+//! by its statement alone, over std/logic/array-model's functions, which are the
 //! logic's reading of an array, so the function itself is named nowhere.
 
 use vyrn_frontend::ast::{
@@ -9,10 +9,10 @@ use vyrn_frontend::ast::{
 use vyrn_frontend::core::Claims;
 
 // The logic's functions that read an array as a list.
-const LENGTH: &str = "std.seqmodel.lengthOf";
-const ELEMENT: &str = "std.seqmodel.elementAt";
-const STORED: &str = "std.seqmodel.replaceAt";
-const BELOW: &str = "std.seqmodel.below";
+const LENGTH: &str = "std.logic.array-model.lengthOf";
+const ELEMENT: &str = "std.logic.array-model.elementAt";
+const STORED: &str = "std.logic.array-model.replaceAt";
+const BELOW: &str = "std.logic.array-model.below";
 
 /// The claims of each function of `fns` to `Prop` that takes two lists.
 pub(crate) fn of(program: &Program, fns: &[(String, FnId, Vec<String>)]) -> Vec<(FnId, Claims)> {
@@ -174,7 +174,7 @@ fn nat(program: &Program) -> Option<Type> {
     )
 }
 
-/// The logic's constant for std's function `f`, as `std.seqmodel.below`.
+/// The logic's constant for std's function `f`, as `std.logic.array-model.below`.
 fn constant(program: &Program, f: &Function) -> Option<String> {
     let home = f.module.as_deref()?;
     let of = |((_, to), _): &(&(String, String), &String)| to == home;

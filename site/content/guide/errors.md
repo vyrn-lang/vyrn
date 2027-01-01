@@ -57,9 +57,21 @@ let _ = removeFile("old.txt")
 | Case | Contents |
 | --- | --- |
 | `Valid(value)` | the value |
-| `Invalid(issues)` | the path of the field and a message for each problem |
+| `Invalid(issues)` | the path of the field and the rule for each problem |
 
-`fromJson` returns this type, as shown in [JSON and validation](/guide/json.html).
+`validate<T>(v)` checks a value against every rule of a type:
+
+[bookingrules](../../guide/bookingrules.vyrn)
+
+1. `where adult: value >= 18` A rule with a name, so a failure can say which one it was.
+2. `where inOrder: from < until` A rule over several fields.
+3. `type Draft` The same fields without the rules, as a form sends them.
+4. `i.rule` The type, the field and the name of the rule.
+5. `i.values` The numbers in the rule, for a text about it.
+
+`checkRules<Booking>(draft)` also lists the rules that hold, as a list of password rules needs. `rulesOf<Booking>()` lists them without a value.
+
+`fromJson` returns the same type, as shown in [JSON and validation](/guide/json.html).
 
 ## Panic {#panic}
 

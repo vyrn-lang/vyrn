@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceArray, Kernels, Tensors } from "std/kernels"
+import { Cpu, DeviceArray, Kernels, Tensors } from "std/gpu/kernels"
 
 fn sample(i: Int64, by: Int64) -> Int8 {
     return Int8((i * by >> 3) % 255 - 127)

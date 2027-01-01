@@ -4,10 +4,10 @@ The JSON value tree and its canonical writer.
 
 ```vyrn
 import { Json, JsonField, emit, emitPretty, jsonEq } from "std/json"
-import { parseJson } from "std/jsonread"
+import { parseJson } from "std/json/reader"
 ```
 
-The reader, `std/jsonread`, imports this module, never the reverse. So a
+The reader, `std/json/reader`, imports this module, never the reverse. So a
 caller that only serializes, such as `toJson`, links no parser. A `JNum`
 writes the number as it was read and objects keep their stored field order,
 so `emit` is byte-stable through a parse and generators can depend on the
@@ -320,7 +320,7 @@ writes them as `VyrnRt_` placeholders the compiler folds back.
 type JsonReader = { src: String, n: Int64, pos: Int64, depth: Int64, err: String }
 ```
 
-A cursor over one document, which `std/jsonread`'s functions read. It is
+A cursor over one document, which `std/json/reader`'s functions read. It is
 declared here so that `fromJson`'s generated decoders can name it. `depth`
 counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
 was refused.

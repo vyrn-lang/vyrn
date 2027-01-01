@@ -1,7 +1,7 @@
 //! The contract half of the editor, as an adapter over
 //! [`vyrn_frontend::contracts`], which makes every decision. This module finds
 //! the file's project context, caches it so a keystroke does not re-read
-//! `std/ui.vyrn`, and turns frontend shapes into LSP shapes. It names no
+//! `std/web/pages.vyrn`, and turns frontend shapes into LSP shapes. It names no
 //! contract, so a third-party contract gets the same editor support.
 
 use std::collections::HashMap;

@@ -3,11 +3,11 @@
 /// 422 error page (built with std/html) listing the issues. Here id 0 is
 /// refused, so `/users/0` exercises the error path while `/users/7` renders.
 ///
-/// `data` is a declared member of the `std/ui:Page` contract, and its
+/// `data` is a declared member of the `std/web/pages:Page` contract, and its
 /// return TYPE says both things the router needs — `ParamQuery` means the
 /// deferred call receives this route's own `Params`, and blocks until it lands.
 import { el, text, Html } from "std/html"
-import { ParamQuery, paramQuery } from "std/ui"
+import { ParamQuery, paramQuery } from "std/web/pages"
 
 export type Params = { id: Int64 }
 export type Data = { name: String, age: Int64 }
@@ -21,7 +21,12 @@ export fn data() -> ParamQuery<Params, Validation<Data>> {
 /// from the id — except id 0, which has no user and yields an `Invalid`.
 fn fetchUser(p: Params) -> Validation<Data> {
     if p.id == 0 {
-        return Invalid([Issue { key: "user.missing", path: "id", message: "no user with id 0" }])
+        return Invalid([Issue {
+            path: "id",
+            rule: "user.missing",
+            values: [:],
+            text: Some("no user with id 0"),
+        }])
     }
     return Valid(Data { name: "user\{p.id}", age: 30 })
 }

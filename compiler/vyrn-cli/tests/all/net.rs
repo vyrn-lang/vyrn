@@ -1,9 +1,9 @@
-//! `std/net`: each kind of socket against the program's own other end, on the embedded engine and
+//! `std/sockets`: each kind of socket against the program's own other end, on the embedded engine and
 //! in a native binary. A page has no sockets, so the browser shim runs none.
 
 use super::fetch::tls_server_config;
-use super::waits::on_both_engines;
-use crate::common::scratch;
+use super::waits::{on_both_engines, on_both_engines_by};
+use crate::common::{self, scratch, vyrn};
 use std::io::{Read, Write};
 
 fn net_dir() -> std::path::PathBuf {
@@ -42,10 +42,23 @@ done
 }
 
 /// A read or an accept that is cancelled when its reply is ready gives back what came, and two
-/// writes that wait on one connection send one after the other.
+/// writes that wait on one connection send one after the other. The program speaks to the host
+/// as std/sockets does, so it reads a copy of std that opens `std/runtime/host-fields` to it.
 #[test]
 fn a_cancelled_operation_loses_nothing_on_both_engines() {
-    let said = on_both_engines(&net_dir(), "lost.vyrn");
+    let dir = scratch("lost-std");
+    let std = dir.join("std");
+    common::copy_dir(&net_dir().join("../../../../std"), &std);
+    let fields = std.join("runtime/host-fields.vyrn");
+    let text = std::fs::read_to_string(&fields).expect("read the module");
+    let open = text.replace("\nexport module to ", "\n// ");
+    std::fs::write(&fields, open).expect("write the module");
+    let own = || {
+        let mut c = vyrn();
+        c.env("VYRN_STD", &std);
+        c
+    };
+    let said = on_both_engines_by(&own, &net_dir(), "lost.vyrn");
     assert_eq!(
         said,
         "exit Some(0)\nole\nwhole\nwhole\nok ok mixed: false\n"
@@ -84,7 +97,7 @@ fn echo() -> u16 {
     port
 }
 
-/// TLS over a connection of `std/net`: the certificate is checked against the web's roots or the
+/// TLS over a connection of `std/sockets`: the certificate is checked against the web's roots or the
 /// program's own, a read waits beside a write, and an end that nobody said is an error.
 #[test]
 fn tls_runs_on_a_connection_on_both_engines() {

@@ -2,7 +2,7 @@
 import { von } from "std/content"
 import { document } from von("../site.von")
 import { Area, InstallTarget, Line, MenuRow, PageRow } from "./shape"
-import { Moved } from "std/static"
+import { Moved } from "std/web/static-site"
 import { assert, assertEq } from "std/assert"
 
 export fn siteDescription() -> String {
@@ -23,7 +23,12 @@ export fn installTargets() -> Array<InstallTarget> {
     let mut out: Array<InstallTarget> = []
     for t in document().install {
         let cmd: String = t.cmd.copy()
-        out.push(InstallTarget { id: t.id.copy(), name: t.name.copy(), script: t.script.copy(), cmd: Line(cmd.replace("{origin}", siteOrigin())) })
+        out.push(InstallTarget {
+            id: t.id.copy(),
+            name: t.name.copy(),
+            script: t.script.copy(),
+            cmd: Line(cmd.replace("{origin}", siteOrigin())),
+        })
     }
     return out
 }

@@ -1,6 +1,6 @@
 // A waiting export returns a value. `main` awaits it as any waiting call; a
 // host that calls it starts a task and reads the result once the task ends.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { both, sleep } from "std/task"
 import { print } from "std/io"
 

@@ -1,6 +1,6 @@
 // The GPU of a page, for `std/gpu`: the functions of its C library `gpu` (`std/c/vyrn.json`), which
 // `wasi-min.js` loads for a module that calls one. `std/c/gpu.h` says what the words of a table
-// mean, and `std/wgsl.vyrn` writes the kernels.
+// mean, and `std/gpu/wgsl.vyrn` writes the kernels.
 //
 // Nothing here waits. A step that must wait answers the number of a promise, and the program runs
 // other tasks until it settles. So a kernel the program stands still for does not run here.

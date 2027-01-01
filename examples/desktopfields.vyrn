@@ -1,12 +1,12 @@
 /// Pictures, a field with several lines and a drop-down in a desktop app, without its window.
 import { print } from "std/io"
 import { AppPage, readFonts } from "std/desktop"
-import { onInput } from "std/event"
+import { onInput } from "std/html/events"
 import { Html, attr, el, on, text } from "std/html"
-import { Cpu } from "std/kernels"
+import { Cpu } from "std/gpu/kernels"
 import { round } from "std/math"
-import { Png } from "std/png"
-import { Modifiers } from "std/window"
+import { Png } from "std/graphics/png"
+import { Modifiers } from "std/graphics/window"
 
 let mut note = "AV AVO\nOO"
 let mut picked = "v"
@@ -28,14 +28,23 @@ fn view() -> Html {
         el("option", [attr("value", "o")], [text("O")]),
     ]
     return el("main", [], [
-        el("p", [], [text("A "), el("img", [attr("src", "two.png"), attr("width", "20")], []), text(" V")]),
+        el(
+            "p",
+            [],
+            [text("A "), el("img", [attr("src", "two.png"), attr("width", "20")], []), text(" V")],
+        ),
         el("img", [attr("class", "round"), attr("src", "two.png")], []),
         el("img", [attr("src", "gone.png"), attr("alt", "VOVA")], []),
         el("textarea", [
-            attr("name", "note"), attr("rows", "2"), attr("value", note.copy()), on("input", onInput(e -> write(e.value))),
+            attr("name", "note"),
+            attr("rows", "2"),
+            attr("value", note.copy()),
+            on("input", onInput(e -> write(e.value))),
         ], []),
         el("select", [
-            attr("name", "pick"), attr("value", picked.copy()), on("change", onInput(e -> choose(e.value))),
+            attr("name", "pick"),
+            attr("value", picked.copy()),
+            on("change", onInput(e -> choose(e.value))),
         ], choices),
     ])
 }
@@ -75,7 +84,9 @@ fn caret(page: AppPage) -> String {
 }
 
 fn main() -> Int64 {
-    let css = ["main { font-size: 10px } p { margin: 0 } .round { width: 30px; height: 30px; border-radius: 50%; object-fit: cover } textarea { width: 40px }"]
+    let css = [
+        "main { font-size: 10px } p { margin: 0 } .round { width: 30px; height: 30px; border-radius: 50%; object-fit: cover } textarea { width: 40px }",
+    ]
     let fonts = readFonts(["data/shapes.ttf"])
     if fonts.length == 0 {
         return 1
@@ -87,7 +98,14 @@ fn main() -> Int64 {
     page.show(view())
     print("without its pictures \{page.missing()}: \{page.words()}")
     // Red beside what is not seen: no dark edge comes between them.
-    page.picture("two.png", Png { wide: 4, high: 2, pixels: [0xffff0000, 0xffff0000, 0, 0, 0xffff0000, 0xffff0000, 0, 0] })
+    page.picture(
+        "two.png",
+        Png {
+            wide: 4,
+            high: 2,
+            pixels: [0xffff0000, 0xffff0000, 0, 0, 0xffff0000, 0xffff0000, 0, 0],
+        },
+    )
     page.show(view())
     print("with one, and \{page.refused()} refused")
     places(page)

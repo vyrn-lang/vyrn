@@ -19,7 +19,9 @@
 /// artifact lacks.
 
 import { assertEq } from "std/assert"
-import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/packed"
+import {
+    Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked,
+} from "std/runtime/host-fields"
 
 /// Starts one packed operation of the host's `process.c` and waits for its
 /// packed reply while the host runs other tasks.
@@ -55,13 +57,23 @@ impl Command {
     /// `program` with `args`, in this program's folder and environment, with
     /// nothing to read and its output kept.
     fn of(program: String, args: consume Array<String>) -> Command {
-        return Command { program: program.copy(), args: args, folder: None, variables: [:], streams: Piped { input: [] } }
+        return Command {
+            program: program.copy(),
+            args: args,
+            folder: None,
+            variables: [:],
+            streams: Piped { input: [] },
+        }
     }
 }
 
 /// How a program ended: its exit code, 128 plus the signal's number if a
 /// signal ended it, and what it wrote.
-export type CommandOutput = { export code: Int64, export stdout: Array<UInt8>, export stderr: Array<UInt8> }
+export type CommandOutput = {
+    export code: Int64,
+    export stdout: Array<UInt8>,
+    export stderr: Array<UInt8>,
+}
 
 impl CommandOutput {
     /// Standard output as text without the newline at its end, "" if it is
@@ -137,7 +149,11 @@ export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
     let f = replied(await hostProcess(packed(head, input)))
     let outcome = fieldText(f, 0)
     if outcome == "ok" && fieldCount(f) == 4 {
-        return Ok(CommandOutput { code: Int64.parse(fieldText(f, 1)) ?? 0, stdout: fieldBytes(f, 2), stderr: fieldBytes(f, 3) })
+        return Ok(CommandOutput {
+            code: Int64.parse(fieldText(f, 1)) ?? 0,
+            stdout: fieldBytes(f, 2),
+            stderr: fieldBytes(f, 3),
+        })
     }
     if outcome == "notFound" {
         return Err(CommandMissing)

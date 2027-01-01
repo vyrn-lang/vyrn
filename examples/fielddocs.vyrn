@@ -5,7 +5,7 @@ import { cli } from "std/cli"
 import { print } from "std/io"
 
 /// A TCP port.
-type Port = Int64 where value >= 1 && value <= 65535
+type Port = Int64 where 1 <= value <= 65535
 
 /// Serve a directory.
 @cli

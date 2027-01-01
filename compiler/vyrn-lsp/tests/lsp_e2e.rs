@@ -814,7 +814,7 @@ fn main() -> Int64 {{
 }
 
 /// A user module's `vyx.` offers `std/vyx`'s public API, and neither a
-/// private helper nor one exported only to `std/ui`.
+/// private helper nor one exported only to `std/web/pages`.
 #[test]
 fn member_completion_on_std_vyx_offers_only_its_public_api() {
     assert_member_completion(
@@ -835,11 +835,11 @@ fn member_completion_on_std_vyx_offers_only_its_public_api() {
 }
 
 /// A user module's `ui.` offers neither the router glue nor the data runners,
-/// which only code `std/ui` and `std/vyx` generate imports.
+/// which only code `std/web/pages` and `std/vyx` generate imports.
 #[test]
 fn member_completion_on_std_ui_offers_no_router_glue() {
     assert_member_completion(
-        "std/ui",
+        "std/web/pages",
         "query(f)",
         &["pages", "query", "PageError"],
         &[
@@ -913,7 +913,7 @@ fn wide(a: Int64) -> Int64 where Gpu.runs(wide) { return Int64(Float64(a)) }
     assert!(!said.contains("`mix` breaks"), "{said}");
     let hover = hover_value(&mut client, uri, 1, 4).expect("a hover on the function");
     assert!(
-        hover.contains("where Gpu.runs(mix) && value >= 0"),
+        hover.contains("where Gpu.runs(mix) where value >= 0"),
         "{hover}"
     );
     assert!(
@@ -944,7 +944,7 @@ export fn plain(i: Int64) -> Int64 { return i }
     let main = "\
 import { print } from \"std/io\"
 import { Gpu } from \"std/gpu\"
-import { Kernels } from \"std/kernels\"
+import { Kernels } from \"std/gpu/kernels\"
 import { weigh, both, turned, plain } from \"./kernels\"
 fn square(i: Int64) -> Int64 { return i * i }
 fn main() -> Int64 {
@@ -962,7 +962,7 @@ fn main() -> Int64 {
 }
 ";
     let own = "\
-import { CheckedCode, Translation, translated, translation } from \"std/fncode\"
+import { CheckedCode, Translation, translated, translation } from \"std/generator/checked-code\"
 import { print } from \"std/io\"
 fn work(n: Int64) -> Int64 { return n + n }
 export gen fn machine(code: CheckedCode) -> Translation { return translation([]) }
@@ -1437,6 +1437,41 @@ fn only_the_open_files_tests_are_checked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The editor formats by the rules of the file's project.
+#[test]
+fn document_formatting_reads_the_rules_of_the_project() {
+    let dir = std::env::temp_dir().join(format!("vyrn-lsp-rules-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("vyrn.json"), r#"{ "format": { "indent": 2 } }"#).unwrap();
+    let file = dir.join("a.vyrn");
+    let src = "fn main() -> Int64 {\n    return 0\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let uri = lsp_types::Url::from_file_path(&file).unwrap().to_string();
+
+    let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": { "capabilities": {}, "processId": null }
+    }));
+    client.read_response(&serde_json::json!(1));
+    client.send(&serde_json::json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": { "textDocument": { "uri": uri, "languageId": "vyrn", "version": 1, "text": src } }
+    }));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting",
+        "params": { "textDocument": { "uri": uri }, "options": { "tabSize": 4, "insertSpaces": true } }
+    }));
+    let resp = client.read_response(&serde_json::json!(2));
+    assert_eq!(
+        resp.pointer("/result/0/newText").and_then(|t| t.as_str()),
+        Some(src.replace("    ", "  ").as_str()),
+        "{resp}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// One full-range `TextEdit` holding the canonical form.
 #[test]
 fn document_formatting_returns_canonical_edit() {
@@ -1808,10 +1843,10 @@ fn vyx_lex_error_publishes_into_the_vyx_buffer() {
     );
 }
 
-const ROUTES_APP: &str = "import { pages } from \"std/ui\"\n\
+const ROUTES_APP: &str = "import { pages } from \"std/web/pages\"\n\
     import { route } from pages(\"./routes\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 
 /// Writes `app` as `app.vyrn` and each `(path, text)` of `files` into a fresh
 /// directory, and returns the directory.
@@ -1851,7 +1886,7 @@ fn first_input_diag(app: &str, files: &[(&str, &str)], needle: &str) -> (i64, i6
 /// still maps to its own line.
 #[test]
 fn page_head_declaration_error_maps_to_its_line() {
-    let page = "<script>\nimport { Head, Query, noHead, query } from \"std/ui\"\n\
+    let page = "<script>\nimport { Head, Query, noHead, query } from \"std/web/pages\"\n\
         type Row = { title: String }\n\
         export fn head(d: Rowe) -> Head {\n    return noHead()\n}\n\
         export fn data() -> Query<Row> {\n    return query(() -> Row { title: \"x\" })\n}\n\
@@ -1864,7 +1899,7 @@ fn page_head_declaration_error_maps_to_its_line() {
 /// Like the `head` accessor, the `data` accessor maps to its own line.
 #[test]
 fn page_data_declaration_error_maps_to_its_line() {
-    let page = "<script>\nimport { Query, query } from \"std/ui\"\n\
+    let page = "<script>\nimport { Query, query } from \"std/web/pages\"\n\
         export fn data() -> Query<Rowx> {\n    return query(() -> 1)\n}\n</script>\n\
         <template>\n<main>x</main>\n</template>\n";
     let (line, col, msg) = first_input_diag(ROUTES_APP, &[("routes/index.vyx", page)], "index.vyx");
@@ -2033,7 +2068,7 @@ fn v_for_key_error_maps_to_its_column() {
 /// Like a page's, a layout's `head` accessor maps to its own line.
 #[test]
 fn layout_head_error_maps_to_its_line() {
-    let layout = "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(42)] }\n}\n</script>\n\
+    let layout = "<script>\nimport { Head, stylesheet } from \"std/web/pages\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(42)] }\n}\n</script>\n\
         <template>\n<div><slot/></div>\n</template>\n";
     let page = "<template>\n<main>x</main>\n</template>\n";
     let files = [("routes/index.vyx", page), ("routes/layout.vyx", layout)];
@@ -2940,10 +2975,10 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
 }
 
 /// A `pages` app with one themed route, `routes/index.vyx`.
-const PAGES_PAGE_APP: &str = "import { pages } from \"std/ui\"\n\
+const PAGES_PAGE_APP: &str = "import { pages } from \"std/web/pages\"\n\
     import { route } from pages(\"./routes\", \"\", \".\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 const PAGES_INDEX: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
     import * as clk from \"std/time\"\n\
@@ -2987,7 +3022,7 @@ fn page_semantic_tokens_and_class_completion() {
     let labels = completion_labels(&mut client, &index_uri, l, c);
     assert!(
         labels.contains(&"p-4".to_string()),
-        "Tw class completion on the page: {labels:?}"
+        "UtilityClasses class completion on the page: {labels:?}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -3222,10 +3257,10 @@ fn open_only_component_vyx_is_fully_analyzed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const FAR_ROOT_APP: &str = "import { pages } from \"std/ui\"\n\
+const FAR_ROOT_APP: &str = "import { pages } from \"std/web/pages\"\n\
     import { route } from pages(\"./app/routes\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 const FAR_ROOT_PAGE: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
     fn shown() -> String {\n\
@@ -3338,7 +3373,7 @@ const TBL_GEN: &str = "export gen fn table(path: String) -> Code {\n\
     Err(e) => \"\",\n\
     }\n\
     return codeAt(path, 1, 1, src)\n\
-    }\nimport { readFile } from \"std/fs\"\n";
+    }\nimport { readFile } from \"std/files\"\n";
 const TBL_APP: &str = "import { table } from \"./gen\"\n\
     import { f } from table(\"./users.tbl\")\n\
     fn main() -> Int64 { return f() }\n";
@@ -3941,7 +3976,7 @@ const STYLED_VYX: &str = "<script>\n\
     </template>\n";
 
 /// Links the app's stylesheet, which the editor reads as a global source.
-const STYLED_LAYOUT: &str = "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n\
+const STYLED_LAYOUT: &str = "<script>\nimport { Head, stylesheet } from \"std/web/pages\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n\
     <template>\n<div><slot/></div>\n</template>\n";
 
 /// `.book-card-x` and `.book-cards` must not match `book-card`; the descendant
@@ -4058,7 +4093,10 @@ fn utility_hover_is_unchanged() {
     let (mut client, uri) = open_styled();
     let (l, c) = pos_after(STYLED_VYX, "bg-brand-5");
     let v = hover_value(&mut client, &uri, l, c).expect("hover on utility class");
-    assert!(v.contains("`Tw` utility class"), "utility hover: {v}");
+    assert!(
+        v.contains("`UtilityClasses` utility class"),
+        "utility hover: {v}"
+    );
     assert!(v.contains("background-color:#4f46e5"), "generated CSS: {v}");
     assert!(!v.contains("app.css"), "no app-CSS block appended: {v}");
     let _ = client.child.kill();
@@ -4114,7 +4152,7 @@ fn broken_skeleton_publishes_in_the_generator_file() {
     let _ = client.child.kill();
 }
 
-/// Asks `vyrn/isDevEntry`: does the document import `std/rpc` and call
+/// Asks `vyrn/isDevEntry`: does the document import `std/web/rpc` and call
 /// `rpcServer(...)`? The extension shows its "Run dev server" CodeLens on a yes.
 fn query_is_dev_entry(client: &mut LspClient, uri: &str, id: u64) -> bool {
     let req_id = serde_json::json!(id);
@@ -4133,10 +4171,10 @@ fn query_is_dev_entry(client: &mut LspClient, uri: &str, id: u64) -> bool {
 fn is_dev_entry_positive_and_negative() {
     let mut client = spawn_client();
 
-    let server_src = "import { rpcServer } from \"std/rpc\"\n\
+    let server_src = "import { rpcServer } from \"std/web/rpc\"\n\
         import { rpcHandle } from rpcServer(\"./contract\")\n\
         fn handle(req: Request) -> Response { return rpcHandle(req) }\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
     let server_uri = "file:///n%3A/lang/scratch/server.vyrn";
     did_open(&mut client, server_uri, "vyrn", server_src);
     assert!(
@@ -4144,7 +4182,7 @@ fn is_dev_entry_positive_and_negative() {
         "a serve-calling root is a dev entry"
     );
 
-    let client_src = "import { rpcClient } from \"std/rpc\"\n\
+    let client_src = "import { rpcClient } from \"std/web/rpc\"\n\
         import * as api from rpcClient(\"./contract\")\n\
         fn main() -> Int64 { return 0 }\n";
     let client_uri = "file:///n%3A/lang/scratch/client.vyrn";
@@ -4183,7 +4221,7 @@ fn is_dev_entry_positive_and_negative() {
 
 /// Emits one warning report anchored at `legacy.vyrn:2:1`. No std generator
 /// emits warnings, so the channel's fixture is synthetic.
-const WARN_GEN: &str = "import { report, Severity, Warning } from \"std/diag\"\n\
+const WARN_GEN: &str = "import { report, Severity, Warning } from \"std/generator/diagnostics\"\n\
     export gen fn legacy(path: String) -> Code {\n    \
     return report(Warning, path, 2, 1, \"`fn old` is deprecated — write `fn new` instead\") +\n        \
     vyrn\"export fn greeting() -> String {\n    return \\\"hi\\\"\n}\n\"\n}\n";
@@ -4247,7 +4285,7 @@ fn a_generator_warning_publishes_into_the_input_buffer() {
 
 /// Nothing says `routes/` holds pages: the LSP learns it from the `pages`
 /// import.
-const CONTRACT_APP: &str = "import { pages } from \"std/ui\"\n\
+const CONTRACT_APP: &str = "import { pages } from \"std/web/pages\"\n\
     import { components } from \"std/vyx\"\n\
     import { route } from pages(\"./routes\")\n\
     import { widget } from components(\"./widgets\")\n\
@@ -4258,7 +4296,7 @@ const CONTRACT_MANIFEST: &str = "{ \"name\": \"m4\", \"main\": \"app.vyrn\" }\n"
 /// Declares `head` and lacks `data`, so completion has one member to offer and
 /// one to drop.
 const CONTRACT_PAGE: &str = "<script>\n\
-    import { Head, noHead } from \"std/ui\"\n\
+    import { Head, noHead } from \"std/web/pages\"\n\
     export fn head() -> Head {\n    return noHead()\n}\n\
     \n\
     </script>\n\
@@ -4266,13 +4304,13 @@ const CONTRACT_PAGE: &str = "<script>\n\
 
 /// A layout is in no role, so the editor offers it no members.
 const CONTRACT_LAYOUT: &str = "<script>\n\
-    import { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/s.css\")] }\n}\n\
+    import { Head, stylesheet } from \"std/web/pages\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/s.css\")] }\n}\n\
     \n\
     </script>\n\
     <template>\n<div><slot/></div>\n</template>\n";
 
 /// A `.vyrn` page whose `dta` is a near miss of `data`.
-const CONTRACT_TYPO_PAGE: &str = "import { Query, query } from \"std/ui\"\n\
+const CONTRACT_TYPO_PAGE: &str = "import { Query, query } from \"std/web/pages\"\n\
     \n\
     export fn dta() -> Query<Int64> {\n    return query(one)\n}\n\
     \n\
@@ -4459,7 +4497,7 @@ fn completion_offers_contract_members_in_a_vyx_page() {
     );
     let detail = data.get("detail").and_then(|d| d.as_str()).unwrap_or("");
     assert!(
-        detail.contains("contract `Page` (std/ui)"),
+        detail.contains("contract `Page` (std/web/pages)"),
         "detail names the contract: {detail}"
     );
     let doc = data
@@ -4556,7 +4594,7 @@ fn hover_names_the_contract() {
     // 0-based line 2 is `export fn head() -> Head {`; `head` starts at char 10.
     let h = hover_value(&mut client, &page_uri, 2, 11).expect("hover on `head`");
     assert!(
-        h.contains("member of contract `Page` (std/ui)"),
+        h.contains("member of contract `Page` (std/web/pages)"),
         "names the contract:\n{h}"
     );
     assert!(h.contains("fn() -> Head"), "names the type:\n{h}");
@@ -4567,7 +4605,7 @@ fn hover_names_the_contract() {
     let _ = client.child.kill();
 }
 
-/// Lands on the member in `std/ui.vyrn`, not the file top.
+/// Lands on the member in `std/web/pages.vyrn`, not the file top.
 #[test]
 fn definition_jumps_into_the_contract() {
     let dir = contract_scratch("def");
@@ -4596,8 +4634,8 @@ fn definition_jumps_into_the_contract() {
     let loc = resp.get("result").expect("a definition");
     let target = loc.get("uri").and_then(|u| u.as_str()).unwrap_or("");
     assert!(
-        target.ends_with("std/ui.vyrn"),
-        "jumps into std/ui: {target}"
+        target.ends_with("std/web/pages.vyrn"),
+        "jumps into std/web/pages: {target}"
     );
 
     let line = loc
@@ -4612,8 +4650,11 @@ fn definition_jumps_into_the_contract() {
         .pointer("/range/end/character")
         .and_then(|c| c.as_i64())
         .unwrap() as usize;
-    let std_ui = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/ui.vyrn"))
-        .expect("std/ui.vyrn");
+    let std_ui = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../std/web/pages.vyrn"
+    ))
+    .expect("std/web/pages.vyrn");
     let text = std_ui.lines().nth(line).expect("the declaration line");
     let name: String = text.chars().skip(start).take(end - start).collect();
     assert_eq!(name, "head", "lands on the member name, on {text:?}");
@@ -4640,7 +4681,8 @@ fn code_action_renames_a_near_miss() {
     let a = &actions[0];
     let title = a.get("title").and_then(|t| t.as_str()).unwrap_or("");
     assert!(
-        title.contains("Rename `dta` to `data`") && title.contains("contract `Page` (std/ui)"),
+        title.contains("Rename `dta` to `data`")
+            && title.contains("contract `Page` (std/web/pages)"),
         "the title says what and why: {title}"
     );
     assert_eq!(a.get("kind").and_then(|k| k.as_str()), Some("quickfix"));
@@ -4746,10 +4788,10 @@ fn manifest_roles_override_discovery() {
     std::fs::create_dir_all(dir.join("screens")).unwrap();
     std::fs::write(
         dir.join("vyrn.json"),
-        "{ \"name\": \"m4\", \"main\": \"app.vyrn\",\n  \"roles\": { \"screens\": \"std/ui:Page\" } }\n",
+        "{ \"name\": \"m4\", \"main\": \"app.vyrn\",\n  \"roles\": { \"screens\": \"std/web/pages:Page\" } }\n",
     )
     .unwrap();
-    let src = "import { Query } from \"std/ui\"\n\n";
+    let src = "import { Query } from \"std/web/pages\"\n\n";
     let screen = dir.join("screens/home.vyrn");
     std::fs::write(&screen, src).unwrap();
 
@@ -5029,7 +5071,7 @@ export fn byId(req: NoteReq) -> Note {
 }
 ";
 
-const RPC_BOOT: &str = "import { client } from \"std/rpc\"
+const RPC_BOOT: &str = "import { client } from \"std/web/rpc\"
 import * as api from client(\"./server/api\")
 
 fn onNote(r: api.RpcReply<api.Note>) {
@@ -6672,6 +6714,14 @@ fn knucleotide() -> (std::path::PathBuf, String) {
     (plain(&path), text)
 }
 
+/// The line of knucleotide's `push` into a word, counted from 0: it grows, divides and
+/// keeps a check.
+fn push_line(text: &str) -> usize {
+    (text.lines())
+        .position(|l| l.contains("w.push(alphabet["))
+        .expect("the push")
+}
+
 /// A line that allocates, copies, grows or keeps a check ends in a hint; the rows are
 /// `tests/cost/knucleotide.txt`'s of the CLI.
 #[test]
@@ -6686,19 +6736,21 @@ fn knucleotide_lines_carry_their_cost_as_hints() {
 #[test]
 fn a_kept_check_hint_says_why_it_stays() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_for_cost(&path, &text);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 92, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 72, "character": 0 }, "end": { "line": 73, "character": 0 } } }
+            "start": { "line": at, "character": 0 }, "end": { "line": at + 1, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(92));
     let hint = &resp["result"].as_array().expect("hints")[0];
     assert_eq!(hint["label"], "push may allocate, index checked");
     assert_eq!(hint["tooltip"]["kind"], "markdown");
     let tip = hint["tooltip"]["value"].as_str().unwrap();
+    let made = at - 1;
     assert!(
-        tip.contains("the result of `modulusOf(..)` at line 71"),
+        tip.contains(&format!("the result of `modulusOf(..)` at line {made}")),
         "{tip}"
     );
 }
@@ -6916,16 +6968,17 @@ fn knucleotide_lines_carry_their_cost_as_glyphs() {
 #[test]
 fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 94, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 72, "character": 0 }, "end": { "line": 73, "character": 0 } } }
+            "start": { "line": at, "character": 0 }, "end": { "line": at + 1, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(94));
     let hints = resp["result"].as_array().expect("hints");
     let proofs: Vec<&serde_json::Value> = (hints.iter())
-        .filter(|h| h["position"]["line"] == 72 && !h["data"].is_null())
+        .filter(|h| h["position"]["line"] == at && !h["data"].is_null())
         .collect();
     assert!(!proofs.is_empty(), "{hints:?}");
     let hint = proofs[0].clone();
@@ -6936,13 +6989,13 @@ fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
         hint["label"].as_str().unwrap().contains('\u{21d2}'),
         "{hint}"
     );
-    assert_eq!(hint["data"]["at"][0], 73);
+    assert_eq!(hint["data"]["at"][0], at + 1);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 95, "method": "inlayHint/resolve", "params": hint
     }));
     let resolved = client.read_response(&serde_json::json!(95));
     let tip = resolved["result"]["tooltip"]["value"].as_str().unwrap();
-    let link = format!("`d >= 1`: [line 72]({uri}#L72)");
+    let link = format!("`d >= 1`: [line {at}]({uri}#L{at})");
     let paragraphs: Vec<&str> = tip.split("\n\n").collect();
     assert_eq!(paragraphs[0], "**\u{21d2} Always safe, no check needed**");
     assert_eq!(paragraphs[1], link);
@@ -6956,15 +7009,15 @@ fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
         kept
     );
     client.send(&serde_json::json!({
-        "jsonrpc": "2.0", "id": 97, "method": "vyrn/whyLine", "params": { "uri": uri, "line": 73 }
+        "jsonrpc": "2.0", "id": 97, "method": "vyrn/whyLine", "params": { "uri": uri, "line": at + 1 }
     }));
     let full = client.read_response(&serde_json::json!(97));
     let full = full["result"].as_str().unwrap();
     assert!(
-        full.contains("\n   73  division check: `d >= 1`\n"),
+        full.contains(&format!("\n   {}  division check: `d >= 1`\n", at + 1)),
         "{full}"
     );
-    assert!(full.contains("test on line 72, true"), "{full}");
+    assert!(full.contains(&format!("test on line {at}, true")), "{full}");
     assert!(full.contains("index check: it needs"), "{full}");
 }
 
@@ -6974,9 +7027,10 @@ fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
 #[test]
 fn each_costly_expression_has_its_own_hint() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     let hints = compact_hints(&mut client, &uri);
-    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == 73).collect();
+    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == at as u64 + 1).collect();
     let labels: Vec<&str> = line.iter().map(|h| h.1.as_str()).collect();
     assert_eq!(
         labels,
@@ -7021,14 +7075,15 @@ fn knucleotide_line_hovers_hold_their_pin() {
 #[test]
 fn a_hover_on_a_costly_expression_answers_its_row_with_its_range() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_with_style(&path, &text, "compact");
-    let line = text.lines().nth(72).unwrap();
+    let line = text.lines().nth(at).unwrap();
     let mut answer = |needle: &str| {
         let ch = line.find(needle).unwrap() as u32;
         let id = serde_json::json!(format!("cost-hover-{ch}"));
         client.send(&serde_json::json!({
             "jsonrpc": "2.0", "id": id, "method": "textDocument/hover",
-            "params": { "textDocument": { "uri": uri }, "position": { "line": 72, "character": ch } }
+            "params": { "textDocument": { "uri": uri }, "position": { "line": at, "character": ch } }
         }));
         let resp = client.read_response(&id);
         let range = &resp["result"]["range"];
@@ -7089,6 +7144,7 @@ fn knucleotide_cost_rows_hold_their_pin() {
 #[test]
 fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -7107,11 +7163,11 @@ fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
     assert_eq!(compact_hints(&mut client, &uri), Vec::new());
     let rows = cost_rows(&mut client, &uri);
     let row = (rows.iter())
-        .find(|r| r["line"] == 72 && r["glyph"] == "?")
+        .find(|r| r["line"] == at && r["glyph"] == "?")
         .expect("the kept check");
     assert_eq!(row["count"], 1);
     let span = &row["spans"][0];
-    let line = text.lines().nth(72).unwrap();
+    let line = text.lines().nth(at).unwrap();
     let (a, b) = (
         span["start"]["character"].as_u64().unwrap(),
         span["end"]["character"].as_u64().unwrap(),
@@ -7219,7 +7275,7 @@ fn classes_scratch(app: &str, vyx: &str, theme: Option<&str>) -> (LspClient, Str
     std::fs::write(dir.join("public/linked.css"), "\n.from-link { a: b; }\n").unwrap();
     std::fs::write(
         dir.join("routes/layout.vyx"),
-        "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/linked.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
+        "<script>\nimport { Head, stylesheet } from \"std/web/pages\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/linked.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
     )
     .unwrap();
     if let Some(t) = theme {
@@ -7330,7 +7386,7 @@ fn a_class_hovers_with_each_rule_and_jumps_to_the_first() {
     let _ = client.child.kill();
 }
 
-/// A `.syntax` file is read by `std/grammar`, the languages map's default row:
+/// A `.syntax` file is read by `std/generator/grammar`, the languages map's default row:
 /// the loader's refusal at its line, then definition, hover, completion and
 /// colour from the grammar's companion and the format grammar.
 #[test]
@@ -7472,7 +7528,7 @@ fn an_island_literal_is_coloured_by_its_grammar() {
     for name in ["island.syntax", "island.errors/en.json"] {
         std::fs::copy(check.join(name), dir.join(name)).unwrap();
     }
-    let src = "import { syntax } from \"std/syntax\"
+    let src = "import { syntax } from \"std/generator/syntax\"
 import * as ledger from syntax(\"./island.syntax\")
 
 fn lines(text: ledger.LedgerText) -> Int64 {
@@ -7765,7 +7821,7 @@ fn open_in_dsl(tag: &str, name: &str, text: Option<&str>) -> (String, String, Ls
 /// generated parser refuses with, offers its fields after a dot and hovers each one.
 #[test]
 fn a_generic_record_of_an_unnamed_module_completes_and_hovers_its_fields() {
-    let src = "import { syntax } from \"std/syntax\"
+    let src = "import { syntax } from \"std/generator/syntax\"
 import * as parsed from syntax(\"./calc.syntax\")
 
 fn lines(text: String) -> Int64 {
@@ -7803,7 +7859,7 @@ fn lines(text: String) -> Int64 {
 /// there.
 #[test]
 fn a_type_hint_part_of_a_foreign_type_lands_on_its_name() {
-    let src = "import { syntax, SyntaxError } from \"std/syntax\"
+    let src = "import { syntax, SyntaxError } from \"std/generator/syntax\"
 import * as parsed from syntax(\"./calc.syntax\")
 
 fn lines(text: String) -> Int64 {
@@ -7838,12 +7894,12 @@ fn lines(text: String) -> Int64 {
         .clone();
     let at = &part["location"];
     let target = at["uri"].as_str().expect("a location").to_string();
-    assert!(target.ends_with("std/syntax.vyrn"), "{part}");
+    assert!(target.ends_with("std/generator/syntax.vyrn"), "{part}");
     let path = lsp_types::Url::parse(&target)
         .unwrap()
         .to_file_path()
         .unwrap();
-    let text = std::fs::read_to_string(&path).expect("std/syntax.vyrn");
+    let text = std::fs::read_to_string(&path).expect("std/generator/syntax.vyrn");
     let (line, from, to) = (
         at["range"]["start"]["line"].as_u64().unwrap() as usize,
         at["range"]["start"]["character"].as_u64().unwrap() as usize,
@@ -7986,7 +8042,7 @@ fn a_generated_document_answers_definition_hover_and_completion() {
     let (gen, gen_uri) = open_syntax_document(&mut client, &uri, &text);
     let std = definition_at(&mut client, &gen_uri, &gen, "SyntaxError<Row>>,", 2);
     let target = std["uri"].as_str().unwrap_or("");
-    assert!(target.ends_with("/std/syntax.vyrn"), "{std}");
+    assert!(target.ends_with("/std/generator/syntax.vyrn"), "{std}");
     let local = definition_at(&mut client, &gen_uri, &gen, "ruleLedger(text, p)", 2);
     assert_eq!(local["uri"], gen_uri.as_str(), "{local}");
     let decl = gen.lines().position(|l| l.starts_with("fn ruleLedger("));
@@ -7999,8 +8055,8 @@ fn a_generated_document_answers_definition_hover_and_completion() {
     assert!(labels.iter().any(|l| l == "refused"), "{labels:?}");
 }
 
-/// The document of `calc.editor.vyrn`'s `syntaxReport` module imports names `std/syntaxreport`
-/// exports only to `std/syntax`, its generator: they resolve, as in the load that wrote it. A
+/// The document of `calc.editor.vyrn`'s `syntaxReport` module imports names `std/generator/syntax-report`
+/// exports only to `std/generator/syntax`, its generator: they resolve, as in the load that wrote it. A
 /// member of the namespace over the other generated module jumps into the document the owner
 /// names that module by.
 #[test]
@@ -8014,7 +8070,7 @@ fn a_generated_document_imports_what_its_generator_may() {
         let std = definition_at(&mut client, &gen_uri, &gen, needle, skip);
         let target = std["uri"].as_str().unwrap_or("");
         assert!(
-            target.ends_with("/std/syntaxreport.vyrn"),
+            target.ends_with("/std/generator/syntax-report.vyrn"),
             "{needle}: {std}"
         );
     }
@@ -8080,11 +8136,11 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     assert!(
         at["uri"]
             .as_str()
-            .is_some_and(|u| u.ends_with("/std/int64.vyrn")),
+            .is_some_and(|u| u.ends_with("/std/types/int64.vyrn")),
         "{at}"
     );
     let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    let int64 = std::fs::read_to_string(std.join("int64.vyrn")).unwrap();
+    let int64 = std::fs::read_to_string(std.join("types/int64.vyrn")).unwrap();
     let declared = int64.lines().position(|l| l.contains("fn parse(")).unwrap();
     assert_eq!(
         at["range"]["start"]["line"].as_u64(),
@@ -8098,7 +8154,7 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     assert!(
         ty["uri"]
             .as_str()
-            .is_some_and(|u| u.ends_with("/std/int64.vyrn")),
+            .is_some_and(|u| u.ends_with("/std/types/int64.vyrn")),
         "{ty}"
     );
     assert_eq!(
@@ -8115,12 +8171,12 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
         "{hover}"
     );
     let read = definition_at(&mut client, &uri, &text, "readFile(path)", 1);
-    let fs = std::fs::read_to_string(std.join("fs.vyrn")).unwrap();
+    let fs = std::fs::read_to_string(std.join("files.vyrn")).unwrap();
     let declared = fs.lines().position(|l| l.contains("fn readFile(")).unwrap();
     assert!(
         read["uri"]
             .as_str()
-            .is_some_and(|u| u.ends_with("/std/fs.vyrn")),
+            .is_some_and(|u| u.ends_with("/std/files.vyrn")),
         "{read}"
     );
     assert_eq!(
@@ -8137,7 +8193,7 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     let (_, render) = prelude_row(&mut client, &uri, &text, "toString()", 1);
     assert!(render.starts_with("fn @str<T"), "{render}");
 
-    let syntax = std.join("syntax.vyrn");
+    let syntax = std.join("generator/syntax.vyrn");
     let (text, uri) = (std::fs::read_to_string(&syntax).unwrap(), file_uri(&syntax));
     did_open(&mut client, &uri, "vyrn", &text);
     let _ = read_diags_for(&mut client, "syntax.vyrn");
@@ -8314,7 +8370,7 @@ two
 ",
     )
     .unwrap();
-    let gen = "import { report, reportHere, Warning } from \"std/diag\"
+    let gen = "import { report, reportHere, Warning } from \"std/generator/diagnostics\"
 
         export gen fn mk(path: String) -> Code {
             let w = report(Warning, path, 2, 3, \"line two is odd\")
@@ -8456,7 +8512,7 @@ fn theorem_lenses(client: &mut LspClient, uri: &str) -> Vec<(u64, String, String
 fn a_lens_says_whether_each_theorem_is_proved() {
     let src = "\
 import { Nat } from \"std/logic\"
-import { LawfulEq } from \"std/lawful\"
+import { LawfulEq } from \"std/logic/lawful-equality\"
 type Point = { x: Int64 }
 impl Eq for Point {}
 impl LawfulEq for Point {}
@@ -8681,7 +8737,7 @@ fn decreases(n: Int64) -> Int64 { return old(n) }
 fn add(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) + 1 { xs.push(old(1)) }
 fn down(n: Int64 where value >= 0) -> Int64 {
     let mut k = n
-    while k > 0 where k >= 0 && decreases(k) { k = k / 2 }
+    while k > 0 where k >= 0 decreases k { k = k / 2 }
     return decreases(k)
 }
 fn main() -> Int64 { return down(4) }

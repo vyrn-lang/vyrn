@@ -1,0 +1,86 @@
+// `validate` makes a value of a type with rules, or says every rule that failed: its
+// path, its name and its numbers. `checkRules` lists the rules that hold too, and
+// `rulesOf` lists them with no value. `fromJson` reports the same issues.
+
+import { print } from "std/io"
+
+type Password = String
+    where long: value.byteLength >= 12
+    where digit: value =~ "[0-9]"
+
+type Tag = String where value.byteLength < 4
+
+type Draft = {
+    name: String,
+    age: Int64,
+    seats: Int64,
+    from: Int64,
+    until: Int64,
+    password: Option<String>,
+    tags: Array<String>,
+}
+
+type SignUp = {
+    name: String where filled: value.byteLength > 0,
+    age: Int64 where adult: value >= 18 where value < 150,
+    seats: Int64 where available: 1 <= value <= 8,
+    from: Int64,
+    until: Int64,
+    password: Option<Password>,
+    tags: Array<Tag>,
+} where inOrder: from < until
+
+fn show(iss: Array<Issue>) -> Unit {
+    for i in iss {
+        print("  \{i.path} \{i.message()} \{toJson(i)}")
+    }
+}
+
+fn list(cs: Array<RuleCheck>) -> Unit {
+    for c in cs {
+        let s = match c.holds {
+            Some(h) => if h { "ok" } else { "no" },
+            None => "--",
+        }
+        print("  \{s} \{c.path} \{c.rule} \{c.values}")
+    }
+}
+
+fn main() -> Int64 {
+    let draft = Draft {
+        name: "",
+        age: 12,
+        seats: 9,
+        from: 5,
+        until: 1,
+        password: Some("short1"),
+        tags: ["a", "longer"],
+    }
+    match validate<SignUp>(draft) {
+        Valid(f) => print(f.name),
+        Invalid(issues) => show(issues),
+    }
+    let good = Draft {
+        name: "Ann",
+        age: 20,
+        seats: 2,
+        from: 1,
+        until: 5,
+        password: None,
+        tags: ["a"],
+    }
+    match validate<SignUp>(good) {
+        Valid(f) => print("valid \{f.name} \{f.tags.length}"),
+        Invalid(issues) => show(issues),
+    }
+    list(checkRules<SignUp>(draft))
+    list(rulesOf<SignUp>())
+    list(checkRules<Password>("abcdefghijklmnop"))
+    match fromJson<SignUp>(
+        "{\"name\":\"\",\"age\":\"x\",\"seats\":0,\"from\":5,\"until\":1,\"tags\":[\"abcdef\"]}",
+    ) {
+        Valid(f) => print(f.name),
+        Invalid(issues) => show(issues),
+    }
+    return 0
+}

@@ -24,9 +24,21 @@ impl Hashable for Shape {
 impl Eq for Shape {
     fn eq(self, other: Shape) -> Bool {
         return match self {
-            Dot => match other { Dot => true, Line(_) => false, Named(_) => false },
-            Line(a) => match other { Dot => false, Line(b) => a == b, Named(_) => false },
-            Named(a) => match other { Dot => false, Line(_) => false, Named(b) => a == b },
+            Dot => match other {
+                Dot => true,
+                Line(_) => false,
+                Named(_) => false,
+            },
+            Line(a) => match other {
+                Dot => false,
+                Line(b) => a == b,
+                Named(_) => false,
+            },
+            Named(a) => match other {
+                Dot => false,
+                Line(_) => false,
+                Named(b) => a == b,
+            },
         }
     }
 }

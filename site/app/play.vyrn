@@ -5,21 +5,33 @@
 /// lists the commands, which the page's palette, help and keys read, and
 /// `site/play/hosts.json` the hosts whose repositories the page opens.
 import { assert, assertEq } from "std/assert"
-import { listDir, readFile } from "std/fs"
+import { listDir, readFile } from "std/files"
 import { isNone } from "std/option"
 
 type Row = { id: String, title: String, about: String, group: String, path: Option<String> }
 
 export type ExampleFile = { export name: String, export text: String }
 
-export type Example = { export id: String, export title: String, export about: String, export files: Array<ExampleFile>, export stdin: String }
+export type Example = {
+    export id: String,
+    export title: String,
+    export about: String,
+    export files: Array<ExampleFile>,
+    export stdin: String,
+}
 
 export type ExampleGroup = { export name: String, export examples: Array<Example> }
 
 /// A command of the playground: its id in `site/public/play-ide.js`, its group
 /// in the palette, the keys that run it, and `editor` in `at` when they do so
 /// only while the editor has the focus.
-export type Command = { export id: String, export group: String, export label: String, export keys: Array<String>, export at: String }
+export type Command = {
+    export id: String,
+    export group: String,
+    export label: String,
+    export keys: Array<String>,
+    export at: String,
+}
 
 export type CommandSet = { export name: String, export commands: Array<Command> }
 
@@ -100,7 +112,13 @@ fn exampleOf(row: Row) -> Example {
             }
         },
     }
-    return Example { id: row.id.copy(), title: row.title.copy(), about: row.about.copy(), files: files, stdin: textOf(dir + "/stdin.txt") }
+    return Example {
+        id: row.id.copy(),
+        title: row.title.copy(),
+        about: row.about.copy(),
+        files: files,
+        stdin: textOf(dir + "/stdin.txt"),
+    }
 }
 
 fn rows() -> Array<Row> {

@@ -1,5 +1,7 @@
 import { print } from "std/io"
-import { logger, setLogging, Info, LogSink, LogLine, LogData, LogText, LogNumber, LogFlag, LogNone } from "std/log"
+import {
+    logger, setLogging, Info, LogSink, LogLine, LogData, LogText, LogNumber, LogFlag, LogNone,
+} from "std/log"
 import { Json, JsonField, JsonNumber, JObj, JStr, JNum, JBool, JNull, emit } from "std/json"
 
 type JsonLines = {}

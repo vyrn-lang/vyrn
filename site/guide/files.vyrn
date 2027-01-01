@@ -1,5 +1,5 @@
-import { FileError, readFile, appendFile, removeFile } from "std/fs"
-import { writeAtomic } from "std/storage"
+import { FileError, readFile, appendFile, removeFile } from "std/files"
+import { writeAtomic } from "std/files/safe-writes"
 import { print } from "std/io"
 
 /// `?` hands a failed read to the caller.

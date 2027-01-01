@@ -1,5 +1,5 @@
 // Finishes its work when it is asked to stop, twice; a third request finds no task that waits.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { Interrupt, StopSignal, Terminate, stopSignal } from "std/process"
 import { join, sleep, timeout } from "std/task"

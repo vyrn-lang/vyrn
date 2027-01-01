@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import * as math from "std/math"
-import { hexEncode as hex } from "std/codecs"
+import { hexEncode as hex } from "std/encoding"
 
 fn main() -> Int64 {
     print(math.clamp(140, 0, 100))

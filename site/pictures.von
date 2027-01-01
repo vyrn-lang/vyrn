@@ -1,13 +1,21 @@
 /// The pictures of the documentation, each drawn from the data here. The times of `gpu-times` are those of
 /// docs/design/devices.md, "What it costs".
-import type { Pictures, Picture, Bars, BarSet, Bar, Lives, Life, Flow, HeapBlock, Stage, Store, Stores, Box } from "./app/shape"
+import type {
+    Pictures, Picture, Bars, BarSet, Bar, Lives, Life, Flow, HeapBlock, Stage, Store, Stores, Box,
+} from "./app/shape"
 
 Pictures {
     all: [
         Picture {
             id: "one-owner",
             shape: Lives {
-                steps: ["`let list = [\"milk\"]`", "`let mut shopping = list`", "`let backup = shopping.copy()`", "`shopping.push(\"eggs\")`", "`}`"],
+                steps: [
+                    "`let list = [\"milk\"]`",
+                    "`let mut shopping = list`",
+                    "`let backup = shopping.copy()`",
+                    "`shopping.push(\"eggs\")`",
+                    "`}`",
+                ],
                 lives: [
                     Life { name: "list", from: 1, to: 1, end: "moved" },
                     Life { name: "shopping", from: 2, to: 5, end: "freed" },
@@ -18,7 +26,12 @@ Pictures {
         Picture {
             id: "two-tasks",
             shape: Lives {
-                steps: ["0 ms: `fork` starts user", "0 ms: `await` starts settings", "5 ms: settings ends", "20 ms: user ends"],
+                steps: [
+                    "0 ms: `fork` starts user",
+                    "0 ms: `await` starts settings",
+                    "5 ms: settings ends",
+                    "20 ms: user ends",
+                ],
                 lives: [
                     Life { name: "user", from: 1, to: 4, end: "done" },
                     Life { name: "settings", from: 2, to: 3, end: "done" },
@@ -29,9 +42,27 @@ Pictures {
             id: "fill",
             shape: Flow {
                 stages: [
-                    Stage { by: "", boxes: [Box { name: "`fill(1000, f)`", text: "one call for each index" }] },
-                    Stage { by: "", boxes: [Box { name: "GPU", text: "many calls at the same time" }, Box { name: "CPU, if there is no GPU", text: "a share of the calls on each core" }] },
-                    Stage { by: "", boxes: [Box { name: "`Array<Int64>`", text: "the same 1,000 numbers from both" }] },
+                    Stage {
+                        by: "",
+                        boxes: [Box { name: "`fill(1000, f)`", text: "one call for each index" }],
+                    },
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "GPU", text: "many calls at the same time" },
+                            Box {
+                                name: "CPU, if there is no GPU",
+                                text: "a share of the calls on each core",
+                            },
+                        ],
+                    },
+                    Stage {
+                        by: "",
+                        boxes: [Box {
+                            name: "`Array<Int64>`",
+                            text: "the same 1,000 numbers from both",
+                        }],
+                    },
                 ],
             },
         },
@@ -41,19 +72,35 @@ Pictures {
                 sets: [
                     BarSet {
                         label: "200 loop turns for each of 4,000,000 elements",
-                        bars: [Bar { label: "GPU", micros: 4028 }, Bar { label: "12 threads", micros: 49435 }, Bar { label: "1 thread", micros: 371431 }],
+                        bars: [
+                            Bar { label: "GPU", micros: 4028 },
+                            Bar { label: "12 threads", micros: 49435 },
+                            Bar { label: "1 thread", micros: 371431 },
+                        ],
                     },
                     BarSet {
                         label: "200 loop turns for each of 16,000 elements",
-                        bars: [Bar { label: "GPU", micros: 553 }, Bar { label: "12 threads", micros: 392 }, Bar { label: "1 thread", micros: 1221 }],
+                        bars: [
+                            Bar { label: "GPU", micros: 553 },
+                            Bar { label: "12 threads", micros: 392 },
+                            Bar { label: "1 thread", micros: 1221 },
+                        ],
                     },
                     BarSet {
                         label: "One multiplication and one addition for each of 4,000,000",
-                        bars: [Bar { label: "GPU", micros: 4302 }, Bar { label: "12 threads", micros: 10706 }, Bar { label: "1 thread", micros: 5085 }],
+                        bars: [
+                            Bar { label: "GPU", micros: 4302 },
+                            Bar { label: "12 threads", micros: 10706 },
+                            Bar { label: "1 thread", micros: 5085 },
+                        ],
                     },
                     BarSet {
                         label: "`reduce` that adds 4,000,000 numbers",
-                        bars: [Bar { label: "GPU", micros: 21726 }, Bar { label: "12 threads", micros: 12686 }, Bar { label: "1 thread", micros: 476 }],
+                        bars: [
+                            Bar { label: "GPU", micros: 21726 },
+                            Bar { label: "12 threads", micros: 12686 },
+                            Bar { label: "1 thread", micros: 476 },
+                        ],
                     },
                 ],
             },
@@ -63,8 +110,14 @@ Pictures {
             shape: Flow {
                 stages: [
                     Stage { by: "", boxes: [Box { name: "Browser", text: "`GET /greet/Ada`" }] },
-                    Stage { by: "`Request`", boxes: [Box { name: "`handle(req)`", text: "your function" }] },
-                    Stage { by: "`Response`", boxes: [Box { name: "Browser", text: "`hello, Ada`" }] },
+                    Stage {
+                        by: "`Request`",
+                        boxes: [Box { name: "`handle(req)`", text: "your function" }],
+                    },
+                    Stage {
+                        by: "`Response`",
+                        boxes: [Box { name: "Browser", text: "`hello, Ada`" }],
+                    },
                 ],
             },
         },
@@ -75,7 +128,10 @@ Pictures {
                     Stage { by: "", boxes: [Box { name: "`naturals`", text: "1, 2, 3, 4, 5" }] },
                     Stage { by: "", boxes: [Box { name: "`map`", text: "1, 4, 9, 16, 25" }] },
                     Stage { by: "", boxes: [Box { name: "`filter`", text: "1, 9, 25" }] },
-                    Stage { by: "", boxes: [Box { name: "`take(odd, 3)`", text: "stops after 25" }] },
+                    Stage {
+                        by: "",
+                        boxes: [Box { name: "`take(odd, 3)`", text: "stops after 25" }],
+                    },
                 ],
             },
         },
@@ -84,8 +140,21 @@ Pictures {
             shape: Flow {
                 stages: [
                     Stage { by: "", boxes: [Box { name: "`starts`", text: "100 elements" }] },
-                    Stage { by: "", boxes: [Box { name: "Thread 1", text: "some of the jobs" }, Box { name: "Thread 2", text: "some of the jobs" }, Box { name: "Thread 3", text: "some of the jobs" }] },
-                    Stage { by: "", boxes: [Box { name: "`counts`", text: "100 results, in the order of `starts`" }] },
+                    Stage {
+                        by: "",
+                        boxes: [
+                            Box { name: "Thread 1", text: "some of the jobs" },
+                            Box { name: "Thread 2", text: "some of the jobs" },
+                            Box { name: "Thread 3", text: "some of the jobs" },
+                        ],
+                    },
+                    Stage {
+                        by: "",
+                        boxes: [Box {
+                            name: "`counts`",
+                            text: "100 results, in the order of `starts`",
+                        }],
+                    },
                 ],
             },
         },
@@ -108,9 +177,18 @@ Pictures {
                     Stage {
                         by: "",
                         boxes: [
-                            Box { name: "Proved", text: "follows from the code, and costs nothing" },
-                            Box { name: "Checked", text: "no proof; tested at run time, and the program stops if it is false" },
-                            Box { name: "Refused", text: "a constant breaks it, or it cannot be tested; a compile error" },
+                            Box {
+                                name: "Proved",
+                                text: "follows from the code, and costs nothing",
+                            },
+                            Box {
+                                name: "Checked",
+                                text: "no proof; tested at run time, and the program stops if it is false",
+                            },
+                            Box {
+                                name: "Refused",
+                                text: "a constant breaks it, or it cannot be tested; a compile error",
+                            },
                         ],
                     },
                 ],
@@ -125,7 +203,10 @@ Pictures {
                         by: "proof",
                         boxes: [
                             Box { name: "The kernel", text: "checks each step, on your machine" },
-                            Box { name: "Lean's checker", text: "checks exported theorems again, in Vyrn's CI" },
+                            Box {
+                                name: "Lean's checker",
+                                text: "checks exported theorems again, in Vyrn's CI",
+                            },
                         ],
                     },
                     Stage { by: "", boxes: [Box { name: "Theorem", text: "proved" }] },
@@ -143,7 +224,10 @@ Pictures {
                             Box { name: "`server/`", text: "database, passwords" },
                         ],
                     },
-                    Stage { by: "import", boxes: [Box { name: "`shared/`", text: "types for both sides" }] },
+                    Stage {
+                        by: "import",
+                        boxes: [Box { name: "`shared/`", text: "types for both sides" }],
+                    },
                 ],
             },
         },
@@ -151,9 +235,21 @@ Pictures {
             id: "resume",
             shape: Flow {
                 stages: [
-                    Stage { by: "", boxes: [Box { name: "Browser", text: "received 1 and 2, then the connection was lost" }] },
-                    Stage { by: "last id: 2", boxes: [Box { name: "`feed`", text: "called with `since` = 2" }] },
-                    Stage { by: "event 3", boxes: [Box { name: "Browser", text: "continues with 3" }] },
+                    Stage {
+                        by: "",
+                        boxes: [Box {
+                            name: "Browser",
+                            text: "received 1 and 2, then the connection was lost",
+                        }],
+                    },
+                    Stage {
+                        by: "last id: 2",
+                        boxes: [Box { name: "`feed`", text: "called with `since` = 2" }],
+                    },
+                    Stage {
+                        by: "event 3",
+                        boxes: [Box { name: "Browser", text: "continues with 3" }],
+                    },
                 ],
             },
         },
@@ -221,7 +317,10 @@ Pictures {
             id: "references",
             shape: Flow {
                 stages: [
-                    Stage { by: "", boxes: [Box { name: "`fn total`", text: "Shift+F12 on this name" }] },
+                    Stage {
+                        by: "",
+                        boxes: [Box { name: "`fn total`", text: "Shift+F12 on this name" }],
+                    },
                     Stage {
                         by: "",
                         boxes: [
@@ -238,9 +337,24 @@ Pictures {
                 rows: [
                     Store { name: "`Point`", cells: ["`x`", "`y`"], blocks: [] },
                     Store { name: "`Array<Int64, 3>`", cells: ["`1`", "`2`", "`3`"], blocks: [] },
-                    Store { name: "`String`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "text"] }] },
-                    Store { name: "`Guest`", cells: ["`name`: address", "`seat`"], blocks: [HeapBlock { cells: ["length", "text"] }] },
-                    Store { name: "`Array<Guest>`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "`name`, `seat`", "`name`, `seat`"] }, HeapBlock { cells: ["text of each `name`"] }] },
+                    Store {
+                        name: "`String`",
+                        cells: ["address"],
+                        blocks: [HeapBlock { cells: ["length", "text"] }],
+                    },
+                    Store {
+                        name: "`Guest`",
+                        cells: ["`name`: address", "`seat`"],
+                        blocks: [HeapBlock { cells: ["length", "text"] }],
+                    },
+                    Store {
+                        name: "`Array<Guest>`",
+                        cells: ["address"],
+                        blocks: [
+                            HeapBlock { cells: ["length", "`name`, `seat`", "`name`, `seat`"] },
+                            HeapBlock { cells: ["text of each `name`"] },
+                        ],
+                    },
                 ],
             },
         },
@@ -248,8 +362,23 @@ Pictures {
             id: "any-storage",
             shape: Stores {
                 rows: [
-                    Store { name: "`Array<Item>`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "`Button`", "`Bar`"] }, HeapBlock { cells: ["text of `label`"] }] },
-                    Store { name: "`Array<any Widget>`", cells: ["address"], blocks: [HeapBlock { cells: ["length", "`Button`: address", "`Bar`: address"] }, HeapBlock { cells: ["`label`"] }, HeapBlock { cells: ["text of `label`"] }] },
+                    Store {
+                        name: "`Array<Item>`",
+                        cells: ["address"],
+                        blocks: [
+                            HeapBlock { cells: ["length", "`Button`", "`Bar`"] },
+                            HeapBlock { cells: ["text of `label`"] },
+                        ],
+                    },
+                    Store {
+                        name: "`Array<any Widget>`",
+                        cells: ["address"],
+                        blocks: [
+                            HeapBlock { cells: ["length", "`Button`: address", "`Bar`: address"] },
+                            HeapBlock { cells: ["`label`"] },
+                            HeapBlock { cells: ["text of `label`"] },
+                        ],
+                    },
                 ],
             },
         },

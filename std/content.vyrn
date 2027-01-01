@@ -31,9 +31,9 @@
 /// a file, by a path from the page, embeds that file: the program decides how.
 
 import { parseVon, Von, VonDoc, VRecord } from "std/von"
-import { report, reportHere, Error } from "std/diag"
-import { join } from "std/code"
-import { readFile, listDir } from "std/fs"
+import { report, reportHere, Error } from "std/generator/diagnostics"
+import { join } from "std/generator/code"
+import { readFile, listDir } from "std/files"
 import { assertEq } from "std/assert"
 
 export type Prose = { export value: String }
@@ -46,11 +46,19 @@ export type ContentBlock = Prose | Embed
 
 /// A `##` heading, the fragment that names it, and what stands under it. The blocks
 /// before the first heading are a section without a heading and without a fragment.
-export type Section = { export anchor: String, export heading: String, export blocks: Array<ContentBlock> }
+export type Section = {
+    export anchor: String,
+    export heading: String,
+    export blocks: Array<ContentBlock>,
+}
 
 /// A page whose header is an `H`: its path, its header, and its sections in order.
 /// `path` is the file's from the directory read, without `.md`: `/guide/values`.
-export type ContentPage<H> = { export path: String, export header: H, export sections: Array<Section> }
+export type ContentPage<H> = {
+    export path: String,
+    export header: H,
+    export sections: Array<Section>,
+}
 
 /// The document at `path` as `export fn document() -> T`, where `T` is the record
 /// type its value names. The compiler checks the text of the document itself,
@@ -76,7 +84,13 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
         typed = name.copy()
     }
     if typed == "" {
-        return report(Error, path, doc.line, doc.col, "the value of a loaded VON document is a record, whose name is its type")
+        return report(
+            Error,
+            path,
+            doc.line,
+            doc.col,
+            "the value of a loaded VON document is a record, whose name is its type",
+        )
     }
     let at = lineOffset(src, doc.line) + doc.col - 1
     let head = codeAt(path, 1, 1, src.substring(0, at))
@@ -160,7 +174,12 @@ gen fn pageFiles(dir: String, under: String) -> Array<PageFile> {
             }
         } else if entry.name.endsWith(".md") {
             let src = readFile(dir + path) ?? ""
-            out.push(PageFile { path: path.substring(0, path.byteLength - 3), file: dir + path, src: src.copy(), read: readPage(src) })
+            out.push(PageFile {
+                path: path.substring(0, path.byteLength - 3),
+                file: dir + path,
+                src: src.copy(),
+                read: readPage(src),
+            })
         }
     }
     return out
@@ -209,7 +228,9 @@ gen fn pageCode(p: PageFile, header: String) -> Code {
                 Embed(label, target) => vyrn"Embed(\{label}, \{target})",
             })
         }
-        sections.push(vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: [\{join(blocks, vyrn", ")}] }")
+        sections.push(
+            vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: [\{join(blocks, vyrn", ")}] }",
+        )
     }
     return vyrn"ContentPage { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: [\{join(sections, vyrn", ")}] }"
 }
@@ -219,7 +240,10 @@ fn readPage(src: String) -> PageText {
     let lines = src.lines()
     let mut out = PageText { header: [], sections: [], faults: [] }
     if lines.length == 0 || lines[0].trimEnd() != "---" {
-        out.faults.push(Fault { line: 1, message: "a page starts with its header: a `---` line, one `name: value` a line, and a `---` line" })
+        out.faults.push(Fault {
+            line: 1,
+            message: "a page starts with its header: a `---` line, one `name: value` a line, and a `---` line",
+        })
         return out
     }
     let mut at = 1
@@ -245,7 +269,11 @@ fn readPage(src: String) -> PageText {
         }
         here = headed(b.text.substring(3, b.text.byteLength).trim())
         if anchors.includes(here.anchor) {
-            out.faults.push(Fault { line: b.line, message: "this page has two sections named `#" + here.anchor + "`; name one with `{#...}` after its heading" })
+            out.faults.push(Fault {
+                line: b.line,
+                message: "this page has two sections named `#" + here.anchor
+                    + "`; name one with `{#...}` after its heading",
+            })
         }
         anchors.push(here.anchor.copy())
     }
@@ -294,7 +322,11 @@ fn blocksFrom(lines: Array<String>, from: Int64) -> Array<Line> {
 fn headed(text: String) -> Section {
     if text.endsWith("}") {
         if let Some(at) = text.lastIndexOf(" {#") {
-            return Section { anchor: text.substring(at + 3, text.byteLength - 1), heading: text.substring(0, at), blocks: [] }
+            return Section {
+                anchor: text.substring(at + 3, text.byteLength - 1),
+                heading: text.substring(0, at),
+                blocks: [],
+            }
         }
     }
     return Section { anchor: slugOf(text), heading: text.copy(), blocks: [] }
@@ -319,7 +351,10 @@ fn slugOf(text: String) -> String {
 /// A block that is one link to a file embeds it; any other is text.
 fn blockOf(text: String) -> ContentBlock {
     let mid = text.indexOf("](") ?? 0
-    if mid == 0 || !text.startsWith("[") || !text.endsWith(")") || (text.indexOf(")") ?? 0) != text.byteLength - 1 {
+    if mid == 0
+            || !text.startsWith("[")
+            || !text.endsWith(")")
+            || (text.indexOf(")") ?? 0) != text.byteLength - 1 {
         return Prose(text.copy())
     }
     let target = text.substring(mid + 2, text.byteLength - 1)
@@ -346,7 +381,14 @@ test "a block is a run of lines, a heading, or a whole fence" {
 }
 
 test "only a lone link to a file embeds it" {
-    for text in ["[a](/b.html)", "[a](https://b.c)", "[a](#b)", "[a](b.vyrn) and", "[a](b.md) [c](d.md)", "a"] {
+    for text in [
+        "[a](/b.html)",
+        "[a](https://b.c)",
+        "[a](#b)",
+        "[a](b.vyrn) and",
+        "[a](b.md) [c](d.md)",
+        "a",
+    ] {
         if let Embed(label, target) = blockOf(text) {
             assertEq(target, "")
         }

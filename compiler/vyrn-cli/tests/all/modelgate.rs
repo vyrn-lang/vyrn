@@ -1,6 +1,6 @@
 //! The model gate: each function of the toy fragment (`vyrn_lower::model`)
 //! that a corpus root under `examples/`, `std/` or `site/` declares, run on
-//! sampled arguments twice: its model, `std/bodymodel`'s `run`, evaluated by
+//! sampled arguments twice: its model, `std/logic/body-model`'s `run`, evaluated by
 //! the logic kernel, and its wasm. The two agree on every sample: the same
 //! value, or both trap. A sample whose model runs out of fuel is skipped and
 //! counted. The run prints the functions, the samples and the time.

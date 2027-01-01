@@ -1,6 +1,6 @@
 import { env } from "std/env"
-import { Postgres } from "std/postgres"
-import { Database, sql, SqlError } from "std/sql"
+import { Postgres } from "std/database/postgres"
+import { Database, sql, SqlError } from "std/database/sql"
 
 let db: Postgres = Postgres.at(env("DATABASE_URL") ?? "postgres://app@localhost/shop")
 

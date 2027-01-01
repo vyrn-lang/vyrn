@@ -1,5 +1,5 @@
 // The search for the place stops at 1, so a value that belongs first is put second.
-import { Order, Desc, Asc, Elem, before, sorted } from "std/order"
+import { Order, Desc, Asc, Elem, before, sorted } from "std/sorting"
 
 fn sortDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
     let mut down: Array<Elem<O>> = []

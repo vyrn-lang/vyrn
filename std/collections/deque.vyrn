@@ -1,0 +1,195 @@
+/// `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
+
+import { assert, assertEq } from "std/assert"
+import { isNone } from "std/option"
+
+/// Values in order, where a push or a pop at either end takes a constant
+/// number of steps on average, however many values there are. An `Array`
+/// takes them at its end alone.
+///
+/// The values are those of `ends[0]` from its last to its first, then those of
+/// `ends[1]`.
+export type Deque<T> = { ends: Array<Array<T>, 2> }
+
+/// `d.length` is the number of values.
+impl<T> Length for Deque<T> {
+    fn length(self) -> Int64 {
+        return self.ends[0].length + self.ends[1].length
+    }
+}
+
+/// The end that holds place `i` from the front, and the position there.
+fn end<T>(d: Deque<T>, i: Int64) -> Int64 where 0 <= value < 2 {
+    return if i < d.ends[0].length { 0 } else { 1 }
+}
+
+fn position<T>(d: Deque<T>, i: Int64) -> Int64 {
+    let first = d.ends[0].length
+    return if i < first { first - 1 - i } else { i - first }
+}
+
+/// `for x in d` walks the values from the front.
+impl<T> Iterate for Deque<T> {
+    fn size(self) -> Int64 {
+        return self.ends[0].length + self.ends[1].length
+    }
+
+    fn nth(self, i: Int64) -> read T {
+        return self.ends[end(self, i)][position(self, i)]
+    }
+}
+
+/// `d[i]` is the value at place `i` from the front, and traps as an array's does.
+impl<T> Index for Deque<T> {
+    fn at(read self, i: Int64) -> read T {
+        return self.ends[end(self, i)][position(self, i)]
+    }
+}
+
+/// `d[i] = v` and `d[i].field = v` write the value where it lies.
+impl<T> IndexStore for Deque<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
+        return self.ends[end(self, i)][position(self, i)]
+    }
+}
+
+/// Two deques are equal if they hold equal values in the same order.
+impl<T: Eq> Eq for Deque<T> {
+    fn eq(self, other: Deque<T>) -> Bool {
+        if self.length != other.length {
+            return false
+        }
+        for i in 0..self.length {
+            if self[i] != other[i] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+impl<T> Deque<T> {
+    /// A deque of the values of `xs`, the first at the front.
+    fn of(xs: consume Array<T>) -> Deque<T> {
+        return Deque { ends: [[], xs] }
+    }
+
+    /// Adds `v` before the first value.
+    fn pushFront(modify self, v: consume T) {
+        self.ends[0].push(v)
+    }
+
+    /// Adds `v` after the last value.
+    fn pushBack(modify self, v: consume T) {
+        self.ends[1].push(v)
+    }
+
+    /// Removes the first value and returns it, or `None` if there is none.
+    fn popFront(modify self) -> Option<T> {
+        share(self, 0)
+        return self.ends[0].pop()
+    }
+
+    /// Removes the last value and returns it, or `None` if there is none.
+    fn popBack(modify self) -> Option<T> {
+        share(self, 1)
+        return self.ends[1].pop()
+    }
+
+    /// Copies the values into an array, from the front.
+    fn toArray(self) -> Array<T> {
+        let mut out: Array<T> = []
+        out.reserve(self.length)
+        for x in self {
+            out.push(x.copy())
+        }
+        return out
+    }
+
+    /// Removes every value.
+    fn clear(modify self) {
+        self.ends[0].clear()
+        self.ends[1].clear()
+    }
+}
+
+/// Gives the end `to`, if it is empty, the half of the other end's values that is
+/// nearer to it. The rest stay, so the next share is as many pops away.
+/// The checks on `from` and `to` stay in the loops, because a call that changes
+/// `d` ends what the prover knows of it.
+fn share<T>(d: modify Deque<T>, to: Int64 where 0 <= value < 2) {
+    let from = 1 - to
+    let n = d.ends[from].length
+    if d.ends[to].length > 0 || n == 0 {
+        return
+    }
+    let kept = n / 2
+    let mut rest: Array<T> = []
+    rest.reserve(kept)
+    for _ in 0..kept {
+        if let Some(x) = d.ends[from].pop() {
+            rest.push(x)
+        }
+    }
+    d.ends[to].reserve(n - kept)
+    for _ in kept..n {
+        if let Some(x) = d.ends[from].pop() {
+            d.ends[to].push(x)
+        }
+    }
+    for _ in 0..kept {
+        if let Some(x) = rest.pop() {
+            d.ends[from].push(x)
+        }
+    }
+}
+
+test "values go in and come out at both ends" {
+    let mut d = Deque.of(["b", "c"])
+    d.pushFront("a")
+    d.pushBack("d")
+    assertEq(String.join(d.toArray(), ""), "abcd")
+    assertEq(d.popFront() ?? "", "a")
+    assertEq(d.popBack() ?? "", "d")
+    assertEq(d.popBack() ?? "", "c")
+    assertEq(d.popBack() ?? "", "b")
+    assert(isNone(d.popBack()))
+    assert(isNone(d.popFront()))
+}
+
+test "an index counts from the front" {
+    let mut d = Deque.of([2, 3])
+    d.pushFront(1)
+    assertEq(d[0] * 100 + d[1] * 10 + d[2], 123)
+    d[0] = 7
+    d[2] = 9
+    assertEq(d.toArray().length, 3)
+    assert(d == Deque.of([7, 2, 9]))
+    assert(d != Deque.of([7, 2]))
+}
+
+test "a deque agrees with an array" {
+    let mut d: Deque<Int64> = Deque.of([])
+    let mut xs: Array<Int64> = []
+    let mut seed = 7
+    for step in 0..2000 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let what = (seed / 65536) % 5
+        if what == 0 {
+            d.pushFront(step + 0)
+            xs.insertAt(0, step)
+        } else if what <= 2 {
+            d.pushBack(step + 0)
+            xs.push(step)
+        } else if xs.length > 0 {
+            let first = what == 3
+            let got = if first { d.popFront() } else { d.popBack() }
+            let want = if first { xs.removeAt(0) } else { xs.removeAt(xs.length - 1) }
+            assertEq(got ?? -1, want)
+        } else {
+            assert(isNone(d.popFront()))
+        }
+        assertEq(d.length, xs.length)
+    }
+    assert(d == Deque.of(xs))
+}

@@ -1,6 +1,6 @@
 import { moduleStems, quotedList, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 fn contentLines(file: String) -> Array<String> {
     let body = match readFile(file) {

@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 
 type Job = { name: String, after: Option<Handle<Job>> }
 

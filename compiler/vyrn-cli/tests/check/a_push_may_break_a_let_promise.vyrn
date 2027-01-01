@@ -1,4 +1,4 @@
-import { Asc, sort, insertSorted, sorted } from "std/order"
+import { Asc, sort, insertSorted, sorted } from "std/sorting"
 
 type Person = { name: String, age: Int64 }
 

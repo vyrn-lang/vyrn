@@ -1,6 +1,6 @@
 // Adding and then masking gives another value than masking and then adding.
 
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut bits = 0

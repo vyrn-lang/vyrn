@@ -3,7 +3,8 @@
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
 
-type TransKey = String where value =~ "(home\\.(title|subtitle)|nav\\.(home|about|settings)\\.label)"
+type TransKey = String
+    where value =~ "(home\\.(title|subtitle)|nav\\.(home|about|settings)\\.label)"
 
 type Section = String where value =~ "home|about|settings"
 

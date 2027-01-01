@@ -1,166 +1,153 @@
 # API Reference
 
-- [std/answer](std/answer.md) — The stream a handler answers a request with: `serveStream` hands it over, and
-- [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
+- [std/allocators](std/allocators.md) — Memory allocators written in Vyrn, and the regions that use them.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
+- [std/arrays/fixed](std/arrays/fixed.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
-- [std/attr](std/attr.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
-- [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
-- [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
-- [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
-- [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
-- [std/columns](std/columns.md) — A record type laid out as one array per field.
+- [std/collections/columns](std/collections/columns.md) — A record type laid out as one array per field.
+- [std/collections/deque](std/collections/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
+- [std/collections/heap](std/collections/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
+- [std/collections/set](std/collections/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
+- [std/collections/slots](std/collections/slots.md) — A generational slab over `Array`, in Vyrn.
+- [std/collections/small-array](std/collections/small-array.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
 - [std/components](std/components.md) — The records that the components in `std/components` take, and the folder itself.
-- [std/compress](std/compress.md) — Compressed answers: `compressed` gives a response the coding its client
-- [std/connect](std/connect.md) — Connect wire compatibility as a library, built on
+- [std/compression/deflate](std/compression/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
+- [std/compression/zstd](std/compression/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`
 - [std/content](std/content.md) — Data files and Markdown pages as typed values, read while a program compiles.
-- [std/contract](std/contract.md) — Check a module against a module contract.
-- [std/cookies](std/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
 - [std/crypto](std/crypto.md) — Hashes, signatures and random bytes for keys, tokens and other secrets.
-- [std/csrf](std/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
+- [std/database/mysql](std/database/mysql.md) — MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
+- [std/database/postgres](std/database/postgres.md) — PostgreSQL databases, over TCP, TLS or a Unix socket.
+- [std/database/redis](std/database/redis.md) — Redis and Valkey, over TCP, TLS or a Unix socket.
+- [std/database/sql](std/database/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
+- [std/database/sqlite](std/database/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
 - [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
-- [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
-- [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/desktop](std/desktop.md) — Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
-- [std/desktop-views](std/desktop-views.md) — The `.vyx` components of a desktop app, checked while the program is built.
-- [std/devicetable](std/devicetable.md) — The table in which a program asks the host of its devices for something (`gpu.h`).
-- [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
-- [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
+- [std/desktop/components](std/desktop/components.md) — The `.vyx` components of a desktop app, checked while the program is built.
+- [std/desktop/layout](std/desktop/layout.md) — Places the elements of a view in a window: blocks, rows and columns of flexbox, and lines
+- [std/desktop/style](std/desktop/style.md) — Reads the part of CSS a desktop app draws, and gives each element of a view its style.
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
-- [std/draw](std/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
-- [std/duration](std/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
+- [std/encoding](std/encoding.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
 - [std/env](std/env.md) — What a program is started with: its arguments, and the environment variables, the
-- [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
-- [std/figures](std/figures.md) — What a number or a price is to the message that shows it: the protocols behind a
-- [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
-- [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
-- [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
-- [std/font](std/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
-- [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
-- [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
+- [std/files](std/files.md) — Files and directories: read, write, append to, copy, rename and remove a
+- [std/files/safe-writes](std/files/safe-writes.md)
+- [std/generator/checked-code](std/generator/checked-code.md) — A checked function as data, for a library that turns it into code of another machine.
+- [std/generator/code](std/generator/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
+- [std/generator/contract](std/generator/contract.md) — Check a module against a module contract.
+- [std/generator/diagnostics](std/generator/diagnostics.md) — A generator reports a diagnostic, anchored in a file it read.
+- [std/generator/grammar](std/generator/grammar.md) — The language of a `.syntax` file: the file format, `std/generator/syntax.syntax`, which
+- [std/generator/hint-levels](std/generator/hint-levels.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
+- [std/generator/imports](std/generator/imports.md) — The import block of a generated module.
+- [std/generator/symbol-map](std/generator/symbol-map.md) — The symbol map of a generated module: for each
+- [std/generator/syntax](std/generator/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
+- [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
-- [std/gpucode](std/gpucode.md) — The translators of `std/gpu`: what its devices run is SPIR-V.
-- [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
-- [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
+- [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
+- [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
+- [std/gpu/matrix-tiles](std/gpu/matrix-tiles.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
+- [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
+- [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
+- [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
+- [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
+- [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
+- [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
+- [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
+- [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+- [std/graphics/window](std/graphics/window.md) — Windows of the desktop, and what a person does in them.
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
-- [std/heap](std/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
 - [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.
-- [std/hints](std/hints.md) — Policy for checking libraries: per-project rule levels and per-line waivers.
 - [std/html](std/html.md) — The view tree and its string renderer. A view is a pure function
-- [std/htmldiff](std/htmldiff.md) — The edits that turn one view tree into another: what `std/dom` sends the browser after
-- [std/htmljson](std/htmljson.md) — A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
-- [std/htmlspec](std/htmlspec.md) — What HTML allows: its elements, their attributes and what each may hold.
-- [std/http](std/http.md) — The REST projection: hand-written routes over the same
-- [std/http1](std/http1.md) — HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
-- [std/httpclient](std/httpclient.md) — HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
-- [std/httpwire](std/httpwire.md) — The connection an HTTP/1.1 client sends its request over: what
+- [std/html/attributes](std/html/attributes.md) — What a bound `.vyx` attribute may hold, and how it lands on an element.
+- [std/html/diff](std/html/diff.md) — The edits that turn one view tree into another: what `std/web/dom` sends the browser after
+- [std/html/events](std/html/events.md) — What a DOM event hands its handler, and the handler as a view holds it.
+- [std/html/json](std/html/json.md) — A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
+- [std/http](std/http.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
-- [std/i18n-date](std/i18n-date.md) — Dates and times as a language writes them: what a module of `std/i18n` calls for a
-- [std/i18n-locale](std/i18n-locale.md) — What `std/i18n` writes for the numbers, prices, dates and plurals of one language:
-- [std/i18n-number](std/i18n-number.md) — Numbers as a language writes them: what a module of `std/i18n` calls for a
+- [std/i18n/dates](std/i18n/dates.md) — Dates and times as a language writes them: what a module of `std/i18n` calls for a
+- [std/i18n/languages](std/i18n/languages.md) — What `std/i18n` writes for the numbers, prices, dates and plurals of one language:
+- [std/i18n/message-values](std/i18n/message-values.md) — What a number or a price is to the message that shows it: the protocols behind a
+- [std/i18n/numbers](std/i18n/numbers.md) — Numbers as a language writes them: what a module of `std/i18n` calls for a
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
-- [std/imports](std/imports.md) — The import block of a generated module.
-- [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
-- [std/int32](std/int32.md) — The home of `Int32`: its methods are those of every size, in `std/int64`.
-- [std/int64](std/int64.md) — The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
 - [std/io](std/io.md) — Standard input, output and error: `print` and `printError` write a value and a newline,
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
-- [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
-- [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
-- [std/jsonread](std/jsonread.md) — The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
-- [std/kernels](std/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
-- [std/kerneltests](std/kerneltests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
-- [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
-- [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
-- [std/layout](std/layout.md) — Places the elements of a view in a window: blocks, rows and columns of flexbox, and lines
-- [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
+- [std/json/decoder](std/json/decoder.md) — The untyped half of `fromJson`, and the generator of the
+- [std/json/json5](std/json/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
+- [std/json/reader](std/json/reader.md) — The strict JSON reader: `parseJson`, and the cursor `fromJson` reads with.
 - [std/log](std/log.md) — Log lines with a name and a level: `logger("api").info("ready")` writes
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
+- [std/logic/arithmetic](std/logic/arithmetic.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
+- [std/logic/array-model](std/logic/array-model.md) — The logic's model of an array: a list of its elements, and the
+- [std/logic/lawful-equality](std/logic/lawful-equality.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
+- [std/logic/map-model](std/logic/map-model.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
+- [std/logic/permutations](std/logic/permutations.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
-- [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
+- [std/map/known-keys](std/map/known-keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/markdown](std/markdown.md) — Markdown to HTML, whole or while it is still being written.
 - [std/math](std/math.md) — Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
-- [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
 - [std/money](std/money.md) — `Money`, an amount in a currency, as a message of `std/i18n` shows it with
-- [std/mysql](std/mysql.md) — MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
-- [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
-- [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
-- [std/num](std/num.md) — Text to number, correctly rounded, and a float to the shortest text that
-- [std/openapi](std/openapi.md) — The contract as an OpenAPI 3.1 document, built from
+- [std/narrow-numbers](std/narrow-numbers.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
+- [std/numbers](std/numbers.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
-- [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
-- [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
-- [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
-- [std/paragraph](std/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
+- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
 - [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
-- [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
-- [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
-- [std/places](std/places.md) — Memory allocators written in Vyrn, and the regions that use them.
-- [std/png](std/png.md) — PNG pictures, read into pixels and written from them.
-- [std/postgres](std/postgres.md) — PostgreSQL databases, over TCP, TLS or a Unix socket.
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
-- [std/redis](std/redis.md) — Redis and Valkey, over TCP, TLS or a Unix socket.
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
-- [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
 - [std/s3](std/s3.md) — Files in S3 and in every store that speaks its protocol, such as R2, MinIO
-- [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
-- [std/scene](std/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
-- [std/screen](std/screen.md) — Tests of a view without a browser: show it, find its elements, click and type, and
-- [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
-- [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
-- [std/set](std/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
-- [std/slots](std/slots.md) — A generational slab over `Array`, in Vyrn.
-- [std/smallarray](std/smallarray.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
-- [std/snapshot](std/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
-- [std/spirv](std/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
-- [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
-- [std/sqlite](std/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
-- [std/sqlpool](std/sqlpool.md) — Queries and transactions over the pool of a database server. `std/postgres`
-- [std/static](std/static.md) — A router's pages as files, for a host that only serves files: documents, data, relative links, a sitemap, and a check of every link.
-- [std/storage](std/storage.md)
+- [std/sockets](std/sockets.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
+- [std/sorting](std/sorting.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
-- [std/style](std/style.md) — Reads the part of CSS a desktop app draws, and gives each element of a view its style.
-- [std/sum](std/sum.md) — The exact sum of an `Array<Float64>`, written in Vyrn.
-- [std/symbolmap](std/symbolmap.md) — The symbol map of a generated module: for each
-- [std/syntax](std/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
-- [std/syntaxreport](std/syntaxreport.md) — A refusal's sentence, for the modules `syntaxReport` (`std/syntax`) writes.
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.
+- [std/task/permits](std/task/permits.md) — Permits: a limit on how many tasks do one thing at the same time, such as
 - [std/test](std/test.md) — How `vyrn test` runs a test: marks that skip, retry or time one, and hooks around each.
+- [std/test/benchmark](std/test/benchmark.md) — The runtime the `vyrn bench` transform links against.
+- [std/test/snapshot](std/test/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
+- [std/test/views](std/test/views.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
-- [std/textdiff](std/textdiff.md) — What changed between two texts: lines, words, and patches as git writes them.
+- [std/text/diff](std/text/diff.md) — What changed between two texts: lines, words, and patches as git writes them.
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
-- [std/tile](std/tile.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.
-- [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
-- [std/turns](std/turns.md) — Runs of a loop's turns on several CPU threads.
-- [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
-- [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
+- [std/time/duration](std/time/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a
+- [std/time/zone](std/time/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
+- [std/tls](std/tls.md) — TLS on a connection of `std/sockets`: what a client says and hears is encrypted,
+- [std/types/float32](std/types/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
+- [std/types/float64](std/types/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
+- [std/types/float64-sum](std/types/float64-sum.md) — The exact sum of an `Array<Float64>`, written in Vyrn.
+- [std/types/int32](std/types/int32.md) — The home of `Int32`: its methods are those of every size, in `std/types/int64`.
+- [std/types/int64](std/types/int64.md) — The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
+- [std/types/uint32](std/types/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/types/uint64`.
+- [std/types/uint64](std/types/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 - [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
-- [std/uint32](std/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/uint64`.
-- [std/uint64](std/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 - [std/uuid](std/uuid.md) — UUIDs (RFC 9562): random ids, ids that sort by the time they were made, and
-- [std/vector](std/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
-- [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
+- [std/validation](std/validation.md) — What a failed `where` reports, and the generators of `validate`, `checkRules`
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
-- [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
-- [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
-- [std/wgsl](std/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
-- [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
-- [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
-- [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`
-- [std/wsclient](std/wsclient.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the
-- [std/zone](std/zone.md) — Time zones: the clock a place shows at an instant, and the instant a clock
-- [std/zstd](std/zstd.md) — Zstandard compression (RFC 8878), which browsers, servers and the `zstd`
+- [std/vyx/hints](std/vyx/hints.md) — Accessibility, security and performance rules for `.vyx` components.
+- [std/web/compressed](std/web/compressed.md) — Compressed answers: `compressed` gives a response the coding its client
+- [std/web/connect-rpc](std/web/connect-rpc.md) — Connect wire compatibility as a library, built on
+- [std/web/cookies](std/web/cookies.md) — Cookies: the ones a request sends, and the `Set-Cookie` line of a response.
+- [std/web/csrf](std/web/csrf.md) — CSRF tokens: proof that a form or a request came from a page this server
+- [std/web/dom](std/web/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
+- [std/web/forms](std/web/forms.md) — The form a request sends: its text fields and its uploaded files.
+- [std/web/graphql](std/web/graphql.md) — The contract as a GraphQL SDL document, built on
+- [std/web/live-routes](std/web/live-routes.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
+- [std/web/openapi](std/web/openapi.md) — The contract as an OpenAPI 3.1 document, built from
+- [std/web/pages](std/web/pages.md) — File-based routing as a generator: `pages(dir)` scans a
+- [std/web/routes](std/web/routes.md) — The REST projection: hand-written routes over the same
+- [std/web/rpc](std/web/rpc.md) — Typed RPC as a library, built on generator imports.
+- [std/web/server](std/web/server.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
+- [std/web/static-site](std/web/static-site.md) — A router's pages as files, for a host that only serves files: documents, data, relative links, a sitemap, and a check of every link.
+- [std/web/stream-answer](std/web/stream-answer.md) — The stream a handler answers a request with: `serveStream` hands it over, and
+- [std/web/utility-css](std/web/utility-css.md) — Theme-derived utility classes as a checked type. `utilityCss(theme)` reads
+- [std/web/websocket](std/web/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/web/websocket-client](std/web/websocket-client.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the
