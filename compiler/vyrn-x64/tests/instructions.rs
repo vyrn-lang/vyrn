@@ -867,6 +867,195 @@ fn turns() -> Function {
     f
 }
 
+/// Choices whose arms do the same work, or nearly: each may stand without a jump, and some
+/// may not.
+fn choices() -> Vec<(String, Function)> {
+    let near = [I::LocalGet(1), I::I32WrapI64, I::I32Const(255), I::I32And];
+    let value = || BlockType::Result(I64);
+    let mut all: Vec<(&str, Vec<I>)> = Vec::new();
+    let mut choice =
+        |name, ty, yes: Vec<I<'static>>, no: Option<Vec<I<'static>>>, end: &[I<'static>]| {
+            // An odd number chooses the first arm.
+            let mut c = vec![
+                I::LocalGet(0),
+                I::I64Const(1),
+                I::I64And,
+                I::I64Const(0),
+                I::I64Ne,
+            ];
+            c.push(I::If(ty));
+            c.extend(yes);
+            if let Some(no) = no {
+                c.push(I::Else);
+                c.extend(no);
+            }
+            c.push(I::End);
+            c.extend_from_slice(end);
+            all.push((name, c));
+        };
+    // A test of the address and the address itself, both kept in a local of the arm.
+    let load = |kept: u32, offset: u64| {
+        let mut f = near.to_vec();
+        f.extend([
+            I::LocalTee(kept),
+            I::I32Const(250),
+            I::I32GeU,
+            I::If(BlockType::Empty),
+        ]);
+        f.extend([I::I64Const(-5), I::LocalSet(2), I::Br(2), I::End]);
+        f.extend([I::LocalGet(kept), I::I64Load(arg(offset))]);
+        f
+    };
+    let after = [I::LocalSet(2)];
+    choice(
+        "two fields",
+        value(),
+        load(5, 16),
+        Some(load(6, 24)),
+        &after,
+    );
+    choice(
+        "two fields of one local",
+        value(),
+        load(5, 24),
+        Some(load(5, 16)),
+        &after,
+    );
+    let read = [
+        I::LocalSet(2),
+        I::LocalGet(5),
+        I::I64ExtendI32U,
+        I::LocalGet(2),
+        I::I64Add,
+        I::LocalSet(2),
+    ];
+    choice(
+        "a local read after",
+        value(),
+        load(5, 16),
+        Some(load(6, 24)),
+        &read,
+    );
+    choice(
+        "the other read after",
+        value(),
+        load(6, 16),
+        Some(load(5, 24)),
+        &read,
+    );
+    let far = |offset| {
+        vec![
+            near[0].clone(),
+            I::I32WrapI64,
+            I::I32Const(255),
+            I::I32And,
+            I::I64Load8U(arg(offset)),
+        ]
+    };
+    choice("far fields", value(), far(70_000), Some(far(3)), &after);
+    choice(
+        "one value",
+        BlockType::Empty,
+        vec![I::LocalGet(1), I::LocalSet(2)],
+        None,
+        &[],
+    );
+    choice(
+        "one number",
+        BlockType::Empty,
+        vec![I::I64Const(1 << 40), I::LocalSet(2)],
+        None,
+        &[],
+    );
+    let pick = |v: I<'static>| vec![v, I::I64Const(3), I::I64Mul];
+    choice(
+        "two values",
+        value(),
+        pick(I::LocalGet(0)),
+        Some(pick(I::LocalGet(1))),
+        &after,
+    );
+    choice(
+        "a value or a number",
+        value(),
+        vec![I::LocalGet(1)],
+        Some(vec![I::I64Const(9)]),
+        &after,
+    );
+    // The second value is one that the arm changes before it reads it.
+    let changed = |v: u32| vec![I::I64Const(4), I::LocalSet(3), I::LocalGet(v)];
+    choice(
+        "a changed value",
+        value(),
+        changed(3),
+        Some(changed(1)),
+        &after,
+    );
+    // A loop changes what it read on an earlier turn.
+    let turns = |v: u32| {
+        let mut f = vec![
+            I::I64Const(0),
+            I::LocalSet(4),
+            I::I64Const(1),
+            I::LocalSet(3),
+        ];
+        f.extend([
+            I::Loop(BlockType::Empty),
+            I::LocalGet(4),
+            I::LocalGet(v),
+            I::I64Add,
+        ]);
+        f.extend([
+            I::LocalSet(4),
+            I::LocalGet(3),
+            I::I64Const(1),
+            I::I64Add,
+            I::LocalTee(3),
+        ]);
+        f.extend([
+            I::I64Const(6),
+            I::I64LtS,
+            I::BrIf(0),
+            I::End,
+            I::LocalGet(4),
+        ]);
+        f
+    };
+    choice("a loop", value(), turns(3), Some(turns(1)), &after);
+    // An arm that ends early.
+    let early = |n| {
+        vec![
+            I::LocalGet(1),
+            I::LocalGet(1),
+            I::I64Eqz,
+            I::BrIf(0),
+            I::Drop,
+            I::I64Const(n),
+        ]
+    };
+    choice("an early end", value(), early(5), Some(early(6)), &after);
+    let store = |n| {
+        let mut f = near.to_vec();
+        f.extend([I::I64Const(n), I::I64Store(arg(0))]);
+        f.extend(near.clone());
+        f.extend([I::I64Load(arg(0))]);
+        f
+    };
+    choice("a store", value(), store(77), Some(store(-3)), &after);
+    let build = |(name, code): (&str, Vec<I>)| {
+        let mut f = Function::new([(3, I64), (2, I32)]);
+        f.instruction(&I::Block(BlockType::Empty));
+        for i in &code {
+            f.instruction(i);
+        }
+        f.instruction(&I::End)
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::End);
+        (format!("a choice: {name}"), f)
+    };
+    all.into_iter().map(build).collect()
+}
+
 fn module() -> Cases {
     let mut types = TypeSection::new();
     types.ty().function([I64, I64], [I64]);
@@ -956,7 +1145,7 @@ fn module() -> Cases {
             }
         }
     }
-    for (name, f) in wholes() {
+    for (name, f) in wholes().into_iter().chain(choices()) {
         add(name, f);
     }
     let mut memories = MemorySection::new();

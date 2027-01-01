@@ -6,6 +6,7 @@
 //! between the two processors is a [`target::Target`], in [`x64`] and [`a64`].
 
 pub mod a64;
+mod choose;
 mod divide;
 mod elf;
 pub mod func;

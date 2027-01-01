@@ -9,6 +9,7 @@
 //! The registers are the target's: two always hold the start of the memory and the
 //! instance, and two hold nothing between two instructions.
 
+use crate::choose::chosen;
 use crate::homes::{self, is_float, Home, Homes};
 use crate::inline;
 use crate::lives::{join, split};
@@ -230,6 +231,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ops = once(ops, &mut locals, ty.params().len());
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
+    let ops = chosen(ops, &mut locals);
     let ops = join(ops, &locals, ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
