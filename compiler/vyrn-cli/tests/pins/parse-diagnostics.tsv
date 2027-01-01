@@ -171,6 +171,7 @@ compiler/vyrn-cli/tests/check/a_field_through_a_map_entry_is_refused_once.vyrn	0
 compiler/vyrn-cli/tests/check/a_field_value_type_holds_from_a_parameter_index.vyrn	0	cbf29ce484222325	20	17	d12eb89b93f2d5a7
 compiler/vyrn-cli/tests/check/a_field_value_type_holds_in_a_literal.vyrn	0	cbf29ce484222325	20	20	4fd5b26394c64a82
 compiler/vyrn-cli/tests/check/a_field_write_breaks_a_field_value_type.vyrn	0	cbf29ce484222325	20	19	19f74d1fdef88cc7
+compiler/vyrn-cli/tests/check/a_fixed_array_decodes_with_its_length.vyrn	0	cbf29ce484222325	20	18	29fe27a802d47832
 compiler/vyrn-cli/tests/check/a_flag_a_call_modifies_gives_nothing_it_said.vyrn	0	cbf29ce484222325	20	15	ab34324f149177df
 compiler/vyrn-cli/tests/check/a_flag_a_loop_sets_where_a_test_held_gives_the_fact.vyrn	0	cbf29ce484222325	20	15	51c0317d52aa18d3
 compiler/vyrn-cli/tests/check/a_flag_in_a_record_a_call_modifies_gives_nothing.vyrn	0	cbf29ce484222325	20	16	77ccd72a228d87b2
@@ -2778,7 +2779,7 @@ std/int64.vyrn	0	cbf29ce484222325	20	20	734dac0dbd5a5d34
 std/io.vyrn	0	cbf29ce484222325	20	17	2984f19e68d28f28
 std/json.vyrn	0	cbf29ce484222325	20	16	1c71a666815e3339
 std/json5.vyrn	0	cbf29ce484222325	20	17	642ec53f6867c464
-std/jsondec.vyrn	0	cbf29ce484222325	20	17	e326b4f62cf973b1
+std/jsondec.vyrn	0	cbf29ce484222325	20	19	5fd67221de51118c
 std/jsonread.vyrn	0	cbf29ce484222325	20	20	2334819dc890b23a
 std/kernels.vyrn	0	cbf29ce484222325	20	17	ee458deb0d8f9e42
 std/kerneltests.vyrn	0	cbf29ce484222325	20	16	3f1a2a4ed8760fba
