@@ -1,0 +1,63 @@
+# `vyrn`'s own suites on Windows on ARM. This branch only tries them and never lands.
+name: vyrn on Windows on ARM
+
+on:
+  push:
+    branches: [try-windows-on-arm]
+
+permissions:
+  contents: read
+concurrency:
+  group: windows-on-arm
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  workspace:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults: &bash
+      run:
+        shell: bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build
+        working-directory: compiler
+        run: cargo test --quiet --workspace --no-run
+      - name: Workspace tests
+        working-directory: compiler
+        run: sh ../scripts/ci/nextest.sh debug run --no-fail-fast
+  rest:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    defaults: *bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: The install script
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File install-test.ps1
+      - name: Build
+        working-directory: compiler
+        run: |
+          cargo build --quiet --release --locked -p vyrn-cli
+          cargo test --quiet --release -p vyrn-cli -p vyrn-codegen -p vyrn-x64 --no-run
+      - name: Examples
+        run: sh scripts/ci/fixtures.sh
+      - name: Editor server
+        if: always()
+        working-directory: compiler
+        run: cargo test --quiet --no-fail-fast --manifest-path vyrn-lsp/Cargo.toml
+      - name: Generator engine
+        if: always()
+        working-directory: compiler
+        run: cargo test --quiet --no-fail-fast --manifest-path vyrn-genwasm/Cargo.toml
+      - name: Node tests
+        if: always()
+        run: node --test "web/test/*.test.mjs" "editor/vscode/test/*.test.mjs"
