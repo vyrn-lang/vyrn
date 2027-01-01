@@ -8,7 +8,8 @@
 
 export module to "std/fetch", "std/web/client-connection", "std/web/http-client", "std/web/http-client.page", "std/web/routes", "std/web/server", "std/web/websocket", "std/web/websocket-client"
 
-import { Request, Response, Header, headerOf } from "std/http"
+import { Request, Response, isHeader } from "std/http"
+import { stringFromBytes } from "std/text"
 import { isNone } from "std/option"
 import { assert, assertEq } from "std/assert"
 
@@ -49,12 +50,23 @@ export fn malformed() -> Refused {
 /// Where the blank line that ends a request's headers starts in `b`, looked for
 /// from byte `from` on.
 export fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64> {
-    let mut i = from
-    while i + 3 < b.length {
-        if b[i] == 13 && b[i + 1] == 10 && b[i + 2] == 13 && b[i + 3] == 10 {
-            return Some(i)
+    // The last byte of the four tells how far the next place they may be is.
+    let mut i = from + 3
+    while i < b.length {
+        match b[i] {
+            '\n' => {
+                if b[i - 1] == '\r' && b[i - 2] == '\n' && b[i - 3] == '\r' {
+                    return Some(i - 3)
+                }
+                i = i + 2
+            },
+            '\r' => {
+                i = i + 1
+            },
+            _ => {
+                i = i + 4
+            },
         }
-        i = i + 1
     }
     return None
 }
@@ -64,57 +76,132 @@ export fn headTooLarge() -> Refused {
     return Refused { status: 431, why: "request headers too large", method: "-", path: "-" }
 }
 
-/// The request line and headers `text` spells, without the blank line. Names
-/// are lower-cased, and the values of a repeated name joined with `, ` (RFC
-/// 9110, section 5.3).
-export fn parseHead(text: String) -> Result<RequestHead, Refused> {
-    let lines = text.split("\r\n")
-    let words = lines[0].split(" ")
-    if words.length != 3 || words[0] == "" || words[1] == "" || !words[2].startsWith("HTTP/") {
+/// The request line and headers in the first `end` bytes of `b`, without the blank
+/// line. Names are lower-cased, and the values of a repeated name joined with `, `
+/// (RFC 9110, section 5.3).
+export fn parseHead(b: Array<UInt8>, end: Int64) -> Result<RequestHead, Refused> {
+    // A request without a body is its head and the blank line.
+    let whole = if b.length == end + 4 {
+        stringFromBytes(b)
+    } else {
+        stringFromBytes(part(b, 0, end))
+    }
+    return match whole {
+        Ok(text) => headOf(text, end),
+        Err(_) => Err(malformed()),
+    }
+}
+
+/// Where the first byte `c` of `text` from `from` up to `end` is, or `end`.
+fn placeIn(text: String, c: UInt8, from: Int64, end: Int64) -> Int64 {
+    let mut i = from
+    while i < end && text[i] != c {
+        i = i + 1
+    }
+    return i
+}
+
+/// Whether a line of `text` ends at byte `i`, by its CRLF or at `end`.
+fn endsAt(text: String, i: Int64, end: Int64) -> Bool {
+    return i == end || i + 1 < end && text[i] == '\r' && text[i + 1] == '\n'
+}
+
+/// Whether the bytes of `text` from `from` on start with `word`, whose letters are
+/// lower case, in any case.
+fn saysAt(text: String, from: Int64, word: String) -> Bool {
+    let mut i = 0
+    while i < word.byteLength {
+        if from + i >= text.byteLength {
+            return false
+        }
+        let c = text[from + i]
+        if c != word[i] && !(c >= 'A' && c <= 'Z' && c + 32 == word[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// The head in the first `end` bytes of `text`.
+fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
+    let mut top = placeIn(text, '\r', 0, end)
+    while !endsAt(text, top, end) {
+        top = placeIn(text, '\r', top + 1, end)
+    }
+    let first = placeIn(text, ' ', 0, top)
+    let second = placeIn(text, ' ', first + 1, top)
+    if first == 0
+            || second <= first + 1
+            || second >= top
+            || placeIn(text, ' ', second + 1, top) != top
+            || !text.substring(second + 1, top).startsWith("HTTP/") {
         return Err(malformed())
     }
-    if words[2] != "HTTP/1.1" && words[2] != "HTTP/1.0" {
+    let method = text.substring(0, first)
+    let path = text.substring(first + 1, second)
+    let version = text.substring(second + 1, top)
+    if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(Refused {
             status: 505,
             why: "this server speaks HTTP/1.1",
-            method: words[0].copy(),
-            path: words[1].copy(),
+            method: method,
+            path: path,
         })
     }
     let mut headers: Map<String, String> = [:]
-    let mut i = 1
-    while i < lines.length {
-        if let Some(cut) = lines[i].indexOf(":") {
-            // A name that is no token, a control character in a value, or a
-            // second `Host` is a head two readers may read as two (RFC 9112,
-            // sections 3.2, 5.1 and 5.5).
-            let name = lines[i].substring(0, cut).toAsciiLower()
-            let value = lines[i].substring(cut + 1, lines[i].byteLength).trimAscii()
-            if isNone(headerOf(name, value)) || name == "host" && headers.has(name) {
-                return Err(malformed())
-            }
-            addHeader(headers, name, value)
-        } else {
+    let mut at = top + 2
+    while at <= end {
+        // A name that is no token, a control character in a value, or a second
+        // `Host` is a head two readers may read as two (RFC 9112, sections 3.2,
+        // 5.1 and 5.5).
+        let cut = placeIn(text, ':', at, end)
+        let mut from = cut + 1
+        while from < end && (text[from] == ' ' || text[from] == '\t') {
+            from = from + 1
+        }
+        let mut to = from
+        while to < end && !endsAt(text, to, end) {
+            to = to + 1
+        }
+        let next = to + 2
+        while to > from && (text[to - 1] == ' ' || text[to - 1] == '\t') {
+            to = to - 1
+        }
+        if cut == end {
             return Err(malformed())
         }
-        i = i + 1
+        let name = text.substring(at, cut).toAsciiLower()
+        let value = text.substring(from, to)
+        if !isHeader(name, value) || name == "host" && headers.has(name) {
+            return Err(malformed())
+        }
+        addHeader(headers, name, value)
+        at = next
     }
     if headers.has("transfer-encoding") {
         return Err(Refused {
             status: 501,
             why: "transfer-encoding is not supported",
-            method: words[0].copy(),
-            path: words[1].copy(),
+            method: method,
+            path: path,
         })
     }
-    if let Some(length) = lengthOf(headers["content-length"] ?? "0") {
-        let keeps = words[2] == "HTTP/1.1" && !lists(headers["connection"] ?? "", "close")
+    let length = match headers["content-length"] {
+        Some(s) => lengthOf(s),
+        None => Some(0),
+    }
+    if let Some(n) = length {
+        let closes = match headers["connection"] {
+            Some(s) => lists(s, "close"),
+            None => false,
+        }
         return Ok(RequestHead {
-            method: words[0].copy(),
-            path: words[1].copy(),
+            method: method,
+            path: path,
             headers: headers,
-            length: length,
-            keeps: keeps,
+            length: n,
+            keeps: version == "HTTP/1.1" && !closes,
         })
     }
     return Err(malformed())
@@ -136,11 +223,11 @@ export to "std/web/http-client", "std/web/websocket-client" fn lists(
 
 /// Adds a header line, joined to the ones of its name before it.
 fn addHeader(headers: modify Map<String, String>, name: consume String, value: consume String) {
-    let whole = match headers[name] {
-        Some(old) => "\{old}, \{value}",
-        None => value.copy(),
+    if let Some(old) = headers[name] {
+        headers[name] = "\{old}, \{value}"
+    } else {
+        headers[name] = value
     }
-    headers[name] = whole
 }
 
 /// The number a `Content-Length` spells: digits alone, so `+5`, ` 5` and two
@@ -156,43 +243,40 @@ export to "std/web/http-client", "std/web/client-connection", "std/web/websocket
 
 /// The reason phrase of `status`, "" for one this module does not know.
 export fn reason(status: Int64) -> String {
-    let known: Map<Int64, String> = [
-        101: "Switching Protocols",
-        200: "OK",
-        201: "Created",
-        202: "Accepted",
-        204: "No Content",
-        206: "Partial Content",
-        301: "Moved Permanently",
-        302: "Found",
-        303: "See Other",
-        304: "Not Modified",
-        307: "Temporary Redirect",
-        308: "Permanent Redirect",
-        400: "Bad Request",
-        401: "Unauthorized",
-        403: "Forbidden",
-        404: "Not Found",
-        405: "Method Not Allowed",
-        409: "Conflict",
-        410: "Gone",
-        413: "Content Too Large",
-        415: "Unsupported Media Type",
-        418: "I'm a teapot",
-        422: "Unprocessable Content",
-        426: "Upgrade Required",
-        429: "Too Many Requests",
-        431: "Request Header Fields Too Large",
-        500: "Internal Server Error",
-        501: "Not Implemented",
-        502: "Bad Gateway",
-        503: "Service Unavailable",
-        504: "Gateway Timeout",
-        505: "HTTP Version Not Supported",
-    ]
-    return match known[status] {
-        Some(words) => words.copy(),
-        None => "",
+    return match status {
+        101 => "Switching Protocols",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        206 => "Partial Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        410 => "Gone",
+        413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        418 => "I'm a teapot",
+        422 => "Unprocessable Content",
+        426 => "Upgrade Required",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        505 => "HTTP Version Not Supported",
+        _ => "",
     }
 }
 
@@ -224,17 +308,21 @@ fn opening(r: Response) -> String {
     return out
 }
 
-/// The bytes of the whole response `r` to a request of method `method`, which
-/// says where its connection closes after it. A `HEAD` is answered with the
-/// length of the body and no body (RFC 9110, section 9.3.2), and a 204 or a 304
+/// The bytes of the whole response `r`, which says where its connection closes
+/// after it. `bare` is a `HEAD`'s: it is answered with the length of the body and
+/// no body (RFC 9110, section 9.3.2), and a 204 or a 304
 /// with neither (sections 8.6 and 15.4.5).
-export fn responseBytes(r: Response, method: String, keeps: Bool) -> Array<UInt8> {
-    let bare = r.status == 204 || r.status == 304
-    let length = if bare { "" } else { "Content-Length: \{r.body.length}\r\n" }
-    let end = if keeps { "\r\n" } else { "Connection: close\r\n\r\n" }
-    let mut out = bytes(opening(r) + length + end)
-    if method != "HEAD" && !bare {
-        out.append(r.body.copy())
+export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<UInt8> {
+    let empty = r.status == 204 || r.status == 304
+    let mut head = opening(r)
+    if !empty {
+        head = head + "Content-Length: \{r.body.length}\r\n"
+    }
+    head = head + if keeps { "\r\n" } else { "Connection: close\r\n\r\n" }
+    let mut out = bytes(head)
+    if !bare && !empty {
+        let mut from = r
+        out.append(consume from.body)
     }
     return out
 }
@@ -317,6 +405,9 @@ export fn messageFrames(opcode: UInt8, whole: Array<UInt8>, limit: Int64) -> Arr
 /// The bytes of `b` from `start` to the one before `end`.
 export fn part(b: Array<UInt8>, start: Int64, end: Int64) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
+    if start >= end {
+        return out
+    }
     out.reserve(end - start)
     let mut i = start
     while i < end {
@@ -424,8 +515,13 @@ export fn foreign(headers: Map<String, String>) -> Option<String> {
 /// Whether the `Host` value `host`, with or without a port, names this machine.
 fn isLoopback(host: String) -> Bool {
     // An address of IPv6 keeps its brackets.
-    let name = if host.startsWith("[::1]") { "[::1]" } else { host.split(":")[0].toAsciiLower() }
-    return name == "localhost" || name == "127.0.0.1" || name == "[::1]"
+    for name in ["localhost", "127.0.0.1", "[::1]"] {
+        let n = name.byteLength
+        if saysAt(host, 0, name) && (host.byteLength == n || host[n] == ':') {
+            return true
+        }
+    }
+    return false
 }
 
 /// `localhost:8080` of `http://localhost:8080`.
@@ -441,9 +537,7 @@ test "a request head is its line and its headers" {
     let raw = bytes(
         "POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc",
     )
-    let end = headEnd(raw, 0) ?? -1
-    let text = String.fromBytesOr(part(raw, 0, end), "")
-    match parseHead(text) {
+    match parseHead(raw, headEnd(raw, 0) ?? 0) {
         Ok(h) => {
             assertEq(h.method, "POST")
             assertEq(h.path, "/a?b=1")
@@ -456,7 +550,7 @@ test "a request head is its line and its headers" {
 
 /// Whether the connection of a request stays open after its head `text`.
 fn keeps(text: String) -> Bool {
-    return match parseHead(text) {
+    return match headOf(text, text.byteLength) {
         Ok(h) => h.keeps,
         Err(_) => false,
     }
@@ -471,7 +565,7 @@ test "a connection stays open unless the client closes it" {
 
 /// The status that refuses the head `text`, 0 if none does.
 fn refusal(text: String) -> Int64 {
-    return match parseHead(text) {
+    return match headOf(text, text.byteLength) {
         Ok(_) => 0,
         Err(r) => r.status,
     }
@@ -499,24 +593,24 @@ test "a response says its length, and a HEAD has no body" {
         .with("Set-Cookie", "a=1")
         .with("Set-Cookie", "b=2")
     assertEq(
-        String.fromBytesOr(responseBytes(r, "GET", false), ""),
+        String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assert(
-        String.fromBytesOr(responseBytes(r, "HEAD", false), "")
+        String.fromBytesOr(responseBytes(r.copy(), true, false), "")
             .endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"),
     )
     let none = Response.bytes(204, "", [])
     assertEq(
-        String.fromBytesOr(responseBytes(none, "GET", false), ""),
+        String.fromBytesOr(responseBytes(none, false, false), ""),
         "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
     )
     assertEq(
-        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), "GET", true), ""),
+        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), false, true), ""),
         "HTTP/1.1 304 Not Modified\r\n\r\n",
     )
     assert(
-        String.fromBytesOr(responseBytes(r, "GET", true), "")
+        String.fromBytesOr(responseBytes(r.copy(), false, true), "")
             .endsWith("Content-Length: 3\r\n\r\nhey"),
     )
 }
@@ -528,7 +622,7 @@ test "only the server writes the lines that frame a response" {
         .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
     let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
     assertEq(
-        String.fromBytesOr(responseBytes(r, "GET", false), ""),
+        String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
         "HTTP/1.1 200 OK\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assertEq(

@@ -161,7 +161,7 @@ impl Net {
     pub fn socket(&mut self, id: i64, request: Vec<u8>) {
         let step = self.sockets.start(&request);
         self.begin(id, step);
-        if let Some(conn) = self.sockets.closed.take() {
+        if let Some(conn) = self.sockets.woken.take() {
             self.again(|p| p.act.of() == Some(conn));
         }
     }
