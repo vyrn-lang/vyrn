@@ -14063,7 +14063,7 @@ fn typed(
         let call = format!("{name}({})", r.args.join(", "));
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
-            .and_then(|f| f.ret_clause.as_ref())
+            .and_then(|f| f.ret_clause.as_deref())
             .map(vyrn_frontend::core::check::spelled)
             .unwrap_or_default();
         let rule = rule!(ResultFalse, name, clause, call, value = r.value.to_string());

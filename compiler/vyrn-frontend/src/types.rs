@@ -919,7 +919,7 @@ fn base_spelling(ty: &Type) -> &'static str {
 /// Builds the `Schema { .. }` literal `schemaOf<T>()` reflects: the type's
 /// name, base spelling, `///` doc, and what its `where` predicate implies.
 pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
-    let pred = decl.predicate.as_ref();
+    let pred = decl.predicate.as_deref();
     let (min, max) = pred.map_or((None, None), |p| predicate_bounds(p));
     let (min_len, max_len) = pred.map_or((None, None), |p| predicate_length_bounds(p));
     let multiple_of = pred.and_then(predicate_multiple_of);
@@ -1258,7 +1258,7 @@ fn decl_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
         let ms: Vec<String> = decl.members.iter().map(|m| type_schema(m, cx)).collect();
         return format!("{{\"anyOf\":[{}]}}", ms.join(","));
     }
-    let pred = decl.predicate.as_ref();
+    let pred = decl.predicate.as_deref();
     match &decl.base {
         Type::Int => scalar_with_constraints("integer", pred),
         Type::IntN { bits, signed } => {

@@ -311,7 +311,7 @@ pub struct Invariant {
     pub bounded: Vec<Bounded>,
     /// The invariant in source form.
     pub says: Arc<str>,
-    /// `decreases(m)`: the measure `m`, an `Int64` sum that is at least zero
+    /// `decreases m`: the measure `m`, an `Int64` sum that is at least zero
     /// after the guard holds and falls on every turn, so the loop ends; and
     /// `m` in source form.
     pub measure: Option<(Side, Arc<str>)>,
@@ -325,9 +325,9 @@ pub struct Invariant {
 impl Invariant {
     /// The clause `e` of the `while` on `line`, whose body's last statement
     /// is on `end`, over `Val::Name(Name(j))` for `names[j]`, the names in
-    /// scope it reads and their types ([`Atom::with`]). A `decreases(m)`
-    /// conjunct is the measure, at most one. The error is the rule the
-    /// checker refuses the clause with.
+    /// scope it reads and their types ([`Atom::with`]). The conjunct
+    /// [`DECREASES`] is the measure. The error is the rule the checker
+    /// refuses the clause with.
     pub fn of(
         e: &Expr,
         line: usize,
@@ -355,13 +355,10 @@ impl Invariant {
                 return Err(rule!(MeasureForm, line));
             };
             let (mut terms, mut ty) = (None, None);
-            side(of, m, 1, decls, &mut terms, &mut ty)?;
+            side(of, m, 1, decls, &mut terms, &mut ty).map_err(|_| rule!(MeasureForm, line))?;
             let (Some(terms), None | Some(Type::Int)) = (terms, ty) else {
                 return Err(rule!(MeasureForm, line));
             };
-            if measure.is_some() {
-                return Err(rule!(MeasureForm, line));
-            }
             measure = Some((terms, spelled(m).into()));
         }
         if !rest.facts.is_empty() {

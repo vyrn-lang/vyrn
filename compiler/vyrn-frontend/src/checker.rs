@@ -3724,6 +3724,10 @@ impl<'a> Checker<'a> {
 
     fn check_clause_bounds(&self, f: &Function) -> Result<(), Diagnostic> {
         let name = self.spellings.written(f.name.as_str());
+        if f.ret_clause.as_ref().is_some_and(|r| r.mixed) {
+            let span = f.name_span(self.spellings);
+            return Err(cerr_at!(f.line, span, ClauseGuardsDiffer, name));
+        }
         for (tp, bs) in f.clause_bounds.iter() {
             if !f.type_params.iter().any(|p| p.name == *tp) {
                 return Err(cerr_at!(
@@ -4890,6 +4894,9 @@ impl<'a> Checker<'a> {
                 continue;
             };
             let why = match self.declared(name) {
+                None if name == crate::core::check::DECREASES.trim_start_matches('@') => {
+                    return Err(cerr!(line, MeasureInside));
+                }
                 None => Some("which no function declares".to_string()),
                 Some(g) if g.params.len() != o.atom.args.len() => Some(format!(
                     "with {} arguments, and it takes {}",
@@ -9642,7 +9649,7 @@ impl<'a> Checker<'a> {
             let calls = |p: &Expr| consteval::calls(p).is_some_and(|cs| !cs.is_empty());
             if self
                 .decl(n)
-                .and_then(|d| d.predicate.as_ref())
+                .and_then(|d| d.predicate.as_deref())
                 .is_some_and(calls)
             {
                 return Err(cerr!(line, SchemaOfCall, name, t = n));
@@ -11758,7 +11765,7 @@ fn check_comptime_purity<'a>(
     let predicated = (program.type_decls.iter()).filter(|t| t.line != 0);
     let fns = &fn_map;
     let callees = predicated.flat_map(|t| {
-        let calls = t.predicate.as_ref().and_then(consteval::calls);
+        let calls = t.predicate.as_deref().and_then(consteval::calls);
         (calls.into_iter().flatten()).filter_map(move |c| match c {
             // Another module's callee is refused by `check_predicate`.
             Expr::Call { name, .. } => (fns.get(name.as_str()).copied())

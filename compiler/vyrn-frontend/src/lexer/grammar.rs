@@ -386,6 +386,7 @@ pub const CONTEXTUAL: &[&str] = &[
     "read",
     "modify",
     "consume",
+    "decreases",
     "effects",
     "intro",
     "exact",

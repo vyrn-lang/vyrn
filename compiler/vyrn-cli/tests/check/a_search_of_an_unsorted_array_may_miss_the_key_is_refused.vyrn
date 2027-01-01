@@ -6,7 +6,7 @@ type Unsorted = {}
 type Found = At | Missing | Unsorted
 fn rises(xs: Array<Int64>) -> Bool where value ==> all(k in 1..xs.length, xs[k - 1] <= xs[k]) {
     let mut i = 1
-    while i < xs.length where 1 <= i && all(k in 1..i, xs[k - 1] <= xs[k]) && decreases(xs.length - i) {
+    while i < xs.length where 1 <= i && all(k in 1..i, xs[k - 1] <= xs[k]) decreases xs.length - i {
         if xs[i] < xs[i - 1] {
             return false
         }
@@ -17,7 +17,7 @@ fn rises(xs: Array<Int64>) -> Bool where value ==> all(k in 1..xs.length, xs[k -
 fn search(xs: Array<Int64>, key: Int64) -> Found where value == Missing ==> all(k in 0..xs.length, xs[k] != key) {
     let mut lo = 0
     let mut hi = xs.length
-    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, xs[k] < key) && all(k in hi..xs.length, xs[k] > key) && decreases(hi - lo) {
+    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, xs[k] < key) && all(k in hi..xs.length, xs[k] > key) decreases hi - lo {
         let mid = lo + (hi - lo) / 2
         if xs[mid] < key {
             lo = mid + 1

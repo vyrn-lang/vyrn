@@ -8516,7 +8516,7 @@ fn decreases(n: Int64) -> Int64 { return old(n) }
 fn add(xs: modify Array<Int64>) -> Unit where xs.length == old(xs.length) + 1 { xs.push(old(1)) }
 fn down(n: Int64 where value >= 0) -> Int64 {
     let mut k = n
-    while k > 0 where k >= 0 && decreases(k) { k = k / 2 }
+    while k > 0 where k >= 0 decreases k { k = k / 2 }
     return decreases(k)
 }
 fn main() -> Int64 { return down(4) }

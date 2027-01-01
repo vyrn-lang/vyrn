@@ -493,7 +493,7 @@ fn a_caller_moves_by_the_case_the_call_leaves() {
 }
 fn drain(xs: modify Array<Int64>) -> Int64 {
     let mut n = 0
-    while xs.length > 0 where decreases(xs.length) {
+    while xs.length > 0 decreases xs.length {
         take(xs)
         n = n + 1
     }
@@ -8951,7 +8951,7 @@ fn a_loop_measure_makes_a_kernel() {
         let why = vyrn().args(["why", "--cost"]).arg(&file).output().unwrap();
         norm(&why.stdout)
     };
-    let measured = cost(" where k >= 0 && decreases(k)");
+    let measured = cost(" where k >= 0 decreases k");
     assert!(
         measured.contains(
             "  halve: trap-free: yes, the logic kernel proves its 6 removed checks; kernel: yes, emulated Int64

@@ -9,10 +9,16 @@ import { Asc, sort, sorted } from "std/order"
 /// starts falls where it ends. The loop's rule states what each turn leaves
 /// behind: all before `lo` is below `key` and all from `hi` on is above it.
 fn search(xs: Array<Int64> where sorted<Asc<Int64>>(value), key: Int64) -> Option<Int64>
-where (value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key) && (value == None ==> all(k in 0..xs.length, xs[k] != key)) {
+        where value == Some(i) ==> 0 <= i && i < xs.length && xs[i] == key
+        where value == None ==> all(k in 0..xs.length, xs[k] != key) {
     let mut lo = 0
     let mut hi = xs.length
-    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, xs[k] < key) && all(k in hi..xs.length, xs[k] > key) && decreases(hi - lo) {
+    while lo < hi
+            where 0 <= lo <= hi
+            where hi <= xs.length
+            where all(k in 0..lo, xs[k] < key)
+            where all(k in hi..xs.length, xs[k] > key)
+            decreases hi - lo {
         let mid = lo + (hi - lo) / 2
         if xs[mid] < key {
             lo = mid + 1

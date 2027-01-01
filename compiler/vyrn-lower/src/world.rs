@@ -759,7 +759,7 @@ impl World {
             // The lengths a type's own rule states equal hold of each value
             // the walk reads, so its proofs state them too.
             for (name, decl) in self.ownership.proto.types() {
-                let rule = decl.predicate.as_ref();
+                let rule = decl.predicate.as_deref();
                 let pairs = rule.map(vyrn_frontend::types::predicate_equal_lengths);
                 for (a, b) in pairs.into_iter().flatten() {
                     kept.of

@@ -568,7 +568,7 @@ pub fn annotated_lit(
 /// each with its spelling, parents before children, node 0 the root.
 fn shape_nodes(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> Vec<(Expr, String)> {
     let mut nodes = Vec::new();
-    let pred = t.predicate.as_ref().map(crate::checker::pred_summary);
+    let pred = t.predicate.as_deref().map(crate::checker::pred_summary);
     push_node(&t.base, pred, &t.member_docs, types, &mut nodes);
     nodes
 }
@@ -590,7 +590,7 @@ fn push_node(
     nodes: &mut Vec<(Expr, String)>,
 ) -> (i64, String) {
     if let Some(d) = synthetic_decl(ty, |n| types.get(n)) {
-        let pred = d.predicate.as_ref().map(crate::checker::pred_summary);
+        let pred = d.predicate.as_deref().map(crate::checker::pred_summary);
         return push_node(&d.base, pred, docs, types, nodes);
     }
     let fields = |fs: &[Field]| {
@@ -1102,12 +1102,14 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
     }
     // A cross-field `where` stays on the declaration, and so does a limit of its
     // parameters: dropping one would lose it on re-emission.
-    let clause: Vec<String> = (t.limit.iter().chain(&t.predicate))
-        .map(crate::checker::pred_summary)
-        .collect();
-    if !clause.is_empty() {
+    if let Some(limit) = &t.limit {
         out.push_str(" where ");
-        out.push_str(&clause.join(" && "));
+        out.push_str(&crate::checker::pred_summary(limit));
+    }
+    for rule in t.predicate.iter().flat_map(Rules::each) {
+        out.push_str(" where ");
+        out.extend(rule.name.iter().flat_map(|n| [*n, ": "]));
+        out.push_str(&crate::checker::pred_summary(rule.holds));
     }
     out
 }

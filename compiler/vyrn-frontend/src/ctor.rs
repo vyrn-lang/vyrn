@@ -21,6 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::ast::Rules;
 use crate::ast::{
     Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
     ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
@@ -123,7 +124,7 @@ fn predicate_fn(decl: &TypeDecl) -> Function {
             .collect(),
         Type::Bool,
         vec![Stmt::ret(
-            decl.predicate.clone().expect("predicate present"),
+            decl.predicate.clone().expect("predicate present").whole(),
             0,
         )],
     )
@@ -194,7 +195,7 @@ pub(crate) fn refinement(
         doc: None,
         type_params: Vec::new(),
         base,
-        predicate,
+        predicate: predicate.map(Rules::from),
         members,
         annotations: Vec::new(),
         member_docs: Vec::new(),
@@ -223,6 +224,7 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
         Type::Named(n) => types.decl(n).and_then(|d| d.predicate.clone()),
         _ => None,
     };
+    let rule = |m: &Type| rule(m).map(Rules::whole);
     let predicate = members
         .iter()
         .filter_map(rule)
@@ -420,7 +422,10 @@ pub fn record_forms(program: &mut Program, at: usize) {
         record_block(b, &mut HashSet::new(), &mut forms);
     }
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
-    for e in bare.chain(rules.iter_mut().flatten()).filter(|_| whole) {
+    for e in bare
+        .chain(rules.iter_mut().flatten().map(|r| &mut **r))
+        .filter(|_| whole)
+    {
         record_expr(e, &HashSet::new(), &mut forms);
     }
     for (d, rule) in decls.iter_mut().zip(rules) {
@@ -2184,7 +2189,11 @@ fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Fu
     });
     params[0].ty = base.clone();
     let own = Type::App(Head::Decl(d.name.clone().into()), args.into());
-    let holds = d.predicate.clone().expect("a value type with a rule");
+    let holds = d
+        .predicate
+        .clone()
+        .expect("a value type with a rule")
+        .whole();
     let value = || Expr::var("value", line);
     let (ret, stmts) = match fallible {
         false => {
@@ -2322,7 +2331,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     // A base the argument's type fixes is unknown before the check, so the
     // `let` takes its value's type, which the rule's calls then type
     // (`Checker::value_calls`).
-    let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Expr>, line: usize| {
+    let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Rules>, line: usize| {
         let Some(t) = ty else { return };
         if erase_site(t, clause, line, Roots::Let, &kinds, &mut refused) && clause.is_some() {
             *ty = None;
@@ -2376,7 +2385,7 @@ fn erased_base(d: &TypeDecl, args: &[Arg], solved: &HashMap<String, crate::types
 /// argument's type fixes.
 fn erase_site(
     ty: &mut Type,
-    clause: &mut Option<Expr>,
+    clause: &mut Option<Rules>,
     line: usize,
     roots: Roots<'_>,
     kinds: &Kinds,
@@ -2403,18 +2412,7 @@ fn erase_site(
         open |= matches!(t, Type::Param(n) if !d.type_params.iter().any(|tp| tp.name == *n));
     });
     *ty = base;
-    if let Some(rule) = rule {
-        *clause = Some(match clause.take() {
-            Some(c) => Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(rule),
-                rhs: Box::new(c),
-                line,
-                id: Id::NEW,
-            },
-            None => rule,
-        });
-    }
+    *clause = Rules::join(rule, clause.take());
     open
 }
 
@@ -2426,7 +2424,7 @@ fn erase_site(
 /// ([`crate::core::check::PAYLOAD`]), and no build checks it.
 fn payload_site(
     ty: &mut Type,
-    clause: &mut Option<Expr>,
+    clause: &mut Option<Rules>,
     line: usize,
     roots: Roots<'_>,
     kinds: &Kinds,
@@ -2506,16 +2504,7 @@ fn payload_site(
                     *e = crate::core::check::payload_read_of(&c, i, n, line);
                 }
             });
-            *clause = Some(match clause.take() {
-                Some(c) => Expr::Binary {
-                    op: BinOp::And,
-                    lhs: Box::new(rule),
-                    rhs: Box::new(c),
-                    line,
-                    id: Id::NEW,
-                },
-                None => rule,
-            });
+            *clause = Rules::join(Some(rule), clause.take());
         }
     }
 }
@@ -2560,16 +2549,7 @@ fn erase_fields(d: &mut TypeDecl, kinds: &Kinds, refused: &mut Vec<(usize, Rule)
             }
         });
         d.proved = true;
-        d.predicate = Some(match d.predicate.take() {
-            Some(p) => Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(p),
-                rhs: Box::new(rule),
-                line: d.line,
-                id: Id::NEW,
-            },
-            None => rule,
-        });
+        d.predicate = Rules::join(d.predicate.take(), Some(rule));
     }
     d.base = Type::Record(fields);
 }
@@ -2683,7 +2663,7 @@ fn value_site(
     line: usize,
     roots: Roots<'_>,
     kinds: &Kinds,
-) -> Result<(Type, Option<Expr>), Rule> {
+) -> Result<(Type, Option<Rules>), Rule> {
     let decls = &kinds.decls;
     let ty = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let name = crate::rules::DeclName(&d.name);
@@ -3008,7 +2988,7 @@ struct Sites<'f> {
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
     /// Each annotated `let`'s type and clause, with its line, before `ty`
     /// walks the type.
-    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
+    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Rules>, usize)>,
 }
 
 impl Sites<'_> {
@@ -3130,7 +3110,7 @@ fn written_sites<'f>(
     program: &mut Program,
     f: &'f mut dyn FnMut(&mut Type, usize),
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
-    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
+    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Rules>, usize)>,
 ) {
     let mut sites = Sites {
         ty: f,

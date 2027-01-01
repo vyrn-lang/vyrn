@@ -390,6 +390,9 @@ rules! {
     ClauseBoundNotParam { name, tp }
         "`{name}`'s clause names a bound on `{tp}`, which is no type parameter of \
         `{name}`: a clause's bound is met or not at each call, by the type there";
+    ClauseGuardsDiffer { name }
+        "the `where` clauses of `{name}` hold under different bounds, and one function has \
+        one: write the same `K: Bound =>` on each, or move a rule to a function of its own";
     ClauseBoundUnknown { name, b }
         "`{name}`'s clause holds where a type meets `{b}`, and `{b}` is no \
         protocol, so no type meets it";
@@ -1120,8 +1123,11 @@ rules! {
         "`old(e)` is the value of `e` where a call starts, so only a result clause \
         names it, and a loop's rule where a call takes `old(xs)` of a `modify` parameter";
     MeasureForm { line }
-        "the loop on line {line} states at most one measure, `decreases(m)` with `m` an \
-        `Int64` sum of its names and integer literals";
+        "the loop on line {line} counts down something other than a number: `decreases m` \
+        takes an `Int64` sum of its names and integer literals";
+    MeasureInside {}
+        "`decreases(m)` inside a `where` is now a clause of its own, after the rules: \
+        `while k > 0 where k >= 0 decreases k`";
     MeasureStart { line, m, why }
         "the measure of the loop on line {line}, `{m}`, may be negative where the loop \
         turns: {why}";
