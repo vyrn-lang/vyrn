@@ -23,7 +23,7 @@ for _ in range(5):
 print("time: program, clang's ms with every check, against it: " + ", ".join(kinds[1:]))
 logs = dict.fromkeys(kinds[1:], 0)
 for p in programs:
-    line = f"time: {p:13} {best[p, 'clang'] * 1000:5.0f}"
+    line = f"time: {p:13} {best[p, 'clang'] * 1000:6.1f}"
     for k in logs:
         by = best[p, k] / best[p, "clang"]
         logs[k] += math.log(by)

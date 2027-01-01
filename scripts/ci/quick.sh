@@ -70,7 +70,7 @@ sed 's#https://127.0.0.1:1#https://example.com#' compiler/vyrn-cli/tests/fetch/t
 echo
 grep -q "^body: " "$out/tls.out" || { echo "failed: a page over TLS"; bad=1; }
 
-# The processor time of 14 programs: what Vyrn writes against what clang does, both with
+# The processor time of 14 programs and of one that only starts: what Vyrn writes against what clang does, both with
 # every check, then Vyrn's with 64-bit addresses, and clang's without the checks that proofs
 # remove.
 (cd compiler && "$real" update --locked > /dev/null 2>&1) || true
@@ -80,7 +80,7 @@ export VYRN_WASM2C VYRN_SIMDE
 # The standard library whose addresses have 64 bits.
 cp -R std "$out/std64"
 sed 's/^export type Addr = .*/export type Addr = Int64/; s/^export type UAddr = .*/export type UAddr = UInt64/' std/mem.vyrn > "$out/std64/mem.vyrn"
-timed="nbody=1000000 spectralnorm=1000 fannkuch=10 binarytrees=15 mandelbrot=1200 fasta=500000 matmul=300 sorting=3 wordcount=10 huffman=8 lrucache=400 graphsearch=5 calculator=8 pidigits=1200"
+timed="aliascontext=0 nbody=1000000 spectralnorm=1000 fannkuch=10 binarytrees=15 mandelbrot=1200 fasta=500000 matmul=300 sorting=3 wordcount=10 huffman=8 lrucache=400 graphsearch=5 calculator=8 pidigits=1200"
 all3() {
   set -- "${1%=*}" "${1#*=}"
   sed -E "s/^let (order|steps) = .*/let \1 = $2/" "$root/examples/$1.vyrn" > "$out/$1.vyrn"
