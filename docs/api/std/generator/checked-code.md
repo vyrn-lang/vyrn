@@ -48,11 +48,20 @@ type Kind = IntKind | Float32Kind | BoolKind
 ## Value
 
 ```vyrn
-type Value = { kind: Kind, once: Bool }
+type Value = { kind: Kind, once: Bool, many: Option<Int64> }
 ```
 
-What a function computes in: a number per value. One that is `once` is made by one row,
-and read only by later rows of the same block or of a block inside it.
+What a function computes in. A value is a number of `kind`, or as many of them side by side as
+`many` says, which a fixed array is. One that is `once` is made by one row, and read only by
+later rows of the same block or of a block inside it. A value with a `many` never is.
+
+## Answer
+
+```vyrn
+type Answer = { kind: Kind, many: Option<Int64> }
+```
+
+A result of a function, which is a number or `many` of them as a `Value` is.
 
 ## ByValue
 
@@ -261,7 +270,8 @@ type UnaryOp = Negate | Not | Leading | Trailing | Ones | Root
 type Const = { to: Int64, bits: Int64 }
 ```
 
-Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits.
+Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits. Each
+number of a `many` is that.
 
 ## Unary
 
@@ -333,7 +343,23 @@ join a value to it at the same time. The element is one integer.
 type Set = { to: Int64, a: Int64 }
 ```
 
-Sets `to`, which is not `once`, to what `a` holds.
+Sets `to`, which is not `once`, to what `a` holds, each number of it.
+
+## Nth
+
+```vyrn
+type Nth = { to: Int64, of: Int64, at: Int64 }
+```
+
+Makes `to` number `at`, an `Int64` inside it, of the `many` that value `of` holds.
+
+## SetNth
+
+```vyrn
+type SetNth = { of: Int64, at: Int64, value: Int64 }
+```
+
+Sets number `at` of value `of` to `value`.
 
 ## Call
 
@@ -390,7 +416,7 @@ if there is one, in decimal, and then `rest`.
 ## Action
 
 ```vyrn
-type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
+type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Nth | SetNth | Call | If | Cycle | Leave | Again | Return | Fail
 ```
 
 ## Row
@@ -405,7 +431,7 @@ are the last row of their block, and so is an `If` or a `Cycle` no path leaves a
 ## Func
 
 ```vyrn
-type Func = { name: String, file: String, results: Array<Kind>, params: Array<Param>, values: Array<Value>, rows: Array<Row> }
+type Func = { name: String, file: String, results: Array<Answer>, params: Array<Param>, values: Array<Value>, rows: Array<Row> }
 ```
 
 One function. It has no result, one, or the parts of a record. `file` is `std/math.vyrn` for

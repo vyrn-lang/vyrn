@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{FnId, Program, Type, TypeDecl};
+use vyrn_frontend::ast::{FnId, Intrinsic, Program, Type, TypeDecl};
 use vyrn_frontend::core::check::Invariant;
 use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St, Val};
 use vyrn_frontend::effects::{atom, Effect, Effects};
@@ -852,18 +852,72 @@ pub fn cell_of(name: &str) -> Option<usize> {
     }
 }
 
-/// [`leaves`] of a `ty` in memory, where a union is its case and then its words, each an `Int64`.
-/// One with a payload in a box of its own is one leaf.
+/// The field of a fixed array that is its element `k`, in a path of [`cells`].
+pub fn item(k: usize) -> String {
+    format!("[{k}]")
+}
+
+/// The element of a fixed array that the field `name` of it is.
+pub fn item_of(name: &str) -> Option<usize> {
+    name.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
+}
+
+/// The element type and the length of the fixed array `ty`.
+pub fn fixed(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Option<(Type, usize)> {
+    match vyrn_frontend::types::resolve(ty, types).as_inline() {
+        Some((Intrinsic::ArrayN, e, n)) => Some((e.clone(), n)),
+        _ => None,
+    }
+}
+
+/// [`leaves`] of a `ty` in memory, where a union is its case and then its words, each an `Int64`,
+/// and a fixed array is its elements. A union with a payload in a box of its own is one leaf.
 pub fn cells(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
-    (leaves(ty, types).into_iter())
-        .flat_map(|(path, leaf)| match words(&leaf, types) {
-            None => vec![(path, leaf)],
-            Some(n) => std::iter::once(CASE.to_string())
-                .chain((0..n).map(word))
-                .map(|f| ([&path[..], &[f]].concat(), Type::Int))
-                .collect(),
-        })
-        .collect()
+    cells_to(ty, types, usize::MAX)
+}
+
+/// [`cells`] with a fixed array as one: what a device takes of a value the program holds, where
+/// an array is bound.
+pub fn captured(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
+    let inside = |(path, leaf): (Vec<String>, Type)| match fixed(&leaf, types) {
+        Some(_) => vec![(path, leaf)],
+        None => (cells(&leaf, types).into_iter())
+            .map(|(below, t)| ([&path[..], &below].concat(), t))
+            .collect(),
+    };
+    leaves(ty, types).into_iter().flat_map(inside).collect()
+}
+
+/// [`cells`] with the first `most` elements of each fixed array.
+fn cells_to(
+    ty: &Type,
+    types: &dyn vyrn_frontend::types::Decls,
+    most: usize,
+) -> Vec<(Vec<String>, Type)> {
+    let mut out = Vec::new();
+    for (path, leaf) in leaves(ty, types) {
+        let below = |f: String| [&path[..], &[f]].concat();
+        if let Some((elem, n)) = fixed(&leaf, types) {
+            let inside = cells_to(&elem, types, most);
+            for k in 0..n.min(most) {
+                let path = below(item(k));
+                out.extend(
+                    inside
+                        .iter()
+                        .map(|(p, t)| ([&path[..], p].concat(), t.clone())),
+                );
+            }
+            continue;
+        }
+        match words(&leaf, types) {
+            None => out.push((path, leaf)),
+            Some(n) => {
+                let all = std::iter::once(CASE.to_string()).chain((0..n).map(word));
+                out.extend(all.map(|f| (below(f), Type::Int)));
+            }
+        }
+    }
+    out
 }
 
 /// How many words the payloads of the union `ty` take; `None` where it is none, or one of
@@ -902,7 +956,8 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
     };
     // A record of numbers alone: an element, or a result.
     let numbers = |t: &Type| {
-        (cells(t, decls).iter()).try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&scalar(leaf)?)))
+        (cells_to(t, decls, 1).iter())
+            .try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&scalar(leaf)?)))
     };
     let mut form = Form::Native;
     for (i, info) in b.names.iter().enumerate() {
@@ -911,7 +966,7 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
             !matches!(&info.borrow_kind, Some(BorrowKind::Param { cap, .. }) if *cap != "read");
         // An array is a borrow or a parameter, alone or in a record.
         let lent = info.borrow || b.params.iter().any(|p| p.index() == i);
-        let kind = cells(&ty, decls)
+        let kind = cells_to(&ty, decls, 1)
             .iter()
             .try_fold(Form::Native, |f, (_, leaf)| {
                 let leaf = resolve(leaf);

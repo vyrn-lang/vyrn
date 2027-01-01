@@ -358,12 +358,15 @@ a lambda:
 
 ## Open
 
-- An array of fixed size in a kernel, and a union whose payload has a box of its own, such as
-  an `Option` of a record that is not two `Int64`. A kernel holds integers, `Bool`, `Float32`,
-  records and unions of them and `read` arrays of these, and `vyrn check` refuses any other
-  function by its calls and line. In memory a union is the number of its case and then its
+- A union in a kernel whose payload has a box of its own, such as an `Option` of a record that
+  is not two `Int64`. A kernel holds integers, `Bool`, `Float32`, records, unions and fixed
+  arrays of them and `read` arrays of these, and `vyrn check` refuses any other function by its
+  calls and line. In memory a union is the number of its case and then its
   words, as on the CPU. In a kernel it is that number and the payloads of each case, so a
-  `match` reads its own and converts nothing.
+  `match` reads its own and converts nothing. A fixed array of records is one array for each
+  number in the record, and one of fixed arrays is flat. An index the program computes into a
+  fixed array that stands in an element of a device's array compares itself with each place, so
+  copy such an array first if it is long.
 
 ## Not built
 

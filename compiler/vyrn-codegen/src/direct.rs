@@ -5961,10 +5961,16 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     fn field_of(&self, ty: &Type, field: &str, line: usize) -> Result<(u32, Type), String> {
-        // The case of a union and its words, as a caller that copies it cell by cell names them
+        // The case of a union and its words, and an element of a fixed array, as a caller that
+        // copies a value cell by cell names them
         // (`vyrn_lower::verdict::cells`).
         if let Some(cell) = vyrn_lower::verdict::cell_of(field) {
             return Ok((8 * cell as u32, Type::Int));
+        }
+        if let Some(k) = vyrn_lower::verdict::item_of(field) {
+            let (elem, _) = vyrn_lower::verdict::fixed(ty, self.cx.types)
+                .ok_or_else(|| defect(&format!("an element of `{ty}`"), line))?;
+            return Ok((k as u32 * self.stride(&elem, line)?, elem));
         }
         let fs = self
             .cx
@@ -15709,7 +15715,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let mut captures = Vec::new();
         for (v, _) in args.get(4..).unwrap_or_default() {
             let ty = cx.sub(&self.core_ty(v, &Type::Int)).into_owned();
-            for (path, leaf) in vyrn_lower::verdict::cells(&ty, cx.types) {
+            for (path, leaf) in vyrn_lower::verdict::captured(&ty, cx.types) {
                 captures.push((v, path, leaf));
             }
         }

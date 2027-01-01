@@ -93,7 +93,7 @@ The compiler checks each function that is passed to a device:
 | Allowed | A compile error |
 | --- | --- |
 | integers, `Bool`, `Float32` | `Float64` |
-| records and unions of these, such as `Option<Int64>` | a record or a union with a `String` or an array in it, an `Option` of a record |
+| records, unions and fixed arrays of these, such as `Option<Int64>` and `Array<Float32, 4>` | a record or a union with a `String` or an array in it, an `Option` of a record |
 | reading an array of these | building a string or an array |
 | `for turn in 0..200` | a `while` loop the compiler cannot prove to end |
 

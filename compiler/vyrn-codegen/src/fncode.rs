@@ -34,6 +34,38 @@ pub enum Kind {
     Int(Num),
     Float32,
     Bool,
+    /// So many of one kind, which a fixed array holds.
+    Many(Item, u32),
+}
+
+/// What one number of a [`Kind::Many`] is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Item {
+    Int(Num),
+    Float32,
+    Bool,
+}
+
+impl Kind {
+    /// So many of it. A fixed array of fixed arrays is one row of numbers.
+    fn many(self, n: u32) -> Kind {
+        match self {
+            Kind::Int(k) => Kind::Many(Item::Int(k), n),
+            Kind::Float32 => Kind::Many(Item::Float32, n),
+            Kind::Bool => Kind::Many(Item::Bool, n),
+            Kind::Many(k, m) => Kind::Many(k, n * m),
+        }
+    }
+
+    /// The kind of one number of it, and how many it holds where it is a [`Kind::Many`].
+    fn one(self) -> (Kind, Option<u32>) {
+        match self {
+            Kind::Many(Item::Int(n), many) => (Kind::Int(n), Some(many)),
+            Kind::Many(Item::Float32, many) => (Kind::Float32, Some(many)),
+            Kind::Many(Item::Bool, many) => (Kind::Bool, Some(many)),
+            one => (one, None),
+        }
+    }
 }
 
 /// `Int64`, which counts elements and turns.
@@ -94,6 +126,10 @@ pub enum Step {
     Store(usize, usize, usize, usize),
     Join(BinOp, usize, usize, usize),
     Set(usize, usize),
+    /// Makes a value number `.2` of a [`Kind::Many`].
+    Nth(usize, usize, usize),
+    /// Sets number `.1` of one.
+    SetNth(usize, usize, usize),
     Call(usize, Vec<usize>, Vec<usize>),
     If(usize, Vec<Row>, Vec<Row>),
     Loop(Vec<Row>),
@@ -455,10 +491,46 @@ struct Reading {
 
 /// A scalar or an array a value holds, below the fields `path`. In a union it is a part of the
 /// payload of one case, and `case` says which: the case and the word of the union it takes.
+///
+/// A fixed array holds each leaf of its element so many times, side by side: `many` has the length
+/// of each fixed array the leaf is in, the outermost first, and `path` an [`EACH`] for it.
 struct Leaf {
     path: Vec<String>,
     ty: Type,
+    many: Vec<u32>,
     case: Option<(usize, usize)>,
+}
+
+/// The step from a fixed array to its elements in the path of a [`Leaf`].
+const EACH: &str = "[]";
+
+impl Leaf {
+    /// Number `k` of it, by the path of a cell ([`verdict::cells`]).
+    fn path_of(&self, mut k: u32) -> Vec<String> {
+        let mut path = self.path.clone();
+        let each = path.iter_mut().filter(|f| *f == EACH);
+        let at: Vec<_> = (self.many.iter().rev())
+            .map(|n| {
+                let i = k % n;
+                k /= n;
+                i
+            })
+            .collect();
+        for (f, i) in each.zip(at.into_iter().rev()) {
+            *f = verdict::item(i as usize);
+        }
+        path
+    }
+}
+
+/// The path of a [`Leaf`] that the cell at `path` is in, and the elements to it.
+fn leaf_of(path: &[String]) -> (Vec<String>, Vec<usize>) {
+    let at = path.iter().filter_map(|f| verdict::item_of(f)).collect();
+    let path = path.iter().map(|f| match verdict::item_of(f) {
+        Some(_) => EACH.to_string(),
+        None => f.clone(),
+    });
+    (path.collect(), at)
 }
 
 /// The field of a union that payload `i` of its case `name` is.
@@ -468,13 +540,31 @@ fn payload(name: &str, i: usize) -> String {
 
 /// What a place is.
 enum Spot {
-    Held(Held),
-    /// The parts below a path of fields of an element of an array.
-    Element(usize, Val, Vec<String>),
+    /// What a name holds, or the elements of it that the indices lead to, each of a fixed array
+    /// of so many.
+    Held(Held, Vec<(Val, u32)>),
+    /// The parts below a path of an element of an array.
+    Element(usize, Val, Vec<Way>),
+}
+
+/// A step into an element of an array.
+enum Way {
+    Field(String),
+    /// An element of a fixed array of so many.
+    At(Val, u32),
+}
+
+/// A place whose indices are computed.
+enum Site {
+    /// Values of the function, or the elements of each from number `.1` of them on, as many as it
+    /// has.
+    Held(Vec<usize>, Option<usize>),
+    /// The parts of an element of an array: each step is a field, or an element of so many.
+    Element(usize, usize, Vec<Result<String, (usize, u32)>>),
 }
 
 /// What a name of a body is.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Held {
     Value(usize),
     /// The array it borrows, by its number in the function.
@@ -576,6 +666,24 @@ impl<'p> Writer<'p> {
         }
     }
 
+    /// The kind of `leaf`.
+    fn kind_of(&self, leaf: &Leaf) -> Result<Kind, String> {
+        let one = self.kind(&leaf.ty)?;
+        match leaf.many.is_empty() {
+            true => Ok(one),
+            false => match leaf.many.iter().try_fold(1u32, |n, m| n.checked_mul(*m)) {
+                Some(0) | None => Err("a fixed array of a length no kernel holds".into()),
+                Some(n) => Ok(one.many(n)),
+            },
+        }
+    }
+
+    /// The element type and the length of the fixed array `ty`.
+    fn fixed(&self, ty: &Type) -> Option<(Type, u32)> {
+        let (elem, n) = verdict::fixed(ty, self.world.ownership.proto.types())?;
+        Some((elem, u32::try_from(n).ok()?))
+    }
+
     /// The sentence that refuses `body` for `why`, met where [`Writer::path`] stands.
     fn refusal(&self, body: &Body, why: &str) -> String {
         let speech = body.speech();
@@ -656,6 +764,15 @@ impl<'p> Writer<'p> {
         out: &mut Vec<Part>,
     ) -> Result<(), String> {
         let types = self.world.ownership.proto.types();
+        if let Some((elem, n)) = verdict::fixed(ty, types) {
+            let apart = layout::shape_of(&elem, types).layout()?.size;
+            for k in 0..n {
+                path.push(verdict::item(k));
+                self.parts(&elem, path, at + k as u32 * apart, out)?;
+                path.pop();
+            }
+            return Ok(());
+        }
         let Some(fields) = vyrn_frontend::types::record_fields(ty, types) else {
             // The case of a union and its words, one after another.
             let cells = verdict::cells(ty, types);
@@ -698,11 +815,22 @@ impl<'p> Writer<'p> {
         let mut out = Vec::new();
         for (path, leaf) in verdict::leaves(ty, types) {
             let below = |f: String| [&path[..], &[f]].concat();
+            if let Some((elem, n)) = self.fixed(&leaf) {
+                let path = below(EACH.into());
+                out.extend(self.leaves(&elem).into_iter().map(|inside| Leaf {
+                    path: [&path[..], &inside.path].concat(),
+                    many: [&[n], &inside.many[..]].concat(),
+                    ..inside
+                }));
+                continue;
+            }
+            let many = Vec::new();
             let Some(cases) = self.cases(&leaf) else {
-                let case = None;
+                let (ty, case) = (leaf, None);
                 out.push(Leaf {
                     path,
-                    ty: leaf,
+                    ty,
+                    many,
                     case,
                 });
                 continue;
@@ -710,6 +838,7 @@ impl<'p> Writer<'p> {
             out.push(Leaf {
                 path: below(verdict::CASE.into()),
                 ty: Type::Int,
+                many,
                 case: None,
             });
             for (n, case) in cases.iter().enumerate() {
@@ -726,8 +855,13 @@ impl<'p> Writer<'p> {
                         if ty != Type::Unit {
                             let mut path = below(payload(&case.name, i));
                             path.extend(inside);
-                            let case = Some((n, word + k));
-                            out.push(Leaf { path, ty, case });
+                            let (many, case) = (Vec::new(), Some((n, word + k)));
+                            out.push(Leaf {
+                                path,
+                                ty,
+                                many,
+                                case,
+                            });
                         }
                     }
                     word += words;
@@ -739,7 +873,7 @@ impl<'p> Writer<'p> {
 
     /// The kind of each of the leaves of `ty`.
     fn kinds(&self, ty: &Type) -> Result<Vec<Kind>, String> {
-        self.leaves(ty).iter().map(|l| self.kind(&l.ty)).collect()
+        self.leaves(ty).iter().map(|l| self.kind_of(l)).collect()
     }
 
     /// What `body` answers.
@@ -812,7 +946,8 @@ impl<'p> Writer<'p> {
         }
         let mut arrays = Vec::new();
         for (i, p) in body.params.iter().enumerate() {
-            for Leaf { ty, .. } in self.leaves(&body.names[p.index()].ty) {
+            let ty = &body.names[p.index()].ty;
+            for (_, ty) in verdict::captured(ty, self.world.ownership.proto.types()) {
                 arrays.extend(self.element(&ty)?.map(|element| Array {
                     element,
                     written: written.get(i) == Some(&true),
@@ -867,7 +1002,7 @@ impl<'p> Writer<'p> {
             if self.text(&info.ty) {
                 continue;
             }
-            for (path, ty) in verdict::cells(&info.ty, self.world.ownership.proto.types()) {
+            for (path, ty) in verdict::captured(&info.ty, self.world.ownership.proto.types()) {
                 let mut whole = at.clone();
                 whole.1.extend(path.iter().cloned());
                 let element = self.element(&ty).map_err(|why| {
@@ -975,13 +1110,20 @@ impl<'p> Writer<'p> {
             }
             let mut held = Vec::new();
             let whole = &body.names[p.index()].ty;
-            let given = match host {
-                true => verdict::cells(whole, f.w.world.ownership.proto.types()),
-                false => (f.w.leaves(whole).into_iter())
-                    .map(|l| (l.path, l.ty))
+            let given: Vec<Leaf> = match host {
+                true => (verdict::captured(whole, f.w.world.ownership.proto.types()).into_iter())
+                    .map(|(path, ty)| Leaf {
+                        path,
+                        ty,
+                        many: Vec::new(),
+                        case: None,
+                    })
                     .collect(),
+                false => f.w.leaves(whole),
             };
-            for (path, ty) in given {
+            for leaf in given {
+                let kind = f.w.kind_of(&leaf);
+                let Leaf { path, ty, .. } = leaf;
                 if f.w.element(&ty)?.is_some() {
                     let n = next.next().ok_or("an array parameter with no array")?;
                     let Array {
@@ -991,7 +1133,7 @@ impl<'p> Writer<'p> {
                     held.push((path, Held::Array(n)));
                     continue;
                 }
-                let v = f.value(f.w.kind(&ty)?, false);
+                let v = f.value(kind?, false);
                 f.f.params.push(match modified.get(i) == Some(&true) {
                     true => Param::Place(v),
                     false => Param::Value(v),
@@ -1277,6 +1419,9 @@ impl<'b> Frame<'_, '_, 'b> {
 
     /// The length of the array `base`.
     fn length(&mut self, base: &Place) -> Result<usize, String> {
+        if let Some((_, n)) = self.place_type(base).ok().and_then(|ty| self.w.fixed(&ty)) {
+            return Ok(self.number(PLAIN, n.into()));
+        }
         let a = self.array(base).ok_or("a length of no `read` array")?;
         Ok(self.make(PLAIN, |to| Step::Length(to, a)))
     }
@@ -1285,6 +1430,16 @@ impl<'b> Frame<'_, '_, 'b> {
     fn converted(&mut self, v: usize, to: Kind) -> Result<usize, String> {
         match (self.f.values[v].0, to) {
             (from, to) if from == to => Ok(v),
+            (Kind::Many(_, n), Kind::Many(_, m)) if n == m => {
+                let all = self.value(to, false);
+                self.each(n, |f, k| {
+                    let one = f.nth(v, k);
+                    let one = f.converted(one, to.one().0)?;
+                    f.row(Step::SetNth(all, k, one));
+                    Ok(())
+                })?;
+                Ok(all)
+            }
             (Kind::Int(_), Kind::Int(_) | Kind::Float32) => {
                 Ok(self.make(to, |t| Step::Convert(t, v)))
             }
@@ -1296,6 +1451,38 @@ impl<'b> Frame<'_, '_, 'b> {
             }
             _ => Err("a conversion no kernel makes".into()),
         }
+    }
+
+    /// Number `k` of `v`.
+    fn nth(&mut self, v: usize, k: usize) -> usize {
+        let (kind, _) = self.f.values[v].0.one();
+        self.make(kind, |to| Step::Nth(to, v, k))
+    }
+
+    /// Runs `body` for each `k` below `n`.
+    fn each(
+        &mut self,
+        n: u32,
+        body: impl FnOnce(&mut Self, usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (k, zero) = (self.value(PLAIN, false), self.number(PLAIN, 0));
+        self.row(Step::Set(k, zero));
+        let (rows, ()) = self.block(|f| {
+            let n = f.number(PLAIN, n.into());
+            let goes = f.two(BinOp::Lt, Kind::Bool, k, n);
+            let leave = Row {
+                line: 0,
+                does: Step::Break,
+            };
+            f.row(Step::If(goes, Vec::new(), vec![leave]));
+            body(f, k)?;
+            let one = f.number(PLAIN, 1);
+            let next = f.two(BinOp::Add, PLAIN, k, one);
+            f.row(Step::Set(k, next));
+            Ok(())
+        })?;
+        self.row(Step::Loop(rows));
+        Ok(())
     }
 
     /// The value of the scalar name `n`.
@@ -1311,9 +1498,9 @@ impl<'b> Frame<'_, '_, 'b> {
     fn vars(&mut self, n: Name) -> Result<Vec<usize>, String> {
         if self.held[n.index()].is_none() {
             let mut held = Vec::new();
-            for Leaf { path, ty, .. } in self.w.leaves(&self.body.names[n.index()].ty) {
-                let kind = self.w.kind(&ty)?;
-                held.push((path, Held::Value(self.value(kind, false))));
+            for leaf in self.w.leaves(&self.body.names[n.index()].ty) {
+                let kind = self.w.kind_of(&leaf)?;
+                held.push((leaf.path, Held::Value(self.value(kind, false))));
             }
             self.held[n.index()] = Some(Held::of(held));
         }
@@ -1365,13 +1552,19 @@ impl<'b> Frame<'_, '_, 'b> {
             Kind::Int(n) => Ok(self.number(want, validate::wrap(lit, n.bits, n.signed))),
             Kind::Float32 => Ok(self.number(want, float(lit as f32))),
             Kind::Bool => Err("an integer literal as a `Bool`".into()),
+            Kind::Many(..) => Err("an array no row makes".into()),
         }
     }
 
     /// The values of `v` as a `want`, one for each of its leaves.
     fn vals(&mut self, v: &Val, want: &Type) -> Result<Vec<usize>, String> {
         if let Val::Name(n) = v {
-            let vs = self.vars(*n)?;
+            let vs = match &self.held[n.index()] {
+                Some(held) if held.values().is_none() => {
+                    self.lifted(&held.clone(), &self.body.names[n.index()].ty)?
+                }
+                _ => self.vars(*n)?,
+            };
             return self.fit(vs, &self.body.names[n.index()].ty, want);
         }
         match self.w.kinds(want)?.as_slice() {
@@ -1396,7 +1589,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 true => Some(i),
                 false => given.iter().position(|g| g.path == leaf.path),
             };
-            let kind = self.w.kind(&leaf.ty)?;
+            let kind = self.w.kind_of(leaf)?;
             out.push(match at.and_then(|i| vs.get(i)) {
                 Some(v) => self.converted(*v, kind)?,
                 // A payload of a case the value is not.
@@ -1450,7 +1643,7 @@ impl<'b> Frame<'_, '_, 'b> {
         let stored = vyrn_frontend::types::case_fields(from, types);
         let mut out = Vec::new();
         for leaf in wants {
-            let kind = self.w.kind(&leaf.ty)?;
+            let kind = self.w.kind_of(leaf)?;
             let held = match (leaf.case, name) {
                 (None, _) => {
                     out.push(case);
@@ -1480,27 +1673,58 @@ impl<'b> Frame<'_, '_, 'b> {
         ty: &Type,
     ) -> Result<Vec<(Vec<String>, Held)>, String> {
         let leaves = self.w.leaves(ty);
-        if leaves.iter().all(|l| l.case.is_none()) {
+        if leaves.iter().all(|l| l.case.is_none() && l.many.is_empty()) {
             return Ok(cells);
         }
         let mut out = Vec::new();
         for leaf in leaves {
-            let find = |path: &[String]| cells.iter().find(|(p, _)| p == path).map(|c| &c.1);
-            let held = match leaf.case {
-                None => find(&leaf.path).cloned(),
-                Some((_, word)) => {
-                    let union = leaf.path.iter().position(|f| f.starts_with('@'));
-                    let union = &leaf.path[..union.unwrap_or(0)];
-                    let word = find(&[union, &[verdict::word(word)]].concat()).cloned();
-                    match (word, self.w.kind(&leaf.ty)?) {
-                        (Some(Held::Value(v)), kind) => Some(Held::Value(self.of_word(v, kind)?)),
-                        _ => None,
-                    }
+            if leaf.many.is_empty() {
+                let held = self.cell(&cells, &leaf, 0)?;
+                out.push((leaf.path, held));
+                continue;
+            }
+            // One the program holds is an array of the device, whose elements stay there.
+            let whole = leaf.path.iter().position(|f| f == EACH).unwrap_or(0);
+            let whole = leaf.path[..whole].to_vec();
+            if let Some(held) = cells.iter().find(|(path, _)| *path == whole) {
+                if !out.contains(held) {
+                    out.push(held.clone());
                 }
-            };
-            out.push((leaf.path, held.ok_or("a union with a word nothing fills")?));
+                continue;
+            }
+            let kind = self.w.kind_of(&leaf)?;
+            let all = self.value(kind, false);
+            for k in 0..kind.one().1.unwrap_or(0) {
+                let Held::Value(v) = self.cell(&cells, &leaf, k)? else {
+                    return Err("a fixed array of arrays".into());
+                };
+                let k = self.number(PLAIN, k.into());
+                self.row(Step::SetNth(all, k, v));
+            }
+            out.push((leaf.path, Held::Value(all)));
         }
         Ok(out)
+    }
+
+    /// Number `k` of `leaf`, which `cells` hold as memory does.
+    fn cell(&mut self, cells: &[(Vec<String>, Held)], leaf: &Leaf, k: u32) -> Result<Held, String> {
+        let path = leaf.path_of(k);
+        let find = |path: &[String]| cells.iter().find(|(p, _)| p == path).map(|c| c.1.clone());
+        let held = match leaf.case {
+            None => find(&path),
+            Some((_, word)) => {
+                let union = path.iter().position(|f| f.starts_with('@'));
+                let union = &path[..union.unwrap_or(0)];
+                match find(&[union, &[verdict::word(word)]].concat()) {
+                    Some(Held::Value(v)) => {
+                        let kind = self.w.kind(&leaf.ty)?;
+                        Some(Held::Value(self.of_word(v, kind)?))
+                    }
+                    _ => None,
+                }
+            }
+        };
+        held.ok_or_else(|| "a part with no place in memory".into())
     }
 
     /// [`Frame::unpacked`] of values.
@@ -1517,20 +1741,21 @@ impl<'b> Frame<'_, '_, 'b> {
     /// `vs`, the leaves of a `ty`, as memory holds it.
     fn packed(&mut self, vs: Vec<usize>, ty: &Type) -> Result<Vec<usize>, String> {
         let leaves = self.w.leaves(ty);
-        let cells = verdict::cells(ty, self.w.world.ownership.proto.types());
-        if leaves.len() == cells.len() && leaves.iter().all(|l| l.case.is_none()) {
+        if leaves.iter().all(|l| l.case.is_none() && l.many.is_empty()) {
             return Ok(vs);
         }
         let mut out = Vec::new();
-        for (path, _) in cells {
+        for (path, _) in verdict::cells(ty, self.w.world.ownership.proto.types()) {
+            let (path, at) = leaf_of(&path);
             if let Some(i) = leaves.iter().position(|l| l.path == path) {
-                out.push(vs[i]);
+                out.push(self.number_of(vs[i], &leaves[i], &at));
                 continue;
             }
             let (field, union) = path.split_last().ok_or("a union with no words")?;
             let case = [union, &[verdict::CASE.to_string()]].concat();
             let case =
                 (leaves.iter().position(|l| l.path == case)).ok_or("a union with no case")?;
+            let case = self.number_of(vs[case], &leaves[case], &at);
             // The word is the payload of the case the value is.
             let word = self.number(PLAIN, 0);
             let held = self.value(PLAIN, false);
@@ -1541,9 +1766,10 @@ impl<'b> Frame<'_, '_, 'b> {
                     continue;
                 }
                 let n = self.number(PLAIN, n as i64);
-                let is = self.two(BinOp::Eq, Kind::Bool, vs[case], n);
+                let is = self.two(BinOp::Eq, Kind::Bool, case, n);
                 let (rows, ()) = self.block(|f| {
-                    let v = f.to_word(*v)?;
+                    let v = f.number_of(*v, leaf, &at);
+                    let v = f.to_word(v)?;
                     f.row(Step::Set(held, v));
                     Ok(())
                 })?;
@@ -1552,6 +1778,16 @@ impl<'b> Frame<'_, '_, 'b> {
             out.push(held);
         }
         Ok(out)
+    }
+
+    /// The number of `v`, which is `leaf`, at the elements `at` of its fixed arrays.
+    fn number_of(&mut self, v: usize, leaf: &Leaf, at: &[usize]) -> usize {
+        if leaf.many.is_empty() {
+            return v;
+        }
+        let flat = (leaf.many.iter().zip(at)).fold(0, |k, (n, i)| k * *n as usize + i);
+        let k = self.number(PLAIN, flat as i64);
+        self.nth(v, k)
     }
 
     /// The `kind` a word of a union holds.
@@ -1566,6 +1802,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 let bits = self.converted(v, BITS)?;
                 Ok(self.make(kind, |to| Step::Bits(to, bits)))
             }
+            Kind::Many(..) => Err("a fixed array in a word".into()),
         }
     }
 
@@ -1588,6 +1825,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 let bits = self.make(BITS, |to| Step::Bits(to, v));
                 self.converted(bits, PLAIN)
             }
+            Kind::Many(..) => Err("a fixed array in a word".into()),
         }
     }
 
@@ -1622,18 +1860,27 @@ impl<'b> Frame<'_, '_, 'b> {
     /// What `place` is; `None` where it is neither what a name holds nor an element's.
     fn spot(&self, place: &Place) -> Option<Spot> {
         match place {
-            Place::Name(n) => self.held[n.index()].clone().map(Spot::Held),
+            Place::Name(n) => (self.held[n.index()].clone()).map(|h| Spot::Held(h, Vec::new())),
             Place::Field(base, f) => match self.spot(base)? {
-                Spot::Held(held) => held.field(f).map(Spot::Held),
-                Spot::Element(a, at, mut path) => {
-                    path.push(f.clone());
-                    Some(Spot::Element(a, at, path))
+                Spot::Held(held, at) => held.field(f).map(|held| Spot::Held(held, at)),
+                Spot::Element(a, at, mut way) => {
+                    way.push(Way::Field(f.clone()));
+                    Some(Spot::Element(a, at, way))
                 }
             },
-            Place::Elem(base, at) => {
-                let a = self.array(base)?;
-                Some(Spot::Element(a, at.clone(), Vec::new()))
-            }
+            Place::Elem(base, i) => match self.spot(base)? {
+                Spot::Held(Held::Array(a), _) => Some(Spot::Element(a, i.clone(), Vec::new())),
+                Spot::Held(held, mut at) => {
+                    let (_, n) = self.w.fixed(&self.place_type(base).ok()?)?;
+                    at.push((i.clone(), n));
+                    held.field(EACH).map(|held| Spot::Held(held, at))
+                }
+                Spot::Element(a, at, mut way) => {
+                    let (_, n) = self.w.fixed(&self.place_type(base).ok()?)?;
+                    way.push(Way::At(i.clone(), n));
+                    Some(Spot::Element(a, at, way))
+                }
+            },
             _ => None,
         }
     }
@@ -1641,15 +1888,9 @@ impl<'b> Frame<'_, '_, 'b> {
     /// What `place` is, where a row bound it whole.
     fn whole(&self, place: &Place) -> Option<Held> {
         match self.spot(place)? {
-            Spot::Held(held) => Some(held),
-            Spot::Element(..) => None,
+            Spot::Held(held, at) if at.is_empty() => Some(held),
+            _ => None,
         }
-    }
-
-    /// The numbers of the parts below `path` of an element of array `a`.
-    fn below(&self, a: usize, path: &[String]) -> Vec<usize> {
-        let parts = self.arrays[a].element.parts.iter().enumerate();
-        (parts.filter(|(_, p)| p.path.starts_with(path)).map(|p| p.0)).collect()
     }
 
     /// The array `place` names, if it names one.
@@ -1660,18 +1901,87 @@ impl<'b> Frame<'_, '_, 'b> {
         }
     }
 
+    /// `place` with its indices computed; `None` where [`Frame::spot`] is.
+    fn site(&mut self, place: &Place) -> Result<Option<Site>, String> {
+        Ok(Some(match self.spot(place) {
+            None => return Ok(None),
+            Some(Spot::Held(held, at)) => {
+                let vs = match held.values() {
+                    Some(vs) => vs,
+                    None => self.lifted(&held, &self.place_type(place)?)?,
+                };
+                let mut from = None;
+                for (i, n) in at {
+                    let i = self.val(&i, PLAIN)?;
+                    from = Some(match from {
+                        None => i,
+                        Some(from) => {
+                            let n = self.number(PLAIN, n.into());
+                            let from = self.two(BinOp::Mul, PLAIN, from, n);
+                            self.two(BinOp::Add, PLAIN, from, i)
+                        }
+                    });
+                }
+                Site::Held(vs, from)
+            }
+            Some(Spot::Element(a, at, way)) => {
+                let at = self.val(&at, PLAIN)?;
+                let mut steps = Vec::new();
+                for step in way {
+                    steps.push(match step {
+                        Way::Field(f) => Ok(f),
+                        Way::At(Val::Lit(Lit::Int(k)), _) => Ok(verdict::item(k as usize)),
+                        Way::At(i, n) => Err((self.val(&i, PLAIN)?, n)),
+                    });
+                }
+                Site::Element(a, at, steps)
+            }
+        }))
+    }
+
+    /// `held`, a `ty`, by its [`Writer::leaves`]: each fixed array the program holds is read whole.
+    fn settled(&mut self, held: &Held, ty: &Type) -> Result<Held, String> {
+        let mut out = Vec::new();
+        for (path, leaf) in verdict::leaves(ty, self.w.world.ownership.proto.types()) {
+            let held = path.iter().try_fold(held.clone(), |h, f| h.field(f));
+            let held = held.ok_or("a field nothing fills")?;
+            let (a, (elem, n)) = match (held, self.w.fixed(&leaf)) {
+                (Held::Array(a), Some(fixed)) => (a, fixed),
+                (Held::Record(inside), _) => {
+                    let whole = |(p, held): (Vec<String>, _)| ([&path[..], &p].concat(), held);
+                    out.extend(inside.into_iter().map(whole));
+                    continue;
+                }
+                (held, _) => {
+                    out.push((path, held));
+                    continue;
+                }
+            };
+            let mut all = Vec::new();
+            for kind in self.w.kinds(&leaf)? {
+                all.push(self.value(kind, false));
+            }
+            self.each(n, |f, k| {
+                let one = f.get(&Site::Element(a, k, Vec::new()), &elem)?;
+                f.put(&Site::Held(all.clone(), Some(k)), &elem, one)
+            })?;
+            for (leaf, v) in self.w.leaves(&leaf).into_iter().zip(all) {
+                out.push(([&path[..], &leaf.path].concat(), Held::Value(v)));
+            }
+        }
+        Ok(Held::of(out))
+    }
+
+    /// The values of `held`, a `ty`.
+    fn lifted(&mut self, held: &Held, ty: &Type) -> Result<Vec<usize>, String> {
+        let values = self.settled(held, ty)?.values();
+        values.ok_or_else(|| "an array read as a value".into())
+    }
+
     /// The values at `place`.
     fn read(&mut self, place: &Place) -> Result<Vec<usize>, String> {
-        match (self.spot(place), place) {
-            (Some(Spot::Held(held)), _) => {
-                (held.values()).ok_or_else(|| "an array read as a value".into())
-            }
-            (Some(Spot::Element(a, at, path)), _) => {
-                let at = self.val(&at, PLAIN)?;
-                let parts = self.below(a, &path).into_iter();
-                let cells = parts.map(|part| self.load(a, at, part)).collect();
-                self.opened(cells, &self.place_type(place)?)
-            }
+        match (self.site(place)?, place) {
+            (Some(site), _) => self.get(&site, &self.place_type(place)?),
             (None, Place::Name(n)) => self.vars(*n),
             (None, Place::Elem(..)) => Err("an element of no `read` array".into()),
             // An array's one field is its length.
@@ -1679,6 +1989,141 @@ impl<'b> Frame<'_, '_, 'b> {
             (None, Place::Global(_)) => Err("a read of module state".into()),
             (None, Place::Key(..)) => Err("a read of a map".into()),
         }
+    }
+
+    /// The leaves of the `ty` at `site`.
+    fn get(&mut self, site: &Site, ty: &Type) -> Result<Vec<usize>, String> {
+        match site {
+            Site::Held(vs, None) => Ok(vs.clone()),
+            Site::Held(vs, Some(from)) => {
+                let mut out = Vec::new();
+                for (v, kind) in vs.iter().zip(self.w.kinds(ty)?) {
+                    let Some(n) = kind.one().1 else {
+                        out.push(self.nth(*v, *from));
+                        continue;
+                    };
+                    let part = self.value(kind, false);
+                    self.each(n, |f, k| {
+                        let at = f.within(*from, n, k);
+                        let one = f.nth(*v, at);
+                        f.row(Step::SetNth(part, k, one));
+                        Ok(())
+                    })?;
+                    out.push(part);
+                }
+                Ok(out)
+            }
+            Site::Element(a, at, steps) => {
+                let cells = verdict::cells(ty, self.w.world.ownership.proto.types());
+                let mut out = Vec::new();
+                if steps.iter().all(Result::is_ok) {
+                    let way: Vec<String> = steps.iter().flatten().cloned().collect();
+                    for (path, _) in cells {
+                        let part = self.part(*a, &[&way[..], &path].concat())?;
+                        out.push(self.load(*a, *at, part));
+                    }
+                } else {
+                    for (_, cell) in &cells {
+                        let kind = self.w.kind(cell)?;
+                        out.push(self.value(kind, false));
+                    }
+                    self.reach(steps, &mut Vec::new(), &mut |f, way| {
+                        for ((path, _), to) in cells.iter().zip(&out) {
+                            let part = f.part(*a, &[way, path].concat())?;
+                            let v = f.load(*a, *at, part);
+                            f.row(Step::Set(*to, v));
+                        }
+                        Ok(())
+                    })?;
+                }
+                self.opened(out, ty)
+            }
+        }
+    }
+
+    /// Stores `vs`, the leaves of a `ty`, at `site`.
+    fn put(&mut self, site: &Site, ty: &Type, vs: Vec<usize>) -> Result<(), String> {
+        match site {
+            Site::Held(to, None) => self.set(to, &vs),
+            Site::Held(to, Some(from)) => {
+                for (to, v) in to.iter().zip(vs) {
+                    let want = self.f.values[*to].0.one().0;
+                    let Some(n) = self.f.values[v].0.one().1 else {
+                        let v = self.converted(v, want)?;
+                        self.row(Step::SetNth(*to, *from, v));
+                        continue;
+                    };
+                    self.each(n, |f, k| {
+                        let at = f.within(*from, n, k);
+                        let one = f.nth(v, k);
+                        let one = f.converted(one, want)?;
+                        f.row(Step::SetNth(*to, at, one));
+                        Ok(())
+                    })?;
+                }
+                Ok(())
+            }
+            Site::Element(a, at, steps) => {
+                if !self.arrays[*a].written {
+                    return Err("a store into an array it only reads".into());
+                }
+                let cells = verdict::cells(ty, self.w.world.ownership.proto.types());
+                let vs = self.packed(vs, ty)?;
+                self.reach(steps, &mut Vec::new(), &mut |f, way| {
+                    for ((path, _), v) in cells.iter().zip(&vs) {
+                        let part = f.part(*a, &[way, path].concat())?;
+                        f.store(*a, *at, part, *v)?;
+                    }
+                    Ok(())
+                })
+            }
+        }
+    }
+
+    /// Number `k` of run `from` of `n` numbers.
+    fn within(&mut self, from: usize, n: u32, k: usize) -> usize {
+        let n = self.number(PLAIN, n.into());
+        let from = self.two(BinOp::Mul, PLAIN, from, n);
+        self.two(BinOp::Add, PLAIN, from, k)
+    }
+
+    /// Runs `act` with the path that `steps` are below `way`. A part of an element has a number,
+    /// so an index that is computed asks each.
+    #[allow(clippy::type_complexity)]
+    fn reach(
+        &mut self,
+        steps: &[Result<String, (usize, u32)>],
+        way: &mut Vec<String>,
+        act: &mut dyn FnMut(&mut Self, &[String]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some((step, rest)) = steps.split_first() else {
+            return act(self, way);
+        };
+        match step {
+            Ok(f) => {
+                way.push(f.clone());
+                self.reach(rest, way, act)?;
+                way.pop();
+            }
+            Err((i, n)) => {
+                for k in 0..*n {
+                    let at = self.number(PLAIN, k.into());
+                    let is = self.two(BinOp::Eq, Kind::Bool, *i, at);
+                    way.push(verdict::item(k as usize));
+                    let (rows, ()) = self.block(|f| f.reach(rest, way, act))?;
+                    way.pop();
+                    self.row(Step::If(is, rows, Vec::new()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The number of the part at `path` of an element of array `a`.
+    fn part(&self, a: usize, path: &[String]) -> Result<usize, String> {
+        let parts = &self.arrays[a].element.parts;
+        let at = parts.iter().position(|p| p.path == path);
+        at.ok_or_else(|| "a part its element does not have".into())
     }
 
     /// Part `part` of element `at` of array `a`.
@@ -1703,32 +2148,19 @@ impl<'b> Frame<'_, '_, 'b> {
         Ok(())
     }
 
-    /// The array, the element and the parts of `place`, which the runs write.
-    fn target(&mut self, place: &Place) -> Result<(usize, usize, Vec<usize>), String> {
-        let Some(Spot::Element(a, at, path)) = self.spot(place) else {
-            return Err("a store into no array it holds".into());
-        };
-        if !self.arrays[a].written {
-            return Err("a store into an array it only reads".into());
-        }
-        let at = self.val(&at, PLAIN)?;
-        Ok((a, at, self.below(a, &path)))
-    }
-
     /// Stores `value` in the element or field `place`.
     fn write(&mut self, place: &Place, value: &Val) -> Result<(), String> {
         let ty = self.place_type(place)?;
-        if let Some(to) = self.whole(place).and_then(|held| held.values()) {
-            let from = self.vals(value, &ty)?;
-            return self.set(&to, &from);
+        if self
+            .whole(place)
+            .is_some_and(|held| held.values().is_none())
+        {
+            return Err("a store of a whole array from outside it".into());
         }
-        let (a, at, parts) = self.target(place)?;
+        let site = self.site(place)?;
+        let site = site.ok_or("a store into no array it holds")?;
         let from = self.vals(value, &ty)?;
-        let from = self.packed(from, &ty)?;
-        for (part, v) in parts.into_iter().zip(from) {
-            self.store(a, at, part, v)?;
-        }
-        Ok(())
+        self.put(&site, &ty, from)
     }
 
     /// The values `rhs` makes, one for each leaf of its type.
@@ -1768,6 +2200,22 @@ impl<'b> Frame<'_, '_, 'b> {
         Ok(out)
     }
 
+    /// The values of the fixed array `ty` of `vs`.
+    fn items(&mut self, ty: &Type, vs: &[Val]) -> Result<Vec<usize>, String> {
+        let (elem, _) =
+            (self.w.fixed(ty)).ok_or_else(|| format!("a `{ty}`, which no kernel holds"))?;
+        let mut all = Vec::new();
+        for kind in self.w.kinds(ty)? {
+            all.push(self.value(kind, false));
+        }
+        for (k, v) in vs.iter().enumerate() {
+            let at = self.number(PLAIN, k as i64);
+            let one = self.vals(v, &elem)?;
+            self.put(&Site::Held(all.clone(), Some(at)), &elem, one)?;
+        }
+        Ok(all)
+    }
+
     /// The values of the case `name` of the union `ty`, whose payloads are `args`.
     fn case(
         &mut self,
@@ -1794,7 +2242,7 @@ impl<'b> Frame<'_, '_, 'b> {
         let mut given = given.into_iter();
         let mut out = Vec::new();
         for leaf in self.w.leaves(ty) {
-            let kind = self.w.kind(&leaf.ty)?;
+            let kind = self.w.kind_of(&leaf)?;
             out.push(match leaf.case {
                 None => self.number(PLAIN, n as i64),
                 Some((of, _)) if of == n => given.next().ok_or("a case with no payload")?,
@@ -1956,6 +2404,17 @@ impl<'b> Frame<'_, '_, 'b> {
                 Arg::Val(_) => None,
                 Arg::Place(p) => self.whole(p),
             };
+            // A fixed array of the program's goes to a function as one of its values.
+            let fixed = |leaves: Vec<Leaf>| leaves.iter().any(|l| !l.many.is_empty());
+            let whole = match whole {
+                Some(held) if held.values().is_none() && fixed(self.w.leaves(ty)) => {
+                    if *c == Capability::Modify {
+                        return Err("a call that modifies a whole array from outside it".into());
+                    }
+                    Some(self.settled(&held, ty)?)
+                }
+                whole => whole,
+            };
             if let Some(held) = whole {
                 let leaves = match held {
                     Held::Record(leaves) => leaves,
@@ -1978,14 +2437,14 @@ impl<'b> Frame<'_, '_, 'b> {
                     given.extend(self.fit(vs, &from, ty)?);
                     continue;
                 }
-                for ((_, leaf), Leaf { ty: want, .. }) in leaves.into_iter().zip(wants) {
+                for ((_, leaf), want) in leaves.into_iter().zip(wants) {
                     given.push(match leaf {
                         Held::Array(a) => {
                             arrays.push(self.arrays[a].clone());
                             a
                         }
                         Held::Value(v) if *c == Capability::Modify => v,
-                        Held::Value(v) => self.converted(v, self.w.kind(&want)?)?,
+                        Held::Value(v) => self.converted(v, self.w.kind_of(&want)?)?,
                         Held::Record(_) => return Err("a record in a leaf".into()),
                     });
                 }
@@ -2001,10 +2460,10 @@ impl<'b> Frame<'_, '_, 'b> {
                     Arg::Val(_) => return Err("a call that modifies no place".into()),
                 };
                 // A call takes a value of the function, so an element goes through some.
-                let (a, at, parts) = self.target(place)?;
+                let site = self.site(place)?;
+                let site = site.ok_or("a store into no array it holds")?;
                 let of = self.place_type(place)?;
-                let cells = parts.iter().map(|part| self.load(a, at, *part)).collect();
-                let vs = self.opened(cells, &of)?;
+                let vs = self.get(&site, &of)?;
                 let mut vars = Vec::new();
                 for v in self.fit(vs, &of, ty)? {
                     let var = self.value(self.f.values[v].0, false);
@@ -2012,7 +2471,7 @@ impl<'b> Frame<'_, '_, 'b> {
                     vars.push(var);
                 }
                 given.extend(&vars);
-                through.push((a, at, parts, vars, ty.clone(), of));
+                through.push((site, vars, ty.clone(), of));
                 continue;
             }
             match arg {
@@ -2025,13 +2484,12 @@ impl<'b> Frame<'_, '_, 'b> {
         }
         let callee = self.w.function(body, targets, &arrays, &modified, false)?;
         let results = self.w.results(body, false)?.into_iter();
-        let to: Vec<usize> = results.map(|kind| self.value(kind, true)).collect();
+        let to = results.map(|kind| self.value(kind, kind.one().1.is_none()));
+        let to: Vec<usize> = to.collect();
         self.row(Step::Call(callee, to.clone(), given));
-        for (a, at, parts, vars, ty, of) in through {
+        for (site, vars, ty, of) in through {
             let vs = self.fit(vars, &ty, &of)?;
-            for (part, v) in parts.into_iter().zip(self.packed(vs, &of)?) {
-                self.store(a, at, part, v)?;
-            }
+            self.put(&site, &of, vs)?;
         }
         Ok(to)
     }
@@ -2078,6 +2536,7 @@ impl<'b> Frame<'_, '_, 'b> {
             (Kind::Bool, _) => Err(format!("`{op:?}` on `Bool`")),
             (Kind::Float32, _) => Err(format!("`{op:?}` on a `Float32`")),
             (Kind::Int(_), _) => Err(format!("`{op:?}` on an integer")),
+            (Kind::Many(..), _) => Err(format!("`{op:?}` on a fixed array")),
         }
     }
 
@@ -2103,7 +2562,12 @@ impl<'b> Frame<'_, '_, 'b> {
                     _ => None,
                 };
                 // Only a borrow has an array. Any other name has values of its own.
-                if let Some(whole) = borrowed.filter(|held| held.values().is_none()) {
+                // A fixed array is copied where it is none.
+                let info = &self.body.names[n.index()];
+                let types = self.w.world.ownership.proto.types();
+                let fixed = |(_, t): &(_, Type)| verdict::fixed(t, types).is_some();
+                let copies = !info.borrow && verdict::leaves(&info.ty, types).iter().any(fixed);
+                if let Some(whole) = borrowed.filter(|held| !copies && held.values().is_none()) {
                     self.held[n.index()] = Some(whole);
                     return Ok(true);
                 }
@@ -2111,6 +2575,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 let from = match rhs {
                     // The literal names no type argument, and what it is bound to has them.
                     Rhs::Make(Ctor::Record(_, fields), vs) => self.record(ty, fields, vs)?,
+                    Rhs::Make(Ctor::Array, vs) => self.items(ty, vs)?,
                     Rhs::Call {
                         callee,
                         kind: Callee::Ctor,
@@ -2327,7 +2792,13 @@ impl Kind {
             ),
             Kind::Float32 => record("Float32Kind", vec![]),
             Kind::Bool => record("BoolKind", vec![]),
+            Kind::Many(..) => self.one().0.lit(),
         }
+    }
+
+    /// Its `many` beside [`Kind::lit`].
+    fn lengths(self) -> Expr {
+        maybe(self.one().1.map(|n| Expr::int(n.into())))
     }
 }
 
@@ -2410,6 +2881,13 @@ impl Step {
                 ],
             ),
             Step::Set(to, a) => record("Set", vec![("to", at(*to)), ("a", at(*a))]),
+            Step::Nth(to, a, k) => {
+                record("Nth", vec![("to", at(*to)), ("of", at(*a)), ("at", at(*k))])
+            }
+            Step::SetNth(of, k, v) => record(
+                "SetNth",
+                vec![("of", at(*of)), ("at", at(*k)), ("value", at(*v))],
+            ),
             Step::Call(callee, to, args) => record(
                 "Call",
                 vec![
@@ -2463,10 +2941,20 @@ impl Func {
                 ],
             ),
         };
+        let answer = |kind: &Kind| {
+            record(
+                "Answer",
+                vec![("kind", kind.lit()), ("many", kind.lengths())],
+            )
+        };
         let value = |(kind, once): &(Kind, bool)| {
             record(
                 "Value",
-                vec![("kind", kind.lit()), ("once", Expr::Bool(*once, Id::NEW))],
+                vec![
+                    ("kind", kind.lit()),
+                    ("once", Expr::Bool(*once, Id::NEW)),
+                    ("many", kind.lengths()),
+                ],
             )
         };
         record(
@@ -2477,7 +2965,7 @@ impl Func {
                     "file",
                     Expr::str(self.file.as_ref().map(shown).unwrap_or_default()),
                 ),
-                ("results", list(self.results.iter().map(|kind| kind.lit()))),
+                ("results", list(self.results.iter().map(answer))),
                 ("params", list(self.params.iter().map(param))),
                 ("values", list(self.values.iter().map(value))),
                 ("rows", block(&self.rows)),

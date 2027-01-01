@@ -19,7 +19,7 @@ import {
     Bits, Convert, Quotient, Layout, Equal, Fail, Float32Kind, CheckedCode, Func, If, IntKind, Join,
     Kind, LessEqual, Count, Load, Cycle, Less, Times, Unequal, Negate, Not, Leading, Ones, Trailing,
     Or, Part, Remainder, Return, Row, Set, ShiftLeft, ShiftRight, Action, Store, Minus, Translation,
-    Unary, UnaryOp, Value, Xor, Binary, refused, translation, Root,
+    Unary, UnaryOp, Value, Xor, Binary, Answer, Nth, SetNth, refused, translation, Root,
 } from "std/generator/checked-code"
 
 /// The lanes of one group, the groups in one row of a dispatch, and the buffers one kernel
@@ -27,6 +27,8 @@ import {
 fn GROUP() -> Int64 { return 64 }
 fn ROW() -> Int64 { return 65535 }
 fn MOST_BUFFERS() -> Int64 { return 16 }
+/// The parameters of a function, by the specification.
+fn MOST_PARAMS() -> Int64 { return 255 }
 
 /// Whether a device may compute `Float32` in its own way. A kernel then runs on a GPU that
 /// does not promise the CPU's results, and may differ from them.
@@ -308,7 +310,7 @@ type Open = { again: Int64, end: Int64, goes: Bool }
 type Frame = {
     at: Int64,
     line: Int64,
-    results: Array<Kind>,
+    results: Array<Answer>,
     values: Array<Value>,
     held: Array<Int64>,
     arrays: Array<Int64>,
@@ -562,17 +564,26 @@ impl Module {
         }
     }
 
+    /// The type a function holds `many` of `kind` in, or one if `many` is `None`.
+    fn heldAs(modify self, kind: Kind, many: Option<Int64>) -> Int64 {
+        let one = self.held(kind)
+        return match many {
+            Some(n) => self.ty(TYPE_FIXED_ARRAY(), [one, self.index(n)]),
+            None => one,
+        }
+    }
+
     /// The type a function of `results` answers: a structure if it has more than one.
-    fn answers(modify self, results: Array<Kind>) -> Int64 {
+    fn answers(modify self, results: Array<Answer>) -> Int64 {
         if results.length == 0 {
             return self.ty(TYPE_VOID(), [])
         }
         if results.length == 1 {
-            return self.held(results[0])
+            return self.heldAs(results[0].kind, results[0].many)
         }
         let mut members: Array<Int64> = []
-        for kind in results {
-            members.push(self.held(kind))
+        for a in results {
+            members.push(self.heldAs(a.kind, a.many))
         }
         return self.structure("answers", members).0
     }
@@ -597,6 +608,19 @@ impl Module {
             return self.shared(CONSTANT_COMPOSITE(), [ty], [self.index(low), self.index(high)])
         }
         return self.shared(CONSTANT(), [ty], if heldBits(kind) == 64 { [low, high] } else { [low] })
+    }
+
+    /// [`Module.constant`] as often as `many` says.
+    fn constants(modify self, kind: Kind, n: Int64, many: Option<Int64>) -> Int64 {
+        let one = self.constant(kind, n)
+        if let Some(count) = many {
+            let mut all: Array<Int64> = []
+            for i in 0..count {
+                all.push(one)
+            }
+            return self.shared(CONSTANT_COMPOSITE(), [self.heldAs(kind, many)], all)
+        }
+        return one
     }
 
     /// The constant `n` of what counts lanes, elements and slots.
@@ -736,7 +760,7 @@ impl Module {
     }
 }
 
-fn frame(at: Int64, results: Array<Kind>, values: Array<Value>, arrays: Array<Int64>) -> Frame {
+fn frame(at: Int64, results: Array<Answer>, values: Array<Value>, arrays: Array<Int64>) -> Frame {
     let mut held: Array<Int64> = []
     for i in 0..values.length {
         held.push(0)
@@ -1288,7 +1312,11 @@ impl Frame {
     }
 
     fn local(modify self, m: modify Module, kind: Kind) -> Int64 {
-        let ty = m.pointer(LOCAL(), m.held(kind))
+        return self.locals(m, kind, None)
+    }
+
+    fn locals(modify self, m: modify Module, kind: Kind, many: Option<Int64>) -> Int64 {
+        let ty = m.pointer(LOCAL(), m.heldAs(kind, many))
         let id = m.id()
         put(self.vars, VARIABLE(), [ty, id, LOCAL()])
         return id
@@ -1297,7 +1325,7 @@ impl Frame {
     /// The variable of value `v`, which more than one row makes.
     fn variable(modify self, m: modify Module, v: Int64) -> Int64 {
         if self.held[v] == 0 {
-            self.held[v] = self.local(m, self.values[v].kind)
+            self.held[v] = self.locals(m, self.values[v].kind, self.values[v].many)
         }
         return self.held[v]
     }
@@ -1308,13 +1336,20 @@ impl Frame {
             return self.held[v]
         }
         let var = self.variable(m, v)
-        return self.value(m, LOAD(), m.held(self.values[v].kind), [var])
+        return self.value(m, LOAD(), m.heldAs(self.values[v].kind, self.values[v].many), [var])
     }
 
     /// Element number `v`, an `Int64`, as an index.
     fn place(modify self, m: modify Module, v: Int64) -> Int64 {
         let at = self.read(m, v)
         return self.converted(m, at, int64(), unsigned(32))
+    }
+
+    /// Where number `at` of value `v` is.
+    fn nth(modify self, m: modify Module, v: Int64, at: Int64) -> Int64 {
+        let i = self.place(m, at)
+        let ty = m.pointer(LOCAL(), m.held(self.values[v].kind))
+        return self.value(m, ACCESS_CHAIN(), ty, [self.variable(m, v), i])
     }
 
     /// Makes value `to` of `id`.
@@ -1877,11 +1912,11 @@ impl Frame {
     }
 
     /// Result `i` of a call that answered `v`.
-    fn answer(modify self, m: modify Module, results: Array<Kind>, v: Int64, i: Int64) -> Int64 {
+    fn answer(modify self, m: modify Module, results: Array<Answer>, v: Int64, i: Int64) -> Int64 {
         return if results.length == 1 {
             v
         } else {
-            self.value(m, COMPOSITE_EXTRACT(), m.held(results[i]), [v, i])
+            self.value(m, COMPOSITE_EXTRACT(), m.heldAs(results[i].kind, results[i].many), [v, i])
         }
     }
 
@@ -2105,7 +2140,9 @@ impl Frame {
     /// Writes `does` and says whether control goes past it.
     fn step(modify self, m: modify Module, code: CheckedCode, does: Action) -> Bool {
         match does {
-            Const(to, bits) => { self.make(m, to, m.constant(self.values[to].kind, bits)) }
+            Const(to, bits) => {
+                self.make(m, to, m.constants(self.values[to].kind, bits, self.values[to].many))
+            }
             Unary(op, to, a) => {
                 self.make(m, to, self.unary(m, op, self.values[a].kind.copy(), self.read(m, a)))
             }
@@ -2146,6 +2183,14 @@ impl Frame {
                 self.join(m, m.buffers[self.arrays[array]].copy(), codesOf(op).atomic, i, v)
             }
             Set(to, a) => { self.ins(STORE(), [self.variable(m, to), self.read(m, a)]) }
+            Nth(to, of, at) => {
+                let from = self.nth(m, of, at)
+                self.make(m, to, self.value(m, LOAD(), m.held(self.values[to].kind), [from]))
+            }
+            SetNth(of, at, value) => {
+                let to = self.nth(m, of, at)
+                self.ins(STORE(), [to, self.read(m, value)])
+            }
             Call(callee, to, args) => {
                 let v = self.call(m, code, callee, args)
                 for i in 0..to.length {
@@ -2292,12 +2337,12 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
             ByArray(_, _) => {}
             ByPlace(v) => {
                 f.held[v] = m.id()
-                types.push(m.pointer(LOCAL(), m.held(f.values[v].kind)))
+                types.push(m.pointer(LOCAL(), m.heldAs(f.values[v].kind, f.values[v].many)))
                 params.push(f.held[v])
             }
             ByValue(v) => {
                 let id = m.id()
-                types.push(m.held(f.values[v].kind))
+                types.push(m.heldAs(f.values[v].kind, f.values[v].many))
                 params.push(id)
                 f.make(m, v, id)
             }
@@ -2364,6 +2409,8 @@ fn madeBy(does: Action) -> Array<Int64> {
         Count(to, _) => [to],
         Load(to, _, _, _) => [to],
         Set(to, _) => [to],
+        Nth(to, _, _) => [to],
+        SetNth(_, _, _) => [],
         Call(_, to, _) => to.copy(),
         Store(_, _, _, _) => [],
         Join(_, _, _, _) => [],
@@ -2437,6 +2484,8 @@ fn meet(
             Store(_, _, _, _) => {}
             Join(_, _, _, _) => {}
             Set(_, _) => {}
+            Nth(_, _, _) => {}
+            SetNth(_, _, _) => {}
             Leave => {}
             Again => {}
             Return(_) => {}
@@ -2473,6 +2522,8 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
             Store(_, _, _, _) => {}
             Join(_, _, _, _) => {}
             Set(_, _) => {}
+            Nth(_, _, _) => {}
+            SetNth(_, _, _) => {}
             Call(_, _, _) => {}
             Leave => {}
             Again => {}
@@ -2486,6 +2537,13 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
 /// lane, its last parameter, and stores what it answers. Answers the entry point and its input.
 fn enter(m: modify Module, code: CheckedCode) -> (Int64, Int64) {
     let count = code.fns[0].params.length - 1
+    if code.fns[0].params.length > MOST_PARAMS() {
+        m.refuse(refused(
+            0,
+            0,
+            "\{count} numbers and arrays from outside it, and a kernel takes at most \{MOST_PARAMS() - 1}",
+        ))
+    }
     let int = m.held(unsigned(32))
     let mut members: Array<Int64> = []
     let mut kinds: Array<Kind> = []
@@ -2641,6 +2699,8 @@ fn findTotals(
             Load(_, _, _, _) => {}
             Store(_, _, _, _) => {}
             Set(_, _) => {}
+            Nth(_, _, _) => {}
+            SetNth(_, _, _) => {}
             Leave => {}
             Again => {}
             Return(_) => {}
@@ -3377,6 +3437,9 @@ fn halves(
     let int = m.held(unsigned(32))
     let mut kinds: Array<Kind> = []
     for v in taken {
+        if code.fns[at].values[v].many != None {
+            m.refuse(refused(at, 0, "a fixed array that one shader hands to the next"))
+        }
         kinds.push(code.fns[at].values[v].kind.copy())
     }
 

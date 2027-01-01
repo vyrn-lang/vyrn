@@ -25,9 +25,13 @@ export type BoolKind = {}
 
 export type Kind = IntKind | Float32Kind | BoolKind
 
-/// What a function computes in: a number per value. One that is `once` is made by one row,
-/// and read only by later rows of the same block or of a block inside it.
-export type Value = { export kind: Kind, export once: Bool }
+/// What a function computes in. A value is a number of `kind`, or as many of them side by side as
+/// `many` says, which a fixed array is. One that is `once` is made by one row, and read only by
+/// later rows of the same block or of a block inside it. A value with a `many` never is.
+export type Value = { export kind: Kind, export once: Bool, export many: Option<Int64> }
+
+/// A result of a function, which is a number or `many` of them as a `Value` is.
+export type Answer = { export kind: Kind, export many: Option<Int64> }
 
 /// A parameter that is a copy in value `value`.
 export type ByValue = { export value: Int64 }
@@ -107,7 +111,8 @@ export type Root = {}
 
 export type UnaryOp = Negate | Not | Leading | Trailing | Ones | Root
 
-/// Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits.
+/// Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits. Each
+/// number of a `many` is that.
 export type Const = { export to: Int64, export bits: Int64 }
 
 export type Unary = { export op: UnaryOp, export to: Int64, export a: Int64 }
@@ -146,8 +151,14 @@ export type Join = {
     export value: Int64,
 }
 
-/// Sets `to`, which is not `once`, to what `a` holds.
+/// Sets `to`, which is not `once`, to what `a` holds, each number of it.
 export type Set = { export to: Int64, export a: Int64 }
+
+/// Makes `to` number `at`, an `Int64` inside it, of the `many` that value `of` holds.
+export type Nth = { export to: Int64, export of: Int64, export at: Int64 }
+
+/// Sets number `at` of value `of` to `value`.
+export type SetNth = { export of: Int64, export at: Int64, export value: Int64 }
 
 /// Calls function `callee` and makes a value of `to` of each of its results. `args` holds a value
 /// or an array per parameter.
@@ -177,6 +188,8 @@ export type Action = Const
     | Store
     | Join
     | Set
+    | Nth
+    | SetNth
     | Call
     | If
     | Cycle
@@ -197,7 +210,7 @@ export type Row = { export line: Int64, export does: Action }
 export type Func = {
     export name: String,
     export file: String,
-    export results: Array<Kind>,
+    export results: Array<Answer>,
     export params: Array<Param>,
     export values: Array<Value>,
     export rows: Array<Row>,

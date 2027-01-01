@@ -11,10 +11,12 @@
 // value goes.
 
 import {
-    Action, Again, And, Binary, BinaryOp, Bits, BoolKind, ByArray, ByPlace, ByValue, Call,
+    Action, Again, And, Answer, Binary, BinaryOp, Bits, BoolKind, ByArray, ByPlace, ByValue, Call,
     CheckedCode, Const, Convert, Count, Cycle, Equal, Fail, Float32Kind, If, IntKind, Join, Kind,
-    Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Ones, Or, Plus, Quotient,
-    Remainder, Return, Root, Row, Set, ShiftLeft, ShiftRight, Store, Times, Trailing, Translation,
+    Layout, Leading, Leave, Less, LessEqual, Load, Minus, Negate, Not, Nth, Ones, Or, Plus,
+    Quotient,
+    Remainder, Return, Root, Row, Set, SetNth, ShiftLeft, ShiftRight, Store, Times, Trailing,
+    Translation,
     Unary, UnaryOp, Unequal, Value, Xor, refused, translation,
 } from "std/generator/checked-code"
 
@@ -22,6 +24,8 @@ import {
 fn GROUP() -> Int64 { return 64 }
 fn ROW() -> Int64 { return 65535 }
 fn MOST_BUFFERS() -> Int64 { return 8 }
+/// The parameters of a function, by the specification.
+fn MOST_PARAMS() -> Int64 { return 255 }
 
 /// What an integer of two words, `x` the low one, does.
 fn library() -> String {
@@ -85,7 +89,7 @@ type Module = {
 
 type Frame = {
     at: Int64,
-    results: Array<Kind>,
+    results: Array<Answer>,
     values: Array<Value>,
     places: Map<Int64, Bool>,
     arrays: Array<Int64>,
@@ -138,8 +142,22 @@ fn typeOf(kind: Kind) -> String {
     }
 }
 
-fn letter(kind: Kind) -> String {
-    return if isBool(kind) {
+/// The type of `many` of `kind`, or of one if `many` is `None`.
+fn typeAs(kind: Kind, many: Option<Int64>) -> String {
+    return match many {
+        Some(n) => "array<\{typeOf(kind)}, \{n}>",
+        None => typeOf(kind),
+    }
+}
+
+/// What tells the type of one result from that of another in a name.
+fn letter(a: Answer) -> String {
+    let kind = a.kind.copy()
+    let many = match a.many {
+        Some(n) => "\{n}",
+        None => "",
+    }
+    return many + if isBool(kind) {
         "b"
     } else if isLong(kind) {
         "w"
@@ -151,15 +169,15 @@ fn letter(kind: Kind) -> String {
 }
 
 /// The type of what a function with `results` answers.
-fn answers(m: modify Module, results: Array<Kind>) -> String {
+fn answers(m: modify Module, results: Array<Answer>) -> String {
     if results.length == 1 {
-        return typeOf(results[0])
+        return typeAs(results[0].kind, results[0].many)
     }
     let mut name = "R"
     let mut fields = ""
     for i in 0..results.length {
         name += letter(results[i])
-        fields += "a\{i}: \{typeOf(results[i])}, "
+        fields += "a\{i}: \{typeAs(results[i].kind, results[i].many)}, "
     }
     if !m.structs.has(name) {
         m.structs[name.copy()] = true
@@ -355,7 +373,7 @@ impl Frame {
         self.out += if self.results.length == 0 {
             "return;\n"
         } else if self.results.length == 1 {
-            "return \{typeOf(self.results[0])}();\n"
+            "return \{typeAs(self.results[0].kind, self.results[0].many)}();\n"
         } else {
             "return \{structName(self.results)}();\n"
         }
@@ -480,7 +498,19 @@ impl Frame {
     /// Writes `does` and says whether control may go past it.
     fn step(modify self, m: modify Module, code: CheckedCode, does: Action) -> Bool {
         match does {
-            Const(to, bits) => { self.make(to, constant(self.values[to].kind, bits)) }
+            Const(to, bits) => {
+                let kind = self.values[to].kind.copy()
+                let one = constant(kind, bits)
+                if let Some(n) = self.values[to].many {
+                    let mut all = ""
+                    for i in 0..n {
+                        all += one + ", "
+                    }
+                    self.make(to, "\{typeAs(kind, Some(n))}(\{all})")
+                } else {
+                    self.make(to, one)
+                }
+            }
             Unary(op, to, a) => { self.make(to, unary(op, self.values[a].kind, self.read(a))) }
             Binary(op, to, a, b) => {
                 self.make(to, binary(op, self.values[a].kind, self.read(a), self.read(b)))
@@ -508,6 +538,10 @@ impl Frame {
                 self.join(m.buffers[self.arrays[array]], op, "\{self.read(at)}.x", self.read(value))
             }
             Set(to, a) => { self.make(to, self.read(a)) }
+            Nth(to, of, at) => { self.make(to, "\{self.read(of)}[\{self.read(at)}.x]") }
+            SetNth(of, at, value) => {
+                self.out += "\{self.read(of)}[\{self.read(at)}.x] = \{self.read(value)};\n"
+            }
             Call(callee, to, args) => { self.call(m, code, callee, to, args) }
             If(holds, then, other) => {
                 self.out += "if (\{self.read(holds)}) {\n"
@@ -586,7 +620,7 @@ fn digitOf(n: UInt8) -> String {
     return "0123456789abcdef".substring(Int64(n), Int64(n) + 1)
 }
 
-fn structName(results: Array<Kind>) -> String {
+fn structName(results: Array<Answer>) -> String {
     let mut name = "R"
     for r in results {
         name += letter(r)
@@ -620,17 +654,17 @@ fn written(m: modify Module, code: CheckedCode, at: Int64, buffers: Array<Int64>
             ByArray(_, _) => {}
             ByPlace(v) => {
                 f.places[v] = true
-                params += "v\{v}: ptr<function, \{typeOf(f.values[v].kind)}>, "
+                params += "v\{v}: ptr<function, \{typeAs(f.values[v].kind, f.values[v].many)}>, "
             }
             ByValue(v) => {
-                params += "\{if f.values[v].once { "v" } else { "a" }}\{v}: \{typeOf(f.values[v].kind)}, "
+                params += "\{if f.values[v].once { "v" } else { "a" }}\{v}: \{typeAs(f.values[v].kind, f.values[v].many)}, "
                 given[v] = true
             }
         }
     }
     for v in 0..f.values.length {
         if !f.values[v].once && !(f.places[v] ?? false) {
-            f.out += "var v\{v}: \{typeOf(f.values[v].kind)}\{if given[v] ?? false { " = a\{v}" } else { "" }};\n"
+            f.out += "var v\{v}: \{typeAs(f.values[v].kind, f.values[v].many)}\{if given[v] ?? false { " = a\{v}" } else { "" }};\n"
         }
     }
     let results = code.fns[at].results.length
@@ -744,6 +778,13 @@ export gen fn wgsl(code: CheckedCode) -> Translation {
             0,
             0,
             "\{buffers.length} arrays, and a kernel of a web page binds at most \{MOST_BUFFERS() - 1 - results}",
+        )
+    }
+    if count + 1 > MOST_PARAMS() {
+        return refused(
+            0,
+            0,
+            "\{count} numbers and arrays from outside it, and a kernel takes at most \{MOST_PARAMS() - 1}",
         )
     }
     let callee = written(m, code, 0, buffers)
