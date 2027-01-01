@@ -138,6 +138,12 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             || !text.substring(second + 1, top).startsWith("HTTP/") {
         return Err(malformed())
     }
+    // No control character stands in the line (RFC 9112, section 3).
+    for i in 0..second {
+        if text[i] < ' ' || text[i] == 127 {
+            return Err(malformed())
+        }
+    }
     let method = text.substring(0, first)
     let path = text.substring(first + 1, second)
     let version = text.substring(second + 1, top)
@@ -581,6 +587,10 @@ test "a request two readers may read apart is refused" {
     assertEq(refusal("GET / HTTP/1.1\r\n folded: 3"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\na: b\nc: d"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\na b: c"), 400)
+    assertEq(refusal("GET /\u{0} HTTP/1.1"), 400)
+    assertEq(refusal("GET /a\tb HTTP/1.1"), 400)
+    assertEq(refusal("GET /\u{7f} HTTP/1.1"), 400)
+    assertEq(refusal("G\nT / HTTP/1.1"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\na: b\u{0}c"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nHost: x\r\nhost: y"), 400)
     assertEq(refusal("GET / HTTP/1.1\r\nContent-Length: +3"), 400)
