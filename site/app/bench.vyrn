@@ -457,14 +457,14 @@ export fn frontLanes() -> Array<Lane> {
 export type Chart = { export id: String, export label: String, export note: String, export bars: Array<Amount> }
 
 /// What the main page compares of the engines `keys`: their times, their memory and their
-/// start, over the programs of the first group.
-export fn charts(keys: Array<Line>) -> Array<Chart> {
+/// start, over the programs of the first group. `ours` is the engine whose bars stand out.
+export fn charts(keys: Array<Line>, ours: String) -> Array<Chart> {
     let mut time: Array<Amount> = []
     let mut memory: Array<Amount> = []
     let mut start: Array<Amount> = []
     for key in keys {
         let name: String = seriesOf(key).name.copy()
-        let own = key.startsWith("vyrn")
+        let own = key == ours
         let mut micros = 0
         let mut held = 0
         for p in front().programs {
