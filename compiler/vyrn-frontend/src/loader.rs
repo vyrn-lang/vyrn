@@ -8888,10 +8888,11 @@ fn link(
     let declares_intrinsic = |m: &Module, name: &str| {
         (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
     };
-    // The names `x.f()` spells that a type's own function answers.
+    // The names `x.f()` spells that a type's own function answers. Two modules' functions of
+    // one name are linked as `F.g__from0` and `F.g__from1`, and a call spells `g`.
     let owned_short: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
-        .filter_map(|f| Some(crate::ast::owner_of(&f.name)?.1))
+        .filter_map(|f| Some(crate::ast::owner_of(spellings.written(&f.name))?.1))
         .collect();
     for m in &modules {
         // Foreign names imported here, and what its `T.f(..)` calls name.
@@ -9160,7 +9161,10 @@ fn link(
                             rs.contains(decl) && owner.get(**p) == Some(&(md.as_str(), true))
                         })
                         .map_or(decl.as_str(), |(p, _)| p);
-                    (unprefixed(wider), spoken(&m.key, md, opts))
+                    (
+                        unprefixed(spellings.written(wider)),
+                        spoken(&m.key, md, opts),
+                    )
                 })
                 .collect();
             from.sort_unstable();
