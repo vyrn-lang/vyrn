@@ -1264,6 +1264,31 @@ pub fn is_fenced(spec: &str) -> bool {
     ) || spec.ends_with(".page")
 }
 
+/// Each module under the std root `root` and its folders that no fence closes, as its
+/// import specifier and its key, in the order of the keys.
+pub fn std_modules(root: &str, resolver: &dyn ModuleResolver) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        for name in resolver
+            .list_kinds(&normalize(&format!("{root}/{folder}")))
+            .unwrap_or_default()
+        {
+            if name.ends_with('/') {
+                folders.push(format!("{folder}{name}"));
+            } else if let Some(stem) = name.strip_suffix(".vyrn") {
+                out.push((
+                    format!("std/{folder}{stem}"),
+                    format!("{root}/{folder}{name}"),
+                ));
+            }
+        }
+    }
+    out.retain(|(spec, _)| !is_fenced(spec));
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
 /// Returns the one std module that exports the function `name` to every
 /// importer, as an import specifier: the export index, read from the modules the
 /// resolver lists under the std root. `None` with no listable std root, and when
@@ -1272,14 +1297,10 @@ pub fn is_fenced(spec: &str) -> bool {
 /// whose text spells `fn name`.
 pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -> Option<String> {
     let root = normalize(opts.std_root.as_deref()?);
-    let mut entries = resolver.list_kinds(&root).ok()?;
-    entries.sort();
     let spelled = format!("fn {name}");
-    let mut homes = (entries.iter())
-        .filter_map(|e| Some((e, format!("std/{}", e.strip_suffix(".vyrn")?))))
-        .filter(|(_, spec)| !is_fenced(spec))
-        .filter(|(e, _)| {
-            let Ok(src) = resolver.read(&format!("{root}/{e}")) else {
+    let mut homes = (std_modules(&root, resolver).into_iter())
+        .filter(|(_, key)| {
+            let Ok(src) = resolver.read(key) else {
                 return false;
             };
             if !src.contains(&spelled) {
@@ -1292,7 +1313,7 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
             (program.functions.iter())
                 .any(|f| f.name == name && f.exported && f.export_to.is_empty())
         })
-        .map(|(_, spec)| spec);
+        .map(|(spec, _)| spec);
     let home = homes.next()?;
     homes.next().is_none().then_some(home)
 }
@@ -3557,21 +3578,27 @@ enum Package {
 /// The [`Package`] of the module `key`; a generated module is its importer's.
 fn package_of(key: &str, std_tree: &StdTree, opts: &LoadOptions) -> Package {
     let key = generated_importer(key).unwrap_or(key);
-    if std_tree.holds(key) || is_std_file(key, opts) {
+    if std_tree.holds(key) || std_module(key, opts).is_some() {
         return Package::Std;
     }
     remote_base(key).map_or(Package::Project, Package::Remote)
 }
 
-/// Whether the file `key` names is a std module's, under whatever spelling: a
-/// std file checked as its own root has a key outside the std root.
-fn is_std_file(key: &str, opts: &LoadOptions) -> bool {
-    let file = std::path::Path::new(key)
-        .file_stem()
-        .and_then(|f| f.to_str());
-    let spec = file.map(|f| format!("std/{f}"));
-    (spec.and_then(|s| resolve_spec(&s, key, opts).ok()))
-        .is_some_and(|k| same_file(key, &k, opts, &mut HashMap::new()))
+/// The std module the file `key` names, as its path below the std root without the
+/// extension, under whatever spelling: a std file checked as its own root has a key
+/// outside the std root.
+fn std_module(key: &str, opts: &LoadOptions) -> Option<String> {
+    let root = opts.std_root.as_deref()?;
+    let below = |key: &str, root: &str| {
+        let module = normalize(key);
+        let module = module.strip_prefix(&*normalize(root))?.strip_prefix('/')?;
+        module.strip_suffix(".vyrn").map(str::to_string)
+    };
+    below(key, root).or_else(|| {
+        let mut real_paths = HashMap::new();
+        let real = real_path(key, opts, &mut real_paths)?;
+        below(&real, &real_path(root, opts, &mut real_paths)?)
+    })
 }
 
 /// Refuses the module `key` where its exported functions break a row of
@@ -3590,13 +3617,10 @@ fn breaks_laws(
 ) -> Result<(), Vec<Diagnostic>> {
     let (book, module, writes) = match opts.proved.module(key) {
         Some(module) => (opts.proved.book(), module, true),
-        None if key == root_key && std_root_file(key, opts) => {
-            let book = crate::laws::Book::std(dir_of(key));
-            let stem = std::path::Path::new(key)
-                .file_stem()
-                .and_then(|s| s.to_str());
-            (book, stem.unwrap_or_default().to_string(), false)
-        }
+        None if key == root_key => match std_root_module(key, opts) {
+            Some((root, module)) => (crate::laws::Book::std(root), module, false),
+            None => return Ok(()),
+        },
         None => return Ok(()),
     };
     let text = resolver.read(&book.path);
@@ -3617,22 +3641,19 @@ fn breaks_laws(
     wrote.map_err(|e| vec![Diagnostic::error(0, 0, "load", e)])
 }
 
-/// Whether the root `key` is a std module, under whatever spelling
-/// ([`is_std_file`]). Only a key whose directory is `..` or bears the std
-/// root's last name, or a bare name beside a [`crate::laws::LOCK`], asks;
-/// any other root is decided in place.
-fn std_root_file(key: &str, opts: &LoadOptions) -> bool {
-    fn last(p: &str) -> Option<&str> {
-        p.split(['/', '\\']).rfind(|s| !s.is_empty() && *s != ".")
-    }
-    let Some(root) = opts.std_root.as_deref() else {
-        return false;
-    };
-    let named = match last(dir_of(key)) {
-        None => std::path::Path::new(crate::laws::LOCK).is_file(),
-        Some(dir) => dir == ".." || Some(dir) == last(root),
-    };
-    named && is_std_file(key, opts)
+/// The std root and the module of it the root `key` is, under whatever spelling
+/// ([`std_module`]). Only a key with a directory that is `..` or bears the std root's last
+/// name, or one under a working directory that holds [`crate::laws::LOCK`], asks; any
+/// other root is decided in place.
+fn std_root_module<'o>(key: &str, opts: &'o LoadOptions) -> Option<(&'o str, String)> {
+    let root = opts.std_root.as_deref()?;
+    let last = root
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty() && *s != ".");
+    let named = (dir_of(key).split(['/', '\\'])).any(|dir| dir == ".." || Some(dir) == last)
+        || std::path::Path::new(key).is_relative()
+            && std::path::Path::new(crate::laws::LOCK).is_file();
+    Some((root, named.then(|| std_module(key, opts))??))
 }
 
 /// Whether this load gives each non-generic function of an imported std
@@ -8504,7 +8525,8 @@ fn link(
     for (mi, m) in modules.iter().enumerate() {
         let mut in_std_tree = None;
         let mut outside_std = || {
-            !*in_std_tree.get_or_insert_with(|| std_tree.holds(&m.key) || is_std_file(&m.key, opts))
+            !*in_std_tree
+                .get_or_insert_with(|| std_tree.holds(&m.key) || std_module(&m.key, opts).is_some())
         };
         for p in (m.program.protocols.iter()).filter(|p| !p.operators.is_empty()) {
             let rule = rule!(OperatorStated, protocol = p.name);

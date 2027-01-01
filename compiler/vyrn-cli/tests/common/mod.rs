@@ -815,3 +815,22 @@ pub fn deadline(test: &'static str, secs: u64) -> Deadline {
     });
     Deadline(tx)
 }
+
+/// Every std module under the std directory `std`, its folders included, in the order of
+/// the paths.
+pub fn std_files(std: &Path) -> Vec<PathBuf> {
+    let modules = vyrn_frontend::laws::std_modules(std).expect("read std");
+    modules.into_iter().map(|(_, path)| path).collect()
+}
+
+/// Copies the directory `from` and what is under it to `to`.
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create a directory");
+    for e in std::fs::read_dir(from).expect("read a directory").flatten() {
+        let to = to.join(e.file_name());
+        match e.file_type().expect("the type of an entry").is_dir() {
+            true => copy_dir(&e.path(), &to),
+            false => drop(std::fs::copy(e.path(), to).expect("copy a file")),
+        }
+    }
+}

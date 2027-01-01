@@ -5,6 +5,7 @@
 //! reason; a new one fails here. A std name colliding with a user's name is out
 //! of scope: the loader reports it at the point of use.
 
+use crate::common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -73,18 +74,15 @@ fn no_two_std_modules_export_the_same_name() {
     let dir = std_dir();
     let mut homes: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read std/")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
+    let files: Vec<PathBuf> = (common::std_files(&dir).into_iter())
         // A page twin exports the names of the module it stands for.
         .filter(|p| !p.to_string_lossy().ends_with(".page.vyrn"))
         .collect();
-    files.sort();
     assert!(files.len() > 20, "only {} std modules found", files.len());
 
     for path in &files {
-        let module = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let module = path.strip_prefix(&dir).unwrap().with_extension("");
+        let module = module.to_string_lossy().replace('\\', "/");
         let src = std::fs::read_to_string(path).expect("read a std module");
         for (name, line) in exported_names(&src) {
             homes

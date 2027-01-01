@@ -30,15 +30,8 @@ fn run(src: &str) -> Result<(), String> {
 /// copy of `std/` whose `stream.vyrn` ends with `src`.
 fn run_as_stream(src: &str) -> Result<(), String> {
     let std_dir = common::scratch("mustuse-std").join("std");
-    std::fs::create_dir_all(&std_dir).expect("create the std copy");
     let repo_std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    for e in std::fs::read_dir(repo_std).expect("read std") {
-        let e = e.expect("a std entry").path();
-        let name = e.file_name().expect("a std file name");
-        if e.is_file() {
-            std::fs::copy(&e, std_dir.join(name)).expect("copy a std file");
-        }
-    }
+    common::copy_dir(&repo_std, &std_dir);
     let path = std_dir.join("stream.vyrn");
     let module = std::fs::read_to_string(&path).expect("read std/stream");
     let src = src.replace(IMPORT, "");

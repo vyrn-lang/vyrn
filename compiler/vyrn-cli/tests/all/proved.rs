@@ -21,13 +21,7 @@ fn slash(p: &Path) -> String {
 #[test]
 fn std_proved_record_is_what_checking_std_gives() {
     let std = std_dir();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&std)
-        .expect("read std")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
-        .collect();
-    files.sort();
+    let files = common::std_files(&std);
     let opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&std)),
         expansions: vyrn_frontend::project::Expansions::shared(),
