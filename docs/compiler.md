@@ -1195,7 +1195,8 @@ writes it until the kernel ends. Whether an array is module state is known at ru
 as a function gets it as an argument: `Fn_::is_state` compares its address with those of the arrays
 in the program's `let mut` state (`World::device_state`). `malloc` starts the elements of an array of 64 KiB or
 more at a multiple of 64. Vulkan allows a driver to ask for up to 256 (`minStorageBufferOffsetAlignment`),
-and an array that starts elsewhere is copied.
+and an array that starts elsewhere is copied. The test of the size runs on every new block, which adds
+up to 0.33% to the fuel of a benchmark program.
 
 `std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
 compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
