@@ -1417,7 +1417,9 @@ No socket blocks. An operation runs as far as it can when it starts; one that ha
 to wait says for what, and the event loop polls all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
 or its time came. So a connection that waits costs no thread, a read waits beside
-a write, and a cancelled read leaves its bytes for the next. A name lookup alone
+a write, and a cancelled read leaves its bytes for the next. While replies are
+there, the loop polls once for each batch the last poll found and 16 replies more,
+so a program that never waits holds up no socket. A name lookup alone
 takes a thread, whose reply wakes the poll through a socket of the loop's own.
 
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations

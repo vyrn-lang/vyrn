@@ -207,6 +207,7 @@ struct op;
 void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(struct op*), void (*run)(struct op*));
 int vyrn_op_cancel(int64_t id);
 int vyrn_op_wait(int64_t ms, int64_t* id, uint8_t** reply, size_t* len);
+void vyrn_say(void);
 static uint32_t g_ops;
 static void* mem_at(guest off, uint64_t len);
 
@@ -479,6 +480,9 @@ uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__previe
         wr(nwritten, total);
         return E_SUCCESS;
     }
+#ifdef VYRN_OPS
+    vyrn_say();
+#endif
     int os = fd == 1 ? 1 : fd == 2 ? 2 : -1;
     if (os < 0) {
         struct desc* d = desc_of(fd);
@@ -886,50 +890,19 @@ static int overflowed(int trap) {
 
 #ifdef VYRN_WAKE
 #ifdef VYRN_SOCKET
-/* A wake once the module listens: a trap ends the task it came in, and the rest
-   run on, as `settle_waits` and `guarded` in `wasmrun.rs` do. One in `main`'s
-   task, or in the last, ends the process. */
-static void guarded_wake(int64_t id, u64 payload) {
-    guest* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
-    u32* nesting = mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
-    const guest top = *sp;
-    const u32 depth = *nesting;
-    /* A wake of no operation runs the tasks a trap left ready. */
-    for (volatile int first = 1;; first = 0) {
-        g_guarded = 1;
-        WASM_RT_SAVE_STACK_DEPTH();
-        int trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
-        if (!trap) {
-            w2c_prog_0x5F_vyrn_wake(&g_inst, first ? (u64)id : 0, 0, first ? payload : 0);
-            g_guarded = 0;
-            return;
-        }
-        if (trap != EXITED && overflowed(trap)) {
-#ifdef _WIN32
-            _resetstkoflw();
-#endif
-            *sp = top;
-            trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
-            if (!trap) w2c_prog_0x5F_vyrn_overflow(&g_inst);
-        }
-        g_guarded = 0;
-        if (trap != EXITED) {
-            fprintf(stderr, "error: %s\n", wasm_rt_strerror((wasm_rt_trap_t)trap));
-            g_exit = 1;
-        }
-        *sp = top;
-        /* Memory may have moved while it grew. */
-        nesting = mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
-        *nesting = depth;
-        if ((int64_t)w2c_prog_0x5F_vyrn_trapped(&g_inst) < 0) exit(g_exit);
-    }
-}
+/* The shadow stack's pointer and the nesting of regions before the last wake. */
+static guest g_top;
+static u32 g_depth;
 #endif
 
 static void wake(int64_t id, u64 payload) {
 #ifdef VYRN_SOCKET
     if (vyrn_serving()) {
-        guarded_wake(id, payload);
+        g_top = *w2c_prog_0x5F_stack_pointer(&g_inst);
+        g_depth = *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
+        g_guarded = 1;
+        w2c_prog_0x5F_vyrn_wake(&g_inst, (u64)id, 0, payload);
+        g_guarded = 0;
         return;
     }
 #endif
@@ -970,6 +943,61 @@ static int deliver_reply(void) {
     wake(id, (u64)base);
     return 1;
 }
+#endif
+
+#ifdef VYRN_WAKE
+/* Delivers the next reply as it arrives, or the next timer as it comes due, to
+   `__vyrn_wake`, as `settle_waits` in `wasmrun.rs` does. Returns 0 when nothing waits. */
+static int turn(void) {
+#ifdef VYRN_OPS
+    if (g_ops && deliver_reply()) return 1;
+#endif
+    int64_t id = fire();
+    if (id) wake(id, 0);
+    return id != 0;
+}
+
+#ifdef VYRN_SOCKET
+/* The turns once the module listens: a trap ends the task it came in, and the rest
+   run on, as `settle_waits` and `guarded` in `wasmrun.rs` do. One in `main`'s
+   task, or in the last, ends the process. One `setjmp` serves every wake up to the
+   next trap, because each saves the signal mask with system calls. */
+static void guarded_turns(void) {
+    static int trapped;
+    for (;; trapped = 1) {
+        WASM_RT_SAVE_STACK_DEPTH();
+        int trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+        if (!trap) {
+            /* A wake of no operation runs the tasks the trap left ready. */
+            if (trapped) {
+                trapped = 0;
+                wake(0, 0);
+            }
+            while (turn()) {
+            }
+            return;
+        }
+        guest* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
+        if (trap != EXITED && overflowed(trap)) {
+#ifdef _WIN32
+            _resetstkoflw();
+#endif
+            *sp = g_top;
+            trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+            if (!trap) w2c_prog_0x5F_vyrn_overflow(&g_inst);
+        }
+        g_guarded = 0;
+        if (trap != EXITED) {
+            vyrn_say();
+            fprintf(stderr, "error: %s\n", wasm_rt_strerror((wasm_rt_trap_t)trap));
+            g_exit = 1;
+        }
+        *sp = g_top;
+        *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4) = g_depth;
+        if ((int64_t)w2c_prog_0x5F_vyrn_trapped(&g_inst) < 0) exit(g_exit);
+    }
+}
+#endif
 #endif
 
 #if defined VYRN_C && !defined VYRN_PAR
@@ -1452,17 +1480,15 @@ int main(int argc, char** argv) {
     if (trap == WASM_RT_TRAP_NONE) {
         w2c_prog_0x5Fstart(&g_inst);
 #ifdef VYRN_WAKE
-        /* A `main` that waits returns from `_start` and ends in a wake: deliver
-           each timer to `__vyrn_wake` as it comes due, and each reply as it
-           arrives, as `settle_waits` in `wasmrun.rs` does. */
-        for (;;) {
-#ifdef VYRN_OPS
-            if (g_ops && deliver_reply()) continue;
-#endif
-            int64_t id = fire();
-            if (!id) break;
-            wake(id, 0);
+        /* A `main` that waits returns from `_start` and ends in a wake. */
+#ifdef VYRN_SOCKET
+        while (!vyrn_serving())
+            if (!turn()) return 0;
+        guarded_turns();
+#else
+        while (turn()) {
         }
+#endif
 #endif
         /* `_start` ends in `proc_exit`; a plain return is exit 0 too. */
         return 0;
