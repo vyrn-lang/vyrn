@@ -39,8 +39,8 @@ export async function library({ memory, wait, named }) {
   let lastLoop = 0;
   if (adapter) {
     const limits = { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize };
-    device = await adapter.requestDevice({ requiredLimits: limits });
-    device.lost.then((l) => {
+    device = await adapter.requestDevice({ requiredLimits: limits }).catch(() => null);
+    device?.lost.then((l) => {
       because(`the GPU was lost: ${l.message || l.reason}`);
       device = null;
       kept.clear();

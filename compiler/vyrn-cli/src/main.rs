@@ -4991,7 +4991,7 @@ fn dev_cmd(call: &Call) -> Outcome {
         eprintln!("dev:   /rpc/*         -> server `handle` (rpcHandle + your pages)");
         eprintln!("dev:   /client.wasm   -> built from {client_rel}");
         eprintln!(
-            "dev:   /vyrn-runtime/ -> web runtimes (wasi-min.js, vyrn-rpc.js, vyrn-query.js)"
+            "dev:   /vyrn-runtime/ -> web runtimes (wasi-min.js, vyrn-gpu.js, vyrn-rpc.js, vyrn-query.js)"
         );
         eprintln!("dev:   /              -> {public_shown}/");
         if let Some(n) = n {

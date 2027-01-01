@@ -850,6 +850,10 @@ directory:
 An array beside `from` replaces the dependency's own. `from` cannot name a
 remote import, and the entry it names has no `from` itself.
 
+`page` is `true` if a web page gives the library's functions in JavaScript. A module for
+a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
+takes the functions from its option `c`.
+
 `on` holds what differs by host: an object of these arrays under `linux`,
 `macos` or `windows`. An array there replaces the library's own on that host.
 
@@ -1253,6 +1257,8 @@ a dependency.
   imports; the declared signatures come from the module's `vyrn:exports`
   section. That section flags each export that waits, whose wrapper returns a
   promise of the result, settled when its task ends.
+- `vyrn-gpu.js`: runs kernels of `std/gpu` on the page's GPU through WebGPU. `wasi-min.js` loads it
+  for a module that asks for a GPU. If the file or the GPU is missing, `Gpu.open()` is `None`.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
 - `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),

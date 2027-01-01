@@ -822,11 +822,11 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
     assert_eq!(taken, [true, true, false, false].repeat(2));
 }
 
-/// A module that may call no C has no device: `vyrn build --target wasm` and a page take a program
-/// that asks for a GPU, and it runs on the CPU there. A page that calls a C library itself is
+/// A module for a page asks the page for its GPU, and runs on the CPU where it has none: node has
+/// none, and `web/vyrn-gpu.js` need not be there. A page that calls a C library it does not give is
 /// refused, a GPU beside it or not.
 #[test]
-fn a_page_has_no_gpu_and_builds() {
+fn a_page_with_no_gpu_runs_a_gpu_program_on_the_cpu() {
     let dir = scratch("gpu-page");
     let wasm = dir.join("fills.wasm");
     let built = (vyrn().args(["build", "--target", "wasm", "-o"]))
@@ -835,7 +835,32 @@ fn a_page_has_no_gpu_and_builds() {
         .expect("vyrn build");
     assert!(built.status.success(), "{}", norm(&built.stderr));
     let bytes = std::fs::read(&wasm).unwrap();
-    assert!(!bytes.windows(6).any(|w| w == b"vyrn_c"));
+    assert!(bytes.windows(13).any(|w| w == b"vyrn_gpu_work"));
+
+    let cpu = (vyrn().arg("run").arg(program("fills.vyrn")))
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web");
+    let run = "import { readFileSync } from \"node:fs\";\n\
+               import { runVyrn } from \"./wasi-min.js\";\n\
+               const out = (s) => process.stdout.write(s);\n\
+               await runVyrn(readFileSync(\"fills.wasm\"), { onStdout: out });\n";
+    std::fs::write(dir.join("run.mjs"), run).unwrap();
+    std::fs::write(dir.join("package.json"), "{\"type\":\"module\"}").unwrap();
+    for file in ["wasi-min.js", "vyrn-gpu.js"] {
+        std::fs::copy(web.join(file), dir.join(file)).unwrap();
+        let Ok(page) = Command::new("node")
+            .arg("run.mjs")
+            .current_dir(&dir)
+            .output()
+        else {
+            eprintln!("NOTE: no node, so a page's run is unverified on this machine");
+            break;
+        };
+        assert!(page.status.success(), "{file}: {}", norm(&page.stderr));
+        assert_eq!(norm(&page.stdout), norm(&cpu.stdout), "{file}");
+    }
 
     let page = |name: &str, import: &str, more: &str| {
         let src = format!(

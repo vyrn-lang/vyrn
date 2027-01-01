@@ -1202,10 +1202,26 @@ compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs
 `vyrn run` needs no C compiler for it. It opens the machine's Vulkan loader at run time, so neither
 needs a Vulkan SDK or a GPU. A device it cannot use, a module it may not run
 there and a failure at any step are each an answer of 0. It keeps up to 64
-kernels ready, by their bytes. A module that may call no C has no device
-(`ast::Host::no_c`, and a generator): its emitter calls no host, so `Gpu.open()` is `None`
+kernels ready, by their bytes. A generator has no device, nor has a module for a page if the host
+of one of its devices calls a C library the page does not give (`ast::Host::no_device`,
+`sends::place_in_page`): the emitter calls no host, so `Gpu.open()` is `None`
 there. A function that hands work to a device has the effect `device`, which every target
 allows, and the floor counts the host itself for no artifact (`sends::hosts_alone`).
+
+In a page `web/vyrn-gpu.js` is the host: the library `gpu` has the key `page`, so the module
+imports `vyrn_gpu_work` from `vyrn_c`, and its section `vyrn:c` names the library. `wasi-min.js`
+loads `vyrn-<library>.js` and gives the import. It reads the table of `gpu.h` as `gpu.c`
+does, with these differences:
+
+- `std/gpucode.page` translates with `std/wgsl`. WGSL has no 64-bit integers, so an `Int64` is a
+  `vec2<u32>` there, and an element of 8 or 16 bits is a part of a `u32`. WebGPU promises no
+  exact `Float32`, so the translation of a kernel with a float is empty, and the CPU runs it. So
+  is one of more than 8 arrays, the number every WebGPU device has.
+- A page never stands still. A run that the program would stand still for (`how` 0) is answered
+  with 0. `opens` asks with `how` 4 (`VYRN_HOW_TRY`), which has no result to wait for.
+  `VYRN_ASKED_NEXT` answers the number of a promise, and the import `foreign` waits for that one.
+- A failed check leaves the lowest lane that failed in the module's state. The page runs that lane
+  again alone, which leaves the number and the text. The texts are the comments at the start of the WGSL.
 
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
 stays where it is. `gpu.c` holds a buffer of the device under the block's address and
