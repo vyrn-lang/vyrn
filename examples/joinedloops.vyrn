@@ -101,7 +101,7 @@ fn after(n: Int64) -> Int64 {
     return sum + out.length
 }
 
-// 1 left: the reader stops early.
+// 0 left: the reader stops early, and the code that pushes with it.
 fn early(n: Int64) -> Int64 {
     let mut out: Array<Int64> = []
     for i in 0..n { out.push(i) }

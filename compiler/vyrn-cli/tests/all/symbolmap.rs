@@ -191,25 +191,12 @@ fn the_server_and_client_maps_agree_on_where_a_procedure_lives() {
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_tree(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), dst).unwrap();
-        }
-    }
-}
-
 /// A scratch copy of `examples/bin`, so a test can edit it and regenerate.
 fn scratch_bin(tag: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("vyrn_symbolmap_{tag}_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    copy_tree(&repo_dir("examples/bin"), &dir);
+    crate::common::copy_dir(&repo_dir("examples/bin"), &dir);
     dir
 }
 

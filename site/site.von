@@ -36,6 +36,7 @@ Site {
                 Group { name: "The memory model", icon: "archive", modules: [] },
                 Group { name: "Abstractions", icon: "code", modules: [] },
                 Group { name: "Programs", icon: "activity", modules: [] },
+                Group { name: "Other systems", icon: "link", modules: [] },
                 Group { name: "Speed", icon: "clock", modules: [] },
                 Group { name: "Proofs", icon: "checkmark", modules: [] },
             ],

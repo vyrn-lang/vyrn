@@ -1,0 +1,7 @@
+import { Cpu, Kernels } from "std/kernels"
+
+fn shift(cpu: Cpu, xs: modify Array<Int64>) {
+    parallel i in cpu.lanes(xs.length - 1) {
+        xs[i] = xs[i + 1]
+    }
+}

@@ -1,0 +1,25 @@
+import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/net"
+
+fn answerOne(listener: Listener) -> Result<Bool, NetError> {
+    let client = await listener.accept()?
+    let asked = await client.read(1024)?
+    return await client.write(asked)
+}
+
+fn ask(port: Int64 where value >= 0 && value <= 65535) -> Result<String, NetError> {
+    let server = await Connection.open("127.0.0.1", port)?
+    await server.write(bytes("hello"))?
+    return Ok(String.fromBytesOr(await server.read(1024)?, "not text"))
+}
+
+fn main() -> Int64 {
+    let Ok(listener) = await Listener.open("127.0.0.1", 0) else { return 1 }
+    let port = listener.port
+    let answered = fork answerOne(listener)
+    match await ask(port) {
+        Ok(text) => print("the server sent back: \{text}"),
+        Err(e) => print("no answer: \{e}"),
+    }
+    return 0
+}

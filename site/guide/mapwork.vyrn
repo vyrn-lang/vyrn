@@ -5,7 +5,7 @@ type Seat = { row: Int64, letter: String }
 fn countWords(text: String) -> Map<String, Int64> {
     let mut counts: Map<String, Int64> = [:]
     for word in text.splitWhitespace() {
-        counts[word] = (counts[word] ?? 0) + 1
+        (counts[word] ?? 0) += 1
     }
     return counts
 }

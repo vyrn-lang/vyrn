@@ -289,6 +289,23 @@ pub fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Copies the directory `from` and all it holds to `to`.
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create");
+    for e in std::fs::read_dir(from)
+        .expect("the directory reads")
+        .flatten()
+    {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        match e.file_type().expect("type").is_dir() {
+            true => copy_dir(&src, &dst),
+            false => {
+                std::fs::copy(&src, &dst).expect("copy");
+            }
+        }
+    }
+}
+
 /// The options and resolver `vyrn` loads `root` with: the std root and the
 /// nearest manifest's keys.
 pub fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {

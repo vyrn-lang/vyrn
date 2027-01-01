@@ -16,19 +16,6 @@ const ROOT: &str = "import { Duration } from \"std/duration\"\nimport { sleep } 
                     fn nap() {\n    await sleep(Duration.millis(5))\n}\n\
                     fn main() -> Int64 {\n    await nap()\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("create");
-    for e in std::fs::read_dir(from).expect("read std").flatten() {
-        let (src, dst) = (e.path(), to.join(e.file_name()));
-        match e.file_type().expect("type").is_dir() {
-            true => copy_dir(&src, &dst),
-            false => {
-                std::fs::copy(&src, &dst).expect("copy");
-            }
-        }
-    }
-}
-
 /// A copy of std, a cache directory and the root, under one scratch directory.
 struct Tree {
     std: PathBuf,
@@ -44,7 +31,7 @@ fn tree(tag: &str) -> Tree {
 fn tree_of(tag: &str, root_text: &str) -> Tree {
     let dir = scratch(tag);
     let std = dir.join("std");
-    copy_dir(
+    common::copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
         &std,
     );

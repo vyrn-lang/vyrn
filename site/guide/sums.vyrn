@@ -1,0 +1,28 @@
+import { print } from "std/io"
+import { syntax } from "std/syntax"
+import { parseInput, Sum, SumOp, SumValue, Value, ValueNum, ValueParen } from syntax("./sums.syntax")
+
+fn answer(sum: Sum) -> Int64 {
+    return match sum {
+        SumValue(value) => single(value),
+        SumOp(op) => match op.op.text {
+            "+" => answer(op.left) + answer(op.right),
+            "-" => answer(op.left) - answer(op.right),
+            _ => answer(op.left) * answer(op.right),
+        },
+    }
+}
+
+fn single(value: Value) -> Int64 {
+    return match value {
+        ValueNum(number) => Int64.parse(number.digits.text) ?? 0,
+        ValueParen(paren) => answer(paren.inner),
+    }
+}
+
+fn main() -> Int64 {
+    if let Ok(input) = parseInput("2 + 3 * (10 - 4)") {
+        print(answer(input.sum))
+    }
+    return 0
+}
