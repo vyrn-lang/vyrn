@@ -6714,6 +6714,14 @@ fn knucleotide() -> (std::path::PathBuf, String) {
     (plain(&path), text)
 }
 
+/// The line of knucleotide's `push` into a word, counted from 0: it grows, divides and
+/// keeps a check.
+fn push_line(text: &str) -> usize {
+    (text.lines())
+        .position(|l| l.contains("w.push(alphabet["))
+        .expect("the push")
+}
+
 /// A line that allocates, copies, grows or keeps a check ends in a hint; the rows are
 /// `tests/cost/knucleotide.txt`'s of the CLI.
 #[test]
@@ -6728,19 +6736,21 @@ fn knucleotide_lines_carry_their_cost_as_hints() {
 #[test]
 fn a_kept_check_hint_says_why_it_stays() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_for_cost(&path, &text);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 92, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 72, "character": 0 }, "end": { "line": 73, "character": 0 } } }
+            "start": { "line": at, "character": 0 }, "end": { "line": at + 1, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(92));
     let hint = &resp["result"].as_array().expect("hints")[0];
     assert_eq!(hint["label"], "push may allocate, index checked");
     assert_eq!(hint["tooltip"]["kind"], "markdown");
     let tip = hint["tooltip"]["value"].as_str().unwrap();
+    let made = at - 1;
     assert!(
-        tip.contains("the result of `modulusOf(..)` at line 71"),
+        tip.contains(&format!("the result of `modulusOf(..)` at line {made}")),
         "{tip}"
     );
 }
@@ -6958,16 +6968,17 @@ fn knucleotide_lines_carry_their_cost_as_glyphs() {
 #[test]
 fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 94, "method": "textDocument/inlayHint",
         "params": { "textDocument": { "uri": uri }, "range": {
-            "start": { "line": 72, "character": 0 }, "end": { "line": 73, "character": 0 } } }
+            "start": { "line": at, "character": 0 }, "end": { "line": at + 1, "character": 0 } } }
     }));
     let resp = client.read_response(&serde_json::json!(94));
     let hints = resp["result"].as_array().expect("hints");
     let proofs: Vec<&serde_json::Value> = (hints.iter())
-        .filter(|h| h["position"]["line"] == 72 && !h["data"].is_null())
+        .filter(|h| h["position"]["line"] == at && !h["data"].is_null())
         .collect();
     assert!(!proofs.is_empty(), "{hints:?}");
     let hint = proofs[0].clone();
@@ -6978,13 +6989,13 @@ fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
         hint["label"].as_str().unwrap().contains('\u{21d2}'),
         "{hint}"
     );
-    assert_eq!(hint["data"]["at"][0], 73);
+    assert_eq!(hint["data"]["at"][0], at + 1);
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 95, "method": "inlayHint/resolve", "params": hint
     }));
     let resolved = client.read_response(&serde_json::json!(95));
     let tip = resolved["result"]["tooltip"]["value"].as_str().unwrap();
-    let link = format!("`d >= 1`: [line 72]({uri}#L72)");
+    let link = format!("`d >= 1`: [line {at}]({uri}#L{at})");
     let paragraphs: Vec<&str> = tip.split("\n\n").collect();
     assert_eq!(paragraphs[0], "**\u{21d2} Always safe, no check needed**");
     assert_eq!(paragraphs[1], link);
@@ -6998,15 +7009,15 @@ fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
         kept
     );
     client.send(&serde_json::json!({
-        "jsonrpc": "2.0", "id": 97, "method": "vyrn/whyLine", "params": { "uri": uri, "line": 73 }
+        "jsonrpc": "2.0", "id": 97, "method": "vyrn/whyLine", "params": { "uri": uri, "line": at + 1 }
     }));
     let full = client.read_response(&serde_json::json!(97));
     let full = full["result"].as_str().unwrap();
     assert!(
-        full.contains("\n   73  division check: `d >= 1`\n"),
+        full.contains(&format!("\n   {}  division check: `d >= 1`\n", at + 1)),
         "{full}"
     );
-    assert!(full.contains("test on line 72, true"), "{full}");
+    assert!(full.contains(&format!("test on line {at}, true")), "{full}");
     assert!(full.contains("index check: it needs"), "{full}");
 }
 
@@ -7016,9 +7027,10 @@ fn a_proof_glyph_resolves_to_the_facts_it_rests_on() {
 #[test]
 fn each_costly_expression_has_its_own_hint() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_with_style(&path, &text, "compact");
     let hints = compact_hints(&mut client, &uri);
-    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == 73).collect();
+    let line: Vec<&(u64, String, String)> = hints.iter().filter(|h| h.0 == at as u64 + 1).collect();
     let labels: Vec<&str> = line.iter().map(|h| h.1.as_str()).collect();
     assert_eq!(
         labels,
@@ -7063,14 +7075,15 @@ fn knucleotide_line_hovers_hold_their_pin() {
 #[test]
 fn a_hover_on_a_costly_expression_answers_its_row_with_its_range() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let (mut client, uri) = open_with_style(&path, &text, "compact");
-    let line = text.lines().nth(72).unwrap();
+    let line = text.lines().nth(at).unwrap();
     let mut answer = |needle: &str| {
         let ch = line.find(needle).unwrap() as u32;
         let id = serde_json::json!(format!("cost-hover-{ch}"));
         client.send(&serde_json::json!({
             "jsonrpc": "2.0", "id": id, "method": "textDocument/hover",
-            "params": { "textDocument": { "uri": uri }, "position": { "line": 72, "character": ch } }
+            "params": { "textDocument": { "uri": uri }, "position": { "line": at, "character": ch } }
         }));
         let resp = client.read_response(&id);
         let range = &resp["result"]["range"];
@@ -7131,6 +7144,7 @@ fn knucleotide_cost_rows_hold_their_pin() {
 #[test]
 fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
     let (path, text) = knucleotide();
+    let at = push_line(&text);
     let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -7149,11 +7163,11 @@ fn a_decorations_client_gets_cost_rows_and_no_cost_hints() {
     assert_eq!(compact_hints(&mut client, &uri), Vec::new());
     let rows = cost_rows(&mut client, &uri);
     let row = (rows.iter())
-        .find(|r| r["line"] == 72 && r["glyph"] == "?")
+        .find(|r| r["line"] == at && r["glyph"] == "?")
         .expect("the kept check");
     assert_eq!(row["count"], 1);
     let span = &row["spans"][0];
-    let line = text.lines().nth(72).unwrap();
+    let line = text.lines().nth(at).unwrap();
     let (a, b) = (
         span["start"]["character"].as_u64().unwrap(),
         span["end"]["character"].as_u64().unwrap(),

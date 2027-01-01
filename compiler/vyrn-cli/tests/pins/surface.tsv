@@ -8,7 +8,7 @@ Type::Unit	25	2	22	8	1	1	59
 Type::Named	44	4	11	28	4	6	97
 Type::Literal	2	2	0	3	0	0	7
 Type::Union	8	2	0	24	0	1	35
-Type::Record	22	4	7	26	1	6	66
+Type::Record	23	4	7	28	1	6	69
 Type::Omit	2	2	0	4	0	0	8
 Type::Pick	2	2	0	4	0	0	8
 Type::Merge	2	2	0	4	0	0	8
@@ -19,7 +19,7 @@ Type::App	30	8	40	51	9	5	143
 Type::Order	9	1	0	2	0	0	12
 Type::Elem	2	1	0	2	0	0	5
 Type::Fn	31	4	20	11	1	0	67
-Type::Lazy	3	2	2	7	0	0	14
+Type::Lazy	3	2	2	8	0	0	15
 Type::Never	3	3	3	1	1	0	11
-Type::Err	106	1	0	5	2	1	115
-all	426	66	271	251	29	28	1071
+Type::Err	107	1	0	5	2	1	116
+all	428	66	271	254	29	28	1076
