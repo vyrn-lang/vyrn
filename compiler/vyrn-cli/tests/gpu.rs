@@ -474,6 +474,7 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
 /// Each program of `tests/scene` draws and reads its pixels, on a device with mesh shaders and
 /// integers of 64 bits and
 /// on one with neither. If the driver opens no device that draws, a kernel still runs.
+#[cfg(target_os = "linux")]
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
 fn a_drawn_picture_has_the_pixels_its_program_asks_for() {

@@ -797,11 +797,10 @@ fn checks_input(p: &Project, path: &str) -> Result<(), ExitCode> {
         Some(Ok(reports) | Err(reports)) => reports,
         None => vec![Diagnostic::error(0, 0, "check", p.unchecked(&file))],
     };
-    // The module names the file by its whole or its shortest path, and a refusal by the
-    // written one.
-    let names = [absolute(&file), loader::normalize(&file)];
+    // The module may name the file by another path, and a refusal names the written one.
+    let whole = absolute(&file);
     for d in &mut refused {
-        d.file.take_if(|f| names.contains(f));
+        d.file.take_if(|f| absolute(f) == whole);
     }
     p.say(&refused, &file, "");
     Err(ExitCode::FAILURE)

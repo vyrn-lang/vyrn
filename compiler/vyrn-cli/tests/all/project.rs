@@ -614,9 +614,11 @@ fn a_file_of_a_projects_language_is_read_by_its_module() {
     std::fs::write(dir.join("broken.calc"), "pay rent\n").unwrap();
     std::fs::write(dir.join("bad.syntax"), "Start = Nothing\n").unwrap();
     std::fs::write(dir.join("notes.txt"), "fn\n").unwrap();
-    let here = std::fs::canonicalize(&dir).unwrap();
-    let here = here.to_string_lossy().replace('\\', "/");
-    let here = here.trim_start_matches("//?/").to_string();
+    // Windows may spell the directory by a short name too.
+    let here = [std::fs::canonicalize(&dir).unwrap(), dir.to_path_buf()].map(|d| {
+        let d = d.to_string_lossy().replace('\\', "/");
+        d.trim_start_matches("//?/").to_string()
+    });
     let said = |args: &[&str]| {
         let out = vyrn().current_dir(&dir).args(args).output().unwrap();
         let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
@@ -650,7 +652,8 @@ fn a_file_of_a_projects_language_is_read_by_its_module() {
         all += &format!("$ vyrn check {file}\n{text}");
     }
     std::fs::write(dir.join("plain.vyrn"), "export fn f( -> Int64\n").unwrap();
-    all += &said(&["check", "orders.calc"]).1.replace(&here, "..");
+    let broken = said(&["check", "orders.calc"]).1;
+    all += &here.iter().fold(broken, |t, d| t.replace(d, ".."));
     assert_eq!(
         all,
         r#"$ vyrn check unknown.calc
