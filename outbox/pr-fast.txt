@@ -1,0 +1,41 @@
+kind: pr
+head: check-format-test-faster
+base: main
+title: perf: vyrn check, vyrn fmt and vyrn test take less time
+
+## What changed
+
+Stacked on PR 679 (argument names), so its commits show here until that one is on main.
+
+- `vyrn test` judges a program once, where it judged it twice, and starts its engine while the file loads.
+- A program links a runtime function, such as those of maps, the clock or the float formatter, only when something names it. A row of `RUNTIME_CALLS` states what brings it (`for ["Map"]`), and the sweep refuses a call of a row left out. A prelude type brings what its fields hold, and a session of `vyrn repl` brings what its values hold.
+- `vyrn fmt` reads a formatted file once, not three times.
+- A check starts no threads for a small program, asks each prelude type once what it holds, counts lines only when a build is profiled, and ends without freeing its program. Node maps use a quick hasher.
+- The release workflow builds `vyrn` with a new profile, `dist`: full LTO and one codegen unit. This took 8 to 9 minutes on 4 cores, where `release` takes 2.5.
+
+No check is dropped.
+
+## Numbers
+
+Measured before the join, 4 cores, Linux, medians of 20 interleaved runs, each file edited before each run. This branch is built with `dist`, main (e454fd8e) as it is released today.
+
+| | main | this branch | Bun 1.4.5 |
+|---|---|---|---|
+| check ten programs | 110.7 ms | 95 ms | 131.5 ms |
+| format them | 8.2 ms | 4.4 ms | 7.4 ms |
+| run two tests | 44.7 ms | 20.4 ms | 22.0 ms |
+
+- Some early commits of the branch state larger gains for `vyrn check`, measured in a fixed order. Commit 7febb88c corrects them.
+- Allocations: no example is over main. The checks of 394 examples take 1.8% fewer, the build of site/export.vyrn 0.5% fewer.
+
+## Gates
+
+On the join with `argument-names-in-calls` (084d45c83):
+
+- The workspace suite passes (2,521 tests), and so do `compiler_scaling`, the tests of the editor server, the generator and the playground, and the comparisons over the corpus, with the wasm manifest and the residue.
+- 245 files with tests and 431 examples print and exit as with the compiler of `argument-names-in-calls`.
+- `check-allocs.sh` against `argument-names-in-calls`: no root is over it. The checks of 394 examples take 1.8% fewer allocations.
+- 318 rows of the wasm manifest move, because programs no longer hold runtime functions they never call.
+- `std-names.tsv` grows by one, by hand: a runtime row now names the type or builtin that brings it.
+- No change of std or its proofs.
+- Before the join, the workspace suite passed with debug assertions, and the messages of 2,973 corpus roots did not move. `cargo check --tests` for Windows passes; the tests on Windows and ARM run in the merge queue.
