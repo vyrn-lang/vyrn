@@ -51,6 +51,31 @@ A `Recent<Int64, 8>` is a different type. Passing one in place of a `Recent<Int6
 | `SmallArray<T, N + 1>` | a computed size |
 | `type Pool<T, N: UInt32 = 64>` | a default size |
 
+## Integers of every size {#integers}
+
+`UInt<N>` is the unsigned integer of `N` bits, and `Int<N>` the signed one. A function can take every size:
+
+[anyint](../../guide/anyint.vyrn)
+
+1. `x: UInt<N>` Takes a `UInt8`, `UInt16`, `UInt32` or `UInt64`.
+2. `UInt<N>(N - 1)` Converts a number to the same size as `x`.
+3. `highBit(small)` `N` is 8, taken from the argument.
+
+## Limit a parameter {#limits}
+
+A `where` after the fields of a type limits its parameters:
+
+```vyrn
+type Packet<T, N: UInt32> = { items: Array<T, N> } where sizeOf<T>() * N <= 1024
+```
+
+`sizeOf<T>()` is the number of bytes that one `T` takes in an array. The limit is checked when the program is compiled:
+
+```console
+$ vyrn check site/refused/packetlimit.vyrn
+site/refused/packetlimit.vyrn:3:0: `Packet<Float64, 200>` breaks the `where` of `Packet`, `sizeOf<T>() * N <= 1024`: `sizeOf<T>() * N` is 1600
+```
+
 ## Containers in general {#constructors}
 
 `map` works on arrays, options, results and streams, through the protocol `Mappable`. A function can take any of them:

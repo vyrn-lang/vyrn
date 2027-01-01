@@ -79,6 +79,21 @@ The strings and arrays created inside a `region` are freed together at its closi
 1. `region {` Suits a loop that builds many short strings.
 2. `let row` One of 1,000 strings. Storing it in a variable outside the region is a compile error.
 
+## Limit the memory of a block {#limit}
+
+`region in` takes the memory of a block from an allocator of a fixed size. The `else` runs if that memory is used up:
+
+[regionlimit](../../guide/regionlimit.vyrn)
+
+1. `Bump.of(units(4000))` An allocator of 4,000 bytes that frees everything at the end of the region.
+2. `names.copy()` A change inside the region is made to a copy.
+3. `names = more` Takes effect only if the region ends without running out.
+4. `else {` Finds every outside variable as it was before the region.
+
+Without an `else`, the program ends with an error when the memory is used up. A region with an `else` cannot print or write files, because that cannot be undone.
+
+[std/places](/docs/std/places.html) has a second allocator, which reuses freed memory, and the protocol `Places` for writing one.
+
 ## See what is copied {#see}
 
 `vyrn why --cost` lists each line that allocates or copies:
