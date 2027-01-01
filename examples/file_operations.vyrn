@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import {
-    appendFile, copyFile, createDir, exists, FileError, fileInfo, readFile, removeDir, removeFile, writeFile,
+    appendFile, copyFile, createDir, exists, FileError, fileInfo, fsyncFile, listDir, readFile, removeDir, removeFile, renameFile, writeFile,
 } from "std/fs"
 
 // Creating, appending to, copying, inspecting and removing files and
@@ -40,6 +40,14 @@ fn main() -> Int64 {
     show("a file where a directory is", removeFile("data/ops/deep"))
     show("a directory that is not empty", removeDir("data/ops/deep"))
     show("append to a directory", appendFile("data/ops/deep", "x"))
+    show("write a directory", writeFile("data/ops/deep", "x"))
+    show("copy a directory", copyFile("data/ops/deep", "data/ops/other"))
+    show("copy to a directory", copyFile("data/ops/deep/log.txt", "data/ops/deep"))
+    show("flush a directory", fsyncFile("data/ops/deep"))
+    show("a file in place of a directory", renameFile("data/ops/deep/log.txt", "data/ops/deep"))
+    print(match readFile("data/ops/deep") { Ok(s) => s, Err(why) => "read a directory: \{why}" })
+    print(match listDir("data/ops/deep/log.txt") { Ok(es) => "\{es.length}", Err(why) => "list a file: \{why}" })
+    print(match listDir("data/ops/none") { Ok(es) => "\{es.length}", Err(why) => "list nothing: \{why}" })
     show("copy nothing", copyFile("data/ops/none", "data/ops/other"))
     show("outside", createDir("../../../../../../../ops"))
     show("remove", removeFile("data/ops/deep/log.txt"))

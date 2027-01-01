@@ -1614,6 +1614,16 @@ fn worse(a: Int32, b: Int32) -> Int32 {
     return if a == 76 || b != 44 && b != 76 { b } else { a }
 }
 
+/// The `filetype` of what is at `path` under the preopen `fd`, 3 for a directory; 0
+/// if nothing is there or the program may not ask.
+fn typeUnder(fd: Int32, path: Int32) -> Int32 {
+    let st = malloc(64)
+    let e = pathFilestatGet(fd, 1, path + 16, Int32(load64At(path, "Array.len")), st)
+    let there = if e == 0 { Int32(load8(st + 16)) } else { 0 }
+    free(st)
+    return there
+}
+
 /// `open_at`: a descriptor for `path`, or -1 with the errno at 8684: the one
 /// `worse` keeps. WASI resolves every path under a
 /// preopened directory, so the preopens are tried from fd 3 until
@@ -1632,7 +1642,10 @@ export fn openAt(path: Int32, oflags: Int32, rights: Int64, fdFlags: Int32) -> I
         if e == 0 {
             return Int32(load32(sc + 8))
         }
-        worst = worse(worst, e)
+        // Systems differ on why a directory is no file to open, and a file no
+        // directory: it is `isdir` (31) or `notdir` (54).
+        let there = typeUnder(fd, path)
+        worst = if there == 0 || (there == 3) == (oflags == 2) { worse(worst, e) } else if there == 3 { 31 } else { 54 }
         fd = fd + 1
     }
     store32(heapBase() + 8684, UInt32(worst))
@@ -1814,6 +1827,16 @@ fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
             return Ok(1)
         }
         worst = worse(worst, e)
+        // A host may refuse, `acces` (2) or `perm` (63), to replace a directory by
+        // a file or a file by a directory, where others say why, as `openAt` does.
+        if e == 2 || e == 63 {
+            let there = typeUnder(fd, to)
+            if there == 3 {
+                worst = 31
+            } else if there != 0 && typeUnder(fd, from) == 3 {
+                worst = 54
+            }
+        }
         fd = fd + 1
     }
     return Err(Int64(worst))
