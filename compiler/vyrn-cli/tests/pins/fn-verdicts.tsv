@@ -4178,6 +4178,9 @@ site/guide/protocols.vyrn	Int64.pretty	yes	no, its effect set is alloc
 site/guide/protocols.vyrn	Bool.pretty	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
 site/guide/protocols.vyrn	label	yes	no, its effect set is alloc
 site/guide/queues.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output
+site/guide/rangepatterns.vyrn	digit	yes	no, the value of line 5 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+site/guide/rangepatterns.vyrn	kind	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
+site/guide/rangepatterns.vyrn	main	yes	no, its effect set is write-output
 site/guide/records.vyrn	greet	yes	no, its effect set is alloc
 site/guide/records.vyrn	main	yes	no, its effect set is alloc, write-output
 site/guide/regionlimit.vyrn	main	no, it calls `attempt`, which is not trap-free	no, its effect set is alloc, write-output, trap
