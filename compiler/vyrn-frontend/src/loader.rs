@@ -2261,23 +2261,31 @@ fn graph_of(modules: &[Module]) -> ModuleGraph {
 
 /// Returns the grammar the module `spec` states, as `importer` resolves it: the
 /// first grammar whose parser a generator wrote for one of the module's imports
-/// ([`crate::gen::Written::grammars`]). `None` when the module does not load or
-/// writes no parser.
+/// ([`crate::gen::Written::grammars`]). `None` when it writes no parser, and the load's
+/// diagnostics when it does not load.
 pub fn grammar_of(
     importer: &str,
     spec: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-) -> Option<String> {
-    let key = resolve_spec(spec, importer, opts).ok()?;
-    let source = resolver.read(&key).ok()?;
-    let graph = module_graph(&source, &key, opts, resolver, engine).0.ok()?;
-    let (_, targets, _) = graph.iter().find(|(k, ..)| *k == key)?;
-    targets.iter().find_map(|t| {
-        let (_, _, generated) = graph.iter().find(|(k, ..)| k == t)?;
-        generated.as_ref()?.grammars.first().cloned()
-    })
+) -> Result<Option<String>, Vec<Diagnostic>> {
+    let at_importer = |e| vec![Diagnostic::error(0, 0, "load", e)];
+    let key = resolve_spec(spec, importer, opts).map_err(at_importer)?;
+    let source = resolver.read(&key).map_err(at_importer)?;
+    let graph = module_graph(&source, &key, opts, resolver, engine).0;
+    let graph = graph.map_err(|ds| -> Vec<_> {
+        // The module is the root of its load, and not the file the caller checks.
+        let named = |d: Diagnostic| Diagnostic {
+            file: d.file.or_else(|| Some(key.clone())),
+            ..d
+        };
+        ds.into_iter().map(named).collect()
+    })?;
+    let of = |k: &String| graph.iter().find(|(m, ..)| m == k);
+    let targets = of(&key).map_or(&[][..], |(_, targets, _)| targets);
+    let stated = |t| of(t)?.2.as_ref()?.grammars.first().cloned();
+    Ok(targets.iter().find_map(stated))
 }
 
 /// Returns every module reachable from the root, with the load's warnings, and
