@@ -37,6 +37,9 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("huffman", "../examples/expected/huffman.stdout"),
     ("graphsearch", "../examples/expected/graphsearch.stdout"),
     ("jsoncoords", "../examples/expected/jsoncoords.stdout"),
+    ("sha256chain", "../examples/expected/sha256chain.stdout"),
+    ("matrixlanes", "../examples/expected/matrixlanes.stdout"),
+    ("measurements", "../examples/expected/measurements.stdout"),
 ];
 
 const HEADER: &str = "program\tfuel";

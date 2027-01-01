@@ -1,0 +1,28 @@
+// SHA-256 of a text of a million bytes, `order` times: each round begins the
+// text with the hash of the round before.
+
+import { print } from "std/io"
+import { sha256 } from "std/crypto"
+import { hexEncode } from "std/encoding"
+
+let order = 1
+
+fn chain(rounds: Int64) -> String {
+    let mut data: Array<UInt8> = []
+    for i in 0..1000000 {
+        data.push(UInt8(i * 7 & 255))
+    }
+    let mut hash: Array<UInt8> = []
+    for r in 0..rounds {
+        hash = sha256(data)
+        for i in 0..hash.length {
+            data[i] = hash[i]
+        }
+    }
+    return hexEncode(hash)
+}
+
+fn main() -> Int64 {
+    print(chain(order))
+    return 0
+}

@@ -283,6 +283,79 @@ PROGRAMS: list[Program] = [
         "of C and Rust read no JSON, so those legs are missing",
         without=("c", "rust", "go"),
     ),
+    example(
+        "sha256chain",
+        1,
+        300,
+        "N is the number of times 1,000,000 bytes are hashed. SHA-256 is written out in each language: "
+        "Go, node and Bun have it built in, so those legs are missing",
+        without=("go", "js", "bun"),
+    ),
+    example(
+        "matrixlanes",
+        104,
+        1504,
+        "N is the side of both matrices. Four numbers are computed at a time, with the vector types of each "
+        "language. JavaScript has none, and Go has none that are stable",
+        without=("go", "js", "bun"),
+    ),
+    example(
+        "allcores",
+        100,
+        4000,
+        "N is the side of the picture. Each leg runs on all cores",
+        without=WASM,
+        clibs=() if os.name == "nt" else ("-pthread",),
+    ),
+    Program(
+        "measurements",
+        "../examples/expected/measurements.stdout",
+        1000,
+        5_000_000,
+        stdin_file="measurements.stdin",
+        stdin_script="measurements.py",
+        without=(),
+        note="N is the number of lines, which bench/measurements.py writes",
+    ),
+    Program(
+        "liveorders",
+        "liveorders-10.expected",
+        10,
+        1000,
+        n_let="order",
+        home=HARNESS / "vyrn",
+        without=(),
+        tells=True,
+        note=(
+            "N is the thousands of orders in memory. Each leg also states how long its steps took: the "
+            "median, the 99.9th percentile and the slowest"
+        ),
+    ),
+    Program(
+        "sqlorders",
+        "sqlorders-1.expected",
+        1,
+        600,
+        n_let="order",
+        home=HARNESS / "vyrn",
+        without=("rust", "go", *WASM),
+        clibs=("-l" + SQLITE,),
+        note="N is the thousands of orders. Vyrn and C use the system's SQLite, node and Bun the one they have built in",
+    ),
+    Program(
+        "itempage",
+        "itempage-1.expected",
+        1,
+        2500,
+        n_let="order",
+        home=HARNESS / "vyrn",
+        parts={
+            "vyrn": ["page/models.vyrn", "page/ItemRow.vyx", "page/ItemTable.vyx"],
+            "js": ["page/itempage.mjs", "page/ItemRow.vue", "page/ItemTable.vue"],
+        },
+        without=("c", "rust", "go"),
+        note="N is the number of times a page of 200 rows is made. JavaScript uses Vue, whose own size is not counted",
+    ),
 ]
 
 BY_NAME = {p.name: p for p in PROGRAMS}
