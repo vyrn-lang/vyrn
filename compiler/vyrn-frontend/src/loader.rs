@@ -1223,6 +1223,29 @@ pub const JSONDEC_PREFIX: &str = "jsondec$";
 /// reserved name. `fromJson<T>(s)` calls what it wrote for `T`.
 pub const JSON_DECODERS: &str = "jsondec$jsonDecoders";
 
+/// The reserved prefix of `std/validation`'s declarations.
+pub const VALIDATION_PREFIX: &str = "validation$";
+
+/// The builtins `std/validation` writes code for, each with its generator under its
+/// reserved name.
+pub const VALIDATORS: &[(&str, &str)] = &[
+    ("validate", "validation$validators"),
+    ("checkRules", "validation$ruleChecks"),
+    ("rulesOf", "validation$ruleLists"),
+];
+
+/// The calls that need `std/validation`: each of [`VALIDATORS`], and `fromJson`, whose
+/// decoders report failed rules with it.
+const VALIDATING: [&str; VALIDATORS.len() + 1] = {
+    let mut calls = ["fromJson"; VALIDATORS.len() + 1];
+    let mut i = 0;
+    while i < VALIDATORS.len() {
+        calls[i] = VALIDATORS[i].0;
+        i += 1;
+    }
+    calls
+};
+
 /// A Vyrn module a builtin's implementation lives in, and the reserved prefix
 /// its declarations are renamed to.
 pub struct RtModule {
@@ -1798,6 +1821,16 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Every,
     },
+    // What a failed rule pushes, for the decoders too, and the generators of
+    // [`VALIDATORS`].
+    RtModule {
+        spec: "std/validation",
+        prefix: VALIDATION_PREFIX,
+        desugared: &VALIDATING,
+        always: false,
+        global: true,
+        entries: Entries::Every,
+    },
     // `stringFromBytes` is an `intrinsic fn` here, beside its check
     // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/mem`.
     //
@@ -2038,7 +2071,7 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
 ///
 /// `contractOf(C)` calls the entry `vyrn-genwasm` appends for `C` and hands on
 /// nothing. `toJson(x)` calls what [`JSON_ENCODERS`] wrote for `x`'s type, and
-/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`. The builder and the
+/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`; so do [`VALIDATORS`]. The builder and the
 /// emitter treat it as a call only where the program declares it.
 pub fn routed_callee<'e>(
     name: &str,
@@ -2053,6 +2086,10 @@ pub fn routed_callee<'e>(
         ("toJson", _, [a]) => Some((crate::gen::derived_name(JSON_ENCODERS, &ty_of(a)?), args)),
         ("fromJson", [Arg::Type(t)], [_]) => {
             Some((crate::gen::derived_name(JSON_DECODERS, t), args))
+        }
+        (_, [Arg::Type(t)], _) => {
+            let (_, g) = VALIDATORS.iter().find(|(n, _)| *n == name)?;
+            Some((crate::gen::derived_name(g, t), args))
         }
         _ => None,
     }
@@ -2192,7 +2229,7 @@ fn member_effects(p: &mut Program) {
 /// then held to it like any result clause, and a caller reads it. A prelude
 /// protocol's clause stays with the prelude's tables.
 fn member_clauses(p: &mut Program) {
-    let mut clauses: HashMap<String, (&MethodSig, Expr)> = HashMap::new();
+    let mut clauses: HashMap<String, (&MethodSig, Rules)> = HashMap::new();
     for imp in &p.impls {
         let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
             continue;
@@ -2210,22 +2247,13 @@ fn member_clauses(p: &mut Program) {
             continue;
         };
         let c = member_clause(sig, c, f);
-        f.ret_clause = Some(match f.ret_clause.take() {
-            None => c,
-            Some(own) => Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(c),
-                line: own.line(),
-                rhs: Box::new(own),
-                id: Id::NEW,
-            },
-        });
+        f.ret_clause = Rules::join(Some(c), f.ret_clause.take());
     }
 }
 
 /// The clause `c` of the protocol member `sig`, in the parameter names of the
 /// impl member `f`.
-pub(crate) fn member_clause(sig: &MethodSig, mut c: Expr, f: &Function) -> Expr {
+pub(crate) fn member_clause(sig: &MethodSig, mut c: Rules, f: &Function) -> Rules {
     let declared = (sig.recv.iter().map(|_| "self")).chain(sig.names.iter().map(String::as_str));
     let names: HashMap<&str, String> = std::iter::zip(declared, &f.params)
         .map(|(d, g)| (d, g.name.to_string()))
@@ -8240,7 +8268,7 @@ impl NsResolver<'_> {
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
-            for pred in t.predicate.iter_mut().chain(&mut t.limit) {
+            for pred in t.predicate.as_deref_mut().into_iter().chain(&mut t.limit) {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
@@ -10677,7 +10705,10 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         let mut visit = Stored(callees, &mut write);
         owned_block(b, &mut HashSet::new(), &mut visit);
     }
-    let predicates = p.type_decls.iter_mut().filter_map(|t| t.predicate.as_mut());
+    let predicates = p
+        .type_decls
+        .iter_mut()
+        .filter_map(|t| t.predicate.as_deref_mut());
     for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
         crate::project::walk_bare(e, &mut write);
     }
@@ -11702,7 +11733,13 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-        for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
+        for e in t
+            .predicate
+            .as_deref_mut()
+            .into_iter()
+            .chain(&mut t.limit)
+            .chain(anns)
+        {
             body_expr_mut(e, &HashSet::new(), rn);
         }
     }
@@ -11853,7 +11890,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
     }
     for t in &p.type_decls {
         add_type(&t.base, &mut out, &mut totals);
-        if t.predicate.as_ref().is_some_and(backtracking_refs) {
+        if t.predicate.as_deref().is_some_and(backtracking_refs) {
             out.insert(crate::gen::REGEX_ISLAND.to_string());
         }
     }

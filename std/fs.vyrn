@@ -59,16 +59,12 @@ fn failed(errno: Int64, act: String, path: String) -> FileError {
     let at = path.copy()
     // By the names of `wasi_snapshot_preview1`: noent, acces, perm, notcapable (the
     // path leaves the directories the program may reach), ilseq and xdev.
-    return if errno == 44 {
-        NotFound { path: at }
-    } else if errno == 2 || errno == 63 || errno == 76 {
-        Denied { path: at }
-    } else if errno == 25 {
-        NotText { path: at }
-    } else if errno == 75 {
-        AcrossDevices { path: at }
-    } else {
-        FileFault { path: at, act: act.copy() }
+    return match errno {
+        44 => NotFound { path: at },
+        2 | 63 | 76 => Denied { path: at },
+        25 => NotText { path: at },
+        75 => AcrossDevices { path: at },
+        _ => FileFault { path: at, act: act.copy() },
     }
 }
 

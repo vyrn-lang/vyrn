@@ -10,7 +10,7 @@ too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
 ## Instant
 
 ```vyrn
-type Instant = Int64 where value >= -8640000000000000 && value <= 8640000000000000
+type Instant = Int64 where -8640000000000000 <= value && value <= 8640000000000000
 ```
 
 Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred

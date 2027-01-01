@@ -61,7 +61,7 @@ when neither is before the other.
 ## sorted
 
 ```vyrn
-fn sorted<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
+fn sorted<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) where !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 ```
 
 Whether no value of `xs` is before the one ahead of it under `O`. In a
@@ -70,7 +70,7 @@ clause it states a fact the prover tracks and nothing checks at run time.
 ## strict
 
 ```vyrn
-fn strict<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])) && !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
+fn strict<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])) where !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
 ```
 
 Whether each value of `xs` is before the next under `O`: sorted, with no
@@ -114,7 +114,7 @@ first.
 ## lowerBound
 
 ```vyrn
-fn lowerBound<O>(xs: Array<Elem<O>> where sorted<O>(value), v: Elem<O>) -> Int64 where value >= 0 && value <= xs.length
+fn lowerBound<O>(xs: Array<Elem<O>> where sorted<O>(value), v: Elem<O>) -> Int64 where 0 <= value && value <= xs.length
 ```
 
 The first position in the sorted `xs` whose value `v` is not after: the

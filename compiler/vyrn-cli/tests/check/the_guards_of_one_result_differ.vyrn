@@ -1,0 +1,7 @@
+fn put<K: Hashable>(m: modify Map<K, Int64>, k: K) -> Int64
+        where value >= 0
+        where K: LawfulHash => held: value <= 9 {
+    return 3
+}
+
+fn main() -> Int64 { return 0 }

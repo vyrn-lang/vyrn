@@ -12,7 +12,7 @@ import { floorDiv, floorMod } from "std/math"
 /// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
 /// million days either way, as in JavaScript. A distinct type, so a timestamp
 /// does not mix with a plain count.
-export type Instant = Int64 where value >= -8640000000000000 && value <= 8640000000000000
+export type Instant = Int64 where -8640000000000000 <= value <= 8640000000000000
 
 /// A calendar date.
 export type Civil = { export year: Int64, export month: Int64, export day: Int64 }

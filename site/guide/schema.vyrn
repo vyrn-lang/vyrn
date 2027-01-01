@@ -1,7 +1,7 @@
 import { print } from "std/io"
 
 /// The port to listen on.
-type Port = Int64 where value >= 1 && value <= 65535
+type Port = Int64 where 1 <= value <= 65535
 
 fn main() -> Int64 {
     print(jsonSchema<Port>())

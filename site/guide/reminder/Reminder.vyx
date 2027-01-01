@@ -1,0 +1,23 @@
+<script>
+state {
+    note: String = "",
+    day: String = "today",
+}
+</script>
+
+<template>
+<main class="page">
+  <h1>Reminder</h1>
+  <textarea rows="3" placeholder="What is it?" :value="state.note" @input="state.note = event.value.copy()"></textarea>
+  <label>Day <select :value="state.day" @change="state.day = event.value.copy()">
+    <option value="today">Today</option>
+    <option value="tomorrow">Tomorrow</option>
+  </select></label>
+  <p>{{ state.note }} {{ state.day }}</p>
+</main>
+</template>
+
+<style>
+.page { display: flex; flex-direction: column; gap: 12px; padding: 20px }
+.page > h1 { margin: 0; font-size: 20px }
+</style>

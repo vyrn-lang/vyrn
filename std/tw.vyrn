@@ -345,25 +345,15 @@ fn twColorClasses(v: modify Array<TwClassDef>, colors: Array<TwPair>) -> Unit {
 
 /// `side` is `""` (all), `x`, `y`, or one of `t`, `r`, `b`, `l`.
 fn twBoxDecl(prop: String, side: String, val: String) -> String {
-    if side == "" {
-        return prop + ":" + val
+    return match side {
+        "" => prop + ":" + val,
+        "x" => prop + "-left:" + val + ";" + prop + "-right:" + val,
+        "y" => prop + "-top:" + val + ";" + prop + "-bottom:" + val,
+        "t" => prop + "-top:" + val,
+        "r" => prop + "-right:" + val,
+        "b" => prop + "-bottom:" + val,
+        _ => prop + "-left:" + val,
     }
-    if side == "x" {
-        return prop + "-left:" + val + ";" + prop + "-right:" + val
-    }
-    if side == "y" {
-        return prop + "-top:" + val + ";" + prop + "-bottom:" + val
-    }
-    if side == "t" {
-        return prop + "-top:" + val
-    }
-    if side == "r" {
-        return prop + "-right:" + val
-    }
-    if side == "b" {
-        return prop + "-bottom:" + val
-    }
-    return prop + "-left:" + val
 }
 
 /// All sides of one property over the spacing scale.

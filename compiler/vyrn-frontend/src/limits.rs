@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Arg, BinOp, Expr, Head, Id, Kind, Type, TypeDecl, TypeParam, UnOp};
+use crate::ast::{Arg, BinOp, Expr, Head, Id, Kind, Rules, Type, TypeDecl, TypeParam, UnOp};
 use crate::checker::pred_summary;
 use crate::rules::{rule, DeclName, Rule};
 use crate::types::{self, Decls};
@@ -34,36 +34,41 @@ fn sized(e: &Expr) -> Option<&Type> {
 /// Splits the `where` clause of a declaration with the parameters `params` into its
 /// limit and the rule its values keep: each part of an `&&` that reads a parameter
 /// and no other name is of the limit.
-pub fn split(clause: Option<Expr>, params: &[TypeParam]) -> (Option<Expr>, Option<Expr>) {
-    let (mut limit, mut rule) = (None, None);
+pub fn split(clause: Option<Rules>, params: &[TypeParam]) -> (Option<Expr>, Option<Rules>) {
     // A declaration without parameters has no limit, and its clause keeps its tree.
     if params.is_empty() {
         return (None, clause);
     }
-    let mut left = Vec::from_iter(clause);
-    while let Some(e) = left.pop() {
-        match e {
-            Expr::Binary {
-                op: BinOp::And,
-                lhs,
-                rhs,
-                ..
-            } => {
-                left.push(*rhs);
-                left.push(*lhs);
-            }
-            e => {
-                let (mut read, mut other) = (false, false);
-                names(&e, params, &mut read, &mut other);
-                let side = match read && !other {
-                    true => &mut limit,
-                    false => &mut rule,
-                };
-                *side = clause_of(side.take(), Some(e));
+    let (mut limit, mut rules) = (None, None);
+    for (name, holds) in clause.into_iter().flat_map(Rules::into_rules) {
+        let mut rule: Option<Rules> = None;
+        let mut left = vec![holds];
+        while let Some(e) = left.pop() {
+            match e {
+                Expr::Binary {
+                    op: BinOp::And,
+                    lhs,
+                    rhs,
+                    ..
+                } => {
+                    left.push(*rhs);
+                    left.push(*lhs);
+                }
+                e => {
+                    let (mut read, mut other) = (false, false);
+                    names(&e, params, &mut read, &mut other);
+                    let side = match read && !other {
+                        true => &mut limit,
+                        false => &mut rule,
+                    };
+                    *side = Rules::join(side.take(), Some(e.into()));
+                }
             }
         }
+        let rule = rule.map(|r| Rules::one(name, r.whole()));
+        rules = Rules::join(rules, rule);
     }
-    (limit, rule)
+    (limit.map(Rules::whole), rules)
 }
 
 /// `a && b`, or the one of them there is.

@@ -1,0 +1,22 @@
+import { print } from "std/io"
+import { i18n, ruleMessages } from "std/i18n"
+import { setLocale, En, Uk } from i18n("../locales")
+import { issueAt } from ruleMessages("../locales", "./booking")
+import { Booking } from "./booking"
+
+fn show(issues: Array<Issue>) {
+    print(issueAt(issues, "age"))
+}
+
+fn main() -> Int64 {
+    match fromJson<Booking>("{\"age\": 12, \"from\": 7, \"until\": 9}") {
+        Valid(b) => print("booked"),
+        Invalid(issues) => {
+            setLocale(En)
+            show(issues)
+            setLocale(Uk)
+            show(issues)
+        }
+    }
+    return 0
+}

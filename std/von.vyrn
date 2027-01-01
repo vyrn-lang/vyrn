@@ -714,25 +714,34 @@ fn emitString(s: String) -> String {
     let mut out: Array<UInt8> = []
     out.push('"')
     for b in ba {
-        if b == '"' {
-            out.push('\\')
-            out.push('"')
-        } else if b == '\\' {
-            out.push('\\')
-            out.push('\\')
-        } else if b == '\n' {
-            out.push('\\')
-            out.push('n')
-        } else if b == '\t' {
-            out.push('\\')
-            out.push('t')
-        } else if b == '\r' {
-            out.push('\\')
-            out.push('r')
-        } else if b < 32 {
-            pushUnicodeEscape(out, b)
-        } else {
-            out.push(b)
+        match b {
+            '"' => {
+                out.push('\\')
+                out.push('"')
+            }
+            '\\' => {
+                out.push('\\')
+                out.push('\\')
+            }
+            '\n' => {
+                out.push('\\')
+                out.push('n')
+            }
+            '\t' => {
+                out.push('\\')
+                out.push('t')
+            }
+            '\r' => {
+                out.push('\\')
+                out.push('r')
+            }
+            _ => {
+                if b < 32 {
+                    pushUnicodeEscape(out, b)
+                } else {
+                    out.push(b)
+                }
+            }
         }
     }
     out.push('"')

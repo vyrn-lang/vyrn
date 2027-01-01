@@ -1,0 +1,2 @@
+age: Booking.age.adult [min: 18]
+: Booking.inOrder [:]

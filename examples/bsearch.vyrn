@@ -4,11 +4,15 @@
 
 import { print } from "std/io"
 
-fn half(d: Int64 where value >= 1, n: Int64 where value >= d) -> Int64 where value >= 0 && value < d && value < n {
+fn half(d: Int64 where value >= 1, n: Int64 where value >= d) -> Int64
+        where 0 <= value < d
+        where value < n {
     return d / 2
 }
 
-fn mid(xs: Array<Int64>, lo: Int64 where value >= 0 && value < xs.length, hi: Int64 where value > lo && value <= xs.length) -> Int64 where value >= lo && value < hi && value < xs.length {
+fn mid(xs: Array<Int64>, lo: Int64 where 0 <= value < xs.length, hi: Int64 where lo < value <= xs.length) -> Int64
+        where lo <= value < hi
+        where value < xs.length {
     let q = half(hi - lo, xs.length)
     return lo + q
 }

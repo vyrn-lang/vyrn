@@ -1,0 +1,32 @@
+// `a < b < c` is `a < b && b < c`, with each operand read once, from the left, and none
+// after the comparison that is false.
+import { print } from "std/io"
+
+fn said(n: Int64) -> Int64 {
+    print("said \{n}")
+    return n
+}
+
+fn bump(x: modify Int64) -> Int64 {
+    x = x + 1
+    return x
+}
+
+fn word(n: Int64) -> String { return "n\{n}" }
+
+fn seven() -> Int32 { return 7 }
+
+fn main() -> Int64 {
+    let n = 20
+    print("\{1 < n <= 20} \{1 < n < 20} \{20 >= n > 1}")
+    print("\{said(1) < said(2) < said(3)}")
+    print("\{said(1) < said(0) < said(3)}")
+    print("\{0 < said(1) < said(2) <= said(2) < 9}")
+    // The middle takes the type of its call, and a String it makes is released.
+    print("\{"a" < word(3) < "z"} \{3 < seven() < 8}")
+    let mut x = 1
+    print("\{x < bump(x) < 3} \{x}")
+    // A comparison in parentheses does not chain.
+    print("\{(n > 1) == (n < 9 == false)}")
+    return 0
+}

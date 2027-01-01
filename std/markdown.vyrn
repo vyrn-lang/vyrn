@@ -28,7 +28,7 @@ export type MarkdownLook = {
     /// The HTML of a block of code, by its language, which may be "", and its text.
     export code: fn(String, String) -> String,
     /// How many levels a heading goes down: 1 makes `#` an `h2`, for a page that has an `h1`.
-    export under: Int64 where value >= 0 && value <= 5,
+    export under: Int64 where 0 <= value <= 5,
 }
 
 /// The look that changes nothing: each address as written, and code with no colours.
@@ -255,32 +255,37 @@ fn addNode(r: modify Reader, kind: UInt8) {
 fn finish(r: modify Reader) {
     let n = r.tip
     let kind = r.nodes[n].kind
-    if kind == 'P' {
-        takeDefinitions(r, n)
-    } else if kind == 'C' {
-        // Blank lines at the end are no code.
-        let mut end = r.nodes[n].text.length
-        let mut i = end
-        while i > 0 && (isBlank(r.nodes[n].text[i - 1]) || r.nodes[n].text[i - 1] == '\n') {
-            i = i - 1
-            end = if r.nodes[n].text[i] == '\n' { i + 1 } else { end }
+    match kind {
+        'P' => {
+            takeDefinitions(r, n)
         }
-        while r.nodes[n].text.length > end {
-            r.nodes[n].text.pop()
-        }
-    } else if kind == 'L' {
-        let mut item = r.nodes[n].first
-        while item >= 0 {
-            let more = r.nodes[item].next >= 0
-            let mut kid = r.nodes[item].first
-            let mut loose = more && endsBlank(r, item)
-            while kid >= 0 {
-                loose = loose || (more || r.nodes[kid].next >= 0) && endsBlank(r, kid)
-                kid = r.nodes[kid].next
+        'C' => {
+            // Blank lines at the end are no code.
+            let mut end = r.nodes[n].text.length
+            let mut i = end
+            while i > 0 && (isBlank(r.nodes[n].text[i - 1]) || r.nodes[n].text[i - 1] == '\n') {
+                i = i - 1
+                end = if r.nodes[n].text[i] == '\n' { i + 1 } else { end }
             }
-            r.nodes[n].loose = r.nodes[n].loose || loose
-            item = r.nodes[item].next
+            while r.nodes[n].text.length > end {
+                r.nodes[n].text.pop()
+            }
         }
+        'L' => {
+            let mut item = r.nodes[n].first
+            while item >= 0 {
+                let more = r.nodes[item].next >= 0
+                let mut kid = r.nodes[item].first
+                let mut loose = more && endsBlank(r, item)
+                while kid >= 0 {
+                    loose = loose || (more || r.nodes[kid].next >= 0) && endsBlank(r, kid)
+                    kid = r.nodes[kid].next
+                }
+                r.nodes[n].loose = r.nodes[n].loose || loose
+                item = r.nodes[item].next
+            }
+        }
+        _ => {}
     }
     r.depth = r.depth - if kind == 'Q' || kind == 'L' { 1 } else { 0 }
     r.tip = r.nodes[n].parent
@@ -324,53 +329,56 @@ fn onlyBlanks(r: Reader, src: String, from: Int64) -> Bool {
 fn goesOn(r: modify Reader, src: String, n: Int64) -> Int64 {
     let kind = r.nodes[n].kind
     let indent = r.nextCol - r.col
-    if kind == 'L' {
-        return 1
-    }
-    if kind == 'Q' {
-        if indent > 3 || r.blank || src[r.next] != '>' {
-            return 0
+    match kind {
+        'L' => {
+            return 1
         }
-        toNext(r)
-        skip(r, src, 1)
-        if r.at < r.end && isBlank(src[r.at]) {
-            skip(r, src, 1)
-        }
-        return 1
-    }
-    if kind == 'I' {
-        if r.blank {
+        'Q' => {
+            if indent > 3 || r.blank || src[r.next] != '>' {
+                return 0
+            }
             toNext(r)
-            return if r.nodes[n].first < 0 { 0 } else { 1 }
-        }
-        let inner = r.nodes[n].offset + r.nodes[n].padding
-        if indent < inner {
-            return 0
-        }
-        skip(r, src, inner)
-        return 1
-    }
-    if kind == 'F' {
-        let ticks = runOf(r, src, r.next, r.nodes[n].mark)
-        if indent <= 3 && ticks >= r.nodes[n].level && onlyBlanks(r, src, r.next + ticks) {
-            return 2
-        }
-        let mut i = r.nodes[n].offset
-        while i > 0 && r.at < r.end && isBlank(src[r.at]) {
             skip(r, src, 1)
-            i = i - 1
+            if r.at < r.end && isBlank(src[r.at]) {
+                skip(r, src, 1)
+            }
+            return 1
         }
-        return 1
-    }
-    if kind == 'C' {
-        if indent >= 4 {
-            skip(r, src, 4)
-        } else if r.blank {
-            toNext(r)
-        } else {
-            return 0
+        'I' => {
+            if r.blank {
+                toNext(r)
+                return if r.nodes[n].first < 0 { 0 } else { 1 }
+            }
+            let inner = r.nodes[n].offset + r.nodes[n].padding
+            if indent < inner {
+                return 0
+            }
+            skip(r, src, inner)
+            return 1
         }
-        return 1
+        'F' => {
+            let ticks = runOf(r, src, r.next, r.nodes[n].mark)
+            if indent <= 3 && ticks >= r.nodes[n].level && onlyBlanks(r, src, r.next + ticks) {
+                return 2
+            }
+            let mut i = r.nodes[n].offset
+            while i > 0 && r.at < r.end && isBlank(src[r.at]) {
+                skip(r, src, 1)
+                i = i - 1
+            }
+            return 1
+        }
+        'C' => {
+            if indent >= 4 {
+                skip(r, src, 4)
+            } else if r.blank {
+                toNext(r)
+            } else {
+                return 0
+            }
+            return 1
+        }
+        _ => {}
     }
     return if (kind == 'P' || kind == 'T') && !r.blank { 1 } else { 0 }
 }
@@ -697,7 +705,7 @@ fn tableHtml(r: Reader, n: Int64, look: MarkdownLook, open: Bool, out: modify Ar
         let mut c = 0
         while c < columns.byteLength {
             let side = columns[c]
-            put(out, "<" + tag + if side == 'l' { " class=\"left\">" } else if side == 'c' { " class=\"center\">" } else if side == 'r' { " class=\"right\">" } else { ">" })
+            put(out, "<" + tag + match side { 'l' => " class=\"left\">", 'c' => " class=\"center\">", 'r' => " class=\"right\">", _ => ">" })
             if c < cells.length {
                 inlines(cells[c], r.refs, look, open && line == rows.length - 1 && c == cells.length - 1, out)
             }
@@ -739,44 +747,51 @@ fn putEscaped(out: modify Array<UInt8>, s: String, entities: Bool) {
 
 fn nodeHtml(r: Reader, n: Int64, look: MarkdownLook, tight: Bool, open: Bool, out: modify Array<UInt8>) {
     let kind = r.nodes[n].kind
-    if kind == 'P' || kind == 'H' {
-        let text = String.fromBytesOr(r.nodes[n].text, "").trim()
-        let level = r.nodes[n].level + look.under
-        let tag = if kind == 'P' { "p" } else { "h" + (if level > 6 { 6 } else { level }).toString() }
-        let bare = kind == 'P' && tight
-        if !bare {
-            put(out, "<" + tag + ">")
+    match kind {
+        'P' | 'H' => {
+            let text = String.fromBytesOr(r.nodes[n].text, "").trim()
+            let level = r.nodes[n].level + look.under
+            let tag = if kind == 'P' { "p" } else { "h" + (if level > 6 { 6 } else { level }).toString() }
+            let bare = kind == 'P' && tight
+            if !bare {
+                put(out, "<" + tag + ">")
+            }
+            let task = kind == 'P' && r.nodes[r.nodes[n].parent].kind == 'I' && r.nodes[r.nodes[n].parent].first == n && text.byteLength > 3 && text[0] == '[' && text[2] == ']' && isBlank(text[3]) && (text[1] == ' ' || text[1] == 'x' || text[1] == 'X')
+            if task {
+                put(out, if text[1] == ' ' { "<input type=\"checkbox\" disabled aria-label=\"To do\"> " } else { "<input type=\"checkbox\" checked disabled aria-label=\"Done\"> " })
+            }
+            inlines(if task { text.substring(4, text.byteLength) } else { text }, r.refs, look, open, out)
+            if !bare {
+                put(out, "</" + tag + ">")
+            }
         }
-        let task = kind == 'P' && r.nodes[r.nodes[n].parent].kind == 'I' && r.nodes[r.nodes[n].parent].first == n && text.byteLength > 3 && text[0] == '[' && text[2] == ']' && isBlank(text[3]) && (text[1] == ' ' || text[1] == 'x' || text[1] == 'X')
-        if task {
-            put(out, if text[1] == ' ' { "<input type=\"checkbox\" disabled aria-label=\"To do\"> " } else { "<input type=\"checkbox\" checked disabled aria-label=\"Done\"> " })
+        'R' => {
+            put(out, "<hr>")
         }
-        inlines(if task { text.substring(4, text.byteLength) } else { text }, r.refs, look, open, out)
-        if !bare {
+        'F' | 'C' => {
+            let write = look.code
+            put(out, write(r.nodes[n].info, String.fromBytesOr(r.nodes[n].text, "")))
+        }
+        'T' => {
+            tableHtml(r, n, look, open, out)
+        }
+        'X' => {}
+        _ => {
+            let ordered = r.nodes[n].mark == '.' || r.nodes[n].mark == ')'
+            let tag = if kind == 'Q' { "blockquote" } else if kind == 'I' { "li" } else if ordered { "ol" } else { "ul" }
+            put(out, "<" + tag)
+            if kind == 'L' && ordered && r.nodes[n].level != 1 {
+                put(out, " start=\"" + r.nodes[n].level.toString() + "\"")
+            }
+            put(out, ">")
+            let close = kind == 'I' && !r.nodes[r.nodes[n].parent].loose
+            let mut kid = r.nodes[n].first
+            while kid >= 0 {
+                nodeHtml(r, kid, look, close, open && r.nodes[kid].next < 0, out)
+                kid = r.nodes[kid].next
+            }
             put(out, "</" + tag + ">")
         }
-    } else if kind == 'R' {
-        put(out, "<hr>")
-    } else if kind == 'F' || kind == 'C' {
-        let write = look.code
-        put(out, write(r.nodes[n].info, String.fromBytesOr(r.nodes[n].text, "")))
-    } else if kind == 'T' {
-        tableHtml(r, n, look, open, out)
-    } else if kind != 'X' {
-        let ordered = r.nodes[n].mark == '.' || r.nodes[n].mark == ')'
-        let tag = if kind == 'Q' { "blockquote" } else if kind == 'I' { "li" } else if ordered { "ol" } else { "ul" }
-        put(out, "<" + tag)
-        if kind == 'L' && ordered && r.nodes[n].level != 1 {
-            put(out, " start=\"" + r.nodes[n].level.toString() + "\"")
-        }
-        put(out, ">")
-        let close = kind == 'I' && !r.nodes[r.nodes[n].parent].loose
-        let mut kid = r.nodes[n].first
-        while kid >= 0 {
-            nodeHtml(r, kid, look, close, open && r.nodes[kid].next < 0, out)
-            kid = r.nodes[kid].next
-        }
-        put(out, "</" + tag + ">")
     }
 }
 

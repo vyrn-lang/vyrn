@@ -3586,7 +3586,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
             let ty = say.ty(&p.ty).to_string();
             // A clause is part of the contract: the call checks it.
             let rule = (p.clause.as_ref())
-                .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
+                .map(crate::checker::rules_summary)
                 .unwrap_or_default();
             let most = effects_clause(p.effects.as_deref().unwrap_or_default());
             if i == 0 && p.name == "self" {
@@ -3628,10 +3628,11 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         }
         _ => say.name(&f.name).to_string(),
     };
-    let value = (f.ret_clause.as_ref()).map(crate::checker::pred_summary);
-    let ensures = match (f.claim.as_deref(), value) {
-        (Some(own), Some(value)) => Some(format!(" where {own} && {value}")),
-        (own, value) => (own.map(String::from).or(value)).map(|c| format!(" where {c}")),
+    let own = f.claim.as_ref().map(|own| format!(" where {own}"));
+    let rules = (f.ret_clause.as_ref()).map(crate::checker::rules_summary);
+    let ensures = match (own, rules) {
+        (Some(own), Some(rules)) => Some(own + &rules),
+        (own, rules) => own.or(rules),
     };
     let ensures = ensures
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
@@ -3818,10 +3819,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
         _ => {
             let s = say.ty(&t.base).to_string();
             match &t.predicate {
-                Some(p) => format!(
-                    "type {name} = {s} where {}",
-                    crate::checker::pred_summary(p)
-                ),
+                Some(p) => format!("type {name} = {s}{}", crate::checker::rules_summary(p)),
                 None => format!("type {name} = {s}"),
             }
         }

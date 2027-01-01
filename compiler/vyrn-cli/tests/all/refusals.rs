@@ -4139,7 +4139,7 @@ impl EditedStd {
 /// refused at the function.
 #[test]
 fn a_std_result_clause_may_not_weaken() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
     let std = EditedStd::new("law-weaker", "order", from, to);
     let line = common::line_of(&std.1.join("order.vyrn"), "fn lowerBound");
@@ -4190,7 +4190,7 @@ fn a_std_parameter_clause_may_not_strengthen() {
 /// A stronger std result clause is accepted, and `vyrn laws` records it.
 #[test]
 fn a_std_result_clause_may_strengthen() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 && value <= xs.length && value <= xs.length + 1 {";
     let std = EditedStd::new("law-stronger", "order", from, to);
     let (ok, err) = std.run(&["check", "std/order.vyrn"]);
@@ -4204,7 +4204,7 @@ fn a_std_result_clause_may_strengthen() {
 /// `vyrn laws` writes nothing where a law weakens; `vyrn laws accept` does.
 #[test]
 fn only_accept_records_a_weaker_std_law() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
     let std = EditedStd::new("law-accept", "order", from, to);
     let before = std.lock();
@@ -4224,7 +4224,7 @@ fn only_accept_records_a_weaker_std_law() {
 /// its laws.
 #[test]
 fn a_std_module_named_from_inside_std_keeps_its_laws() {
-    let from = ") -> Int64 where value >= 0 && value <= xs.length {";
+    let from = ") -> Int64 where 0 <= value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
     let std = EditedStd::new("law-inside", "order", from, to);
     let out = vyrn()

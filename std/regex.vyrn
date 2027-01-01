@@ -534,19 +534,13 @@ fn shorthandChars(c: UInt8) -> Array<Int64> {
     if c >= 'A' && c <= 'Z' && c != 'N' {
         return charsNot(shorthandChars(c + 32))
     }
-    if c == 'd' {
-        return [48, 57]
+    return match c {
+        'd' => [48, 57],
+        'w' => [48, 57, 65, 90, 95, 95, 97, 122],
+        's' => [9, 13, 32, 32],
+        'h' => [9, 9, 32, 32],
+        _ => charsNot([10, 10]),
     }
-    if c == 'w' {
-        return [48, 57, 65, 90, 95, 95, 97, 122]
-    }
-    if c == 's' {
-        return [9, 13, 32, 32]
-    }
-    if c == 'h' {
-        return [9, 9, 32, 32]
-    }
-    return charsNot([10, 10])
 }
 
 /// Whether `pattern` holds `word` at `at`.
@@ -633,7 +627,7 @@ fn codeOf(pattern: String, from: Int64, to: Int64) -> Int64 {
         return Int64(pattern[from + 1]) & 31
     }
     if c != 'x' && c != 'u' && c != 'o' {
-        return if c == '0' { 0 } else if c == 't' { 9 } else if c == 'n' { 10 } else if c == 'v' { 11 } else if c == 'f' { 12 } else if c == 'r' { 13 } else if c == 'a' { 7 } else if c == 'e' { 27 } else if c == 'b' { 8 } else { Int64(c) }
+        return match c { '0' => 0, 't' => 9, 'n' => 10, 'v' => 11, 'f' => 12, 'r' => 13, 'a' => 7, 'e' => 27, 'b' => 8, _ => Int64(c) }
     }
     let radix = if c == 'o' { 8 } else { 16 }
     let mut i = from + 1
@@ -800,14 +794,20 @@ fn setFlags(bd: modify Builder, pattern: String, from: Int64, to: Int64) {
     let mut on = true
     let mut i = from
     while i < to {
-        if pattern[i] == '-' {
-            on = false
-        } else if pattern[i] == 'i' {
-            bd.fold = on
-        } else if pattern[i] == 's' {
-            bd.dotAll = on
-        } else if pattern[i] == 'm' {
-            bd.lines = on
+        match pattern[i] {
+            '-' => {
+                on = false
+            }
+            'i' => {
+                bd.fold = on
+            }
+            's' => {
+                bd.dotAll = on
+            }
+            'm' => {
+                bd.lines = on
+            }
+            _ => {}
         }
         i = i + 1
     }
@@ -959,45 +959,49 @@ fn fragAnchor(bd: modify Builder, a: String) -> Frag {
         edge.w0 = edge.w0 ^ 1024
     }
     let side = if bd.lines { "nl" } else { "any" }
-    if a == "^" {
-        return fragAssert(bd, lookSet(bd, "<" + side, true, edge), true)
-    }
-    if a == "$" {
-        return fragAssert(bd, lookSet(bd, ">" + side, false, edge), true)
-    }
-    if a == "A" {
-        return fragAssert(bd, lookSet(bd, "<any", true, allBytes()), true)
-    }
-    if a == "z" {
-        return fragAssert(bd, lookSet(bd, ">any", false, allBytes()), true)
-    }
-    if a == "Z" {
-        let mut k = lookOf(bd, ">Z")
-        if k < 0 {
-            let nl = fragOp(bd, fragRange(bd, 10, 10), "?", false)
-            let end = fragAssert(bd, lookSet(bd, ">any", false, allBytes()), true)
-            k = addLook(bd, ">Z", false, fragThen(bd, nl, end), true)
+    match a {
+        "^" => {
+            return fragAssert(bd, lookSet(bd, "<" + side, true, edge), true)
         }
-        return fragAssert(bd, k, false)
+        "$" => {
+            return fragAssert(bd, lookSet(bd, ">" + side, false, edge), true)
+        }
+        "A" => {
+            return fragAssert(bd, lookSet(bd, "<any", true, allBytes()), true)
+        }
+        "z" => {
+            return fragAssert(bd, lookSet(bd, ">any", false, allBytes()), true)
+        }
+        "Z" => {
+            let mut k = lookOf(bd, ">Z")
+            if k < 0 {
+                let nl = fragOp(bd, fragRange(bd, 10, 10), "?", false)
+                let end = fragAssert(bd, lookSet(bd, ">any", false, allBytes()), true)
+                k = addLook(bd, ">Z", false, fragThen(bd, nl, end), true)
+            }
+            return fragAssert(bd, k, false)
+        }
+        "b{start-half}" => {
+            return fragAssert(bd, lookSet(bd, "<w", true, wordBytes()), true)
+        }
+        "b{end-half}" => {
+            return fragAssert(bd, lookSet(bd, ">w", false, wordBytes()), true)
+        }
+        "<" | "b{start}" => {
+            return fragWords(bd, true, false)
+        }
+        ">" | "b{end}" => {
+            return fragWords(bd, false, true)
+        }
+        "b" => {
+            let end = fragWords(bd, false, true)
+            return fragEither(bd, end, fragWords(bd, true, false))
+        }
+        _ => {
+            let inside = fragWords(bd, false, false)
+            return fragEither(bd, inside, fragWords(bd, true, true))
+        }
     }
-    if a == "b{start-half}" {
-        return fragAssert(bd, lookSet(bd, "<w", true, wordBytes()), true)
-    }
-    if a == "b{end-half}" {
-        return fragAssert(bd, lookSet(bd, ">w", false, wordBytes()), true)
-    }
-    if a == "<" || a == "b{start}" {
-        return fragWords(bd, true, false)
-    }
-    if a == ">" || a == "b{end}" {
-        return fragWords(bd, false, true)
-    }
-    if a == "b" {
-        let end = fragWords(bd, false, true)
-        return fragEither(bd, end, fragWords(bd, true, false))
-    }
-    let inside = fragWords(bd, false, false)
-    return fragEither(bd, inside, fragWords(bd, true, true))
 }
 
 /// The assertion `a` matches, without its backslash.
@@ -3411,16 +3415,12 @@ fn genAtomPattern(seed: modify Int64) -> String {
     let body = genPattern(seed, 2, false)
     let tail = genPattern(seed, 1, false)
     let pick = draw(seed, 4)
-    if pick == 0 {
-        return head + "(?>" + body + ")" + tail
+    return match pick {
+        0 => head + "(?>" + body + ")" + tail,
+        1 => head + "(" + body + ")" + marks[draw(seed, marks.length)] + tail,
+        2 => head + "(?" + (if draw(seed, 2) == 0 { "=" } else { "<!" }) + "(?>" + genPattern(seed, 1, true) + ")a*+)" + tail,
+        _ => "(" + body + ")" + "(?>\\1|" + tail + ")+",
     }
-    if pick == 1 {
-        return head + "(" + body + ")" + marks[draw(seed, marks.length)] + tail
-    }
-    if pick == 2 {
-        return head + "(?" + (if draw(seed, 2) == 0 { "=" } else { "<!" }) + "(?>" + genPattern(seed, 1, true) + ")a*+)" + tail
-    }
-    return "(" + body + ")" + "(?>\\1|" + tail + ")+"
 }
 
 /// The match of `re` from each offset of `hay` with its groups' spans, as the

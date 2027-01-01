@@ -23,9 +23,9 @@ fn refuse(issues: Array<Issue>) -> Int64 {
     let log = logger("serve")
     for i in issues {
         if i.path == "" {
-            log.error("\{i.message}")
+            log.error("\{i.message()}")
         } else {
-            log.error("\{i.path}: \{i.message}")
+            log.error("\{i.path}: \{i.message()}")
         }
     }
     print(helpServe())

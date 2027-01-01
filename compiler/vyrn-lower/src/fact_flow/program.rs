@@ -49,7 +49,7 @@ fn unfolded(
             .collect();
         let synth = Function {
             params,
-            ret_clause: Some(body(g)?),
+            ret_clause: Some(body(g)?.into()),
             ..g.clone()
         };
         let atoms = opaques(&synth, decls, orders).ok()?;

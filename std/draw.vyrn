@@ -166,14 +166,15 @@ impl Canvas {
         self.put(shaded(), self.sides(area), more(placed(radius * self.scale), by), by, color.word(), 0, 0, 0)
     }
 
-    /// A picture of `0xAARRGGBB` pixels in rows of `across`, stretched over `area`.
-    fn picture(modify self, area: Area, pixels: Array<UInt32>, across: Int64 where value > 0) {
+    /// A picture of `0xAARRGGBB` pixels in rows of `across`, stretched over `area`. Its corners are
+    /// rounded by `radius`, and `opacity` is how much of it is seen.
+    fn picture(modify self, area: Area, pixels: Array<UInt32>, across: Int64 where value > 0, radius: Float64 = 0.0, opacity: Float64 = 1.0) {
         let at = self.texels.length
         for p in pixels {
             self.texels.push(p)
         }
         if pixels.length >= across {
-            self.put(pictured(), self.sides(area), 0, 0, 0xff000000, at, across, pixels.length / across)
+            self.put(pictured(), self.sides(area), placed(radius * self.scale), 0, Color.of(0).faded(opacity).word(), at, across, pixels.length / across)
         }
     }
 
@@ -379,26 +380,31 @@ fn shade(x: Int64, y: Int64, b: Sides, radius: Int64, by: Int64) -> Int64 {
     return if t <= 0 { 0 } else if t >= 256 { 256 } else { t * t * (768 - 2 * t) >> 16 }
 }
 
-/// The part `by` of 256 from `a` to `b`.
-fn between(a: Int64, b: Int64, by: Int64) -> Int64 { return a * (256 - by) + b * by + 128 >> 8 }
-
 /// The pixel of a picture at a place of 256ths of its pixels, from the four around it.
 fn sampled(texels: read Array<UInt32>, at: Int64, across: Int64, down: Int64, u: Int64, v: Int64) -> Int64 {
     let x = if u < 0 { 0 } else if u >> 8 >= across { across - 1 } else { u >> 8 }
     let y = if v < 0 { 0 } else if v >> 8 >= down { down - 1 } else { v >> 8 }
     let right = if x + 1 < across { x + 1 } else { across - 1 }
     let below = if y + 1 < down { y + 1 } else { down - 1 }
-    let (a, b) = (Int64(texels[at + y * across + x]), Int64(texels[at + y * across + right]))
-    let (c, d) = (Int64(texels[at + below * across + x]), Int64(texels[at + below * across + right]))
     let (p, q) = (if u < 0 { 0 } else { u & 255 }, if v < 0 { 0 } else { v & 255 })
-    let mut out = 0
+    // A pixel counts by its alpha too, so what is not seen gives no color to its neighbours.
+    let mut alpha = 0
+    let mut red = 0
+    let mut green = 0
+    let mut blue = 0
     for k in 0..4 {
-        let by = k * 8
-        let upper = between(a >> by & 255, b >> by & 255, p)
-        let lower = between(c >> by & 255, d >> by & 255, p)
-        out = out | between(upper, lower, q) << by
+        let c = Int64(texels[at + (if k < 2 { y } else { below }) * across + (if k & 1 == 0 { x } else { right })])
+        let part = (if k & 1 == 0 { 256 - p } else { p }) * (if k < 2 { 256 - q } else { q }) * (c >> 24 & 255)
+        alpha += part
+        red += part * (c >> 16 & 255)
+        green += part * (c >> 8 & 255)
+        blue += part * (c & 255)
     }
-    return out
+    if alpha == 0 {
+        return 0
+    }
+    let half = alpha / 2
+    return alpha + 32768 >> 16 << 24 | (red + half) / alpha << 16 | (green + half) / alpha << 8 | (blue + half) / alpha
 }
 
 /// `over` on `under`, where `part` of 255 of it is seen, for the channel at bit `by`.
@@ -432,6 +438,7 @@ fn pixel(shapes: read Array<Shape>, ink: read Array<UInt8>, texels: read Array<U
                     let u = (x + 8 - Int64(s.box.left)) * Int64(s.across) * 256 / Int64(s.box.right - s.box.left) - 128
                     let v = (y + 8 - Int64(s.box.top)) * Int64(s.down) * 256 / Int64(s.box.bottom - s.box.top) - 128
                     over = sampled(texels, Int64(s.at), Int64(s.across), Int64(s.down), u, v)
+                    cover = cover * Int64(s.color >> 24) / 255
                 }
                 part = if cover > 0 { part * cover >> 8 } else { 0 }
             }

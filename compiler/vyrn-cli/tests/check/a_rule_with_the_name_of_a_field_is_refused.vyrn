@@ -1,0 +1,7 @@
+// `Seats.count` names the rule of the field `count`, so the record's own rule needs
+// another name.
+type Seats = { count: Int64 where value > 0 } where count: count < 9
+
+fn main() -> Int64 {
+    return 0
+}

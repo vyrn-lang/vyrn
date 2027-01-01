@@ -3,7 +3,7 @@
 // it, and a caller that matches on the answer uses it.
 fn find(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None ==> all(k in 0..xs.length, xs[k] < key) {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) decreases xs.length - i {
         if xs[i] >= key { return Some(i) }
         i = i + 1
     }
@@ -22,7 +22,7 @@ fn same(a: Int64, b: Int64) -> Bool { return a == b }
 
 fn where_is(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None ==> all(k in 0..xs.length, !same(xs[k], key)) {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, !same(xs[k], key)) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, !same(xs[k], key)) decreases xs.length - i {
         if same(xs[i], key) { return Some(i) }
         i = i + 1
     }
@@ -32,7 +32,7 @@ fn where_is(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == None =
 // A variant that holds a value guards one too.
 fn low(xs: Array<Int64>, key: Int64) -> Result<Int64, Int64> where value == Err(e) ==> all(k in 0..xs.length, xs[k] < key) {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) decreases xs.length - i {
         if xs[i] >= key { return Ok(i) }
         i = i + 1
     }

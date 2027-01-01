@@ -114,17 +114,23 @@ fn quoted(text: String, at: Int64) -> Value {
         if c == '\\' && quote == '"' && i < text.byteLength {
             let e = text[i]
             i = i + 1
-            if e == 'n' {
-                out.push('\n')
-            } else if e == 'r' {
-                out.push('\r')
-            } else if e == 't' {
-                out.push('\t')
-            } else if e == '"' || e == '\\' {
-                out.push(e)
-            } else {
-                out.push(c)
-                out.push(e)
+            match e {
+                'n' => {
+                    out.push('\n')
+                }
+                'r' => {
+                    out.push('\r')
+                }
+                't' => {
+                    out.push('\t')
+                }
+                '"' | '\\' => {
+                    out.push(e)
+                }
+                _ => {
+                    out.push(c)
+                    out.push(e)
+                }
             }
         } else {
             out.push(c)

@@ -21,16 +21,12 @@ fn hexDigitUpper(n: UInt8) -> UInt8 {
 
 /// The value of a hex digit, or `-1` when the byte is not one.
 fn hexVal(c: UInt8) -> Int64 {
-    if c >= '0' && c <= '9' {
-        return Int64(c) - 48
+    return match c {
+        '0'..='9' => Int64(c) - 48,
+        'a'..='f' => Int64(c) - 87,
+        'A'..='F' => Int64(c) - 55,
+        _ => -1,
     }
-    if c >= 'a' && c <= 'f' {
-        return Int64(c) - 87
-    }
-    if c >= 'A' && c <= 'F' {
-        return Int64(c) - 55
-    }
-    return -1
 }
 
 /// Decoded bytes as a `String`; `None` when they are not UTF-8.

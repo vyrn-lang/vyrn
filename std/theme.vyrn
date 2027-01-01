@@ -55,7 +55,7 @@ export gen fn theme(path: String) -> Code {
     return match readFile(path) {
         Ok(text) => match fromJson<ThemeFile>(text) {
             Valid(file) => themeModule(path, file),
-            Invalid(issues) => reportHere(Error, "theme: \{path}: \{issues[0].path}: \{issues[0].message}"),
+            Invalid(issues) => reportHere(Error, "theme: \{path}: \{issues[0].path}: \{issues[0].message()}"),
         },
         Err(e) => reportHere(Error, "theme: cannot read `\{path}`: \{e}"),
     }

@@ -23,17 +23,22 @@ export fn decodeUtf8(b: Array<UInt8>) -> Option<Array<UInt32>> {
             return None
         }
         // A lead byte carries 7, 5, 4 or 3 payload bits, a continuation byte 6.
-        if w == 1 {
-            out.push(b0)
-        } else if w == 2 {
-            out.push(((b0 & 31) << 6) | (UInt32(b[i + 1]) & 63))
-        } else if w == 3 {
-            out.push(((b0 & 15) << 12) | ((UInt32(b[i + 1]) & 63) << 6) | (UInt32(b[i + 2]) & 63))
-        } else {
-            out.push(
-                ((b0 & 7) << 18) | ((UInt32(b[i + 1]) & 63) << 12) | ((UInt32(b[i + 2]) & 63) << 6)
-                | (UInt32(b[i + 3]) & 63),
-            )
+        match w {
+            1 => {
+                out.push(b0)
+            }
+            2 => {
+                out.push(((b0 & 31) << 6) | (UInt32(b[i + 1]) & 63))
+            }
+            3 => {
+                out.push(((b0 & 15) << 12) | ((UInt32(b[i + 1]) & 63) << 6) | (UInt32(b[i + 2]) & 63))
+            }
+            _ => {
+                out.push(
+                    ((b0 & 7) << 18) | ((UInt32(b[i + 1]) & 63) << 12) | ((UInt32(b[i + 2]) & 63) << 6)
+                    | (UInt32(b[i + 3]) & 63),
+                )
+            }
         }
         i = i + w
     }
@@ -46,7 +51,7 @@ export fn decodeUtf8(b: Array<UInt8>) -> Option<Array<UInt32>> {
 /// `lo`/`hi` bound the first continuation byte, and they carry every overlong and
 /// out-of-range rule: 0xE0 needs 0xA0+, 0xED stops at 0x9F (surrogates), 0xF0
 /// needs 0x90+ and 0xF4 stops at 0x8F (past U+10FFFF).
-export fn utf8Width(b: Array<UInt8>, i: Int64 where value >= 0 && value < b.length) -> Int64 {
+export fn utf8Width(b: Array<UInt8>, i: Int64 where 0 <= value < b.length) -> Int64 {
     let b0 = Int64(b[i])
     if b0 < 128 {
         return 1
@@ -54,24 +59,33 @@ export fn utf8Width(b: Array<UInt8>, i: Int64 where value >= 0 && value < b.leng
     let mut w = 0
     let mut lo = 128
     let mut hi = 191
-    if b0 >= 194 && b0 <= 223 {
-        w = 2
-    } else if b0 == 224 {
-        w = 3
-        lo = 160
-    } else if b0 == 237 {
-        w = 3
-        hi = 159
-    } else if (b0 >= 225 && b0 <= 236) || b0 == 238 || b0 == 239 {
-        w = 3
-    } else if b0 == 240 {
-        w = 4
-        lo = 144
-    } else if b0 == 244 {
-        w = 4
-        hi = 143
-    } else if b0 >= 241 && b0 <= 243 {
-        w = 4
+    match b0 {
+        194..=223 => {
+            w = 2
+        }
+        224 => {
+            w = 3
+            lo = 160
+        }
+        237 => {
+            w = 3
+            hi = 159
+        }
+        225..=236 | 238 | 239 => {
+            w = 3
+        }
+        240 => {
+            w = 4
+            lo = 144
+        }
+        244 => {
+            w = 4
+            hi = 143
+        }
+        241..=243 => {
+            w = 4
+        }
+        _ => {}
     }
     if w == 0 || i + w > b.length {
         return 0

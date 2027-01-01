@@ -1117,6 +1117,14 @@ impl Project {
         })
     }
 
+    /// The C libraries of the project and of std whose functions a web page gives.
+    fn page_libraries(&self) -> Result<Vec<String>, String> {
+        let own = self.manifest.as_ref().map_or(&[][..], |m| &m.libraries);
+        let std = vyrn_frontend::manifest::std_libraries()?;
+        let given = own.iter().chain(&std).filter(|l| l.page);
+        Ok(given.map(|l| l.name.clone()).collect())
+    }
+
     /// The manifest's `main`, resolved relative to the manifest's directory.
     fn main(&self) -> Option<String> {
         let m = self.manifest.as_ref()?;
@@ -1663,7 +1671,7 @@ fn main() -> Int64 {
         print("\{x.name}\t\{matchedMember(m, c, x.name)}")
     }
     for i in checkContract(m, c) {
-        print("\{i.key}\t\{i.path}\t\{i.message}")
+        print("\{i.rule}\t\{i.path}\t\{i.message()}")
     }
     return 0
 }
@@ -2393,7 +2401,10 @@ fn ruled(name: &str) -> Option<(&'static str, &str)> {
     use vyrn_frontend::ctor;
     match name.strip_prefix(ctor::PRED_PREFIX) {
         Some(ty) => Some(("rule", ty)),
-        None => Some(("check", name.strip_prefix(ctor::CTOR_PREFIX)?)),
+        None => match name.strip_prefix(ctor::RULE_PREFIX) {
+            Some(of) => Some(("rule", of.split_once('$')?.1)),
+            None => Some(("check", name.strip_prefix(ctor::CTOR_PREFIX)?)),
+        },
     }
 }
 
@@ -5055,7 +5066,7 @@ fn dev_cmd(call: &Call) -> Outcome {
         eprintln!("dev:   /rpc/*         -> server `handle` (rpcHandle + your pages)");
         eprintln!("dev:   /client.wasm   -> built from {client_rel}");
         eprintln!(
-            "dev:   /vyrn-runtime/ -> web runtimes (wasi-min.js, vyrn-rpc.js, vyrn-query.js)"
+            "dev:   /vyrn-runtime/ -> web runtimes (wasi-min.js, vyrn-gpu.js, vyrn-rpc.js, vyrn-query.js)"
         );
         eprintln!("dev:   /              -> {public_shown}/");
         if let Some(n) = n {
@@ -5118,7 +5129,10 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
-                    program.host.no_c = true;
+                    vyrn_lower::sends::place_in_page(
+                        &mut program,
+                        &p.page_libraries().map_err(said)?,
+                    );
                     p.compile(&self.client, &program, world).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
@@ -5757,10 +5771,16 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     if let Some(tools) = tools {
         build_wasm2c(p, path, &program, world, &out_path, tools).map_err(|()| ExitCode::FAILURE)?;
     } else {
-        program.host.no_c = true;
+        let given = match p.opts.page {
+            true => failed(p.page_libraries())?,
+            false => Vec::new(),
+        };
+        vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
         let c = failed(vyrn_cli::clib::rows(&bytes))?;
-        if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {
+        if let Some(r) = (c.iter())
+            .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
+        {
             return failed(Err(format!(
                 "`{}` calls the C library `{}`, and a wasm module has none: build it without \
                  `--target`, or run it with `vyrn run`",

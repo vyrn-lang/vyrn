@@ -4,7 +4,7 @@
 
 import { print } from "std/io"
 
-type Percent = Int64 where value >= 0 && value <= 100
+type Percent = Int64 where 0 <= value <= 100
 type P = { name: String, tags: Array<String> }
 
 // 0 left: a loop over a map.

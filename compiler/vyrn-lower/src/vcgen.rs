@@ -537,7 +537,7 @@ pub fn closes(body: &Body, types: &Types) -> bool {
         prove(
             body,
             &slots,
-            &ss,
+            (&ss, None),
             &|_| Reach::Bounds,
             Asks::Block,
             bodyproof::WORK
@@ -596,18 +596,29 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
         return left;
     };
     let _p = vyrn_frontend::prof::phase("vcgen");
+    let contract = model::Contract {
+        contracts,
+        shows: contracts,
+        types,
+        oblige: false,
+    };
     let mut body = std::borrow::Cow::Borrowed(body);
+    if !part {
+        let shown = each_alone(&body, &slots, contract, &left.open);
+        left.open.retain(|s| !shown.contains(s));
+        if left.open.is_empty() {
+            return left;
+        }
+        if !shown.is_empty() {
+            body.to_mut().keep_checks(|c| shown.contains(&c.site));
+        }
+    }
+    let whole = left.open.clone();
     // Most bodies show each operation fits; one that does not tries again
     // with each `Int64` one wrapping, as the wasm does, then with every one
     // wrapping and more tests of where it does not.
     let mut reads = false;
     for mode in [Mode::Assumes, Mode::Wraps, Mode::WrapsAll] {
-        let contract = model::Contract {
-            contracts,
-            shows: contracts,
-            types,
-            oblige: false,
-        };
         if mode == Mode::WrapsAll && left.capped {
             break;
         }
@@ -616,7 +627,8 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
         };
         reads = true;
         // What an earlier reading left is a part.
-        let part = part || matches!(body, std::borrow::Cow::Owned(_));
+        let part =
+            part || left.open.len() + left.failed.len() < whole.len() || !left.failed.is_empty();
         let (found, failed) = answered(&body, &slots, &ss, Asks::Removed { part });
         left.capped = matches!(found, Found::Capped(_));
         if matches!(found, Found::Proved(_)) {
@@ -635,6 +647,84 @@ pub fn removed(body: &Body, types: &Types, contracts: &model::Contracts, part: b
     // A body the model reads in no mode is past a cap, as few parts of it read.
     left.capped |= !reads;
     left
+}
+
+/// The checks `open` of `body` that hold for reasons of their own: each is
+/// asked by itself, cut to the rows it reads ([`model::alone`]), so a counting
+/// loop makes one claim in every body.
+fn each_alone(body: &Body, slots: &Slots, contract: model::Contract, open: &[Site]) -> Vec<Site> {
+    let ss = model::removed(body, slots, Mode::WrapsAll, Some(contract));
+    let (Ok(ss), Some(pre)) = (ss, precondition(body, slots, true)) else {
+        return Vec::new();
+    };
+    let mut rows = rows_of(&ss);
+    rows.retain(|row| !row.is_empty());
+    let alone = |row: &Vec<Site>| {
+        let cut = model::alone(&ss, &pre, row, slots.test());
+        shows(body, slots, cut, Asks::Alone)
+    };
+    // A check settled here suggests no invariant to the search for the rest,
+    // so the shorter claims count only where they leave nothing to search for.
+    if in_pieces(body, slots, (&ss, &pre), &rows, alone) {
+        let mut out = open.to_vec();
+        out.retain(|s| rows.iter().any(|row| row.contains(s)));
+        return out;
+    }
+    let (yes, no): (Vec<_>, Vec<_>) = rows.into_iter().partition(alone);
+    let said = |rows: &[Vec<Site>], s: &Site| rows.iter().any(|row| row.contains(s));
+    let mut out = open.to_vec();
+    out.retain(|s| said(&yes, s) && !said(&no, s));
+    out
+}
+
+/// The rows of the checks of `ss`, each once, empty for a check of none.
+fn rows_of(ss: &[Stmt]) -> Vec<Vec<Site>> {
+    let mut rows = Vec::new();
+    unplaced(&mut ss.to_vec(), &mut rows);
+    let mut seen = Vec::new();
+    for row in rows {
+        if !seen.contains(&row) {
+            seen.push(row);
+        }
+    }
+    seen
+}
+
+/// Whether the goals of each of `rows` hold in the pieces of `ss` they stand in
+/// ([`model::pieces`]), or by `whole` where it has none. `ss` is a reading of
+/// `body` that lets each operation wrap, under `pre`.
+fn in_pieces(
+    body: &Body,
+    slots: &Slots,
+    (ss, pre): (&[Stmt], &[Poly]),
+    rows: &[Vec<Site>],
+    whole: impl Fn(&Vec<Site>) -> bool,
+) -> bool {
+    // An array of a run is a value in every state, and an allocation has a
+    // ceiling.
+    let lists = (0..body.names.len()).filter(|x| slots.list(*x));
+    let lengths: Vec<Poly> = (lists.filter_map(model::len_at))
+        .map(|at| Poly::var(at, 1))
+        .flat_map(|len| [len.clone(), len.scale(-1).shift(model::LENGTHS)])
+        .collect();
+    rows.iter().all(
+        |row| match model::pieces(ss, (pre, &lengths), row, slots.test()) {
+            Some(cuts) => (cuts.into_iter()).all(|cut| shows(body, slots, cut, Asks::Piece)),
+            None => whole(row),
+        },
+    )
+}
+
+/// Whether a proof within what `asks` may read shows every goal of `ss`, cut
+/// from a reading of `body`, under `pre`.
+fn shows(body: &Body, slots: &Slots, (ss, pre): (Vec<Stmt>, Vec<Poly>), asks: Asks) -> bool {
+    let claim = Claimed {
+        body,
+        slots,
+        ss: &ss,
+        pre,
+    };
+    matches!(claim.answered(asks), (Found::Proved(failed), _) if failed.is_empty())
 }
 
 /// A goal of one of a body's frames, with the frame's place among them
@@ -695,6 +785,19 @@ pub fn obliged(
             Err(_) => return Owed::Capped(Vec::new()),
         };
         let _p = vyrn_frontend::prof::phase("vcgen");
+        // Most hold by the few rows before them: a chain of returns has one
+        // claim for each, where the proof of the whole reads every return
+        // before it.
+        let wraps = Mode::WrapsAll;
+        let cut = model::obligations(frame, &slots, contracts, shows, types, wraps);
+        if let (Ok(Some((ss, _))), Some(pre)) = (cut, precondition(frame, &slots, true)) {
+            // A goal of no row is one nothing shows.
+            let rows = rows_of(&ss);
+            let placed = rows.iter().all(|row| !row.is_empty());
+            if placed && in_pieces(frame, &slots, (&ss, &pre), &rows, |_| false) {
+                return Owed::Shown;
+            }
+        }
         let (found, failed) = answered(frame, &slots, &ss, Asks::Owed { part });
         let open: Vec<Goal> = (failed.iter())
             .map(|s| (at, goals[s.line].clone()))
@@ -745,48 +848,81 @@ enum Asks {
     Removed { part: bool },
     /// That it shows the contracts it owes: every one, or `part` of them.
     Owed { part: bool },
+    /// That one check holds of a reading cut to it.
+    Alone,
+    /// That a goal holds of the piece it stands in.
+    Piece,
+}
+
+/// A claim: that `ss`, a reading of `body`, shows its goals under `pre`.
+struct Claimed<'a> {
+    body: &'a Body,
+    slots: &'a Slots,
+    ss: &'a [Stmt],
+    pre: Vec<Poly>,
 }
 
 /// How `ss`, a reading of the whole of `body`, comes out ([`answers::ask`]),
 /// and the check rows of `body` it leaves out.
 fn answered(body: &Body, slots: &Slots, ss: &[Stmt], asks: Asks) -> (Found, Vec<Site>) {
-    let Some(pre) = precondition(body, slots, true) else {
-        return (Found::Capped(Vec::new()), Vec::new());
-    };
-    let (mut said, mut rows) = (ss.to_vec(), Vec::new());
-    unplaced(&mut said, &mut rows);
-    let typing = typing(ss, body, slots);
-    // Which locals hold a length guides the search, so it is a part of what
-    // the answer rests on.
-    let lengths: Vec<usize> = (0..body.names.len()).filter(|x| slots.length(*x)).collect();
-    let claim = claim_of(&said, &pre, slots.r, &typing, &lengths);
-    let share = match asks {
-        Asks::Removed { part: true } => Share::Checks,
-        Asks::Owed { part: true } => Share::Contracts,
-        _ => Share::Whole,
-    };
-    let found = answers::ask(&claim, share, body.file.as_deref(), |most| {
-        // The walk knows a statement by its first row.
-        let nth = |failed: Vec<Site>| {
-            let of = |row: &Vec<Site>| row.first().is_some_and(|s| failed.contains(s));
-            let at = (rows.iter().enumerate()).filter(|(_, row)| of(row));
-            at.filter_map(|(n, _)| u32::try_from(n).ok()).collect()
-        };
-        match prove(body, slots, ss, &|_| Reach::Bounds, asks, most) {
-            Ok(failed) => Found::Proved(nth(failed)),
-            Err(Short { capped, failed, .. }) if capped => Found::Capped(nth(failed)),
-            Err(_) => Found::Open,
+    match precondition(body, slots, true) {
+        Some(pre) => Claimed {
+            body,
+            slots,
+            ss,
+            pre,
         }
-    });
-    let mut failed: Vec<Site> = Vec::new();
-    if let Found::Proved(ns) | Found::Capped(ns) = &found {
-        for row in ns.iter().filter_map(|n| rows.get(*n as usize)).flatten() {
-            if !failed.contains(row) {
-                failed.push(*row);
+        .answered(asks),
+        None => (Found::Capped(Vec::new()), Vec::new()),
+    }
+}
+
+impl Claimed<'_> {
+    /// How the claim comes out, and the check rows it leaves out.
+    fn answered(&self, asks: Asks) -> (Found, Vec<Site>) {
+        let Claimed {
+            body,
+            slots,
+            ss,
+            pre,
+        } = self;
+        let (mut said, mut rows) = (ss.to_vec(), Vec::new());
+        unplaced(&mut said, &mut rows);
+        let typing = typing(ss, body, slots);
+        // Which locals hold a length guides the search, so it is a part of what
+        // the answer rests on.
+        let lengths: Vec<usize> = (0..body.names.len()).filter(|x| slots.length(*x)).collect();
+        let claim = claim_of(&said, pre, slots.r, &typing, &lengths);
+        let share = match asks {
+            Asks::Removed { part: true } => Share::Checks,
+            Asks::Owed { part: true } => Share::Contracts,
+            Asks::Alone => Share::Alone,
+            Asks::Piece => Share::Piece,
+            _ => Share::Whole,
+        };
+        let found = answers::ask(&claim, share, body.file.as_deref(), |most| {
+            // The walk knows a statement by its first row.
+            let nth = |failed: Vec<Site>| {
+                let of = |row: &Vec<Site>| row.first().is_some_and(|s| failed.contains(s));
+                let at = (rows.iter().enumerate()).filter(|(_, row)| of(row));
+                at.filter_map(|(n, _)| u32::try_from(n).ok()).collect()
+            };
+            match prove(body, slots, (ss, Some(pre)), &|_| Reach::Bounds, asks, most) {
+                Ok(failed) => Found::Proved(nth(failed)),
+                Err(Short { capped, failed, .. }) if capped => Found::Capped(nth(failed)),
+                Err(_) => Found::Open,
+            }
+        });
+        let mut failed: Vec<Site> = Vec::new();
+        if let Found::Proved(ns) | Found::Capped(ns) = &found {
+            for row in ns.iter().filter_map(|n| rows.get(*n as usize)).flatten() {
+                if !failed.contains(row) {
+                    failed.push(*row);
+                }
             }
         }
+        (found, failed)
     }
-    (found, failed)
 }
 
 /// The claim that `ss` shows its goals under `pre`, `r` being its result,
@@ -860,7 +996,7 @@ struct Short {
 fn prove(
     body: &Body,
     slots: &Slots,
-    ss: &[Stmt],
+    (ss, pre): (&[Stmt], Option<&[Poly]>),
     reach: &dyn Fn(Ob) -> Reach,
     asks: Asks,
     most: usize,
@@ -873,7 +1009,10 @@ fn prove(
         failed,
     };
     let mut ss = std::borrow::Cow::Borrowed(ss);
-    let pre = precondition(body, slots, whole).ok_or(capped(None, Vec::new()))?;
+    // A block's claim starts from what its body assumes.
+    let own = pre.is_none().then(|| precondition(body, slots, whole));
+    let pre = own.map_or_else(|| pre.map(<[Poly]>::to_vec), |own| own);
+    let pre = pre.ok_or(capped(None, Vec::new()))?;
     let post = match whole {
         true => Vec::new(),
         false => model::post(body, slots).map_err(|_| capped(None, Vec::new()))?,
@@ -1127,7 +1266,14 @@ pub fn cases(body: &Body, types: &Types, cases: &[ProofCase]) -> Result<(), Unpr
     let most =
         |name: &str| (tactics(name).iter().filter_map(Reach::of).max()).unwrap_or(Reach::Linear);
     let reach = |ob: Ob| most(&ob.name(&loops));
-    match prove(body, &slots, &ss, &reach, Asks::Block, bodyproof::WORK) {
+    match prove(
+        body,
+        &slots,
+        (&ss, None),
+        &reach,
+        Asks::Block,
+        bodyproof::WORK,
+    ) {
         Ok(_) => Ok(()),
         Err(Short {
             goal: Some(miss), ..

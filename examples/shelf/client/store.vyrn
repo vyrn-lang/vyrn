@@ -16,7 +16,7 @@ type RawAdd = { title: String, url: String, tags: Array<String> }
 /// The wire shape of a server 422 (`{"issues":[…]}`) — mirrored here for the
 /// raw-payload demo: app.js POSTs a body no typed stub could build and hands the
 /// server's reply to `showServerIssues` for rendering.
-type IssueBag = { issues: Array<api.RpcIssue> }
+type IssueBag = { issues: Array<Issue> }
 
 // ---- the state (the locale lives in the i18n module) ------------------------
 
@@ -52,14 +52,14 @@ fn tagsText(tags: Array<api.Tag>) -> String {
 }
 
 /// Render an accumulated issue list as "path: message; …".
-fn renderIssues(iss: Array<api.RpcIssue>) -> String {
+fn renderIssues(iss: Array<Issue>) -> String {
     let mut out = ""
     let mut i = 0
     for issue in iss {
         if i > 0 {
             out = out + "; "
         }
-        out = out + issue.path + ": " + issue.message
+        out = out + issue.path + ": " + issue.message()
         i = i + 1
     }
     return out
@@ -273,7 +273,7 @@ export fn submitAdd() {
     let raw = RawAdd { title: draftTitle.copy(), url: draftUrl.copy(), tags: splitTrim(draftTags, ",") }
     match fromJson<api.AddBookReq>(toJson(raw)) {
         Valid(req) => api.booksAdd(req, onAddBook),
-        Invalid(iss) => setIssues(renderIssues(api.rpcIssuesFrom(iss))),
+        Invalid(iss) => setIssues(renderIssues(iss)),
     }
 }
 
@@ -308,7 +308,7 @@ fn nextRating(id: Int64) -> Int64 {
 export fn showIssues(body: String) {
     match fromJson<IssueBag>(body) {
         Valid(bag) => setIssues(renderIssues(bag.issues)),
-        Invalid(iss) => setIssues(renderIssues(api.rpcIssuesFrom(iss))),
+        Invalid(iss) => setIssues(renderIssues(iss)),
     }
 }
 

@@ -137,7 +137,7 @@ fn main() -> Int64 {
     onVal("form", showValidation)
     fireVal("form", Valid(User { id: 3, name: "mei" })) // valid: mei
     let mut iss: Array<Issue> = []
-    iss.push(Issue { key: "name.required", path: "name", message: "required" })
+    iss.push(Issue { path: "name", rule: "name.required", values: [:], text: Some("required") })
     fireVal("form", Invalid(iss)) // invalid: 1
 
     onRes("fetch", showResult)

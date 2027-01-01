@@ -1,0 +1,28 @@
+Some { value: false } either Port | Age [:]
+Some { value: false } mode Mode [:]
+Some { value: false } byCode.a Code [:]
+Some { value: false } byCode.a Port [min: 1, max: 65535]
+Some { value: true } byCode.bb Code [:]
+Some { value: true } byCode.bb Port [min: 1, max: 65535]
+Some { value: false } res.Err Code [:]
+Some { value: true } span.n Span.n [min: 1]
+Some { value: true } span Span [:]
+Some { value: false } span Span.small [:]
+Some { value: false } first First.some [:]
+None first First.one [:]
+Some { value: true } nested[0][0] Port [min: 1, max: 65535]
+Some { value: false } nested[1][0] Port [min: 1, max: 65535]
+Some { value: false }  All.inside [:]
+None  All.sorted [:]
+9
+valid 1 [bb: 3]
+2 Span Span.small
+valid 1 [bb: 3]
+either validation failed for `Port | Age`
+mode validation failed for `Mode`
+byCode.a validation failed for `Code`
+res.Err validation failed for `Code`
+span validation failed for `Span.small`
+first validation failed for `First.some`
+nested[1][0] validation failed for `Port`
+ validation failed for `All.inside`

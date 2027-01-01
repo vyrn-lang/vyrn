@@ -111,7 +111,7 @@ of events starts with. No length: the stream ends with its connection. A
 ## CloseCode
 
 ```vyrn
-type CloseCode = Int64 where value >= 1000 && value <= 1003 || value >= 1007 && value <= 1014 || value >= 3000 && value <= 4999
+type CloseCode = Int64 where 1000 <= value && value <= 1003 || 1007 <= value && value <= 1014 || 3000 <= value && value <= 4999
 ```
 
 A code that a close frame may carry (RFC 6455, section 7.4): those the

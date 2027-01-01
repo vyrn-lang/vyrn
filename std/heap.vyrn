@@ -35,7 +35,7 @@ impl<T: Ord> Heap<T> {
         // `v` rises from place `n` to `at`, past `up` larger values.
         let mut at = n
         let mut up = 0
-        while at > 0 where at <= n && decreases(at) {
+        while at > 0 where at <= n decreases at {
             let parent = (at - 1) / 2
             if !(v < self.items[parent]) {
                 break
@@ -83,11 +83,13 @@ impl<T: Ord> Heap<T> {
 
 /// The place where `v` belongs once the top of the heap `items` is gone: below
 /// every value less than it, along the smaller children.
-fn sink<T: Ord>(items: Array<T>, v: T) -> Int64 where value >= 0 && value <= items.length {
+fn sink<T: Ord>(items: Array<T>, v: T) -> Int64 where 0 <= value <= items.length {
     let mut at = 0
     let mut child = 1
-    while child < items.length where at >= 0 && at <= items.length && at < child
-    && decreases(items.length - at) {
+    while child < items.length
+            where 0 <= at <= items.length
+            where at < child
+            decreases items.length - at {
         if child + 1 < items.length {
             if items[child + 1] < items[child] {
                 child = child + 1
@@ -105,10 +107,10 @@ fn sink<T: Ord>(items: Array<T>, v: T) -> Int64 where value >= 0 && value <= ite
 /// Puts `v` at place `from` of `items`, moves each value above it up one place,
 /// and returns the top one. Its index checks stay: the body model has no rule
 /// for `replace`.
-fn lift<T>(items: modify Array<T>, from: Int64 where value >= 0 && value < items.length, v: consume T) -> T {
+fn lift<T>(items: modify Array<T>, from: Int64 where 0 <= value < items.length, v: consume T) -> T {
     let mut at = from
     let mut carried = v
-    while at > 0 where at < items.length && decreases(at) {
+    while at > 0 where at < items.length decreases at {
         carried = items.replace(at, carried)
         at = (at - 1) >> 1
     }

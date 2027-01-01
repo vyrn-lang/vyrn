@@ -135,7 +135,7 @@ fn twiceBy(x: Dec, m: Int64) -> Dec {
 fn scan(
     s: String,
     start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
+    end: Int64 where start <= value <= s.byteLength,
 ) -> Scanned {
     let bad = Scanned { ok: false, neg: false, w: 0, nw: 0, more: false, dp: 0 }
     let mut i = start
@@ -220,7 +220,7 @@ fn scan(
 fn digitsOf(
     s: String,
     start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
+    end: Int64 where start <= value <= s.byteLength,
     dp: Int64,
 ) -> Dec {
     let mut d: Array<Int64> = []
@@ -403,7 +403,7 @@ fn pow10Exact(k: Int64) -> Float64 {
 fn toFloat(
     s: String,
     start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
+    end: Int64 where start <= value <= s.byteLength,
     sc: Scanned,
     mantBits: Int64,
     minExp: Int64,
@@ -534,7 +534,7 @@ fn toFloat(
 export fn parseFloat64Range(
     s: String,
     start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
+    end: Int64 where start <= value <= s.byteLength,
 ) -> Option<Float64> {
     let sc = scan(s, start, end)
     if !sc.ok {
@@ -549,7 +549,7 @@ export fn parseFloat64Range(
 export fn parseFloat32Range(
     s: String,
     start: Int64 where value >= 0,
-    end: Int64 where value >= start && value <= s.byteLength,
+    end: Int64 where start <= value <= s.byteLength,
 ) -> Option<Float32> {
     let sc = scan(s, start, end)
     if !sc.ok {
@@ -600,7 +600,7 @@ export fn signed(
     s: String,
     start: Int64 where value >= 0,
     end: Int64 where value <= s.byteLength,
-    bits: Int64 where value >= 1 && value <= 64,
+    bits: Int64 where 1 <= value <= 64,
 ) -> Option<Int64> {
     let top: UInt64 = 1 << UInt64(bits - 1)
     if start < end && s[start] == '-' {

@@ -36,7 +36,7 @@ half to even. The divisor is a literal, so no division check stays.
 ## parseFloat64Range
 
 ```vyrn
-fn parseFloat64Range(s: String, start: Int64 where value >= 0, end: Int64 where value >= start && value <= s.byteLength) -> Option<Float64>
+fn parseFloat64Range(s: String, start: Int64 where value >= 0, end: Int64 where start <= value && value <= s.byteLength) -> Option<Float64>
 ```
 
 `Float64.parse` of the bytes `s[start..end]`, read in place: a reader parses
@@ -46,7 +46,7 @@ s.byteLength`, or an index traps.
 ## parseFloat32Range
 
 ```vyrn
-fn parseFloat32Range(s: String, start: Int64 where value >= 0, end: Int64 where value >= start && value <= s.byteLength) -> Option<Float32>
+fn parseFloat32Range(s: String, start: Int64 where value >= 0, end: Int64 where start <= value && value <= s.byteLength) -> Option<Float32>
 ```
 
 `Float32.parse` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
@@ -65,7 +65,7 @@ The number that the decimal digits `s[start..end]` write, at most `most`;
 ## signed
 
 ```vyrn
-fn signed(s: String, start: Int64 where value >= 0, end: Int64 where value <= s.byteLength, bits: Int64 where value >= 1 && value <= 64) -> Option<Int64>
+fn signed(s: String, start: Int64 where value >= 0, end: Int64 where value <= s.byteLength, bits: Int64 where 1 <= value && value <= 64) -> Option<Int64>
 ```
 
 The number that `s[start..end]` writes, an optional `-` and then digits, if

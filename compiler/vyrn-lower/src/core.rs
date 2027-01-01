@@ -3953,7 +3953,12 @@ impl<'a> Builder<'a> {
 
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+    fn invariant(
+        &mut self,
+        e: &vyrn_frontend::ast::Rules,
+        body: &Block,
+        line: usize,
+    ) -> Option<Box<Invariant>> {
         let mut names = self.clause_names(e);
         for p in vyrn_frontend::core::check::olds_in(e) {
             let of = |n: &Name| self.body.names[n.index()].source == p;
@@ -7552,7 +7557,7 @@ impl<'a> Builder<'a> {
         let rule = rule.and_then(|d| d.predicate.as_ref());
         // A rule's bound is an `Int64`, which spells no upper half of a `UInt64`.
         let rule = rule.filter(|_| end <= 1 << 63);
-        let (min, max) = rule.map_or((None, None), vyrn_frontend::types::predicate_bounds);
+        let (min, max) = rule.map_or((None, None), |r| vyrn_frontend::types::predicate_bounds(r));
         let (min, max) = (min.map(i128::from), max.map(i128::from));
         Some((
             lo.max(min.unwrap_or(lo)),
@@ -14421,7 +14426,7 @@ fn typed(
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
             .and_then(|f| f.ret_clause.as_ref())
-            .map(vyrn_frontend::core::check::spelled)
+            .map(vyrn_frontend::core::check::spelled_rules)
             .unwrap_or_default();
         let rule = rule!(ResultFalse, name, clause, call, value = r.value.to_string());
         Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone())

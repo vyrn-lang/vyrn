@@ -1,0 +1,1 @@
+export type SignUp = { age: Int64 where adult: value >= 18 }

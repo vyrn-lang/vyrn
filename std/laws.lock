@@ -204,6 +204,10 @@ gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
 gpu	sharedDevice
+gpucode.page	kernel
+gpucode.page	matrixKernel
+gpucode	kernel
+gpucode	matrixKernel
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -398,8 +402,6 @@ jsondec	tagOf
 jsondec	pushType
 jsondec	pushLength
 jsondec	pushMissing
-jsondec	pushValidate
-jsondec	fieldPath
 jsondec	indexPath
 jsondec	pathAt
 jsondec	openDoc
@@ -1011,6 +1013,17 @@ uikit	initials
 uint64	UIntN.clz
 uint64	UIntN.ctz
 uint64	UIntN.popcount
+validation	issue
+validation	pushRule
+validation	pushCheck
+validation	issuesOf
+validation	fieldPath
+validation	validators
+validation	ruleChecks
+validation	ruleLists
+validation	rulesOver
+validation	ruleCalls
+validation	ruleSteps
 vector	vec2
 vector	vec3
 vector	vec4
@@ -1075,6 +1088,7 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+wgsl	wgsl
 window	native
 window	keepWindow
 window	pixelsOf

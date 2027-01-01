@@ -142,10 +142,11 @@ The shadow of a box, which fades over `blur` around its edge.
 ## Canvas.picture
 
 ```vyrn
-fn Canvas.picture(modify self: Canvas, area: Area, pixels: Array<UInt32>, across: Int64 where value > 0) -> Unit
+fn Canvas.picture(modify self: Canvas, area: Area, pixels: Array<UInt32>, across: Int64 where value > 0, radius: Float64 = 0, opacity: Float64 = 1) -> Unit
 ```
 
-A picture of `0xAARRGGBB` pixels in rows of `across`, stretched over `area`.
+A picture of `0xAARRGGBB` pixels in rows of `across`, stretched over `area`. Its corners are
+rounded by `radius`, and `opacity` is how much of it is seen.
 
 ## Canvas.clip
 

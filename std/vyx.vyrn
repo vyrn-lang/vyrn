@@ -1227,25 +1227,31 @@ gen fn vyxFnOf(ba: Array<UInt8>, base: Int64, nodes: Array<VyrnNode>, i: Int64, 
     let mut bodyTo = start
     for k in nodes[i].kids {
         let kid = nodes[k]
-        if kid.rule == "DeclName" {
-            name = vyxSlice(ba, base + kid.start, base + kid.stop)
-        } else if kid.rule == "Params" {
-            paramsAt = base + kid.start + 1
-            paramsTo = base + kid.stop - 1
-            for pk in kid.kids {
-                for ty in nodes[pk].kids {
-                    if nodes[ty].rule == "Type" {
-                        types.push(vyxSlice(ba, base + nodes[ty].start, base + nodes[ty].stop))
+        match kid.rule {
+            "DeclName" => {
+                name = vyxSlice(ba, base + kid.start, base + kid.stop)
+            }
+            "Params" => {
+                paramsAt = base + kid.start + 1
+                paramsTo = base + kid.stop - 1
+                for pk in kid.kids {
+                    for ty in nodes[pk].kids {
+                        if nodes[ty].rule == "Type" {
+                            types.push(vyxSlice(ba, base + nodes[ty].start, base + nodes[ty].stop))
+                        }
                     }
                 }
             }
-        } else if kid.rule == "Ret" {
-            let ty = nodes[kid.kids[kid.kids.length - 1]]
-            ret = vyxSlice(ba, base + ty.start, base + ty.stop)
-            retAt = base + ty.start
-        } else if kid.rule == "SkimBody" {
-            bodyAt = base + kid.start + 1
-            bodyTo = base + kid.stop - 1
+            "Ret" => {
+                let ty = nodes[kid.kids[kid.kids.length - 1]]
+                ret = vyxSlice(ba, base + ty.start, base + ty.stop)
+                retAt = base + ty.start
+            }
+            "SkimBody" => {
+                bodyAt = base + kid.start + 1
+                bodyTo = base + kid.stop - 1
+            }
+            _ => {}
         }
     }
     return VyxFn { name: name, exported: i != whole, start: start, stop: stop, line: vyxLineAt(ba, start), col: vyxColAt(ba, start), lastLine: vyxLineAt(ba, stop - 1), paramsAt: paramsAt, paramsTo: paramsTo, paramTypes: types, ret: ret, retAt: retAt, bodyAt: bodyAt, bodyTo: bodyTo }
@@ -3244,23 +3250,28 @@ gen fn vyxCopyImport(src: String, imp: VyxImport, keep: Array<Int64>) -> Code {
     return out + vyxCopyTail(src, imp, imp.ends[imp.names.length - 1])
 }
 
-/// The import `imp` from byte `from` on, copied from `src`. A generator call's relative
-/// path argument resolves beside the importing file, not beside its writer, so it is
+/// The import `imp` from byte `from` on, copied from `src`. Each relative path a generator
+/// call takes resolves beside the importing file, not beside its writer, so it is
 /// written as that path joined to `src`'s directory.
 gen fn vyxCopyTail(src: String, imp: VyxImport, from: Int64) -> Code {
     let sp = imp.span
     let ba = bytes(sp.text)
-    let source = ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 })
-    let arg = vyxCallArg(ba, source)
-    if imp.spec.startsWith("\"") || arg.stop < 0 {
+    if imp.spec.startsWith("\"") {
         return vyxCopyPart(src, sp, from, ba.length)
     }
-    let path = vyxSlice(ba, arg.open + 1, arg.stop)
-    let joined = vyxBeside(src, path)
-    if joined == path {
-        return vyxCopyPart(src, sp, from, ba.length)
+    let mut out = vyrn""
+    let mut at = from
+    let mut arg = vyxCallArg(ba, ba.length - imp.spec.byteLength - (if sp.text.endsWith(";") { 1 } else { 0 }))
+    while arg.stop >= 0 {
+        let path = vyxSlice(ba, arg.open + 1, arg.stop)
+        let joined = vyxBeside(src, path)
+        if joined != path {
+            out = out + vyxCopyPart(src, sp, at, arg.open) + vyrn"\{joined}"
+            at = arg.stop + 1
+        }
+        arg = vyxCallArg(ba, arg.stop + 1)
     }
-    return vyxCopyPart(src, sp, from, arg.open) + vyrn"\{joined}" + vyxCopyPart(src, sp, arg.stop + 1, ba.length)
+    return out + vyxCopyPart(src, sp, at, ba.length)
 }
 
 /// The quotes of the first string in `ba` from `from` on, -1 when there is none.
@@ -3738,7 +3749,7 @@ gen fn vyxFinish(comps: consume Array<VyxComp>, errs: Array<VyxErr>, dir: String
     // An issue against the `Component` contract is a load diagnostic.
     let mut issues: Array<VyxErr> = []
     for iss in checkContract(vyxEmittedInterface(comps), contractOf(Component)) {
-        issues.push(vyxErrHere(iss.message))
+        issues.push(vyxErrHere(iss.message()))
     }
     if issues.length > 0 {
         return vyxReports(issues)
@@ -3916,16 +3927,12 @@ export to "./ui" fn vyxDataFormHasParams(form: Int64) -> Bool {
 
 /// The `std/ui` runner that turns a `data` form into the loaded value.
 export to "./ui" fn vyxDataRunner(form: Int64) -> String {
-    if form == 1 {
-        return "runLazy"
+    return match form {
+        1 => "runLazy",
+        2 => "runParamQuery",
+        3 => "runParamLazy",
+        _ => "runQuery",
     }
-    if form == 2 {
-        return "runParamQuery"
-    }
-    if form == 3 {
-        return "runParamLazy"
-    }
-    return "runQuery"
 }
 
 /// The kid types of the root of `spelling`, as text.
@@ -4120,19 +4127,12 @@ gen fn vyxHeadCallArgs(ptypes: Array<String>, hasParams: Bool, hasLoad: Bool) ->
 /// `d` without a loader, no `p` without params, at most two arguments. A
 /// failure is a page error, not generated text that fails to typecheck.
 fn vyxHeadArgsOk(ptypes: Array<String>, hasParams: Bool, hasLoad: Bool) -> Bool {
-    if ptypes.length == 0 {
-        return true
+    return match ptypes.length {
+        0 => true,
+        1 => if ptypes[0] == "Params" { hasParams } else { hasLoad },
+        2 => hasParams && hasLoad,
+        _ => false,
     }
-    if ptypes.length == 1 {
-        if ptypes[0] == "Params" {
-            return hasParams
-        }
-        return hasLoad
-    }
-    if ptypes.length == 2 {
-        return hasParams && hasLoad
-    }
-    return false
 }
 
 /// The imports of [`vyxHeadFn`] and [`vyxHeadTitleFn`], under names no script spells.

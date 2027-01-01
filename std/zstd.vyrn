@@ -952,19 +952,24 @@ fn opened(data: Array<UInt8>, from: Int64, end: Int64, c: modify Carried, out: m
 /// Sets how to read one of the three numbers from the mode of a block: the
 /// usual distribution, one symbol, a stated distribution or the last one.
 fn chosenReader(s: modify BitReader, data: Array<UInt8>, k: Kind, mode: Int64, r: modify Reader) -> Bool {
-    if mode == 0 {
-        r = readerOf(k.usual, k.usualScale)
-    } else if mode == 1 {
-        let one = s.take(data, 8)
-        if one < 0 || one >= k.base.length {
-            return false
+    match mode {
+        0 => {
+            r = readerOf(k.usual, k.usualScale)
         }
-        r = Reader { scale: 0, cells: [one] }
-    } else if mode == 2 {
-        let Some(own) = stated(s, data, k.base.length, k.most) else {
-            return false
+        1 => {
+            let one = s.take(data, 8)
+            if one < 0 || one >= k.base.length {
+                return false
+            }
+            r = Reader { scale: 0, cells: [one] }
         }
-        r = own
+        2 => {
+            let Some(own) = stated(s, data, k.base.length, k.most) else {
+                return false
+            }
+            r = own
+        }
+        _ => {}
     }
     return r.cells.length > 0
 }

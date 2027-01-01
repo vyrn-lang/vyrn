@@ -5,7 +5,7 @@ import { print } from "std/io"
 fn search(xs: Array<Int64>, key: Int64) -> Option<Int64> {
     let mut lo = 0
     let mut hi = xs.length
-    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && decreases(hi - lo) {
+    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length decreases hi - lo {
         let mid = lo + (hi - lo) / 2
         if xs[mid] < key {
             lo = mid + 1

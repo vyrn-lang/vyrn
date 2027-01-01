@@ -13,7 +13,13 @@ where xs.length == old(xs.length) && sorted<Asc<Int64>>(xs) && perm(xs, old(xs))
     let mut i = 1
     while i < xs.length where 1 <= i && perm(xs, old(xs)) && all(k in 1..i, xs[k - 1] <= xs[k]) {
         let mut j = i
-        while j > 0 && xs[j - 1] > xs[j] where 0 <= j && j <= i && perm(xs, old(xs)) && i < xs.length && all(k in 1..j, xs[k - 1] <= xs[k]) && all(k in j + 1..i + 1, xs[k - 1] <= xs[k]) && (0 < j ==> all(k in j + 1..i + 1, xs[j - 1] <= xs[k])) {
+        while j > 0 && xs[j - 1] > xs[j]
+                where 0 <= j <= i
+                where perm(xs, old(xs))
+                where i < xs.length
+                where all(k in 1..j, xs[k - 1] <= xs[k])
+                where all(k in j + 1..i + 1, xs[k - 1] <= xs[k])
+                where 0 < j ==> all(k in j + 1..i + 1, xs[j - 1] <= xs[k]) {
             let moved = xs[j]
             xs[j] = xs[j - 1]
             xs[j - 1] = moved

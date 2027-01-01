@@ -74,6 +74,23 @@ fn run_oracle(dir: &std::path::Path, file: &std::path::Path, body: &str) -> (Str
     (norm(&out.stderr), rows)
 }
 
+/// A construction that fails says which rule failed, by its name. A rule without one leaves
+/// the sentence of the type alone.
+#[test]
+fn a_failed_construction_names_the_rule_that_failed() {
+    let src = "type Age = Int64 where adult: value >= 18 where value <= 150
+fn twice(n: Int64) -> Int64 { return n * 2 }";
+    for (n, said) in [(5, "`Age`: `adult`"), (100, "`Age`")] {
+        let (_dir, file) = program(
+            src,
+            &format!("    let a: Age = twice({n})\n    print(\"\\{{a}}\")"),
+        );
+        let out = vyrn().arg("run").arg(&file).output().unwrap();
+        let want = format!("error: validation failed for {said}\n");
+        assert_eq!((norm(&out.stderr), out.status.code()), (want, Some(1)));
+    }
+}
+
 /// A union decays to its base, so a `Port | Age` reaching a `Port` keeps the
 /// boundary check any `Int64` gets: out of `Port`'s range from the `Age` branch,
 /// it traps. Decayed to its first member, it would pass unchecked.
@@ -545,7 +562,7 @@ fn a_caller_moves_by_the_case_the_call_leaves() {
 }
 fn drain(xs: modify Array<Int64>) -> Int64 {
     let mut n = 0
-    while xs.length > 0 where decreases(xs.length) {
+    while xs.length > 0 decreases xs.length {
         take(xs)
         n = n + 1
     }
@@ -558,7 +575,10 @@ fn drain(xs: modify Array<Int64>) -> Int64 {
         (out.status.success(), norm(&out.stderr))
     };
     assert_eq!(check(src), (true, String::new()));
-    let both = src.replace("xs.length > 0 where", "n < 9 && xs.length >= 0 where");
+    let both = src.replace(
+        "xs.length > 0 decreases",
+        "n < 9 && xs.length >= 0 decreases",
+    );
     let (ok, err) = check(&both);
     assert!(!ok && err.contains("may not fall on a turn"), "{err}");
 }
@@ -9011,7 +9031,7 @@ fn a_loop_measure_makes_a_kernel() {
         let why = vyrn().args(["why", "--cost"]).arg(&file).output().unwrap();
         norm(&why.stdout)
     };
-    let measured = cost(" where k >= 0 && decreases(k)");
+    let measured = cost(" where k >= 0 decreases k");
     assert!(
         measured.contains(
             "  halve: trap-free: yes, the logic kernel proves its 6 removed checks; kernel: yes, emulated Int64

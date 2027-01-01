@@ -26,6 +26,7 @@
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/desktop](std/desktop.md) — Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
+- [std/desktop-views](std/desktop-views.md) — The `.vyx` components of a desktop app, checked while the program is built.
 - [std/devicetable](std/devicetable.md) — The table in which a program asks the host of its devices for something (`gpu.h`).
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
@@ -44,6 +45,7 @@
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
+- [std/gpucode](std/gpucode.md) — The translators of `std/gpu`: what its devices run is SPIR-V.
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
@@ -149,12 +151,14 @@
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/uint64`.
 - [std/uint64](std/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 - [std/uuid](std/uuid.md) — UUIDs (RFC 9562): random ids, ids that sort by the time they were made, and
+- [std/validation](std/validation.md) — What a failed `where` reports, and the generators of `validate`, `checkRules`
 - [std/vector](std/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
 - [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/wgsl](std/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
 - [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
 - [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`

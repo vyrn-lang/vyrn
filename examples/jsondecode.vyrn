@@ -18,7 +18,7 @@ type Returned = {}
 
 type Status = Pending | Paid | Shipped | Delivered | Returned
 
-type Qty = Int64 where value >= 1 && value <= 1000
+type Qty = Int64 where 1 <= value <= 1000
 
 type Geo = { lat: Float64, lon: Float64 }
 
@@ -148,7 +148,7 @@ fn main() -> Int64 {
                     d.issues = d.issues + iss.length
                     if r == 0 {
                         for x in iss {
-                            print("line \{(i + 1).toString()}: \{x.key} | \{x.path} | \{x.message}")
+                            print("line \{(i + 1).toString()}: \{x.rule} | \{x.path} | \{x.message()}")
                         }
                     }
                 }

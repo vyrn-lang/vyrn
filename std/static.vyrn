@@ -716,31 +716,17 @@ fn demoRoute(req: Request) -> Response {
     if (req.headers["accept"] ?? "") == "application/json" {
         return Response.text(200, "application/json", "{}")
     }
-    if req.path == "/" {
-        return demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/own.css\">o</a><a href=\"/play#c=1\">p</a>")
+    return match req.path {
+        "/" => demoPage("Home", "<a href=\"/a#one\">a</a><a href=\"/a.css\">s</a><a href=\"/own.css\">o</a><a href=\"/play#c=1\">p</a>"),
+        "/own.css" => Response.text(200, "text/css", "b {}"),
+        "/index" => demoPage("Index", ""),
+        "/p/a%20b" => demoPage("P", "<a href=\"/p/a%20b\">self</a>"),
+        "/a" | "/%61" => demoPage("A", "<h2 id=\"one\">One</h2><a href=\"#one\">1</a>"),
+        "/play" => demoPage("Play", "<a href=\"/\">home</a>"),
+        "/bytes" => Response.bytes(200, "text/html", [255]),
+        "/bad" => demoPage("A", "<a href=\"/nope\">n</a><a href=\"/a#two\">2</a><a href=\"#three\">3</a>"),
+        _ => Response.text(404, "text/html", ""),
     }
-    if req.path == "/own.css" {
-        return Response.text(200, "text/css", "b {}")
-    }
-    if req.path == "/index" {
-        return demoPage("Index", "")
-    }
-    if req.path == "/p/a%20b" {
-        return demoPage("P", "<a href=\"/p/a%20b\">self</a>")
-    }
-    if req.path == "/a" || req.path == "/%61" {
-        return demoPage("A", "<h2 id=\"one\">One</h2><a href=\"#one\">1</a>")
-    }
-    if req.path == "/play" {
-        return demoPage("Play", "<a href=\"/\">home</a>")
-    }
-    if req.path == "/bytes" {
-        return Response.bytes(200, "text/html", [255])
-    }
-    if req.path == "/bad" {
-        return demoPage("A", "<a href=\"/nope\">n</a><a href=\"/a#two\">2</a><a href=\"#three\">3</a>")
-    }
-    return Response.text(404, "text/html", "")
 }
 
 fn demoSite(paths: Array<String>) -> StaticSite {

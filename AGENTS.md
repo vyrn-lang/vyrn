@@ -90,7 +90,7 @@ Small:
 - Delete before you add. Prefer the change that removes a statement of a rule.
 - One home per fact. A rule, a table or a walk lives in one place; a second copy is a defect even when it agrees today.
 - No speculative hook, option or abstraction for a reader that does not exist yet.
-- In Vyrn, if three or more branches compare one value with literals, write a `match`, and join the literals that share a result with `|`. An `if` chain stays where a branch tests a range or a second value.
+- In Vyrn, if three or more branches compare one value with literals, write a `match`, and join the literals that share a result with `|`. A range is a pattern too (`'0'..='9'`). An `if` chain stays where a branch tests a second value.
 - No comment where the code is clear (see Comments).
 - A test asserts one fact. A test that walks the corpus is `#[ignore]`d and named in the gate list.
 - Every file is LF. A CRLF copy breaks the include scans and skews the census counts.

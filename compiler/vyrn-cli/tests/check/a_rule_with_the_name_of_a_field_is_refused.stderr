@@ -1,0 +1,1 @@
+a_rule_with_the_name_of_a_field_is_refused.vyrn:3:0: `Seats` has two rules or a rule and a field named `count`, and a failure names one: give the rule a name of its own

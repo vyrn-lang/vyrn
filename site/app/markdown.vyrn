@@ -7,7 +7,7 @@ import { markdownHtml, markdownLine, plainLook, MarkdownLook } from "std/markdow
 import { assertEq } from "std/assert"
 
 /// How many levels a heading goes down.
-type Levels = Int64 where value >= 0 && value <= 5
+type Levels = Int64 where 0 <= value <= 5
 
 /// The look of a text whose `#` is `under` levels below the page's title. `address(target, image)` is
 /// the address of a link's target, or of an image's. A block of code names its language.

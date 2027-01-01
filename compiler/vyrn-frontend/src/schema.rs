@@ -443,7 +443,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         doc: None,
         type_params: Vec::new(),
         base,
-        predicate,
+        predicate: predicate.map(Rules::from),
         members: Vec::new(),
         annotations: Vec::new(),
         member_docs: Vec::new(),
@@ -1194,7 +1194,7 @@ mod tests {
         let matches = |pattern: &str, s: &str| {
             let doc = format!(r#"{{"title": "T", "type": "string", "pattern": "{pattern}"}}"#);
             let decls = synth(&doc);
-            let Some(Expr::Binary { rhs, .. }) = decls[0].predicate.as_ref() else {
+            let Some(Expr::Binary { rhs, .. }) = decls[0].predicate.as_deref() else {
                 panic!("a =~ clause");
             };
             let Expr::Str(whole, _) = &**rhs else {

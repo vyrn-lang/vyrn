@@ -17,7 +17,7 @@ use vyrn_frontend::hash::sha256_hex;
 use crate::common;
 
 /// The transcript's SHA-256.
-const CORPUS_DIGEST: &str = "7262dc2900b3546d8303440e6b6757d12bc89d29b25c91759190cc457af4db87";
+const CORPUS_DIGEST: &str = "6dd95c539e80b4d138746878d4ac8cca2fdabe9eb61f075314d725815d354192";
 
 fn repo_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -482,7 +482,7 @@ const TARGETS: &[Target] = &[
 /// `key@path: message` in accumulation order, which is part of the answer.
 fn program() -> String {
     let mut src = String::from(
-        "fn issue(i: Issue) -> String { return i.key + \"@\" + i.path + \": \" + i.message }\n\
+        "fn issue(i: Issue) -> String { return i.rule + \"@\" + i.path + \": \" + i.message() }\n\
          fn issues(iss: Array<Issue>) -> String {\n\
          \x20   let mut out = \"\"\n\
          \x20   let mut first = true\n\
@@ -624,7 +624,7 @@ fn the_decode_corpus_answers_exactly_this() {
     // A base-type failure suppresses the predicate: one issue, not two.
     assert_eq!(
         row("age", "{\"v\":0}"),
-        "validate@v: validation failed for `Age`"
+        "Age@v: validation failed for `Age`"
     );
     assert_eq!(
         row("age", "{\"v\":\"1\"}"),
@@ -638,9 +638,9 @@ fn the_decode_corpus_answers_exactly_this() {
             "nest",
             "{\"sur\":\"a\",\"kids\":[{\"name\":\"k\",\"age\":0},{\"age\":300}]}"
         ),
-        "validate@kids[0].age: validation failed for `Age` \
+        "Age@kids[0].age: validation failed for `Age` \
          | json.missing@kids[1].name: missing required field `name` \
-         | validate@kids[1].age: validation failed for `Age`"
+         | Age@kids[1].age: validation failed for `Age`"
     );
     // Six issues from three empty elements, in element then field order.
     assert_eq!(
@@ -751,7 +751,7 @@ fn the_decode_corpus_answers_exactly_this() {
     );
     assert_eq!(
         row("inrange", "{\"r\":{\"lo\":2,\"hi\":1}}"),
-        "validate@r: validation failed: `Range` violates its `where` clause"
+        "Range@r: validation failed for `Range`"
     );
 
     let digest = sha256_hex(stdout.as_bytes());

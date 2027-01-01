@@ -2,7 +2,7 @@
 // element past the key, and a caller uses it of the index it binds.
 fn first(xs: Array<Int64>, key: Int64) -> Option<Int64> where (value == Some(i) ==> i >= 0 && i < xs.length) && (value == Some(i) ==> all(k in 0..i, xs[k] < key)) && (value == None ==> all(k in 0..xs.length, xs[k] < key)) {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) decreases xs.length - i {
         if xs[i] >= key {
             return Some(i)
         }
@@ -21,7 +21,7 @@ fn before(xs: Array<Int64>, key: Int64) -> Int64 where all(k in 0..value, xs[k] 
 // The index itself is read: nothing before it is as large.
 fn record(xs: Array<Int64>, key: Int64) -> Option<Int64> where value == Some(j) ==> all(k in 0..j, xs[k] < xs[j]) {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) && decreases(xs.length - i) {
+    while i < xs.length where 0 <= i && i <= xs.length && all(k in 0..i, xs[k] < key) decreases xs.length - i {
         if xs[i] >= key {
             return Some(i)
         }

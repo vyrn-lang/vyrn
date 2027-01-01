@@ -867,18 +867,25 @@ fn putEscaped(out: modify Array<UInt8>, src: String, from: Int64, stop: Int64) {
     let mut i = from
     while i < stop {
         let b = src[i]
-        if b == '&' {
-            out.append(bytes("&amp;"))
-        } else if b == '<' {
-            out.append(bytes("&lt;"))
-        } else if b == '>' {
-            out.append(bytes("&gt;"))
-        } else if b == '"' {
-            out.append(bytes("&quot;"))
-        } else if b == '\'' {
-            out.append(bytes("&#39;"))
-        } else {
-            out.push(b)
+        match b {
+            '&' => {
+                out.append(bytes("&amp;"))
+            }
+            '<' => {
+                out.append(bytes("&lt;"))
+            }
+            '>' => {
+                out.append(bytes("&gt;"))
+            }
+            '"' => {
+                out.append(bytes("&quot;"))
+            }
+            '\'' => {
+                out.append(bytes("&#39;"))
+            }
+            _ => {
+                out.push(b)
+            }
         }
         i = i + 1
     }
@@ -1001,7 +1008,7 @@ export gen fn languagesIn(dir: String) -> Code {
                     read.push(LanguageRead { id: n.substring(0, n.byteLength - 5), path: path, file: file })
                 },
                 Invalid(issues) => {
-                    faults.push(report(Error, path, 1, 1, "\{issues[0].path}: \{issues[0].message}"))
+                    faults.push(report(Error, path, 1, 1, "\{issues[0].path}: \{issues[0].message()}"))
                 },
             }
         } else {
@@ -1393,7 +1400,7 @@ test "a context that takes itself over is a fault, and so is one no file has" {
 fn contextLike(name: String) -> ContextFile {
     return match fromJson<ContextFile>("{\"like\": \"" + name + "\"}") {
         Valid(c) => c,
-        Invalid(issues) => panic(issues[0].message),
+        Invalid(issues) => panic(issues[0].message()),
     }
 }
 

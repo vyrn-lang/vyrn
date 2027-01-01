@@ -23,10 +23,14 @@
         "recent": "Recent pastes",
         "loading": "Loading recent pastes…"
     },
-    "issue": {
-        "titleLong": "Title is too long (max 80 characters).",
-        "langUnknown": "Choose a supported language.",
-        "bodyEmpty": "Body can't be empty."
+    "rules": {
+        "Title": { "short": "Title is too long (max {$maxLength :number} characters)." },
+        "Body": {
+            "filled": "Body can't be empty.",
+            "short": "Body is too long (max {$maxLength :number} characters)."
+        },
+        "Lang": { "known": "Choose a supported language." },
+        "invalid": "This value is not valid."
     },
     "lang": {
         "switch": "Мова: українська"

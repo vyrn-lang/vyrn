@@ -14,7 +14,7 @@
 /// same typed round trips. When a reply lands, the dispatcher updates module state
 /// and the host re-renders (the page calls `rerender()` after each
 /// completion). Server behavior and the wire protocol are identical.
-import { usersById, usersCreate, usersDel, GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult, RpcReply, Done, Rejected, Failed, RpcIssue, rpcIssuesFrom } from client("../server/api")
+import { usersById, usersCreate, usersDel, GetUserReq, CreateUserReq, User, DeleteReq, DeleteResult, RpcReply, Done, Rejected, Failed } from client("../server/api")
 import { client } from "std/rpc"
 import { fireEvent, mountedView, patchView } from "std/dom"
 import { Html } from "std/html"
@@ -24,7 +24,7 @@ import { app } from components("../app/components")
 /// The wire shape of a server 422 (`{"issues":[…]}`) — mirrored here for the
 /// raw-payload demo: app.js POSTs a body no typed stub could build and hands the
 /// server's reply to `showServerIssues` for rendering.
-type IssueBag = { issues: Array<RpcIssue> }
+type IssueBag = { issues: Array<Issue> }
 
 // ---- module state (root-only): what the view reads -------------------------
 let mut userLine: String = "(none yet)"
@@ -44,14 +44,14 @@ fn setIssues(s: String) {
 }
 
 /// Render an accumulated issue list as `path: message; ...` for the view.
-fn renderIssues(issues: Array<RpcIssue>) -> String {
+fn renderIssues(issues: Array<Issue>) -> String {
     let mut out = ""
     let mut i = 0
     for issue in issues {
         if i > 0 {
             out = out + "; "
         }
-        out = out + issues[i].path + ": " + issues[i].message
+        out = out + issues[i].path + ": " + issues[i].message()
         i = i + 1
     }
     return out
@@ -135,7 +135,7 @@ fn removeUser() {
 export extern fn showServerIssues(arg: String) {
     match fromJson<IssueBag>(arg) {
         Valid(bag) => setIssues(renderIssues(bag.issues)),
-        Invalid(issues) => setIssues(renderIssues(rpcIssuesFrom(issues))),
+        Invalid(issues) => setIssues(renderIssues(issues)),
     }
 }
 

@@ -237,9 +237,9 @@ gen fn connectUnifyFn(f: FnCode) -> Code {
                 }
             }
             if status == 0 {
-                return Invalid([Issue { key: "connect.transport", path: "", message: \{unreachable} }])
+                return Invalid([Issue { path: "", rule: "connect.transport", values: [:], text: Some(\{unreachable}) }])
             }
-            return Invalid([Issue { key: "connect.transport", path: "", message: \{failed} + status.toString() }])
+            return Invalid([Issue { path: "", rule: "connect.transport", values: [:], text: Some(\{failed} + status.toString()) }])
         }
 
         """
