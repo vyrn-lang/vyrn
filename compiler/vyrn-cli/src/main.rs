@@ -5632,7 +5632,8 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // The emitter's module, written as is. The native route starts from the
     // same bytes.
     if wasm {
-        program.host.no_c = true;
+        // TRIAL: a host of a device that calls no C could run one in a page.
+        program.host.no_c = std::env::var_os("VYRN_TRIAL_PAGE").is_none();
         let bytes = failed(p.compile(path, &program, world))?;
         let c = failed(vyrn_cli::clib::rows(&bytes))?;
         if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {

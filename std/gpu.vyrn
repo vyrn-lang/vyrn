@@ -4,6 +4,7 @@ import { panic } from "std/assert"
 import { translated, CheckedCode, Translation } from "std/fncode"
 import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
 import { matrixProduct, spirv } from "std/spirv"
+import { wgsl } from "std/wgsl"
 import { textEnd, textOf, unrun } from "std/turns"
 
 // `std/spirv` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
@@ -12,10 +13,25 @@ import { textEnd, textOf, unrun } from "std/turns"
 
 extern "gpu" fn vyrn_gpu_work(work: Array<Int32>) -> Int32
 
-/// The Vulkan devices of this machine, as the host of `std/kernels`' device operations: `work`
+/// Whether the program runs in a web page, whose GPU `web/vyrn-gpu.js` asks.
+export setting page: Bool = false
+
+extern fn webgpuWork(at: Int32) -> Int32
+
+/// A kernel in the language of the program's devices.
+export gen fn kernel(code: CheckedCode) -> Translation {
+    return if page { wgsl(code) } else { spirv(code) }
+}
+
+/// A product of matrices in the language of the program's devices: a page's GPU has no matrix unit.
+export gen fn productKernel(code: CheckedCode) -> Translation {
+    return if page { wgsl(code) } else { matrixProduct(code) }
+}
+
+/// The Vulkan devices of this machine, or the GPU of the page, as the host of `std/kernels`' device operations: `work`
 /// is a table of words that says what to do (`gpu.h`). Whether the device did it.
 fn vulkan(work: Array<Int32>) -> Bool {
-    return vyrn_gpu_work(work) != 0
+    return if page { webgpuWork(work[0]) != 0 } else { vyrn_gpu_work(work) != 0 }
 }
 
 // How a kernel runs (`gpu.h`): its elements come back, or stay on the device, or the program
@@ -183,7 +199,7 @@ fn listed() -> Array<Int64> {
 
 /// Whether `gpu` runs a kernel written for `F`.
 fn runs<F>(gpu: Gpu<F>) -> Bool {
-    return runLanes(1, gpu.id, back, same, translated<F>(same, spirv), vulkan).length == 1
+    return runLanes(1, gpu.id, back, same, translated<F>(same, kernel), vulkan).length == 1
 }
 
 /// Where `gpu.c` describes the open device of `gpu` for another library of C, or 0 if it could not
@@ -244,14 +260,14 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
 
 impl<F> Kernels for Gpu<F> {
     fn lanes(self, n: Int64) -> Turns where value.count == n {
-        return turnsOf(n, laneTurns<F>(self.id, spirv, vulkan))
+        return turnsOf(n, laneTurns<F>(self.id, kernel, vulkan))
     }
 
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
         if !sized(n) {
             return []
         }
-        let out = runLanes(n, self.id, back, f, translated<F>(f, spirv), vulkan)
+        let out = runLanes(n, self.id, back, f, translated<F>(f, kernel), vulkan)
         if out.length < n {
             rerun(n, f)
         }
@@ -262,7 +278,7 @@ impl<F> Kernels for Gpu<F> {
         if !sized(n) {
             return deviceArray([])
         }
-        let out = deviceArray(runLanes(n, self.id, stay, f, translated<F>(f, spirv), vulkan))
+        let out = deviceArray(runLanes(n, self.id, stay, f, translated<F>(f, kernel), vulkan))
         if out.length < n {
             rerun(n, f)
         }
@@ -273,7 +289,7 @@ impl<F> Kernels for Gpu<F> {
         if !sized(n) {
             return started(deviceArray([]))
         }
-        let out = deviceArray(runLanes(n, self.id, later, f, translated<F>(f, spirv), vulkan))
+        let out = deviceArray(runLanes(n, self.id, later, f, translated<F>(f, kernel), vulkan))
         if out.length < n {
             rerun(n, f)
         }
@@ -330,7 +346,7 @@ let depthOfTile = 32
 
 /// The `n` elements `f` computes of the product of matrices whose sizes a matrix unit divides.
 fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap) -> DeviceArray<Int32> {
-    let out = deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, matrixProduct), vulkan))
+    let out = deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, productKernel), vulkan))
     if out.length < n {
         rerun(n, f)
     }

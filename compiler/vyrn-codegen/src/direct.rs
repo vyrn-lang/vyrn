@@ -15199,7 +15199,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             });
         }
         if op == Away::Ask {
-            b.ins(&Instruction::LocalGet(xs))
+            // Word 0 says where the table is, as in a table `work` makes.
+            arr_data(b, xs);
+            arr_data(b, xs);
+            b.ins(&Instruction::I32Store(word_at(0)))
+                .ins(&Instruction::LocalGet(xs))
                 .ins(&Instruction::Call(self.device_host(targets.first())?))
                 .ins(&Instruction::Drop)
                 .ins(&Instruction::LocalGet(xs));

@@ -375,7 +375,13 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     .filter((im) => im.module === "vyrn")
     .map((im) => im.name);
   const vyrn = {};
+  // A hook that answers a promise: the module stands still until it settles.
+  const pauses = hooks.pauses ? hooks.pauses(() => memory) : {};
   for (const field of wanted) {
+    if (pauses[field]) {
+      vyrn[field] = new WebAssembly.Suspending(pauses[field]);
+      continue;
+    }
     const fn = externHooks[field];
     if (typeof fn !== "function") {
       const provided = Object.keys(externHooks);
@@ -649,6 +655,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // run them, which the playground calls as `vyrn test` does.
   const RESERVED = new Set(["memory", "_start", "__vyrn_malloc", "__vyrn_free"]);
   const wrappedExports = {};
+  let line = Promise.resolve();
   for (const [field, { params, ret, waits }] of abi.exports) {
     if (RESERVED.has(field) || (field.startsWith("__") && !field.startsWith("__vyrn_body_"))) continue;
     const raw = instance.exports[field];
@@ -727,6 +734,12 @@ export async function runVyrn(wasmBytes, hooks = {}) {
         else out = r; // i32 / i64 / f32 / f64
         return out;
       };
+      if (!waits && hooks.pauses) {
+        const go = async () => decode(await WebAssembly.promising(raw)(...call));
+        // One call runs at a time: the next starts once the one before, with its pauses, ended.
+        const p = hooks.queue === false ? go() : (line = line.then(go, go));
+        return p.finally(release);
+      }
       if (!waits) {
         let out;
         try {
@@ -857,7 +870,8 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       : new Promise((resolve, reject) => settling.push({ resolve, reject }));
   let exitCode = 0;
   try {
-    guarded(() => instance.exports._start());
+    if (hooks.pauses) await WebAssembly.promising(instance.exports._start)();
+    else guarded(() => instance.exports._start());
     await settle();
   } catch (e) {
     if (e instanceof VyrnExit) {
