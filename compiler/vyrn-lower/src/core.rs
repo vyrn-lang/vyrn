@@ -5836,11 +5836,6 @@ impl<'a> Builder<'a> {
                 };
                 out.push(St::Drop(n, Site::Node(sid), *line, row));
             }
-            // An unaudited build states neither the audit hook nor its operand;
-            // `p + 8` alone costs four instructions per allocation.
-            Stmt::Expr(Expr::Call { name, .. }, _)
-                if vyrn_frontend::loader::audit_hook(name)
-                    && !vyrn_frontend::loader::audit_build(self.program.host.gen) => {}
             Stmt::Expr(e, _) if self.optional_if_let(e, sid, out)? => {}
             Stmt::Expr(e, _) => {
                 self.discard(e, sid, out)?;

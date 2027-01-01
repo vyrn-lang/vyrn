@@ -1604,6 +1604,12 @@ macro_rules! runtime_calls {
 /// ([`audit_build`]) names it.
 const AUDITED: &str = "@audited";
 
+/// What brings the region arena's rows: the statement's keyword ([`crate::ast::spelled`]).
+pub const REGION: &str = "region";
+
+/// The builtins that build a `String` of bytes they check.
+const BYTES_CHECKED: [&str; 2] = ["stringFromBytes", "tallyBytes"];
+
 runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
@@ -1620,7 +1626,7 @@ runtime_calls! {
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
-    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64);
+    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64) for BYTES_CHECKED;
     strlen = "strLen" (Addr) -> (Addr);
     strcmp = "strCmp" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
@@ -1632,7 +1638,7 @@ runtime_calls! {
     utf8_valid = "utf8Valid" (Addr; 3) -> (I32) for [];
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
-    regex_run = "regexRun" (Addr; 4) -> (I32);
+    regex_run = "regexRun" (Addr; 4) -> (I32) for [crate::gen::REGEX_ISLAND];
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
@@ -1682,8 +1688,8 @@ runtime_calls! {
     // nesting counter and its trap stay inline (see [`Fn_::region_enter`]).
     /// A `return` out of a region calls neither: the value it carries is arena memory the
     /// caller owns, so the bump stays.
-    region_enter = "regionEnter" () -> (Addr);
-    region_exit = "regionExit" (Addr) -> ();
+    region_enter = "regionEnter" () -> (Addr) for [REGION];
+    region_exit = "regionExit" (Addr) -> () for [REGION];
     // The leak instrument's two ends, which only an audited build calls.
     audit_init = "auditInit" (Addr; 5) -> () for [AUDITED];
     audit_exit = "auditExit" () -> () for [AUDITED];
@@ -1835,8 +1841,36 @@ pub fn profile_build(gen_host: bool) -> bool {
 /// only when [`audit_build`] says it is audited.
 pub fn audit_hook(name: &str) -> bool {
     name.strip_prefix(RUNTIME_PREFIX)
-        .is_some_and(|n| n.starts_with("audit"))
+        .is_some_and(|n| n.starts_with(AUDIT_HOOKS))
 }
+
+/// Takes the calls of the audit's hooks out of a body of `std/runtime`, so a build that is not
+/// audited reaches, lowers and emits none of the instrument.
+fn drop_audit(b: &mut Block) {
+    b.stmts.retain(|s| match s {
+        Stmt::Expr(Expr::Call { name, .. }, _) => !name.starts_with(AUDIT_HOOKS),
+        _ => true,
+    });
+    for s in &mut b.stmts {
+        match s {
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                drop_audit(then_block);
+                else_block.iter_mut().for_each(drop_audit);
+            }
+            Stmt::While { body, .. } | Stmt::ForIn { body, .. } | Stmt::Region { body, .. } => {
+                drop_audit(body)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How each of `std/runtime`'s audit hooks begins.
+const AUDIT_HOOKS: &str = "audit";
 
 /// Every runtime module, in load order.
 pub const RT_MODULES: &[RtModule] = &[
@@ -1887,7 +1921,7 @@ pub const RT_MODULES: &[RtModule] = &[
     // The float formatter. Desugared, because `@str` is type-directed and only
     // its float case is a call. `print` formats a float without `@str`, so it
     // links the module too. Nearly every program links it, and only one that
-    // writes a float takes its functions ([`FLOAT_STRS`]).
+    // writes a float takes its functions ([`CALLED_FOR`]).
     RtModule {
         spec: "std/numbers",
         prefix: "num$",
@@ -2043,9 +2077,15 @@ pub const PLAN_TEXT: &str = "test$planText";
 pub const F64_STR: &str = "num$f64Str";
 pub const F32_STR: &str = "num$f32Str";
 
-/// Each float formatter with the type that brings it: a program that writes the type, or a
-/// literal of it, in no module has no value to format.
-const FLOAT_STRS: &[(&str, &[&str])] = &[(F64_STR, &["Float64"]), (F32_STR, &["Float32"])];
+/// The functions of other modules than `std/runtime` that the emitter calls only for what some
+/// names spell, each with its module's prefix and those names. A program that writes a float type,
+/// or a literal of it, in no module has no value to format, and one that builds no `String` of
+/// bytes has none to check.
+const CALLED_FOR: &[(&str, &str, &[&str])] = &[
+    ("num$", F64_STR, &["Float64"]),
+    ("num$", F32_STR, &["Float32"]),
+    ("text$", STRING_FAULT, &BYTES_CHECKED),
+];
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -2215,6 +2255,7 @@ pub fn load_with_origins(
 ) {
     let read_parse = crate::prof::phase("load: read+parse+resolve");
     let loaded = load_modules(root_source, root_path, opts, resolver, engine);
+    crate::pack::save();
     drop(read_parse);
     match loaded {
         Err((diags, origins)) => (Err(diags), origins, Vec::new(), Vec::new(), None),
@@ -9691,14 +9732,10 @@ type Waiting<'a> = (
 );
 
 /// The functions the emitter calls only for what some names spell, each with the prefix of its
-/// runtime module, its name there and those names ([`RUNTIME_CALLS_FOR`], [`FLOAT_STRS`]).
+/// runtime module, its name there and those names ([`RUNTIME_CALLS_FOR`], [`CALLED_FOR`]).
 fn called_for() -> impl Iterator<Item = (&'static str, &'static str, &'static [&'static str])> {
     let runtime = (RUNTIME_CALLS_FOR.iter()).map(|(n, of)| (RUNTIME_PREFIX, *n, *of));
-    runtime.chain(
-        FLOAT_STRS
-            .iter()
-            .map(|(n, of)| ("num$", unprefixed(n), *of)),
-    )
+    runtime.chain(CALLED_FOR.iter().map(|(p, n, of)| (*p, unprefixed(n), *of)))
 }
 
 /// Whether the name `n` brings a function of [`called_for`].
@@ -10091,6 +10128,12 @@ fn parse_reached(
     resolver: &dyn ModuleResolver,
     read: &mut HashMap<String, Option<String>>,
 ) -> Result<(), Vec<Diagnostic>> {
+    let audited = audit_build(opts.nest.gen.is_some());
+    let runtime = |m: &&mut Module| !audited && m.injected == Some(RUNTIME_PREFIX);
+    for m in modules.iter_mut().filter(runtime) {
+        let bodies = m.program.functions.iter_mut();
+        (bodies.filter_map(|f| f.body.written_mut())).for_each(drop_audit);
+    }
     let generators = generators(modules);
     // Each module's cut functions, held apart from `modules`, which the end
     // writes.
@@ -10301,6 +10344,9 @@ fn parse_reached(
             ds.into_iter().map(|d| in_module(d, &m.key, "")).collect()
         };
         let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
+        if !audited && m.injected == Some(RUNTIME_PREFIX) {
+            drop_audit(&mut body);
+        }
         let site = site_file(&m.key, "", opts.std_root.as_deref());
         let panics = panic_locals(&m.program);
         crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
@@ -12054,6 +12100,33 @@ mod tests {
             import_specifier("", "D:/a/vyrn/std/logic/lawful-equality.vyrn", Some(root)),
             "std/logic/lawful-equality"
         );
+    }
+
+    /// The walk of [`drop_audit`] lists the statements that hold a block, so a call of a hook in
+    /// another place would stay and be emitted in every program.
+    #[test]
+    fn no_body_of_the_runtime_keeps_an_audit_call() {
+        let source = include_str!("../../../std/runtime.vyrn");
+        let mut program = crate::parser::parse(lexer::lex(source).unwrap()).unwrap();
+        let hooks = |b: &Block| {
+            let mut n = 0;
+            crate::ast::each_expr(b, &mut |e| {
+                n += usize::from(
+                    matches!(e, Expr::Call { name, .. } if name.starts_with(AUDIT_HOOKS)),
+                );
+                true
+            });
+            n
+        };
+        let bodies = program.functions.iter_mut();
+        let (mut before, mut after) = (0, 0);
+        for b in bodies.filter_map(|f| f.body.written_mut()) {
+            before += hooks(b);
+            drop_audit(b);
+            after += hooks(b);
+        }
+        assert!(before > 0, "std/runtime calls no audit hook");
+        assert_eq!(after, 0);
     }
 
     /// A torn key would tag entries no other process trusts, for this process's life.
