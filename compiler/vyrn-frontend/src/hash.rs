@@ -1,6 +1,7 @@
 //! SHA-256 (FIPS 180-4) in std only, so the frontend pulls no crate for it. It
 //! keys the generator cache and verifies every content-addressed
-//! blob. [`QuickMap`] is for every map of the compiler.
+//! blob. [`QuickMap`] is for every map of the frontend, the lowering and the
+//! generators.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
