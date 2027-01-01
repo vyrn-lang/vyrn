@@ -7,6 +7,7 @@ A client exports three functions, and a fourth when it has subscriptions:
 
 ```vyrn
 import { fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
+import { subs, view } from "./app"
 
 export extern fn vyrnPatch() -> String { return patchView(view()) }
 export extern fn vyrnView() -> String { return mountedView() }

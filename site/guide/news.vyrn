@@ -1,0 +1,11 @@
+import { print } from "std/io"
+import { Redis, RedisError } from "std/redis"
+
+export fn follow(server: Redis) -> Result<Unit, RedisError> {
+    let mut news = await server.subscribe(["news"])?
+    while true {
+        let message = await news.next()?
+        print(message.text)
+    }
+    return Ok(print("done"))
+}

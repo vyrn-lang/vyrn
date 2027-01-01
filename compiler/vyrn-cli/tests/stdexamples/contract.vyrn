@@ -1,0 +1,8 @@
+export type Book = { export id: Int64, export title: String }
+
+export type Shelf = { export books: Array<Book> }
+
+/// Every book.
+export fn list() -> Shelf {
+    return Shelf { books: [Book { id: 1, title: "Dune" }] }
+}

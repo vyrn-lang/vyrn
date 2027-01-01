@@ -8,7 +8,6 @@
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
-- [std/c](std/c.md) — Text and pointers a C library hands back, for the code the compiler writes.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
@@ -43,7 +42,6 @@
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
-- [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/heap](std/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
@@ -54,7 +52,6 @@
 - [std/htmljson](std/htmljson.md) — A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
 - [std/htmlspec](std/htmlspec.md) — What HTML allows: its elements, their attributes and what each may hold.
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
-- [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
 - [std/http1](std/http1.md) — HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
 - [std/httpclient](std/httpclient.md) — HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
 - [std/httpwire](std/httpwire.md) — The connection an HTTP/1.1 client sends its request over: what
@@ -106,7 +103,6 @@
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
 - [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
-- [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
 - [std/s3](std/s3.md) — Files in S3 and in every store that speaks its protocol, such as R2, MinIO
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/scene](std/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
@@ -141,9 +137,7 @@
 - [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
 - [std/turns](std/turns.md) — Runs of a loop's turns on several CPU threads.
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
-- [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
-- [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
 - [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/uint64`.
 - [std/uint64](std/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
@@ -153,7 +147,6 @@
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
-- [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
 - [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
 - [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that

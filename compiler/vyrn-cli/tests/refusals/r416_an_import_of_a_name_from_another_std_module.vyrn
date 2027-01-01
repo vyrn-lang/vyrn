@@ -1,0 +1,5 @@
+import { readFile } from "std/filesystem"
+
+fn main() -> Int64 {
+    return 0
+}

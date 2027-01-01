@@ -1,5 +1,5 @@
 import { lineStarts } from "./hl"
-import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
+import { quotedList, branch, lookup, documentedStems } from "./gensrc"
 import { join } from "std/code"
 import { markdownLine, plainLook } from "std/markdown"
 import { assertEq } from "std/assert"
@@ -287,21 +287,19 @@ fn summaryOf(doc: String) -> String {
 
 export gen fn apiDocs(stdDir: String) -> Code {
     let mut mods: Array<Mod> = []
-    for name in vyrnStems(stdDir) {
-        if !fenced(name) {
-            let src = match readFile(stdDir + "/" + name + ".vyrn") {
-                Ok(text) => text,
-                Err(why) => "",
-            }
-            let toks = lex(src)
-            mods.push(Mod {
-                name: name.copy(),
-                doc: headerDoc(toks),
-                entries: exportsOf(src, toks),
-                tests: testNames(toks),
-                internal: isInternal(toks),
-            })
+    for name in documentedStems(stdDir) {
+        let src = match readFile(stdDir + "/" + name + ".vyrn") {
+            Ok(text) => text,
+            Err(why) => "",
         }
+        let toks = lex(src)
+        mods.push(Mod {
+            name: name.copy(),
+            doc: headerDoc(toks),
+            entries: exportsOf(src, toks),
+            tests: testNames(toks),
+            internal: isInternal(toks),
+        })
     }
 
     let mut names: Array<String> = []

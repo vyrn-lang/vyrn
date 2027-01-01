@@ -4,7 +4,9 @@ Tests of a view without a browser: show it, find its elements, click and type, a
 read what it shows then.
 
 ```vyrn
+import { assertEq } from "std/assert"
 import { clickOn, countAll, showView, textOf, typeInto } from "std/screen"
+import { taskList } from "./tasks"
 
 test "a new task joins the list" {
     showView(() -> taskList())
