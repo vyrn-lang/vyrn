@@ -98,10 +98,8 @@ impl Owned {
     /// the declarations in place and allocates nothing. A name already on the
     /// walk adds nothing; past sixteen nested names it answers true.
     pub fn may_hold_generic_release(&self, ty: &Type) -> bool {
-        let generic = |t: &Type| match t {
-            Type::Named(n) | Type::App(Head::Decl(n), _) => self.generic.contains(n.as_str()),
-            _ => false,
-        };
+        let generic =
+            |t: &Type| crate::types::type_key(t).is_some_and(|k| self.generic.contains(k.as_ref()));
         !self.generic.is_empty() && self.may_hold(ty, &generic)
     }
 

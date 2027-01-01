@@ -1,0 +1,28 @@
+import { print } from "std/io"
+import { Duration } from "std/duration"
+import { sleep, join } from "std/task"
+import { Cpu, Kernels } from "std/kernels"
+fn one(k: Int64) -> Int64 {
+    let n = 300000
+    let mut xs: Array<Int64> = []
+    for i in 0..n { xs.push(i) }
+    await sleep(Duration.millis(k))
+    let mut sum = 0
+    parallel i in Cpu.threads().lanes(n) {
+        xs[i] = xs[i] * 2 + k
+        sum += i
+    }
+    await sleep(Duration.millis(k))
+    parallel i in Cpu.threads().lanes(n) {
+        xs[i] = xs[i] + 1
+    }
+    let mut wrong = 0
+    for i in 0..n { if xs[i] != i * 2 + k + 1 { wrong += 1 } }
+    return sum + wrong
+}
+fn main() -> Int64 {
+    let a = fork one(3)
+    let b = fork one(4)
+    print("\{await join(a)} \{await join(b)}")
+    return 0
+}

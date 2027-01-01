@@ -54,7 +54,7 @@ fn eight(i: Int64) -> Float8E4M3 {
 }
 
 fn mixes<D: Kernels>(dev: D, hs: Array<Float16>) -> Array<Float16> {
-    return dev.fill(hs.length, i -> mixed(hs, i))
+    return await dev.fill(hs.length, i -> mixed(hs, i))
 }
 
 /// What `xs` stand for.
@@ -74,14 +74,14 @@ fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
     let floating = Gpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
-    show("counts", gpu.fill(n, counts))
-    show("countsSmall", gpu.fill(n, countsSmall))
-    show("bits", floating.fill(n, floats).map(x -> Int64(x)))
+    show("counts", await gpu.fill(n, counts))
+    show("countsSmall", await gpu.fill(n, countsSmall))
+    show("bits", (await floating.fill(n, floats)).map(x -> Int64(x)))
     // Every sign and exponent, among them the subnormals, the infinities and the NaNs.
     let xs = Cpu.threads().fill(65536, i -> float32FromBits(UInt32(i * 65537)))
-    show("Float16", bits(floating.map(xs.map(toFloat16), half)))
-    show("mixed", bits(mixes(floating, xs.map(toFloat16))))
-    show("BFloat16", bits(floating.map(xs.map(toBFloat16), brain)))
-    show("Float8E4M3", bits(floating.fill(n, eight)))
+    show("Float16", bits(await floating.map(await xs.map(toFloat16), half)))
+    show("mixed", bits(await mixes(floating, xs.map(toFloat16))))
+    show("BFloat16", bits(await floating.map(await xs.map(toBFloat16), brain)))
+    show("Float8E4M3", bits(await floating.fill(n, eight)))
     return 0
 }

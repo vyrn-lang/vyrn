@@ -83,7 +83,6 @@ fn loader_sections() -> Vec<Section> {
         sec("fn in_module", Shared),
         sec("fn clash_diagnostics", Job),
         sec("fn fn_body_ref_names", Job),
-        sec("fn type_names", Job),
         sec("fn ren", Shared),
         sec("fn rewrite_type", Job),
         sec("fn rewrite_names", Job),

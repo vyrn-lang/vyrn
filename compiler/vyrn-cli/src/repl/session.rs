@@ -622,7 +622,7 @@ impl<'p> Session<'p> {
         };
         view.text(&Value {
             ty: self.last.names.taken(&v.ty),
-            at: Place::Memory(v.at),
+            at: Place::Memory(v.at.into()),
         })
     }
 

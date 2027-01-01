@@ -1,0 +1,12 @@
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let dev = Cpu.threads()
+    let mut xs = [1, 2, 3, 4]
+    parallel g in dev.lanes(2) {
+        await parallel i in dev.lanes(2) {
+            xs[g * 2 + i] = i
+        }
+    }
+    return 0
+}

@@ -351,7 +351,7 @@ crate::body_scope_descent!(RecordVisit, record_block, record_stmt, record_expr, 
 /// Rewrites each construction of a declared record to its [`Expr::StructLit`]
 /// at each site the visitor reaches.
 struct RecordForms<'a> {
-    /// Each declared record and each declared literal type, by name.
+    /// Each declared record, literal type and alias of a number, by name.
     decls: HashMap<&'a str, &'a Type>,
     fresh: Numbering,
 }
@@ -363,6 +363,18 @@ impl<'a> RecordForms<'a> {
             Type::Record(fs) => Some(fs),
             _ => None,
         }
+    }
+
+    /// The number type the alias `name` names, through other aliases too. A call of
+    /// the alias is the conversion to that type.
+    fn number(&self, name: &str) -> Option<&'a Type> {
+        let mut t = *self.decls.get(name)?;
+        // Past one step for each declaration, an alias cycle is all there is.
+        for _ in 0..self.decls.len() {
+            let Type::Named(n) = t else { break };
+            t = self.decls.get(n.as_str())?;
+        }
+        t.is_numeric().then_some(t)
     }
 
     /// The literal the field `f`'s type is: such a field has one value, so a
@@ -422,10 +434,23 @@ impl<'a> RecordForms<'a> {
 
 impl RecordVisit for RecordForms<'_> {
     fn shadows(&self, name: &str) -> bool {
-        self.fields(name).is_some()
+        self.fields(name).is_some() || self.number(name).is_some()
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        if let Expr::Call {
+            form: crate::ast::CallForm::Plain,
+            name,
+            type_args,
+            ..
+        } = e
+        {
+            let number = self.number(name).filter(|_| type_args.is_empty());
+            if let Some(n) = number.filter(|_| !locals.contains(name)) {
+                *name = n.to_string();
+                return true;
+            }
+        }
         let name = match e {
             Expr::Match { arms, .. } => {
                 arms.iter_mut().for_each(|a| self.pattern(&mut a.pattern));
@@ -434,6 +459,8 @@ impl RecordVisit for RecordForms<'_> {
             Expr::Call {
                 form: crate::ast::CallForm::Plain,
                 mark: crate::ast::Mark::Plain,
+                // The checker refuses a name here.
+                given: crate::ast::Given::InOrder,
                 name,
                 type_args,
                 ..
@@ -494,7 +521,7 @@ impl RecordVisit for RecordForms<'_> {
 /// Writes each record built by position, `Some(n)` for `type Some<T> = { value:
 /// T }`, and each record built by its name alone, `None` for `type None = {}`,
 /// as the literal it stands for, and fills in each field whose type is a
-/// literal. A call whose count of values is another stays for the checker to
+/// literal. `Id(n)` of `type Id = Int64` becomes the conversion `Int64(n)`. A call whose count of values is another stays for the checker to
 /// refuse. A pattern that names its fields is written by position too. It
 /// rewrites the functions from `at` on, and with them, where `at` is
 /// 0, everything else the program evaluates.
@@ -506,8 +533,9 @@ pub fn record_forms(program: &mut Program, at: usize) {
     for (d, rule) in decls.iter().zip(&rules) {
         if matches!(
             (&d.base, rule),
-            (Type::Record(_), _) | (Type::Literal(_), None)
-        ) {
+            (Type::Record(_), _) | (Type::Literal(_) | Type::Named(_), None)
+        ) || rule.is_none() && d.base.is_numeric()
+        {
             named.insert(d.name.as_str(), &d.base);
         }
     }
@@ -1416,7 +1444,7 @@ fn forwarded_to(
                 line,
             );
             if let Expr::Call { form, mark, .. } = &mut call {
-                *form = crate::ast::CallForm::Protocol(protocol.clone());
+                *form = crate::ast::CallForm::Protocol(protocol.as_str().into());
                 *mark = marked(awaits(program, protocol, m, name));
             }
             let unit = sig.ret == Type::Unit;
@@ -1568,7 +1596,7 @@ fn any_arm(
         let args = std::iter::once(Expr::var(on, line)).chain(args).collect();
         let mut call = Expr::call(sig.name.clone(), args, line);
         if let Expr::Call { form, mark, .. } = &mut call {
-            *form = CallForm::Protocol(protocol.to_string());
+            *form = CallForm::Protocol(protocol.into());
             *mark = marked(waits);
         }
         call
@@ -2156,6 +2184,7 @@ fn value_ctors(program: &mut Program) {
     crate::project::walk_program(program, &mut |e| {
         let (name, type_args, args, line, fallible) = match e {
             Expr::Call {
+                given: crate::ast::Given::InOrder,
                 name,
                 type_args,
                 args,
@@ -2214,6 +2243,7 @@ fn value_ctors(program: &mut Program) {
             *e = Expr::Call {
                 id,
                 form: crate::ast::CallForm::Plain,
+                given: crate::ast::Given::InOrder,
                 mark: crate::ast::Mark::Plain,
                 name,
                 args,

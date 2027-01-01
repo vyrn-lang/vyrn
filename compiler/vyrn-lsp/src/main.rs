@@ -48,8 +48,10 @@ use lsp_types::{
 };
 
 use vyrn_frontend::audience::ClaimKind;
+use vyrn_frontend::chains;
 use vyrn_frontend::imports;
-use vyrn_frontend::symbolmap::MappedSymbol;
+use vyrn_frontend::symbolmap::{same_file, MappedSymbol};
+use vyrn_frontend::symbols::RunNote;
 use vyrn_frontend::{
     analyze_judged, class_completions, class_site, class_token_hover, member_completions,
     member_context, references, resolve, scope_completions, string_context,
@@ -101,7 +103,33 @@ fn analyze_doc(
     text: &str,
     overlays: &HashMap<String, String>,
 ) -> Analysis {
-    analyze_doc_with(session, uri, text, overlays, judge())
+    let mut analysis = analyze_doc_with(session, uri, text, overlays, judge());
+    let refused = |d: &vyrn_frontend::diagnostics::Diagnostic| {
+        d.severity == vyrn_frontend::diagnostics::Severity::Error
+    };
+    if analysis.claims && !analysis.diagnostics.iter().any(refused) {
+        let refused = built(session, uri, overlays, |path, opts, resolver| {
+            vyrn_genwasm::unsettled(text, path, opts, resolver, &*engine())
+        });
+        analysis.diagnostics.extend(refused);
+    }
+    analysis
+}
+
+/// What `read` finds in the program at `uri`, given a session of its own: the editor's keeps
+/// judgments, and builds no body it kept one for.
+fn built<T>(
+    session: &Arc<Session>,
+    uri: &Url,
+    overlays: &HashMap<String, String>,
+    read: impl FnOnce(&str, &vyrn_frontend::loader::LoadOptions, &EditorResolver) -> Vec<T>,
+) -> Vec<T> {
+    static BUILT: std::sync::OnceLock<Arc<Session>> = std::sync::OnceLock::new();
+    let Some((mut opts, resolver, path, _)) = load_context(session, uri, overlays) else {
+        return Vec::new();
+    };
+    opts.session = Some(BUILT.get_or_init(|| Session::new(false)).clone());
+    read(&path, &opts, &resolver)
 }
 
 /// [`analyze_doc`] through `judge`.
@@ -341,6 +369,7 @@ fn main() {
                 css_cache: RefCell::new(HashMap::new()),
                 contract_cache: RefCell::new(HashMap::new()),
                 route_facts: RefCell::new(HashMap::new()),
+                run_places: RefCell::new(HashMap::new()),
                 watched: Vec::new(),
             };
             // An error here means the client left before `initialize`.
@@ -405,6 +434,9 @@ struct Server {
     /// Per api-module path, the mapped symbols a generating root claims for it.
     /// An empty answer is cached too. [`install_root`] is the only invalidation.
     route_facts: RefCell<HashMap<String, Rc<Vec<MappedSymbol>>>>,
+    /// Per document, where its functions run, with the names its text said then ([`run_places`]).
+    /// An analysis of another document drops it, because that one may be a root of this.
+    run_places: RefCell<HashMap<String, (Vec<String>, Rc<Vec<RunNote>>)>>,
     /// The directories whose file events the client was asked to send. The
     /// session keeps what it read under them once the client accepts.
     watched: Vec<String>,
@@ -967,7 +999,114 @@ fn handle_cost_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_j
     let (Some((analysis, _)), Some(src)) = (lookup(server, &uri), doc_text(server, &uri)) else {
         return Vec::new();
     };
-    cost::lenses(&analysis, uri_path(&uri).as_deref(), &src)
+    let mut out = cost::lenses(&analysis, uri_path(&uri).as_deref(), &src);
+    out.extend(cost::run_places(
+        &analysis,
+        &run_places(server, &uri, &src, &analysis),
+    ));
+    out
+}
+
+/// Where the functions of the document run. A module that hands no function to a translator does
+/// not say it: a root that imports it does. Kept until the document's functions, or what one of
+/// them says, change: so an edit inside a line asks nothing again.
+fn run_places(server: &Server, uri: &Url, text: &str, analysis: &Analysis) -> Rc<Vec<RunNote>> {
+    let Some(path) = uri_path(uri) else {
+        return Rc::default();
+    };
+    let overlays = overlays_of(server);
+    let of = |root: &Url, text: &str| {
+        built(&server.session, root, &overlays, |path, opts, resolver| {
+            vyrn_genwasm::places(text, path, opts, resolver, &*engine())
+        })
+    };
+    let said = names_said(text);
+    // A document with an error keeps what its last good text said.
+    let broken = (analysis.diagnostics.iter())
+        .any(|d| d.severity == vyrn_frontend::diagnostics::Severity::Error);
+    if let Some((then, notes)) = server.run_places.borrow().get(&path) {
+        if broken || *then == said {
+            return notes.clone();
+        }
+    }
+    if broken {
+        return Rc::default();
+    }
+    let mut notes = of(uri, text);
+    notes.retain(|n| n.file.is_none());
+    if notes.is_empty() {
+        notes = (importers(server, &path).into_iter())
+            .map(|root| {
+                let mut found = doc_text(server, &root).map_or_else(Vec::new, |t| of(&root, &t));
+                found.retain(|n| n.file.as_ref().is_some_and(|f| same_file(f, &path)));
+                found
+            })
+            .find(|found| !found.is_empty())
+            .unwrap_or_default();
+    }
+    let notes = Rc::new(notes);
+    let mut kept = server.run_places.borrow_mut();
+    kept.insert(path, (said, notes.clone()));
+    notes
+}
+
+/// The names `text` says, in order: which function calls which is among them.
+fn names_said(text: &str) -> Vec<String> {
+    let tokens = vyrn_frontend::lexer::lex(text).unwrap_or_default();
+    (tokens.into_iter())
+        .filter_map(|t| match t.tok {
+            vyrn_frontend::lexer::Tok::Ident(name) => Some(name.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `.vyrn` files near `path` that import it, directly or through each other, nearest first.
+/// Only the imports are parsed.
+fn importers(server: &Server, path: &str) -> Vec<Url> {
+    let file = std::path::Path::new(path);
+    let Some(dir) = file.parent() else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    collect_vyrn(dir, &mut files);
+    let mut left: Vec<(Url, Vec<String>)> = (files.into_iter())
+        .filter_map(|p| Url::from_file_path(p).ok())
+        .filter_map(|u| Some((u.clone(), imported(server, &u)?)))
+        .collect();
+    let (mut out, mut reached) = (Vec::new(), vec![path.to_string()]);
+    while !reached.is_empty() {
+        let next = |(_, of): &(Url, Vec<String>)| {
+            of.iter().any(|i| reached.iter().any(|r| same_file(i, r)))
+        };
+        let (found, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(next);
+        left = rest;
+        reached = found.iter().filter_map(|(u, _)| uri_path(u)).collect();
+        out.extend(found.into_iter().map(|(u, _)| u));
+    }
+    out
+}
+
+/// The files the relative imports of `uri` name.
+fn imported(server: &Server, uri: &Url) -> Option<Vec<String>> {
+    let dir = uri_path(uri).and_then(|p| Some(std::path::Path::new(&p).parent()?.to_owned()))?;
+    let tokens = vyrn_frontend::lexer::lex(&doc_text(server, uri)?).ok()?;
+    let program = vyrn_frontend::parser::parse_accum(tokens).0;
+    let of = |i: &vyrn_frontend::ast::ImportDecl| match &i.source {
+        vyrn_frontend::ast::ImportSource::Path(p) if p.starts_with('.') => {
+            let mut to = dir.clone();
+            for part in p.split('/') {
+                match part {
+                    "." => {}
+                    ".." => _ = to.pop(),
+                    name => to.push(name),
+                }
+            }
+            Some(format!("{}.vyrn", to.to_string_lossy()))
+        }
+        _ => None,
+    };
+    Some(program.imports.iter().filter_map(of).collect())
 }
 
 /// `vyrn/theoremLenses`: one `{ line, title, name }` per theorem of the document, `line`
@@ -1181,7 +1320,18 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
                 lines.join("\n")
             ))
         });
-    let parts: Vec<String> = [ordinary, note, cost.as_ref().map(|c| c.0.clone()), goal]
+    // Where the function under the cursor runs, which its lens says in a word.
+    let place = (is_vyrn_uri(uri).then(|| lookup(server, uri)).flatten()).and_then(|(a, _)| {
+        let r = resolve(&a, line, col)?;
+        if r.kind != vyrn_frontend::SymbolKind::Function || r.target_file.is_some() {
+            return None;
+        }
+        let notes = run_places(server, uri, &text, &a);
+        let note = notes.iter().find(|n| n.is_of(&r))?;
+        Some(note.why.clone())
+    });
+    let cost_said = cost.as_ref().map(|c| c.0.clone());
+    let parts: Vec<String> = [ordinary, place, note, cost_said, goal]
         .into_iter()
         .flatten()
         .collect();
@@ -3077,7 +3227,61 @@ fn handle_code_action(
             }));
         }
     }
+    out.extend(chain_actions(server, uri, &text, &analysis, &p.range));
     Some(out)
+}
+
+/// The rewrite of the `if` chain with a branch on the lines of `at` as a `match`, unless the
+/// rewritten document is refused where this one is not: a `match` takes no constants of some
+/// types, and a [`chains::Chain`] knows none.
+fn chain_actions(
+    server: &Server,
+    uri: &Url,
+    text: &str,
+    analysis: &Analysis,
+    at: &Range,
+) -> Option<CodeActionOrCommand> {
+    let lines = at.start.line as usize + 1..=at.end.line as usize + 1;
+    let chain =
+        (chains::find(text).into_iter()).find(|c| c.lines.iter().any(|l| lines.contains(l)))?;
+    let after = [
+        &text[..chain.span.start],
+        &chain.text,
+        &text[chain.span.end..],
+    ]
+    .concat();
+    let then = analyze_doc_with(&server.session, uri, &after, &overlays_of(server), judge());
+    let known = |message: &str| analysis.diagnostics.iter().any(|d| d.message == message);
+    let refused = |d: &vyrn_frontend::diagnostics::Diagnostic| {
+        d.severity == vyrn_frontend::diagnostics::Severity::Error && !known(&d.message)
+    };
+    if then.diagnostics.iter().any(refused) {
+        return None;
+    }
+    let edit = TextEdit {
+        range: Range {
+            start: position_at(text, chain.span.start),
+            end: position_at(text, chain.span.end),
+        },
+        new_text: chain.text,
+    };
+    Some(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Turn into `match {}`", chain.subject),
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+}
+
+/// The position of byte `at` of `text`.
+fn position_at(text: &str, at: usize) -> Position {
+    let before = &text[..at];
+    let line = before.rfind('\n').map_or(0, |n| n + 1);
+    let character = before[line..].encode_utf16().count() as u32;
+    Position::new(before.matches('\n').count() as u32, character)
 }
 
 /// The did-you-mean rename of an export a closed contract does not name.
@@ -3317,6 +3521,10 @@ fn install_root(
             cache.insert(k, Rc::new(v));
         }
     }
+    // A root says where its modules' functions run, so what an earlier text of it said goes.
+    let own = uri_path(root_uri);
+    let is_own = |p: &str| own.as_deref().is_some_and(|o| same_file(o, p));
+    server.run_places.borrow_mut().retain(|p, _| is_own(p));
     server.synth_cache.borrow_mut().remove(root_uri);
     server.analyses.insert(root_uri.clone(), Rc::new(analysis));
 }

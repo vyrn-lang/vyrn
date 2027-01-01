@@ -38,7 +38,7 @@ bool vyrn_scene_into(int64_t scene, const int32_t* pictures, int64_t n, double r
    many as the pictures being drawn into. */
 bool vyrn_scene_draw(int64_t scene, int32_t pipeline, int64_t count);
 /* Draws, with the values the table of `words` words holds (`gpu.h`). */
-int32_t vyrn_scene_work(const int32_t* work, int64_t words);
+int32_t vyrn_scene_work(const int64_t* work, int64_t words);
 /* Ends the frame and shows it. */
 bool vyrn_scene_end(int64_t scene);
 /* Copies the last frame of a renderer with no window, `0xRRGGBB` for each pixel. */

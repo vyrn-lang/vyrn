@@ -1,0 +1,5 @@
+import { Gpu } from "std/gpu"
+
+fn mix(a: Int64) -> Int64 where Gpu.runs(mix) || value > 0 {
+    return a
+}

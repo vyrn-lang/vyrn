@@ -62,8 +62,7 @@ pub enum Wire {
     /// `Option<T>`: the payload, or absent or `null`. Carries `T`.
     Option(Type),
     Array(Type),
-    /// `Array<T, N>`: a JSON array, encode-only, because its length is unknown
-    /// until the data arrives.
+    /// `Array<T, N>`: a JSON array of `N` elements. Another length is an Issue.
     FixedArray(Type, usize),
     /// `Map<K, V>`: a JSON object keyed by the texts of the keys, `{"7": 1}` for an
     /// integer. The decoder accepts only the text `toString` writes. Carries `K`
@@ -80,8 +79,7 @@ pub enum Wire {
 }
 
 /// Returns the wire form of `ty`, or `Err` with the resolved type that has
-/// none. `decode` picks the direction: a fixed array and a `lazy` field are
-/// encode-only.
+/// none. `decode` picks the direction: a `lazy` field is encode-only.
 pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     // `Validation<T>` has no wire form. It is refused by name, before
     // resolution, so the diagnostic says `Validation`.
@@ -153,11 +151,9 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         Type::Record(fields) if !crate::ast::positional(&fields) => Ok(Wire::Record(fields)),
         // Everything else has no wire form: a tuple, the vectors, `Ref`, `Task`, `Stream`,
         // `BoundedArray`, `Template`, `Fn`, `Param`, `Unit`, `Never`,
-        // `Err`, and an unresolved name. An `Array<T, N>` decodes to none.
+        // `Err`, and an unresolved name.
         other => match other.as_inline() {
-            Some((Intrinsic::ArrayN, inner, n)) if !decode => {
-                Ok(Wire::FixedArray(inner.clone(), n))
-            }
+            Some((Intrinsic::ArrayN, inner, n)) => Ok(Wire::FixedArray(inner.clone(), n)),
             _ => Err(other),
         },
     }
@@ -312,7 +308,7 @@ pub fn encodable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
 }
 
 /// Checks that `ty` may be a `fromJson` target, or names the first
-/// non-codable type. A fixed `Array<T, N>` cannot be decoded.
+/// non-codable type.
 pub fn decodable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
     codable(ty, types, true, &mut Vec::new())
 }

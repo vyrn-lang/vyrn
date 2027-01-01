@@ -107,6 +107,11 @@ export fn pushType(iss: modify Array<Issue>, path: String, expected: String, fou
     iss.push(issue(path, "json.type", "expected " + expected + ", found " + found))
 }
 
+/// ``json.type`` for an array of `found` elements where the type has `size`.
+export fn pushLength(iss: modify Array<Issue>, path: String, size: Int64, found: Int64) -> Unit {
+    pushType(iss, path, "array of length \{size}", "array of length \{found}")
+}
+
 /// ``json.missing``: `` missing required field `name` ``.
 export fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit {
     iss.push(issue(path, "json.missing", "missing required field `" + field + "`"))
@@ -499,6 +504,15 @@ export gen fn jsonDecoders(t: TypeArg) -> Code {
             }
 
             """
+        if let Some(size) = jsonFixed(n) {
+            let item = t.nodes[n.args[0]].code
+            out = out + vyrn"""
+                fn \{name("a" + n.name)}(xs: modify Array<\{item}>) -> \{item} {
+                    return xs.swapRemove(xs.length - 1)
+                }
+
+                """
+        }
         // `{ c: 1 }` is not an expression, so a record without a name gets an
         // alias for its literal.
         if n.kind == "record" && !isName(n.spelling) {
@@ -578,6 +592,39 @@ gen fn jsonRules(n: TypeNode, at: Code) -> Code {
         """
 }
 
+/// The `N` of an `Array<T, N>`'s node, or `None` for any other node.
+gen fn jsonFixed(n: TypeNode) -> Option<Int64> {
+    if n.kind == "array" {
+        for m in n.members {
+            return Int64.parse(m.name)
+        }
+    }
+    return None
+}
+
+/// The end of an array's decoder, which read `n` elements and holds the good ones in `acc`.
+/// Another number than an `Array<T, N>`'s `size` is one Issue. The elements leave `acc` from
+/// its end, so `rev` turns them round for the literal, whose items are evaluated in order.
+gen fn jsonFixedEnd(take: Name, item: Code, size: Int64) -> Code {
+    let mut items = vyrn""
+    let mut sep = vyrn""
+    for i in 0..size {
+        items = items + sep + vyrn"\{take}(rev)"
+        sep = vyrn", "
+    }
+    return vyrn"""
+        if n != \{size} {
+            VyrnRd_pushLength(iss, here, \{size}, n)
+        } else if acc.length == n {
+            let mut rev: Array<\{item}> = []
+            while acc.length > 0 {
+                rev.push(\{take}(acc))
+            }
+            out.push([\{items}])
+        }
+        """
+}
+
 /// A decoder's body. A composite constructs only when every part produced a
 /// value; each part's issues are already recorded.
 gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
@@ -621,11 +668,21 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
     // missing array.
     if n.kind == "array" {
         let expect = expectLine(vyrn"'['", "array")
+        let item = t.nodes[n.args[0]].code
+        let mut count = vyrn""
+        let mut counted = vyrn""
+        let mut end = vyrn"out.push(acc)"
+        if let Some(size) = jsonFixed(n) {
+            count = vyrn"let mut n = 0"
+            counted = vyrn"n = i"
+            end = jsonFixedEnd(name("a" + n.name), item, size)
+        }
         return vyrn"""
             let mut out: Array<\{ty}> = []
             \{expect}
             let here = VyrnRd_pathAt(path, seg, idx)
-            let mut acc: Array<\{t.nodes[n.args[0]].code}> = []
+            let mut acc: Array<\{item}> = []
+            \{count}
             if VyrnRd_enterArray(p) {
                 let mut i = 0
                 while true {
@@ -633,12 +690,13 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                         acc.push(e)
                     }
                     i = i + 1
+                    \{counted}
                     if VyrnRd_nextItem(p) == false {
                         break
                     }
                 }
             }
-            out.push(acc)
+            \{end}
             return out
             """
     }

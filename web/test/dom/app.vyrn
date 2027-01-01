@@ -69,20 +69,12 @@ fn attrsOf(attrs: Array<At>) -> Array<Attr> {
 /// A handler that notes `what` and what the event says. `stopEvent` and `preventDefault` are asked
 /// for by a `what` that names them.
 fn noting(event: String, what: consume String) -> EventHandler {
-    if event == "keydown" {
-        return onKey(e -> note("\{what} \{e.key} \{e.ctrlKey}"))
-    }
-    if event == "input" || event == "change" {
-        return onInput(e -> note("\{what} \{e.value} \{e.checked}"))
-    }
-    if event == "submit" {
-        return onSubmit(e -> note("\{what} \{fieldOf(e, "name") ?? "none"} \{e.fields.length}"))
-    }
-    if event == "toggle" {
-        return onToggle(e -> note("\{what} \{e.open}"))
-    }
-    if event == "click" {
-        return onMouse(_ -> {
+    return match event {
+        "keydown" => onKey(e -> note("\{what} \{e.key} \{e.ctrlKey}")),
+        "input" | "change" => onInput(e -> note("\{what} \{e.value} \{e.checked}")),
+        "submit" => onSubmit(e -> note("\{what} \{fieldOf(e, "name") ?? "none"} \{e.fields.length}")),
+        "toggle" => onToggle(e -> note("\{what} \{e.open}")),
+        "click" => onMouse(_ -> {
             note(what)
             if what.contains("stop") {
                 stopEvent()
@@ -90,9 +82,9 @@ fn noting(event: String, what: consume String) -> EventHandler {
             if what.contains("prevent") {
                 preventDefault()
             }
-        })
+        }),
+        _ => onPlain(() -> note(what)),
     }
-    return onPlain(() -> note(what))
 }
 
 /// Makes the component `Form` the view, with its message when `arg` is not empty.

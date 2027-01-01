@@ -1,0 +1,31 @@
+// `cancel` runs what the task releases, here a `release` that empties the array `view` reads.
+import { Duration } from "std/duration"
+import { print } from "std/io"
+import { cancel, sleep } from "std/task"
+
+type Hold = { k: Int64 }
+
+let mut names: Array<String> = ["ada", "grace"]
+
+impl Owned for Hold {
+    fn release(consume self) {
+        names = []
+    }
+}
+
+fn hold() {
+    let h = Hold { k: 1 }
+    await sleep(Duration.millis(500))
+    print("\{h.k}")
+}
+
+fn view(xs: Array<String>, t: consume Task<Unit>) -> String {
+    cancel(t)
+    return xs[0].copy()
+}
+
+fn main() -> Int64 {
+    let t = fork hold()
+    print(view(names, t))
+    return 0
+}

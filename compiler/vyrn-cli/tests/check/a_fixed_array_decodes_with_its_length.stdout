@@ -1,0 +1,12 @@
+{"at":[1.0,2.5,3.0],"names":["a","bcd"],"rows":[[1,2],[3,4]],"none":[],"pair":[7,8],"flags":{"x":[true]}}
+json.type at: expected array of length 3, found array of length 2
+json.type names: expected array of length 2, found array of length 3
+json.type rows[0]: expected array of length 2, found array of length 1
+json.type none: expected array of length 0, found array of length 1
+json.type pair[1]: expected integer, found boolean
+json.type flags.x: expected array, found number
+2
+validate : validation failed for `Rising`
+json.type : expected array of length 2, found array of length 0
+true
+{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"at":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"names":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":2},"rows":{"type":"array","items":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"minItems":2,"maxItems":2},"none":{"type":"array","items":{"type":"integer"},"minItems":0,"maxItems":0},"pair":{"type":"array","items":{"type":"integer","minimum":0,"maximum":255},"minItems":2,"maxItems":2},"flags":{"type":"object","additionalProperties":{"type":"array","items":{"type":"boolean"},"minItems":1,"maxItems":1}}},"required":["at","names","rows","none","flags"]}

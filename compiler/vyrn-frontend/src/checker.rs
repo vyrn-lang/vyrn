@@ -3,6 +3,7 @@
 //! each predicate, refuses a constant construction that fails it, and refuses a
 //! raw base value where the validated type is expected.
 
+use crate::ast::{NodeMap, NodeSet};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -241,6 +242,18 @@ pub struct Members {
     /// The record and the field each value of a record literal and each binder
     /// of a record pattern stands for, by where the value or the binder starts.
     pub fields: HashMap<(usize, usize), (String, String)>,
+    /// The parameter each argument name of a call names, by where the name starts.
+    pub args: HashMap<(usize, usize), Argument>,
+}
+
+/// A parameter, as the name before an argument names it.
+#[derive(Debug, Clone)]
+pub struct Argument {
+    pub name: String,
+    pub ty: Type,
+    /// The module and the `(line, col)` that declare it; `None` for one no source
+    /// writes, and for a protocol's.
+    pub site: Option<(Option<Name>, (usize, usize))>,
 }
 
 impl Members {
@@ -252,6 +265,9 @@ impl Members {
         for (at, f) in m.fields {
             self.fields.entry(at).or_insert(f);
         }
+        for (at, a) in m.args {
+            self.args.entry(at).or_insert(a);
+        }
     }
 
     /// The same members at the positions `at` gives.
@@ -259,6 +275,7 @@ impl Members {
         Members {
             on: self.on.into_iter().map(|(k, t)| (at(k), t)).collect(),
             fields: self.fields.into_iter().map(|(k, f)| (at(k), f)).collect(),
+            args: self.args.into_iter().map(|(k, a)| (at(k), a)).collect(),
         }
     }
 }
@@ -845,6 +862,30 @@ fn check_accum_inner(
                 .at(col, end_col)
                 .in_file(f.module.clone()),
         );
+    }
+    // What a clause says of its function names no value of a call.
+    for f in &program.functions {
+        let Some(of) = crate::ast::claimed(&f.name) else {
+            continue;
+        };
+        let full = program.functions.iter().find(|g| g.name == *of);
+        let value =
+            |n: &str| n == "value" || full.is_some_and(|g| g.params.iter().any(|p| p.name == *n));
+        let mut met = None;
+        if let Some(b) = f.body.written() {
+            crate::ast::each_expr(b, &mut |e| {
+                if let Expr::Var { name, line, .. } = e {
+                    met = met
+                        .take()
+                        .or_else(|| value(name).then(|| (name.clone(), *line)));
+                }
+                met.is_none()
+            });
+        }
+        if let Some((value, line)) = met {
+            let rule = rule!(ClaimOfValue, name = DeclName(of), value);
+            out.push(cerr!(line; rule).in_file(f.module.clone()));
+        }
     }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
@@ -2095,11 +2136,11 @@ pub struct Recorded {
     pub asks: Vec<crate::implied::Ask>,
     /// The static type of every expression the checker typed, and of the
     /// binding each `drop` names, keyed by the statement.
-    pub node_types: HashMap<NodeId, Type>,
+    pub node_types: NodeMap<Type>,
     /// The static type of every join (a `match` or `if` expression), before
     /// instantiation. A subset of [`Recorded::node_types`], kept apart for the
     /// emitters, which cannot tell a join from its address.
-    pub joins: HashMap<NodeId, Type>,
+    pub joins: NodeMap<Type>,
     /// Every solved type parameter of a generic call or record literal, keyed
     /// by the [`Expr::Call`] or [`Expr::StructLit`] node: the callee or record
     /// name, and the solved arguments in its type-parameter order. The checker
@@ -2107,10 +2148,10 @@ pub struct Recorded {
     /// parameter goes by its renamed-apart name (`T'n`,
     /// [`crate::ast::written_param`]), as the subtree's types name it, so a
     /// caller's `T` stays apart from the callee's.
-    pub node_substs: HashMap<NodeId, (String, Vec<(String, Bound)>)>,
+    pub node_substs: NodeMap<(String, Vec<(String, Bound)>)>,
     /// A declared call whose arity, type-argument count or argument the typed
     /// judgment refuses, keyed by the [`Expr::Call`] node.
-    pub calls: HashMap<NodeId, CallDecl>,
+    pub calls: NodeMap<CallDecl>,
     /// The function values the program stores and passes, which the effect
     /// judgment reads for a call through a value.
     pub stored: StoredFnEffects,
@@ -2129,10 +2170,13 @@ pub struct Recorded {
     /// Each statement whose refusal the checker states, the innermost that
     /// states it. The core builds it as a trap and binds its name `Err`, so
     /// the typed judgment judges the rest of the body.
-    pub trapped: HashSet<NodeId>,
+    pub trapped: NodeSet,
     /// The linked callee of each dot call a type's own function answers,
     /// keyed by the call node, which the driver writes into the call.
-    pub owned: HashMap<NodeId, String>,
+    pub owned: NodeMap<String>,
+    /// Where the arguments of each call that names some go, keyed by the call
+    /// node, which the driver writes into the call.
+    pub placed: NodeMap<Placed>,
     /// Per record node ([`crate::types::record_node`]), each node whose place
     /// a value of it took ([`Decls::coerced`]). A value changes its record
     /// type nowhere else, so check elision closes a record's facts over these
@@ -2140,6 +2184,16 @@ pub struct Recorded {
     pub coercions: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Each type a value of which enters an `any P`, for [`crate::any::close`].
     pub entered: Vec<crate::any::Entry>,
+}
+
+/// Where the arguments of a call go that gives some by name.
+#[derive(Debug, Clone, Default)]
+pub struct Placed {
+    /// Per parameter up to the last one given: the written argument it takes,
+    /// or `None` for its default.
+    pub slots: Vec<Option<usize>>,
+    /// The parameters in the order their arguments are written.
+    pub runs: Vec<usize>,
 }
 
 impl Recorded {
@@ -2161,6 +2215,7 @@ impl Recorded {
         }
         self.trapped.extend(tail.trapped);
         self.owned.extend(tail.owned);
+        self.placed.extend(tail.placed);
         for (from, tos) in tail.coercions {
             self.coercions.entry(from).or_default().extend(tos);
         }
@@ -2349,6 +2404,9 @@ struct Checker<'a> {
     cx: &'a Cx<'a>,
     /// The function being checked ([`Checker::enter`]).
     frame: RefCell<Frame>,
+    /// Whether each prelude record asked about is generation-only
+    /// ([`Checker::gen_only`]).
+    gen_records: RefCell<crate::hash::QuickMap<Name, bool>>,
     /// Scope depths at each enclosing `region` entry. A binding below the top
     /// depth is outer: a heap value assigned to it would dangle when the
     /// region frees.
@@ -2728,6 +2786,7 @@ impl<'a> Checker<'a> {
         Checker {
             cx,
             frame: Default::default(),
+            gen_records: Default::default(),
             region_floor: Default::default(),
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
@@ -2939,6 +2998,16 @@ impl<'a> Checker<'a> {
     /// and the impl's target dispatches ([`dispatches_on`]).
     fn implements(&self, protocol: &str, key: &str) -> bool {
         (self.impls.get(protocol, key)).is_some_and(|i| dispatches_on(&i.ty, self.types))
+    }
+
+    /// Whether the module being checked is the home of the protocol `name`, or imports it.
+    fn reaches_protocol(&self, name: &str) -> bool {
+        let here = self.frame.borrow();
+        let root = &self.spellings.root;
+        (self.protocols.iter().find(|d| d.name == name)).is_some_and(|d| {
+            let home = d.module.as_deref().unwrap_or(root);
+            (self.spellings).reaches(here.here.as_deref().unwrap_or(root), home)
+        })
     }
 
     /// Whether `ty` implements `protocol`, an implied impl included, which the
@@ -3361,15 +3430,29 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `ty` names `Code`, `Name` or a prelude record that holds one,
-    /// directly or through another prelude record. `fuel` is the prelude's
-    /// type count: a longer descent repeats a record.
-    fn gen_only(&self, ty: &Type, fuel: usize) -> bool {
+    /// directly or through another prelude record. Each record is visited
+    /// once. One met again on its own visit counts as none, so a visit that
+    /// finds one drops the answers it found without it.
+    fn gen_only(&self, ty: &Type) -> bool {
         let mut hit = false;
         crate::loader::type_heads(ty, &mut |n| {
             hit = hit
                 || match self.decl(n) {
                     None => crate::ast::is_gen_handle(n),
-                    Some(d) => d.line == 0 && fuel > 0 && self.gen_only(&d.base, fuel - 1),
+                    Some(d) if d.line == 0 => {
+                        let seen = self.gen_records.borrow().get(n).copied();
+                        seen.unwrap_or_else(|| {
+                            self.gen_records.borrow_mut().insert(n.clone(), false);
+                            let holds = self.gen_only(&d.base);
+                            let mut known = self.gen_records.borrow_mut();
+                            if holds {
+                                known.retain(|_, held| *held);
+                            }
+                            known.insert(n.clone(), holds);
+                            holds
+                        })
+                    }
+                    Some(_) => false,
                 }
         });
         hit
@@ -3388,7 +3471,7 @@ impl<'a> Checker<'a> {
             Type::Named(n)
                 if self.decl(n).is_some_and(|d| d.line == 0)
                     && !self.frame.borrow().in_gen
-                    && self.gen_only(ty, crate::prelude::type_decls().len()) =>
+                    && self.gen_only(ty) =>
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
@@ -4127,12 +4210,14 @@ impl<'a> Checker<'a> {
                 // A prelude record (line 0) may hold a generation-only type,
                 // `TypeArgNode.code` or `TypeInfo.annotations`: only generation
                 // makes or reads one.
-                let mut gen_record = false;
-                crate::loader::type_heads(&f.ty, &mut |n| {
-                    gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
-                });
-                let gen = gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len());
-                if !(t.line == 0 && gen) {
+                let gen = || {
+                    let mut gen_record = false;
+                    crate::loader::type_heads(&f.ty, &mut |n| {
+                        gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
+                    });
+                    gen_record || self.gen_only(&f.ty)
+                };
+                if t.line != 0 || !gen() {
                     self.ensure_type_exists(&f.ty, t.line)?;
                 }
             }
@@ -4295,7 +4380,17 @@ impl<'a> Checker<'a> {
                 let of = |u: &&TypeDecl| reads(u) && crate::types::names_type(u, &t.name, self);
                 reads(t) || program.type_decls.iter().any(|u| of(&u))
             }
-            Annotated::Fn(_) => false,
+            // The editor reads one on a translator, a `gen fn` that takes a type of `home`
+            // (`vyrn_lower::runs_on`).
+            Annotated::Fn(f) => {
+                f.is_gen
+                    && f.params.first().is_some_and(|p| match &p.ty {
+                        Type::Named(n) => self
+                            .decl(n)
+                            .is_some_and(|t| t.module.as_ref() == Some(home)),
+                        _ => false,
+                    })
+            }
         };
         let reflected = program.reflectors.contains(home);
         match (beside || reflected && on.exported(), reflected) {
@@ -4623,13 +4718,19 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// Whether `ty`, or the type it is another name of, may cross an `extern` boundary.
+    fn crosses(&self, ty: &Type, allow_unit: bool) -> bool {
+        let named = crate::types::chained(ty, self);
+        extern_abi_type_ok(named.as_ref().unwrap_or(ty), allow_unit)
+    }
+
     /// Refuses an `extern` signature type outside the host ABI:
     /// integers, floats, `Bool`, `String`, `Array<UInt8>`, and `Unit` as a return. The first
     /// refusal is the `Err`; the rest stay in `errors`.
     fn check_extern_sig(&self, f: &Function) -> Result<(), Diagnostic> {
         self.errors.borrow_mut().clear();
         for p in &f.params {
-            if !extern_abi_type_ok(&p.ty, false) {
+            if !self.crosses(&p.ty, false) {
                 self.errors.borrow_mut().push(cerr_at!(
                     f.line,
                     f.name_span(self.spellings),
@@ -4651,7 +4752,7 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if !extern_abi_type_ok(&f.ret, true) {
+        if !self.crosses(&f.ret, true) {
             self.errors.borrow_mut().push(cerr_at!(
                 f.line,
                 f.name_span(self.spellings),
@@ -4825,7 +4926,10 @@ impl<'a> Checker<'a> {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
                 if p.effects.is_some()
-                    && !matches!(*crate::types::resolved(&p.ty, self), Type::Fn(..))
+                    && !matches!(
+                        *crate::types::resolved(&p.ty, self),
+                        Type::Fn(..) | Type::Param(_)
+                    )
                 {
                     return Err(cerr_at!(
                         f.line,
@@ -6466,6 +6570,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Call {
                 form,
+                given,
                 mark,
                 name,
                 args,
@@ -6474,6 +6579,16 @@ impl<'a> Checker<'a> {
                 id,
             } => {
                 let at = (expr.id(), form);
+                let placed;
+                let args = match given.names() {
+                    [] => args,
+                    names => {
+                        placed = self
+                            .place(name, at, (args, names), *line, scope, fn_ret)
+                            .map_err(|d| spelled_at(d, *line, id.col(), name, self.spellings))?;
+                        &placed
+                    }
+                };
                 // `fork f(..)` is the task of the call, so the call answers inside it.
                 let inner;
                 let expected = match (mark, expected) {
@@ -6524,6 +6639,7 @@ impl<'a> Checker<'a> {
                     return Err(match &f.why {
                         Why::Unbound(name) => cerr_at!(line, (col, end), PatternUnbound, name),
                         Why::Twice(name) => cerr_at!(line, (col, end), PatternNameTwice, name),
+                        Why::Empty => cerr_at!(line, (col, end), PatternEmptyRange),
                         Why::Unreached => cerr_at!(line, (col, end), PatternUnreached),
                         Why::Cases(count) => {
                             let limit = crate::patterns::CASES;
@@ -7351,12 +7467,12 @@ impl<'a> Checker<'a> {
             Type::Named(n) => self.decl(n),
             _ => None,
         };
-        let refused = |l: &&Literal| {
+        let refused = |l: &Literal| {
             let rule = decl.and_then(|d| crate::validate::constant_verdict(&l.expr(), d));
             !l.is_of(base) || rule.is_some_and(|(holds, _)| !holds)
         };
         match p {
-            Pattern::Literals(ls, at) => match ls.iter().find(refused) {
+            Pattern::Literals(ls, at) => match ls.iter().flat_map(Values::ends).find(refused) {
                 Some(l) => {
                     let (at, col) = at.start();
                     let at = if at == 0 { line } else { at };
@@ -8423,6 +8539,173 @@ impl<'a> Checker<'a> {
         t
     }
 
+    /// The parameters of what `name` calls, each with its name and, if it has a
+    /// default, what its short function passes for it. `None` if no declaration names
+    /// them, as for a function value.
+    fn given_params(
+        &self,
+        name: &str,
+        (node, form): (NodeId, &CallForm),
+        args: &[Expr],
+        line: usize,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Option<Vec<(Argument, Option<Option<Expr>>)>>, Diagnostic> {
+        let of = |callee: &str| {
+            let declared = self.resolve_fn(callee).map(|d| &self.functions[d.index()]);
+            let f = declared
+                .or_else(|| self.cx.intrinsics.iter().find(|f| f.name == callee))
+                .or_else(|| crate::prelude::signature(callee))?;
+            let params = f.params.iter().enumerate();
+            let passed = |k: usize| {
+                let short = self
+                    .fn_decls
+                    .get(crate::ast::short_name(callee, k).as_str())?;
+                // Typed as the call's own node, whose type the call then writes: the
+                // default's node is of another body.
+                self.functions[short.index()].passes()?.scalar_literal(node)
+            };
+            let of = params.map(|(k, p)| {
+                let site = (p.col != 0).then(|| (f.module.clone(), (p.line, p.col)));
+                let (name, ty) = (p.name.to_string(), p.ty.clone());
+                (
+                    Argument { name, ty, site },
+                    p.default.as_ref().map(|_| passed(k)),
+                )
+            });
+            Some(of.collect())
+        };
+        let surface = crate::prelude::method_surface(name);
+        let member = |via: Option<&str>| {
+            let mut sigs =
+                (self.protocol_methods.get(surface)).filter(|(p, _)| via.is_none_or(|v| v == *p));
+            let (_, sig) = sigs.next()?;
+            let of = |name: &str, ty: &Type| {
+                let (name, ty) = (name.to_string(), ty.clone());
+                let site = None;
+                (Argument { name, ty, site }, None)
+            };
+            let recv = sig.recv.iter().map(|_| of("self", &Type::Err));
+            let named = sig.names.iter().zip(&sig.params);
+            Some(recv.chain(named.map(|(n, t)| of(n, t))).collect())
+        };
+        Ok(match form {
+            CallForm::Plain if self.lookup(scope, name).is_some() => None,
+            CallForm::Plain => of(name).or_else(|| member(None)),
+            CallForm::Static(f)
+                if self.is_ctor(f) || self.frame.borrow().bounds.contains_key(f) =>
+            {
+                member(None)
+            }
+            CallForm::Static(f) => of(&self.type_static(f, name, line)?),
+            CallForm::Protocol(p) => {
+                let home = self.home_of(&Type::Named(p.clone().into()));
+                let owned = home.and_then(|(k, m)| self.owned_fn(&k, m, name));
+                owned.and_then(of).or_else(|| member(Some(p)))
+            }
+            CallForm::Method => match self.owned.by.contains_key(surface) {
+                true => (self.owned_callee(name, &args[0], scope, fn_ret, line)?).and_then(of),
+                false => None,
+            }
+            .or_else(|| member(None))
+            .or_else(|| of(name)),
+        })
+    }
+
+    /// The arguments of the call `at` in the order of its parameters, where the
+    /// last of them have the names `names`. A parameter left out before the last
+    /// one given takes its default.
+    fn place(
+        &self,
+        name: &str,
+        (node, form): (NodeId, &CallForm),
+        (args, names): (&[Expr], &[ArgName]),
+        line: usize,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<Vec<Expr>, Diagnostic> {
+        let shown = || DeclName(crate::prelude::method_surface(name));
+        if form.has_receiver() {
+            // A receiver nothing declares is the better refusal.
+            self.receiver(&args[0], scope, fn_ret)?;
+        }
+        let Some(params) = self.given_params(name, (node, form), args, line, scope, fn_ret)? else {
+            let decl = self.decl(name);
+            let case = decl.is_some() || crate::sums::of_variant(name).is_some();
+            if case && self.lookup(scope, name).is_none() {
+                let n = &names[0];
+                let span = (n.id.col(), n.id.col() + n.name.chars().count());
+                let fields = match decl.map(|d| &d.base) {
+                    Some(Type::Record(fs)) => {
+                        fs.iter().map(|f| format!("{}: ..", f.name)).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                let fix = match fields.is_empty() {
+                    true => "leave the names out".to_string(),
+                    false => format!(
+                        "leave the names out, or write them in braces, as in `{{ {} }}`",
+                        fields.join(", ")
+                    ),
+                };
+                return Err(cerr_at!(n.line, span, ArgNamesCase, name = shown(), fix));
+            }
+            // What the call lacks besides is the better refusal.
+            self.call(name, (node, form), args, &[], line, scope, None, fn_ret)?;
+            return Err(cerr!(line, ArgNamesNothing, name = shown()));
+        };
+        let first = args.len() - names.len();
+        let mut slots: Vec<Option<usize>> = (0..params.len().max(first))
+            .map(|i| (i < first).then_some(i))
+            .collect();
+        let mut runs: Vec<usize> = (0..first).collect();
+        for (i, n) in names.iter().enumerate() {
+            let (arg, span) = (
+                n.name.as_str(),
+                (n.id.col(), n.id.col() + n.name.chars().count()),
+            );
+            let Some(k) = params.iter().position(|(p, _)| p.name == arg) else {
+                let quoted = params.iter().filter(|(p, _)| p.name != "self");
+                let has: Vec<String> = quoted.map(|(p, _)| format!("`{}`", p.name)).collect();
+                let has = match has.is_empty() {
+                    true => "none".to_string(),
+                    false => has.join(", "),
+                };
+                return Err(cerr_at!(n.line, span, ArgNoParam, name = shown(), arg, has));
+            };
+            if slots[k].replace(first + i).is_some() {
+                return Err(cerr_at!(n.line, span, ArgGivenTwice, name = shown(), arg));
+            }
+            if self.notes() && span.0 != 0 {
+                let labels = &mut self.acc.borrow_mut().members.args;
+                (labels.entry((n.line, span.0))).or_insert_with(|| params[k].0.clone());
+            }
+            runs.push(k);
+        }
+        let bare = params.iter().zip(&slots);
+        if let Some(((arg, _), _)) = bare.clone().find(|((_, d), s)| d.is_none() && s.is_none()) {
+            return Err(cerr!(line, ArgLeftOut, name = shown(), arg = arg.name));
+        }
+        while slots.last() == Some(&None) {
+            slots.pop();
+        }
+        let mut out = Vec::with_capacity(slots.len());
+        for (k, slot) in slots.iter().enumerate() {
+            let given = match slot {
+                Some(i) => Some(args[*i].clone()),
+                None => params[k].1.clone().flatten(),
+            };
+            let arg = || params[k].0.name.as_str();
+            out.push(
+                given.ok_or_else(|| cerr!(line, ArgSkipsDefault, name = shown(), arg = arg()))?,
+            );
+        }
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.placed.insert(node, Placed { slots, runs });
+        }
+        Ok(out)
+    }
+
     /// Types the call `at` (its node, and how it is written).
     #[allow(clippy::too_many_arguments)]
     fn call(
@@ -8451,11 +8734,21 @@ impl<'a> Checker<'a> {
         // `recv::P.name(..)` names its callee: no binding, builtin or
         // function answers for it.
         if let CallForm::Protocol(p) = form {
-            let ty = Type::Named(p.clone().into());
-            let owned =
-                (self.home_of(&ty)).and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
+            let owned = (self.owned.by.contains_key(name))
+                .then(|| self.home_of(&Type::Named(p.clone())))
+                .flatten()
+                .and_then(|(k, m)| Some((self.owned_fn(&k, m, name)?, k)));
             let Some((callee, key)) = owned else {
-                return self.method_call(name, Some(p), args, scope, expected, fn_ret, line);
+                // `x::Show.toString()` is typed as `x.toString()` is.
+                let ours = crate::prelude::protocol_named(self.protocols, p).is_some();
+                let row = crate::prelude::named_row(p, name).filter(|_| ours && !args.is_empty());
+                return match row {
+                    Some(row) => {
+                        let call = (args, true);
+                        self.call_declared(row, call, written, line, scope, expected, fn_ret)
+                    }
+                    None => self.method_call(name, Some(p), args, scope, expected, fn_ret, line),
+                };
             };
             self.owned_method(callee, &key, name, line)?;
             let short = self.shorter(callee, args.len());
@@ -8601,6 +8894,21 @@ impl<'a> Checker<'a> {
             self.note_callee(node, callee);
             return self.call_declared(callee, (args, dot), written, line, scope, expected, fn_ret);
         }
+        // A built-in function of the same name is no candidate for a dot call that a
+        // protocol's member answers.
+        if *form == CallForm::Method
+            && written.is_empty()
+            && self.protocol_methods.contains(name)
+            && crate::prelude::plain_row(name, self.intrinsics)
+        {
+            let recv = self.receiver(&args[0], scope, fn_ret)?;
+            // The language's own member of the type is the built-in: `"x".bytes()`.
+            let own = crate::prelude::gives(&crate::types::resolved(&recv, self), name)
+                && self.protocol_methods.get(name).nth(1).is_none();
+            if !own && self.calls_method(name, dot, Some(&recv)) {
+                return self.method_call(name, None, args, scope, expected, fn_ret, line);
+            }
+        }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
     }
 
@@ -8732,6 +9040,13 @@ impl<'a> Checker<'a> {
             return Ok(None);
         }
         let ty = self.receiver(recv, scope, fn_ret)?;
+        // A parameter has the members of its bounds alone.
+        if let Some(t) = param_head(&ty) {
+            let bound = |p: &str| Some(p) != role && self.param_has_bound(t, p);
+            if !self.protocol_methods.get(member).any(|(p, _)| bound(p)) {
+                return Ok(None);
+            }
+        }
         let here = self.frame.borrow();
         let answers = self.impls.answers_dot(&ty, member, self)
             && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);
@@ -8903,7 +9218,7 @@ impl<'a> Checker<'a> {
         line: usize,
     ) -> Result<Type, Diagnostic> {
         let mut candidates: Vec<_> = self.protocol_methods.get(name).collect();
-        let written = receiver_text(args.first());
+        let written = || receiver_text(args.first());
         if let Some(p) = via {
             candidates.retain(|(q, _)| *q == p);
             if candidates.is_empty() {
@@ -8915,7 +9230,7 @@ impl<'a> Checker<'a> {
                     false => cerr!(
                         line,
                         ProtocolCallUnknown,
-                        recv = written,
+                        recv = written(),
                         protocol = p,
                         name
                     ),
@@ -8948,6 +9263,31 @@ impl<'a> Checker<'a> {
             Some(base) => (base, Some(recv)),
             None => (recv, None),
         };
+        // The language's own member of a type is the member, and a protocol this module
+        // reaches may not take its name silently. A narrowed type's own impl may: it comes
+        // before its base's members.
+        if via.is_none() && candidates.len() > 1 && param_head(&recv).is_none() {
+            if let Some(own) = crate::prelude::given_by(self.protocols, &recv, name) {
+                let key = crate::types::type_key(&recv);
+                let other = (candidates.iter()).find(|(p, _)| {
+                    *p != own
+                        && key.as_ref().is_some_and(|k| self.implements(p, k))
+                        && self.reaches_protocol(p)
+                });
+                if let Some((p, _)) = other {
+                    let protocols = format!("{own}, {p}");
+                    return Err(cerr!(
+                        line,
+                        AmbiguousImpl,
+                        name,
+                        recv = written(),
+                        first = own,
+                        protocols
+                    ));
+                }
+                candidates.retain(|(p, _)| *p == own);
+            }
+        }
         // The impl table picks between protocols that declare the same
         // name. With no impl, the first candidate reports below.
         let (proto, sig) = {
@@ -8974,7 +9314,7 @@ impl<'a> Checker<'a> {
                                 line,
                                 AmbiguousBound,
                                 name,
-                                recv = written,
+                                recv = written(),
                                 first = bounded[0].0,
                                 protocols = bounded
                                     .iter()
@@ -8994,7 +9334,7 @@ impl<'a> Checker<'a> {
                         line,
                         AmbiguousImpl,
                         name,
-                        recv = written,
+                        recv = written(),
                         first = matching[0].0,
                         protocols = matching
                             .iter()
@@ -9291,7 +9631,8 @@ impl<'a> Checker<'a> {
             let recv = receiver_text(args.first());
             return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
         }
-        if matches!(name, "assert" | "assertEq")
+        if !dot
+            && matches!(name, "assert" | "assertEq")
             && self
                 .resolve_fn(name)
                 .is_some_and(|d| self.functions[d.index()].caller_line)
@@ -9847,7 +10188,9 @@ impl<'a> Checker<'a> {
         let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
             .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
             .flatten();
-        if self.calls_method(name, dot, recv.as_ref()) {
+        // A member takes no type argument, so `schemaOf<T>()` is the built-in.
+        let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
+        if !built_in && self.calls_method(name, dot, recv.as_ref()) {
             return self.method_call(name, None, args, scope, expected, fn_ret, line);
         }
 
@@ -10274,8 +10617,10 @@ impl<'a> Checker<'a> {
             for (tp, f) in pairs.iter().filter(|(tp, _)| tp.kind == Kind::Type) {
                 let tp = tp.name.as_str();
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
-                    // The default a short function passes may name it.
-                    if crate::ast::full_name(d.key).is_some() {
+                    // Where no clause ranges over it, the body may name it, and so may the default
+                    // a short function passes: the call has to say.
+                    let declared = self.fn_decls.get(d.key).map(|i| &self.functions[i.index()]);
+                    if declared.is_some_and(|g| !g.ranges(tp)) {
                         return Err(cerr!(line, InferParam, tp, name = DeclName(shown)));
                     }
                     subst.insert(f.clone(), Bound::Type(Type::Never));
@@ -10850,6 +11195,9 @@ impl<'a> Checker<'a> {
     /// Refuses a generic, `extern` or `gen` function used as a value.
     fn storable_named_fn(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
         if self.type_params(name).is_some() {
+            if crate::ast::claimed(&self.frame.borrow().name).is_some_and(|f| *f == *name) {
+                return Err(cerr!(line, ClaimGeneric, name = DeclName(name)));
+            }
             return Err(cerr!(line, GenericFnValue, name));
         }
         if self.extern_fns.contains(name) {
@@ -10863,8 +11211,12 @@ impl<'a> Checker<'a> {
 
     /// Refuses a function value whose target takes a parameter by other than
     /// `read`. A `Type::Fn` carries no capabilities, so a call through a
-    /// value passes every argument as `read`.
+    /// value passes every argument as `read`. A clause about the function itself
+    /// ([`crate::ast::claim_name`]) runs nothing, so it may name any.
     fn reads_every_param(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
+        if crate::ast::claimed(&self.frame.borrow().name) == Some(name) {
+            return Ok(());
+        }
         let Some(d) = self.resolve_fn(name) else {
             return Ok(());
         };
@@ -10983,6 +11335,7 @@ impl<'a> Checker<'a> {
                 match e {
                     Expr::Call {
                         form,
+                        given: _,
                         mark: _,
                         name,
                         args,
@@ -11837,9 +12190,9 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 /// may be an import target.
 fn check_comptime_purity<'a>(
     program: &'a Program,
-    through: &'a HashSet<NodeId>,
+    through: &'a NodeSet,
     dispatched: impl Iterator<Item = &'a (String, String)>,
-    owned: Vec<&'a HashMap<NodeId, String>>,
+    owned: Vec<&'a NodeMap<String>>,
     out: &mut Vec<Diagnostic>,
 ) {
     let fn_map = by_name(program);
@@ -11962,12 +12315,12 @@ struct FenceCx<'p, 'm> {
     /// function spelled like a host-boundary extern is an ordinary one.
     extern_refusals: HashMap<&'p str, String>,
     globals: HashSet<String>,
-    through: &'p HashSet<NodeId>,
+    through: &'p NodeSet,
     impls_called: HashMap<&'p str, Vec<Name>>,
     /// The function each dot call of a type's own function reaches
     /// ([`Recorded::owned`]). A check that keeps no record has them in
     /// `impls_called`.
-    owned: Vec<&'p HashMap<NodeId, String>>,
+    owned: Vec<&'p NodeMap<String>>,
     fns: &'m HashMap<&'p str, &'p Function>,
 }
 
@@ -11975,9 +12328,9 @@ impl<'p, 'm> FenceCx<'p, 'm> {
     fn new(
         program: &'p Program,
         fns: &'m HashMap<&'p str, &'p Function>,
-        through: &'p HashSet<NodeId>,
+        through: &'p NodeSet,
         dispatched: impl Iterator<Item = &'p (String, String)>,
-        owned: Vec<&'p HashMap<NodeId, String>>,
+        owned: Vec<&'p NodeMap<String>>,
     ) -> Self {
         let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
@@ -12010,7 +12363,7 @@ impl<'p, 'm> FenceCx<'p, 'm> {
         let (calls, owned) = calls(body, self.through, self.fns, &self.owned);
         let mut calls: Vec<Name> = calls.into_iter().collect();
         calls.sort_unstable();
-        let impure = match touches_globals(&f.params, body, &self.globals) {
+        let impure = match touches_globals(&f.params, body, &self.globals, self.through) {
             true => Some("reads or writes module state".to_string()),
             false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
         };
@@ -12068,7 +12421,7 @@ pub struct StoredFnEffects {
     pub arg_sources: Vec<StoredSource>,
     /// Every call node resolved through a binding of `fn` type, parameter
     /// calls included ([`Checker::call`]); [`fn_calls`] leaves them out.
-    pub through: HashSet<NodeId>,
+    pub through: NodeSet,
     /// `(function, impl method)` for each protocol method call the check
     /// dispatched: the impl a concrete receiver selects, or every impl of the
     /// protocol for a bounded type parameter. A call names the method, which
@@ -12138,18 +12491,25 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
 
 /// Whether `f` reads or writes a global no local of the same name shadows.
 /// Conservative: a name shadowed in one scope and global in another counts.
-fn touches_globals(params: &[Param], body: &Block, globals: &HashSet<String>) -> bool {
+fn touches_globals(
+    params: &[Param],
+    body: &Block,
+    globals: &HashSet<String>,
+    through: &NodeSet,
+) -> bool {
     if globals.is_empty() {
         return false;
     }
     let params: HashSet<String> = params.iter().map(|p| p.name.to_string()).collect();
-    global_ref_block(body, globals, &params)
+    global_ref_block(body, globals, through, &params)
 }
 
 /// A name a global answers to and no local shadows is a reference, whether
 /// read, written, dropped or called.
 struct GlobalRef<'a> {
     globals: &'a HashSet<String>,
+    /// The calls of a value of `fn` type ([`StoredFnEffects::through`]).
+    through: &'a NodeSet,
     found: bool,
 }
 
@@ -12178,8 +12538,13 @@ impl BodyVisit<'_> for GlobalRef<'_> {
         match e {
             Expr::Var { name, .. } => self.hit(name, locals),
             // Calling a fn-typed global reads it. Functions and module state
-            // share one namespace, so a declared function never collides.
-            Expr::Call { name, .. } => self.hit(name, locals),
+            // share one namespace, so a declared function never collides. A dot
+            // call may mean a member with the name of module state.
+            Expr::Call { name, form, .. }
+                if *form == CallForm::Plain || self.through.contains(&e.id()) =>
+            {
+                self.hit(name, locals)
+            }
             _ => {}
         }
         !self.found
@@ -12192,11 +12557,13 @@ impl BodyVisit<'_> for GlobalRef<'_> {
 fn global_ref_block(
     b: &Block,
     globals: &std::collections::HashSet<String>,
+    through: &NodeSet,
     local: &std::collections::HashSet<String>,
 ) -> bool {
     let mut locals = local.clone();
     let mut v = GlobalRef {
         globals,
+        through,
         found: false,
     };
     body_block(b, &mut locals, &mut v);
@@ -12307,9 +12674,9 @@ struct Calls<'a> {
     named: HashSet<Name>,
     /// What `owners` says the dot calls reach, each once.
     owned: Vec<Name>,
-    through: &'a HashSet<NodeId>,
+    through: &'a NodeSet,
     fns: &'a HashMap<&'a str, &'a Function>,
-    owners: &'a [&'a HashMap<NodeId, String>],
+    owners: &'a [&'a NodeMap<String>],
 }
 
 impl Calls<'_> {
@@ -12349,9 +12716,9 @@ impl BodyVisit<'_> for Calls<'_> {
 /// The names `b` calls, and what `owners` says its dot calls reach ([`Calls`]).
 fn calls(
     b: &Block,
-    through: &HashSet<NodeId>,
+    through: &NodeSet,
     fns: &HashMap<&str, &Function>,
-    owners: &[&HashMap<NodeId, String>],
+    owners: &[&NodeMap<String>],
 ) -> (HashSet<Name>, Vec<Name>) {
     let mut out = Calls {
         named: HashSet::new(),
@@ -12366,7 +12733,7 @@ fn calls(
 
 /// Every function name called anywhere in `b`, by its name.
 pub fn fn_calls(b: &Block) -> HashSet<Name> {
-    calls(b, &HashSet::new(), &HashMap::new(), &[]).0
+    calls(b, &NodeSet::default(), &HashMap::new(), &[]).0
 }
 
 /// Collects what a body calls and every name it reads or assigns that is not a

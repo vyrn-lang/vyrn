@@ -1,0 +1,18 @@
+// The host may call `rename` while it answers `ask`, which frees what `first` reads.
+
+let mut names: Array<String> = ["ada", "grace"]
+
+extern fn ask() -> Unit
+
+export extern fn rename() -> Unit {
+    names = ["mary", "joan"]
+}
+
+fn first(all: Array<String>) -> Int64 {
+    ask()
+    return all[0].byteLength
+}
+
+fn main() -> Int64 {
+    return first(names)
+}

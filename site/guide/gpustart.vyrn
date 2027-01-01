@@ -6,7 +6,7 @@ fn main() -> Int64 {
     let device = Gpu.open() ?? Cpu.threads()
     let running = device.start(1000, i -> i * i)
     print("the GPU is at work")
-    let squares = running.finish()
+    let squares = await running.finish()
     print("\{squares.length} squares, the last is \{squares[999]}")
     return 0
 }

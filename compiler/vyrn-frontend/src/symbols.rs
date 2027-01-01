@@ -110,6 +110,9 @@ pub struct Analysis {
     /// (functions and impl methods), so a cursor inside a type or protocol decl
     /// is not taken for the preceding function.
     pub fn_lines: Vec<usize>,
+    /// Whether a `where` clause of the file is about its own function
+    /// ([`crate::ast::claim_name`]), which only an emitter settles.
+    pub claims: bool,
     /// User protocol methods per implementing type (`impl P for T` gives `T`'s
     /// methods), for member completion on a concrete receiver. Indexed from the
     /// linked program when there is one, so imported impls count.
@@ -332,6 +335,34 @@ pub struct ContractNote {
     pub line: Option<usize>,
     /// The facts the signature does not state, and whether they are proved.
     pub text: String,
+}
+
+/// Where a function runs, if the program hands it to a translator or such a function calls it.
+#[derive(Debug, Clone)]
+pub struct RunNote {
+    /// The function, as its module writes it.
+    pub name: String,
+    /// The module that declares it; `None` for this document.
+    pub file: Option<String>,
+    /// 1-based line of the declaration.
+    pub line: usize,
+    /// The machines, as short as a lens: `GPU, CPU`.
+    pub on: String,
+    /// The same as a sentence, with who hands the function over or calls it, for a hover.
+    pub why: String,
+}
+
+impl RunNote {
+    /// Whether `r` names the function of the note, both of the same document. The note may be of
+    /// an earlier text of it, so only a member, whose name may stand twice, is found by its line.
+    pub fn is_of(&self, r: &Resolution) -> bool {
+        r.kind == SymbolKind::Function
+            && r.target_file.is_none()
+            && match self.name.rsplit_once('.') {
+                Some((_, member)) => self.line == r.target_line && r.name.ends_with(member),
+                None => self.name == r.name,
+            }
+    }
 }
 
 /// What one verb does on one line of a function, in the words `vyrn why --cost` prints.
@@ -847,6 +878,8 @@ fn analyze_inner(
         .collect();
     let decl_lines = decl_lines(&program);
     let fn_lines = fn_lines(&program);
+    let claims =
+        (program.functions.iter()).any(|f| f.module.is_none() && ast::claimed(&f.name).is_some());
     let mut symbols = index_symbols(&program, &tok_info, &spellings);
     // Declarations the root imports, indexed from each module's own parse with
     // their file, so hover and go-to-definition reach the imported module.
@@ -1085,6 +1118,7 @@ fn analyze_inner(
         words: program.words,
         decl_lines,
         fn_lines,
+        claims,
         impl_members,
         protocol_members,
         protocols_read,
@@ -1217,6 +1251,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         names: HashMap::new(),
         decl_lines: Vec::new(),
         fn_lines: Vec::new(),
+        claims: false,
         members: Default::default(),
         aliased: HashMap::new(),
         short_fields: HashMap::new(),
@@ -1358,6 +1393,8 @@ enum Named<'a, M> {
     Field(&'a RecordField),
     /// A protocol's or an impl's method, where it is declared or called.
     Method(&'a MethodDecl),
+    /// The parameter an argument's name names, where no local of this document is it.
+    Argument(&'a crate::checker::Argument),
     Member(M),
     Namespace(&'a NamespaceInfo),
     Symbol(&'a Symbol),
@@ -1373,6 +1410,11 @@ fn resolve_token<'a, M>(
 ) -> Option<Named<'a, M>> {
     if analysis.words.contains(&(tok.line, tok.col)) {
         return None;
+    }
+    if let Some(a) = analysis.members.args.get(&(tok.line, tok.col)) {
+        let here = |b: &&LocalBinding| a.site == Some((None, (b.line, b.col)));
+        let local = analysis.locals.iter().find(here);
+        return Some(local.map_or(Named::Argument(a), Named::Local));
     }
     if !is_member_position(analysis, tok) {
         // `n` in `Line { n: n }` labels the field, whatever local has the name.
@@ -1595,6 +1637,24 @@ pub fn resolve(analysis: &Analysis, line: usize, col: usize) -> Option<Resolutio
         }
         Some(Named::Field(f)) => Some(placed(&f.site, &f.completion)),
         Some(Named::Method(m)) => Some(placed(&m.site, &m.completion)),
+        Some(Named::Argument(a)) => {
+            let detail = format!("{}: {}", a.name, type_to_string(&a.ty, &analysis.spellings));
+            let r = nowhere(&a.name, SymbolKind::Param, hover_of(&detail, &[]));
+            let Some((Some(file), (line, col))) = &a.site else {
+                return Some(r);
+            };
+            // No file holds the text of a generated module.
+            let generated = crate::loader::generated_importer(file).is_some();
+            Some(Resolution {
+                target_line: *line,
+                target_col: *col,
+                target_end_col: col + a.name.chars().count(),
+                target_file: (!generated).then(|| file.to_string()),
+                generated: generated.then(|| file.to_string()),
+                definition: true,
+                ..r
+            })
+        }
         Some(Named::Member(c)) => {
             let at = builtin_methods().find(|(m, _)| m.name == c.label && m.detail == c.detail);
             let hover = member_hover(&c);
@@ -2702,7 +2762,13 @@ fn decl_symbols(
             let detail = function_detail(f, sp);
             out.push(one(
                 Of::Function,
-                sym(&f.name, SymbolKind::Function, f.line, detail, f.doc.clone()),
+                sym(
+                    &f.name,
+                    SymbolKind::Function,
+                    f.line,
+                    detail,
+                    claim_doc(f, sp, f.doc.clone()),
+                ),
             ));
         }
     }
@@ -2728,6 +2794,7 @@ fn decl_symbols(
             let doc = (m.doc.clone())
                 .or_else(|| signature_doc(&program.protocols, &imp.protocol, &m.name));
             let detail = function_detail(m, sp);
+            let doc = claim_doc(m, sp, doc);
             out.push(one(
                 Of::ImplMethod,
                 sym(&m.name, SymbolKind::Method, m.line, detail, doc),
@@ -3483,6 +3550,21 @@ fn rules_detail(f: &Function, rules: &[crate::ast::PropRule], sp: &Spellings) ->
     format!(" = {{{} }}", shown.collect::<Vec<_>>().join(","))
 }
 
+/// `doc` and what each part of the clause of `f` is about, where a part is about `f` itself.
+fn claim_doc(f: &Function, sp: &Spellings, doc: Option<String>) -> Option<String> {
+    let Some(own) = &f.claim else {
+        return doc;
+    };
+    let mut out = doc.map_or(String::new(), |d| d + "\n\n");
+    let name = sp.written(&f.name);
+    out += &format!("`{own}` is about `{name}` itself. The compiler checks it, and no call does.");
+    if let Some(e) = &f.ret_clause {
+        let value = crate::checker::pred_summary(e);
+        out += &format!(" `{value}` is about the result.");
+    }
+    Some(out)
+}
+
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
@@ -3546,8 +3628,13 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         }
         _ => say.name(&f.name).to_string(),
     };
-    let ensures = (f.ret_clause.as_ref())
-        .map(crate::checker::rules_summary)
+    let own = f.claim.as_ref().map(|own| format!(" where {own}"));
+    let rules = (f.ret_clause.as_ref()).map(crate::checker::rules_summary);
+    let ensures = match (own, rules) {
+        (Some(own), Some(rules)) => Some(own + &rules),
+        (own, rules) => own.or(rules),
+    };
+    let ensures = ensures
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(
@@ -4304,6 +4391,7 @@ fn target_of(analysis: &Analysis, tok: &TokenInfo) -> Option<Target> {
     };
     let site = match resolve_token(analysis, tok, || Some(()))? {
         Named::Local(b) => return Some(Target::Local(b.line, b.col)),
+        Named::Argument(_) => return None,
         Named::Namespace(n) => return Some(Target::Namespace(n.name.clone())),
         Named::Member(()) => {
             let recv = receiver_before_dot(analysis, tok.line, tok.col)?;
@@ -4477,6 +4565,7 @@ fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemM
             Some((sem_of_symbol_kind(m.kind), mods))
         }
         Some(Named::Field(_) | Named::Member(())) => Some((SemKind::Property, plain)),
+        Some(Named::Argument(_)) => Some((SemKind::Parameter, plain)),
         Some(Named::Method(m)) => {
             let site = m.site.as_ref();
             let mods = SemMods {
@@ -5073,7 +5162,7 @@ mod tests {
         for (word, code, doc) in [
             ("byteLength", "byteLength: Int64", "How many bytes"),
             ("length", "length: Int64", "How many elements"),
-            ("has", "fn has(self, Key) -> Bool", "Whether the map has"),
+            ("has", "fn has(self, k: Key) -> Bool", "Whether the map has"),
         ] {
             let col = line.find(&format!(".{word}")).unwrap() + 2;
             let r = resolve(&a, 2, col).expect(word);
@@ -5610,6 +5699,34 @@ fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
             let r = resolve(&a, line, col).expect("resolves");
             assert!(r.hover.contains(doc), "{}", r.hover);
         }
+    }
+
+    /// The name before an argument is the parameter of the call, whatever local or
+    /// function has the same name.
+    #[test]
+    fn an_argument_name_is_the_parameter_it_names() {
+        let src = "fn size(wide: Int64, high: Int64 = 2) -> Int64 { return wide * high }\n\
+                   fn wide() -> Int64 { return 3 }\n\
+                   fn main() -> Int64 {\n    let high = 5\n\
+                   return size(high: high, wide: wide())\n}";
+        let a = analyze(src);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        let text = src.lines().nth(4).unwrap();
+        let of = |at: &str| {
+            let col = text.find(at).unwrap() + 1;
+            let r = resolve(&a, 5, col).expect("resolves");
+            (r.target_line, r.target_col, r.hover)
+        };
+        let named = of("high: high");
+        assert_eq!((named.0, named.1), (1, 22), "{}", named.2);
+        assert!(named.2.starts_with("high: Int64"), "{}", named.2);
+        assert_eq!(of("high,").0, 4);
+        assert_eq!(of("wide: ").1, 9);
+        assert_eq!(of("wide()").0, 2);
+        let kind = |at: &str| classify_at(&a, 5, text.find(at).unwrap() + 1).unwrap().0;
+        assert_eq!(kind("wide: "), SemKind::Parameter);
+        assert_eq!(references(&a, 1, 9).len(), 3);
+        assert_eq!(references(&a, 2, 4).len(), 2);
     }
 
     /// `u . age` with spaces is the same member access, so it classifies as the

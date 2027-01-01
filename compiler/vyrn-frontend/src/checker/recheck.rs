@@ -471,6 +471,7 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
         islands: r.islands.clone(),
         trapped: r.trapped.iter().map(at).collect(),
         owned: (r.owned.iter()).map(|(k, c)| (at(k), c.clone())).collect(),
+        placed: (r.placed.iter()).map(|(k, p)| (at(k), p.clone())).collect(),
         coercions: r.coercions.clone(),
         entered: r.entered.clone(),
     }
@@ -607,6 +608,7 @@ pub(crate) fn head(h: &mut impl std::fmt::Write, f: &Function) {
         is_intrinsic,
         effects,
         rules,
+        claim: _,
         annotations: _,
         proof: _,
         body: _,

@@ -14,7 +14,7 @@ fn sum(xs: Array<Int64>) -> Int64 {
 /// arrays made next take their places.
 fn outlives<D: Kernels>(dev: D, n: Int64) {
     let given: Array<Int64> = Cpu.threads().fill(n, i -> i % 7)
-    let a = dev.keep(n, i -> i * 2)
+    let a = await dev.keep(n, i -> i * 2)
     let s = dev.start(n, i -> {
         let mut x = a[i]
         for k in 0..200 {
@@ -22,22 +22,22 @@ fn outlives<D: Kernels>(dev: D, n: Int64) {
         }
         return x
     })
-    a.toArray()
+    await a.toArray()
     let b = dev.send(Cpu.threads().fill(n, i -> -1))
-    let c = dev.fill(n, i -> b[i] + given[i])
-    print("\{sum(s.finish())} \{sum(c)}")
+    let c = await dev.fill(n, i -> b[i] + given[i])
+    print("\{sum(await s.finish())} \{sum(c)}")
 }
 
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
-    outlives(dev, 100000)
+    await outlives(dev, 100000)
     // Several at once, which end in another order than they began.
     let mut runs = [dev.start(9, i -> i), dev.start(60000, i -> i * i % 11), dev.start(1, i -> 5)]
     for r in consume runs {
-        print("\{sum(r.finish())}")
+        print("\{sum(await r.finish())}")
     }
     // One that nothing finishes, and one of no lanes.
     let unread = dev.start(50000, i -> i)
-    print("\{dev.start(0, i -> i).finish().length}")
+    print("\{(await dev.start(0, i -> i).finish()).length}")
     return 0
 }

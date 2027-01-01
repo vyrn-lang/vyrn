@@ -1,0 +1,23 @@
+// A record or a case built by its name takes its values in order. A name there is
+// refused, so no value lands in another field.
+type Pair = { a: Int64, b: Int64 }
+
+fn one() -> Option<Int64> {
+    return Some(value: 1)
+}
+
+fn failed() -> Result<Int64, String> {
+    return Err(value: "no")
+}
+
+fn swapped() -> Pair {
+    return Pair(b: 1, a: 2)
+}
+
+fn half() -> Pair {
+    return Pair(1, b: 2)
+}
+
+fn main() -> Int64 {
+    return 0
+}

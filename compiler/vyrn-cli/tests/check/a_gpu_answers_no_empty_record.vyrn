@@ -6,7 +6,7 @@ type Nothing = {}
 
 fn main() -> Int64 {
     if let Some(device) = Gpu.open() {
-        return device.fill(3, i -> Nothing {}).length
+        return (await device.fill(3, i -> Nothing {})).length
     }
     return 0
 }

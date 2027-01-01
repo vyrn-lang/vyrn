@@ -26,22 +26,14 @@ export fn shellHtml(src: String) -> Markup {
 }
 
 fn escapeByte(b: UInt8) -> String {
-    if b == '&' {
-        return "&amp;"
+    return match b {
+        '&' => "&amp;",
+        '<' => "&lt;",
+        '>' => "&gt;",
+        '"' => "&quot;",
+        '\'' => "&#39;",
+        _ => String.fromBytesOr([b], ""),
     }
-    if b == '<' {
-        return "&lt;"
-    }
-    if b == '>' {
-        return "&gt;"
-    }
-    if b == '"' {
-        return "&quot;"
-    }
-    if b == '\'' {
-        return "&#39;"
-    }
-    return String.fromBytesOr([b], "")
 }
 
 /// `s` as the text of an element, where a quote needs no escape.

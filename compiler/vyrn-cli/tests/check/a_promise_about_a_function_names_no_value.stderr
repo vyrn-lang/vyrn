@@ -1,0 +1,2 @@
+a_promise_about_a_function_names_no_value.vyrn:3:0: `value` stands in a part of the `where` clause of `mix` that is about `mix` itself: the compiler settles that part, and no call gives it a value
+  fix: join the two parts with `&&`

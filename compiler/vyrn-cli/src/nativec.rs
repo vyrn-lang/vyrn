@@ -110,17 +110,15 @@ impl Native {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
 
-        let version = Command::new(clang)
-            .arg("--version")
-            .output()
-            .map_err(|e| eprintln!("error: failed to run clang ({}): {e}", clang.display()))?;
+        let version = vyrn_codegen::toolchain::version_text(clang)
+            .ok_or_else(|| eprintln!("error: failed to run clang ({})", clang.display()))?;
         let mut key = Vec::new();
         let mut part = |b: &[u8]| {
             key.extend((b.len() as u64).to_le_bytes());
             key.extend(b);
         };
         part(b"vyrn native cache 2");
-        part(&version.stdout);
+        part(&version);
         part(w2c.version.as_bytes());
         part(&read(&simde.join("simde").join("simde-common.h"))?);
         part(flags.join("\n").as_bytes());
@@ -190,12 +188,26 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    /// `foreign` are the C functions it calls.
+    /// `foreign` are the C functions it calls. Under `quick`, `vyrn-x64` writes the
+    /// program's own code where it can.
     pub fn program(
         &self,
         module: &[u8],
         foreign: &[vyrn_codegen::cglue::Row],
+        quick: bool,
     ) -> Result<Objects, ()> {
+        if quick {
+            let own = match vyrn_x64::target::Arch::HERE {
+                Some(arch) if cfg!(target_os = "linux") => {
+                    vyrn_x64::object::compile(arch, module, vyrn_frontend::par::threads())
+                }
+                _ => Err("`--quick` writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without C libraries".to_string()),
+            };
+            match own {
+                Ok(object) => return self.linked_to(object, foreign),
+                Err(e) => eprintln!("note: clang builds this program, since {e}"),
+            }
+        }
         let pch = self.pch()?;
         // Headers that cannot be listed get a key no other build has.
         let deps = self.dir.join("pre.h.d");
@@ -220,8 +232,7 @@ impl Native {
             },
         );
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
-        let stem = named("host", &[headers, host.as_bytes()]);
-        paths.push(self.compiled(&stem, &host, &[])?);
+        paths.push(self.host(headers, &host)?);
         let mut text = format!("{} {}\n", uses.throws, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
@@ -230,6 +241,34 @@ impl Native {
         // A list that does not land costs the next build its compile.
         let _ = vyrn_frontend::manifest::write_whole(&self.dir.join(list), text.as_bytes());
         prune(&self.dir, PROGRAMS_CAP, IN_USE);
+        Ok(Objects { paths, uses })
+    }
+
+    /// The object of `text`, the host's C written for one program.
+    fn host(&self, headers: &[u8], text: &str) -> Result<PathBuf, ()> {
+        let stem = named("host", &[headers, text.as_bytes()]);
+        self.compiled(&stem, text, &[])
+    }
+
+    /// The objects of a program whose own code is `object`: that file, the memory's C and
+    /// the host's.
+    fn linked_to(
+        &self,
+        object: vyrn_x64::object::Object,
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<Objects, ()> {
+        // Writing it costs less than checking a copy an earlier build left.
+        let own = self.dir.join(named("x64", &[&object.elf]) + ".o");
+        place_file(&own, &object.elf)?;
+        let host = vyrn_codegen::toolchain::wasi_host_c(&object.header, foreign);
+        let paths = vec![
+            own,
+            self.host_part("reserve", vyrn_x64::MEMORY_C)?,
+            self.host(b"", &host)?,
+        ];
+        prune(&self.dir, PROGRAMS_CAP, IN_USE);
+        let ops = vyrn_codegen::toolchain::host_ops(&object.header);
+        let uses = Uses { ops, throws: false };
         Ok(Objects { paths, uses })
     }
 
@@ -280,7 +319,11 @@ impl Native {
         // `wasm2c_prog_instantiate`, `w2c_prog_0x5Fstart`). With two outputs
         // wasm2c gives every function external linkage.
         let st = Command::new(&self.wasm2c)
-            .args(["--enable-multi-memory", "--enable-exceptions"])
+            .args([
+                "--enable-multi-memory",
+                "--enable-exceptions",
+                "--enable-memory64",
+            ])
             .args(["-n", "prog"])
             .args(split.then_some("--num-outputs=2"))
             .arg(&wasm)
@@ -463,7 +506,7 @@ impl Native {
 
 /// The prefixes of the entries that belong to programs, which
 /// [`prune`] bounds.
-const PROGRAM_ENTRIES: [&str; 3] = ["prog-", "part-", "host-"];
+const PROGRAM_ENTRIES: [&str; 4] = ["prog-", "part-", "host-", "x64-"];
 
 /// Removes the programs' least recently used entries in `dir` above `cap`
 /// bytes together, but none used within `in_use`. Every failure is ignored: a
@@ -565,6 +608,34 @@ fn fed(c: &mut Command, input: Option<&str>) -> std::io::Result<std::process::Ex
 const TLS_LIB: &[u8] = include_bytes!(env!("VYRN_TLS_LIB"));
 const TLS_H: &str = include_str!(env!("VYRN_TLS_H"));
 const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
+
+/// The program of `module` as a finished executable, with no C and no linker, or why it
+/// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
+/// calls: a linker has to add those of a project's own libraries.
+pub fn ready(module: &[u8], foreign: &[vyrn_codegen::cglue::Row]) -> Result<Vec<u8>, String> {
+    // None for a module with 64-bit addresses, which no build makes yet.
+    const HOSTS: [[&[u8]; 2]; 2] = [
+        [include_bytes!(env!("VYRN_READY_HOST")), &[]],
+        [include_bytes!(env!("VYRN_READY_FULL")), &[]],
+    ];
+    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::clib::is_built_in(r)) {
+        return Err(format!("the C library `{}`", row.library));
+    }
+    // The host holds the Mozilla roots alone. A name in the module follows its length.
+    let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");
+    if std::env::var_os("VYRN_TEST_TLS_ROOT").is_some() && sends() {
+        return Err("a TLS root of its own".into());
+    }
+    let threads = vyrn_frontend::par::threads();
+    let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
+    vyrn_x64::program::finish(HOSTS, module, threads, stack, |name| {
+        let prefix = vyrn_frontend::trap::PREFIX;
+        format!(
+            "{prefix}{}\n",
+            vyrn_frontend::trap::extern_unavailable(name)
+        )
+    })
+}
 
 /// Writes `bytes` to `path` whole, through a temporary and a rename, so a concurrent build
 /// reads all of it or none.

@@ -1,9 +1,10 @@
 /// Runs of a loop's turns on several CPU threads.
 
 import { panic } from "std/assert"
-import { malloc } from "std/runtime"
-import { load32, store32 } from "std/mem"
-import { blockEnd, landing, sendImage, setAside, putBack, waitFor, hands } from "std/par"
+import { askHost, saysCheck, stepped, textOf } from "std/devicetable"
+import { malloc, stop } from "std/runtime"
+import { Addr, store32, storeAddr } from "std/mem"
+import { landing, sendImage, setAside, putBack, waitFor, hands } from "std/par"
 
 // The compiler calls these for a loop over a value that implements `Lanes`. It writes each
 // run of turns as a job of its own: an image of what the turns read, and of each array they
@@ -25,17 +26,17 @@ export to "std/kernels" fn runOf(n: Int64, jobs: Int64) -> Int64 {
 }
 
 /// Opens an image; `runSend` closes it.
-export to "std/kernels" fn runOpen() -> Int32 {
+export to "std/kernels" fn runOpen() -> Addr {
     return setAside()
 }
 
 /// A block of `n` bytes of the open image.
-export to "std/kernels" fn runBlock(n: Int64) -> Int32 {
+export to "std/kernels" fn runBlock(n: Int64) -> Addr {
     return malloc(n)
 }
 
 /// Hands the image whose first block is `root` to a worker, and returns the job's id.
-export to "std/kernels" fn runSend(saved: Int32, root: Int32) -> Int32 {
+export to "std/kernels" fn runSend(saved: Addr, root: Addr) -> Int32 {
     store32(root - 8, 4294967295)
     let id = sendImage(root - 8)
     putBack(saved, false)
@@ -44,7 +45,7 @@ export to "std/kernels" fn runSend(saved: Int32, root: Int32) -> Int32 {
 
 /// Where the answer of job `id` lies, or 0 if no worker gave one. The distance it travelled is
 /// in the word before it.
-export to "std/kernels" fn runLand(id: Int32) -> Int32 {
+export to "std/kernels" fn runLand(id: Int32) -> Addr {
     let n = waitFor(id)
     if n < 0 {
         return 0
@@ -52,45 +53,69 @@ export to "std/kernels" fn runLand(id: Int32) -> Int32 {
     let saved = setAside()
     let landed = landing(id, n)
     putBack(saved, false)
-    store32(landed.at, UInt32(landed.by))
+    storeAddr(landed.at, landed.by)
     return landed.at + 8
 }
 
-/// Ends the image of an answer, with what `parRun` returns for it.
-export to "std/kernels" fn runAnswer(root: Int32) -> Int64 {
-    return Int64(UInt32(root - 8)) | (Int64(blockEnd()) << 32)
+/// What `parRun` returns for the answer whose first block is `root`.
+export to "std/kernels" fn runAnswer(root: Addr) -> Addr {
+    return root - 8
 }
 
 /// Puts back what `runOpen` set aside.
-export to "std/kernels" fn runClose(saved: Int32) {
+export to "std/kernels" fn runClose(saved: Addr) {
     putBack(saved, false)
 }
 
-/// The words of a table that asks a device's host for a text: whether there is one, its bytes, and
-/// the text, four bytes to a word, and where it ends.
-let textKnown = 4
-let textLength = 5
-let textAt = 6
-
-export to "std/gpu" fn textEnd() -> Int64 {
-    return 70
-}
-
-/// The text a host wrote into `table`; `None` if it has none.
-export to "std/gpu" fn textOf(table: Array<Int32>) -> Option<String> {
-    if table[textKnown] == 0 {
-        return None
-    }
-    let mut bytes: Array<UInt8> = []
-    for k in 0..Int64(table[textLength]) {
-        bytes.push(UInt8(table[textAt + k / 4] >> Int32(k % 4 * 8) & 255))
-    }
-    return Some(String.fromBytesOr(bytes, "?"))
-}
-
-/// Ends a program whose device ran no lane of a kernel no lane of which failed. The host wrote
-/// why into `table`.
-export to "std/kernels", "std/gpu" fn unrun(table: Array<Int32>) {
+/// Ends a program whose kernel gave no result. The host wrote why into `table`: what a failed
+/// check prints, or why the device did not run it.
+export to "std/kernels", "std/gpu" fn unrun(table: Array<Int64>) {
     let why = textOf(table) ?? "its library does not say why"
+    if saysCheck(table) {
+        stop(why)
+    }
     panic("the GPU did not run a kernel: \{why}")
+}
+
+// The words of a host's answer about a loop, what the program asks for, and what it hears (`gpu.h`).
+let howAt = 4
+let goodAt = 11
+let askWhy: Int64 = 4
+let askLand: Int64 = 9
+let askLeave: Int64 = 10
+let waits: Int64 = 1
+let failed: Int64 = 2
+
+/// The turns of a loop that a device runs, by the number its host gave them, or 0 for none. A task
+/// that ends while it waits for them leaves the device nothing that writes its arrays.
+type Running = { number: Int64 }
+
+impl Owned for Running {
+    fn release(consume self) {
+        if self.number != 0 {
+            let answer = aboutTurns(askLeave, self.number)
+        }
+    }
+}
+
+fn aboutTurns(what: Int64, number: Int64) -> Array<Int64> {
+    let none: Array<Int64> = []
+    return askHost(none, what, number)
+}
+
+/// Waits for the turns of the `await parallel` before it, if a device runs them, and puts what they
+/// wrote in its place. If one failed a check, the program ends as the loop in order does.
+fn landed() {
+    let mut running = Running { number: 0 }
+    while true {
+        let answer = aboutTurns(askLand, running.number)
+        running.number = answer[howAt]
+        if answer[goodAt] == failed {
+            unrun(aboutTurns(askWhy, 0))
+        }
+        if answer[goodAt] != waits {
+            return
+        }
+        let more = await stepped(answer)
+    }
 }

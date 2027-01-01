@@ -62,10 +62,13 @@ pub enum Effect {
     /// Work is handed to a device, or done here where the host has none. So a target with no C
     /// library runs it too, although the device's host may call one.
     Device,
+    /// What only a lane of a device may do, such as to read an array where the device holds it.
+    /// A function that takes one of this effect answers for it ([`Effect::given`]).
+    Lane,
 }
 
 impl Effect {
-    pub const ALL: [Effect; 22] = [
+    pub const ALL: [Effect; 23] = [
         Effect::Alloc,
         Effect::ReadInput,
         Effect::WriteOutput,
@@ -88,6 +91,7 @@ impl Effect {
         Effect::Process,
         Effect::Unbounded,
         Effect::Device,
+        Effect::Lane,
     ];
 
     /// The name the table and every printout use.
@@ -115,6 +119,7 @@ impl Effect {
             Effect::Process => "process",
             Effect::Unbounded => "unbounded",
             Effect::Device => "device",
+            Effect::Lane => "lane",
         }
     }
 
@@ -143,7 +148,14 @@ impl Effect {
             Effect::Process => "runs programs or takes signals",
             Effect::Unbounded => "loops with no bound",
             Effect::Device => "may run on a device",
+            Effect::Lane => "reads what a device holds",
         }
+    }
+
+    /// Whether whoever takes a function with the effect, by a clause that names it, is who
+    /// makes it possible. So neither that callee nor the caller has it.
+    pub fn given(self) -> bool {
+        self == Effect::Lane
     }
 
     /// The inverse of [`Effect::name`].
@@ -329,7 +341,8 @@ impl Effect {
             | Effect::Waits
             | Effect::Net
             | Effect::Process
-            | Effect::Device => false,
+            | Effect::Device
+            | Effect::Lane => false,
         }
     }
 }
@@ -355,7 +368,7 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
             format!("calls the C function `{}`", crate::foreign::spoken(name))
         }
         Some(Effect::Process) => "runs programs or takes signals".to_string(),
-        Some(Effect::Device) => "may run on a device".to_string(),
+        Some(e @ (Effect::Device | Effect::Lane)) => e.does().to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
         // Name the word the source wrote: `@push` is the sugar's internal spelling of
         // `xs.push(..)`, and no source can lex it.
@@ -383,6 +396,33 @@ pub struct Walked {
     pub bounds: Vec<Bound>,
     /// Its rows with rules of their own.
     pub bounded: Vec<Bounded>,
+    /// What it still reads of each parameter once it may have waited. Empty for a
+    /// frame that marks no `await`.
+    pub held: Vec<Held>,
+}
+
+/// What a frame still reads of one parameter once it may have waited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// Whether the parameter takes a function, which a call row lists apart from its
+    /// other arguments ([`Slot`]).
+    pub function: bool,
+    /// Whether the frame's own rows read it then.
+    pub late: bool,
+    /// The calls that get it before the first wait and may wait, as places in
+    /// [`Walked::calls`], each with where it stands among the call's arguments.
+    pub into: Vec<(usize, Slot)>,
+}
+
+/// Where an argument stands among the parameters of its callee.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// At the parameter of this index.
+    At(usize),
+    /// At the parameter of this index among those that take no function.
+    Value(usize),
+    /// At the parameter of this index among those that take one.
+    Function(usize),
 }
 
 /// Which rows a [`Bounded`] is about.
@@ -390,6 +430,8 @@ pub struct Walked {
 pub enum Rows {
     /// One turn of a loop whose turns may run at once.
     Turn,
+    /// One turn of such a loop that the program waits for, so a device may run it.
+    Lane,
     /// A region with an `else`.
     Else,
 }
@@ -410,8 +452,10 @@ impl Rows {
             Effect::Device,
         ];
         let reads = reads.into_iter().filter(|_| self == Rows::Else);
+        let lane = (self == Rows::Lane).then_some(Effect::Lane);
         turn.into_iter()
             .chain(reads)
+            .chain(lane)
             .fold(Effects::PURE, Effects::with)
     }
 }

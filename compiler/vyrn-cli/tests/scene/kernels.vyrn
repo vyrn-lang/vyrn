@@ -31,29 +31,30 @@ fn main() -> Int64 {
     let Ok(renderer) = Renderer.hidden(gpu, 64, 64, 1) else { return 1 }
     let Ok(all) = renderer.pipeline(corner, white) else { return 1 }
     let mut wrong = 0
-    let mut columns = gpu.keep(64, i -> Int32(i))
+    let mut columns = await gpu.keep(64, i -> Int32(i))
     for turn in 0..40 {
         let was = columns
-        columns = gpu.keep(64, i -> (was[i] * 5 + Int32(i)) % 64)
+        columns = await gpu.keep(64, i -> (was[i] * 5 + Int32(i)) % 64)
         if let Some(frame) = renderer.next() {
             frame.draw(all, 384, Page { columns: columns.copy(), wide: 64 })
             // The copy ends here, and these take the buffers of arrays that ended.
             for k in 0..3 {
-                let other = gpu.keep(64, i -> Int32(63 - i))
-                if other[k] != 63 - Int32(k) {
+                let other = await gpu.keep(64, i -> Int32(63 - i))
+                if await other.get(k) != 63 - Int32(k) {
                     wrong += 1
                 }
             }
         }
+        let high = await columns.copy().toArray()
         let pixels = renderer.pixels() ?? []
         for x in 0..64 {
-            let mut high = 0
+            let mut seen = 0
             for y in 0..64 {
                 if pixels[y * 64 + x] != 0 {
-                    high += 1
+                    seen += 1
                 }
             }
-            if high != Int64(columns[x]) {
+            if seen != Int64(high[x]) {
                 wrong += 1
             }
         }

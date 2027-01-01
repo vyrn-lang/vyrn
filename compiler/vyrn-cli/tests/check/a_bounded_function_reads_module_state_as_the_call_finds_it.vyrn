@@ -1,0 +1,21 @@
+import { Cpu, Kernels } from "std/kernels"
+
+let mut heights: Array<Int64> = [1, 2, 3]
+
+fn grow() -> Int64 {
+    heights.push(4)
+    return heights.length
+}
+
+export fn doubled() -> Array<Int64> {
+    return Cpu.threads().fill(grow(), i -> heights[i] * 2)
+}
+
+fn height(i: Int64) -> Int64 {
+    return heights[i]
+}
+
+/// A function the lambda calls still reads the state by itself.
+export fn refused() -> Array<Int64> {
+    return Cpu.threads().fill(3, i -> height(i))
+}

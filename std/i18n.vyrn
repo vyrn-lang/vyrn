@@ -466,6 +466,15 @@ gen fn mfOptions(use: Decl) -> Option<mf.Row> {
             return Some(mf.BadOption(use.func.copy(), o.name.copy(), o.value.copy(), wants))
         }
     }
+    // `minimumFractionDigits=5 maximumFractionDigits=2` holds for no number.
+    for o in use.opts {
+        let most = option(use.opts, o.name.replace("minimum", "maximum"), "")
+        if let (Some(least), Some(top)) = (Int64.parse(o.value), Int64.parse(most)) {
+            if least > top {
+                return Some(mf.BadOption(use.func.copy(), o.name.copy(), o.value.copy(), "at most the maximum, \{top}"))
+            }
+        }
+    }
     return None
 }
 
@@ -1683,6 +1692,8 @@ test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
     assert(argsText("{$n :string trim=yes}").contains("takes no options"))
     assert(argsText("{$n :number digits=2}").contains("has no option `digits` here: it has `select`"))
     assert(argsText("{$n :number minimumFractionDigits=two}").contains("a number from 0 to 99, not `two`"))
+    assert(argsText("{$n :number minimumFractionDigits=5 maximumFractionDigits=2}").contains("at most the maximum, 2, not `5`"))
+    assertEq(argsText("{$n :number minimumFractionDigits=2 maximumFractionDigits=2}"), "n:number:")
     assert(argsText("{$n :currency currencyDisplay=name}").contains("one of `narrowSymbol`, `symbol`"))
     assert(argsText("{$n :number minimumFractionDigits=$d}").contains("cannot come from a variable"))
     assert(argsText(".match $n\n* {{x}}").contains("needs a declaration with a function"))

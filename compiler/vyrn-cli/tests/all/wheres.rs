@@ -82,3 +82,20 @@ fn main() -> Int64 {
          valid 2\nBatch.some true\nBatch.first true\n"
     );
 }
+
+/// An `Issue` holds a `Map`, whose runtime functions a program that writes no map links by
+/// the name `Issue` alone.
+#[test]
+fn a_program_that_only_names_issue_links_what_its_map_calls() {
+    let src = r#"import { print } from "std/io"
+fn said(issues: Array<Issue>) -> Int64 {
+    for i in issues {
+        print(i)
+        print("\{i == i.copy()}")
+    }
+    return issues.length
+}
+fn main() -> Int64 { return said([]) }
+"#;
+    assert_eq!(prints("issue", src), "");
+}

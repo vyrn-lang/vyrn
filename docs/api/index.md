@@ -8,6 +8,7 @@
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
+- [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
@@ -25,6 +26,7 @@
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/desktop](std/desktop.md) — Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
+- [std/devicetable](std/devicetable.md) — The table in which a program asks the host of its devices for something (`gpu.h`).
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a

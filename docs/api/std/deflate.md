@@ -40,14 +40,6 @@ fn InflateError.reason(self: InflateError) -> String
 
 This failure in words.
 
-## filled
-
-```vyrn
-fn filled(n: Int64, v: Int64) -> Array<Int64>
-```
-
-`n` times `v`.
-
 ## lengthsOf
 
 ```vyrn

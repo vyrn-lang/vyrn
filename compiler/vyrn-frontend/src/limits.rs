@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Arg, BinOp, Expr, Head, Kind, Rules, Type, TypeDecl, TypeParam, UnOp};
+use crate::ast::{Arg, BinOp, Expr, Head, Id, Kind, Rules, Type, TypeDecl, TypeParam, UnOp};
 use crate::checker::pred_summary;
 use crate::rules::{rule, DeclName, Rule};
 use crate::types::{self, Decls};
@@ -69,6 +69,24 @@ pub fn split(clause: Option<Rules>, params: &[TypeParam]) -> (Option<Expr>, Opti
         rules = Rules::join(rules, rule);
     }
     (limit.map(Rules::whole), rules)
+}
+
+/// `a && b`, or the one of them there is.
+pub(crate) fn clause_of(a: Option<Expr>, b: Option<Expr>) -> Option<Expr> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(binary(BinOp::And, a, b, 0)),
+        (a, b) => a.or(b),
+    }
+}
+
+fn binary(op: BinOp, lhs: Expr, rhs: Expr, line: usize) -> Expr {
+    Expr::Binary {
+        op,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+        line,
+        id: Id::NEW,
+    }
 }
 
 /// Notes in `read` that `e` names one of `params`, and in `other` that it reads

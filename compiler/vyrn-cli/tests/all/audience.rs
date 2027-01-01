@@ -594,7 +594,7 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
         assert!(!out.status.success(), "{tag}: the primitives leaked");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("`std/mem` may be imported only by `std/runtime`, `std/par`,"),
+            err.contains("`std/mem` may be imported only by `std/runtime`, `std/task`, `std/par`,"),
             "{tag}:\n{err}"
         );
     }
@@ -637,7 +637,7 @@ fn why_names_the_modules_std_mem_admits() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains(
-            "audience: `std/runtime`, `std/par`, `std/places`, `std/turns`, named by its `export module to`"
+            "audience: `std/runtime`, `std/task`, `std/par`, `std/places`, `std/turns`, named by its `export module to`"
         ),
         "{text}"
     );

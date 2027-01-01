@@ -15,7 +15,7 @@ mod expr;
 mod protocol;
 pub mod value;
 
-use crate::wasmrun::{self, Host};
+use crate::wasmrun::{self, addressed, Host};
 use protocol::{list, num, obj, text, Request, Wire};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -446,7 +446,7 @@ impl Session {
         let (func, pc, depth) = (top.func, top.pc, frames.len());
         if let Some(l) = self.program().bodies[&func].func.resuming {
             // The call passes lines the function ran before it waited.
-            if matches!(top.handle.local(&mut *store, l), Ok(Val::I32(n)) if n != 0) {
+            if (top.handle.local(&mut *store, l).ok()).and_then(addressed) > Some(0) {
                 return;
             }
         }
@@ -736,22 +736,22 @@ impl Session {
         at: At,
     ) -> Option<Value> {
         let mut local = |l: u32| f.handle.local(&mut *store, l).ok();
-        let address = |v: Val| Value {
+        let address = |at: u64| Value {
             ty: ty.clone(),
-            at: value::Place::Memory(v.unwrap_i32() as u32),
+            at: value::Place::Memory(at),
         };
         match at {
-            At::Static(at) => Some(address(Val::I32(at as i32))),
+            At::Static(at) => Some(address(at.into())),
             At::Slot { base, offset } => {
-                let base = local(base)?.unwrap_i32();
-                Some(address(Val::I32(base.wrapping_add(offset as i32))))
+                let base = addressed(local(base)?)? as u64;
+                Some(address(base.checked_add(offset.into())?))
             }
             At::Local(l) => {
                 let v = local(l)?;
                 let view = self.view(store);
                 match view.is_leaf(ty) {
                     true => view.taken(ty, &mut std::iter::once(bits(&v)?)),
-                    false => Some(address(v)),
+                    false => Some(address(addressed(v)? as u64)),
                 }
             }
             At::Words(first) => {
@@ -782,7 +782,7 @@ impl Session {
                     s.name.clone(),
                     Value {
                         ty: s.ty.clone(),
-                        at: value::Place::Memory(at),
+                        at: value::Place::Memory(at.into()),
                     },
                 )),
                 _ => None,

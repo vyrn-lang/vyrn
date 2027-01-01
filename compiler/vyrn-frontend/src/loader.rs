@@ -6,6 +6,7 @@
 //! import (importing a protocol brings its methods), two impls of one
 //! `(protocol, type)`, and an impl of `MustUse`, `Owned` or `Copy` outside its type's module.
 
+use crate::ast::NodeMap;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -441,6 +442,7 @@ fn site_stamp<'a>(
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
+            given,
             mark: _,
             name,
             args,
@@ -450,6 +452,11 @@ fn site_stamp<'a>(
         } = e
         {
             let panic = locals.contains(name.as_str()) || name == PANIC_AT;
+            // Its one parameter needs no name.
+            if panic && given.names().iter().any(|n| n.name == "msg") {
+                *given = Given::InOrder;
+            }
+            let panic = panic && given.names().is_empty();
             if panic && args.len() == 1 && !unsited && !names_caller(&args[0]) {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(file));
@@ -730,8 +737,9 @@ pub struct LoadOptions {
     pub proved: crate::manifest::Proved,
     /// The C libraries the manifest names.
     pub libraries: Vec<String>,
-    /// The projection expansions of this compile, stamped on the program the
-    /// load links. A compile passes [`crate::project::Expansions::shared`].
+    /// Whether the program keeps its projection expansions: a compile passes
+    /// [`crate::project::Expansions::shared`]. Each load gives its program a table of its
+    /// own ([`crate::project::Expansions::another`]), so options may serve many loads.
     pub expansions: std::sync::Arc<crate::project::Expansions>,
     /// The host's session, stamped on every program the load links, a
     /// generator's included; `None` keeps nothing between loads.
@@ -743,6 +751,9 @@ pub struct LoadOptions {
     /// names: `vyrn bench`'s harness and `vyrn routes`. The link keeps them and
     /// what they reach ([`drop_unreached`]).
     pub host_calls: &'static [&'static str],
+    /// The blocks of the root a host calls: the check judges and returns the program with
+    /// each of them an export ([`crate::bodies::lift`]).
+    pub doors: Option<crate::bodies::Doors>,
     /// The span table of a root that is a generated module's text, loaded under its banner
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
@@ -1129,6 +1140,13 @@ impl Module {
         self.refs.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
     }
 
+    /// Whether a declaration or a body of it, cut ones included, writes the intrinsic type
+    /// `name`. A cut body's map literal counts once the body is reached
+    /// ([`crate::ast::spelled`]).
+    fn writes_type(&self, name: &str) -> bool {
+        self.program.heads.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
+    }
+
     /// Whether it exports a `gen fn` and spells a builtin that reflects a
     /// module.
     fn reflects(&self) -> bool {
@@ -1498,24 +1516,32 @@ impl GenHost {
     }
 }
 
-/// One word of a runtime call's wasm signature ([`RUNTIME_CALLS`]).
+/// One word of the wasm signature of a call the emitter makes by name ([`RUNTIME_CALLS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RtWord {
     I32,
     I64,
+    /// An address, of the width `std/mem` declares.
+    Addr,
 }
 
 /// Declares the `std/runtime` functions the emitter calls by name: each by the name the module
-/// declares it under, with the wasm signature the emitter calls it with. The loader keeps each
-/// one in every program it emits, whatever the program spells ([`drop_unreached`]); the
-/// emitter reserves an index per row and checks the declared signature against it.
+/// declares it under, with the wasm signature the emitter calls it with. The loader keeps a row
+/// with no `for` in every program it emits, and a row `for ["a"]` in one that spells `a`
+/// ([`parse_reached`]); the emitter reserves an index per row and checks the declared signature
+/// against it.
 macro_rules! runtime_calls {
-    ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*);)*) => {
+    ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*) $(for $of:tt)?;)*) => {
         /// Every row: the name, the parameters and the results.
         pub const RUNTIME_CALLS: &[(&str, &[RtWord], &[RtWord])] = {
-            use RtWord::{I32, I64};
+            use RtWord::{Addr, I32, I64};
             &[$(($name, &[$($p)*], &[$($r)*])),*]
         };
+
+        /// The rows with a `for`, each with the names that bring it: the type whose values it
+        /// works on, or the builtin that calls it, a method by its surface name. None bring a row
+        /// `std/runtime` alone calls.
+        pub const RUNTIME_CALLS_FOR: &[(&str, &[&str])] = &[$($(($name, &$of),)?)*];
 
         /// A value per row of [`RUNTIME_CALLS`], one field per row.
         #[derive(Debug, Clone, Copy, Default)]
@@ -1535,91 +1561,95 @@ macro_rules! runtime_calls {
 // Each row states a function once: the field call sites read, the name
 // `std/runtime` declares, and the signature. A misspelt field fails the build;
 // a misspelt name fails the emitter's check on every program.
+/// What brings the leak instrument's rows: no source spells it, and a load of an audited build
+/// ([`audit_build`]) names it.
+const AUDITED: &str = "@audited";
+
 runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
     /// A segregated free list whose heads and bump offset live in the heap's first 480 bytes.
-    malloc = "malloc" (I64) -> (I32);
-    free = "free" (I32) -> ();
+    malloc = "malloc" (I64) -> (Addr);
+    free = "free" (Addr) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
     // answer and the interned message are its last two arguments.
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
-    str_new = "strNew" (I32, I32) -> (I32);
-    concat = "strConcat" (I32, I32) -> (I32);
+    str_new = "strNew" (Addr, Addr) -> (Addr);
+    concat = "strConcat" (Addr, Addr) -> (Addr);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
-    str_append = "strAppend" (I32, I32, I32) -> (I32);
+    str_append = "strAppend" (Addr; 3) -> (Addr);
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
-    str_from_bytes = "strFromBytes" (I32; 4) -> (I64, I64);
-    strlen = "strLen" (I32) -> (I32);
-    strcmp = "strCmp" (I32, I32) -> (I32);
+    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64);
+    strlen = "strLen" (Addr) -> (Addr);
+    strcmp = "strCmp" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
-    starts = "starts" (I32, I32) -> (I32);
-    int_str = "intStr" (I64, I32) -> (I32);
+    starts = "starts" (Addr, Addr) -> (I32) for [];
+    int_str = "intStr" (I64, I32) -> (Addr);
     /// Called only from `std/runtime`; the row reserves its index.
-    str_i64 = "strI64" (I32) -> (I64);
+    str_i64 = "strI64" (Addr) -> (I64) for [];
     /// Called only from `std/runtime`; the row reserves its index.
-    utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32);
+    utf8_valid = "utf8Valid" (Addr; 3) -> (I32) for [];
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
-    regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
+    regex_run = "regexRun" (Addr; 4) -> (I32);
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
-    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32);
-    map_append = "mapAppend" (I32; 4) -> (I32);
-    map_remove_at = "mapRemoveAt" (I32; 4) -> ();
-    map_settle = "mapSettle" (I32; 3) -> ();
-    map_nth = "mapNth" (I32, I32) -> (I32);
-    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32);
+    map_find = "mapFind" (I32, Addr, Addr, I64, Addr, I32) -> (I32) for ["Map"];
+    map_append = "mapAppend" (Addr, I32, Addr, Addr) -> (I32) for ["Map"];
+    map_remove_at = "mapRemoveAt" (Addr, Addr, Addr, I32) -> () for ["Map"];
+    map_settle = "mapSettle" (Addr; 3) -> () for ["Map"];
+    map_nth = "mapNth" (Addr, I32) -> (I32) for ["Map"];
+    map_keys_copy = "mapKeysCopy" (Addr, Addr) -> (Addr) for ["Map"];
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
-    map_probe = "mapProbe" (I32; 4) -> (I32);
+    map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32) for ["Map"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
-    arr_grow = "arrGrow" (I32; 2) -> (I32);
+    arr_grow = "arrGrow" (Addr, Addr) -> (Addr);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
-    bounded_push = "boundedPush" (I32, I64) -> (I64);
-    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
-    arr_append = "arrAppend" (I32; 3) -> (I32);
-    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);
-    arr_clear = "arrClear" (I32; 1) -> ();
+    bounded_push = "boundedPush" (Addr, I64) -> (I64) for ["BoundedArray"];
+    arr_reserve = "arrReserve" (Addr, Addr, I64) -> (Addr) for ["reserve", "BoundedArray"];
+    arr_append = "arrAppend" (Addr; 3) -> (Addr) for ["append"];
+    arr_copy_from = "arrCopyFrom" (Addr; 3) -> (Addr) for ["copyFrom"];
+    arr_clear = "arrClear" (Addr) -> () for ["clear"];
     // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (I32, I64, I64) -> (I32);
+    bytes_of = "bytesOf" (Addr, I64, I64) -> (Addr) for ["bytes"];
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
-    str_of = "strOf" (I32, I64, I64) -> (I64, I64);
+    str_of = "strOf" (Addr, I64, I64) -> (I64, I64) for ["stringOf"];
     // The I/O family this emitter calls; the builtins route to their own functions
     // (`loader::RT_MODULES`). The fixed-clock keys trail.
     /// The ONE place bytes leave a program, with the stdout buffer behind it.
-    write_all = "writeAll" (I32; 3) -> (I32);
-    print_str = "printStr" (I32) -> ();
-    now_millis = "nowMillis" (I32) -> (I64);
-    mono_nanos = "monoNanos" (I32) -> (I64);
-    random_seed = "randomSeedV" (I32) -> (I64);
-    open_at = "openAt" (I32, I32, I64, I32) -> (I32);
+    write_all = "writeAll" (I32, Addr, Addr) -> (I32);
+    print_str = "printStr" (Addr) -> ();
+    now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
+    random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
+    open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits
     /// calls it.
-    trap = "trapV" (I32) -> ();
+    trap = "trapV" (Addr) -> ();
     /// Every check the emitter inserts pushes its row number in [`Rt::trap_table`] and calls
     /// this; the module spells no wording.
-    trap_at = "trapAt" (I32, I64, I32) -> ();
+    trap_at = "trapAt" (I32, I64, Addr) -> ();
     print_i64 = "printI64" (I64, I32) -> ();
-    bool_str = "boolStr" (I32; 3) -> (I32);
+    bool_str = "boolStr" (I32, Addr, Addr) -> (Addr);
     // The region arena: `regionEnter` returns the bump top and `regionExit` restores it. The
     // nesting counter and its trap stay inline (see [`Fn_::region_enter`]).
     /// A `return` out of a region calls neither: the value it carries is arena memory the
     /// caller owns, so the bump stays.
-    region_enter = "regionEnter" () -> (I32);
-    region_exit = "regionExit" (I32) -> ();
+    region_enter = "regionEnter" () -> (Addr);
+    region_exit = "regionExit" (Addr) -> ();
     // The leak instrument's two ends, which only an audited build calls.
-    audit_init = "auditInit" (I32; 5) -> ();
-    audit_exit = "auditExit" () -> ();
+    audit_init = "auditInit" (Addr; 5) -> () for [AUDITED];
+    audit_exit = "auditExit" () -> () for [AUDITED];
     // The instrument's count of a block another instance made.
-    audit_arrive = "auditArrive" (I32) -> ();
+    audit_arrive = "auditArrive" (Addr) -> () for [AUDITED];
 }
 
 /// The module of the host's waits and the run queue.
@@ -1648,6 +1678,20 @@ pub const TURNS_CALLS: [&str; 8] = [
     "turns$runClose",
     "turns$unrun",
 ];
+
+/// What waits for the turns of `await parallel`, which the parser writes after the loop.
+pub const TURNS_LANDED: &str = "turns$landed";
+
+/// What links `std/task`: each host operation that waits, and [`TURNS_LANDED`].
+const WAITS: [&str; crate::prelude::HOST_OPS.len() + 1] = {
+    let mut all = [TURNS_LANDED; crate::prelude::HOST_OPS.len() + 1];
+    let mut i = 0;
+    while i < crate::prelude::HOST_OPS.len() {
+        all[i] = crate::prelude::HOST_OPS[i];
+        i += 1;
+    }
+    all
+};
 
 /// The allocators a program writes, and the regions that use them.
 pub const PLACES_SPEC: &str = "std/places";
@@ -1803,8 +1847,8 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The float formatter. Desugared, because `@str` is type-directed and only
     // its float case is a call. `print` formats a float without `@str`, so it
-    // links the module too. Nearly every program links it; the direct backend's
-    // sweep (`Module::sweep`) drops it from a program that formats no float.
+    // links the module too. Nearly every program links it, and only one that
+    // writes a float takes its functions ([`FLOAT_STRS`]).
     RtModule {
         spec: "std/num",
         prefix: "num$",
@@ -1820,7 +1864,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: TASK_SPEC,
         prefix: TASK_PREFIX,
-        desugared: &crate::prelude::HOST_OPS,
+        desugared: &WAITS,
         always: false,
         global: true,
         entries: Entries::Named(&[
@@ -1836,8 +1880,6 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$waitOn",
             "task$delivery",
             "task$payloadOf",
-            "task$cancelBegin",
-            "task$cancelEnd",
             "task$taskUnowned",
             "task$mainEnd",
             "task$exitDue",
@@ -1851,7 +1893,7 @@ pub const RT_MODULES: &[RtModule] = &[
     RtModule {
         spec: TURNS_SPEC,
         prefix: "turns$",
-        desugared: &[],
+        desugared: &[TURNS_LANDED],
         always: false,
         global: true,
         entries: Entries::Named(&TURNS_CALLS),
@@ -1953,6 +1995,10 @@ pub const PLAN_TEXT: &str = "test$planText";
 /// `@str` is a call.
 pub const F64_STR: &str = "num$f64Str";
 pub const F32_STR: &str = "num$f32Str";
+
+/// Each float formatter with the type that brings it: a program that writes the type, or a
+/// literal of it, in no module has no value to format.
+const FLOAT_STRS: &[(&str, &[&str])] = &[(F64_STR, &["Float64"]), (F32_STR, &["Float32"])];
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -2132,7 +2178,7 @@ pub fn load_with_origins(
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
                 member_clauses(&mut p);
                 member_effects(&mut p);
-                p.expansions = opts.expansions.clone();
+                p.expansions = opts.expansions.another();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
                 crate::held::mark(&mut p, &opts.held);
@@ -2419,7 +2465,7 @@ fn load_modules(
                 .map_err(|e| vec![refuse!("load", 0, 0, CannotLoad, key, why = e)])?,
         };
         drop(_read);
-        crate::prof::read_lines(text.lines().count());
+        crate::prof::read_lines(&text);
         let is_root = key == root_key;
         let hash = text_hash(&text);
 
@@ -2512,6 +2558,7 @@ fn load_modules(
                     instance_state: std::sync::Arc::default(),
                     keyed: false,
                     anys: Default::default(),
+                    heads: Default::default(),
                     words: Vec::new(),
                     units: 0,
                     host: Host::default(),
@@ -5913,6 +5960,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     }
     let mut inner = opts.clone();
     inner.root_spans = None;
+    inner.doors = None;
     inner.page = false;
     inner.nest.depth += 1;
     inner.nest.gen = None;
@@ -8324,6 +8372,7 @@ impl BodyVisitMut for NsResolver<'_> {
             // sugar with the namespace as the first argument, which goes.
             Expr::Call {
                 form,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -8375,6 +8424,9 @@ impl BodyVisitMut for NsResolver<'_> {
                             || alias.is_some_and(|a| a.contains(written))
                         {
                             *form = CallForm::Static(head.clone());
+                            if member != name {
+                                *name = member.to_string();
+                            }
                             args.remove(0);
                             return true;
                         }
@@ -8894,10 +8946,11 @@ fn link(
     let declares_intrinsic = |m: &Module, name: &str| {
         (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
     };
-    // The names `x.f()` spells that a type's own function answers.
+    // The names `x.f()` spells that a type's own function answers. Two modules' functions of
+    // one name are linked as `F.g__from0` and `F.g__from1`, and a call spells `g`.
     let owned_short: HashSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
-        .filter_map(|f| Some(crate::ast::owner_of(&f.name)?.1))
+        .filter_map(|f| Some(crate::ast::owner_of(spellings.written(&f.name))?.1))
         .collect();
     for m in &modules {
         // Foreign names imported here, and what its `T.f(..)` calls name.
@@ -9166,7 +9219,10 @@ fn link(
                             rs.contains(decl) && owner.get(**p) == Some(&(md.as_str(), true))
                         })
                         .map_or(decl.as_str(), |(p, _)| p);
-                    (unprefixed(wider), spoken(&m.key, md, opts))
+                    (
+                        unprefixed(spellings.written(wider)),
+                        spoken(&m.key, md, opts),
+                    )
                 })
                 .collect();
             from.sort_unstable();
@@ -9196,21 +9252,17 @@ fn link(
                 body_expr(c, &mut HashSet::new(), &mut called);
             }
             for p in &f.params {
-                for n in type_names(&p.ty) {
-                    check_name(&n, f.line, "type", &mut errors);
-                }
+                type_heads(&p.ty, &mut |n| check_name(n, f.line, "type", &mut errors));
             }
-            for n in type_names(&f.ret) {
-                check_name(&n, f.line, "type", &mut errors);
-            }
+            type_heads(&f.ret, &mut |n| check_name(n, f.line, "type", &mut errors));
             for a in &f.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
             }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for n in b.fixes.iter().flat_map(|(_, t)| type_names(t)) {
-                        check_name(&n, f.line, "type", &mut errors);
+                    for (_, t) in &b.fixes {
+                        type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
             }
@@ -9219,8 +9271,8 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in t.types().flat_map(type_names) {
-                check_name(&n, t.line, "type", &mut errors);
+            for n in t.types() {
+                type_heads(n, &mut |n| check_name(n, t.line, "type", &mut errors));
             }
             for b in t.type_bounds.values().flatten() {
                 check_name(&b.protocol, t.line, "protocol", &mut errors);
@@ -9231,22 +9283,20 @@ fn link(
         }
         for imp in &m.program.impls {
             check_name(&imp.protocol, imp.line, "protocol", &mut errors);
-            for n in type_names(&imp.ty) {
-                check_name(&n, imp.line, "type", &mut errors);
-            }
+            type_heads(&imp.ty, &mut |n| {
+                check_name(n, imp.line, "type", &mut errors)
+            });
             // A projection's body is checked like a function's.
             for pl in &imp.places {
                 for c in fn_body_ref_names(pl) {
                     check_name(&c.0, c.1, c.2, &mut errors);
                 }
                 for p in &pl.params {
-                    for n in type_names(&p.ty) {
-                        check_name(&n, pl.line, "type", &mut errors);
-                    }
+                    type_heads(&p.ty, &mut |n| check_name(n, pl.line, "type", &mut errors));
                 }
-                for n in type_names(&pl.ret) {
-                    check_name(&n, pl.line, "type", &mut errors);
-                }
+                type_heads(&pl.ret, &mut |n| {
+                    check_name(n, pl.line, "type", &mut errors)
+                });
             }
         }
     }
@@ -9589,6 +9639,22 @@ type Waiting<'a> = (
     HashMap<&'a str, std::ops::Range<usize>>,
     Vec<(usize, usize)>,
 );
+
+/// The functions the emitter calls only for what some names spell, each with the prefix of its
+/// runtime module, its name there and those names ([`RUNTIME_CALLS_FOR`], [`FLOAT_STRS`]).
+fn called_for() -> impl Iterator<Item = (&'static str, &'static str, &'static [&'static str])> {
+    let runtime = (RUNTIME_CALLS_FOR.iter()).map(|(n, of)| (RUNTIME_PREFIX, *n, *of));
+    runtime.chain(
+        FLOAT_STRS
+            .iter()
+            .map(|(n, of)| ("num$", unprefixed(n), *of)),
+    )
+}
+
+/// Whether the name `n` brings a function of [`called_for`].
+pub(crate) fn brings(n: &str) -> bool {
+    called_for().any(|(_, _, of)| of.contains(&n))
+}
 
 /// Moves each function `n` names, or that the builtin `n` routes to, from
 /// `waiting` to `work`.
@@ -9982,6 +10048,8 @@ fn parse_reached(
     let bodies: Vec<Option<&Bodies>> = (cuts.iter())
         .map(|p| p.as_deref().and_then(|p| p.bodies.as_ref()))
         .collect();
+    // The emitter's calls reach only where a module is emitted.
+    let emits = |p: &str| p != RUNTIME_PREFIX || !std_given(opts);
     // A type's own function `T.f` waits under `f`, which its calls spell, and
     // so does an impl member `P$T$f`.
     let mut by_name: Vec<(&str, (usize, usize))> = Vec::new();
@@ -9997,6 +10065,15 @@ fn parse_reached(
             for n in std::iter::once(f).chain(crate::prelude::method_builtin(f)) {
                 by_name.push((n, (mi, ri)));
             }
+        }
+        let called = called_for().filter(|(p, ..)| emits(p) && modules[mi].injected == Some(p));
+        for (_, f, of) in called {
+            let rows = (b.rows.iter().enumerate()).filter(|(_, r)| b.name(r) == f);
+            let spelled = || {
+                (of.iter())
+                    .flat_map(|n| std::iter::once(*n).chain(crate::prelude::method_builtin(n)))
+            };
+            by_name.extend(rows.flat_map(|(ri, _)| spelled().map(move |n| (n, (mi, ri)))));
         }
     }
     if by_name.is_empty() {
@@ -10047,7 +10124,10 @@ fn parse_reached(
                     names.extend(b.rows.iter().filter(|r| !r.gen).map(|r| b.name(r)));
                 }
             }
-            Some(Entries::Named(entries)) => names.extend(entries.iter().map(|e| unprefixed(e))),
+            Some(Entries::Named(entries)) => {
+                let fixed = |n: &&str| !called_for().any(|(_, row, _)| row == *n);
+                names.extend(entries.iter().map(|e| unprefixed(e)).filter(fixed));
+            }
             None => {}
         }
         for f in &m.program.functions {
@@ -10100,9 +10180,40 @@ fn parse_reached(
         names.extend(imported.filter(|n| !generators.contains(*n)));
     }
     names.append(&mut tested);
-    // The emitter's calls reach only where a module is emitted.
-    if !std_given(opts) {
-        names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n));
+    if emits(RUNTIME_PREFIX) {
+        let fixed = |n: &&str| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == n);
+        names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n).filter(fixed));
+        names.extend(audit_build(opts.nest.gen.is_some()).then_some(AUDITED));
+    }
+    // What a runtime module writes brings its own functions only once a module imports it: until
+    // then they run from the emitter's calls alone.
+    let imported = |m: &Module| (modules.iter()).any(|o| o.import_targets.contains(&m.key));
+    // A session's state has its type from the session, and no module writes it.
+    let mut held: HashSet<String> = HashSet::new();
+    for ty in opts.held.state.values().filter_map(|s| s.ty.as_ref()) {
+        crate::types::walk_type(ty, &mut |t| {
+            let names = t
+                .called_head()
+                .into_iter()
+                .chain(crate::types::decl_name(t));
+            held.extend(names.map(str::to_string));
+        });
+    }
+    // The names that bring a value of the type `n` without writing `n`.
+    let holders = |n: &str| {
+        let row = crate::prelude::holders().iter().find(|(h, _)| *h == n);
+        row.map_or(&[][..], |(_, by)| by)
+    };
+    for (prefix, _, of) in called_for().filter(|(p, ..)| emits(p)) {
+        let named = |n: &&&str| {
+            let by = holders(n);
+            let writes = |m: &Module| m.writes_type(n) || by.iter().any(|b| m.spells(b));
+            held.contains(**n)
+                || by.iter().any(|b| held.contains(*b))
+                || (modules.iter())
+                    .any(|m| writes(m) && (m.injected != Some(prefix) || imported(m)))
+        };
+        names.extend(of.iter().filter(named));
     }
     // A call the engine adds names a runtime function by its reserved
     // spelling, which the link gives it after this walk.
@@ -10513,19 +10624,12 @@ fn drop_unreached(
 /// `f` itself, so it is the call that writes them. A statement the parser made
 /// a store of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
-    let callees = &record.owned;
-    if callees.is_empty() {
+    let (callees, placed) = (&record.owned, &record.placed);
+    if callees.is_empty() && placed.is_empty() {
         return;
     }
-    let short = p.functions.iter().filter(|f| f.is_short());
-    let defaults: HashMap<Name, Expr> = short
-        .filter_map(|f| match f.body.written()?.stmts.first()? {
-            Stmt::Return {
-                value: Some(Expr::Call { args, .. }),
-                ..
-            } => Some((f.name.clone(), args.last()?.clone())),
-            _ => None,
-        })
+    let defaults: HashMap<Name, Expr> = (p.functions.iter())
+        .filter_map(|f| Some((f.name.clone(), f.passes()?.clone())))
         .collect();
     // The full function of `callee` and the literals its call passes after
     // the first `n` arguments. A literal keeps its node, whose type the check
@@ -10534,12 +10638,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         let full = crate::ast::full_name(callee)?;
         let mut out: Vec<Expr> = Vec::new();
         while let Some(d) = defaults.get(crate::ast::short_name(full, n).as_str()) {
-            let literal = |e: &Expr| matches!(e, Expr::Int(..) | Expr::Float(..) | Expr::Bool(..));
-            let scalar = match d {
-                Expr::Unary { expr, .. } => literal(expr),
-                d => literal(d),
-            };
-            out.push(scalar.then(|| d.clone())?);
+            out.push(d.scalar_literal(NodeId::NONE).map(|_| d.clone())?);
             n += 1;
         }
         Some((full.to_string(), out))
@@ -10547,12 +10646,27 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     let mut write = |e: &mut Expr| {
         if let Expr::Call {
             form,
+            given,
             name,
             id,
             args,
             ..
         } = e
         {
+            if let Some(to) = placed.get(&id.0).filter(|_| !given.names().is_empty()) {
+                let callee = callees.get(&id.0).unwrap_or(name);
+                let full = crate::ast::full_name(callee).unwrap_or(callee);
+                let mut written: Vec<Option<Expr>> = args.drain(..).map(Some).collect();
+                args.extend(to.slots.iter().enumerate().map(|(k, slot)| {
+                    match slot {
+                        Some(i) => written[*i]
+                            .take()
+                            .expect("an argument goes to one parameter"),
+                        None => defaults[crate::ast::short_name(full, k).as_str()].clone(),
+                    }
+                }));
+                *given = Given::Runs(to.runs.clone().into());
+            }
             if let Some(callee) = callees.get(&id.0) {
                 name.clone_from(callee);
                 // A refused call keeps the declaration it was checked against.
@@ -10569,7 +10683,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         }
     };
     crate::body_scope_descent!(OwnedVisit, owned_block, owned_stmt, owned_expr, mut);
-    struct Stored<'a, F>(&'a HashMap<NodeId, String>, &'a mut F);
+    struct Stored<'a, F>(&'a NodeMap<String>, &'a mut F);
     impl<F: FnMut(&mut Expr)> OwnedVisit for Stored<'_, F> {
         const SCOPED: bool = false;
         fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
@@ -10599,7 +10713,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         crate::project::walk_bare(e, &mut write);
     }
     // A projection's body was copied to each place that reads through it.
-    let units: HashSet<u32> = (callees.keys().map(|n| n.unit()))
+    let units: HashSet<u32> = (callees.keys().chain(placed.keys()).map(|n| n.unit()))
         .filter(|u| *u >= NodeId::EXPANDED)
         .collect();
     if !units.is_empty() {
@@ -10983,9 +11097,9 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             ty: Some(t), line, ..
         } = s
         {
-            for n in type_names(t) {
-                self.out.push((n.into(), *line, "type"));
-            }
+            type_heads(t, &mut |n| {
+                self.out.push((n.to_string().into(), *line, "type"));
+            });
         }
     }
 
@@ -10994,8 +11108,10 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             // A parameter's type is a reference, as an annotation is.
             Expr::Lambda { params, .. } => {
                 for p in params {
-                    for n in p.ty.iter().flat_map(type_names) {
-                        self.out.push((n.into(), p.line, "type"));
+                    if let Some(t) = &p.ty {
+                        type_heads(t, &mut |n| {
+                            self.out.push((n.to_string().into(), p.line, "type"));
+                        });
                     }
                 }
             }
@@ -11004,6 +11120,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             // namespaces, record the dotted spelling, not a bare `f`.
             Expr::Call {
                 form,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -11012,7 +11129,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
                 id: _,
             } => {
                 if let CallForm::Protocol(p) = form {
-                    self.out.push((p.into(), *line, "protocol"));
+                    self.out.push((p.as_str().into(), *line, "protocol"));
                 }
                 let mut sugar = false;
                 if let Some(Expr::Var { name: recv, .. }) = args.first() {
@@ -11093,13 +11210,6 @@ fn backtracking_refs(e: &Expr) -> bool {
         Expr::Unary { expr, .. } => backtracking_refs(expr),
         _ => false,
     }
-}
-
-/// Every named or applied type inside `ty`, in order.
-fn type_names(ty: &Type) -> Vec<String> {
-    let mut out = Vec::new();
-    type_heads(ty, &mut |n| out.push(n.to_string()));
-    out
 }
 
 // Alias reference rewriting: every reference to an alias `Y` becomes
@@ -11192,7 +11302,7 @@ fn ren(map: &HashMap<String, String>, n: &mut String) {
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
     type_heads_mut(ty, &mut |n| {
         if let Some(r) = map.get(n.as_str()) {
-            *n = r.into();
+            *n = crate::lexer::shared(r);
         }
     });
 }
@@ -11394,11 +11504,11 @@ impl BodyVisitMut for Renamer<'_> {
 
 impl Renamer<'_> {
     /// Renames a name that stands where only a protocol may.
-    fn protocol(&self, p: &mut String) {
-        let linked = self.map.get(p.as_str());
+    fn protocol<N: AsRef<str> + From<String>>(&self, p: &mut N) {
+        let linked = self.map.get(p.as_ref());
         let hidden = |r: &&String| self.arms.is_some_and(|a| a.no_protocols.contains(*r));
         if let Some(r) = linked.filter(|r| !hidden(r)) {
-            p.clone_from(r);
+            *p = r.clone().into();
         }
     }
 
@@ -11693,6 +11803,16 @@ fn program_ref_names(p: &Program) -> HashSet<String> {
 /// argument-bearing call callee (only with `split_ambiguous`): those may be
 /// method dispatch, and nothing else about them proves otherwise.
 fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, HashSet<String>) {
+    // Only the first mention of a name allocates.
+    fn mention(n: &str, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>) {
+        match totals.get_mut(n) {
+            Some(count) => *count += 1,
+            None => {
+                totals.insert(n.to_string(), 1);
+                out.insert(n.to_string());
+            }
+        }
+    }
     let mut out: HashSet<String> = HashSet::new();
     let mut totals: HashMap<String, usize> = HashMap::new();
     let ns: HashSet<String> = p
@@ -11714,15 +11834,11 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             };
             body_block(b, &mut locals, &mut v);
             for (n, ..) in v.out {
-                *totals.entry(n.to_string()).or_default() += 1;
-                out.insert(n.into_owned());
+                mention(&n, out, totals);
             }
         };
     let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
-        for n in type_names(t) {
-            *totals.entry(n.clone()).or_default() += 1;
-            out.insert(n);
-        }
+        type_heads(t, &mut |n| mention(n, out, totals));
     };
     for f in &p.functions {
         for pm in &f.params {

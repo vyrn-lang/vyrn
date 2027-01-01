@@ -688,7 +688,7 @@ fn convert(
         "string" => &["type", "minLength", "maxLength", "pattern", "allOf"],
         "boolean" => &["type"],
         "object" => &["type", "properties", "required", "additionalProperties"],
-        "array" => &["type", "items"],
+        "array" => &["type", "items", "minItems", "maxItems"],
         other => {
             return Err(format!(
                 "{module}: type `{name}`: unsupported JSON Schema `type` `{other}`"
@@ -831,7 +831,23 @@ fn convert(
             } else {
                 inner
             };
-            Ok((Type::array(inner), None, refs))
+            // Two equal limits are the length of an `Array<T, N>`. No type states any other
+            // pair, so one is refused.
+            let ty = match (schema.get("minItems"), schema.get("maxItems")) {
+                (None, None) => Type::array(inner),
+                (Some(Json::Num(a)), Some(Json::Num(b)))
+                    if a == b && *a >= 0.0 && a.fract() == 0.0 && *a <= f64::from(u32::MAX) =>
+                {
+                    Type::inline(Intrinsic::ArrayN, inner, *a as usize)
+                }
+                _ => {
+                    return Err(format!(
+                        "{module}: type `{name}`: `minItems` and `maxItems` must be one whole number, \
+                         the length of an `Array<T, N>`"
+                    ));
+                }
+            };
+            Ok((ty, None, refs))
         }
         "object" => {
             // An `additionalProperties` object is a `Map<String, V>`. Vyrn
@@ -1285,6 +1301,41 @@ mod tests {
             decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
         let reemitted = crate::types::json_schema_string(&reimported["User"], &reimported);
         assert_eq!(emitted, reemitted, "schema round-trip must be exact");
+    }
+
+    /// The length of an `Array<T, N>` round-trips through `minItems` and `maxItems`, and a
+    /// pair no type states is refused.
+    #[test]
+    fn a_fixed_arrays_length_round_trips() {
+        let src = "type Grid = { at: Array<Float64, 3>, rows: Array<Array<String, 2>> } \
+                   fn main() -> Int64 { return 0 }";
+        let program = crate::check(src).unwrap();
+        let types: HashMap<String, TypeDecl> = program
+            .type_decls
+            .iter()
+            .map(|t| (t.name.clone(), t.clone()))
+            .collect();
+        let emitted = crate::types::json_schema_string(&types["Grid"], &types);
+        assert!(
+            emitted.contains("\"minItems\":3,\"maxItems\":3"),
+            "{emitted}"
+        );
+        let doc = emitted.replacen("{", "{\"title\":\"Grid\",", 1);
+        let read = |doc: &str| synthesize(doc, Some(&["Grid".to_string()]), "t.json");
+        let again: HashMap<String, TypeDecl> = read(&doc)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name.clone(), t))
+            .collect();
+        assert_eq!(
+            emitted,
+            crate::types::json_schema_string(&again["Grid"], &again)
+        );
+        for other in ["\"maxItems\":4", "\"maxItems\":\"3\""] {
+            let doc = doc.replacen("\"maxItems\":3", other, 1);
+            assert!(read(&doc).unwrap_err().contains("must be one whole number"));
+        }
+        assert!(read(&doc.replacen(",\"maxItems\":3", "", 1)).is_err());
     }
 
     /// A `Map<String, V>` field round-trips through `additionalProperties`.

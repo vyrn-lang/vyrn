@@ -206,8 +206,15 @@ pub fn linked<X: 'static>(
     extra: impl FnOnce(&mut Linker<Guest<X>>) -> wasmtime::Result<()>,
 ) -> Result<InstancePre<Guest<X>>, String> {
     let mut linker = Linker::new(module.engine());
-    link(&mut linker, policy).map_err(|e| e.to_string())?;
-    crate::link(&mut linker).map_err(|e| e.to_string())?;
+    match wide(module) {
+        true => {
+            (link::<X, i64>(&mut linker, policy)).and_then(|()| crate::link::<X, i64>(&mut linker))
+        }
+        false => {
+            (link::<X, i32>(&mut linker, policy)).and_then(|()| crate::link::<X, i32>(&mut linker))
+        }
+    }
+    .map_err(|e| e.to_string())?;
     extra(&mut linker).map_err(|e| e.to_string())?;
     linker
         .define_unknown_imports_as_traps(module)
@@ -318,30 +325,84 @@ fn guest<'a, X>(caller: &'a mut Caller<'_, Guest<X>>) -> (&'a mut [u8], &'a mut 
     (data, &mut g.wasi)
 }
 
-fn rd32(data: &[u8], at: i32) -> Option<u32> {
-    let at = at as usize;
-    Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?))
+/// An address as the guest's memory types it: an `i32`, or an `i64` in a module whose addresses
+/// have 64 bits. What WASI calls a `size_t` has its width too.
+pub trait Address: wasmtime::WasmTy + Into<wasmtime::Val> + Copy + 'static {
+    /// The bytes of one.
+    const BYTES: usize;
+    fn of(n: usize) -> Self;
+    fn at(self) -> usize;
+
+    /// Writes the size `n` at `at`; `None` when it does not fit.
+    fn put(data: &mut [u8], at: usize, n: usize) -> Option<()> {
+        let word = (n as u64).to_le_bytes();
+        (data.get_mut(at..at.checked_add(Self::BYTES)?)?).copy_from_slice(&word[..Self::BYTES]);
+        Some(())
+    }
+
+    /// The size at `at`.
+    fn get(data: &[u8], at: usize) -> Option<usize> {
+        let mut word = [0; 8];
+        word[..Self::BYTES].copy_from_slice(data.get(at..at.checked_add(Self::BYTES)?)?);
+        usize::try_from(u64::from_le_bytes(word)).ok()
+    }
+}
+
+impl Address for i32 {
+    const BYTES: usize = 4;
+    fn of(n: usize) -> i32 {
+        n as u32 as i32
+    }
+    fn at(self) -> usize {
+        self as u32 as usize
+    }
+}
+
+impl Address for i64 {
+    const BYTES: usize = 8;
+    fn of(n: usize) -> i64 {
+        n as i64
+    }
+    fn at(self) -> usize {
+        self as usize
+    }
+}
+
+/// Whether the addresses of `module` have 64 bits: its memory says so.
+pub fn wide(module: &Module) -> bool {
+    (module.imports().map(|i| i.ty()))
+        .chain(module.exports().map(|e| e.ty()))
+        .any(|ty| ty.memory().is_some_and(|m| m.is_64()))
+}
+
+/// The `len` bytes at `at`.
+fn span(data: &[u8], at: usize, len: usize) -> Option<&[u8]> {
+    data.get(at..at.checked_add(len)?)
+}
+
+/// [`span`], to write into.
+fn span_mut(data: &mut [u8], at: usize, len: usize) -> Option<&mut [u8]> {
+    data.get_mut(at..at.checked_add(len)?)
 }
 
 /// Writes `v` little-endian at `at`; `None` when it does not fit.
-pub fn wr32(data: &mut [u8], at: i32, v: u32) -> Option<()> {
-    let at = at as usize;
-    data.get_mut(at..at + 4)?.copy_from_slice(&v.to_le_bytes());
+pub fn wr32(data: &mut [u8], at: usize, v: u32) -> Option<()> {
+    span_mut(data, at, 4)?.copy_from_slice(&v.to_le_bytes());
     Some(())
 }
 
 /// [`wr32`] of a `u64`.
-pub fn wr64(data: &mut [u8], at: i32, v: u64) -> Option<()> {
-    let at = at as usize;
-    data.get_mut(at..at + 8)?.copy_from_slice(&v.to_le_bytes());
+pub fn wr64(data: &mut [u8], at: usize, v: u64) -> Option<()> {
+    span_mut(data, at, 8)?.copy_from_slice(&v.to_le_bytes());
     Some(())
 }
 
-fn iovs(data: &[u8], iovs: i32, n: i32) -> Option<Vec<(usize, usize)>> {
-    (0..n)
+/// The buffers of the `n` transfers at `iovs`: an address and a size each.
+fn iovs<A: Address>(data: &[u8], iovs: A, n: i32) -> Option<Vec<(usize, usize)>> {
+    (0..n as usize)
         .map(|i| {
-            let head = iovs + i * 8;
-            Some((rd32(data, head)? as usize, rd32(data, head + 4)? as usize))
+            let head = iovs.at() + i * 2 * A::BYTES;
+            Some((A::get(data, head)?, A::get(data, head + A::BYTES)?))
         })
         .collect()
 }
@@ -422,11 +483,17 @@ fn os_random(buf: &mut [u8]) -> bool {
 /// The path of `len` bytes at `path`, under the preopen `fd` that shows `root`,
 /// or the errno that refuses it. An empty path names nothing, as POSIX has it and the
 /// native host's calls answer; joined to the root it would name the root.
-fn at_path(data: &[u8], root: &Path, fd: i32, path: i32, len: i32) -> Result<PathBuf, i32> {
+fn at_path(
+    data: &[u8],
+    root: &Path,
+    fd: i32,
+    path: impl Address,
+    len: i32,
+) -> Result<PathBuf, i32> {
     if fd != PREOPEN_FD {
         return Err(BADF);
     }
-    let raw = (data.get(path as usize..(path + len) as usize)).ok_or(BADF)?;
+    let raw = span(data, path.at(), len as usize).ok_or(BADF)?;
     let name = std::str::from_utf8(raw).map_err(|_| NOENT)?;
     if name.is_empty() {
         return Err(NOENT);
@@ -436,20 +503,23 @@ fn at_path(data: &[u8], root: &Path, fd: i32, path: i32, len: i32) -> Result<Pat
 
 /// Links the calls `policy` serves: every `WASI_IMPORTS` call with an ambient
 /// root, and only the ones that read nothing of this process without one.
-fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime::Result<()> {
+fn link<X: 'static, A: Address>(
+    linker: &mut Linker<Guest<X>>,
+    policy: &Policy,
+) -> wasmtime::Result<()> {
     let wasi = "wasi_snapshot_preview1";
 
     linker.func_wrap(
         wasi,
         "fd_write",
-        |mut caller: Caller<'_, Guest<X>>, fd: i32, iov: i32, n: i32, nwritten: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, fd: i32, iov: A, n: i32, nwritten: A| -> i32 {
             let (data, host) = guest(&mut caller);
             let Some(chunks) = iovs(data, iov, n) else {
                 return BADF;
             };
             let mut bytes = Vec::new();
             for (at, len) in chunks {
-                let Some(c) = data.get(at..at + len) else {
+                let Some(c) = span(data, at, len) else {
                     return BADF;
                 };
                 bytes.extend_from_slice(c);
@@ -481,7 +551,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
             if !ok {
                 return IO;
             }
-            match wr32(data, nwritten, bytes.len() as u32) {
+            match A::put(data, nwritten.at(), bytes.len()) {
                 Some(()) => SUCCESS,
                 None => BADF,
             }
@@ -510,7 +580,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "args_sizes_get",
-        |mut caller: Caller<'_, Guest<X>>, count: i32, size: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, count: A, size: A| -> i32 {
             let (data, host) = guest(&mut caller);
             sizes(data, &host.argv, count, size)
         },
@@ -518,7 +588,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "args_get",
-        |mut caller: Caller<'_, Guest<X>>, ptrs: i32, buf: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, ptrs: A, buf: A| -> i32 {
             let (data, host) = guest(&mut caller);
             fill(data, &host.argv, ptrs, buf)
         },
@@ -526,7 +596,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "environ_sizes_get",
-        |mut caller: Caller<'_, Guest<X>>, count: i32, size: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, count: A, size: A| -> i32 {
             let (data, host) = guest(&mut caller);
             sizes(data, &host.environ, count, size)
         },
@@ -534,7 +604,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "environ_get",
-        |mut caller: Caller<'_, Guest<X>>, ptrs: i32, buf: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, ptrs: A, buf: A| -> i32 {
             let (data, host) = guest(&mut caller);
             fill(data, &host.environ, ptrs, buf)
         },
@@ -547,7 +617,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "fd_read",
-        |mut caller: Caller<'_, Guest<X>>, fd: i32, iov: i32, n: i32, nread: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, fd: i32, iov: A, n: i32, nread: A| -> i32 {
             let (data, host) = guest(&mut caller);
             let Some(chunks) = iovs(data, iov, n) else {
                 return BADF;
@@ -555,12 +625,12 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
             // One read into the first buffer with room, as a read syscall does;
             // the guest loops.
             let Some(&(at, len)) = chunks.iter().find(|(_, len)| *len > 0) else {
-                return match wr32(data, nread, 0) {
+                return match A::put(data, nread.at(), 0) {
                     Some(()) => SUCCESS,
                     None => BADF,
                 };
             };
-            let Some(buf) = data.get_mut(at..at + len) else {
+            let Some(buf) = span_mut(data, at, len) else {
                 return BADF;
             };
             let got = if fd == 0 && host.console.is_some() {
@@ -574,7 +644,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                 }
             };
             match got {
-                Ok(k) => match wr32(data, nread, k as u32) {
+                Ok(k) => match A::put(data, nread.at(), k) {
                     Some(()) => SUCCESS,
                     None => BADF,
                 },
@@ -588,10 +658,10 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
         "fd_readdir",
         |mut caller: Caller<'_, Guest<X>>,
          fd: i32,
-         buf: i32,
+         buf: A,
          buf_len: i32,
          cookie: i64,
-         bufused: i32|
+         bufused: A|
          -> i32 {
             let (data, host) = guest(&mut caller);
             let Some(listed) = host.dirs.get(&fd) else {
@@ -614,11 +684,11 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                 }
             }
             bytes.truncate(buf_len as usize);
-            let Some(slot) = data.get_mut(buf as usize..buf as usize + bytes.len()) else {
+            let Some(slot) = span_mut(data, buf.at(), bytes.len()) else {
                 return BADF;
             };
             slot.copy_from_slice(&bytes);
-            match wr32(data, bufused, bytes.len() as u32) {
+            match A::put(data, bufused.at(), bytes.len()) {
                 Some(()) => SUCCESS,
                 None => BADF,
             }
@@ -646,13 +716,13 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
         move |mut caller: Caller<'_, Guest<X>>,
               dirfd: i32,
               _dirflags: i32,
-              path: i32,
+              path: A,
               path_len: i32,
               oflags: i32,
               rights: i64,
               _rights_inheriting: i64,
               fdflags: i32,
-              out: i32|
+              out: A|
               -> i32 {
             let (data, host) = guest(&mut caller);
             let full = match at_path(data, &open_root, dirfd, path, path_len) {
@@ -678,7 +748,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                 let fd = host.next_fd;
                 host.next_fd += 1;
                 host.dirs.insert(fd, listed);
-                return match wr32(data, out, fd as u32) {
+                return match wr32(data, out.at(), fd as u32) {
                     Some(()) => SUCCESS,
                     None => BADF,
                 };
@@ -703,7 +773,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                     let fd = host.next_fd;
                     host.next_fd += 1;
                     host.files.insert(fd, f);
-                    match wr32(data, out, fd as u32) {
+                    match wr32(data, out.at(), fd as u32) {
                         Some(()) => SUCCESS,
                         None => BADF,
                     }
@@ -719,10 +789,10 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
         "path_rename",
         move |mut caller: Caller<'_, Guest<X>>,
               old_fd: i32,
-              old: i32,
+              old: A,
               old_len: i32,
               new_fd: i32,
-              new: i32,
+              new: A,
               new_len: i32|
               -> i32 {
             let (data, _) = guest(&mut caller);
@@ -751,7 +821,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
         linker.func_wrap(
             wasi,
             name,
-            move |mut caller: Caller<'_, Guest<X>>, fd: i32, path: i32, len: i32| -> i32 {
+            move |mut caller: Caller<'_, Guest<X>>, fd: i32, path: A, len: i32| -> i32 {
                 let (data, _) = guest(&mut caller);
                 match at_path(data, &root, fd, path, len).map(|p| call(&p)) {
                     Ok(Ok(())) => SUCCESS,
@@ -769,9 +839,9 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
         move |mut caller: Caller<'_, Guest<X>>,
               fd: i32,
               flags: i32,
-              path: i32,
+              path: A,
               len: i32,
-              out: i32|
+              out: A|
               -> i32 {
             let (data, _) = guest(&mut caller);
             let full = match at_path(data, &stat_root, fd, path, len) {
@@ -805,7 +875,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                 0,
             ];
             for (i, w) in words.into_iter().enumerate() {
-                if wr64(data, out + i as i32 * 8, w).is_none() {
+                if wr64(data, out.at() + i * 8, w).is_none() {
                     return BADF;
                 }
             }
@@ -816,13 +886,16 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "fd_prestat_get",
-        |mut caller: Caller<'_, Guest<X>>, fd: i32, buf: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, fd: i32, buf: A| -> i32 {
             if fd != PREOPEN_FD {
                 return BADF;
             }
             let (data, _) = guest(&mut caller);
-            // prestat { tag: u8 = dir, pr_name_len: u32 }; the name is `.`.
-            match (wr32(data, buf, 0), wr32(data, buf + 4, 1)) {
+            // prestat { tag: u8 = dir, pr_name_len: size_t }; the name is `.`.
+            match (
+                A::put(data, buf.at(), 0),
+                A::put(data, buf.at() + A::BYTES, 1),
+            ) {
                 (Some(()), Some(())) => SUCCESS,
                 _ => BADF,
             }
@@ -832,7 +905,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "clock_time_get",
-        |mut caller: Caller<'_, Guest<X>>, id: i32, _precision: i64, out: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, id: i32, _precision: i64, out: A| -> i32 {
             let (data, host) = guest(&mut caller);
             let nanos = match id {
                 // realtime
@@ -843,7 +916,7 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
                 // monotonic, process_cputime, thread_cputime: one steady clock
                 _ => host.started.elapsed().as_nanos() as u64,
             };
-            match wr64(data, out, nanos) {
+            match wr64(data, out.at(), nanos) {
                 Some(()) => SUCCESS,
                 None => BADF,
             }
@@ -853,9 +926,9 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
     linker.func_wrap(
         wasi,
         "random_get",
-        |mut caller: Caller<'_, Guest<X>>, buf: i32, len: i32| -> i32 {
+        |mut caller: Caller<'_, Guest<X>>, buf: A, len: i32| -> i32 {
             let (data, _) = guest(&mut caller);
-            let Some(slot) = data.get_mut(buf as usize..(buf + len) as usize) else {
+            let Some(slot) = span_mut(data, buf.at(), len as usize) else {
                 return BADF;
             };
             if os_random(slot) {
@@ -870,11 +943,11 @@ fn link<X: 'static>(linker: &mut Linker<Guest<X>>, policy: &Policy) -> wasmtime:
 
 /// Answers `args_sizes_get` and `environ_sizes_get`: the string count, and
 /// their bytes with terminators.
-fn sizes(data: &mut [u8], strings: &[Vec<u8>], count: i32, size: i32) -> i32 {
+fn sizes<A: Address>(data: &mut [u8], strings: &[Vec<u8>], count: A, size: A) -> i32 {
     let bytes: usize = strings.iter().map(Vec::len).sum();
     match (
-        wr32(data, count, strings.len() as u32),
-        wr32(data, size, bytes as u32),
+        A::put(data, count.at(), strings.len()),
+        A::put(data, size.at(), bytes),
     ) {
         (Some(()), Some(())) => SUCCESS,
         _ => BADF,
@@ -883,17 +956,17 @@ fn sizes(data: &mut [u8], strings: &[Vec<u8>], count: i32, size: i32) -> i32 {
 
 /// Answers `args_get` and `environ_get`: the strings end to end at `buf`, and
 /// a pointer to each at `ptrs`.
-fn fill(data: &mut [u8], strings: &[Vec<u8>], ptrs: i32, buf: i32) -> i32 {
-    let mut at = buf;
+fn fill<A: Address>(data: &mut [u8], strings: &[Vec<u8>], ptrs: A, buf: A) -> i32 {
+    let mut at = buf.at();
     for (i, s) in strings.iter().enumerate() {
-        let Some(slot) = data.get_mut(at as usize..at as usize + s.len()) else {
+        let Some(slot) = span_mut(data, at, s.len()) else {
             return BADF;
         };
         slot.copy_from_slice(s);
-        if wr32(data, ptrs + i as i32 * 4, at as u32).is_none() {
+        if A::put(data, ptrs.at() + i * A::BYTES, at).is_none() {
             return BADF;
         }
-        at += s.len() as i32;
+        at += s.len();
     }
     SUCCESS
 }
@@ -903,12 +976,13 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use vyrn_codegen::wasm::ValType;
+    use vyrn_frontend::loader::RtWord;
 
-    /// The calls `policy` links, with their signatures.
-    fn linked(policy: &Policy) -> BTreeMap<String, (Vec<ValType>, Vec<ValType>)> {
+    /// The calls `policy` links for a module whose addresses are `A`, with their signatures.
+    fn linked<A: Address>(policy: &Policy) -> BTreeMap<String, (Vec<ValType>, Vec<ValType>)> {
         let engine = wasmtime::Engine::default();
         let mut linker = Linker::new(&engine);
-        link(&mut linker, policy).expect("link");
+        link::<(), A>(&mut linker, policy).expect("link");
         let guest = Guest {
             wasi: Wasi::new(policy, &[]),
             gen: GenState::default(),
@@ -936,11 +1010,23 @@ mod tests {
             .collect()
     }
 
-    fn declared(only: Option<&[&str]>) -> BTreeMap<String, (Vec<ValType>, Vec<ValType>)> {
+    fn declared(
+        only: Option<&[&str]>,
+        address: ValType,
+    ) -> BTreeMap<String, (Vec<ValType>, Vec<ValType>)> {
+        let types = |words: &[RtWord]| -> Vec<ValType> {
+            (words.iter())
+                .map(|w| match w {
+                    RtWord::I32 => ValType::I32,
+                    RtWord::I64 => ValType::I64,
+                    RtWord::Addr => address,
+                })
+                .collect()
+        };
         vyrn_codegen::WASI_IMPORTS
             .iter()
             .filter(|(n, _, _)| only.is_none_or(|o| o.contains(n)))
-            .map(|(n, p, r)| (n.to_string(), (p.to_vec(), r.to_vec())))
+            .map(|(n, p, r)| (n.to_string(), (types(p), types(r))))
             .collect()
     }
 
@@ -958,7 +1044,8 @@ mod tests {
             log_opens: false,
             console: None,
         };
-        assert_eq!(linked(&program), declared(None));
+        assert_eq!(linked::<i32>(&program), declared(None, ValType::I32));
+        assert_eq!(linked::<i64>(&program), declared(None, ValType::I64));
     }
 
     /// A generator's calls read nothing of this process. A call added to the
@@ -975,7 +1062,9 @@ mod tests {
             "environ_sizes_get",
             "environ_get",
         ];
-        assert_eq!(linked(&Policy::generator(7)), declared(Some(gen)));
+        let policy = Policy::generator(7);
+        assert_eq!(linked::<i32>(&policy), declared(Some(gen), ValType::I32));
+        assert_eq!(linked::<i64>(&policy), declared(Some(gen), ValType::I64));
     }
 
     #[test]

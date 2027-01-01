@@ -435,3 +435,46 @@ fn parsefloat_is_bit_identical_to_rusts_own_parser() {
         bad.join("\n")
     );
 }
+
+/// A program links the float formatter only where a module writes a float type
+/// or literal, so each program here prints a float it writes neither of: one
+/// from a library, one from the formatter's own module, one of each width.
+#[test]
+fn a_float_no_program_text_names_still_prints() {
+    let cases = [
+        ("pi", "std/math", "print(pi())", "3.141592653589793"),
+        (
+            "parseFloat64Range",
+            "std/num",
+            r#"if let Some(x) = parseFloat64Range("2.5", 0, 3) { print("\{x}") }"#,
+            "2.5",
+        ),
+        (
+            "float64FromBits",
+            "std/num",
+            "print(float64FromBits(4609434218613702656))",
+            "1.5",
+        ),
+        (
+            "float32FromBits",
+            "std/num",
+            "print(float32FromBits(1069547520))",
+            "1.5",
+        ),
+    ];
+    let dir = common::scratch("unwritten-float");
+    for (name, from, each, want) in cases {
+        let src = format!(
+            "import {{ {name} }} from \"{from}\"\nimport {{ print }} from \"std/io\"\n\
+             fn main() -> Int64 {{\n    {each}\n    return 0\n}}\n"
+        );
+        std::fs::write(dir.join("p.vyrn"), &src).unwrap();
+        let out = (vyrn().args(["run", "p.vyrn"]).current_dir(&dir).output()).expect("vyrn run");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim_end(),
+            want,
+            "{name}: {err}"
+        );
+    }
+}

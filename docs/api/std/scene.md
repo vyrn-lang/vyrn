@@ -152,6 +152,23 @@ type Triangle = { a: Int64, b: Int64, c: Int64 }
 
 The numbers of the three corners of a triangle in its patch, against the clock.
 
+## Shader
+
+```vyrn
+type Shader = {  }
+```
+
+The code that a GPU runs to draw. It rounds a `Float32` in its own way.
+
+## Shader.runs
+
+```vyrn
+fn Shader.runs<A>(f: A effects trap) -> Bool
+```
+
+Whether a shader may be `f` or call it: `where Shader.runs(f)` after the result type of `f` says so
+to its readers, and the compiler refuses a change that breaks it.
+
 ## DrawStyle
 
 ```vyrn
@@ -284,7 +301,7 @@ a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
 ## Renderer.pipeline
 
 ```vyrn
-fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
@@ -292,7 +309,7 @@ Makes a pipeline, which takes the driver some milliseconds, up to about 100, so 
 ## Renderer.patches
 
 ```vyrn
-fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline that draws patches, small meshes whose triangles share corners. `size` says how

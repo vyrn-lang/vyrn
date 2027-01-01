@@ -4,7 +4,7 @@
 /// target runs them on it:
 ///
 /// ```vyrn
-/// for line in integerKernels(dev) { print(line) }
+/// for line in await integerKernels(dev) { print(line) }
 /// ```
 
 import { Kernels } from "std/kernels"
@@ -311,7 +311,7 @@ fn list<T>(n: Int64, f: fn(Int64) -> T) -> Array<T> {
 
 /// Adds to `wrong` the first lane of `f` whose result on `dev` is not the CPU's.
 fn compare<T: Eq, D: Kernels>(dev: D, name: String, wrong: modify Array<String>, f: fn(Int64) -> T effects trap) {
-    let got = dev.fill(runs(), f)
+    let got = await dev.fill(runs(), f)
     for i in 0..runs() {
         if i >= got.length || got[i] != f(i) {
             wrong.push("\{name}, lane \{i}")
@@ -327,7 +327,7 @@ fn bits(x: Float32) -> UInt32 {
 
 /// [`compare`] for a kernel that makes a `Float32`.
 fn compareFloats<D: Kernels>(dev: D, name: String, wrong: modify Array<String>, f: fn(Int64) -> Float32 effects trap) {
-    let got = dev.fill(runs(), f)
+    let got = await dev.fill(runs(), f)
     for i in 0..runs() {
         if i >= got.length || bits(got[i]) != bits(f(i)) {
             wrong.push("\{name}, lane \{i}")
@@ -369,21 +369,21 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         let i32 = Int32(input(turn + 2, 32))
         let a64 = input(turn, 64)
         let i64 = input(turn + 2, 64)
-        compare(dev, "mix8", wrong, i -> mix8(a8, i8 + Int8(i)))
-        compare(dev, "mixU8", wrong, i -> mixU8(UInt8(a8), UInt8(i8) + UInt8(i)))
-        compare(dev, "mix16", wrong, i -> mix16(a16, i16 + Int16(i)))
-        compare(dev, "mixU16", wrong, i -> mixU16(UInt16(a16), UInt16(i16) + UInt16(i)))
-        compare(dev, "mix32", wrong, i -> mix32(a32, i32 + Int32(i)))
-        compare(dev, "mixU32", wrong, i -> mixU32(UInt32(a32), UInt32(i32) + UInt32(i)))
-        compare(dev, "mix64", wrong, i -> mix64(a64, i64 + i))
-        compare(dev, "mixU64", wrong, i -> mixU64(UInt64(a64), UInt64(i64) + UInt64(i)))
-        compare(dev, "quotient", wrong, i -> quotient(a64, i64 + i))
-        compare(dev, "quotientU", wrong, i -> quotientU(UInt32(a32), UInt32(i32) + UInt32(i)))
-        compare(dev, "quotient8", wrong, i -> quotient8(a8, i8 + Int8(i)))
-        compare(dev, "above", wrong, i -> above(UInt32(a32), i32 + Int32(i)))
+        await compare(dev, "mix8", wrong, i -> mix8(a8, i8 + Int8(i)))
+        await compare(dev, "mixU8", wrong, i -> mixU8(UInt8(a8), UInt8(i8) + UInt8(i)))
+        await compare(dev, "mix16", wrong, i -> mix16(a16, i16 + Int16(i)))
+        await compare(dev, "mixU16", wrong, i -> mixU16(UInt16(a16), UInt16(i16) + UInt16(i)))
+        await compare(dev, "mix32", wrong, i -> mix32(a32, i32 + Int32(i)))
+        await compare(dev, "mixU32", wrong, i -> mixU32(UInt32(a32), UInt32(i32) + UInt32(i)))
+        await compare(dev, "mix64", wrong, i -> mix64(a64, i64 + i))
+        await compare(dev, "mixU64", wrong, i -> mixU64(UInt64(a64), UInt64(i64) + UInt64(i)))
+        await compare(dev, "quotient", wrong, i -> quotient(a64, i64 + i))
+        await compare(dev, "quotientU", wrong, i -> quotientU(UInt32(a32), UInt32(i32) + UInt32(i)))
+        await compare(dev, "quotient8", wrong, i -> quotient8(a8, i8 + Int8(i)))
+        await compare(dev, "above", wrong, i -> above(UInt32(a32), i32 + Int32(i)))
 
-        compare(dev, "exchanged", wrong, i -> exchanged(a32, i32 + Int32(i)))
-        compare(dev, "twice", wrong, i -> twice(a32, i32 + Int32(i)))
+        await compare(dev, "exchanged", wrong, i -> exchanged(a32, i32 + Int32(i)))
+        await compare(dev, "twice", wrong, i -> twice(a32, i32 + Int32(i)))
 
         let n = size(turn)
         let bytes = list(n, i -> Int8(input(i, 8)))
@@ -393,20 +393,20 @@ export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
         let flags = list(n, i -> i % 3 == 0)
         let h = UInt16(input(turn + 2, 16))
         let first = turn * 7 - 14
-        compare(dev, "convert", wrong, i -> convert(bytes, first + i))
-        compare(dev, "find", wrong, i -> find(halves, h + UInt16(i)))
-        compare(dev, "hashAt", wrong, i -> hashAt(words, a64, first + i))
-        compare(dev, "remainder", wrong, i -> remainder(words, i32 + Int32(i)))
-        compare(dev, "differs", wrong, i -> differs(words, others, i32 + Int32(i)))
-        compare(dev, "holds", wrong, i -> holds(flags, turn < 3, first + i))
-        compare(dev, "guarded", wrong, i -> guarded(words, turn > 9, i))
+        await compare(dev, "convert", wrong, i -> convert(bytes, first + i))
+        await compare(dev, "find", wrong, i -> find(halves, h + UInt16(i)))
+        await compare(dev, "hashAt", wrong, i -> hashAt(words, a64, first + i))
+        await compare(dev, "remainder", wrong, i -> remainder(words, i32 + Int32(i)))
+        await compare(dev, "differs", wrong, i -> differs(words, others, i32 + Int32(i)))
+        await compare(dev, "holds", wrong, i -> holds(flags, turn < 3, first + i))
+        await compare(dev, "guarded", wrong, i -> guarded(words, turn > 9, i))
         let w = Window { on: turn % 2 == 0, by: a32, xs: words.copy(), low: list(n, i -> UInt8(i * 3)), start: turn }
-        compare(dev, "seen", wrong, i -> seen(w, i))
+        await compare(dev, "seen", wrong, i -> seen(w, i))
         let shapes = list(runs(), i -> shape(i + a64))
-        compare(dev, "shape", wrong, i -> shape(i + a64))
-        compare(dev, "turned", wrong, i -> turned(shapes[i], i64))
+        await compare(dev, "shape", wrong, i -> shape(i + a64))
+        await compare(dev, "turned", wrong, i -> turned(shapes[i], i64))
     }
-    loops(dev, wrong)
+    await loops(dev, wrong)
     return wrong
 }
 
@@ -420,16 +420,16 @@ export fn floatKernels<D: Kernels>(dev: D) -> Array<String> {
         let xs = list(size(turn), i -> float(i))
         let first = turn * 7 - 14
         let far = Int32(input(turn + 2, 32))
-        compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, far + Int32(i)))
-        compareFloats(dev, "around", wrong, i -> around(a, b, first + i))
-        compareFloats(dev, "pick", wrong, i -> pick(xs, first + i))
-        compareFloats(dev, "unsigned", wrong, i -> unsigned(a, UInt64(input(turn + 2, 64)) + UInt64(i)))
-        compareFloats(dev, "largest", wrong, i -> largest(xs, far + Int32(i)))
-        compare(dev, "ordered", wrong, i -> ordered(xs, a, first + i))
-        compare(dev, "escape", wrong, i -> escape(a, far + Int32(i)))
+        await compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, far + Int32(i)))
+        await compareFloats(dev, "around", wrong, i -> around(a, b, first + i))
+        await compareFloats(dev, "pick", wrong, i -> pick(xs, first + i))
+        await compareFloats(dev, "unsigned", wrong, i -> unsigned(a, UInt64(input(turn + 2, 64)) + UInt64(i)))
+        await compareFloats(dev, "largest", wrong, i -> largest(xs, far + Int32(i)))
+        await compare(dev, "ordered", wrong, i -> ordered(xs, a, first + i))
+        await compare(dev, "escape", wrong, i -> escape(a, far + Int32(i)))
         // Each exponent, with the least, the largest and a middle fraction, and both signs.
         let word = UInt32(turn % 3 * 4194303 + turn % 2 * 2147483648 + turn / 3 * 838860800)
-        compare(dev, "cut", wrong, i -> cut(float32FromBits(word + UInt32(i * 8388608))))
+        await compare(dev, "cut", wrong, i -> cut(float32FromBits(word + UInt32(i * 8388608))))
     }
     return wrong
 }
@@ -442,10 +442,10 @@ export fn subnormalKernels<D: Kernels>(dev: D) -> Array<String> {
     for turn in 0..4 {
         let a = small(turn)
         let b = small(turn + 1)
-        compareFloats(dev, "around", wrong, i -> around(a, b, i))
-        compareFloats(dev, "pick", wrong, i -> pick(xs, i))
-        compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, 0))
-        compare(dev, "ordered", wrong, i -> ordered(xs, a, i))
+        await compareFloats(dev, "around", wrong, i -> around(a, b, i))
+        await compareFloats(dev, "pick", wrong, i -> pick(xs, i))
+        await compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, 0))
+        await compare(dev, "ordered", wrong, i -> ordered(xs, a, i))
     }
     return wrong
 }
@@ -467,7 +467,7 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     let mut words = list(n, i -> UInt32(i))
     let mut longs = list(n, i -> i)
     let mut flags = list(n, i -> false)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         if i % 3 != 0 { bytes[i] = UInt8(i * 7) }
         halves[i] = halves[i] * Int16(i)
         words[i] = words[i] ^ 0xffff0000
@@ -481,7 +481,7 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     differ("a store of Bool", wrong, flags, list(n, i -> i % 2 == 1))
 
     let mut shapes = list(n, i -> shape(i))
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         if i % 4 == 0 { shapes[i] = turned(shapes[i], i) } else { shapes[i].inner.low ^= 255 }
         shapes[i].tag -= 9
     }
@@ -499,7 +499,7 @@ fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
     let mut or64 = list(3, i -> 0)
     let mut and16 = list(3, i -> UInt16(65535))
     let mut xor32 = 5
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         sum8[i % 4] += UInt8(i)
         sum16[i % 3] += Int16(i)
         sum32[i % 3] -= Int32(i)

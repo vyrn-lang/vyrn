@@ -7,6 +7,7 @@ pub mod ast;
 pub mod attempt;
 pub mod audience;
 pub mod bodies;
+pub mod chains;
 pub mod checker;
 pub mod classes;
 pub mod classify;

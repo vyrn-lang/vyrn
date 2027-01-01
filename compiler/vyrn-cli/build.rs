@@ -14,6 +14,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+include!("src/syslibs.rs");
+
 /// The oldest macOS a native binary runs on. The library's prebuilt
 /// `compiler_builtins` objects are built for rustc's minimum, 11.0 on
 /// aarch64-apple-darwin and 10.12 on x86_64, so a lower value would link
@@ -89,6 +91,7 @@ fn main() {
     }
     // Names the cache entries, so a changed library, header or bundle names other ones.
     println!("cargo:rustc-env=VYRN_TLS_KEY={key:016x}");
+    ready_hosts(&lib, Path::new(&include), &pem);
 }
 
 /// Compiles the C that `vyrn run` uses too, each from the text a native program's build
@@ -112,6 +115,154 @@ fn built_in_library() {
     cc::Build::new()
         .file(from.join("gpu.c"))
         .compile("vyrn_gpu");
+}
+
+/// Builds the host that `vyrn build --quick` puts a program behind (`vyrn_x64::program`),
+/// from the texts a native program's build compiles. A second
+/// host also holds what few programs use and is large: TLS, with the library
+/// `tls`, its header in `include` and the roots `pem`, and the library of `std/gpu`. On a
+/// machine `vyrn-x64` writes no program for, the files are empty.
+fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
+    let host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vyrn-codegen/src");
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vyrn-x64/src");
+    let read = |from: &Path, part: &str| {
+        let part = from.join(part);
+        println!("cargo:rerun-if-changed={}", part.display());
+        std::fs::read_to_string(&part).expect("read a part of the host")
+    };
+    let mark = "/* @VYRN_W2C_HEADER@ */";
+    let main = read(&host, "wasi_host.c");
+    assert!(
+        main.contains(mark),
+        "wasi_host.c has no place for a program"
+    );
+    let main = main.replace(mark, &read(&own.join("host"), "program.h"));
+    let target = |of: &str| std::env::var(format!("CARGO_CFG_TARGET_{of}")).unwrap_or_default();
+    let names = read(&own.join("host"), "names.h");
+    let gpu = read(&own.join("host"), "gpu.h");
+    let ops = read(&host, "wasi_ops.h");
+    let process = ["process.h", "process.c", "wasi_process.c"].map(|p| read(&host, p));
+    let texts = [
+        // A Windows executable names none of its functions, so a table names them.
+        (
+            "host",
+            if target("OS") == "windows" {
+                main + &gpu + &names
+            } else {
+                main + &gpu
+            },
+        ),
+        ("ops", ops.clone() + &read(&host, "wasi_ops.c")),
+        ("tls", ops.clone() + &read(&host, "wasi_tls.c")),
+        ("foreign", ops.clone() + &read(&host, "wasi_foreign.c")),
+        ("socket", ops.clone() + &read(&host, "wasi_socket.c")),
+        ("process", ops + &process.concat()),
+        ("memory", read(&own, "memory.c")),
+        ("runtime", read(&own.join("host"), "runtime.c")),
+    ];
+    for part in ["wasm-rt.h", "wasm-rt-impl.h"] {
+        read(&own.join("host"), part);
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let compiler = match (target("OS").as_str(), target("ARCH").as_str()) {
+        ("linux", "x86_64" | "aarch64") => {
+            let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+            Some((
+                cc.to_command(),
+                &["-fPIE", "-pie", "-pthread", "-Wl,--strip-debug"][..],
+            ))
+        }
+        // The names of its functions stay, since a program behind it calls them by these.
+        ("macos", "x86_64" | "aarch64") => {
+            let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+            const LOWEST: &str = concat!("-mmacosx-version-min=", "11.0");
+            Some((cc.to_command(), &["-pthread", LOWEST][..]))
+        }
+        // The texts are written for clang, and `cc` finds Microsoft's compiler.
+        ("windows", "x86_64" | "aarch64") => {
+            let clang = clang();
+            if clang.is_none() {
+                println!("cargo:warning=found no clang, so `vyrn build --quick` will need one");
+            }
+            clang.map(|exe| {
+                let mut c = Command::new(exe);
+                c.arg("-O2");
+                (c, &["-lbcrypt", "-lws2_32", "-Wl,/Brepro"][..])
+            })
+        }
+        _ => None,
+    };
+    for (name, text) in &texts {
+        std::fs::write(out.join(format!("ready-{name}.c")), text).expect("write a part");
+    }
+    let roots = out.join("ready-roots.c");
+    std::fs::write(
+        &roots,
+        roots_c(&std::fs::read(pem).expect("read the roots")),
+    )
+    .expect("write the roots");
+    let gpu = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/c");
+    for full in [false, true] {
+        let name = if full { "full" } else { "host" };
+        let to = out.join(format!("ready-{name}.exe"));
+        println!(
+            "cargo:rustc-env=VYRN_READY_{}={}",
+            name.to_uppercase(),
+            to.display()
+        );
+        // The library is built for the machine that builds.
+        let foreign = full && std::env::var("HOST") != std::env::var("TARGET");
+        let Some((first, flags)) = compiler.as_ref().filter(|_| !foreign) else {
+            std::fs::write(&to, "").expect("write no host");
+            continue;
+        };
+        let mut c = Command::new(first.get_program());
+        c.args(first.get_args());
+        c.envs(first.get_envs().filter_map(|(k, v)| Some((k, v?))));
+        c.arg("-I").arg(own.join("host"));
+        c.args(
+            texts
+                .iter()
+                .filter(|(name, _)| full || !["tls", "foreign"].contains(name))
+                .map(|(name, _)| out.join(format!("ready-{name}.c"))),
+        );
+        if full {
+            c.arg("-DVYRN_FULL").arg("-I").arg(include);
+            c.arg("-I").arg(&gpu).arg(gpu.join("gpu.c"));
+            c.arg(&roots).arg(tls).args(TLS_SYSTEM_LIBS);
+        }
+        let built = c.args(*flags).arg("-o").arg(&to).status();
+        let built = built.expect("run the C compiler").success();
+        if full && !built {
+            // clang then builds the programs that need this host.
+            println!("cargo:warning=could not build the host with TLS and the GPU library");
+            std::fs::write(&to, "").expect("write no host");
+            continue;
+        }
+        assert!(built, "the C compiler could not build the host");
+    }
+}
+
+/// The roots as C, by the names `wasi_tls.c` reads.
+fn roots_c(pem: &[u8]) -> String {
+    let bytes: Vec<String> = pem.iter().map(u8::to_string).collect();
+    format!(
+        "#include <stddef.h>\nconst size_t vyrn_roots_pem_len = {};\n\
+         const unsigned char vyrn_roots_pem[] = {{{}}};\n",
+        pem.len(),
+        bytes.join(",")
+    )
+}
+
+/// The clang of a Windows machine, looked for where `vyrn build` looks for it.
+fn clang() -> Option<PathBuf> {
+    println!("cargo:rerun-if-env-changed=CLANG");
+    let named = std::env::var_os("CLANG").map(PathBuf::from);
+    let installed = PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe");
+    named
+        .into_iter()
+        .chain([PathBuf::from("clang"), installed])
+        .find(|exe| Command::new(exe).arg("--version").output().is_ok())
 }
 
 fn shared_host(name: &str, parts: &[&str]) {

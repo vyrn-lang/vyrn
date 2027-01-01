@@ -172,26 +172,16 @@ fn diffChildren(path: modify Array<Int64>, old: Array<Html>, new: Array<Html>, o
     }
 }
 
-/// `n` copies of `v`.
-fn filled(n: Int64, v: Int64) -> Array<Int64> {
-    let mut out: Array<Int64> = []
-    out.reserve(n)
-    while out.length < n {
-        out.push(v)
-    }
-    return out
-}
-
 /// For each new child in `head..newEnd`, the old child in `head..oldEnd` it
 /// pairs with, or -1.
 fn pairMiddle(old: Array<Html>, new: Array<Html>, head: Int64, oldEnd: Int64, newEnd: Int64) -> Array<Int64> {
     if oldEnd == head {
-        return filled(newEnd - head, -1)
+        return Array.filled(newEnd - head, -1)
     }
     // The first old child left of each key, and after each the next of its key.
     let mut first: Map<String, Int64> = [:]
     let mut firstBare = -1
-    let mut next = filled(oldEnd - head, -1)
+    let mut next = Array.filled(oldEnd - head, -1)
     let mut o = oldEnd - 1
     while o >= head {
         match htmlKey(old[o]) {
@@ -240,7 +230,7 @@ fn placeMiddle(path: Array<Int64>, new: Array<Html>, head: Int64, oldEnd: Int64,
     // Slot 0 is the place before every old child, slot s the place of old child
     // `head + s - 1`. `live` counts the DOM children in each slot, as a Fenwick
     // tree, so `head + upTo(live, s)` is the index just past slot s.
-    let mut live = filled(oldEnd - head + 1, 0)
+    let mut live = Array.filled(oldEnd - head + 1, 0)
     for from in pairs {
         if from >= 0 {
             shift(live, from - head + 1, 1)

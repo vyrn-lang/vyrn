@@ -1,0 +1,18 @@
+import { Gpu } from "std/gpu"
+import { Kernels } from "std/kernels"
+
+let mut heights: Array<Int64> = [1, 2, 3]
+
+fn raise(gpu: Gpu, xs: modify Array<Int64>) {
+    await parallel i in gpu.lanes(xs.length) {
+        xs[i] += i
+    }
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else {
+        return 1
+    }
+    await raise(gpu, heights)
+    return 0
+}

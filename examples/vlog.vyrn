@@ -46,23 +46,14 @@ type Level = Trace | Debug | Info | Warn | Error
 type Decoded = { ok: Bool, line: LogLine, err: String }
 
 fn parseLevel(s: String) -> Option<Level> {
-    let x = s.toLower()
-    if x == "trace" {
-        return Some(Trace)
+    return match s.toLower() {
+        "trace" => Some(Trace),
+        "debug" => Some(Debug),
+        "info" => Some(Info),
+        "warn" => Some(Warn),
+        "error" => Some(Error),
+        _ => None,
     }
-    if x == "debug" {
-        return Some(Debug)
-    }
-    if x == "info" {
-        return Some(Info)
-    }
-    if x == "warn" {
-        return Some(Warn)
-    }
-    if x == "error" {
-        return Some(Error)
-    }
-    return None
 }
 
 fn levelName(l: Level) -> String {
@@ -323,23 +314,17 @@ fn run(a: Vlog) -> Int64 {
     }
 
     let cmd = a.command[0]
-    if cmd == "count" {
-        return cmdCount(recs)
+    match cmd {
+        "count" => { return cmdCount(recs) }
+        "fmt" => { return cmdFmt(recs) }
+        "stats" => { return cmdStats(recs) }
+        "filter" => { return cmdFilter(recs, a) }
+        "tail" => { return cmdTail(recs, a.lines ?? 10) }
+        _ => {
+            log.error("unknown subcommand `\{cmd}`")
+            return 2
+        }
     }
-    if cmd == "fmt" {
-        return cmdFmt(recs)
-    }
-    if cmd == "stats" {
-        return cmdStats(recs)
-    }
-    if cmd == "filter" {
-        return cmdFilter(recs, a)
-    }
-    if cmd == "tail" {
-        return cmdTail(recs, a.lines ?? 10)
-    }
-    log.error("unknown subcommand `\{cmd}`")
-    return 2
 }
 
 fn main() -> Int64 {

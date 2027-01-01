@@ -35,7 +35,7 @@ if [ "$command" = run ]; then
     set -- --archive-file "$VYRN_TESTS/tests.tar.zst" --extract-to . --extract-overwrite \
       --workspace-remap . "$@"
   elif [ "$profile" = release ]; then
-    set -- --release -p vyrn-cli -p vyrn-codegen "$@"
+    set -- --release -p vyrn-cli -p vyrn-codegen -p vyrn-x64 "$@"
   else
     set -- --workspace "$@"
   fi

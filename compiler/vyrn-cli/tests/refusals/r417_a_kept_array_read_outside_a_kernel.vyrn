@@ -1,0 +1,8 @@
+// The elements may be on the device alone, and only a call that waits brings them back.
+
+import { Cpu, Kernels } from "std/kernels"
+
+fn main() -> Int64 {
+    let squares = Cpu.threads().keep(4, i -> i * i)
+    return squares[2]
+}

@@ -134,6 +134,10 @@ pub fn is_panic(name: &str) -> bool {
     name == "panic" || name == PANIC_AT
 }
 
+/// A map from nodes. Every pass asks one at every node, so it hashes quickly.
+pub type NodeMap<V> = crate::hash::QuickMap<NodeId, V>;
+pub type NodeSet = std::collections::HashSet<NodeId, crate::hash::Quickly>;
+
 /// Names one syntax node for the side tables that passes key by node.
 ///
 /// An id is the node's unit and its index in that unit. [`Program::number`]
@@ -571,6 +575,9 @@ pub struct Program {
     /// Each protocol this module's own parse wrote in an `any P`, as it spelled
     /// it; a link keeps none.
     pub anys: std::collections::BTreeSet<String>,
+    /// The name of each intrinsic type and float type this module's own parse wrote, a map
+    /// literal's `Map` included; a link keeps none.
+    pub heads: std::collections::BTreeSet<&'static str>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
@@ -1019,10 +1026,25 @@ pub fn short_name(f: &str, n: usize) -> String {
     format!("{f}@{n}")
 }
 
-/// The function whose defaults `name` passes, where [`short_name`] made it.
+/// The function that answers what the `where` clause of `f` claims of `f` itself. The parser
+/// declares it beside `f`, and nothing calls it: a build settles it.
+pub fn claim_name(f: &str) -> String {
+    format!("{f}@{CLAIM}")
+}
+
+const CLAIM: &str = "where";
+
+/// The function whose clause `name` answers, where [`claim_name`] made it.
+pub fn claimed(name: &str) -> Option<&str> {
+    let (f, of) = name.rsplit_once('@')?;
+    (!f.is_empty() && of == CLAIM).then_some(f)
+}
+
+/// The function whose defaults `name` passes or whose clause it answers, where [`short_name`]
+/// or [`claim_name`] made it.
 pub fn full_name(name: &str) -> Option<&str> {
     let (f, n) = name.rsplit_once('@')?;
-    (!f.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(f)
+    (!f.is_empty() && (n == CLAIM || n.bytes().all(|b| b.is_ascii_digit()))).then_some(f)
 }
 
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.
@@ -1343,8 +1365,7 @@ pub struct MethodSig {
     pub type_params: Vec<TypeParam>,
     pub type_bounds: Bounds,
     pub params: Vec<Type>,
-    /// Parallel to `params`: the names the clause reads. Empty in the
-    /// prelude's tables, which hold no clause.
+    /// Parallel to `params`: the names the clause and a call read.
     pub names: Vec<String>,
     /// Parallel to `params`. `movecheck` reads the discipline here, because the
     /// call site names the protocol member and cannot select the impl.
@@ -1807,6 +1828,9 @@ pub struct Function {
     /// and the `read` parameters, which a check at every return states and
     /// every direct caller assumes ([`crate::core::check::ensures`]).
     pub ret_clause: Option<Rules>,
+    /// The parts of that clause about the function itself, as a signature shows them. The
+    /// function [`claim_name`] names answers them.
+    pub claim: Option<Box<str>>,
     /// The bounds `where K: LawfulHash => ..` puts on the clause: it holds,
     /// and a caller assumes it, only where each parameter meets its bounds.
     /// Empty for a clause that holds at every call.
@@ -1946,8 +1970,27 @@ impl Body {
 }
 
 impl Function {
-    /// Whether the type parameter `p` is fixed by no call: no parameter or
-    /// result type names it, nor a type a bound fixes, so only a clause may.
+    /// Whether a clause of the function writes the type parameter `p`.
+    pub fn ranges(&self, p: &str) -> bool {
+        let mut named = false;
+        let clauses = self.params.iter().filter_map(|q| q.clause.as_ref());
+        for c in clauses.chain(&self.ret_clause) {
+            each_expr_in(c, &mut |e| {
+                if let Expr::Call { type_args, .. } = e {
+                    for t in type_args.iter().filter_map(Arg::ty) {
+                        crate::types::walk_type(t, &mut |x| {
+                            named |= matches!(x, Type::Param(n) | Type::Named(n) if n == p);
+                        });
+                    }
+                }
+                true
+            });
+        }
+        named
+    }
+
+    /// Whether the type parameter `p` is fixed by no call: a clause names it, and no parameter or
+    /// result type, nor a type a bound fixes, so only a clause may.
     pub fn unfixed(&self, p: &str) -> bool {
         let mut named = false;
         let written = self.params.iter().map(|q| &q.ty).chain([&self.ret]);
@@ -1956,7 +1999,7 @@ impl Function {
                 named |= matches!(x, Type::Param(n) | Type::Named(n) | Type::App(Head::Param(n), _) if n == p);
             });
         }
-        self.type_params.iter().any(|q| q.name == p) && !named
+        self.type_params.iter().any(|q| q.name == p) && !named && self.ranges(p)
     }
 
     /// The written body of a function a host emits or runs.
@@ -1983,6 +2026,19 @@ impl Function {
     /// none, which a load keeps with the module's declarations.
     pub fn is_law(&self) -> bool {
         !self.proof.is_empty() && (self.body.written()).is_some_and(|b| b.stmts.len() <= 1)
+    }
+
+    /// The default a short function passes ([`short_name`]), and `None` for any
+    /// other function.
+    pub fn passes(&self) -> Option<&Expr> {
+        let short = self.is_short() && claimed(&self.name).is_none();
+        match self.body.written().filter(|_| short)?.stmts.first()? {
+            Stmt::Return {
+                value: Some(Expr::Call { args, .. }),
+                ..
+            } => args.last(),
+            _ => None,
+        }
     }
 
     /// Whether [`short_name`] names the function, which no source declares.
@@ -2031,6 +2087,7 @@ impl Function {
             params,
             ret,
             ret_clause: None,
+            claim: None,
             clause_bounds: Bounds::default(),
             body: Body::Written(Block { id: Id::NEW, stmts }),
             line: 0,
@@ -2290,6 +2347,77 @@ impl std::fmt::Display for Literal {
             Literal::Int(n) => write!(f, "{n}"),
             Literal::Bool(b) => write!(f, "{b}"),
             Literal::Str(s) => write!(f, "{s:?}"),
+        }
+    }
+}
+
+/// The values a pattern of constants takes: `"GET"`, `-1`, `'0'..='9'`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Values {
+    One(Literal),
+    /// The integers from the first to the second, both taken. None where the
+    /// first is greater, which the checker refuses.
+    Range(i128, i128),
+}
+
+impl Values {
+    /// The integers from `lo` to `hi`, both taken.
+    pub fn range(lo: i128, hi: i128) -> Values {
+        match lo == hi {
+            true => Values::One(Literal::Int(lo)),
+            false => Values::Range(lo, hi),
+        }
+    }
+
+    /// The first and the last integer taken; `None` for a `Bool` or a text.
+    pub fn span(&self) -> Option<(i128, i128)> {
+        match self {
+            Values::One(Literal::Int(n)) => Some((*n, *n)),
+            Values::One(_) => None,
+            Values::Range(lo, hi) => Some((*lo, *hi)),
+        }
+    }
+
+    /// The constants the source spells, or the last one before an end it leaves out.
+    pub fn ends(&self) -> impl Iterator<Item = Literal> {
+        let (first, last) = match self {
+            Values::One(l) => (l.clone(), None),
+            Values::Range(lo, hi) => (Literal::Int(*lo), Some(Literal::Int(*hi))),
+        };
+        std::iter::once(first).chain(last)
+    }
+
+    /// Whether `self` takes each value `other` does.
+    pub fn covers(&self, other: &Values) -> bool {
+        match (self.span(), other.span()) {
+            (Some((a, b)), Some((lo, hi))) => a <= lo && hi <= b,
+            _ => self == other,
+        }
+    }
+
+    /// The first run of the integers from `lo` to `hi` that none of `taken` takes.
+    pub fn gap<'v>(
+        (lo, hi): (i128, i128),
+        taken: impl Iterator<Item = &'v Values>,
+    ) -> Option<Values> {
+        let mut spans: Vec<(i128, i128)> = taken.filter_map(Values::span).collect();
+        spans.sort_unstable();
+        let mut at = lo;
+        for (a, b) in spans {
+            if a > at {
+                return (at <= hi).then(|| Values::range(at, hi.min(a - 1)));
+            }
+            at = at.max(b + 1);
+        }
+        (at <= hi).then(|| Values::range(at, hi))
+    }
+}
+
+impl std::fmt::Display for Values {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Values::One(l) => l.fmt(f),
+            Values::Range(lo, hi) => write!(f, "{lo}..={hi}"),
         }
     }
 }
@@ -3198,6 +3326,17 @@ impl Type {
         )
     }
 
+    /// The name a program's use of this type is noted by in [`Program::heads`]: an intrinsic
+    /// constructor's or a float's.
+    pub(crate) fn called_head(&self) -> Option<&'static str> {
+        match self {
+            Type::App(Head::Intrinsic(i), _) => Some(i.name()),
+            Type::Float => Some("Float64"),
+            Type::Float32 => Some("Float32"),
+            _ => None,
+        }
+    }
+
     /// Returns the key and value types of `Map<K, V>`.
     pub fn map_of(&self) -> Option<(&Type, &Type)> {
         match self {
@@ -3677,6 +3816,10 @@ pub enum Turns {
     Consume,
     /// `parallel i in run`: turns that may run at once, of a value that implements `Lanes`.
     AtOnce,
+    /// `await parallel i in run`: [`Turns::AtOnce`], and a device may still run them where the
+    /// statement after the loop begins. That one waits for them
+    /// ([`crate::loader::TURNS_LANDED`]).
+    Awaited,
 }
 
 /// The rules of a declaration's `where` clauses, which all hold: `where a where b`. They
@@ -3981,10 +4124,41 @@ pub enum CallForm {
     Method,
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
-    Protocol(String),
+    Protocol(Name),
     /// `F.name(args)`: the static member `name` of the constructor
     /// parameter `F`'s bound. `args` are the written arguments.
     Static(String),
+}
+
+/// Which parameters a call's arguments go to, where some are written with a name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Given {
+    /// Argument `i` goes to parameter `i`.
+    #[default]
+    InOrder,
+    /// As the parser reads it: the last arguments have these names.
+    Named(Box<[ArgName]>),
+    /// As the checker leaves it: argument `i` goes to parameter `i`, and they
+    /// run in this order, which is the written one.
+    Runs(Box<[usize]>),
+}
+
+/// The name an argument is written with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArgName {
+    pub name: String,
+    pub line: usize,
+    pub id: Id,
+}
+
+impl Given {
+    /// The names the last arguments are written with.
+    pub fn names(&self) -> &[ArgName] {
+        match self {
+            Given::Named(names) => names,
+            _ => &[],
+        }
+    }
 }
 
 /// What the word before a call says of it: nothing, `await f(..)`, which waits
@@ -4036,6 +4210,7 @@ pub enum Expr {
         name: String,
         args: Vec<Expr>,
         form: CallForm,
+        given: Given,
         mark: Mark,
         /// Explicit type arguments, as in `fromJson<Shape>(s)`; usually empty.
         /// The checker seeds the solve with them and infers the rest, so a
@@ -4222,6 +4397,8 @@ pub enum Why {
     Unbound(String),
     /// The name it binds twice.
     Twice(String),
+    /// It holds a range with no value.
+    Empty,
     /// No value reaches the pattern.
     Unreached,
     /// The cases the patterns stand for, as the refusal words the count.
@@ -4261,9 +4438,9 @@ pub enum Pattern {
     /// [`Pattern::Variant`] with a `_` for each field it leaves out, so past the
     /// checker there is none.
     Fields(Box<FieldPattern>),
-    /// `"GET"`, or `1 | 2`: the values equal to one of the literals. The slot
+    /// `"GET"`, `1 | 2` or `'0'..='9'`: the constants an arm takes. The slot
     /// starts where the first is spelled.
-    Literals(Vec<Literal>, Id),
+    Literals(Vec<Values>, Id),
     /// `_`: every value no arm above takes, of a type whose values cannot be
     /// listed.
     Wild(Id),
@@ -4421,11 +4598,45 @@ impl Expr {
             name: name.into(),
             args,
             form: CallForm::Plain,
+            given: Given::InOrder,
             mark: Mark::Plain,
             type_args: Vec::new(),
             line,
             id: Id::NEW,
         }
+    }
+
+    /// This number or `Bool` as written, which a call passes for a parameter it
+    /// leaves out, as the node `id`; `None` for any other expression.
+    pub fn scalar_literal(&self, id: NodeId) -> Option<Expr> {
+        Some(match self {
+            Expr::Int(n, _) => Expr::Int(*n, Id::of(id)),
+            Expr::Float(x, _) => Expr::Float(*x, Id::of(id)),
+            Expr::Bool(b, _) => Expr::Bool(*b, Id::of(id)),
+            Expr::Unary { op, expr, line, .. } if !matches!(**expr, Expr::Unary { .. }) => {
+                Expr::Unary {
+                    op: *op,
+                    expr: Box::new(expr.scalar_literal(id)?),
+                    line: *line,
+                    id: Id::of(id),
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// The order in which the `n` arguments of this call run, as indexes; empty
+    /// where they run as they stand. A default runs after what is written.
+    pub fn runs(&self, n: usize) -> Vec<usize> {
+        let Expr::Call {
+            given: Given::Runs(runs),
+            ..
+        } = self
+        else {
+            return Vec::new();
+        };
+        let rest = (0..n).filter(|k| !runs.contains(k));
+        runs.iter().copied().chain(rest).collect()
     }
 
     /// Returns `expr.field`, with no id yet.
@@ -5737,6 +5948,8 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 self.0.push(name)
             }
             Expr::Field { field, .. } => self.0.push(field),
+            Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
+            Expr::Float(..) => self.0.push("Float64"),
             _ => {}
         }
         true
@@ -5744,9 +5957,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target. A local and a field count too, so the names hold every
-/// function and module state `b` reaches, before the link or after it: a
-/// namespace member `ns.f` is a field until the link resolves it.
+/// a store target, and the type of a map or a float literal. A local and a
+/// field count too, so the names hold every function and module state `b`
+/// reaches, before the link or after it: a namespace member `ns.f` is a field
+/// until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
     spelled_keyed(b, out, &mut |_, _| false);
 }

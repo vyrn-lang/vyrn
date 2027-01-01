@@ -1,17 +1,17 @@
 import { Gpu } from "std/gpu"
 import { Kernels } from "std/kernels"
 
-fn said(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState + device {
-    return dev.fill(9, i -> i * i)
+fn said(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState + waits + device {
+    return await dev.fill(9, i -> i * i)
 }
 
-fn unsaid(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState {
-    return dev.fill(9, i -> i * i)
+fn unsaid(dev: Gpu) -> Array<Int64> effects alloc + trap + unbounded + moduleState + waits {
+    return await dev.fill(9, i -> i * i)
 }
 
 fn main() -> Int64 {
     let Some(dev) = Gpu.open() else {
         return 0
     }
-    return said(dev).length + unsaid(dev).length
+    return (await said(dev)).length + (await unsaid(dev)).length
 }

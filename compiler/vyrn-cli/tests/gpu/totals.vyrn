@@ -26,26 +26,26 @@ fn hash(xs: Array<Int64>) -> Int64 {
 
 /// The totals of a parameter, and one that a method of it updates.
 fn add(dev: Device, s: modify Stats, n: Int64) {
-    parallel i in dev.lanes(n) { s.counts[i % 3] += i s.seen += 2 }
+    await parallel i in dev.lanes(n) { s.counts[i % 3] += i s.seen += 2 }
 }
 
 impl Stats {
     fn tally(modify self, dev: Device, n: Int64) {
-        parallel i in dev.lanes(n) { self.near[i % 4] += 1 }
+        await parallel i in dev.lanes(n) { self.near[i % 4] += 1 }
     }
 }
 
 fn passed(dev: Device, n: Int64) -> Int64 {
     let mut s = Stats { counts: [1, 2, 3], seen: 0, near: [1, 2, 3, 4] }
-    add(dev, s, n)
-    s.tally(dev, n)
+    await add(dev, s, n)
+    await s.tally(dev, n)
     return hash(s.counts) + s.seen + s.near[0] * 3 + s.near[3]
 }
 
 fn hist(dev: Device, n: Int64) -> Int64 {
     let data = nums(n)
     let mut out: Array<Int64> = zeros(37)
-    parallel i in dev.lanes(n) { out[data[i] % 37] += i }
+    await parallel i in dev.lanes(n) { out[data[i] % 37] += i }
     return hash(out)
 }
 
@@ -54,7 +54,7 @@ fn narrow(dev: Device, n: Int64) -> Int64 {
     bytes.push(9)
     let mut words: Array<Int32> = [2147483600, -5]
     words.push(3)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         bytes[i % 4] += UInt8(i % 256)
         words[i % 3] -= Int32(i % 1000)
     }
@@ -70,7 +70,7 @@ fn bits(dev: Device, n: Int64) -> Int64 {
     some.push(255)
     let mut flips = 5
     for i in 0..3 { all[i] = 1 << i }
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         all[i % 3] = all[i % 3] | (i * 5 % 1024)
         some[i % 3] = some[i % 3] & UInt16(65535 - i % 8)
         flips = i ^ flips
@@ -82,7 +82,7 @@ fn sums(dev: Device, n: Int64) -> Int64 {
     let data = nums(n)
     let mut sum = 7
     let mut odd = 0
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         sum += data[i]
         if data[i] % 2 == 1 { odd += 1 }
         for k in 0..i % 3 { sum -= k }
@@ -93,7 +93,7 @@ fn sums(dev: Device, n: Int64) -> Int64 {
 fn record(dev: Device, n: Int64) -> Int64 {
     let mut s = Stats { counts: zeros(9), seen: 0, near: [1, 2, 3, 4] }
     let data = nums(n)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         s.counts[data[i] % s.counts.length] += 1
         s.near[i % 4] += i
         s.seen += 1
@@ -106,7 +106,7 @@ fn mixed(dev: Device, n: Int64) -> Int64 {
     let mut out = zeros(n)
     let mut counts = zeros(11)
     let mut total = 0
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         out[i] = data[i] * 3
         counts[out[i] % 11] += 1
         total += out[i]
@@ -117,19 +117,19 @@ fn mixed(dev: Device, n: Int64) -> Int64 {
 
 fn spread(dev: Device, n: Int64) -> Int64 {
     let mut out = zeros(n + 4)
-    parallel i in dev.lanes(n) { for k in 0..4 { out[i + k] += (i + 1) * k } }
+    await parallel i in dev.lanes(n) { for k in 0..4 { out[i + k] += (i + 1) * k } }
     return hash(out)
 }
 
 fn own(dev: Device, n: Int64) -> Int64 {
     let mut out = nums(n)
-    parallel i in dev.lanes(n) { out[i] += i }
+    await parallel i in dev.lanes(n) { out[i] += i }
     return hash(out)
 }
 
 fn wide(dev: Device, n: Int64) -> Int64 {
     let mut out = zeros(n * 50 + 1)
-    parallel i in dev.lanes(n) { out[i * 37 % out.length] += 1 }
+    await parallel i in dev.lanes(n) { out[i * 37 % out.length] += 1 }
     return hash(out)
 }
 
@@ -140,7 +140,7 @@ fn carries(dev: Device, n: Int64) -> Int64 {
     for i in 0..5 { bytes.push(Int8(i)) }
     let mut bits: Array<UInt8> = []
     for i in 0..5 { bits.push(170) }
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         wide[i % 2] += (i + 1) * 4611686018427387847
         bytes[i % 5] -= Int8(i % 128)
         bits[i % 5] = bits[i % 5] ^ UInt8(i % 256)
@@ -154,13 +154,13 @@ fn carries(dev: Device, n: Int64) -> Int64 {
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     for n in [0, 1, 7, 100, 3000] {
-        print("\{hist(dev, n)} \{narrow(dev, n)} \{bits(dev, n)} \{sums(dev, n)} \{record(dev, n)} \{mixed(dev, n)}")
-        print("\{spread(dev, n)} \{own(dev, n)} \{wide(dev, n)} \{passed(dev, n)} \{carries(dev, n)}")
+        print("\{await hist(dev, n)} \{await narrow(dev, n)} \{await bits(dev, n)} \{await sums(dev, n)} \{await record(dev, n)} \{await mixed(dev, n)}")
+        print("\{await spread(dev, n)} \{await own(dev, n)} \{await wide(dev, n)} \{await passed(dev, n)} \{await carries(dev, n)}")
     }
     // Lane 3 writes past the end, so no total keeps what the lanes after it added.
     let to = [0, 1, 0, 9, 1]
     let mut counts = zeros(2)
-    parallel i in dev.lanes(5) { counts[to[i]] += 1 }
+    await parallel i in dev.lanes(5) { counts[to[i]] += 1 }
     print("\{counts[0]}")
     return 0
 }

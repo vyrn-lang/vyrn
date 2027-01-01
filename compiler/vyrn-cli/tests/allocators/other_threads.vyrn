@@ -25,16 +25,24 @@ fn mapped(room: Int64) -> Int64 {
     return total
 }
 
+fn upTo(n: Int64, more: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n {
+        out.push(i + more)
+    }
+    return out
+}
+
 /// The second region's arrays lie where the first one's lay, and hold other numbers.
 fn kept<D: Kernels>(dev: D, room: Int64) -> Int64 {
     let mut a = Bump.of(units(room))
     let mut total = 0
     for turn in 0..4 {
         region in a {
-            let b = dev.keep(1000, i -> i + turn)
-            let c = dev.keep(1000, i -> b[i] * 2)
-            let d = dev.keep(1000 + turn % 2 * 20000, i -> i)
-            total += c[999] + d[10]
+            let b = dev.send(upTo(1000, turn))
+            let d = dev.send(upTo(1000 + turn % 2 * 20000, 0))
+            let c = Cpu.threads().fill(1000, i -> b[i] * 2)
+            total += c[999] + Cpu.threads().fill(1, i -> d[10])[0]
         } else { total += 1000000 }
     }
     return total

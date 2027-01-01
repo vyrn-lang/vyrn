@@ -1,0 +1,3 @@
+a_cancelled_task_releases_what_frees_module_state.vyrn:29:0: `names` is written here while `names` still reads out of it
+line 29: ... and `names` is read by `view(..)` again here
+  fix: `names.copy()` on line 29, so `names` is a value of its own

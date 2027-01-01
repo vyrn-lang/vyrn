@@ -12,5 +12,5 @@ extern	0	2	0	0	2
 lazy	0	1	0	0	1
 contract	0	1	0	0	1
 to	0	1	0	0	1
-await	0	1	0	0	1
-all	0	17	8	0	25
+await	0	3	0	0	3
+all	0	19	8	0	27
