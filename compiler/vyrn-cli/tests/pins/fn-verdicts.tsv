@@ -4925,6 +4925,7 @@ std/jsondec.vyrn	fieldAt	yes	no, its effect set is alloc
 std/jsondec.vyrn	elemAt	yes	no, its effect set is alloc
 std/jsondec.vyrn	tagOf	yes	no, its effect set is alloc
 std/jsondec.vyrn	pushType	yes	no, its effect set is alloc
+std/jsondec.vyrn	pushLength	yes	no, its effect set is alloc
 std/jsondec.vyrn	pushMissing	yes	no, its effect set is alloc
 std/jsondec.vyrn	pushValidate	yes	no, its effect set is alloc
 std/jsondec.vyrn	fieldPath	yes	no, its effect set is alloc
@@ -4933,7 +4934,7 @@ std/jsondec.vyrn	pathAt	yes	no, its effect set is alloc
 std/jsondec.vyrn	openDoc	no, it calls `jsonReader`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	closeDoc	no, it calls `finishJson`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	kindAt	no, it calls `jsonKindAt`, which is not trap-free	no, `p` is JsonReader, no integer, Float32, Bool, record of them or read array of either
-std/jsondec.vyrn	kindName	yes	no, the value of line 180 is String, no integer, Float32, Bool, record of them or read array of either
+std/jsondec.vyrn	kindName	yes	no, the value of line 185 is String, no integer, Float32, Bool, record of them or read array of either
 std/jsondec.vyrn	expect	no, it calls `jsonKindAt`, which is not trap-free	no, its effect set is alloc, trap
 std/jsondec.vyrn	readNull	no, it calls `jsonKindAt`, which is not trap-free	no, its effect set is alloc
 std/jsondec.vyrn	readString	no, it calls `readJsonString`, which is not trap-free	no, its effect set is alloc
@@ -4969,6 +4970,8 @@ std/jsondec.vyrn	jsonDecoder	no, it keeps an index check	no, its effect set is a
 std/jsondec.vyrn	isName	yes	no, its effect set is alloc
 std/jsondec.vyrn	expectLine	yes	no, its effect set is gen-only
 std/jsondec.vyrn	jsonHolds	yes	no, its effect set is gen-only
+std/jsondec.vyrn	jsonFixed	yes	no, `n` is TypeNode, no integer, Float32, Bool, record of them or read array of either
+std/jsondec.vyrn	jsonFixedEnd	yes	no, its effect set is gen-only
 std/jsondec.vyrn	jsonDecoderBody	no, it keeps an index check	no, its effect set is alloc, gen-only
 std/jsondec.vyrn	jsonRead	no, it calls `sizeOfKind`, which is not trap-free	no, its effect set is alloc, gen-only
 std/jsondec.vyrn	jsonReadKey	no, it calls `sizeOfKind`, which is not trap-free	no, its effect set is alloc, gen-only
