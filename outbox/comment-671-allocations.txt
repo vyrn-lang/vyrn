@@ -1,0 +1,6 @@
+kind: comment
+number: 671
+
+`compiler allocations` is red because this branch lacks #668, which made the compiler allocate less. `examples/tagged.vyrn` has 6,305 allocations here, as in #669, where the check passes. The base went from 6,237 to 6,221, so the growth is 1.35% and the budget is 1.2%.
+
+This pull request waits for the own code generator and the faster check, format and test tools. I merge main into it then, and the check runs again.
