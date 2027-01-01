@@ -315,6 +315,36 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
     }
 }
 
+/// A task cancelled while the device works on its arrays frees none of them early and leaks none,
+/// with memory shared with the device and with copies.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_cancelled_task_keeps_what_it_lent_until_the_device_is_done() {
+    let dir = scratch("gpu-cancels");
+    let (exe, src) = (dir.join("cancels"), program("cancels.vyrn"));
+    let out = (vyrn().env("VYRN_LEAK_CHECK", "1").arg("build").arg("-o"))
+        .args([&exe, &src])
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let run = |gpu: &str, share: &str| {
+        let out = (Command::new(&exe).env("VYRN_GPU", gpu))
+            .env("VYRN_GPU_SHARE", share)
+            .env("VYRN_LEAK_CHECK", "1")
+            .output()
+            .expect("the program runs");
+        (norm(&out.stdout), norm(&out.stderr), out.status.code())
+    };
+    let cpu = run("off", "0");
+    assert_eq!((cpu.1.as_str(), cpu.2), ("", Some(0)));
+    assert_eq!(cpu.0.matches("true").count(), 4, "{}", cpu.0);
+    for (gpu, _) in gpu::devices() {
+        for share in ["0", "1"] {
+            assert_eq!(run(gpu, share), cpu, "{gpu}, sharing {share}");
+        }
+    }
+}
+
 /// The first of two devices of one name, which the name of the second begins with.
 fn pair() -> &'static str {
     let names = || gpu::devices().iter().map(|d| &d.0);

@@ -1648,6 +1648,19 @@ rules! {
     LambdaNotHere { form, fix }
         "`{form} ...` is not a lambda here; a lambda takes its parameters before an arrow"
         fix "{fix}";
+    ArgNameHere {} "an argument has a name only in a call of a function"
+        fix "leave the name out";
+    ArgNamesNothing { name }
+        "`{name}` is not a declared function, so its arguments have no names"
+        fix "leave the names out";
+    ArgNamesCase { name, fix } "`{name}(..)` takes its values without names" fix "{fix}";
+    ArgNoParam { name, arg, has } "`{name}` has no parameter `{arg}`; it has {has}";
+    ArgGivenTwice { name, arg } "the call gives `{arg}` of `{name}` twice";
+    ArgBeforeNamed {} "an argument without a name comes before those with one";
+    ArgLeftOut { name, arg } "the call of `{name}` gives no `{arg}`";
+    ArgSkipsDefault { name, arg }
+        "the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one"
+        fix "give `{arg}` too";
     SkeletonDetail { detail } "`vyrn\"..\"` skeleton does not parse: {detail}";
     SkeletonUnparsable {} "`vyrn\"..\"` skeleton does not parse as Vyrn code";
     ImportNamespaceBuiltin { spec }

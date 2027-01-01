@@ -1610,6 +1610,24 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// The arguments of a call up to its `)`, and the names the last ones have.
+    fn args_to_paren(&mut self, out: &mut Vec<Expr>) -> Given {
+        let mut names = Vec::new();
+        self.list_to(&Tok::RParen, |b| {
+            if matches!(b.peek(), Tok::Ident(_)) && b.peek_next() == &Tok::Colon {
+                let (line, id) = (b.line(), b.spelled());
+                let name = b.ident();
+                b.at += 1;
+                names.push(ArgName { name, line, id });
+            }
+            out.push(b.expr());
+        });
+        match names.is_empty() {
+            true => Given::InOrder,
+            false => Given::Named(names.into()),
+        }
+    }
+
     fn exprs_to_paren(&mut self, out: &mut Vec<Expr>) {
         self.list_to(&Tok::RParen, |b| out.push(b.expr()));
     }
@@ -1866,6 +1884,7 @@ impl<'a> Build<'a> {
                         name,
                         args,
                         form,
+                        given: Given::InOrder,
                         mark: Mark::Plain,
                         type_args: Vec::new(),
                         line,
@@ -3300,6 +3319,7 @@ impl<'a> Build<'a> {
                 id: Id::NEW,
                 name: crate::ast::short_name(&f.name, n + 1),
                 args: read.chain([value]).collect(),
+                given: Given::InOrder,
                 mark: Mark::Plain,
                 type_args: Vec::new(),
                 form: CallForm::Plain,
@@ -4356,10 +4376,11 @@ impl<'a> Build<'a> {
                 let name = self.ident();
                 self.at += 1;
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 Expr::Call {
                     id,
                     form: CallForm::Protocol(protocol.into()),
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4394,7 +4415,7 @@ impl<'a> Build<'a> {
                 }
                 // `recv.name(args)` is sugar for `name(recv, args)`.
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 // A method-form builtin ([`crate::prelude::Builtin::method`]) maps to its
                 // internal name unless the module answers to the spelling. Only a call
                 // written `recv.m(..)` asks: a node the sugar makes (`a[i]` is `@at`, a hole
@@ -4428,6 +4449,7 @@ impl<'a> Build<'a> {
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4448,6 +4470,7 @@ impl<'a> Build<'a> {
                     name: "@at".to_string(),
                     args: vec![e, idx],
                     form: CallForm::Plain,
+                    given: Given::InOrder,
                     mark: Mark::Plain,
                     type_args: Vec::new(),
                     line,
@@ -4755,7 +4778,7 @@ impl<'a> Build<'a> {
                 Some((id, ty)) => (id, CallForm::Method, vec![ty]),
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
-            self.exprs_to_paren(&mut args);
+            let given = self.args_to_paren(&mut args);
             let (form, name) = match vector_fn(&mut args, &name) {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
@@ -4779,6 +4802,7 @@ impl<'a> Build<'a> {
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
