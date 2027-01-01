@@ -14881,8 +14881,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(ty) = ret.cloned() else {
             return internal("a fork the checker did not type", line);
         };
-        let frees: Vec<bool> = match self.cx.world.emitted_of(callee) {
-            Some(body) if kind.direct() => (body.params.iter())
+        let instance = (self.core_instance(callee, kind, solved))
+            .map(|(f, targs, _)| vyrn_lower::spell(&f.name, &targs));
+        let frees: Vec<bool> = match self
+            .cx
+            .world
+            .emitted_of(instance.as_deref().unwrap_or(callee))
+        {
+            Some(body) if kind.direct() || instance.is_some() => (body.params.iter())
                 .map(|p| {
                     matches!(
                         body.names[p.index()].borrow_kind,

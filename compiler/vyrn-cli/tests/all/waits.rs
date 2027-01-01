@@ -676,3 +676,10 @@ fn printed_lines_show_while_the_program_waits() {
         child.wait().expect("its end");
     }
 }
+
+/// A task starts a generic function, whose instance says which arguments its root releases.
+#[test]
+fn a_fork_of_a_generic_call_runs_on_every_host() {
+    let want = "exit Some(0)\nhi\n5\n1\n";
+    assert_eq!(on_every_host(&waits_dir(), "forkgeneric.vyrn"), want);
+}

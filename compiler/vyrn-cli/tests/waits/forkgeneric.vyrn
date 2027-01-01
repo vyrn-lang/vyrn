@@ -1,0 +1,18 @@
+import { Duration } from "std/duration"
+import { sleep, join } from "std/task"
+import { print } from "std/io"
+fn f<T>(x: consume T) -> T { await sleep(Duration.millis(1)) return x }
+fn g<T>(x: T) -> Int64 { await sleep(Duration.millis(1)) return 5 }
+type A = { a: Int64 }
+protocol Named { fn name(self) -> Int64 }
+impl Named for A { fn name(self) -> Int64 { await sleep(Duration.millis(1)) return 1 } }
+fn h<N: Named>(x: consume N) -> Int64 { return await x.name() }
+fn main() -> Int64 {
+    let a = fork f("hi")
+    print(await join(a))
+    let b = fork g(3)
+    print("\{await join(b)}")
+    let c = fork h(A { a: 1 })
+    print("\{await join(c)}")
+    return 0
+}
