@@ -93,22 +93,18 @@ fn squeezed(text: String) -> String {
     return String.fromBytesOr(out, "")
 }
 
-/// The elements a window cannot show as a page does.
-let absent: Array<String> = [
-    "audio", "br", "canvas", "details", "dialog", "embed", "iframe", "img", "math", "meter", "object", "picture", "pre", "progress", "select", "svg", "table",
-    "textarea", "video",
-]
-
-/// The kinds of `input` that a window can show.
-let fields: Array<String> = ["", "text", "search", "email", "tel", "url", "password", "number", "checkbox", "radio"]
+/// Whether a window cannot show the element `tag` as a page does.
+fn absent(tag: String) -> Bool {
+    return tag =~ "audio|br|canvas|details|dialog|embed|iframe|img|math|meter|object|picture|pre|progress|select|svg|table|textarea|video"
+}
 
 /// What to say of an element that a window cannot show.
-fn unshown(tag: String, attrs: Array < (String, String) >) -> Option<String> {
-    if absent.includes(tag) {
+export fn unshown(tag: String, attrs: Array < (String, String) >) -> Option<String> {
+    if absent(tag) {
         return Some("the element `\{tag}`")
     }
     let kind = attrOf(attrs, "type") ?? ""
-    if tag == "input" && !fields.includes(kind) {
+    if tag == "input" && !(kind =~ "|text|search|email|tel|url|password|number|checkbox|radio") {
         return Some("an `input` of type `\{kind}`")
     }
     return None
