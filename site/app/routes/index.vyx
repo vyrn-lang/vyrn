@@ -25,7 +25,7 @@ fn hueOf(f: Feature) -> String {
 }
 
 fn barsIn(c: Chart) -> Markup {
-    return TrustedMarkup(barsOf(c.bars))
+    return TrustedMarkup(barsOf(c.sets))
 }
 </script>
 
@@ -78,7 +78,7 @@ fn barsIn(c: Chart) -> Markup {
             <Tabs v-else class="switch race" :label="f.label" :tabs="chartTabs()">
                 <TabPane v-for="c in speedCharts()" :key="c.id" :id="c.id">
                     <div v-html="barsIn(c)"></div>
-                    <p class="note">{{ c.note }}</p>
+                    <p class="note" v-html="say(c.note)"></p>
                 </TabPane>
             </Tabs>
         </div>

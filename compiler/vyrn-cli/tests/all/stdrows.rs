@@ -16,19 +16,6 @@ const ROOT: &str = "import { Duration } from \"std/duration\"\nimport { sleep } 
                     fn nap() {\n    await sleep(Duration.millis(5))\n}\n\
                     fn main() -> Int64 {\n    await nap()\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("create");
-    for e in std::fs::read_dir(from).expect("read std").flatten() {
-        let (src, dst) = (e.path(), to.join(e.file_name()));
-        match e.file_type().expect("type").is_dir() {
-            true => copy_dir(&src, &dst),
-            false => {
-                std::fs::copy(&src, &dst).expect("copy");
-            }
-        }
-    }
-}
-
 /// A copy of std, a cache directory and the root, under one scratch directory.
 struct Tree {
     std: PathBuf,
@@ -44,7 +31,7 @@ fn tree(tag: &str) -> Tree {
 fn tree_of(tag: &str, root_text: &str) -> Tree {
     let dir = scratch(tag);
     let std = dir.join("std");
-    copy_dir(
+    common::copy_dir(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
         &std,
     );
@@ -577,14 +564,11 @@ fn a_generic_only_std_bodies_call_is_given_and_one_the_program_calls_is_built() 
 #[test]
 fn every_std_module_checks_alike_as_its_rows_are_written_and_read() {
     let t = tree("stdrows-every");
-    let mut modules: Vec<String> = (std::fs::read_dir(&t.std).expect("read std").flatten())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            let m = name.strip_suffix(".vyrn")?;
-            (!m.contains('.')).then(|| m.to_string())
-        })
+    let modules = vyrn_frontend::laws::std_modules(&t.std).expect("read std");
+    let modules: Vec<String> = (modules.into_iter())
+        .map(|(m, _)| m)
+        .filter(|m| !m.contains('.'))
         .collect();
-    modules.sort();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let failed = std::sync::Mutex::new(Vec::new());
     let accepted = std::sync::atomic::AtomicUsize::new(0);
@@ -595,7 +579,9 @@ fn every_std_module_checks_alike_as_its_rows_are_written_and_read() {
                 let Some(m) = modules.get(at) else {
                     return;
                 };
-                let root = t.root.with_file_name(format!("imports_{m}.vyrn"));
+                let root = t
+                    .root
+                    .with_file_name(format!("imports_{}.vyrn", m.replace('/', "_")));
                 let text = format!(
                     "import * as m from \"std/{m}\"\n\nfn main() -> Int64 {{\n    return 0\n}}\n"
                 );

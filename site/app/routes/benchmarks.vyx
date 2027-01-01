@@ -27,7 +27,7 @@ fn programTabs(panels: Array<Panel>) -> Array<Tab> {
 
     <section class="band" id="reading">
         <h2>How to read a result</h2>
-        <p>A lane is one engine's build, then its run at p50, with the hatch reaching p99; light grey is startup. A row is a deviation when Vyrn native is more than ten per cent off Rust, the noise of this machine. If Rust does not run a program, the row compares Vyrn with the fastest engine that does.</p>
+        <p>A lane is one engine's build, then its run at p50, with the hatch reaching p99; light grey is startup. A row is a deviation when Vyrn (clang) is more than ten per cent off Rust, the noise of this machine. If Rust does not run a program, the row compares Vyrn with the fastest engine that does.</p>
     </section>
 
     <section class="band" v-for="s in sections()" :key="s.about.id" :id="s.about.id">

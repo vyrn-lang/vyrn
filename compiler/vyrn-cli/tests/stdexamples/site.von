@@ -1,0 +1,3 @@
+import type { Site } from "./site"
+
+Site { name: "Notes" }

@@ -13,6 +13,7 @@
 /// ```vyrn
 /// import { StaticSite, writeStatic } from "std/static"
 /// import { pagesStatic } from "std/ui"
+/// import { print } from "std/io"
 /// import { pagePaths, route } from pagesStatic("./routes")
 ///
 /// fn main() -> Int64 {
