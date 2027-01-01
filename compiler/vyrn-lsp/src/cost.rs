@@ -15,6 +15,7 @@ use lsp_types::{
 use std::collections::BTreeMap;
 use vyrn_frontend::core::Span;
 use vyrn_frontend::glyphs::{compact, groups, Group, More, Row, PROOFS};
+use vyrn_frontend::symbols::RunNote;
 use vyrn_frontend::{Analysis, CheckProof, CostLine, FnCost, SymbolKind};
 use vyrn_lower::profile::{self, Found, Profile, Sites};
 
@@ -277,6 +278,33 @@ pub fn lenses(analysis: &Analysis, path: Option<&str>, src: &str) -> Vec<serde_j
     let mut out = run_lenses(analysis, path, src);
     out.extend(contract_lenses(analysis));
     out
+}
+
+/// One lens above each function of the document that `notes` names: the machines, the rest as its
+/// `tooltip`, and the `col` of the name, whose references a click lists. The notes may be of an
+/// earlier text of it, so the line is the one the function has now.
+pub fn run_places(analysis: &Analysis, notes: &[RunNote]) -> Vec<serde_json::Value> {
+    (notes.iter())
+        .filter_map(|n| {
+            let (ty, member) = match n.name.split_once('.') {
+                Some((ty, member)) => (Some(ty), member),
+                None => (None, n.name.as_str()),
+            };
+            let line = match ty {
+                Some(_) => n.line,
+                None => (analysis.symbols.iter())
+                    .find(|s| {
+                        s.file.is_none() && s.name == member && s.kind == SymbolKind::Function
+                    })
+                    .map(|s| s.line)?,
+            };
+            let col = (analysis.symbols.iter())
+                .find(|s| s.file.is_none() && s.line == line)
+                .map_or(0, |s| s.col.saturating_sub(1));
+            let line = line.saturating_sub(1);
+            Some(serde_json::json!({ "line": line, "title": n.on, "tooltip": n.why, "col": col }))
+        })
+        .collect()
 }
 
 /// One lens per inferred contract a whole-body proof reads, above its function or type:

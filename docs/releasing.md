@@ -44,13 +44,14 @@ run time, so a new release is live the moment the workflow finishes.
 ## What gets published
 
 One archive per matrix leg, the editor extension, and a checksum file. Today
-that is six assets:
+that is seven assets:
 
 ```
 vyrn-x86_64-linux.tar.gz
 vyrn-aarch64-linux.tar.gz
 vyrn-aarch64-macos.tar.gz
 vyrn-x86_64-windows.zip
+vyrn-aarch64-windows.zip
 vyrn-vscode-<version>.vsix
 SHA256SUMS
 ```

@@ -8,7 +8,7 @@ set -eu
 profile=${1:?usage: build.sh debug|release}
 case $profile in
 debug) what=--workspace ;;
-release) what='--release -p vyrn-cli -p vyrn-codegen' ;;
+release) what='--release -p vyrn-cli -p vyrn-codegen -p vyrn-x64' ;;
 *) echo "no profile named $profile" >&2; exit 2 ;;
 esac
 cd compiler

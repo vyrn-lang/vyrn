@@ -119,7 +119,7 @@ Site {
             shelf: None,
             groups: [
                 Group { name: "Reference", icon: "activity", modules: [] },
-                Group { name: "Text and bytes", icon: "file", modules: ["codecs", "draw", "font", "hash", "highlight", "markdown", "num", "paragraph", "parse", "png", "scan", "strings", "text", "textdiff"] },
+                Group { name: "Text and bytes", icon: "file", modules: ["bytes", "codecs", "draw", "font", "hash", "highlight", "markdown", "num", "paragraph", "parse", "png", "scan", "strings", "text", "textdiff"] },
                 Group { name: "Data", icon: "archive", modules: ["arrays", "bigint", "decimal", "deque", "figures", "heap", "json", "jsondec", "jsonread", "map", "math", "money", "random", "set", "slots", "smallarray", "storage", "stream", "symbolmap", "von"] },
                 Group { name: "Databases", icon: "archive", modules: ["mysql", "postgres", "redis", "s3", "sql", "sqlite", "sqlpool", "wire"] },
                 Group { name: "Security", icon: "bookmark", modules: ["crypto", "csrf", "password", "uuid"] },

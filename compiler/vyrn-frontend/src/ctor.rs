@@ -1306,7 +1306,7 @@ fn forwarded_to(
                 line,
             );
             if let Expr::Call { form, mark, .. } = &mut call {
-                *form = crate::ast::CallForm::Protocol(protocol.clone());
+                *form = crate::ast::CallForm::Protocol(protocol.as_str().into());
                 *mark = marked(awaits(program, protocol, m, name));
             }
             let unit = sig.ret == Type::Unit;
@@ -1458,7 +1458,7 @@ fn any_arm(
         let args = std::iter::once(Expr::var(on, line)).chain(args).collect();
         let mut call = Expr::call(sig.name.clone(), args, line);
         if let Expr::Call { form, mark, .. } = &mut call {
-            *form = CallForm::Protocol(protocol.to_string());
+            *form = CallForm::Protocol(protocol.into());
             *mark = marked(waits);
         }
         call

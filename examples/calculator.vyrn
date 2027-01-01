@@ -160,19 +160,12 @@ fn assign(name: String, value: Int64, vars: modify Map<String, Int64>) -> Int64 
 }
 
 fn apply(op: UInt8, a: Int64, b: Int64) -> Int64 {
-    if op == '+' {
-        return a + b
+    return match op {
+        '+' => a + b,
+        '-' => a - b,
+        '*' => a * b,
+        _ => if b == 0 { 0 } else if op == '/' { a / b } else { a % b },
     }
-    if op == '-' {
-        return a - b
-    }
-    if op == '*' {
-        return a * b
-    }
-    if b == 0 {
-        return 0
-    }
-    return if op == '/' { a / b } else { a % b }
 }
 
 fn runAll(lines: Array<Expr>) -> Int64 {

@@ -1,0 +1,5 @@
+import { half } from "./promises/lib"
+
+fn main() -> Int64 {
+    return half(4)
+}

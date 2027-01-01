@@ -360,7 +360,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -376,6 +376,18 @@ With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` o
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 `wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+With `--quick`, the build takes a fraction of the time and the program runs slower.
+Every runtime check stays, so no time goes into proving that one can go, and
+`vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
+carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
+that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
+and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
+program prints what a build without `--quick` prints. This works on Linux, macOS and
+Windows, each with an x86-64 or an ARM processor (AArch64). On any other machine, and for
+a program that uses something `vyrn-x64` does not know yet, clang compiles the program's
+code too, and the build says why. Theorems and contracts are proved or refused as in
+every build.
 
 A repeat build compiles only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
@@ -420,7 +432,9 @@ prints `no tests` and exits 0. Timers wake in the order every host gives them wi
 waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
 `assertEq` are legal only inside a test body. The root's test blocks are type-checked
 with the program and stripped from `run` and `build`; an imported module's are neither
-parsed nor checked.
+parsed nor checked. Every check at run time stays, also the ones a build proves away:
+a test is over sooner than such a proof. Under `--profile` the tests run as a build
+ships them.
 
 With no file, inside a project, it runs every module under the manifest's directory
 that declares a test; with a directory, every one under that. Each file runs in a
@@ -903,8 +917,9 @@ Commands:
   an environment override, or discovered).
 
 A toolchain pin is a `tool:<name>@<version>/<platform>` line in the same lock,
-for the four platforms `x86_64-linux`, `aarch64-linux`, `aarch64-macos` and
-`x86_64-windows`. Discovery order is the environment override (reported as
+for the five platforms `x86_64-linux`, `aarch64-linux`, `aarch64-macos`,
+`x86_64-windows` and `aarch64-windows`. wabt and Lean publish no build for the last,
+so its lines name their x86-64 one, which Windows on ARM emulates. Discovery order is the environment override (reported as
 one), then the pin, then `PATH` or the `tools/` walk only when nothing is
 pinned. A pin that cannot resolve fails; it never falls back to `PATH`. clang
 is never pinned, because a native clang links against the host's libc and
@@ -1131,6 +1146,41 @@ reach the server differently from the CLI and differ per platform, so a test
 that passes through the CLI or on Windows says nothing of the server on
 Linux: the server's tests pin a Unix absolute path.
 
+#### Where a function runs
+
+`vyrn/costLenses` also answers one lens above each function that a library
+translates for another machine, and above each function such a function calls.
+This includes a function that a `parallel` loop calls on a device's lanes:
+
+```
+GPU
+GPU, CPU
+```
+
+The lens is that short. Its tooltip and the hover of the function say the rest:
+
+```
+Runs on the GPU: as `f` of `Gpu.fill`. Needs `Float32`.
+Runs on the GPU and the CPU: called by `stone`, `main`.
+```
+
+This is as which parameter the program hands the function over and who calls
+it, three names at most. A click on the lens lists the references of the
+function. A function that runs on the CPU alone has no lens. `Needs` lists the types the program opened the device for, if the
+function or what it calls uses them. A library may run a kernel again on the
+CPU to find the check that failed, and the lens does not count that.
+
+The compiler names no machine. The words come from the library's translator:
+`@Machine { name: "GPU" }` of `std/fncode` stands above its `gen fn`. For
+a translator without one, the lens is the name of the translator. See
+`vyrn_lower::runs_on`.
+
+A module of kernels often hands over no function itself. The server then asks
+the nearest file that imports the module. It builds the bodies of the whole
+program for this, which takes 0.6 s on `examples/rocks`, and asks
+again only if a name in the document changed or another document was edited.
+While the document has an error, the lenses stay as they were.
+
 ### The VS Code extension
 
 `editor/vscode/` is plain JavaScript with no compile step. `extension.js` starts
@@ -1232,7 +1282,8 @@ analyses the line with the call closed. The editor underlines each diagnostic
 `play_check` returns, its own span or, without a column, its line's text, and
 shows its sentence on hover. `play_lenses` says what stands above a line, and what a
 press acts on: `main` and each test run, a function or a type lists its references, and
-a theorem's verdict shows its first goal. `play_files` says what each tab of the project is:
+a theorem's verdict shows its first goal. It also says
+[where a function runs](#where-a-function-runs), from the other tabs too. `play_files` says what each tab of the project is:
 its kind, the name of its language and its icon. The last `languages` entry of
 the nearest `vyrn.json` that names the tab decides, as for the compiler, else
 the extensions `editor/vscode/package.json` registers. A `vyrn` tab is checked

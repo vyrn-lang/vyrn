@@ -1,0 +1,66 @@
+/// Whole numbers in an array of bytes, at any offset and in either byte order.
+///
+/// A number of `N` bits is `UInt<N>`, and `N` comes from the call or from the type the
+/// result goes to. The clause on `at` asks for all `N / 8` bytes to be in the array: a call
+/// the prover can settle runs no check, and any other call checks it and stops the program
+/// if it fails.
+
+import { assertEq } from "std/assert"
+
+/// The number at byte `at`, in one load that checks nothing.
+intrinsic fn numberAt<N: UInt32>(b: Array<UInt8>, at: Int64) -> UInt<N>
+
+/// The number of `N` bits at byte `at`, its lowest byte first.
+export fn readUInt<N: UInt32>(b: Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length) -> UInt<N> {
+    return numberAt<N>(b, at)
+}
+
+/// The number of `N` bits at byte `at`, its highest byte first, as network formats write it.
+export fn readUIntBig<N: UInt32>(b: Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length) -> UInt<N> {
+    return swapped(numberAt<N>(b, at))
+}
+
+/// `n` with its bytes in the opposite order.
+export fn swapped<N: UInt32>(n: UInt<N>) -> UInt<N> {
+    if N == 64 {
+        let halves = UInt64(n) << 32 | UInt64(n) >> 32
+        let pairs = (halves & 0xffff_0000_ffff) << 16 | halves >> 16 & 0xffff_0000_ffff
+        return UInt<N>((pairs & 0xff_00ff_00ff_00ff) << 8 | pairs >> 8 & 0xff_00ff_00ff_00ff)
+    }
+    let halves = UInt32(n) << 16 | UInt32(n) >> 16
+    return UInt<N>(((halves & 0xff_00ff) << 8 | halves >> 8 & 0xff_00ff) >> UInt32(32 - N))
+}
+
+/// Writes the bytes of `n` from byte `at` on, its lowest byte first.
+export fn writeUInt<N: UInt32>(b: modify Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length, n: UInt<N>) where b.length == old(b.length) {
+    let mut left = n
+    for k in 0..N / 8 {
+        b[at + k] = UInt8(left & 255)
+        left = left >> 8
+    }
+}
+
+/// Writes the bytes of `n` from byte `at` on, its highest byte first.
+export fn writeUIntBig<N: UInt32>(b: modify Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length, n: UInt<N>) where b.length == old(b.length) {
+    writeUInt(b, at, swapped(n))
+}
+
+test "a number is read and written in both byte orders at any offset" {
+    let mut b: Array<UInt8> = Array.filled(9, UInt8(0))
+    writeUInt<32>(b, 1, 0x0403_0201)
+    writeUIntBig<16>(b, 7, 0x0708)
+    assertEq(b, [0, 1, 2, 3, 4, 0, 0, 7, 8])
+    assertEq(readUInt<32>(b, 1), 0x0403_0201)
+    assertEq(readUIntBig<32>(b, 1), 0x0102_0304)
+    assertEq(readUInt<8>(b, 8), 8)
+    assertEq(readUInt<16>(b, 7), 0x0807)
+    assertEq(readUIntBig<64>(b, 1), 0x0102_0304_0000_0708)
+    assertEq(readUInt<64>(b, 1), 0x0807_0000_0403_0201)
+}
+
+test "a swap turns the bytes of every size around" {
+    assertEq(swapped<8>(0x12), 0x12)
+    assertEq(swapped<16>(0x1234), 0x3412)
+    assertEq(swapped<32>(0x1234_5678), 0x7856_3412)
+    assertEq(swapped<64>(0x0123_4567_89ab_cdef), 0xefcd_ab89_6745_2301)
+}

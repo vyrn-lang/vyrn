@@ -1,0 +1,11 @@
+// An instance puts its constant in the clause, so a write that breaks it is refused.
+fn cut<N: UInt32>(b: modify Array<UInt8>, at: Int64 where value >= 0 && value + N / 8 <= b.length, n: UInt<N>) {
+    b.pop()
+    b[at] = 1
+}
+
+fn main() -> Int64 {
+    let mut b: Array<UInt8> = [1, 2, 3, 4]
+    cut<32>(b, 0, 7)
+    return 0
+}

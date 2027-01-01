@@ -629,10 +629,11 @@ fn compare_flags_a_regression_against_a_tiny_baseline() {
     let dir = scratch("compare-regress");
     let file = dir.join("b.vyrn");
     // Data-dependent work, so the min is reliably above 1 ns; a trivial
-    // `blackBox(1+1)` folds to about 0 ns and would compare as `ok`.
+    // `blackBox(1+1)` folds to about 0 ns and would compare as `ok`, and so would a
+    // `xs.length`, which is counted without the array.
     std::fs::write(
         &file,
-        "bench \"a\" { let mut xs: Array<Int64> = [] let mut i = 0 while i < 500 { xs.push(i) i = i + 1 } blackBox(xs.length) }\n\
+        "bench \"a\" { let mut xs: Array<Int64> = [] let mut i = 0 while i < 500 { xs.push(i) i = i + 1 } blackBox(xs).length }\n\
          fn main() -> Int64 { return 0 }\n",
     )
     .unwrap();
