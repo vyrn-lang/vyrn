@@ -18244,10 +18244,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// Whether this walk builds the layout the row at `ss[i]` makes at `ty`. A layout part
     /// is written at its offset by its own row ([`Fn_::core_part_at`]), or copied from a
-    /// name of its layout that a reader bound or that holds a place's address. Any other
-    /// temporary's slot would stay live beside the parent's storage, so this walk refuses it.
+    /// name of its layout: one a reader bound, one that holds a place's address, or a
+    /// temporary with a slot of its own because a row before the parent's leaves the list.
     fn core_built(&self, ss: &[St], i: usize, ty: &Type, rhs: &Rhs) -> bool {
-        let body = self.body();
         if !matches!(ss[i], St::Let(..)) || !self.core_makes(ty, rhs) {
             return false;
         }
@@ -18262,26 +18261,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return false;
         };
         vs.iter().zip(&tys).all(|(v, t)| {
-            self.core_part_ty(t)
-                || (self.core_payload_layout(v, t)
-                    && (matches!(ctor, Ctor::Map)
-                        || matches!(v, Val::Name(n)
-                            if body.names[n.index()].binding.is_some()
-                                || self.core_waited(ss, i, *n)
-                                || self.core_alias(*n).is_some()
-                                || self.core_copies(*n).is_some())))
-                || self.core_part_of(ss, i, v)
+            self.core_part_ty(t) || self.core_payload_layout(v, t) || self.core_part_of(ss, i, v)
         })
-    }
-
-    /// Whether the program waits after the row that makes `n` starts and before the parent at
-    /// `ss[i]` takes it. Such a part keeps a slot of its own, as a binding does: a cancelled
-    /// wait releases it, and the parent's storage has no owner yet.
-    fn core_waited(&self, ss: &[St], i: usize, n: Name) -> bool {
-        (ss[..i]
-            .iter()
-            .rposition(|s| matches!(s, St::Let(l, _) if *l == n)))
-        .is_some_and(|k| (ss[k..i].iter()).any(|s| s.rows().any(|(r, _)| r.awaits().is_some())))
     }
 
     /// Whether the part `v` of the layout made at `ss[i]` is written at its

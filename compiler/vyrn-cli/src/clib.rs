@@ -286,6 +286,11 @@ fn built_in(r: &Row) -> Option<Call> {
         .map(|(.., call)| *call)
 }
 
+/// Whether `vyrn` and the host of a quick build hold the function that `r` calls.
+pub fn is_built_in(r: &Row) -> bool {
+    built_in(r).is_some()
+}
+
 /// Whether a module of std declares `r`.
 fn of_std(r: &Row) -> bool {
     manifest::std_root().is_some_and(|root| {

@@ -51,6 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
+| `vyrn-x64` | the native generator of `vyrn build --quick`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -439,6 +440,8 @@ The pass joins two loops if
 - only the pushes, the reader and the array's release name the array,
 - neither loop reads a name that the other writes,
 - no push stands in a `region`, whose memory the reader's values would outlive,
+- no release of an item runs a function that the program declares, because each item goes
+  as its turn ends and not with the array (`examples/joinedreleases.vyrn`),
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
@@ -453,6 +456,13 @@ second its answer waits in locals until the maker has ended. So the answer must 
 of numbers and `Bool`s there: a path that keeps no answer would have no value to release.
 The two loops stay if the answer is a text, for example. They also stay if the `return`
 stands in a loop inside the turn, or if the reader takes its items with `consume`.
+
+A body that only asks an array's `length` needs no array either. The pass reads the
+question as a loop that adds one for each item, so `xs.filter(p).length` counts in the
+loop that would push. Each row that asks gets that one count. The array stays if the code
+that makes it asks the length too, or if a row reads an item. A call also stays if its
+body has more than 32 rows from the array on, as `split` has: a count would save the
+array alone, and a copy of the body costs more code than that is worth.
 
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
@@ -469,7 +479,8 @@ pass reads, so two builds of one source are the same.
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`,
-`examples/joinedmaps.vyrn` and `examples/joinedexits.vyrn` say of each function what stays.
+`examples/joinedmaps.vyrn`, `examples/joinedexits.vyrn` and
+`examples/joinedcounts.vyrn` say of each function what stays.
 
 ### Copies read in place
 

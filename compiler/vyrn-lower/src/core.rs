@@ -8938,12 +8938,18 @@ impl<'a> Builder<'a> {
                 self.release_receiver(e, out, true);
                 Ok(Val::Name(t))
             }
-            Expr::Var { .. } | Expr::Consume { .. } => self.val(e, out),
+            Expr::Var { .. } => self.val(e, out),
             Expr::Lambda { .. } => self.lambda(e, out),
             _ if owns => {
                 let v = self.val(e, out)?;
                 if let Val::Name(t) = v {
-                    if self.body.names[t.index()].releases && !self.frame.after.contains(&t) {
+                    // `consume x` is `x`, whose own binding releases it.
+                    let named = matches!(e, Expr::Consume { .. })
+                        && self.body.names[t.index()].binding.is_some();
+                    if self.body.names[t.index()].releases
+                        && !named
+                        && !self.frame.after.contains(&t)
+                    {
                         self.frame.after.push(t);
                     }
                 }
@@ -9172,6 +9178,7 @@ impl<'a> Builder<'a> {
                 let ty = ty.into_owned();
                 let t = self.no_parts(name, &ty, *line);
                 out.push(St::Let(t, case_value(name, Vec::new(), &ty)));
+                self.hold(t);
                 Ok(Val::Name(t))
             }
             _ => {
@@ -9236,6 +9243,7 @@ impl<'a> Builder<'a> {
         };
         let t = self.no_parts(name, &ty, line);
         out.push(St::Let(t, rhs));
+        self.hold(t);
         Ok(Val::Name(t))
     }
 
@@ -9271,6 +9279,7 @@ impl<'a> Builder<'a> {
         self.body.names[t.index()].closure_reads = self.closure_reads(e, &caps);
         let key = self.lambda_frame(e, &caps)?;
         out.push(St::Let(t, Rhs::Prim(Op::Closure(key), caps, Some(ty))));
+        self.hold(t);
         Ok(Val::Name(t))
     }
 
