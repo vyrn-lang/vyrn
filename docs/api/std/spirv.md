@@ -14,6 +14,8 @@ A kernel for a GPU that computes `Float16` has two more forms before them, which
 device's own instructions for it. The others compute a `Float16` as `std/narrow` does.
 A matrix product has one form before them, for a device with a matrix unit.
 
+[`shaders`](#shaders) writes the two shaders of a pipeline of `std/scene` instead.
+
 ## matrixProduct
 
 ```vyrn
@@ -22,8 +24,6 @@ fn matrixProduct(code: CheckedCode) -> Translation
 
 The forms of `code`, element `at` of a matrix product of `std/gpu`, with one before them that a
 device with a matrix unit runs. `code` takes both matrices, `inner`, the columns and `at`.
-
-[`shaders`](#shaders) writes the two shaders of a pipeline of `std/scene` instead.
 
 ## spirv
 

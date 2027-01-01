@@ -2,22 +2,24 @@
 
 Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
 
-```vyrn ignore
-import { print } from "std/io"
+```vyrn
 import { app, readFonts } from "std/desktop"
-import { components } from "std/vyx"
-import { tasks, vyxCss } from components("./ui")
+import { el, text } from "std/html"
 
 fn main() -> Int64 {
-    return app("Tasks", () -> tasks("Tasks"), vyxCss(), readFonts(["fonts/Inter.otf"]))
+    let css = ["p { padding: 20px; color: navy }"]
+    return app("Hello", () -> el("p", [], [text("Hello from Vyrn")]), css, readFonts(["fonts/Inter.otf"]))
 }
 ```
+
+The view of a `.vyx` file goes in the same place: `components` of `std/vyx` makes a function of
+each file in a directory, and `vyxCss` of their styles.
 
 State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
 reads. Pictures, `select`, `textarea`, tables and `v-html` are not there yet. `app` names
 whatever it cannot show on the standard error, and if that is in the first view, it opens no
-window. A [`AppPage`](#apppage) is the same app
-without a window, so a test clicks and types in it and compares its pixels.
+window. An [`AppPage`](#apppage) is the same app without a window, so a test clicks and types in it and
+compares its pixels.
 
 ## AppFont
 
