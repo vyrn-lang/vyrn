@@ -1,2 +1,2 @@
-cannot read `data/no-such-font.ttf`
+cannot find `data/no-such-font.ttf`
 desktop.vyrn: not a font
