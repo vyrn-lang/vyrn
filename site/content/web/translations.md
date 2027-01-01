@@ -90,7 +90,11 @@ The formats of 420 locales come from Unicode CLDR. A page holds only those that 
 
 ## Messages for failed rules {#rules}
 
-A rule of a type can have a name, such as `adult` in `age: Int64 where adult: value >= 18`. Its message has the key `rules.Booking.age.adult` and can use the numbers of the rule:
+A rule of a type can have a name:
+
+[booking](../../guide/booking.vyrn)
+
+The message of `adult` has the key `rules.Booking.age.adult` and can use the numbers of the rule:
 
 ```text
 en.json  You must be at least {$min} years old.
