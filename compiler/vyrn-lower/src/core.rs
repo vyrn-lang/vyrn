@@ -11544,9 +11544,11 @@ impl<'a> Builder<'a> {
             let m = &self.program.functions[id.index()];
             m.params.iter().map(|p| p.capability).collect()
         } else if let Some((id, sig)) = (args.first().filter(|_| called_by_dot))
+            .filter(|r| !self.given(name, r))
             .and_then(|r| self.protocol_member(name, r, via))
         {
-            // And one a bound of its parameter names, in a generic read as written.
+            // And one a bound of its parameter names, in a generic read as written. In an
+            // instance whose type has it from the language, it is the built-in.
             kind = Callee::Method;
             member = Some(id);
             sig.caps()
@@ -12133,6 +12135,13 @@ impl<'a> Builder<'a> {
             &sig.params.get(k)?.ty,
             &subst,
         ))
+    }
+
+    /// Whether the language gives the type `recv` has in this instance the member `name`.
+    fn given(&self, name: &str, recv: &Expr) -> bool {
+        let types = self.proto.types();
+        (self.ty_of(recv))
+            .is_ok_and(|t| prelude::gives(&vyrn_frontend::types::resolved(&t, types), name))
     }
 
     /// The impl function the method `name` dispatches to on `recv`'s type,

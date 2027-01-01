@@ -110,6 +110,10 @@ fn shown<T: Show>(x: T) -> String {
     return x.toString() + x::Show.toString()
 }
 
+fn size<T: Bytes>(x: T) -> Int64 {
+    return x.bytes().length
+}
+
 fn end<T: Ends>(x: consume T) -> String {
     return x.close()
 }
@@ -137,7 +141,7 @@ fn main() -> Int64 {
     // std calls its own, whatever this program declares.
     let seen: Map<String, Int64> = ["abc": 1]
     print("\{seen} \{"a b".split(" ")} \{Some("x")}")
-    print("\{shown("s")} \{shown([1])} \{seen::Contains.has("abc")}")
+    print("\{shown("s")} \{shown([1])} \{seen::Contains.has("abc")} \{size("four")}")
     print(Listed { names: ["x", "y"], at: None })
     // A narrowed type's own member comes before its base's.
     let w: Word = "w"
