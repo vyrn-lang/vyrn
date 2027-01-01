@@ -28,8 +28,8 @@ fn show(name: String, xs: Array<Float32>) {
 
 fn main() -> Int64 {
     let dev = Gpu.open<(Float32, Float16)>() ?? Cpu.threads()
-    let hs = dev.fill(65536, rounded)
+    let hs = await dev.fill(65536, rounded)
     show("rounded", hs.map(h -> h.toFloat32()))
-    show("widened", dev.map(hs, widened))
+    show("widened", await dev.map(hs, widened))
     return 0
 }

@@ -51,7 +51,7 @@ use vyrn_frontend::session::Session;
 use crate::Instance;
 
 /// The format word that opens an entry.
-const TAG: &str = "stdrows15";
+const TAG: &str = "stdrows16";
 
 /// The stored rows of a program's given functions, each decoded once from
 /// its module's entry and named as the program names it.
@@ -433,9 +433,9 @@ fn each_name(s: &mut Stored, f: &mut impl FnMut(&mut dyn Spelt)) {
             }
         }
     }
-    for (c, gs) in j.state.iter_mut().flatten() {
-        f(c);
-        for g in gs {
+    for c in j.state.iter_mut().flatten() {
+        f(&mut c.callee);
+        for g in c.stores.iter_mut().chain(&mut c.own) {
             f(g);
         }
     }
@@ -1243,14 +1243,37 @@ impl<'a> Enc<'a> {
                 }
             });
             e.list(f.bounded.iter(), |e, l| {
-                e.u(usize::from(l.rows == effects::Rows::Else));
+                e.u(match l.rows {
+                    effects::Rows::Turn => 0,
+                    effects::Rows::Else => 1,
+                    effects::Rows::Lane => 2,
+                });
                 e.u(l.line);
                 e.u(mask_of(l.own));
                 e.list(l.calls.iter(), |e, c| e.u(*c));
             });
-            e.list(state.iter(), |e, (c, gs)| {
-                e.s(c);
-                e.list(gs.iter(), |e, g| e.s(g));
+            e.list(f.held.iter(), |e, h| {
+                e.u(usize::from(h.function));
+                e.u(usize::from(h.late));
+                e.list(h.into.iter(), |e, (call, slot)| {
+                    let (kind, at) = match *slot {
+                        effects::Slot::At(i) => (0, i),
+                        effects::Slot::Value(i) => (1, i),
+                        effects::Slot::Function(i) => (2, i),
+                    };
+                    [*call, kind, at].into_iter().for_each(|n| e.u(n));
+                });
+            });
+            e.list(state.iter(), |e, c| {
+                e.s(&c.callee);
+                e.list(c.stores.iter(), |e, g| e.s(g));
+                e.list(c.own.iter(), |e, g| e.s(g));
+                e.list(c.held.iter(), |e, held| {
+                    e.list(held.iter(), |e, (function, late)| {
+                        e.u(usize::from(*function));
+                        e.u(usize::from(*late));
+                    });
+                });
             });
         });
         self.list(j.summary.iter(), |e, fact| {
@@ -1500,15 +1523,42 @@ impl<'t> Dec<'t> {
                 Some(effects::Bounded {
                     rows: match d.u()? {
                         0 => effects::Rows::Turn,
-                        _ => effects::Rows::Else,
+                        1 => effects::Rows::Else,
+                        2 => effects::Rows::Lane,
+                        _ => return None,
                     },
                     line: d.u()?,
                     own: set_of(d.u()?),
                     calls: d.list(Dec::u)?,
                 })
             })?,
+            held: self.list(|d| {
+                Some(effects::Held {
+                    function: d.u()? != 0,
+                    late: d.u()? != 0,
+                    into: d.list(|d| {
+                        let (call, kind, at) = (d.u()?, d.u()?, d.u()?);
+                        Some((
+                            call,
+                            match kind {
+                                0 => effects::Slot::At(at),
+                                1 => effects::Slot::Value(at),
+                                2 => effects::Slot::Function(at),
+                                _ => return None,
+                            },
+                        ))
+                    })?,
+                })
+            })?,
         };
-        let answer = self.list(|d| Some((d.name()?, d.list(Dec::name)?)))?;
+        let answer = self.list(|d| {
+            Some(vyrn_frontend::own::StateCall {
+                callee: d.name()?,
+                stores: d.list(Dec::name)?,
+                own: d.list(Dec::name)?,
+                held: d.opt(|d| d.list(|d| Some((d.u()? != 0, d.u()? != 0))))?,
+            })
+        })?;
         Some((walked, answer))
     }
 

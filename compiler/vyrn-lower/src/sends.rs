@@ -7,7 +7,7 @@
 
 use crate::World;
 use std::collections::{HashMap, HashSet};
-use vyrn_frontend::ast::{Bound, Expr, FnId, NodeId, Program, Type};
+use vyrn_frontend::ast::{Bound, Expr, FnId, NodeId, NodeSet, Program, Type};
 use vyrn_frontend::core::{Arg, Body, Name, Place, Rhs, St, Target, Val};
 use vyrn_frontend::prelude::{intrinsic_op, Away, Spec};
 use vyrn_frontend::project::{walk_bare, walk_block};
@@ -101,7 +101,7 @@ pub fn hosts(b: &Body) -> impl Iterator<Item = &str> {
 /// It reads the source, because a check builds no body of a std module.
 pub(crate) fn hosts_alone(program: &Program) -> HashSet<String> {
     let fns: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
-    let mut hosts: HashSet<NodeId> = HashSet::new();
+    let mut hosts = NodeSet::default();
     // Each function named: by which one, and where.
     let mut named: Vec<(Option<&str>, String, NodeId)> = Vec::new();
     let mut read = |of, e: &mut Expr| match e {

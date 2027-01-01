@@ -360,7 +360,9 @@ impl<'a> Elab<'a> {
         };
         // A `Bool`'s literals are its constructors; no other type's are.
         if let Some(l) = (arms.iter()).find_map(|a| match &a.pattern {
-            ast::Pattern::Literals(ls, _) => ls.iter().find(|l| !l.is_of(&Type::Bool)),
+            ast::Pattern::Literals(ls, _) => {
+                (ls.iter()).find(|l| l.ends().any(|l| !l.is_of(&Type::Bool)))
+            }
             _ => None,
         }) {
             return Err(format!("the logic matches constructors, and `{l}` is none"));

@@ -1,0 +1,23 @@
+import { print } from "std/io"
+
+fn digit(c: UInt8) -> Option<Int64> {
+    return match c {
+        '0'..='9' => Some(Int64(c) - 48),
+        'a'..='f' => Some(Int64(c) - 87),
+        _ => None,
+    }
+}
+
+fn kind(status: UInt16) -> String {
+    return match status {
+        0..400 => "fine",
+        400..500 => "the request is wrong",
+        500..=65535 => "the server failed",
+    }
+}
+
+fn main() -> Int64 {
+    print(digit('b') ?? -1)
+    print(kind(404))
+    return 0
+}

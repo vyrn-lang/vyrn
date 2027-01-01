@@ -9,5 +9,5 @@ fn point(i: Int64) -> Point {
 
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
-    return dev.fill(3, point).length
+    return (await dev.fill(3, point)).length
 }

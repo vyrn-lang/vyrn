@@ -40,7 +40,8 @@ use vyrn_frontend::core::{
 use vyrn_frontend::gen::GenError;
 use vyrn_frontend::loader::{
     RtWord, RuntimeCalls, HEAP_FREE, HEAP_KEEPERS, HEAP_MALLOC, PLACES_ABANDON, PLACES_ALLOCATE,
-    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, TASK_PREFIX,
+    PLACES_ATTEMPT, PLACES_CLOSE, PLACES_PREFIX, PLACES_RELEASE, RUNTIME_CALLS, RUNTIME_CALLS_FOR,
+    TASK_PREFIX,
 };
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
@@ -458,7 +459,8 @@ fn compile_linked(
     let serves = reaches(vyrn_frontend::effects::Effect::Socket);
     let replied = serves
         || reaches(vyrn_frontend::effects::Effect::Net)
-        || reaches(vyrn_frontend::effects::Effect::Process);
+        || reaches(vyrn_frontend::effects::Effect::Process)
+        || waits.is_some() && reaches(vyrn_frontend::effects::Effect::Device);
 
     let module = match link {
         Some(l) => Module::in_memory((session::IMPORTS, "memory"), l.base, imports, width),
@@ -541,6 +543,7 @@ fn compile_linked(
         sigs: HashMap::new(),
         turns_run: None,
         devices: Default::default(),
+        device_state: Default::default(),
         device_code: !program.host.gen && !program.host.no_c,
         rt,
         gen,
@@ -1001,7 +1004,8 @@ fn compile_linked(
         // Both trap paths write to fd 2 first, so need no flush.
         flush(b, cx.rt.write_all);
         if let (Some(at), Some(end), Some(ti)) = (torn, main_end, first_teardown) {
-            let code = b.local(ValType::I64);
+            // A normal build has no teardown, so nothing here is the program's own work.
+            let (code, from) = (b.local(ValType::I64), b.here());
             b.ins(&Instruction::LocalSet(code))
                 .addr(at)
                 .ins(&Instruction::I32Load(word()))
@@ -1010,9 +1014,8 @@ fn compile_linked(
                 .addr(at)
                 .ins(&Instruction::I32Const(1))
                 .ins(&Instruction::I32Store(word()))
-                .ins(&Instruction::Call(ti));
-            b.instrument_since(b.here() - 1);
-            b.ins(&Instruction::LocalGet(code))
+                .ins(&Instruction::Call(ti))
+                .ins(&Instruction::LocalGet(code))
                 .ins(&Instruction::Call(end))
                 .ins(&Instruction::If(BlockType::Empty));
             if let Some(ran) = ran {
@@ -1022,6 +1025,7 @@ fn compile_linked(
                 .ins(&Instruction::End)
                 .ins(&Instruction::End)
                 .ins(&Instruction::LocalGet(code));
+            b.instrument_since(from);
         }
         // After the flush, so a leaking program's output precedes the report, and before the
         // exit, because the report replaces the exit code with 135.
@@ -1083,17 +1087,17 @@ fn compile_linked(
         // wakes it through `__vyrn_wake`.
         match (queue, main_done) {
             (Some((_, begin, settle)), Some(done)) => {
-                let (task, code, st) =
+                let (was, code, st) =
                     (b.local(ValType::I64), b.local(ValType::I64), b.addr_local());
                 b.ins(&Instruction::I32Const(0))
                     .ins(&Instruction::I64Const(0))
                     .ins(&Instruction::Call(begin))
-                    .ins(&Instruction::LocalSet(task))
+                    .ins(&Instruction::LocalSet(was))
                     .addr(0)
                     .ins(&Instruction::Call(main))
                     .ins(&Instruction::LocalSet(st))
                     .ins(&Instruction::LocalSet(code))
-                    .ins(&Instruction::LocalGet(task))
+                    .ins(&Instruction::LocalGet(was))
                     .ins(&Instruction::LocalGet(st))
                     .ins(&Instruction::Call(settle))
                     .ins(&Instruction::LocalGet(st))
@@ -1152,11 +1156,11 @@ fn compile_linked(
                 };
                 let root = roots.len() as i32 + i32::from(roots.is_empty());
                 let step = m.func(&takes, &[], &[], 0, |b| {
-                    let (task, st) = (b.local(ValType::I64), b.addr_local());
+                    let (was, st) = (b.local(ValType::I64), b.addr_local());
                     b.ins(&Instruction::I32Const(root))
                         .ins(&Instruction::LocalGet(0))
                         .ins(&Instruction::Call(begin))
-                        .ins(&Instruction::LocalSet(task));
+                        .ins(&Instruction::LocalSet(was));
                     for i in 1..takes.len() as u32 {
                         b.ins(&Instruction::LocalGet(i));
                     }
@@ -1170,7 +1174,7 @@ fn compile_linked(
                             .ins(&Instruction::LocalGet(st))
                             .ins(&Instruction::Call(done));
                     }
-                    b.ins(&Instruction::LocalGet(task))
+                    b.ins(&Instruction::LocalGet(was))
                         .ins(&Instruction::LocalGet(st))
                         .ins(&Instruction::Call(settle));
                 });
@@ -2249,6 +2253,8 @@ struct Base<'a> {
     /// Which loops a device's lanes may run.
     /// Found for the first `parallel` loop, because it reads the body of every function.
     devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
+    /// [`vyrn_lower::World::device_state`].
+    device_state: std::sync::OnceLock<std::collections::BTreeSet<vyrn_frontend::ast::Name>>,
     /// Whether the module may call the C of a device's host. Where it may not, no device runs a
     /// lane ([`vyrn_frontend::ast::Host`]).
     device_code: bool,
@@ -2385,6 +2391,10 @@ const SPAN_RESULTS: i32 = 1;
 const SPAN_CHANGED: i32 = 2;
 /// Added to either where an element has several parts, which a kernel stores one by one.
 const SPAN_PARTS: i32 = 1 << 16;
+/// The bit of the role of an array that other code may write while the kernel runs.
+const SPAN_LOOSE: i64 = 17;
+/// A kernel the program waits for, which may read its arrays where they are (`gpu.h`).
+const HOW_LENT: i64 = 3;
 
 /// Writes what `print` buffered: a zero-length write to a descriptor other than fd 1 flushes
 /// the buffer and writes nothing.
@@ -2747,7 +2757,9 @@ impl<'a> Cx<'a> {
         if let Some(p) = (self.reg.borrow().mono.insts.iter()).find(|p| p.key == key) {
             return Ok(p.sig.clone());
         }
-        let s = self.signature(&f, &core_key)?;
+        let mut s = self.signature(&f, &core_key)?;
+        // A turn never waits, and its loop may stand in a function that does.
+        s.waits &= !matches!(key, Key::Turns(_));
         let (wp, wr) = self.wasm_sig(&s, f.line)?;
         let sig = Sig {
             index: m.func(Owner::Inst(wp, wr)),
@@ -3412,6 +3424,7 @@ fn f_shell(line: usize) -> Function {
         is_mut: false,
         caller_line: false,
         is_intrinsic: false,
+        claim: None,
         effects: Vec::new(),
         proof: Vec::new(),
         annotations: Vec::new(),
@@ -12546,6 +12559,8 @@ impl VyrnRt {
             .iter()
             .map(|(k, ..)| *k)
             .filter(|k| !self.filled.contains(k))
+            // The sweep refuses a call of a row the loader left out.
+            .filter(|k| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == k))
             .collect();
         if missing.is_empty() {
             return Ok(());
@@ -14766,10 +14781,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     signed: false,
                 })),
                 Some(Spec::Claims) => Ok(Type::Unit),
+                Some(Spec::Translates) => Ok(Type::Bool),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
-                    .clone()
-                    .ok_or_else(|| defect("a block the checker did not type", line)),
+                Some(Spec::Tasks | Spec::Blocks | Spec::Loads | Spec::Kernels | Spec::Away(_)) => {
+                    at.clone()
+                        .ok_or_else(|| defect("a block the checker did not type", line))
+                }
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
@@ -14879,8 +14896,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
         let Some(ty) = ret.cloned() else {
             return internal("a fork the checker did not type", line);
         };
-        let frees: Vec<bool> = match self.cx.world.emitted_of(callee) {
-            Some(body) if kind.direct() => (body.params.iter())
+        let instance = (self.core_instance(callee, kind, solved))
+            .map(|(f, targs, _)| vyrn_lower::spell(&f.name, &targs));
+        let frees: Vec<bool> = match self
+            .cx
+            .world
+            .emitted_of(instance.as_deref().unwrap_or(callee))
+        {
+            Some(body) if kind.direct() || instance.is_some() => (body.params.iter())
                 .map(|p| {
                     matches!(
                         body.names[p.index()].borrow_kind,
@@ -15011,7 +15034,38 @@ impl<'a, 'p> Fn_<'a, 'p> {
         hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<(), String> {
-        let ret = match self.cx.repr(t, line)? {
+        let ret = self.block_read(b, blk, at, t, hint, line)?;
+        b.ins(&Instruction::LocalGet(blk))
+            .ins(&Instruction::Call(self.cx.rt.free));
+        self.block_push(b, ret);
+        Ok(())
+    }
+
+    /// Pushes what [`Fn_::block_read`] read.
+    fn block_push(&self, b: &mut Frame, ret: Option<Place>) {
+        match ret {
+            Some(Place::Local(x)) => {
+                b.ins(&Instruction::LocalGet(x));
+            }
+            Some(p) => {
+                p.addr(b, 0);
+            }
+            None => {}
+        }
+    }
+
+    /// Reads the `t` at `blk + at`, which then owns what it holds, into `hint`'s storage where
+    /// that holds the type, and answers where it is; `None` for a type of no size.
+    fn block_read(
+        &mut self,
+        b: &mut Frame,
+        blk: u32,
+        at: u32,
+        t: &Type,
+        hint: Option<(Dest, Type)>,
+        line: usize,
+    ) -> Result<Option<Place>, String> {
+        Ok(match self.cx.repr(t, line)? {
             Repr::Unit => None,
             Repr::Scalar(v) => {
                 let x = b.local(v);
@@ -15039,19 +15093,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                 })
             }
-        };
-        b.ins(&Instruction::LocalGet(blk))
-            .ins(&Instruction::Call(self.cx.rt.free));
-        match ret {
-            Some(Place::Local(x)) => {
-                b.ins(&Instruction::LocalGet(x));
-            }
-            Some(p) => {
-                p.addr(b, 0);
-            }
-            None => {}
-        }
-        Ok(())
+        })
     }
 
     /// `std/par`'s blocks: `blockFor(like)` is a fresh block with room for the
@@ -15167,6 +15209,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         op: Away,
         targets: &[Target],
         args: &[(Val, Capability)],
+        hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<Type, String> {
         let ty = self.core_arg(m, b, "a device's hold", args, 0, None, line)?;
@@ -15175,6 +15218,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let xs = b.addr_local();
         b.ins(&Instruction::LocalSet(xs));
+        if op == Away::Element {
+            let size = self.stride(&of, line)?;
+            let from = b.addr_local();
+            arr_data(b, xs);
+            self.core_arg(m, b, "a device's hold", args, 1, Some(&Type::Int), line)?;
+            b.addr_of_i64()
+                .addr(size)
+                .addr_mul()
+                .addr_add()
+                .ins(&Instruction::LocalSet(from));
+            let read = self.block_read(b, from, 0, &of, hint, line)?;
+            self.block_push(b, read);
+            return Ok(of);
+        }
         let hosts = self.device_hosts()?;
         if hosts.is_empty() {
             return Ok(match op {
@@ -15190,7 +15247,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::LocalGet(xs));
                     ty
                 }
+                Away::About => self.core_arg(m, b, "a device's hold", args, 1, None, line)?,
                 Away::Forget => Type::Unit,
+                Away::Element => unreachable!(),
             });
         }
         if op == Away::Ask {
@@ -15257,8 +15316,98 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::End);
                 Type::Bool
             }
-            Away::Ask => unreachable!(),
+            Away::About => {
+                let table = self.core_arg(m, b, "a device's hold", args, 1, None, line)?;
+                let (work, words) = (b.addr_local(), b.addr_local());
+                b.ins(&Instruction::LocalSet(work));
+                arr_data(b, work);
+                b.ins(&Instruction::LocalSet(words));
+                let (start, number) = (b.local(ValType::I64), b.local(ValType::I64));
+                b.ins(&Instruction::LocalGet(words))
+                    .i64_of_addr()
+                    .ins(&Instruction::LocalSet(start))
+                    .ins(&Instruction::I64Const(
+                        (STATICS_LIMIT + memory_number(self.cx.width)).into(),
+                    ))
+                    .ins(&Instruction::LocalSet(number));
+                for (k, l) in [
+                    (0, start),
+                    (WORK_HEAD - 1, number),
+                    (WORK_HEAD, from),
+                    (WORK_HEAD + 1, bytes),
+                ] {
+                    b.ins(&Instruction::LocalGet(words))
+                        .ins(&Instruction::LocalGet(l))
+                        .ins(&Instruction::I64Store(at(8 * k)));
+                }
+                // The first host that answers is the last one asked.
+                b.ins(&Instruction::Block(BlockType::Empty));
+                for host in &hosts {
+                    b.ins(&Instruction::LocalGet(work))
+                        .ins(&Instruction::Call(*host))
+                        .ins(&Instruction::BrIf(0));
+                }
+                b.ins(&Instruction::End).ins(&Instruction::LocalGet(work));
+                table
+            }
+            Away::Ask | Away::Element => unreachable!(),
         })
+    }
+
+    /// Pushes whether the array at the local `xs`, whose elements are `elem`, may be module state
+    /// that other code writes while the program waits. One inside an element of the state counts
+    /// wherever it is; one that the state holds by itself or in a record is found by its address.
+    fn is_state(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        xs: u32,
+        elem: &Type,
+        line: usize,
+    ) -> Result<(), String> {
+        use vyrn_frontend::core::Place as At;
+        let cx = self.cx;
+        let elem = cx.resolve(elem);
+        let (mut alone, mut inside) = (Vec::new(), Vec::new());
+        let read = (cx.device_state).get_or_init(|| cx.world.device_state());
+        for g in (cx.program.globals.iter()).filter(|g| g.mutable && read.contains(g.name.as_str()))
+        {
+            let Some((_, ty)) = cx.globals.get(&g.name) else {
+                continue;
+            };
+            for (path, leaf) in vyrn_lower::verdict::leaves(ty, cx.types) {
+                let leaf = cx.resolve(&leaf);
+                match leaf.array_of() {
+                    Some(of) => {
+                        alone.push((g.name.clone(), path));
+                        inside.push(of.clone());
+                    }
+                    None => inside.push(leaf),
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        while let Some(t) = inside.pop() {
+            let t = cx.resolve(&t);
+            if t.array_of().is_some_and(|of| cx.resolve(of) == elem) {
+                b.ins(&Instruction::I32Const(1));
+                return Ok(());
+            }
+            if seen.insert(t.clone()) {
+                inside.extend(t.children().cloned());
+            }
+        }
+        b.ins(&Instruction::I32Const(0));
+        for (name, path) in alone {
+            let at = (path.iter()).fold(At::Global(name), |p, f| At::Field(Box::new(p), f.clone()));
+            // The turns of a loop have no body of their own to read it in.
+            let (ty, off) = self.core_addr(m, b, &at, line)?;
+            b.ins(&cx.load(&ty, off.unwrap_or(0)))
+                .ins(&Instruction::LocalGet(xs))
+                .addr_eq()
+                .ins(&Instruction::I32Or);
+        }
+        Ok(())
     }
 
     /// The index of the library's function `t` that hosts a device.
@@ -15422,6 +15571,35 @@ impl<'a, 'p> Fn_<'a, 'p> {
         Ok(bytes)
     }
 
+    /// `std/bytes`'s `numberAt(b, at)`: one load at the address of byte `at`, of the size of
+    /// the result type and of no alignment.
+    fn number_at(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        args: &[(Val, Capability)],
+        ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Type, String> {
+        let ty = ret.map(|t| self.cx.resolve(t));
+        let Some((ty, (bits, _))) =
+            ty.and_then(|t| Some((t.clone(), vyrn_frontend::validate::width(&t)?)))
+        else {
+            return internal("a load of no integer", line);
+        };
+        self.core_arg(m, b, "a load", args, 0, None, line)?;
+        self.core_arg(m, b, "a load", args, 1, Some(&Type::Int), line)?;
+        let at = mem_arg(arr_data_at(), 0);
+        b.addr_of_i64().addr_add().ins(&match bits {
+            8 => Instruction::I32Load8U(at),
+            16 => Instruction::I32Load16U(at),
+            32 => Instruction::I32Load(at),
+            64 => Instruction::I64Load(at),
+            _ => return unsupported(&format!("a load of `{ty}`"), line),
+        });
+        Ok(ty)
+    }
+
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: an `Array` with room for `n` results, filled by a
     /// GPU's lanes 0 to `n` of the module `code`, or empty where none ran them or a lane failed a
     /// check. With `keep` the results stay on the GPU, and the array is away
@@ -15560,8 +15738,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             return Ok(());
         }
         // The spans: the slots, the results, then each array. The first lane is 0, and no lane
-        // has failed.
-        let slots = b.alloc(8 * (types.len() as u32 + 3), 8);
+        // has failed: the last two slots are for the text a failed check prints and its number.
+        let slots = b.alloc(8 * (types.len() as u32 + 4), 8);
         let arrays = types.iter().filter(|t| self.cx.resolve(t).is_seq()).count() as u32;
         let (work, words) = self.work(b, Asked::Run, 1 + u32::from(results.is_some()) + arrays);
         let spans = words + 8 * WORK_HEAD;
@@ -15599,8 +15777,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     0 => 0,
                     is => is | self.span_parts(&w.elem),
                 };
+                let loose = b.local(ValType::I32);
+                match self.cx.resolve(t).array_of() {
+                    Some(of) => self.is_state(m, b, w.data, &of.clone(), line)?,
+                    None => _ = b.ins(&Instruction::I32Const(1)),
+                }
+                b.ins(&Instruction::LocalSet(loose));
                 word(b, span + 16, &|b| {
-                    _ = b.ins(&Instruction::I64Const(is.into()))
+                    b.ins(&Instruction::LocalGet(loose))
+                        .ins(&Instruction::I64ExtendI32U)
+                        .ins(&Instruction::I64Const(SPAN_LOOSE))
+                        .ins(&Instruction::I64Shl)
+                        .ins(&Instruction::I64Const(is.into()))
+                        .ins(&Instruction::I64Or);
                 });
                 bound += 1;
                 continue;
@@ -15619,9 +15808,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         word(b, lane, &|b| _ = b.ins(&Instruction::I64Const(0)));
         word(b, lane + 8, &|b| _ = b.ins(&Instruction::LocalGet(n)));
         word(b, lane + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
+        word(b, lane + 24, &|b| _ = b.ins(&Instruction::I64Const(0)));
         word(b, spans, &|b| _ = b.slot(slots).i64_of_addr());
         word(b, spans + 8, &|b| {
-            b.ins(&Instruction::I64Const(8 * (types.len() as i64 + 3)));
+            b.ins(&Instruction::I64Const(8 * (types.len() as i64 + 4)));
         });
         word(b, spans + 16, &|b| _ = b.ins(&Instruction::I64Const(0)));
         if let Some((out, size, is)) = results {
@@ -15912,7 +16102,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::HostWait(_)) => return self.host_wait(m, b, callee, args, line),
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
+            Some(Spec::Loads) => return self.number_at(m, b, args, ret, line),
             Some(Spec::Translated) => return self.translated(m, b, targets, solved),
+            Some(Spec::Translates) => {
+                return Err(
+                    "`translates` is known only to a `where` clause about a function".into(),
+                )
+            }
             Some(Spec::Kernels) => return self.run_lanes(m, b, targets, args, ret, line),
             Some(Spec::DeviceTurns) => {
                 let devices = self.cx.devices();
@@ -15931,7 +16127,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I64Sub);
                 return Ok(Type::Int);
             }
-            Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, line),
+            Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, hint, line),
             Some(Spec::Claims) => return Ok(Type::Unit),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
@@ -17899,7 +18095,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let ty = &body.names[n.index()].ty;
                 self.core_framed(ty) || self.core_unit(ty)
             }
-            Val::Lit(l) => !matches!(l, Lit::Opaque(_)),
+            Val::Lit(l) => !matches!(l, Lit::Const(_) | Lit::Opaque(_)),
         }
     }
 
@@ -19060,7 +19256,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.hole(at.0);
                     Type::string()
                 }
-                Lit::Opaque(_) => return internal("a value the row does not name", line),
+                Lit::Const(_) | Lit::Opaque(_) => {
+                    return internal("a value the row does not name", line)
+                }
             },
         };
         self.coerce(m, b, &got, want, line)
@@ -19850,9 +20048,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Joins
                 | Spec::Tasks
                 | Spec::Blocks
+                | Spec::Loads
                 | Spec::Kernels
                 | Spec::DeviceTurns
                 | Spec::Translated
+                | Spec::Translates
                 | Spec::Away(_)
                 | Spec::Claims
                 | Spec::Traps(_),
@@ -19976,7 +20176,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let t = self.cx.resolve(&body.names[n.index()].ty);
                 core_scalar(&t) || t.lanes().is_some()
             }
-            Val::Lit(l) => !matches!(l, Lit::Opaque(_) | Lit::Str(_)),
+            Val::Lit(l) => !matches!(l, Lit::Const(_) | Lit::Opaque(_) | Lit::Str(_)),
         }
     }
 }
@@ -20651,6 +20851,7 @@ mod tests {
             sigs: HashMap::new(),
             turns_run: None,
             devices: Default::default(),
+            device_state: Default::default(),
             device_code: true,
             gen: None,
             generics: HashMap::new(),

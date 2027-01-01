@@ -1,0 +1,10 @@
+// An earlier argument gives `T`, and the use wants another. The refusal names the use, not
+// the lambda, whose parameter has the argument's type.
+fn each<T>(x: T, f: fn(T) -> T) -> Array<T> {
+    return [f(x)]
+}
+
+fn main() -> Int64 {
+    let xs: Array<String> = each(1, x -> x + 1)
+    return xs.length
+}

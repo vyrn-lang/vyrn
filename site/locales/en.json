@@ -1,5 +1,7 @@
 {
     "title": "Your cart",
     "greeting": "Hello, {$name}!",
-    "items": ".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}"
+    "items": ".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}",
+    "accept": "I accept {#terms}the terms{/terms}.",
+    "order": "Order of {$day :date length=long}: {$total :currency}, {$off :percent} off"
 }

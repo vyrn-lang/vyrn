@@ -60,32 +60,32 @@ fn main() -> Int64 {
     let k = -7
     let low: Int8 = -128
     // Each kind of capture: arrays, an empty one, a Bool, a narrow and a wide integer.
-    for x in dev.fill(5, i -> weigh(xs, k, i)) {
+    for x in await dev.fill(5, i -> weigh(xs, k, i)) {
         print("\{x}")
     }
-    for x in dev.fill(3, i -> narrow(bytes, low, i) + none.length) {
+    for x in await dev.fill(3, i -> narrow(bytes, low, i) + none.length) {
         print("\{x}")
     }
-    for x in dev.fill(3, i -> on && i == 1) {
+    for x in await dev.fill(3, i -> on && i == 1) {
         print("\{x}")
     }
     // A function by its name.
     let mut sum = 0
-    for x in dev.fill(1000, collatz) {
+    for x in await dev.fill(1000, collatz) {
         sum = sum + Int64(x)
     }
     print("\{sum}")
     // A call that modifies the lane's own variables.
-    for x in dev.fill(4, i -> digits(i * i * i * 1009)) {
+    for x in await dev.fill(4, i -> digits(i * i * i * 1009)) {
         print("\{x}")
     }
     // More groups than one row of a dispatch, and a last one with idle lanes.
     let mut odd = 0
-    for b in dev.fill(4200001, i -> UInt8(i % 251)) {
+    for b in await dev.fill(4200001, i -> UInt8(i % 251)) {
         odd = odd * 31 + Int64(b)
     }
     print("\{odd}")
     // No element.
-    print("\{dev.fill(0, i -> i).length} \{dev.fill(-4, i -> i).length}")
+    print("\{(await dev.fill(0, i -> i)).length} \{(await dev.fill(-4, i -> i)).length}")
     return 0
 }

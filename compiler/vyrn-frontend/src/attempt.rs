@@ -212,6 +212,7 @@ pub fn undone(
             name: "@copy".into(),
             args: vec![var(n, line)],
             form: CallForm::Method,
+            given: crate::ast::Given::InOrder,
             mark: Mark::Plain,
             type_args: Vec::new(),
             line,

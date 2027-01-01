@@ -567,7 +567,8 @@ fn census() -> Vec<Row> {
         row(
             "r81_a_protocol_call_through_copy.vyrn",
             "a call through a prelude protocol needs the receiver's impl of it",
-            "Square does not implement protocol `Copy` (needed for `.copy(..)`)",
+            "this copies a value of `Square`, which has a release and no `impl Copy`, so both \
+             copies would release it",
             Kernel::Elsewhere,
         ),
         row(
@@ -1452,6 +1453,12 @@ fn census() -> Vec<Row> {
             "an import of a std module that does not exist is told where its names are",
             "std has no module `std/filesystem`: import `readFile` from `std/fs`",
             Kernel::Elsewhere,
+        ),
+        row(
+            "r417_a_kept_array_read_outside_a_kernel.vyrn",
+            "the elements may be on the device alone, and an index cannot wait for them",
+            "`main` reads what a device holds, and only a kernel may",
+            Kernel::Its,
         ),
     ]
 }

@@ -1,0 +1,20 @@
+import { print } from "std/io"
+import { readUInt } from "std/bytes"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+/// Bytes a device made or was sent come back before a number is read from them: `readUInt`
+/// takes an `Array`, and `toArray` is the one way from a `DeviceArray` to it.
+fn numbers<D: Kernels>(dev: D) {
+    let kept = await dev.keep(64, i -> UInt8(i))
+    let b = await kept.toArray()
+    print("\{readUInt<32>(b, 4)} \{readUInt<32>(b, 60)}")
+    let sent = dev.send(b)
+    let back = await sent.toArray()
+    print("\{readUInt<64>(back, 56)}")
+}
+
+fn main() -> Int64 {
+    await numbers(Gpu.open() ?? Cpu.threads())
+    return 0
+}

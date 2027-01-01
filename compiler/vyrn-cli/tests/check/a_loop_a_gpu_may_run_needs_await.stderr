@@ -1,0 +1,1 @@
+error: a device may run the `parallel` loop of line 7, so the program waits for it: write `await parallel`

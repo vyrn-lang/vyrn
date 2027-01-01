@@ -1,0 +1,29 @@
+// A byte literal arm takes the value the byte spells, as the integer does: on
+// any integer type, in a payload, beside an integer, and as a fact in the arm.
+fn named(c: UInt8) -> Int64 {
+    return match c { 'n' => 10, 't' | 9 => 9, '\'' | '\\' => 1, '\x7f' => 2, _ => 0 }
+}
+
+fn wide(c: Int64) -> Int64 {
+    return match c { '0' => 1, 300 => 2, _ => 0 }
+}
+
+fn held(o: Option<UInt8>) -> Int64 {
+    return match o { Some('a' | 'b') => 1, Some(_) => 2, None => 0 }
+}
+
+fn digit(c: UInt8) -> Int64 where value >= 48 && value <= 49 {
+    return match c { '0' | '1' => Int64(c), _ => 48 }
+}
+
+fn main() -> Int64 {
+    let mut n = named('\'') + named('t') + wide('0') + held(Some('b')) + digit('1')
+    match bytes("x")[0] {
+        'x' => { n += 100 }
+        _ => {}
+    }
+    if let 'n' = bytes("n")[0] {
+        return n
+    }
+    return 0
+}

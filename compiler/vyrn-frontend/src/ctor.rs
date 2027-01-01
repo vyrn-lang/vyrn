@@ -350,6 +350,8 @@ impl RecordVisit for RecordForms<'_> {
             Expr::Call {
                 form: crate::ast::CallForm::Plain,
                 mark: crate::ast::Mark::Plain,
+                // The checker refuses a name here.
+                given: crate::ast::Given::InOrder,
                 name,
                 type_args,
                 ..
@@ -1330,7 +1332,7 @@ fn forwarded_to(
                 line,
             );
             if let Expr::Call { form, mark, .. } = &mut call {
-                *form = crate::ast::CallForm::Protocol(protocol.clone());
+                *form = crate::ast::CallForm::Protocol(protocol.as_str().into());
                 *mark = marked(awaits(program, protocol, m, name));
             }
             let unit = sig.ret == Type::Unit;
@@ -1482,7 +1484,7 @@ fn any_arm(
         let args = std::iter::once(Expr::var(on, line)).chain(args).collect();
         let mut call = Expr::call(sig.name.clone(), args, line);
         if let Expr::Call { form, mark, .. } = &mut call {
-            *form = CallForm::Protocol(protocol.to_string());
+            *form = CallForm::Protocol(protocol.into());
             *mark = marked(waits);
         }
         call
@@ -2070,6 +2072,7 @@ fn value_ctors(program: &mut Program) {
     crate::project::walk_program(program, &mut |e| {
         let (name, type_args, args, line, fallible) = match e {
             Expr::Call {
+                given: crate::ast::Given::InOrder,
                 name,
                 type_args,
                 args,
@@ -2128,6 +2131,7 @@ fn value_ctors(program: &mut Program) {
             *e = Expr::Call {
                 id,
                 form: crate::ast::CallForm::Plain,
+                given: crate::ast::Given::InOrder,
                 mark: crate::ast::Mark::Plain,
                 name,
                 args,

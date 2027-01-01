@@ -72,11 +72,11 @@ fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
     let floats = Gpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
-    show("divides", gpu.fill(n, divides))
-    show("dividesPlain", gpu.fill(n, dividesPlain).map(x -> Int64(x)))
-    show("orders", gpu.fill(n, orders))
-    show("shifts", gpu.fill(n, shifts))
-    show("rounds", bits(floats.fill(n, rounds)))
-    show("roundsPlain", bits(floats.fill(n, roundsPlain)))
+    show("divides", await gpu.fill(n, divides))
+    show("dividesPlain", (await gpu.fill(n, dividesPlain)).map(x -> Int64(x)))
+    show("orders", await gpu.fill(n, orders))
+    show("shifts", await gpu.fill(n, shifts))
+    show("rounds", bits(await floats.fill(n, rounds)))
+    show("roundsPlain", bits(await floats.fill(n, roundsPlain)))
     return 0
 }

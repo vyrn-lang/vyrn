@@ -1,0 +1,12 @@
+{
+  "zu": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "list": {"end": "{0}, ne-{1}", "2": "{0} ne-{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"THB": "฿", "USD": "$", "ZAR": "R", "PHP": null},
+    "narrow": {"BYN": "P.", "DKK": "Kr", "HRK": "Kn", "ISK": "Kr", "NOK": "Kr", "PHP": "₱", "PLN": "Zł", "SEK": "Kr", "THB": null, "TWD": null, "USD": null, "ZAR": null},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day-weekday medium": "E, MMM d", "year-month-day long": "MMMM d, y", "year-month-day medium": "MMM d, y", "year-month-day-weekday long": "EEEE, MMMM d, y", "year-month-day-weekday medium": "E, MMM d, y", "year-month-day-weekday short": "yy-MM-dd, E"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "names": {"E": ["Son", "Mso", "Bil", "Tha", "Sin", "Hla", "Mgq"], "EEEE": ["ISonto", "UMsombuluko", "ULwesibili", "ULwesithathu", "ULwesine", "ULwesihlanu", "UMgqibelo"], "MMM": ["Jan", "Feb", "Mas", "Eph", "Mey", "Jun", "Jul", "Aga", "Sep", "Okt", "Nov", "Dis"], "MMMM": ["Januwari", "Februwari", "Mashi", "Ephreli", "Meyi", "Juni", "Julayi", "Agasti", "Septhemba", "Okthoba", "Novemba", "Disemba"], "ccc": ["Son", "Mso", "Bil", "Tha", "Sin", "Hla", "Mgq"], "cccc": ["ISonto", "UMsombuluko", "ULwesibili", "ULwesithathu", "ULwesine", "ULwesihlanu", "UMgqibelo"], "ccccc": ["S", "M", "B", "T", "S", "H", "M"]}
+  }
+}

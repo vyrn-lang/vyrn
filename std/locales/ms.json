@@ -1,0 +1,32 @@
+{
+  "ms": {
+    "ordinal": {"one": "n = 1"},
+    "list": {"end": "{0} dan {1}", "2": "{0} dan {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"MYR": "RM", "CAD": null, "MXN": null, "PHP": null, "USD": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "MYR": null, "TWD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d-MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, d-MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "d/MM/yy", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, d/MM/yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'pada' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Ahd", "Isn", "Sel", "Rab", "Kha", "Jum", "Sab"], "EEEE": ["Ahad", "Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu"], "MMM": ["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ogo", "Sep", "Okt", "Nov", "Dis"], "MMMM": ["Januari", "Februari", "Mac", "April", "Mei", "Jun", "Julai", "Ogos", "September", "Oktober", "November", "Disember"], "a": ["PG", "PTG"], "ccc": ["Ahd", "Isn", "Sel", "Rab", "Kha", "Jum", "Sab"], "cccc": ["Ahad", "Isnin", "Selasa", "Rabu", "Khamis", "Jumaat", "Sabtu"], "ccccc": ["A", "I", "S", "R", "K", "J", "S"]}
+  },
+  "ms-BN": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "¤ #,##0.00"},
+    "symbol": {"BND": "$"},
+    "narrow": {"BND": null},
+    "date": {"year-month-day-weekday long": "dd MMMM y"}
+  },
+  "ms-ID": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "accounting": "¤#,##0.00"},
+    "symbol": {"IDR": "Rp"},
+    "narrow": {"IDR": null},
+    "clock": {"hours": ""},
+    "date": {"day-weekday short": "dd E", "month-day short": "dd/MM", "month-day-weekday short": "E, dd-MM", "year-month-day short": "dd/MM/yy", "year-month-day-weekday long": "EEEE, dd MMMM y", "year-month-day-weekday short": "E, dd/MM/yy"},
+    "time": {"minute": "HH.mm", "minute 12": "h.mm a", "second": "HH.mm.ss", "second 12": "h.mm.ss a"}
+  },
+  "ms-SG": {
+    "symbol": {"SGD": "$"},
+    "narrow": {"SGD": null}
+  }
+}

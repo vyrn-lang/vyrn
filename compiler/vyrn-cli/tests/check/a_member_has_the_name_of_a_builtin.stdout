@@ -1,0 +1,15 @@
+[Rex, Rex at 1, dog, a dog, Rex 2, called] 3
+Rex Rex at 2 dog a dog Rex 3 3
+called
+{"called":"Rex"}
+Dog
+Dog { called: Rex?! }
+Rex?! dog
+Rex?! ends
+Rex?! ends
+789
+7 3
+[abc: 1] [a, b] Some { value: x }
+ss [1][1] true 4
+Listed { names: [x, y], at: None }
+789 1 123 1 2 3

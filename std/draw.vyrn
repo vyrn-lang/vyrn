@@ -271,7 +271,7 @@ impl Canvas {
             return []
         }
         let (starts, ids) = tiled(self.shapes, self.wide, self.high)
-        return painted(dev, self.shapes, self.ink, self.texels, starts, ids, self.wide, self.high, self.back)
+        return await painted(dev, self.shapes, self.ink, self.texels, starts, ids, self.wide, self.high, self.back)
     }
 }
 
@@ -445,14 +445,14 @@ fn pixel(shapes: read Array<Shape>, ink: read Array<UInt8>, texels: read Array<U
 }
 
 fn painted<D: Kernels>(dev: D, shapes: Array<Shape>, ink: Array<UInt8>, texels: Array<UInt32>, starts: Array<Int32>, ids: Array<Int32>, wide: Int64, high: Int64, back: UInt32) -> Array<UInt32> {
-    return dev.fill(wide * high, i -> pixel(shapes, ink, texels, starts, ids, wide, back, i))
+    return await dev.fill(wide * high, i -> pixel(shapes, ink, texels, starts, ids, wide, back, i))
 }
 
 test "a box covers whole pixels and parts of them" {
     let mut page = Canvas.of()
     page.begin(4.0, 2.0, 1.0, Color.of(0))
     page.fill(Area { x: 1.0, y: 0.0, wide: 1.5, high: 1.0 }, Color.of(0xffffff))
-    let p = page.paint(Cpu.threads())
+    let p = await page.paint(Cpu.threads())
     assertEq(p.length, 8)
     assertEq(p[0], 0)
     assertEq(p[1], 0xffffff)
@@ -468,7 +468,7 @@ test "a clip, an outline and a color with alpha" {
     page.outline(Area { x: 0.0, y: 0.0, wide: 4.0, high: 4.0 }, Color.of(0), 0.5)
     page.unclip()
     page.fill(Area { x: 3.0, y: 3.0, wide: 1.0, high: 1.0 }, Color.of(0).faded(0.5))
-    let p = page.paint(Cpu.threads())
+    let p = await page.paint(Cpu.threads())
     assertEq(p[0], 0)
     assertEq(p[9], 0xffffff)
     assertEq(p[8], 0)
@@ -480,7 +480,7 @@ test "a picture keeps its pixels at its own size" {
     let mut page = Canvas.of()
     page.begin(2.0, 2.0, 1.0, Color.of(0))
     page.picture(Area { x: 0.0, y: 0.0, wide: 2.0, high: 2.0 }, [0xffff0000, 0xff00ff00, 0xff0000ff, 0x00ffffff], 2)
-    assert(page.paint(Cpu.threads()) == [0xff0000, 0x00ff00, 0x0000ff, 0])
+    assert(await page.paint(Cpu.threads()) == [0xff0000, 0x00ff00, 0x0000ff, 0])
 }
 
 test "a shape outside the page colors nothing" {
@@ -490,7 +490,7 @@ test "a shape outside the page colors nothing" {
         page.shadow(Area { x: x, y: 0.0, wide: 3.0, high: 3.0 }, Color.of(0), 0.0)
         page.fill(Area { x: 0.0, y: x, wide: 0.0, high: 1.0 }, Color.of(0), 5.0)
     }
-    for p in page.paint(Cpu.threads()) {
+    for p in await page.paint(Cpu.threads()) {
         assertEq(p, 7)
     }
 }
@@ -504,14 +504,14 @@ test "what is drawn before the first begin colors nothing" {
     page.fill(all, Color.of(1))
     page.outline(all, Color.of(2), 1.0)
     page.picture(all, [0xff000003], 1)
-    assertEq(page.paint(Cpu.threads()).length, 0)
+    assertEq((await page.paint(Cpu.threads())).length, 0)
     page.begin(2.0, 1.0, 1.0, Color.of(7))
-    assert(page.paint(Cpu.threads()) == [7, 7])
+    assert(await page.paint(Cpu.threads()) == [7, 7])
 }
 
 test "a corner is round in a box of any width" {
     let mut page = Canvas.of()
     page.begin(1.0, 1.0, 1.0, Color.of(7))
     page.fill(Area { x: 0.0, y: 0.0, wide: 400000.0, high: 400000.0 }, Color.of(0), 200000.0)
-    assert(page.paint(Cpu.threads()) == [7])
+    assert(await page.paint(Cpu.threads()) == [7])
 }

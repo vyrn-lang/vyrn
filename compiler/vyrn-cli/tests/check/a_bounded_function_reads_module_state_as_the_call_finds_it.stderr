@@ -1,0 +1,2 @@
+a_bounded_function_reads_module_state_as_the_call_finds_it.vyrn:20:0: `fill` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, `lane`, and the function given here also has `module-state`; the lambda calls `height` at line 20, which uses module state at line 15
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

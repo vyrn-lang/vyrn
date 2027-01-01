@@ -1,0 +1,16 @@
+import { translates } from "std/fncode"
+import { Gpu } from "std/gpu"
+import { print } from "std/io"
+import { spirv } from "std/spirv"
+
+fn square(a: Int64) -> Int64 {
+    return a * a
+}
+
+fn main() -> Int64 {
+    print("\{Gpu.runs(square)}")
+    let direct = translates(square, spirv)
+    let named = square
+    print("\{Gpu.runs(named)}")
+    return 0
+}

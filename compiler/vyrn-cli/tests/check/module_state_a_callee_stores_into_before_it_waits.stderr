@@ -1,0 +1,3 @@
+module_state_a_callee_stores_into_before_it_waits.vyrn:14:0: `heights` is written here while `heights` still reads out of it
+line 14: ... and `heights` is read by `cleared(..)` again here
+  fix: `heights.copy()` on line 14, so `heights` is a value of its own

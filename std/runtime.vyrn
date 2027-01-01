@@ -237,7 +237,7 @@ intrinsic type Heap {
     blocks: Array<Int64, 0>,
 }
 
-/// `malloc`: `n` bytes, eight-aligned, from the class's free list or the bump
+/// `malloc`: `n` bytes, eight-aligned at least, from the class's free list or the bump
 /// region. Traps `out of memory` when the request cannot fit a wasm32 memory
 /// or `grow` refuses.
 export fn malloc(n: Int64) -> Addr {
@@ -262,7 +262,12 @@ export fn malloc(n: Int64) -> Addr {
         return head
     }
     // The new block's class word, four bytes into its header.
-    let c = partAt(base, "Heap.blocks") + 4 + loadAddrAt(base, "Heap.top")
+    let mut c = partAt(base, "Heap.blocks") + 4 + loadAddrAt(base, "Heap.top")
+    if cls > 55 {
+        // The elements of an array of 64 KiB or more begin at a multiple of 64, past the array's
+        // 16 bytes: a device reads such an array where it is.
+        c += -20 - c & 63
+    }
     // In 64 bits so the sum cannot wrap.
     let end = Int64(UAddr(c)) + Int64(UAddr(size)) + 4
     if end > addrMax() {
@@ -2233,6 +2238,11 @@ export fn boolStr(v: Bool, t: Addr, f: Addr) -> Addr {
 /// which would print the engine's wording.
 export fn trapV(msg: Addr) {
     trap(msg + 16, Addr(load64At(msg, "Array.len")))
+}
+
+// Ends the program with what a check that failed on a device prints, its site included.
+export fn stop(says: String) {
+    panic(says)
 }
 
 /// `trapAt(rule, v, table)`: the trap table's row `rule`, with `v` between the

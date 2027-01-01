@@ -641,6 +641,21 @@ fn engine(gauge: Gauge) -> &'static Engine {
     })
 }
 
+/// Compiles a module of one function on a thread beside the load of a program that runs
+/// next. It starts the engine and its threads and brings the compiler's code into memory, which
+/// the program's own module would wait for. Two tests took 22.9 ms without it and 22.3 with it,
+/// the medians of 80 runs in random order on 4 cores.
+pub fn warm() {
+    // (module (memory 1)
+    //   (func (param i32) (result i32) (i32.add (i32.load (local.get 0)) (i32.const 3))))
+    const ONE: &[u8] = b"\0asm\x01\0\0\0\
+        \x01\x06\x01\x60\x01\x7f\x01\x7f\
+        \x03\x02\x01\0\
+        \x05\x03\x01\0\x01\
+        \x0a\x0c\x01\x0a\0\x20\0\x28\x02\0\x41\x03\x6a\x0b";
+    std::thread::spawn(|| Module::new(engine(Gauge::None), ONE).expect("the module is valid"));
+}
+
 fn config(gauge: Gauge) -> wasmtime::Config {
     let mut cfg = wasmtime::Config::new();
     // For a region with an `else` (`Fn_::core_attempt` in vyrn-codegen).
@@ -648,6 +663,12 @@ fn config(gauge: Gauge) -> wasmtime::Config {
     cfg.consume_fuel(gauge == Gauge::Fuel);
     cfg.epoch_interruption(matches!(gauge, Gauge::Debug | Gauge::Stop | Gauge::Limit));
     cfg.guest_debug(gauge == Gauge::Debug);
+    // Cranelift writes no unwind data for a breakpoint's call on Windows on ARM
+    // (wasmtime issue 14939), so wasmtime's interpreter runs the program there.
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    if gauge == Gauge::Debug {
+        cfg.target("pulley64").expect("the interpreter is built in");
+    }
     if gauge == Gauge::Time {
         Sampler::engine(&mut cfg);
     }
@@ -901,6 +922,7 @@ fn link_host<A: Address>(
             "hostSocket" => |w, request| w.start(Net::socket, request),
             "hostProcess" => |w, request| w.start(Net::process, request),
             "hostTls" => |w, request| w.start(Net::tls, request),
+            "hostForeign" => |w, request| w.start(Net::foreign, request),
             _ => unreachable!("this host has no operation `{name}`"),
         };
         linker.func_wrap(

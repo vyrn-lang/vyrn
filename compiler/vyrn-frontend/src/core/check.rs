@@ -365,6 +365,10 @@ impl Side {
         std::iter::once(&self.first).chain(&self.rest)
     }
 
+    fn terms_mut(&mut self) -> impl Iterator<Item = &mut (i64, Operand)> {
+        std::iter::once(&mut self.first).chain(&mut self.rest)
+    }
+
     /// The sum of the terms `first` and `rest`.
     pub fn sum(first: (i64, Operand), rest: impl Into<Vec<(i64, Operand)>>) -> Side {
         Side {

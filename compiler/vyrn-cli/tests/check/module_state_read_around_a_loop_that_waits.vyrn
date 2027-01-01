@@ -1,0 +1,22 @@
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
+
+let mut heights: Array<Int64> = [1, 2, 3]
+
+export fn clear() {
+    heights = []
+}
+
+/// Its second turn reads after the wait of the first.
+fn slowly(xs: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    for i in 0..2 {
+        sum += xs[i]
+        await sleep(Duration.millis(1))
+    }
+    return sum
+}
+
+export fn height() -> Int64 {
+    return await slowly(heights)
+}

@@ -1,0 +1,43 @@
+// A name that no parameter has, one given twice, a parameter left out, and a default that
+// reads the arguments before it. A value of function type and a type have no names.
+fn two(a: Int64, b: Int64) -> Int64 {
+    return a - b
+}
+
+fn rule(n: Int64, by: Int64 = n + 1, last: Int64 = 0) -> Int64 {
+    return n + by + last
+}
+
+type Age = Int64 where value > 0
+
+fn unknown() -> Int64 {
+    return two(a: 1, c: 2)
+}
+
+fn twice() -> Int64 {
+    return two(1, a: 2)
+}
+
+fn missing() -> Int64 {
+    return two(b: 2)
+}
+
+fn skipped() -> Int64 {
+    return rule(1, last: 2)
+}
+
+fn value(f: fn(Int64) -> Int64) -> Int64 {
+    return f(n: 2)
+}
+
+fn mistyped() -> Int64 {
+    return two(b: "x", a: 1)
+}
+
+fn constructed() -> Int64 {
+    return Age(value: 3)
+}
+
+fn main() -> Int64 {
+    return 0
+}

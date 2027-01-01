@@ -1,0 +1,12 @@
+{
+  "lt": {
+    "plural": {"one": "n % 10 = 1 and n % 100 != 11..19", "few": "n % 10 = 2..9 and n % 100 != 11..19", "many": "f != 0"},
+    "list": {"end": "{0} ir {1}", "2": "{0} ir {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "minus": "−", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AUD": null, "BRL": null, "CAD": null, "CNY": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XAF": null, "XCD": null, "XOF": null, "XPF": null},
+    "narrow": {"BRL": "R$", "BYN": "Br", "GBP": "£", "KRW": "₩", "PHP": "₱", "PLN": "zl", "PYG": "Gs", "RUB": "rb", "BDT": null, "KHR": null, "LAK": null, "MNT": null},
+    "date": {"day-weekday medium": "dd, E", "month-day long": "MMMM d' d.'", "month-day medium": "MM-dd", "month-day-weekday long": "MMMM d' d., 'EEEE", "month-day-weekday medium": "MM-dd, E", "year-month-day long": "y' m. 'MMMM d' d.'", "year-month-day medium": "y-MM-dd", "year-month-day-weekday long": "y' m. 'MMMM d' d., 'EEEE", "year-month-day-weekday medium": "y-MM-dd, E"},
+    "time": {"hour 12": "hh a", "minute 12": "hh:mm a", "second 12": "hh:mm:ss a"},
+    "names": {"E": ["sk", "pr", "an", "tr", "kt", "pn", "št"], "EEEE": ["sekmadienis", "pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis"], "MMMM": ["sausio", "vasario", "kovo", "balandžio", "gegužės", "birželio", "liepos", "rugpjūčio", "rugsėjo", "spalio", "lapkričio", "gruodžio"], "a": ["priešpiet", "popiet"], "ccc": ["sk", "pr", "an", "tr", "kt", "pn", "št"], "cccc": ["sekmadienis", "pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis"], "ccccc": ["S", "P", "A", "T", "K", "P", "Š"], "MMM": null}
+  }
+}

@@ -1,14 +1,15 @@
 /// The machine's GPU as a device, with the results the CPU gives.
 
 import { panic } from "std/assert"
-import { translated, CheckedCode, Translation } from "std/fncode"
-import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
+import { textEnd, textOf } from "std/devicetable"
+import { translated, translates, CheckedCode, Translation } from "std/fncode"
+import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, finished, stayed, turnsOf, Turns } from "std/kernels"
 import { matrixProduct, spirv } from "std/spirv"
-import { textEnd, textOf, unrun } from "std/turns"
+import { unrun } from "std/turns"
 
 // `std/spirv` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
 // integers, `Float32`, `Bool` and `read` arrays of them. `gpu.c` runs a lane of it per element.
-// A lane that fails a check stops the run, and `rerun` fails it on the CPU, where it prints why.
+// A lane that fails a check stops the run, and the kernel leaves what the check prints.
 
 extern "gpu" fn vyrn_gpu_work(work: Array<Int64>) -> Int32
 
@@ -23,12 +24,14 @@ fn vulkan(work: Array<Int64>) -> Bool {
 let back: Int32 = 0
 let stay: Int32 = 1
 let later: Int32 = 2
+// As `later`, and nothing writes or frees what it reads until it ends: the caller waits for it.
+let lent: Int32 = 3
 
 /// `f(0)` to `f(n - 1)`, computed by the devices of `host` that `device` has a bit for, which
 /// run `code`, the module of `f`, or an empty array if none ran it or a lane failed a check. `n`
 /// is above 0, and `how` is one of the three above. A module that may call no C, such as a
 /// page's, has no device.
-intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
+intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap + lane, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
 
 /// What `turnsOf` takes for a loop whose turns are lanes of the devices of `host` in `device`, which run the
 /// module the translator `with` writes of the loop, given the type `F`. If `with` refuses it, the program does not compile. The
@@ -177,7 +180,7 @@ fn listed() -> Array<Int64> {
 }
 
 /// Whether `gpu` runs a kernel written for `F`.
-fn runs<F>(gpu: Gpu<F>) -> Bool {
+fn opens<F>(gpu: Gpu<F>) -> Bool {
     return runLanes(1, gpu.id, back, same, translated<F>(same, spirv), vulkan).length == 1
 }
 
@@ -188,12 +191,18 @@ export to "std/scene" fn sharedDevice<F>(gpu: Gpu<F>) -> Int64 {
 }
 
 impl<F> Gpu<F> {
+    /// Whether such a GPU can run `f`, alone or called by a kernel: `where Gpu.runs(f)` after the
+    /// result type of `f` says so to its readers, and the compiler refuses a change that breaks it.
+    fn runs<A>(f: A effects trap) -> Bool {
+        return translates<F>(f, spirv)
+    }
+
     /// The machine's best GPU that computes `F` exactly, or its best GPU if the program was built
     /// with `--set std/spirv.nativeFloat=true`; `None` if there is no such GPU.
     fn open() -> Option<Gpu<F>> {
         for id in listed() {
             let gpu: Gpu<F> = Gpu { id: id }
-            if runs(gpu) {
+            if opens(gpu) {
                 return Some(gpu)
             }
         }
@@ -205,7 +214,7 @@ impl<F> Gpu<F> {
         let mut out: Array<Gpu<F>> = []
         for id in listed() {
             let gpu: Gpu<F> = Gpu { id: id }
-            if runs(gpu) {
+            if opens(gpu) {
                 out.push(gpu)
             }
         }
@@ -228,12 +237,9 @@ fn sized(n: Int64) -> Bool {
     return n > 0
 }
 
-/// Fails the check a lane of `f` failed. A GPU that did not run is no reason to
-/// compute the array here.
-fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
-    for i in 0..n {
-        let x = f(i)
-    }
+/// Ends the program with what the check of the first lane that failed one prints, or with why
+/// the GPU did not run the kernel.
+fn gaveNone() {
     unrun(told(askWhy, 0, textName))
 }
 
@@ -246,22 +252,14 @@ impl<F> Kernels for Gpu<F> {
         if !sized(n) {
             return []
         }
-        let out = runLanes(n, self.id, back, f, translated<F>(f, spirv), vulkan)
-        if out.length < n {
-            rerun(n, f)
-        }
-        return out
+        return await finished(deviceArray(runLanes(n, self.id, lent, f, translated<F>(f, spirv), vulkan)), n)
     }
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
         if !sized(n) {
             return deviceArray([])
         }
-        let out = deviceArray(runLanes(n, self.id, stay, f, translated<F>(f, spirv), vulkan))
-        if out.length < n {
-            rerun(n, f)
-        }
-        return out
+        return await stayed(deviceArray(runLanes(n, self.id, stay, f, translated<F>(f, spirv), vulkan)), n)
     }
 
     fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
@@ -270,7 +268,7 @@ impl<F> Kernels for Gpu<F> {
         }
         let out = deviceArray(runLanes(n, self.id, later, f, translated<F>(f, spirv), vulkan))
         if out.length < n {
-            rerun(n, f)
+            gaveNone()
         }
         return started(out)
     }
@@ -280,23 +278,23 @@ impl<F> Kernels for Gpu<F> {
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
-        return reduceThere(self, xs, zero, f)
+        return await reduceThere(self, xs, zero, f)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
-        return self.fill(xs.length, i -> f(xs[i]))
+        return await self.fill(xs.length, i -> f(xs[i]))
     }
 
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
         let full = xs.length / reduceSize()
-        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        let runs = await self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
         return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
     }
 }
 
 /// Element `at` of the product of `a`, whose rows have `inner` elements, and `b`, whose have
 /// `columns`.
-fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int64, at: Int64) -> Int32 effects trap {
+fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int64, at: Int64) -> Int32 effects trap + lane {
     let row = at / columns * inner
     let column = at % columns
     let mut sum: Int32 = 0
@@ -310,7 +308,7 @@ fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int
 /// without what is past them.
 fn resized<T: Num, F>(gpu: Gpu<F>, xs: DeviceArray<T>, columns: Int64, toRows: Int64, toColumns: Int64, zero: T) -> DeviceArray<T> {
     let rows = xs.length / columns
-    return gpu.keep(toRows * toColumns, i -> if i / toColumns < rows && i % toColumns < columns { xs[i / toColumns * columns + i % toColumns].copy() } else { zero.copy() })
+    return await gpu.keep(toRows * toColumns, i -> if i / toColumns < rows && i % toColumns < columns { xs[i / toColumns * columns + i % toColumns].copy() } else { zero.copy() })
 }
 
 /// The least multiple of `of` that is not below `n`.
@@ -324,12 +322,8 @@ let sideOfTile = 16
 let depthOfTile = 32
 
 /// The `n` elements `f` computes of the product of matrices whose sizes a matrix unit divides.
-fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap) -> DeviceArray<Int32> {
-    let out = deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, matrixProduct), vulkan))
-    if out.length < n {
-        rerun(n, f)
-    }
-    return out
+fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap + lane) -> DeviceArray<Int32> {
+    return await stayed(deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, matrixProduct), vulkan)), n)
 }
 
 impl<F> Tensors for Gpu<F> {
@@ -344,12 +338,12 @@ impl<F> Tensors for Gpu<F> {
         let toColumns = upTo(columns, sideOfTile)
         let toInner = upTo(inner, depthOfTile)
         if toRows == rows && toColumns == columns && toInner == inner {
-            return product(self.id, rows * columns, at -> dotted(a, b, inner, columns, at))
+            return await product(self.id, rows * columns, at -> dotted(a, b, inner, columns, at))
         }
-        let wideA = resized(self, a, inner, toRows, toInner, 0)
-        let wideB = resized(self, b, columns, toInner, toColumns, 0)
-        let wide = product(self.id, toRows * toColumns, at -> dotted(wideA, wideB, toInner, toColumns, at))
-        return resized(self, wide, toColumns, rows, columns, 0)
+        let wideA = await resized(self, a, inner, toRows, toInner, 0)
+        let wideB = await resized(self, b, columns, toInner, toColumns, 0)
+        let wide = await product(self.id, toRows * toColumns, at -> dotted(wideA, wideB, toInner, toColumns, at))
+        return await resized(self, wide, toColumns, rows, columns, 0)
     }
 }
 
@@ -363,8 +357,16 @@ fn together<F>(each: Array<Gpu<F>>) -> Gpu<F> {
 }
 
 impl<F> Shares for Gpu<F> {
-    fn fillTogether<T>(each: Array<Gpu<F>>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
-        return together(each).fill(n, f)
+    // The devices share the lanes while the program stands still.
+    fn startTogether<T>(each: Array<Gpu<F>>, n: Int64, f: fn(Int64) -> T) -> Started<T> {
+        if !sized(n) {
+            return started(deviceArray([]))
+        }
+        let out = runLanes(n, together(each).id, back, f, translated<F>(f, spirv), vulkan)
+        if out.length < n {
+            gaveNone()
+        }
+        return started(deviceArray(out))
     }
 
     fn sendTogether<T>(each: Array<Gpu<F>>, xs: consume Array<T>) -> DeviceArray<T> {

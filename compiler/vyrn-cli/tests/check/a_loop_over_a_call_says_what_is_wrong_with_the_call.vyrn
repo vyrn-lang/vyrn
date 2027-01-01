@@ -1,0 +1,12 @@
+// A `for` over a call the check refuses says what is wrong with the call.
+fn made(one: fn(Array<String>) -> String) -> Array<String> {
+    return [one([])]
+}
+
+fn main() -> Int64 {
+    let mut n = 0
+    for x in made(() -> "a") {
+        n = n + x.byteLength
+    }
+    return n
+}

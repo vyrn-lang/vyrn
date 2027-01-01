@@ -105,10 +105,10 @@ else {
     const back = await edit(`(s) => s`);
     const end = await run(LOOK);
     test("an edit moves the numbers with their lines, and one whose line is gone is not shown", () => {
-      assert.deepEqual(first, ["1", "2"]);
+      assert.deepEqual(first, ["1", "2", "3"]);
       assert.deepEqual(after.wrong, []);
-      assert.deepEqual(gone, ["2"]);
-      assert.deepEqual(back, ["1", "2"]);
+      assert.deepEqual(gone, ["2", "3"]);
+      assert.deepEqual(back, ["1", "2", "3"]);
       assert.deepEqual(end.wrong, []);
     });
   });

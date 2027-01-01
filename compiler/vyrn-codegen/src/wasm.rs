@@ -1620,7 +1620,8 @@ impl Frame {
 
     /// Marks the instructions appended since `at`, a [`Frame::here`], as the profile
     /// instrument's: [`Module::count_paths`] does not count them, and the calls among them run
-    /// off the books. The range is straight-line code.
+    /// off the books. The range ends each block it opens, and begins after a call, so a `return`
+    /// in it loses no count.
     pub fn instrument_since(&mut self, at: usize) {
         self.instrument.push((at, self.body.len()));
     }

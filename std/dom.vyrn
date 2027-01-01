@@ -113,31 +113,48 @@ export fn fireEvent(report: String) -> Bool {
     stopped = false
     prevented = false
     let e = firedBy(report)
+    let mut subs: Array<EventHandler> = []
     for s in held {
         if s.name == e.event {
-            runHandler(s.handler, e.parts)
+            subs.push(s.handler.copy())
         }
     }
-    climb(shown, e, 0)
+    for run in subs {
+        runHandler(run, e.parts)
+    }
+    let mut climbed: Array<Array<EventHandler>> = []
+    climb(shown, e, 0, climbed)
+    for runs in climbed {
+        if !stopped {
+            for run in runs {
+                runHandler(run, e.parts)
+            }
+        }
+    }
     return prevented
 }
 
-/// Runs the handlers of `e` in what the path leads to below `h`, then those of `h` itself.
-/// What a script put below an element is no part of the view, and the path ends at that
-/// element.
-fn climb(h: Html, e: Fired, depth: Int64) {
+/// Adds to `climbed` the handlers of `e` in what the path leads to below `h`, then those of `h`
+/// itself, one list for each element. They are copies, since a handler may call the host, and
+/// the host may then make another view. What a script put below an element is no part of the
+/// view, and the path ends at that element.
+fn climb(h: Html, e: Fired, depth: Int64, climbed: modify Array<Array<EventHandler>>) {
     if let El(_, attrs, kids) = h {
         if depth < e.path.length && e.path[depth] >= 0 && e.path[depth] < kids.length {
-            climb(kids[e.path[depth]], e, depth + 1)
+            climb(kids[e.path[depth]], e, depth + 1, climbed)
         }
-        if stopped == false && (e.bubbles || depth == e.path.length) {
+        let mut runs: Array<EventHandler> = []
+        if e.bubbles || depth == e.path.length {
             for a in attrs {
                 if let On(name, run) = a {
                     if name == e.event {
-                        runHandler(run, e.parts)
+                        runs.push(run.copy())
                     }
                 }
             }
+        }
+        if runs.length > 0 {
+            climbed.push(runs)
         }
     }
 }

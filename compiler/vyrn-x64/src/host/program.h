@@ -111,7 +111,7 @@ void vyrn_x64_missing(u32 at) {
 #define VYRN_INSTANTIATE(inst) instantiate(inst)
 #define VYRN_WAKE 1
 #ifdef VYRN_FULL
-#define VYRN_OPS(OP) OP(socket) OP(process) OP(tls)
+#define VYRN_OPS(OP) OP(socket) OP(process) OP(tls) OP(foreign)
 #define VYRN_C 1
 #else
 #define VYRN_OPS(OP) OP(socket) OP(process)

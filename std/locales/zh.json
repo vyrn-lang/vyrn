@@ -1,0 +1,58 @@
+{
+  "zh": {
+    "list": {"start": "{0}、{1}", "middle": "{0}、{1}", "end": "{0}和{1}", "2": "{0}和{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "CNY": "¥", "ILR": "ILS", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "RUR": "р.", "CNY": null, "TWD": null},
+    "date": {"day-weekday long": "d日EEEE", "day-weekday medium": "d日E", "day-weekday short": "d日E", "month-day long": "M月d日", "month-day medium": "M月d日", "month-day short": "M/d", "month-day-weekday long": "M月d日EEEE", "month-day-weekday medium": "M月d日E", "month-day-weekday short": "M/dE", "year-month-day long": "y年M月d日", "year-month-day medium": "y年M月d日", "year-month-day short": "y/M/d", "year-month-day-weekday long": "y年M月d日EEEE", "year-month-day-weekday medium": "y年M月d日E", "year-month-day-weekday short": "y/M/dE"},
+    "time": {"hour": "H时", "hour 12": "ah时", "minute 12": "ah:mm", "second 12": "ah:mm:ss"},
+    "names": {"E": ["周日", "周一", "周二", "周三", "周四", "周五", "周六"], "EEEE": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "a": ["上午", "下午"], "ccc": ["周日", "周一", "周二", "周三", "周四", "周五", "周六"], "cccc": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "ccccc": ["日", "一", "二", "三", "四", "五", "六"], "MMM": null, "MMMM": null}
+  },
+  "zh-Hans-HK": {
+    "symbol": {"CNY": "CN¥"},
+    "narrow": {"CNY": "¥"},
+    "clock": {"hours": "12"},
+    "date": {"month-day short": "d/M", "month-day-weekday short": "E, d/M", "year-month-day short": "d/M/yy", "year-month-day-weekday short": "d/M/yy（E）"}
+  },
+  "zh-Hans-MO": {
+    "symbol": {"CNY": "CN¥", "MOP": "MOP$"},
+    "narrow": {"CNY": "¥"},
+    "clock": {"hours": "12"},
+    "date": {"month-day short": "d/M", "month-day-weekday short": "E, d/M", "year-month-day short": "d/M/yy", "year-month-day-weekday short": "yy年M月d日，E"}
+  },
+  "zh-Hans-MY": {
+    "clock": {"hours": "12"}
+  },
+  "zh-Hans-SG": {
+    "symbol": {"CNY": "CN¥", "SGD": "$"},
+    "narrow": {"CNY": "¥", "SGD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday short": "dd日E", "month-day short": "MM-dd", "month-day-weekday short": "MM-ddE", "year-month-day short": "dd/MM/yy", "year-month-day-weekday short": "yy年MM月dd日，E"}
+  },
+  "zh-Hant": {
+    "list": {"start": "{0}、{1}", "middle": "{0}、{1}", "end": "{0}和{1}", "2": "{0}和{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "JPY": "¥", "KRW": "￦", "TWD": "$", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "KRW": "₩", "PHP": "₱", "RON": "L", "RUR": "р.", "JPY": null, "TWD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "M月d日", "month-day medium": "M月d日", "month-day short": "M/d", "month-day-weekday long": "M月d日EEEE", "month-day-weekday medium": "M月d日E", "month-day-weekday short": "M/d（E）", "year-month-day long": "y年M月d日", "year-month-day medium": "y年M月d日", "year-month-day short": "y/M/d", "year-month-day-weekday long": "y年M月d日 EEEE", "year-month-day-weekday medium": "y年M月d日E", "year-month-day-weekday short": "y/M/d（E）"},
+    "time": {"hour": "H時", "hour 12": "Bh時", "minute 12": "Bh:mm", "second 12": "Bh:mm:ss"},
+    "joined": {"short": "{1} {0}"},
+    "names": {"B": ["凌晨", "凌晨", "凌晨", "凌晨", "凌晨", "清晨", "清晨", "清晨", "上午", "上午", "上午", "上午", "中午", "下午", "下午", "下午", "下午", "下午", "下午", "晚上", "晚上", "晚上", "晚上", "晚上"], "E": ["週日", "週一", "週二", "週三", "週四", "週五", "週六"], "EEEE": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "ccc": ["週日", "週一", "週二", "週三", "週四", "週五", "週六"], "cccc": ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], "ccccc": ["日", "一", "二", "三", "四", "五", "六"], "MMM": null, "MMMM": null, "a": null}
+  },
+  "zh-Hant-HK": {
+    "list": {"end": "{0}及{1}", "2": "{0}及{1}"},
+    "symbol": {"KRW": "₩", "TWD": "NT$"},
+    "narrow": {"TWD": "$", "KRW": null},
+    "date": {"month-day short": "d/M", "month-day-weekday short": "d/M（E）", "year-month-day short": "d/M/y", "year-month-day-weekday long": "y年M月d日EEEE", "year-month-day-weekday short": "d/M/y（E）"},
+    "time": {"hour 12": "ah時", "minute 12": "ah:mm", "second 12": "ah:mm:ss"},
+    "names": {"a": ["上午", "下午"], "B": null}
+  },
+  "zh-Hant-MO": {
+    "symbol": {"MOP": "MOP$"}
+  },
+  "zh-Hant-MY": {
+    "time": {"minute 12": "ah:mm", "second 12": "ah:mm:ss"},
+    "names": {"a": ["上午", "下午"]}
+  }
+}

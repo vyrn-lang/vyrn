@@ -187,6 +187,58 @@ fn past(b: Array<Int64>) -> Int64 {
     );
 }
 
+/// A clause over a constant that only the call gives, which no type names, is checked with the
+/// number of that call. A constant with no number, `100 / 0`, or past `Int64`, fails the check.
+#[test]
+fn a_clause_reads_a_constant_only_the_call_gives() {
+    let src = r#"import { print } from "std/io"
+fn at<N: UInt32>(b: Array<UInt8>, i: Int64 where value >= 0 && value + N / 8 <= b.length) -> Int64 { return Int64(b[i]) }
+fn plus<N: UInt32>(i: Int64 where value + N < 20) -> Int64 { return i + N }
+fn under<N: UInt32>(i: Int64 where value < 100 / N) -> Int64 { return i }
+fn fourth<N: UInt32>(i: Int64 where value < N * N * N * N) -> Int64 { return i }
+fn twice<N: UInt32>(i: Int64) -> Int64 where value <= N * 2 { return i }
+fn share<N: UInt32>(i: Int64) -> Int64 where value <= 8 / N { return i }
+fn passes<N: UInt32>(i: Int64) -> Int64 { return if i + N < 20 { plus<N>(i) } else { 0 - 1 } }
+fn down<N: UInt32>(i: Int64 where value <= N) -> Int64 { return if i <= 0 { N } else { down<N>(i - 1) } }
+fn main() -> Int64 {
+    let b: Array<UInt8> = [1, 2]
+    print("\{CALL}")
+    return 0
+}
+"#;
+    let dir = scratch("clause-constants");
+    let broke = |of: &str| format!("error: validation failed for {of}\n");
+    for (call, says) in [
+        ("at<8>(b, 1)", Ok("2")),
+        ("at<0>(b, 1)", Ok("2")),
+        ("at<8>(b, 2)", Err("parameter `i` of `at`")),
+        ("plus<8>(11)", Ok("19")),
+        ("plus<8>(12)", Err("parameter `i` of `plus`")),
+        ("under<8>(11)", Ok("11")),
+        ("under<8>(12)", Err("parameter `i` of `under`")),
+        ("under<0>(1)", Err("parameter `i` of `under`")),
+        ("fourth<3>(80)", Ok("80")),
+        ("fourth<4000000000>(1)", Err("parameter `i` of `fourth`")),
+        ("twice<8>(16)", Ok("16")),
+        ("twice<8>(17)", Err("the result of `twice`")),
+        ("share<0>(1)", Err("the result of `share`")),
+        ("passes<4>(3)", Ok("7")),
+        ("passes<40>(3)", Ok("-1")),
+        ("down<5>(4)", Ok("5")),
+        ("down<5>(6)", Err("parameter `i` of `down`")),
+    ] {
+        let file = dir.join("p.vyrn");
+        std::fs::write(&file, src.replace("CALL", call)).unwrap();
+        let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+        let got = (norm(&out.stdout), norm(&out.stderr));
+        let want = match says {
+            Ok(n) => (format!("{n}\n"), String::new()),
+            Err(of) => (String::new(), broke(of)),
+        };
+        assert_eq!(got, want, "{call}");
+    }
+}
+
 /// `x.length` in a clause on a user type reads the part its `Length`
 /// member's result clause names, so the check reads `b.items.length`: proved
 /// after a branch on `b.length`, kept and trapping on an empty bag.

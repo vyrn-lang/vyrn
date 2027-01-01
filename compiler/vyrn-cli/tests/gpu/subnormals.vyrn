@@ -7,7 +7,7 @@ import { subnormalKernels } from "std/kerneltests"
 
 fn main() -> Int64 {
     let dev = Gpu.open<Float32>() ?? Cpu.threads()
-    for line in subnormalKernels(dev) { print(line) }
+    for line in await subnormalKernels(dev) { print(line) }
     print("done")
     return 0
 }

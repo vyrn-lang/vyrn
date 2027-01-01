@@ -1,0 +1,14 @@
+// The program's own `Places` has the protocol linked by another name. The refusal says the
+// one std/places declares.
+import { small } from "./a_member_of_a_protocol_linked_by_another_name_lib"
+
+type Places = { free: Int64 }
+
+fn main() -> Int64 {
+    let p = Places { free: 1 }
+    let mut r = small()
+    return match r.place(1) {
+        Some(at) => at,
+        None => p.free,
+    }
+}

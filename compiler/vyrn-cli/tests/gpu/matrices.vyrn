@@ -9,9 +9,10 @@ fn sample(i: Int64, by: Int64) -> Int8 {
 /// A hash of the product of a matrix of `rows` by `inner` and one of
 /// `inner` by `columns`.
 fn hashed<D: Tensors>(dev: D, rows: Int64, inner: Int64, columns: Int64) -> Int64 {
-    let a = dev.keep(rows * inner, i -> sample(i, 7919))
-    let b = dev.keep(inner * columns, i -> sample(i, 104729))
-    let c = dev.matmul(a, b, inner).toArray()
+    let a = await dev.keep(rows * inner, i -> sample(i, 7919))
+    let b = await dev.keep(inner * columns, i -> sample(i, 104729))
+    let product = await dev.matmul(a, b, inner)
+    let c = await product.toArray()
     let mut hash = c.length
     for x in c {
         hash = hash * 31 + Int64(x)
@@ -23,18 +24,19 @@ fn shown<D: Tensors>(dev: D) {
     let a: Array<Int8> = [1, 2, 3, 4, 5, 6]
     let b: Array<Int8> = [7, 8, 9, 10, 11, -128]
     // Sums below 0 and above 127, and then sizes a matrix unit divides and sizes it does not.
-    print("\{dev.matmul(dev.send(a), dev.send(b), 3).toArray()}")
+    let small = await dev.matmul(dev.send(a), dev.send(b), 3)
+    print("\{await small.toArray()}")
     for (rows, inner, columns) in [(1, 1, 1), (16, 32, 16), (64, 96, 32), (17, 33, 5), (128, 128, 128), (0, 4, 8), (3, 200, 40)] {
-        print("\{rows} \{inner} \{columns}: \{hashed(dev, rows, inner, columns)}")
+        print("\{rows} \{inner} \{columns}: \{await hashed(dev, rows, inner, columns)}")
     }
 }
 
 fn main() -> Int64 {
-    shown(Gpu.open() ?? Cpu.threads())
-    shown(Cpu.threads())
+    await shown(Gpu.open() ?? Cpu.threads())
+    await shown(Cpu.threads())
     let device = Gpu.open() ?? Cpu.threads()
     let bytes: Array<Int8> = [1, 2, 3, 4, 5, 6]
     let six = device.send(bytes)
-    print("\{device.matmul(six, six, 4).length}")
+    print("\{(await device.matmul(six, six, 4)).length}")
     return 0
 }

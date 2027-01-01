@@ -1,0 +1,17 @@
+import { Gpu } from "std/gpu"
+
+fn wide(x: Float32) -> Float64 {
+    return Float64(x)
+}
+
+fn weigh(x: Float32, w: Float32) -> Float32 where Gpu<Float32>.runs(weigh) {
+    return Float32(wide(x) * wide(w))
+}
+
+fn whole(x: Float32) -> Float32 where Gpu.runs(whole) {
+    return x
+}
+
+fn never(a: Int64) -> Int64 where !Gpu.runs(never) {
+    return a
+}

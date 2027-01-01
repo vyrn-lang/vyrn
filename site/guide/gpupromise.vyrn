@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+
+fn square(n: Int64) -> Int64 where Gpu.runs(square) {
+    return n * n
+}
+
+fn main() -> Int64 {
+    let device = Gpu.open() ?? Cpu.threads()
+    let squares = await device.fill(1000, square)
+    print("\{squares.length} squares, the last is \{squares[999]}")
+    return 0
+}

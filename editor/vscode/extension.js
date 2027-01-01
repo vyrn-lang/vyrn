@@ -306,11 +306,14 @@ function registerRun(context, vsc, lspState) {
       for (const method of ["vyrn/routeLenses", "vyrn/costLenses", "vyrn/theoremLenses"]) {
         for (const r of (await ask(method)) || []) {
           const pos = new vsc.Position(r.line, 0);
-          // A theorem's lens, the one with a name, prints the axioms it rests on.
+          // A theorem's lens, the one with a name, prints the axioms it rests on. A lens with a
+          // column lists the references of the name that stands there.
           const command = r.name
             ? { command: "vyrn.axioms", arguments: [document.uri, r.name] }
-            : { command: "" };
-          lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, ...command }));
+            : r.col !== undefined
+              ? { command: "editor.action.findReferences", arguments: [document.uri, new vsc.Position(r.line, r.col)] }
+              : { command: "" };
+          lenses.push(new vsc.CodeLens(new vsc.Range(pos, pos), { title: r.title, tooltip: r.tooltip, ...command }));
         }
       }
 

@@ -4,10 +4,10 @@
 /// triangle, and the second colors a pixel inside it. Each draw hands them one record.
 
 import { assert, assertEq, panic } from "std/assert"
-import { translated } from "std/fncode"
+import { translated, translates } from "std/fncode"
 import { Gpu, sharedDevice } from "std/gpu"
 import { abs, tan } from "std/math"
-import { shaders } from "std/spirv"
+import { shader, shaders } from "std/spirv"
 import { Vec3, Vec4, vec3, vec4 } from "std/vector"
 import { Window, keepWindow, lightOf, native, pixelsOf, windowReason } from "std/window"
 
@@ -26,7 +26,7 @@ extern "scene" fn vyrn_scene_end(scene: Int64) -> Bool
 extern "scene" fn vyrn_scene_read(scene: Int64, pixels: modify Array<UInt32>) -> Bool
 
 /// `std/gpu`'s way to a device, here to `scene.c`: a draw is one run that answers nothing.
-intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
+intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap + lane, code: Array<UInt8>, host: fn(Array<Int64>) -> Bool effects foreign) -> Array<T> effects alloc + device
 
 fn drawing(work: Array<Int64>) -> Bool {
     return vyrn_scene_work(work) != 0
@@ -121,7 +121,7 @@ fn pixel() -> Pixel { return Pixel { x: 0.0, y: 0.0, front: true } }
 
 fn across<C>(corner: consume C, place: Vec4) -> C { return corner }
 
-fn drawn<S, C: Placed>(s: S, i: Int64, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+fn drawn<S, C: Placed>(s: S, i: Int64, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
     let c = corner(s, i)
     let place = c.place()
     let mixed = across(c, place)
@@ -139,7 +139,7 @@ fn nthTriangle(corners: Int64, triangles: Int64) -> Int64 { return 0 }
 fn nthCorner(a: Int64, b: Int64, c: Int64) -> Int64 { return a }
 
 /// `drawn` for a mesh shader, which `std/spirv` also cuts at `nthTriangle` and `nthCorner`.
-fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
     let has = size(s, patch)
     let three = joins(s, patch, nthTriangle(has.corners, has.triangles))
     let c = corner(s, patch, nthCorner(three.a, three.b, three.c))
@@ -149,7 +149,7 @@ fn meshed<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: f
 }
 
 /// `meshed` for patches of which most are empty: `std/spirv` asks for their sizes in a shader of its own.
-fn sieved<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+fn sieved<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
     let has = size(s, patch)
     let three = joins(s, patch, nthTriangle(has.corners, has.triangles))
     let c = corner(s, patch, nthCorner(three.a, three.b, three.c))
@@ -159,7 +159,7 @@ fn sieved<S, C: Placed>(s: S, patch: Int64, size: fn(S, Int64) -> Size, joins: f
 }
 
 /// `drawn` for the patches of a GPU without mesh shaders.
-fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink) -> Ink {
+fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane) -> Ink {
     let c = unpatched(s, i, size, joins, corner)
     let place = c.place()
     let mixed = across(c, place)
@@ -167,7 +167,7 @@ fn unmeshed<S, C: Placed>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(
 }
 
 /// The corner `i` of all patches, each of which has room for 64 triangles.
-fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C) -> C {
+fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane) -> C {
     let patch = i / 192
     let t = i % 192 / 3
     // A triangle past the last one has no area.
@@ -180,7 +180,16 @@ fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int6
 
 type Drawn<S> = { s: S, i: Int64 }
 
-fn compiled<S>(f: fn(Drawn<S>) -> Ink) -> Array<UInt8> { return translated(f, shaders) }
+fn compiled<S>(f: fn(Drawn<S>) -> Ink effects trap + lane) -> Array<UInt8> { return translated(f, shaders) }
+
+/// The code that a GPU runs to draw. It rounds a `Float32` in its own way.
+export type Shader = {}
+
+impl Shader {
+    /// Whether a shader may be `f` or call it: `where Shader.runs(f)` after the result type of `f` says so
+    /// to its readers, and the compiler refuses a change that breaks it.
+    fn runs<A>(f: A effects trap) -> Bool { return translates(f, shader) }
+}
 
 /// How a pipeline draws. See [`solid`].
 export type DrawStyle = { bits: Int32 }
@@ -291,7 +300,7 @@ impl Renderer {
     }
 
     /// Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
-    fn pipeline<S, C: Placed>(self, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+    fn pipeline<S, C: Placed>(self, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
         let code = compiled((a: Drawn<S>) -> drawn(a.s, a.i, corner, color))
         return self.made(vyrn_scene_pipeline(self.at, code, style.bits), 1)
     }
@@ -300,7 +309,7 @@ impl Renderer {
     /// many a patch has, `joins` which corners the triangle `t` has, and `corner` makes the corner `i`:
     /// `corner(s, patch, i)`. On a GPU with mesh shaders each corner is made once, else once for each
     /// triangle.
-    fn patches<S, C: Placed>(self, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
+    fn patches<S, C: Placed>(self, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid()) -> Result<Pipeline<S, C>, SceneRefused> {
         if self.meshes() && style.bits & 32 != 0 {
             let code = compiled((a: Drawn<S>) -> sieved(a.s, a.i, size, joins, corner, color))
             return self.made(vyrn_scene_pipeline(self.at, code, style.bits | 16), 1)
@@ -399,7 +408,7 @@ impl Owned for Frame {
 
 fn held<S>(s: S, i: Int64) -> Int64 { return i }
 
-fn hand<T>(scene: Int64, f: fn(Int64) -> T effects trap) {
+fn hand<T>(scene: Int64, f: fn(Int64) -> T effects trap + lane) {
     if runLanes(1, scene, 0, f, [], drawing).length == 0 {
         panic("a draw failed: \{reason()}")
     }

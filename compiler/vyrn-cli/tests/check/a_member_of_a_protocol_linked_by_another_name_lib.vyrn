@@ -1,0 +1,5 @@
+import { Bump } from "std/places"
+
+export fn small() -> Bump {
+    return Bump.of(4096)
+}

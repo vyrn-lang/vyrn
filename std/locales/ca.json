@@ -1,0 +1,17 @@
+{
+  "ca": {
+    "plural": {"one": "i = 1 and v = 0", "many": "e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5"},
+    "ordinal": {"one": "n = 1,3", "two": "n = 2", "few": "n = 4"},
+    "list": {"end": "{0} i {1}", "2": "{0} i {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"AUD": "AU$", "ESP": "₧", "JPY": "¥", "THB": "฿", "BRL": null, "CAD": null, "CNY": null, "MXN": null, "PHP": null, "USD": null, "XCD": null, "XCG": null, "XXX": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "PHP": "₱", "VEF": "Bs F", "ESP": null, "JPY": null, "THB": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E d", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d/M", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E d/M", "year-month-day long": "d MMMM' del 'y", "year-month-day medium": "d MMM y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE, d MMMM' del 'y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, d/M/yy"},
+    "time": {"hour": "H", "minute": "H:mm", "minute 12": "h:mm a", "second": "H:mm:ss", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1}, 'a' 'les' {0}", "medium": "{1}, {0}"},
+    "names": {"E": ["dg.", "dl.", "dt.", "dc.", "dj.", "dv.", "ds."], "EEEE": ["diumenge", "dilluns", "dimarts", "dimecres", "dijous", "divendres", "dissabte"], "MMM": ["de gen.", "de febr.", "de març", "d’abr.", "de maig", "de juny", "de jul.", "d’ag.", "de set.", "d’oct.", "de nov.", "de des."], "MMMM": ["de gener", "de febrer", "de març", "d’abril", "de maig", "de juny", "de juliol", "d’agost", "de setembre", "d’octubre", "de novembre", "de desembre"], "a": ["a. m.", "p. m."], "ccc": ["dg.", "dl.", "dt.", "dc.", "dj.", "dv.", "ds."], "cccc": ["diumenge", "dilluns", "dimarts", "dimecres", "dijous", "divendres", "dissabte"], "ccccc": ["dg.", "dl.", "dt.", "dc.", "dj.", "dv.", "ds."]}
+  },
+  "ca-FR": {
+    "symbol": {"FRF": "F"}
+  }
+}

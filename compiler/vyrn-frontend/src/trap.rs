@@ -184,6 +184,13 @@ impl Rule {
         Self::ALL.iter().position(|r| *r == self).unwrap() as u32
     }
 
+    /// What the row prints, without the value of one that has one.
+    pub fn says(self) -> String {
+        let (text, rest) = self.parts();
+        let text = text.strip_prefix(PREFIX).unwrap_or(&text).trim_end();
+        text.to_string() + rest.as_deref().unwrap_or("").trim_end()
+    }
+
     /// The census name of the row, for a diagnostic and the records. No program
     /// prints it.
     pub fn census(self) -> &'static str {

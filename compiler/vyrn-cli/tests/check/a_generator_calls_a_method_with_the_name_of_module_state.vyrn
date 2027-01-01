@@ -1,0 +1,9 @@
+// The generator's `f.rows()` is the method of `Frame`, not the state of this program.
+import { text } from "./a_generator_calls_a_method_with_the_name_of_module_state_lib"
+
+let mut rows: Array<Int64> = []
+
+fn main() -> Int64 {
+    rows.push(1)
+    return rows[0] - 1
+}

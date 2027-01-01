@@ -1,0 +1,12 @@
+type Frame = { x: Int64 }
+
+impl Frame {
+    fn rows(self) -> Int64 {
+        return self.x
+    }
+}
+
+export gen fn text(n: Int64) -> String {
+    let f = Frame { x: n }
+    return "export fn made() -> Int64 { return \{f.rows()} }"
+}

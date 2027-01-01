@@ -1,0 +1,14 @@
+{
+  "tk": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"few": "n % 10 = 6,9 or n = 10"},
+    "list": {"end": "{0} we {1}", "2": "{0} we {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"XCG": "Kg.", "EUR": null, "GBP": null, "PHP": null},
+    "narrow": {"BYN": "р.", "EUR": "€", "GBP": "£", "PHP": "₱"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "dd E", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd.MM", "month-day-weekday long": "d MMMM, EEEE", "month-day-weekday medium": "d MMM, E", "month-day-weekday short": "dd.MM, E", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd.MM.y", "year-month-day-weekday long": "d MMMM y, EEEE", "year-month-day-weekday medium": "d MMM y, E", "year-month-day-weekday short": "dd.MM.y, E"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'sagat' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["ýek", "duş", "siş", "çar", "pen", "ann", "şen"], "EEEE": ["ýekşenbe", "duşenbe", "sişenbe", "çarşenbe", "penşenbe", "anna", "şenbe"], "MMM": ["ýan", "few", "mart", "apr", "maý", "iýun", "iýul", "awg", "sen", "okt", "noý", "dek"], "MMMM": ["ýanwar", "fewral", "mart", "aprel", "maý", "iýun", "iýul", "awgust", "sentýabr", "oktýabr", "noýabr", "dekabr"], "a": ["go.öň", "go.soň"], "ccc": ["Ýek", "Duş", "Siş", "Çar", "Pen", "Ann", "Şen"], "cccc": ["Ýekşenbe", "Duşenbe", "Sişenbe", "Çarşenbe", "Penşenbe", "Anna", "Şenbe"], "ccccc": ["Ý", "D", "S", "Ç", "P", "A", "Ş"]}
+  }
+}

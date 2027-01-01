@@ -1,0 +1,56 @@
+// `fromJson` of an `Array<T, N>` takes `N` elements and says so of any other number, in a
+// record, a map, an `Option`, another array and a type that narrows one. More than eight
+// elements are built from halves, in order.
+import { print } from "std/io"
+
+type P = {
+    at: Array<Float64, 3>,
+    names: Array<String, 2>,
+    rows: Array<Array<Int64, 2>, 2>,
+    none: Array<Int64, 0>,
+    pair: Option<Array<UInt8, 2>>,
+    flags: Map<String, Array<Bool, 1>>,
+}
+
+type Rising = Array<Int64, 2> where value[0] < value[1]
+
+type Long = Array<String, 21>
+
+fn issues(is: Array<Issue>) {
+    for i in is {
+        print("\{i.key} \{i.path}: \{i.message}")
+    }
+}
+
+fn record(s: String) {
+    match fromJson<P>(s) {
+        Valid(p) => print(toJson(p)),
+        Invalid(is) => issues(is),
+    }
+}
+
+fn rising(s: String) {
+    match fromJson<Rising>(s) {
+        Valid(r) => print(r[1]),
+        Invalid(is) => issues(is),
+    }
+}
+
+fn main() -> Int64 {
+    record("{\"at\":[1,2.5,3],\"names\":[\"a\",\"bcd\"],\"rows\":[[1,2],[3,4]],\"none\":[],\"pair\":[7,8],\"flags\":{\"x\":[true]}}")
+    record("{\"at\":[1,2.5],\"names\":[\"a\",\"b\",\"c\"],\"rows\":[[1],[3,4]],\"none\":[1],\"pair\":[7,true],\"flags\":{\"x\":3}}")
+    rising("[1,2]")
+    rising("[2,1]")
+    rising("[]")
+    let mut words: Array<String> = []
+    for i in 0..21 {
+        words.push("w\{i}")
+    }
+    let text = toJson(words)
+    match fromJson<Long>(text) {
+        Valid(l) => print(toJson(l) == text),
+        Invalid(is) => issues(is),
+    }
+    print(jsonSchema<P>())
+    return 0
+}

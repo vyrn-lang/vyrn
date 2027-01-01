@@ -6,9 +6,9 @@ import { float32Bits } from "std/num"
 fn main() -> Int64 {
     let dev = Gpu.open<Float32>() ?? Cpu.threads()
     let tenth: Float32 = 0.1
-    let xs = dev.fill(1000, i -> Float32(i) * tenth)
+    let xs = await dev.fill(1000, i -> Float32(i) * tenth)
     // Each addition rounds, so another order gives another sum.
-    print("\{float32Bits(dev.reduce(xs, 0.0, (a, b) -> a + b))}")
-    print("\{float32Bits(dev.reduce(dev.map(xs, x -> x * x), tenth, (a, b) -> a + b))}")
+    print("\{float32Bits(await dev.reduce(xs, 0.0, (a, b) -> a + b))}")
+    print("\{float32Bits(await dev.reduce(await dev.map(xs, x -> x * x), tenth, (a, b) -> a + b))}")
     return 0
 }
