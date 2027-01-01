@@ -83,7 +83,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
         let exe = out_dir.join(format!("{name}.exe"));
         let build = vyrn()
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(path)
             .arg("-o")
             .arg(&exe)
@@ -167,7 +167,7 @@ fn the_examples_the_cli_cannot_run_agree_between_the_route_and_vyrn_run() {
 
         let exe = out_dir.join(format!("{name}.exe"));
         let build = vyrn()
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
@@ -219,7 +219,7 @@ fn wasm_opt_rewrites_the_module_and_keeps_the_output() {
         let exe = out_dir.join(name);
         let build = vyrn()
             .args(flag)
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
@@ -274,7 +274,7 @@ impl Fresh {
             .env("VYRN_SIMDE", &self.simde)
             .env("USERPROFILE", &home)
             .env("HOME", &home)
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(path)
             .arg("-o")
             .arg(&exe)
