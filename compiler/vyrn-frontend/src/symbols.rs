@@ -647,13 +647,14 @@ fn adopt_foreign(mut d: Diagnostic) -> Diagnostic {
     d
 }
 
-/// Appends the identifier, `.` and `::` tokens of `tokens`, moved to stand at
+/// Appends the identifier, `.` and `::` tokens of `tokens`, and each reserved word that
+/// stands where a field's name does, after a `.` or before a `:`, moved to stand at
 /// 1-based `at`, then each interpolation hole's, in source order. A hole that
 /// does not lex has no tokens: its refusal is the parser's.
 fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenInfo>) {
     // The name before each open `<`, and the one whose `>` was the last token.
     let (mut open, mut closed) = (Vec::new(), None);
-    for t in tokens {
+    for (i, t) in tokens.iter().enumerate() {
         let (line, col) = lexer::moved((t.line, t.col), at);
         let of = closed.take();
         let text = match &t.tok {
@@ -673,6 +674,14 @@ fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenI
             Tok::Ident(s) => s.to_string(),
             Tok::Dot => ".".to_string(),
             Tok::ColonColon => "::".to_string(),
+            word if let Some(name) = word.keyword_text() => {
+                let after = i > 0 && tokens[i - 1].tok == Tok::Dot;
+                let before = tokens.get(i + 1).is_some_and(|n| n.tok == Tok::Colon);
+                if !after && !before {
+                    continue;
+                }
+                name.to_string()
+            }
             Tok::TemplateStr { exprs, .. } => {
                 for hole in exprs {
                     if let Ok(inner) = lexer::lex(&hole.src) {
@@ -5685,6 +5694,21 @@ fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
         let lcol = src.lines().nth(2).unwrap().find("age").unwrap() + 1;
         let r = resolve(&a, 3, lcol).expect("local resolves");
         assert_eq!(r.kind, SymbolKind::Local);
+    }
+
+    #[test]
+    fn a_reserved_word_that_names_a_field_resolves_to_it() {
+        let src = "type A = { type: Int64 }\n\
+                   fn f(a: A) -> Int64 { return a.type }\n\
+                   fn main() -> Int64 { return 0 }";
+        let a = analyze(src);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        let col = src.lines().nth(1).unwrap().find("a.type").unwrap() + 3;
+        let r = resolve(&a, 2, col).expect("the field resolves");
+        assert_eq!(r.kind, SymbolKind::Field, "{}", r.hover);
+        let kind = |line, col| classify_at(&a, line, col).map(|c| c.0);
+        assert_eq!(kind(2, col), Some(SemKind::Property));
+        assert_eq!(kind(1, 12), Some(SemKind::Property));
     }
 
     /// A field's and a variant's `///` show where each is used.

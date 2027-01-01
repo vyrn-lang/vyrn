@@ -1263,6 +1263,8 @@ impl Params {
 
 /// What [`Build::peek`] returns where the next event holds no token.
 static NO_TOKEN: Tok = Tok::Eof;
+/// What [`Build::peek`] returns for a reserved word that names a field.
+static FIELD_NAME: Tok = Tok::Ident(Spelling::Static(""));
 /// What a split leaves of a `>=`.
 static REST_EQ: Tok = Tok::Eq;
 static REST_GE: Tok = Tok::GtEq;
@@ -1448,6 +1450,7 @@ impl<'a> Build<'a> {
             | Event::Rest(i)
             | Event::Tail(i)
             | Event::Word(i)
+            | Event::Name(i)
             | Event::Bound(i)
             | Event::Open(_, i) => &self.toks()[i as usize],
             other => unreachable!("no token at {other:?}"),
@@ -1459,6 +1462,7 @@ impl<'a> Build<'a> {
     fn peek(&self) -> &Tok {
         match self.event() {
             Event::Token(i) | Event::Word(i) | Event::Bound(i) => &self.toks()[i as usize].tok,
+            Event::Name(_) => &FIELD_NAME,
             Event::Rest(i) => match self.toks()[i as usize].tok {
                 Tok::GtEq => &REST_EQ,
                 Tok::ShrEq => &REST_GE,
@@ -1568,6 +1572,7 @@ impl<'a> Build<'a> {
             Some(Event::Token(i) | Event::Word(i) | Event::Bound(i)) => {
                 &self.toks()[*i as usize].tok
             }
+            Some(Event::Name(_)) => &FIELD_NAME,
             _ => &NO_TOKEN,
         }
     }
@@ -1575,10 +1580,15 @@ impl<'a> Build<'a> {
     /// Consumes the next event's token with its payload.
     #[inline]
     fn advance(&mut self) -> Tok {
-        let (Event::Token(i) | Event::Word(i) | Event::Bound(i)) = self.event() else {
-            unreachable!("no token to take at {:?}", self.event())
+        let event = self.event();
+        let (Event::Token(i) | Event::Word(i) | Event::Name(i) | Event::Bound(i)) = event else {
+            unreachable!("no token to take at {event:?}")
         };
         self.at += 1;
+        if let Event::Name(_) = event {
+            let word = self.toks()[i as usize].tok.keyword_text();
+            return Tok::Ident(Spelling::Static(word.expect("a reserved word")));
+        }
         match &mut self.src {
             Src::Read(toks, _) => toks[i as usize].tok.clone(),
             Src::Take(toks, _) => std::mem::replace(&mut toks[i as usize].tok, Tok::Eof),
@@ -1672,6 +1682,7 @@ impl<'a> Build<'a> {
         (events.iter().rev()).find_map(|e| match *e {
             Event::Token(i)
             | Event::Word(i)
+            | Event::Name(i)
             | Event::Bound(i)
             | Event::Rest(i)
             | Event::Tail(i) => Some(&self.toks()[i as usize]),
@@ -1795,7 +1806,9 @@ impl<'a> Build<'a> {
         skips: &[std::ops::Range<usize>],
     ) {
         let start = match self.event() {
-            Event::Token(_) | Event::Word(_) | Event::Open(..) => (self.line(), self.col()),
+            Event::Token(_) | Event::Word(_) | Event::Name(_) | Event::Open(..) => {
+                (self.line(), self.col())
+            }
             _ => (0, 0),
         };
         let doc = self.take_docs();
