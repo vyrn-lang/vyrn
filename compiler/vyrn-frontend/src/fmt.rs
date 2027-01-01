@@ -634,6 +634,17 @@ mod tests {
     }
 
     #[test]
+    fn the_modules_of_an_export_stay_on_its_line() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 40}"#,
+                "export to \"./a\", \"./b\" fn sum(a: Int64) -> Int64 { return a }\n"
+            ),
+            "export to \"./a\", \"./b\" fn sum(\n    a: Int64,\n) -> Int64 {\n    return a\n}\n"
+        );
+    }
+
+    #[test]
     fn a_project_sets_the_indent_the_comma_and_the_short_bodies() {
         assert_eq!(
             by(

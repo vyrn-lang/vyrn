@@ -1042,6 +1042,8 @@ impl Lay<'_> {
                     && !self.starts[i]
                     && !self.angled[i]
                     && !self.closes(i)
+                    // The modules of an `export to` stay on its line.
+                    && !matches!(self.tok(i), Some(Tok::Str(_)))
             })
             .collect();
         if !bound.is_empty() {
