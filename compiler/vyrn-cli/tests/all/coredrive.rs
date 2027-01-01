@@ -213,7 +213,7 @@ fn run() {
                 // A gen body is judged and emitted by the generator's own
                 // compile, so it is not counted among the bodies read here.
                 if inst.judged_only() {
-                    judged_only += top.frames().len();
+                    judged_only += top.frames().count();
                     continue;
                 }
                 for body in top.frames() {

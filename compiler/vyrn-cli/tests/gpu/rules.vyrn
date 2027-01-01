@@ -20,11 +20,11 @@ fn both(i: Int64) -> Int64 {
 
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
-    for x in dev.fill(30, both) {
+    for x in await dev.fill(30, both) {
         print("\{x}")
     }
     // The last lane makes the 90 that `Small` refuses.
-    for x in dev.fill(31, both) {
+    for x in await dev.fill(31, both) {
         print("\{x}")
     }
     return 0

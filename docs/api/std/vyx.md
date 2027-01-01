@@ -73,6 +73,7 @@ Template grammar (Vue-flavored):
 | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/attr:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
 | `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
 | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
+| `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
 | `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/event`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
 

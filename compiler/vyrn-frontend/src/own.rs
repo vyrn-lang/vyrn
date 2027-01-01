@@ -3,6 +3,7 @@
 //! [`Owned`] answers what owns; the core's placer decides what is released
 //! where. Nodes are keyed by [`NodeId`], which a clone keeps.
 
+use crate::ast::{NodeMap, NodeSet};
 use std::collections::HashMap;
 
 use crate::ast::*;
@@ -165,6 +166,9 @@ pub struct Ownership {
     /// The type of each value a built body copies by an `impl Copy`, whose
     /// generic instances the lowering follows. Empty before `augment`.
     pub copied: Vec<Type>,
+    /// The type of each value a name of a built body owns whose release may run a generic one. The
+    /// lowering follows its instances, as those of [`Ownership::copied`].
+    pub owned: Vec<Type>,
     /// The generic record types with a `where` rule the program holds values of, at
     /// the arguments it holds them at: the check of each is a function to build.
     pub ruled: Vec<Type>,
@@ -175,9 +179,23 @@ pub struct Ownership {
 /// borrow of one of them at the call.
 pub type StateCallees = HashMap<FnId, StateRow>;
 
-/// One frame's callees that may store into module state, each with the
-/// globals it may store into.
-pub type StateRow = Vec<(crate::ast::Name, Vec<crate::ast::Name>)>;
+/// One frame's callees that may store into module state.
+pub type StateRow = Vec<StateCall>;
+
+/// What a call of one callee may store into module state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateCall {
+    pub callee: crate::ast::Name,
+    /// The globals the call may store into, by the callee or by a task that runs while
+    /// it waits.
+    pub stores: Vec<crate::ast::Name>,
+    /// The globals the callee may store into itself.
+    pub own: Vec<crate::ast::Name>,
+    /// Per parameter of a callee that waits: whether it takes a function
+    /// ([`crate::effects::Slot`]), and whether the callee may still read it once it
+    /// waited. `None` where nobody knows, so it may read every one.
+    pub held: Option<Vec<(bool, bool)>>,
+}
 
 /// One edge release.
 #[derive(Clone, Debug, PartialEq)]
@@ -205,16 +223,16 @@ pub struct Placed {
     pub arms: HashMap<(NodeId, u32), Vec<(String, Vec<String>)>>,
     /// Per join node, the releases one edge owes because another edge took
     /// the name. A sub-place row is spelled `d.line`.
-    pub edges: HashMap<NodeId, Vec<EdgeRow>>,
+    pub edges: NodeMap<Vec<EdgeRow>>,
     /// The store nodes the kernel found a held place at: the stores that
     /// release what they displace, with the holes each release walks around.
-    pub stores: HashMap<NodeId, Vec<String>>,
+    pub stores: NodeMap<Vec<String>>,
     /// The written `drop` nodes whose path holds other holes than the
     /// binding's set, with the holes the release walks around there.
-    pub drops: HashMap<NodeId, Vec<String>>,
+    pub drops: NodeMap<Vec<String>>,
     /// The nodes that produced a borrowed receiver still held, whose free
     /// rides as an argument-temporary drop.
-    pub producers: std::collections::HashSet<NodeId>,
+    pub producers: NodeSet,
 }
 
 /// Analyses ownership across a whole program: the plan before the core's
@@ -236,6 +254,7 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
         record,
         state_callees: HashMap::new(),
         copied: Vec::new(),
+        owned: Vec::new(),
         ruled: Vec::new(),
         accumulators: Default::default(),
     }

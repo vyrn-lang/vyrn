@@ -138,7 +138,8 @@ impl Capability {
             | Effect::GenOnly
             | Effect::Waits
             | Effect::Unbounded
-            | Effect::Device => return None,
+            | Effect::Device
+            | Effect::Lane => return None,
         })
     }
 }

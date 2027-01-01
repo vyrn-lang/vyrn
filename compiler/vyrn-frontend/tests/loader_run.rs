@@ -183,6 +183,17 @@ mod tests {
         run_compiled(&program)
     }
 
+    /// The trees of an expansion are keyed by node, and two programs number their nodes alike.
+    #[test]
+    fn two_loads_with_one_options_value_share_no_expansions() {
+        let opts = shared_opts();
+        let root = "fn main() -> Int64 { return 0 }";
+        let load = || load(root, "main.vyrn", &opts, &map(&[]), None).expect("the root loads");
+        let (a, b) = (load(), load());
+        assert!(a.expansions.is_shared() && b.expansions.is_shared());
+        assert!(!std::sync::Arc::ptr_eq(&a.expansions, &b.expansions));
+    }
+
     /// A test body is typed under its own module's shadow set: the root's own
     /// `raw` is its function there too, not the generation-only builtin, though
     /// the linked program's last function is another module's.

@@ -846,7 +846,14 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
             }
         })?;
     }
+    keep_to_exit((program, world));
     Ok(())
+}
+
+/// Leaves `v` for the process to end with: a command that is done returns to the shell
+/// sooner than it frees a whole program, node by node.
+fn keep_to_exit<T>(v: T) {
+    std::mem::forget(v);
 }
 
 /// A pass's `Err` printed as `error: ..`, exit 1.
@@ -1226,19 +1233,30 @@ impl Project {
     /// `for x in c` over a user container inline a projection at the access
     /// site, and side tables are keyed by node address.
     fn checked(&self, root: &str, source: &str) -> Result<Loaded, ExitCode> {
-        self.checked_said(root, source, &[])
+        self.checked_said(root, source, |_| {})
             .map_err(|_| ExitCode::FAILURE)
     }
 
-    /// [`Project::checked`], with the failure as the text it printed, keeping
-    /// the functions `host_calls` names ([`loader::LoadOptions::host_calls`]).
+    /// [`Project::checked`] for a host that calls the blocks `doors` opens.
+    fn opened(
+        &self,
+        root: &str,
+        source: &str,
+        doors: &vyrn_frontend::bodies::Doors,
+    ) -> Result<Loaded, ExitCode> {
+        self.checked_said(root, source, |opts| opts.doors = Some(doors.clone()))
+            .map_err(|_| ExitCode::FAILURE)
+    }
+
+    /// [`Project::checked`], with the failure as the text it printed, and the load's options
+    /// as `host` sets them.
     fn checked_said(
         &self,
         root: &str,
         source: &str,
-        host_calls: &'static [&'static str],
+        host: impl FnOnce(&mut loader::LoadOptions),
     ) -> Result<Loaded, String> {
-        let loaded = self.loaded(root, source, host_calls, &|_| false)?;
+        let loaded = self.loaded(root, source, host, &|_| false)?;
         // A check that proved the program records the impls its proved
         // modules prove ([`vyrn_frontend::proved::record`]).
         let proved = &self.opts.proved;
@@ -1265,7 +1283,7 @@ impl Project {
                 Some(Rule::ProvedKept { .. } | Rule::TheoremUnproved { .. })
             )
         };
-        (self.loaded(root, source, &[], &marked)).map_err(|_| ExitCode::FAILURE)
+        (self.loaded(root, source, |_| {}, &marked)).map_err(|_| ExitCode::FAILURE)
     }
 
     /// Loads and checks `root` as [`Project::checked_said`] does, admitting
@@ -1274,15 +1292,15 @@ impl Project {
         &self,
         root: &str,
         source: &str,
-        host_calls: &'static [&'static str],
+        host: impl FnOnce(&mut loader::LoadOptions),
         admitted: &dyn Fn(&Diagnostic) -> bool,
     ) -> Result<Loaded, String> {
         self.is_program(root)?;
-        let opts = loader::LoadOptions {
+        let mut opts = loader::LoadOptions {
             expansions: Expansions::shared(),
-            host_calls,
             ..self.opts.clone()
         };
+        host(&mut opts);
         let key = dos_to_slash(root);
         let source = self.resolver.settings.apply(&key, source.to_string());
         let engine = Some(&*engine());
@@ -4098,22 +4116,22 @@ fn bench_cmd(call: &Call) -> Outcome {
     }
 
     let (p, path) = call.root()?;
-    let (program, _) = p.checked(&path, &read_source(&path)?)?;
-
-    let matches = |name: &str| filter.is_none_or(|sub| name.contains(sub));
-    if !program.benches.iter().any(|b| matches(&b.name)) {
+    let source = read_source(&path)?;
+    let doors = vyrn_frontend::bodies::Doors {
+        bench: true,
+        named: filter.map(str::to_string),
+    };
+    let loaded = match check {
+        true => p.opened(&path, &source, &doors)?,
+        false => p.checked(&path, &source)?,
+    };
+    if doors.of(&loaded.0).is_empty() {
         println!("no benches");
         return Ok(ExitCode::SUCCESS);
     }
 
     if check {
-        let bodies: Vec<_> = program
-            .benches
-            .iter()
-            .filter(|b| matches(&b.name))
-            .cloned()
-            .collect();
-        return testrun::check_benches(&p, &path, &program, &bodies);
+        return testrun::check_benches(&p, &path, loaded, &doors);
     }
     if let Some(baseline) = compare {
         let ungate = call.value("--ungate");
@@ -4147,7 +4165,7 @@ fn bench_native(
 import {{ benchOne }} from \"std/bench\"
 "
     );
-    let harness = &["benchMeasure", "benchJson"];
+    let harness = |opts: &mut loader::LoadOptions| opts.host_calls = &["benchMeasure", "benchJson"];
     let (mut program, _) =
         (p.checked_said(path, &source, harness)).map_err(|_| ExitCode::FAILURE)?;
 
@@ -4664,7 +4682,7 @@ fn serve_build(
     let (handle, main) = serves(source);
     if !handle {
         // The load's own errors come first: they may be why.
-        p.checked_said(root, source, &[])?;
+        p.checked_said(root, source, |_| {})?;
         return Err(said(format!(
             "`vyrn {what}` needs `fn handle(req: Request) -> Response` in {root}"
         )));
@@ -4672,7 +4690,8 @@ fn serve_build(
     // Appended before the load, so it is checked and every program line keeps
     // its number.
     let main = if main { "" } else { SERVE_MAIN };
-    let (program, world) = p.checked_said(root, &format!("{source}\n{SERVE_DOOR}{main}"), &[])?;
+    let (program, world) =
+        p.checked_said(root, &format!("{source}\n{SERVE_DOOR}{main}"), |_| {})?;
     if workers {
         if let Some(refusal) = refuse_workers_if_stateful(&program, &world) {
             return Err(said(refusal));
@@ -5045,7 +5064,7 @@ impl Watch {
                 let client = read(&self.client)?;
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
-                    let (mut program, world) = p.checked_said(&self.client, &client, &[])?;
+                    let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
                     program.host.no_c = true;
                     p.compile(&self.client, &program, world).map_err(said)
                 })?;
@@ -5393,7 +5412,7 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
             said("the launch names no `program`, and there is no vyrn.json with a `main`")
         })?;
     let source = std::fs::read_to_string(&path).map_err(|e| read(&path, e))?;
-    let (program, world) = p.checked_said(&path, &with_server_main(source), &[])?;
+    let (program, world) = p.checked_said(&path, &with_server_main(source), |_| {})?;
     let types = world.ownership.proto.types().clone();
     let (bytes, info) = (p.translating(&path, &program, |t| {
         vyrn_codegen::direct::compile_debug(&program, world, t)
@@ -5475,7 +5494,7 @@ fn run_wasm(
 /// The stamp `vyrn profile` compares with, of a root whose `source` a command runs with more
 /// after it.
 fn stamp_of(p: &Project, path: &str, source: &str) -> Result<String, String> {
-    let program = p.checked_said(path, source, &[])?.0;
+    let program = p.checked_said(path, source, |_| {})?.0;
     Ok(measured::stamp(source, &program.module_hashes))
 }
 
@@ -5939,6 +5958,7 @@ fn build_wasm2c(
             "fetch" | "tls" => continue,
             "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
+            "foreign" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_FOREIGN_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
     }

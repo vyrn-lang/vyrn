@@ -8,7 +8,7 @@ import { el, text } from "std/html"
 
 fn main() -> Int64 {
     let css = ["p { padding: 20px; color: navy }"]
-    return app("Hello", () -> el("p", [], [text("Hello from Vyrn")]), css, readFonts(["fonts/Inter.otf"]))
+    return await app("Hello", () -> el("p", [], [text("Hello from Vyrn")]), css, readFonts(["fonts/Inter.otf"]))
 }
 ```
 

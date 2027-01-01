@@ -39,11 +39,11 @@ thread_local! {
     static LINES: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Adds `n` source lines to the count `phase_table` prints as `lines read`.
+/// Adds `text`'s source lines to the count `phase_table` prints as `lines read`.
 /// `scripts/check-speed.sh` divides the check time by it.
-pub fn read_lines(n: usize) {
+pub fn read_lines(text: &str) {
     if phases_on() {
-        LINES.with(|l| l.set(l.get() + n as u64));
+        LINES.with(|l| l.set(l.get() + text.lines().count() as u64));
     }
 }
 

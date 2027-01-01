@@ -828,23 +828,12 @@ static void empty(struct sets* d) {
     }
 }
 
-/* The text `id` of a module (`OpString`), which has its words first. */
-static const char* text_of(const uint32_t* module, uint32_t id) {
-    for (uint32_t at = 6; at < module[0];) {
-        const uint32_t len = module[at] >> 16;
-        if ((module[at] & 0xffff) == 7 && module[at + 1] == id) return (const char*)&module[at + 2];
-        if (!len) break;
-        at += len;
-    }
-    return "a check of a shader failed";
-}
-
 /* Whether every check of the shaders passed in the frame `f`, which is done. */
 static bool passed(struct scene* s, struct frame* f) {
     for (int32_t i = 0; i < s->pipeline_count; i++) {
         uint32_t* word = (uint32_t*)(f->reports->at + i * APART);
         if (!*word) continue;
-        because("%s", text_of(s->modules[i], *word));
+        because("%s", vyrn_text_of(s->modules[i] + 1, s->modules[i][0], *word));
         *word = 0;
         s->failed = true;
         return false;

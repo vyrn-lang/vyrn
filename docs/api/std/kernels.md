@@ -5,17 +5,17 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
 device gives the same results.
 
-### `fn fill(self, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>`
+### `fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>`
 
 `f` of each index from 0 up to `n`, in order.
 
-### `fn map(self, xs: Array<T>, f: fn(T) -> R effects trap) -> Array<R>`
+### `fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>`
 
 `f` of each element of `xs`, in order.
 
@@ -25,11 +25,11 @@ device gives the same results.
 then `zero` and those answers in order. So a rounding `f` gives one answer
 on every device, and an associative `f` the fold of `xs`.
 
-### `fn keep(self, n: Int64, f: fn(Int64) -> T effects trap) -> DeviceArray<T>`
+### `fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>`
 
 `fill` whose elements stay on the device, for its next kernels to read.
 
-### `fn start(self, n: Int64, f: fn(Int64) -> T effects trap) -> Started<T>`
+### `fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>`
 
 `fill` that returns while the device runs: the program goes on, and `finish` gives the
 elements. The CPU's threads, and a group of devices, are done when it returns.
@@ -44,7 +44,8 @@ elements. The CPU's threads, and a group of devices, are done when it returns.
 
 ### `fn lanes(self, n: Int64) -> Turns`
 
-The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`. A turn writes only
+The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`, or
+`await parallel i in dev.lanes(n)` if `dev` may be a GPU. A turn writes only
 its own elements of an array from outside the loop, so the turns may run at once, and
 the loop gives what it gives in order.
 
@@ -122,9 +123,17 @@ turn's number does not wrap.
 type DeviceArray<T> = { xs: Array<T> }
 ```
 
-An array a device holds. A kernel of that device reads it with no copy, and `a[i]`
-or `toArray` elsewhere first copies it back, once. It never changes, so where its
-elements are shows in the time alone.
+An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
+`await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
+changes, so where its elements are shows in the time alone.
+
+## DeviceArray.get
+
+```vyrn
+fn DeviceArray.get<T>(self: DeviceArray<T>, i: Int64) -> T
+```
+
+Element `i`, which comes back by itself if the device alone has the array.
 
 ## DeviceArray.toArray
 
@@ -205,7 +214,7 @@ The answers of the runs folded by `f` from `zero`: what `reduce` answers.
 ## Shares
 
 ```vyrn
-protocol Shares { fn fillTogether(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T>; fn sendTogether(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>; fn lanesTogether(each: Array<Self>, n: Int64) -> Turns }
+protocol Shares { fn startTogether(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn sendTogether(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>; fn lanesTogether(each: Array<Self>, n: Int64) -> Turns }
 ```
 
 A device that can share one kernel with others of its type. Each member is one of `Kernels`

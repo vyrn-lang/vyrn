@@ -4,5 +4,5 @@ import { reminder, vyxCss } from views("./reminder")
 
 fn main() -> Int64 {
     let fonts = readFonts(["Inter.otf"])
-    return app("Reminder", () -> reminder(), vyxCss(), fonts, 360, 280)
+    return await app("Reminder", () -> reminder(), vyxCss(), fonts, 360, 280)
 }

@@ -140,8 +140,9 @@ export type Again = {}
 /// Leaves the function with a value for each of its results.
 export type Return = { export values: Array<Int64> }
 
-/// Ends this run of the entry: a check failed. The program finds out which.
-export type Fail = {}
+/// Ends this run of the entry: a check failed. The program prints `text`, then the value `number`,
+/// if there is one, in decimal, and then `rest`.
+export type Fail = { export text: String, export number: Option<Int64>, export rest: String }
 
 export type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
 
@@ -175,7 +176,7 @@ export type Machine = { export name: String }
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 /// `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
 /// `CheckedCode.given`, such as what a device was opened for.
-export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap + lane, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
 
 /// Whether the translator `with` takes `f`, a function of any parameters. Only a `where` clause asks
 /// it, through a function of the library that has `with`, and the compiler answers while the

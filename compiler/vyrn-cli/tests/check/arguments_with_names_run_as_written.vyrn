@@ -1,0 +1,23 @@
+// The arguments run in the order they are written, so the first one takes `name` and the
+// second reads it after that. In the other order both stand.
+fn pair(left: consume String, right: Int64) -> Int64 {
+    return left.byteLength + right
+}
+
+fn eat(text: consume String) -> String {
+    return text
+}
+
+fn refused() -> Int64 {
+    let name = "a".copy()
+    return pair(left: eat(name), right: name.byteLength)
+}
+
+fn stands() -> Int64 {
+    let name = "a".copy()
+    return pair(right: name.byteLength, left: eat(name))
+}
+
+fn main() -> Int64 {
+    return refused() + stands()
+}

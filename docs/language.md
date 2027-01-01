@@ -281,7 +281,7 @@ next.age = next.age + 1
 
 - Compatibility is by shape. A value with more fields fits where fewer are wanted, with no cast; two record types with the same fields are interchangeable. Width applies at the top of a value only: a record inside an array, an `Option`, `Result` or union's record, a `Map`, a function type or another record's field must have the same fields as the one expected. Copy explicitly, for example with `xs.map(..)`.
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
-- A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. A variable of the type's name hides it.
+- A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. `User(name: "Ada", age: 36)` is refused: names go in braces. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
 - A record or a union may hold itself, `type Tree<T> = { v: T, kids: Array<Tree<T>> }`. One that holds itself at an argument that is more than its own parameter, as `Tree<(T, T)>` or `Row<N + 1>`, has no end and is refused where it is declared, because each type is written out before the program runs. `Swap<B, A>` inside `Swap<A, B>` ends.
 - `Omit<T, f, ..>`, `Pick<T, f, ..>`, `Merge<A, B>` (B wins a conflict) and `Partial<T>` (every field an `Option`) derive record types at compile time.
@@ -544,7 +544,7 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
 - A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike. The same holds for a member of a bound: `await db.query(q)` with `db: D` and `D: Database` is accepted for every `D`, and finishes at its start for a type that never waits.
 - A `gen fn`, a module-state initializer and a `where` predicate cannot wait: a build is deterministic, state is set before `main` runs, and a predicate calls only comptime-pure functions.
-- Other tasks may run while one waits, so an `await` may write every `let mut` of a module. It ends every borrow of such state and every fact about it, as a call that writes it does: a borrow of a field of it held across an `await` and read after it is refused, and so is lending it to the call that waits. A module-level `let` without `mut` never changes, so a borrow of it lasts across an `await`.
+- Other tasks may run while one waits, so an `await` may write every `let mut` of a module. It ends every borrow of such state and every fact about it, as a call that writes it does: a borrow of a field of it held across an `await` and read after it is refused. Such state may be lent to a call that waits if the callee reads it only before its first wait, because no other task runs until then. Otherwise the call is refused, and so is one that takes it as `modify`. A module-level `let` without `mut` never changes, so a borrow of it lasts across an `await`.
 - `vyrn why --cost` shows `waits` in a function's effect set, and the editor's hover of a function that waits says so.
 
 Waiting code runs the same on every engine. A `main` that waits is the first task, and each call of an `export extern fn` that waits starts one more, whose result the host reads once the task ends; a call from Vyrn code is an ordinary awaited call. The host delivers each completion through the module's `__vyrn_wake`, and the module resumes the task that waited on it, in the order the completions arrive. So the same deliveries print the same bytes everywhere.
@@ -633,6 +633,8 @@ fn makeAdder(n: Int64) -> Transform {
 ```
 
 A `fn` parameter may bound what the function given for it does: `f: fn(T) -> R effects alloc + trap`. The words are an `intrinsic fn`'s ([Host interop](#host-interop)), and `effects pure` admits none. Every call is checked against the effect judgment, whatever it gives: a named function, a lambda, a stored value or a parameter of its own. A capture whose release has effects counts, because the function's copies release it. A failed check, such as an index out of bounds or a broken rule, is no effect, so every bound admits it. A parameter whose type is a type parameter may have the bound too, `f: A effects trap`, and takes a function of any parameters with it. `unbounded` is the effect of a loop that neither counts to a bound nor states `decreases(m)`, and of a function that can call itself, so a bound without the word takes only functions that end.
+
+A lambda given to a bounded parameter may read the module state of its own module, although no bound admits it: the call reads the state once, where the lambda stands among the arguments, and the lambda captures it as it captures a local. In `cpu.fill(n, i -> heights[i])` the kernel gets `heights` as it is at the call. State that a function called by the lambda reads is still that function's effect.
 
 A protocol's member may state the bound on a parameter. An impl that writes no clause there has the protocol's, and one that writes its own may admit more, never less: `` `impl Kernels for Narrow` takes a `f` in `fill` that may do less than `Kernels.fill` promises its caller: its `effects` clause lacks `trap` ``. A call on a value of the impl's type is held to the impl's clause, and a call on a union to the protocol's.
 
@@ -776,8 +778,8 @@ A turn may not read a written array through a name from before the loop, as `row
 after `let row = rows[0]`, because another turn may write what it reads. Copy the
 element first: `let row = rows[0].copy()`.
 
-A loop inside another runs on a CPU only: a `parallel` loop that a GPU may run
-and that holds another is refused.
+A loop inside another runs on a CPU only: an `await parallel` loop that a GPU may
+run and that holds another is refused.
 
 The threads read and write the arrays where they are. The loop runs its first
 turns on the thread that reached it, to see how long they take, and wakes other
@@ -793,7 +795,8 @@ is proved to be there, otherwise the whole array. Such a loop gains when a turn
 computes much more than it reads, as 1,000 turns that count the words of a page
 do.
 
-On a GPU each turn is a lane of a kernel:
+On a GPU each turn is a lane of a kernel. The program waits for the GPU, so the
+loop is marked `await`, and other tasks may run meanwhile:
 
 ```vyrn
 import { Gpu } from "std/gpu"
@@ -802,15 +805,24 @@ import { Cpu, Kernels } from "std/kernels"
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     let mut x = [1, 2, 3]
-    parallel i in dev.lanes(x.length) {
+    await parallel i in dev.lanes(x.length) {
         x[i] = x[i] * 10
     }
     return x[2]
 }
 ```
 
+The next statement runs once every turn has ended. A loop that a GPU may run is
+refused without `await`. One that only a CPU runs needs none, and no other task
+runs until it ends. A turn holds no `await`.
+
+Another task may change `let mut` state during the wait. So such a loop reads and
+writes no state by its name, and a function may not be lent state as `modify` if it waits. Write an
+array of the function's own and store it afterwards.
+
 The arrays the loop reads and writes are copied to the GPU, and those it writes
-are copied back. A `DeviceArray` the loop reads is there already. A turn may do
+are copied back. A `DeviceArray` the loop reads is there already. Outside a kernel `await a.get(i)`
+reads one of its elements and `await a.toArray()` all, and `a[i]` is refused. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
 elements it reads and writes are integers, `Bool` or, on a
 `Gpu<Float32>`, `Float32`. Any other loop that a GPU may run is refused, also if the machine has
@@ -820,8 +832,8 @@ no GPU:
 error: a device cannot run the `parallel` loop of line 7: it has `xs`, an array of `String`, which no kernel holds
 ```
 
-If a turn traps, the GPU's results are dropped and the loop runs again in order
-on the CPU, up to that trap.
+If a turn traps, the GPU's results are dropped, and the program stops with what
+the first such turn in order prints.
 
 `for` always runs its turns one after another, and takes no `dev.lanes(n)`.
 
@@ -915,6 +927,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
 - `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred. `x.f<T>(..)` writes the parameters that the type of `x` does not give, for a function of its `impl` block; a protocol's member and a built-in one take none.
+- An argument may have its parameter's name: `connect(host: "a", port: 80)`. Arguments with names come after those without, in any order, and run in the order they are written, as the fields of a record do. A default between two given arguments may be left out where it is a number or a `Bool`: `f(1, last: 2)`. The names are those of the declaration the call is checked against: for a protocol's member the protocol's, not the impl's. A name no parameter has, one given twice and a parameter with no argument are refused. A function value, a constructor and an annotation take no names (`site/guide/argument-names.vyrn`).
 - A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/graphql` reads it to tell a mutation from a query.
 
@@ -937,7 +950,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A function without the clause has the effects its body has, and nothing is checked.
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
-- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU.
+- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading what a device holds, as `a[i]` of a `DeviceArray` does. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
 - A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` does not.
 - A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
@@ -1010,8 +1023,9 @@ let text = match s {
 - A pattern may name the fields it reads: `P { name, at: Some(n) }` binds `name` and matches `at`. The fields it leaves out are any value. A field it names twice, one the record does not have and one whose type is a single literal are refused. `Some`, `Ok` and `Err` take the form `Some(x)` alone.
 - A record is matched as a union of itself alone, so one arm covers it: `match p { P { n: 0 } => "zero", P { name } => name }`. A pattern binds no private field of another module's record.
 - A literal is a pattern for the value it spells, on an integer, a `Bool` or a `String`, alone or in a payload: `0 =>`, `'a' | 'b' =>`, `"GET" | "HEAD" =>`, `Some(true) =>`. A byte literal is the integer it spells, so it stands on any integer type. A literal the type never holds is refused. A float and an array have no literal patterns.
-- Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave.
-- A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
+- A range is a pattern for the integers between its ends, alone or in a payload: `'0'..='9' =>` takes `'9'` too, and `0..10 =>` leaves `10` out. Each end is an integer or a byte literal. Ranges may share a part, and the first arm that takes the value runs. A range that ends before it starts, and one whose values the arms above take, are refused.
+- Where the values of a type can be listed, each has an arm: a `Bool`, and a type whose rule names its values, such as `type Method = "GET" | "POST"`. A missing one is refused by its value: `` `match` is missing `"POST"` ``. Any other integer or `String` ends in an arm `_`, which takes every value the arms above leave. Ranges that together hold every integer of the type, within the bounds its rule states, need no `_`, and a missing part is named: `` `match` is missing `128..=199` ``.
+- A literal arm is the branch of an `if` that compares: in `0 | 3 => xs[n]` a proof knows that `n` is 0 or 3, and after it `_` knows that `n` is neither. In `0..8 => xs[n]` it knows both bounds. In the logic, `true` and `false` are the only literal patterns, because the others spell no constructor.
 - `|` separates alternatives, at any depth: `Some(Red | Green) => .., Some(Blue) | None => ..`. Each side binds the same names, to the same types. The body is compiled once per alternative, so a long body belongs in a function. Alternatives in several payloads multiply, and the patterns of one `match` may stand for at most 1024 cases, counted before any is compiled.
 - Arms are tried in order. An arm that no value reaches is refused, and so is a `match` that misses a value: `` `match` is missing variant `Two(Green, Red)` ``.
 - `_` and a binder take the payload of an arm, never a variant the `match` leaves out. So after `Some(Red) => ..`, an arm `Some(_) => ..` is refused, and `Some(Green | Blue) => ..` is written instead.
@@ -1470,7 +1484,7 @@ export contract Page {
 
 `extern fn name(..) -> R` declares a function the WebAssembly host supplies from the `vyrn` import namespace. Only a call crosses the boundary; on a target with no such host, the call traps with ``extern `name` is not available on this target``. An extern has no `effects` clause: its effect is `extern`. The clock and entropy are `intrinsic fn` declarations in `std/time` and `std/random`, so only std reads them.
 
-`export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it.
+`export extern fn name(..) { .. }` is an ordinary function that is also exported to the host, so a browser timer or button can call it. The host may call it while it answers a call of an `extern fn`. So a call of an `extern fn` counts as a write of every module state that an export of the program writes before it first waits: what the caller still reads there needs a `.copy()`.
 
 An extern signature may use `Int64`, the sized integers, `Float64`, `Float32`, `Bool`, `String` and `Array<UInt8>`, which is a `Uint8Array` in JavaScript. Any other type is refused at the declaration.
 

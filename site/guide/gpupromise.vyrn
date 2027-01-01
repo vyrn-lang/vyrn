@@ -8,7 +8,7 @@ fn square(n: Int64) -> Int64 where Gpu.runs(square) {
 
 fn main() -> Int64 {
     let device = Gpu.open() ?? Cpu.threads()
-    let squares = device.fill(1000, square)
+    let squares = await device.fill(1000, square)
     print("\{squares.length} squares, the last is \{squares[999]}")
     return 0
 }

@@ -1081,6 +1081,7 @@ fn build(
         // The loader fills this once every module is linked.
         keyed: false,
         anys: Default::default(),
+        heads: Default::default(),
         words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
@@ -1116,6 +1117,7 @@ fn build(
     }
     program.keyed = b.keyed;
     program.anys = b.anys;
+    program.heads = b.heads;
     program.words = b.words;
     (program, bodies)
 }
@@ -1191,6 +1193,8 @@ struct Build<'a> {
     args: Vec<Arg>,
     /// [`Program::anys`].
     anys: std::collections::BTreeSet<String>,
+    /// [`Program::heads`].
+    heads: std::collections::BTreeSet<&'static str>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1330,6 +1334,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1354,6 +1359,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1498,6 +1504,13 @@ impl<'a> Build<'a> {
         matches!(self.event(), Event::Word(_)) && matches!(self.peek(), Tok::Ident(w) if w == word)
     }
 
+    /// Whether the next words are `await parallel`.
+    fn at_await_parallel(&self) -> bool {
+        self.at_word("await")
+            && matches!(self.events.get(self.at + 1), Some(Event::Word(_)))
+            && matches!(self.peek_next(), Tok::Ident(w) if w == "parallel")
+    }
+
     /// Takes the word `word`, if a rule consumed it as one.
     fn eat_word(&mut self, word: &str) -> bool {
         let hit = self.at_word(word);
@@ -1600,6 +1613,24 @@ impl<'a> Build<'a> {
         while !self.eat(close) {
             item(self);
             self.eat(&Tok::Comma);
+        }
+    }
+
+    /// The arguments of a call up to its `)`, and the names the last ones have.
+    fn args_to_paren(&mut self, out: &mut Vec<Expr>) -> Given {
+        let mut names = Vec::new();
+        self.list_to(&Tok::RParen, |b| {
+            if matches!(b.peek(), Tok::Ident(_)) && b.peek_next() == &Tok::Colon {
+                let (line, id) = (b.line(), b.spelled());
+                let name = b.ident();
+                b.at += 1;
+                names.push(ArgName { name, line, id });
+            }
+            out.push(b.expr());
+        });
+        match names.is_empty() {
+            true => Given::InOrder,
+            false => Given::Named(names.into()),
         }
     }
 
@@ -1859,6 +1890,7 @@ impl<'a> Build<'a> {
                         name,
                         args,
                         form,
+                        given: Given::InOrder,
                         mark: Mark::Plain,
                         type_args: Vec::new(),
                         line,
@@ -3293,6 +3325,7 @@ impl<'a> Build<'a> {
                 id: Id::NEW,
                 name: crate::ast::short_name(&f.name, n + 1),
                 args: read.chain([value]).collect(),
+                given: Given::InOrder,
                 mark: Mark::Plain,
                 type_args: Vec::new(),
                 form: CallForm::Plain,
@@ -3645,6 +3678,7 @@ impl<'a> Build<'a> {
         let args = self.args.drain(from..);
         if let Some(t) = t {
             drop(args);
+            self.heads.extend(t.called_head());
             if let Some((key, _)) = t.map_of() {
                 self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }
@@ -3681,6 +3715,21 @@ impl<'a> Build<'a> {
         };
         self.at += 1;
         Some(l)
+    }
+
+    /// The values a pattern takes that starts with `first`: itself, or the range
+    /// from it, whose end `..=` takes and `..` leaves out.
+    fn values(&mut self, first: Literal) -> Values {
+        let past = match self.peek() {
+            Tok::DotDotEq => 0,
+            Tok::DotDot => 1,
+            _ => return Values::One(first),
+        };
+        self.at += 1;
+        match (first, self.literal()) {
+            (Literal::Int(lo), Some(Literal::Int(hi))) => Values::range(lo, hi - past),
+            (first, _) => Values::One(first),
+        }
     }
 
     // Statements.
@@ -3853,7 +3902,7 @@ impl<'a> Build<'a> {
             _ => format!("{variant}(..)"),
         };
         let msg = format!("let `{shape}` did not match");
-        let twice = pat.twice().is_some();
+        let twice = pat.fault().is_some();
         let (variant, binds) = match (pat, &scrut) {
             (Written::Flat(v, binds, _), Expr::Var { .. })
                 if els.is_none() && !twice && binds.iter().any(|b| b.name != "_") =>
@@ -4055,20 +4104,31 @@ impl<'a> Build<'a> {
                     col,
                 }
             }
-            _ if self.at_word("parallel") => {
+            _ if self.at_word("parallel") || self.at_await_parallel() => {
+                let turns = match self.eat_word("await") {
+                    true => Turns::Awaited,
+                    false => Turns::AtOnce,
+                };
                 self.at += 1;
                 let col = self.col();
                 let var = self.ident();
                 self.eat(&Tok::In);
                 let iter = self.expr();
                 let body = self.counted(Self::block).0;
+                if turns == Turns::Awaited {
+                    let mut lands = Expr::call(crate::loader::TURNS_LANDED, Vec::new(), line);
+                    if let Expr::Call { mark, .. } = &mut lands {
+                        *mark = Mark::Await;
+                    }
+                    self.extra_stmts.push(Stmt::Expr(lands, Id::NEW));
+                }
                 Stmt::ForIn {
                     id: Id::NEW,
                     var,
                     iter,
                     body,
                     line,
-                    turns: Turns::AtOnce,
+                    turns,
                     col,
                 }
             }
@@ -4338,10 +4398,11 @@ impl<'a> Build<'a> {
                 let name = self.ident();
                 self.at += 1;
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 Expr::Call {
                     id,
                     form: CallForm::Protocol(protocol.into()),
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4376,7 +4437,7 @@ impl<'a> Build<'a> {
                 }
                 // `recv.name(args)` is sugar for `name(recv, args)`.
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 // A method-form builtin ([`crate::prelude::Builtin::method`]) maps to its
                 // internal name unless the module answers to the spelling. Only a call
                 // written `recv.m(..)` asks: a node the sugar makes (`a[i]` is `@at`, a hole
@@ -4410,6 +4471,7 @@ impl<'a> Build<'a> {
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4430,6 +4492,7 @@ impl<'a> Build<'a> {
                     name: "@at".to_string(),
                     args: vec![e, idx],
                     form: CallForm::Plain,
+                    given: Given::InOrder,
                     mark: Mark::Plain,
                     type_args: Vec::new(),
                     line,
@@ -4639,6 +4702,14 @@ impl<'a> Build<'a> {
     /// An array literal `[a, b, c]`, or a map literal `[:]` / `["k": v]`, the
     /// bracket consumed. A `:` after the first element marks a map.
     fn array_literal(&mut self, line: usize) -> Expr {
+        let e = self.bracketed(line);
+        if let Expr::MapLit { .. } = e {
+            self.heads.insert(Intrinsic::Map.name());
+        }
+        e
+    }
+
+    fn bracketed(&mut self, line: usize) -> Expr {
         // `[:]`: the empty map; its value type comes from the expected `Map` type.
         if self.eat(&Tok::Colon) {
             self.at += 1;
@@ -4737,7 +4808,7 @@ impl<'a> Build<'a> {
                 Some((id, ty)) => (id, CallForm::Method, vec![ty]),
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
-            self.exprs_to_paren(&mut args);
+            let given = self.args_to_paren(&mut args);
             let (form, name) = match vector_fn(&mut args, &name) {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
@@ -4761,6 +4832,7 @@ impl<'a> Build<'a> {
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4820,11 +4892,13 @@ impl<'a> Build<'a> {
             keyed: self.keyed,
             args: Vec::new(),
             anys: std::mem::take(&mut self.anys),
+            heads: std::mem::take(&mut self.heads),
             words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
         self.anys = std::mem::take(&mut sub.anys);
+        self.heads = std::mem::take(&mut sub.heads);
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
@@ -5075,7 +5149,7 @@ impl<'a> Build<'a> {
             };
         }
         if let Some(l) = self.literal() {
-            return Written::Nested(Pat::Literal(l, at));
+            return Written::Nested(Pat::Literal(self.values(l), at));
         }
         let mut name = self.ident();
         if name == "_" {

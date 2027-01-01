@@ -115,6 +115,57 @@ pub fn type_decls() -> &'static [TypeDecl] {
     &prelude().type_decls
 }
 
+/// For each type that brings a runtime function ([`crate::loader::brings`]) and that a prelude
+/// type holds, the names that bring a value of it: the prelude types that hold it, themselves or through another
+/// one, and the builtins that answer one of those.
+pub fn holders() -> &'static [Holders] {
+    static HOLDERS: OnceLock<Vec<Holders>> = OnceLock::new();
+    HOLDERS.get_or_init(|| holders_of(type_decls(), builtins(), &crate::loader::brings))
+}
+
+/// A row of [`holders`]: the type, and the names.
+type Holders = (&'static str, Vec<&'static str>);
+
+fn holders_of(
+    decls: &'static [TypeDecl],
+    builtins: &'static [Builtin],
+    brings: &dyn Fn(&str) -> bool,
+) -> Vec<Holders> {
+    let mut heads: Vec<&'static str> = Vec::new();
+    for d in decls {
+        crate::types::walk_type(&d.base, &mut |t| {
+            heads.extend(t.called_head().filter(|h| brings(h) && !heads.contains(h)));
+        });
+    }
+    let holds = |ty: &Type, head: &str, names: &[&str]| {
+        let mut found = false;
+        crate::types::walk_type(ty, &mut |t| {
+            let named = crate::types::decl_name(t).is_some_and(|n| names.contains(&n));
+            found |= named || t.called_head() == Some(head);
+        });
+        found
+    };
+    let names = |head| {
+        let mut names: Vec<&'static str> = Vec::new();
+        loop {
+            let before = names.len();
+            for d in decls {
+                if !names.contains(&d.name.as_str()) && holds(&d.base, head, &names) {
+                    names.push(&d.name);
+                }
+            }
+            if names.len() == before {
+                break;
+            }
+        }
+        let answers = |b: &&Builtin| (b.sig.iter()).any(|f| holds(&f.ret, "", &names));
+        let calls: Vec<_> = builtins.iter().filter(answers).map(|b| b.name).collect();
+        names.extend(calls);
+        (head, names)
+    };
+    heads.into_iter().map(names).collect()
+}
+
 /// The declaration of `name` where it is a type every program names
 /// without an import though a std module declares it: `String`, a refinement
 /// type over `Array<UInt8>`. The link drops the home's own copy, so no pass
@@ -208,7 +259,7 @@ pub struct Member {
     /// The member's own type parameters, `map<A, B>`: each name, its kind (a
     /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
     binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
-    params: &'static [(Ty, Capability)],
+    params: &'static [(&'static str, Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
     pub result_cap: Option<Capability>,
@@ -339,9 +390,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                         )
                     })
                     .collect(),
-                params: m.params.iter().map(|(t, _)| t.ty()).collect(),
-                names: Vec::new(),
-                param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                params: m.params.iter().map(|(_, t, _)| t.ty()).collect(),
+                names: m.params.iter().map(|(n, ..)| n.to_string()).collect(),
+                param_caps: m.params.iter().map(|&(.., c)| c).collect(),
                 param_effects: vec![None; m.params.len()],
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
@@ -626,7 +677,7 @@ pub fn at_defaults(
         t => Some(t),
     };
     let operand = match m.params.first() {
-        Some((t, _)) => Some(read(t)?),
+        Some((_, t, _)) => Some(read(t)?),
         None => None,
     };
     Some((operand, read(&m.ret)?))
@@ -1957,6 +2008,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("task$taskLeave", Spec::Tasks),
             op("task$taskWait", Spec::HostWait(Unit)),
             op("task$hostResume", Spec::Resumes),
+            op("task$hostStop", Spec::Resumes),
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
@@ -1970,8 +2022,11 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayHeld", Spec::Away(Away::Home)),
+            op("arrayElement", Spec::Away(Away::Element)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
+            op("arrayAsk", Spec::Away(Away::About)),
             routed(
                 "fs$textAt",
                 "runtime$readFileV",
@@ -2016,7 +2071,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
 /// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
 /// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
 /// host has code for `x`.
-pub const HOST_OPS: [&str; 4] = ["hostFetch", "hostSocket", "hostProcess", "hostTls"];
+pub const HOST_OPS: [&str; 5] = [
+    "hostFetch",
+    "hostSocket",
+    "hostProcess",
+    "hostTls",
+    "hostForeign",
+];
 
 /// The field of the import module `vyrn_wait` that the host operation `name` calls.
 pub fn host_op_import(name: &str) -> String {
@@ -2180,8 +2241,13 @@ pub enum Away {
     Home,
     /// How many elements there are, here or away.
     Count,
+    /// One element of an array whose elements are away, which the host has brought into its place.
+    Element,
     /// Ends the device's hold.
     Forget,
+    /// A table of words about the array, which each device's host reads and may change until one
+    /// answers.
+    About,
     /// The array itself, a table of words the library's host has read and may have changed. It
     /// names no array a device holds.
     Ask,
@@ -2366,6 +2432,26 @@ pub fn lends(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A prelude type brings what its fields hold, through the types between, and so does a
+    /// builtin that answers one.
+    #[test]
+    fn a_prelude_type_brings_what_its_fields_hold() {
+        let text = "type Issue = { values: Map<String, Int64> }\n\
+                    type Invalid = { issues: Array<Issue> }\n\
+                    type Validation<T> = { bad: Option<Invalid>, value: T }\n\
+                    type Plain = { n: Int64 }\n";
+        let decls = Box::leak(Box::new(super::section(text).type_decls));
+        let held = super::holders_of(decls, super::builtins(), &|h| h == "Map");
+        let [(head, names)] = &held[..] else {
+            panic!("one type is held: {held:?}");
+        };
+        assert_eq!(*head, "Map");
+        for n in ["Issue", "Invalid", "Validation", "fromJson"] {
+            assert!(names.contains(&n), "{n} is not in {names:?}");
+        }
+        assert!(!names.contains(&"Plain"));
+    }
 
     #[test]
     fn a_protocols_impls_parse_alone_as_in_the_whole() {
@@ -3207,7 +3293,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
-                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty_code(t)))
+                    .zip(&m.names)
+                    .map(|((t, c), n)| format!("({n:?}, {}, Capability::{c:?})", ty_code(t)))
                     .collect();
                 let cap = |c: Option<Capability>| {
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
@@ -3274,7 +3361,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
             p.methods.iter_mut().for_each(|m| {
-                (m.clause, m.names) = (None, Vec::new());
+                m.clause = None;
                 m.doc = m.doc.as_deref().map(one_line);
             });
             // Nor a derivation: [`derives`] parses those when a type asks.

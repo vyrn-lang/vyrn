@@ -35,7 +35,11 @@ else {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const seen = await withPage(async ({ send, goto, reload, run }) => {
     const until = (what) => run(`new Promise((done, fail) => { const end = Date.now() + 20000; const wait = () => ((${what}) ? setTimeout(() => done(true), 100) : Date.now() > end ? fail(new Error(${JSON.stringify(what)})) : setTimeout(wait, 20)); wait(); })`);
-    const open = (name) => run(`document.querySelector('.filetree [data-path="${name}"]').click()`);
+    // The tree is written again after the search field's text changes, so a row may come later.
+    const open = async (name) => {
+      await until(`document.querySelector('.filetree [data-path="${name}"]')`);
+      await run(`document.querySelector('.filetree [data-path="${name}"]').click()`);
+    };
     const type = (text) => send("Input.insertText", { text });
     const hash = () => run("location.hash");
     await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });

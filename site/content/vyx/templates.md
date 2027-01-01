@@ -57,3 +57,7 @@ A `String` is a compile error here. The value has to be a `Markup`:
 ## Spaces and comments {#spaces}
 
 Line breaks between tags are removed, and several spaces in a line are reduced to one. HTML comments are not part of the output.
+
+## Translations {#translations}
+
+A message of `std/i18n` is a tag in a template, and its links and icons are the children of that tag: [Translations in a template](/web/translations.html#templates).

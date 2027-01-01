@@ -946,7 +946,7 @@ cannot infer type parameter `{tp}` of `{name}`; no field value determines it, so
 
 `{form}` reads a union, a record, an integer, a Bool or a String, found {sty}
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn)
 
 ## PatternLiteral
 
@@ -1020,6 +1020,12 @@ the pattern binds `{name}` twice, and a name holds one value
 `{name}` is {a} in one alternative and {b} in another, and the arm has one body: write an arm for each
 
 [Example](../compiler/vyrn-cli/tests/check/row_alternative_types.vyrn)
+
+## PatternEmptyRange
+
+this range holds no value: it ends before it starts
+
+[Example](../compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn)
 
 ## PatternUnreached
 
@@ -2321,6 +2327,14 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 
 [Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
 
+## LaneOutside
+
+{name} reads what a device holds, and only a kernel may{why}
+
+- Fix: read it in a function or loop the device runs, or with a call that waits, such as `await a.get(i)`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r417_a_kept_array_read_outside_a_kernel.vyrn)
+
 ## ElseLeaves
 
 `{what}` may not leave a region with an `else`: what the region changed is kept only where it ends
@@ -2945,6 +2959,12 @@ this `push` has no place to write back to, so it would silently do nothing. Its 
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
+## PatRangeEnd
+
+a range in a pattern ends at an integer or a byte literal, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/a_range_ends_at_a_literal.vyrn)
+
 ## UnexpectedToken
 
 unexpected token in expression: {found}
@@ -3257,6 +3277,62 @@ an annotation on a field needs the outermost record of a `type` declaration; an 
 
 [Example](../compiler/vyrn-cli/tests/check/row_lambda_not_here.vyrn)
 
+## ArgNameHere
+
+an argument has a name only in a call of a function
+
+- Fix: leave the name out
+
+[Example](../compiler/vyrn-cli/tests/check/a_fallible_value_takes_no_argument_names.vyrn)
+
+## ArgNamesNothing
+
+`{name}` is not a declared function, so its arguments have no names
+
+- Fix: leave the names out
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgNamesCase
+
+`{name}(..)` takes its values without names
+
+- Fix: {fix}
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_takes_its_values_without_names.vyrn)
+
+## ArgNoParam
+
+`{name}` has no parameter `{arg}`; it has {has}
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgGivenTwice
+
+the call gives `{arg}` of `{name}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgBeforeNamed
+
+an argument without a name comes before those with one
+
+[Example](../compiler/vyrn-cli/tests/check/an_argument_without_a_name_comes_first.vyrn)
+
+## ArgLeftOut
+
+the call of `{name}` gives no `{arg}`
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgSkipsDefault
+
+the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one
+
+- Fix: give `{arg}` too
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
 ## SkeletonDetail
 
 `vyrn".."` skeleton does not parse: {detail}
@@ -3508,6 +3584,14 @@ line {here}: ... and `{s}` is {what} again here
 
 [Example](../compiler/vyrn-cli/tests/check/a_push_onto_a_row_refuses_a_borrow_of_the_row.vyrn)
 
+## StateCaptured
+
+`{place}` {written} while the function given to {by} still reads it at line {here}
+
+- Fix: copy it to a name of its own before this line, `let own = {place}.copy()`, and read `own` in the function
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_called_after_a_wait_reads_no_module_state.vyrn)
+
 ## OperandChanged
 
 `{s}` is {what} here, but a later part of the same expression changes it first
@@ -3530,7 +3614,7 @@ line {here}: ... and `{s}` is {what} again here
 `{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
-[Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_loop_that_waits_writes_no_lent_module_state.vyrn)
 
 ## WholeWithHole
 
@@ -4453,7 +4537,7 @@ duplicate `{v}` arm
 
 `match` is missing `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_literal_match_covers_every_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_range_no_value_reaches_is_refused.vyrn)
 
 ## WildListed
 
