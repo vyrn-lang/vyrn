@@ -80,18 +80,23 @@ export async function library({ memory, wait, named }) {
     const on = device;
     on.pushErrorScope("validation");
     on.pushErrorScope("out-of-memory");
-    const size = parts.reduce((n, p) => n + even(p[2]), 0);
-    const seen = on.createBuffer({ size: even(size), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const commands = on.createCommandEncoder();
-    record(commands);
-    let to = 0;
-    for (const [buffer, from, n] of parts) {
-      commands.copyBufferToBuffer(buffer, from, seen, to, even(n));
-      to += even(n);
-    }
-    on.queue.submit([commands.finish()]);
+    let seen, scopes;
     try {
-      const [, ...errors] = await Promise.all([seen.mapAsync(GPUMapMode.READ), on.popErrorScope(), on.popErrorScope()]);
+      try {
+        const size = parts.reduce((n, p) => n + even(p[2]), 0);
+        seen = on.createBuffer({ size: even(size), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const commands = on.createCommandEncoder();
+        record(commands);
+        let to = 0;
+        for (const [buffer, from, n] of parts) {
+          commands.copyBufferToBuffer(buffer, from, seen, to, even(n));
+          to += even(n);
+        }
+        on.queue.submit([commands.finish()]);
+      } finally {
+        scopes = [on.popErrorScope(), on.popErrorScope()];
+      }
+      const [, ...errors] = await Promise.all([seen.mapAsync(GPUMapMode.READ), ...scopes]);
       const error = errors.find(Boolean);
       if (error) { because(error.message); return null; }
       const all = new Uint8Array(seen.getMappedRange());
@@ -101,7 +106,7 @@ export async function library({ memory, wait, named }) {
       if (device === on) because(e.message);
       return null;
     } finally {
-      seen.destroy();
+      seen?.destroy();
     }
   };
 
