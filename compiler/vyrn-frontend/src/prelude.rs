@@ -2961,18 +2961,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "FnInfo",
                 "TypeInfo",
                 "ModuleInterface",
-                "ParamCode",
-                "FnCode",
-                "TypeCode",
-                "ModuleCode",
                 "MemberInfo",
                 "ContractInfo",
                 "TypeNode",
                 "TypeRule",
                 "RuleValue",
                 "TypeMember",
-                "TypeArg",
-                "TypeArgNode",
                 "CodeRun",
             ]
         );

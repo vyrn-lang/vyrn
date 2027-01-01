@@ -147,15 +147,6 @@ type TypeInfo = {
 
 type ModuleInterface = { functions: Array<FnInfo>, types: Array<TypeInfo> }
 
-// `moduleCode(p)`: `moduleInterface(p)` with each type a generator writes
-// paired with it as `Code`. `ret` is `None` for a `Unit` return, `decl` is
-// `TypeInfo.source`, and `nodes[i]` pairs `info.shape[i]` with its spelling.
-// Only generation makes or reads one.
-type ParamCode = { info: ParamInfo, ty: Code }
-type FnCode = { info: FnInfo, params: Array<ParamCode>, ret: Option<Code> }
-type TypeCode = { info: TypeInfo, decl: Code, nodes: Array<TypeArgNode> }
-type ModuleCode = { iface: ModuleInterface, functions: Array<FnCode>, types: Array<TypeCode> }
-
 // Contract reflection: `contractOf(Name)` returns the declared
 // shape of a module contract - `moduleInterface`'s counterpart on the
 // *expectation* side, so `std/contract:checkContract(iface, contractOf(P))`
@@ -223,26 +214,6 @@ type RuleValue = { name: String, value: Int64 }
 
 type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 
-// What a derived-code generator receives: every type its call sites need, as
-// one graph of `TypeNode`s. `roots` holds one node per distinct type at a call
-// site, in source order. A node is one checked type. Its `name` is `t` and the
-// type's `struct_key`, an identifier. Its `kind` is its wire form: a scalar's
-// spelling, `record`, `option`, `array`, `map`, `result` or `cases` (a union of
-// records), `where` for a declared type with a `where` clause, or `union` for a union of validated
-// types. A `where` node's `args` hold its base, its `members` the fields its
-// predicate binds (none: it binds the value), and its `predicate` its name. A `union` node is a `where` node whose `members`
-// name the member types: its value holds where one member's predicate does. A recursive type
-// points back at its own node. `spelling` is the type as generated code
-// writes it.
-type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
-
-// One node of a `TypeArg`: its shape, and its type as `Code`, which the
-// generator splices. The `ctors[i]` of a `result` or `cases` node builds and matches
-// `shape.members[i]`, whose `name` is the wire's. `raw` is the type with no rule,
-// as `{ age: Int64 }` of `{ age: Int64 where value >= 18 }`, and `None` where the
-// two are one type. Only generation makes or reads one.
-type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code>, raw: Option<Code> }
-
 // One coloured run of `codeRuns`: a byte range of its source and the stylesheet
 // class that colours it.
 type CodeRun = {
@@ -275,6 +246,34 @@ type AnnotationInfo = {
     value: String,
     origin: Origin
 }
+
+// `moduleCode(p)`: `moduleInterface(p)` with each type a generator writes
+// paired with it as `Code`. `ret` is `None` for a `Unit` return, `decl` is
+// `TypeInfo.source`, and `nodes[i]` pairs `info.shape[i]` with its spelling.
+type ParamCode = { info: ParamInfo, ty: Code }
+type FnCode = { info: FnInfo, params: Array<ParamCode>, ret: Option<Code> }
+type TypeCode = { info: TypeInfo, decl: Code, nodes: Array<TypeArgNode> }
+type ModuleCode = { iface: ModuleInterface, functions: Array<FnCode>, types: Array<TypeCode> }
+
+// What a derived-code generator receives: every type its call sites need, as
+// one graph of `TypeNode`s. `roots` holds one node per distinct type at a call
+// site, in source order. A node is one checked type. Its `name` is `t` and the
+// type's `struct_key`, an identifier. Its `kind` is its wire form: a scalar's
+// spelling, `record`, `option`, `array`, `map`, `result` or `cases` (a union of
+// records), `where` for a declared type with a `where` clause, or `union` for a union of validated
+// types. A `where` node's `args` hold its base, its `members` the fields its
+// predicate binds (none: it binds the value), and its `predicate` its name. A `union` node is a `where` node whose `members`
+// name the member types: its value holds where one member's predicate does. A recursive type
+// points back at its own node. `spelling` is the type as generated code
+// writes it.
+type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
+
+// One node of a `TypeArg`: its shape, and its type as `Code`, which the
+// generator splices. The `ctors[i]` of a `result` or `cases` node builds and matches
+// `shape.members[i]`, whose `name` is the wire's. `raw` is the type with no rule,
+// as `{ age: Int64 }` of `{ age: Int64 where value >= 18 }`, and `None` where the
+// two are one type.
+type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code>, raw: Option<Code> }
 
 // The protocols the compiler gives a meaning, each declared here once: how a
 // type is released (`Owned`), that a value must be disposed of by name
