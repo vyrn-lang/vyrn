@@ -2616,7 +2616,8 @@ fn load_modules(
                         .map_err(|diags| {
                             no_std_module(path, imp, &target, &parsed.refs, &diags, opts, resolver)
                                 .map_or(diags, |rule| {
-                                    vec![load_error(key, root_key, imp.line, rule)]
+                                    let d = Diagnostic::refusal(imp.line, imp.col, "load", rule);
+                                    vec![in_module(d, key, root_key)]
                                 })
                         })?,
                 }
