@@ -749,17 +749,19 @@ fn taskResult(result: Int64) {
 }
 
 /// Ends the first step of task `id`, whose root answered `st`: 0 or 1 when it
-/// ended, else the frame it waits in.
+/// ended, else the frame it waits in. The tasks the step made ready run then,
+/// since the host may have nothing to wake them for.
 fn taskSettle(id: Int64, st: Int32) {
     running = 0
     if UInt32(st) < 2 {
         taskEnd(id, st)
-        return
+    } else {
+        let i = taskAt(id)
+        if i < runs.length {
+            runs[i].frame = st
+        }
     }
-    let i = taskAt(id)
-    if i < runs.length {
-        runs[i].frame = st
-    }
+    drain()
 }
 
 /// The running task ended: `main`'s end calls it before the exit. After a
@@ -853,6 +855,7 @@ let mut exiting: Bool = false
 /// `main` ended with exit code `code`, 0 to 255. Answers whether a task still
 /// runs: the exit then waits until `exitDue` answers the code.
 fn mainEnd(code: Int64) -> Bool {
+    drain()
     if pending() == 0 {
         return false
     }

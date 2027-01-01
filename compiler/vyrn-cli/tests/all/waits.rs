@@ -706,3 +706,10 @@ fn module_state_is_lent_until_the_first_wait_on_every_host() {
     let want = "exit Some(0)\n6 1\n12 1\nada 0\n60 1\n11 0\n";
     assert_eq!(on_every_host(&waits_dir(), "state.vyrn"), want);
 }
+
+/// A task that is ready runs though the host has no timer and no reply to wake the program for.
+#[test]
+fn a_bell_rung_before_the_first_host_wait_wakes_its_task() {
+    let want = "exit Some(0)\nmain\nrung\n1\n2\n";
+    assert_eq!(on_every_host(&waits_dir(), "rung_first.vyrn"), want);
+}
