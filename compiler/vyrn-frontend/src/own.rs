@@ -165,6 +165,9 @@ pub struct Ownership {
     /// The type of each value a built body copies by an `impl Copy`, whose
     /// generic instances the lowering follows. Empty before `augment`.
     pub copied: Vec<Type>,
+    /// The type of each value a name of a built body owns whose release may run a generic one. The
+    /// lowering follows its instances, as those of [`Ownership::copied`].
+    pub owned: Vec<Type>,
     /// The generic record types with a `where` rule the program holds values of, at
     /// the arguments it holds them at: the check of each is a function to build.
     pub ruled: Vec<Type>,
@@ -250,6 +253,7 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
         record,
         state_callees: HashMap::new(),
         copied: Vec::new(),
+        owned: Vec::new(),
         ruled: Vec::new(),
         accumulators: Default::default(),
     }

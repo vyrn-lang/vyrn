@@ -106,7 +106,7 @@ fn onDeleteUser(res: RpcReply<DeleteResult>) {
 /// it to `std/html` hyperscript; `vyrn emit-gen client/boot.vyrn` shows the
 /// render function.
 fn view() -> Html {
-    return app(userLine, issueLine, idText.copy(), setId, loadUser, removeUser)
+    return app(userLine.copy(), issueLine.copy(), idText.copy(), setId, loadUser, removeUser)
 }
 
 // ---- what the components ask for -------------------------------------------

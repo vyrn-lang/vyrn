@@ -374,6 +374,46 @@ after 3
     );
 }
 
+/// A page's JavaScript calls an export back while it answers a call of a task. The task goes on
+/// after its next wait, and a task it made ready runs in a step of its own.
+#[test]
+fn an_export_called_back_leaves_the_task_it_interrupts_as_it_was() {
+    let Some(node) = node() else {
+        eprintln!("NOTE: no node, so a call back into the program is unverified on this machine");
+        return;
+    };
+    let dir = scratch("called-back");
+    let wasm = dir.join("module.wasm");
+    // With no free audit, which releases module state once `main` ends.
+    let built = vyrn()
+        .args(["build", "--target", "wasm", "called_back.vyrn", "-o"])
+        .arg(&wasm)
+        .current_dir(waits_dir())
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/wasi-min.js");
+    std::fs::copy(web, dir.join("wasi-min.mjs")).expect("copy the shim");
+    let run = r#"import { readFileSync } from "node:fs";
+import { runVyrn } from "./wasi-min.mjs";
+let calls;
+const steps = [];
+const extern = { ask: () => { steps.push(calls.step()); }, say: (s) => console.log(s) };
+const ran = await runVyrn(readFileSync(process.argv[2]), { extern });
+calls = ran.exports;
+await calls.go();
+await Promise.all(steps);
+"#;
+    std::fs::write(dir.join("run.mjs"), run).expect("write the runner");
+    let out = std::process::Command::new(node)
+        .arg(dir.join("run.mjs"))
+        .arg(&wasm)
+        .output()
+        .expect("node");
+    let want = "exit Some(0)\nada\nrenamed\nstep ends\ngo ends with grace\n";
+    assert_eq!(say(&out), want);
+}
+
 /// A released handle leaves its task running, and `main`'s exit waits for it: a dropped
 /// handle, a cleared array and a store over a handle, a `main` that ends while a task runs,
 /// and a trap in a task no handle owns, which ends the program. `cancel` of a held handle

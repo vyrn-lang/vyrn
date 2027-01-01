@@ -154,6 +154,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
         ),
         ("ops", ops.clone() + &read(&host, "wasi_ops.c")),
         ("tls", ops.clone() + &read(&host, "wasi_tls.c")),
+        ("foreign", ops.clone() + &read(&host, "wasi_foreign.c")),
         ("socket", ops.clone() + &read(&host, "wasi_socket.c")),
         ("process", ops + &process.concat()),
         ("memory", read(&own, "memory.c")),
@@ -222,7 +223,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
         c.args(
             texts
                 .iter()
-                .filter(|(name, _)| full || *name != "tls")
+                .filter(|(name, _)| full || !["tls", "foreign"].contains(name))
                 .map(|(name, _)| out.join(format!("ready-{name}.c"))),
         );
         if full {

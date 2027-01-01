@@ -101,7 +101,7 @@ This function builds a string:
 
 ```console
 $ vyrn check site/refused/gputext.vyrn
-site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `trap`, and the function given here also has `alloc`; the lambda calls `digits` at line 10, which allocates at line 5 via `toString`
+site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `trap`, `lane`, and the function given here also has `alloc`; the lambda calls `digits` at line 10, which allocates at line 5 via `toString`
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 ```
 
