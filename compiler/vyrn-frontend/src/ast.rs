@@ -3872,7 +3872,7 @@ pub enum CallForm {
     Method,
     /// `recv::P.name(..)`: a method call that means `name` as protocol `P`
     /// declares it. `P` is spelled as an impl head spells it.
-    Protocol(String),
+    Protocol(Name),
     /// `F.name(args)`: the static member `name` of the constructor
     /// parameter `F`'s bound. `args` are the written arguments.
     Static(String),

@@ -58,20 +58,10 @@ fn multiplyAtv(n: Int64, v: Array<Float64>, out: consume Array<Float64>) -> Arra
     return w
 }
 
-fn filled(n: Int64, x: Float64) -> Array<Float64> {
-    let mut out: Array<Float64> = []
-    let mut i = 0
-    while i < n {
-        out.push(x)
-        i = i + 1
-    }
-    return out
-}
-
 fn spectralNorm(n: Int64) -> Float64 {
-    let mut u = filled(n, 1.0)
-    let mut v = filled(n, 0.0)
-    let mut w = filled(n, 0.0)
+    let mut u = Array.filled(n, 1.0)
+    let mut v = Array.filled(n, 0.0)
+    let mut w = Array.filled(n, 0.0)
     let mut round = 0
     while round < 10 {
         w = multiplyAv(n, u, w)

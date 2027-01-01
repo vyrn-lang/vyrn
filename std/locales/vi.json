@@ -1,0 +1,14 @@
+{
+  "vi": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "ordinal": {"one": "n = 1"},
+    "list": {"end": "{0} và {1}", "2": "{0} và {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AUD": "AU$", "JPY": "¥", "THB": "฿", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "JPY": null, "THB": null, "TWD": null},
+    "date": {"day-weekday long": "EEEE', ngày 'd", "day-weekday medium": "E', ngày 'd", "day-weekday short": "E', ngày 'dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd-MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d MMMM, y", "year-month-day medium": "d MMM, y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE, d MMMM, y", "year-month-day-weekday medium": "E, d MMM, y", "year-month-day-weekday short": "E, dd/MM/y"},
+    "time": {"hour": "HH 'giờ'", "minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "'lúc' {0} {1}", "medium": "{0} {1}", "short": "{0} {1}"},
+    "names": {"E": ["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"], "EEEE": ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"], "MMM": ["thg 1", "thg 2", "thg 3", "thg 4", "thg 5", "thg 6", "thg 7", "thg 8", "thg 9", "thg 10", "thg 11", "thg 12"], "MMMM": ["tháng 1", "tháng 2", "tháng 3", "tháng 4", "tháng 5", "tháng 6", "tháng 7", "tháng 8", "tháng 9", "tháng 10", "tháng 11", "tháng 12"], "a": ["SA", "CH"], "ccc": ["CN", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"], "cccc": ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"], "ccccc": ["CN", "T2", "T3", "T4", "T5", "T6", "T7"]}
+  }
+}

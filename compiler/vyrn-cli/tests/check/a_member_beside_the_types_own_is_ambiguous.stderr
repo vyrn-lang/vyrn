@@ -1,0 +1,6 @@
+a_member_beside_the_types_own_is_ambiguous.vyrn:31:14: `bytes` is ambiguous: protocols Bytes, Counted all implement it for this receiver; call `s::Bytes.bytes(..)` to pick one
+a_member_beside_the_types_own_is_ambiguous.vyrn:35:14: `byteLength` is ambiguous: protocols Bytes, Counted all implement it for this receiver; call `s::Bytes.byteLength(..)` to pick one
+a_member_beside_the_types_own_is_ambiguous.vyrn:39:14: `toString` is ambiguous: protocols Show, Counted all implement it for this receiver; call `s::Show.toString(..)` to pick one
+a_member_beside_the_types_own_is_ambiguous.vyrn:43:14: `hash` is ambiguous: protocols Hashable, Counted all implement it for this receiver; call `s::Hashable.hash(..)` to pick one
+a_member_beside_the_types_own_is_ambiguous.vyrn:47:14: `s.trim(..)` is ambiguous: `String` has its own `trim`, and protocol `Counted` declares one; write `s::String.trim(..)` or `s::Counted.trim(..)`
+a_member_beside_the_types_own_is_ambiguous.vyrn:53:14: `bytes` is ambiguous: protocols Bytes, Counted all implement it for this receiver; call `w::Bytes.bytes(..)` to pick one

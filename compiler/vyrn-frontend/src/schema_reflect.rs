@@ -906,9 +906,12 @@ impl ArgWalk<'_> {
             Wire::Bool => scalar(Type::Bool),
             Wire::Str => scalar(Type::string()),
             Wire::Option(t) => ("option".into(), vec![self.node(&t)?], Vec::new()),
-            Wire::Array(t) | Wire::FixedArray(t, _) => {
-                ("array".into(), vec![self.node(&t)?], Vec::new())
-            }
+            Wire::Array(t) => ("array".into(), vec![self.node(&t)?], Vec::new()),
+            Wire::FixedArray(t, n) => (
+                "array".into(),
+                vec![self.node(&t)?],
+                vec![(n.to_string(), Vec::new())],
+            ),
             Wire::Map(k, v) => (
                 "map".into(),
                 vec![self.node(&k)?, self.node(&v)?],

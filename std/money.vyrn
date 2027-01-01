@@ -1,0 +1,42 @@
+/// `Money`, an amount in a currency, as a message of `std/i18n` shows it with
+/// `{$total :currency}`.
+
+import { assertEq } from "std/assert"
+import { BigInt } from "std/bigint"
+import { Decimal } from "std/decimal"
+import { Priced } from "std/figures"
+
+/// The three letters ISO 4217 gives a currency: `UAH`.
+export type Currency = String where value =~ "[A-Z]{3}"
+
+/// An amount in a currency. Two of them have no `+`, because their currencies may
+/// differ: add the amounts.
+///
+/// ```vyrn
+/// import { Money } from "std/money"
+/// import { Decimal } from "std/decimal"
+///
+/// fn price(units: Int64) -> Money {
+///     return Money { amount: Decimal.of(units), currency: "UAH" }
+/// }
+/// ```
+export type Money = { export amount: Decimal, export currency: Currency }
+
+impl Priced for Money {
+    fn amount(self) -> String {
+        return self.amount.toString()
+    }
+    fn currency(self) -> String {
+        return self.currency.copy()
+    }
+}
+
+fn shown<T: Priced>(p: T) -> String {
+    return p.amount() + " " + p.currency()
+}
+
+test "a price gives its digits and its currency" {
+    let m = Money { amount: Decimal.scaled(BigInt.of(1999), 2), currency: "UAH" }
+    assertEq(m.amount.toString() + m.currency, "19.99UAH")
+    assertEq(shown(m), "19.99 UAH")
+}

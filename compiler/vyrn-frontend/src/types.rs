@@ -1126,7 +1126,11 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
         Ok(Wire::Str) => "{\"type\":\"string\"}".to_string(),
         // Optionality is omission from the object's `required` list.
         Ok(Wire::Option(inner)) => type_schema(&inner, cx),
-        Ok(Wire::Array(inner) | Wire::FixedArray(inner, _)) => {
+        Ok(Wire::FixedArray(inner, n)) => format!(
+            "{{\"type\":\"array\",\"items\":{},\"minItems\":{n},\"maxItems\":{n}}}",
+            type_schema(&inner, cx)
+        ),
+        Ok(Wire::Array(inner)) => {
             format!(
                 "{{\"type\":\"array\",\"items\":{}}}",
                 type_schema(&inner, cx)

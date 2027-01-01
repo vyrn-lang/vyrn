@@ -1,0 +1,13 @@
+{
+  "cv": {
+    "plural": {"zero": "n = 0", "one": "n = 1"},
+    "list": {"end": "{0} тата {1}", "2": "{0} тата {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"RUB": "₽", "USD": "$"},
+    "narrow": {"RUB": null, "USD": null},
+    "date": {"day-weekday long": "d, cccc", "day-weekday medium": "d, ccc", "day-weekday short": "dd, ccc", "month-day long": "MMMM, d", "month-day medium": "MMM, d", "month-day short": "MM.dd", "month-day-weekday long": "MMMM, d, EEEE", "month-day-weekday medium": "MMM, d, E", "month-day-weekday short": "MM.dd (E)", "year-month-day long": "y, MMMM, d", "year-month-day medium": "y, MMM, d", "year-month-day short": "y.MM.dd", "year-month-day-weekday long": "y, MMMM, d, EEEE", "year-month-day-weekday medium": "y, MMM, d, E", "year-month-day-weekday short": "y.MM.dd (ccc)"},
+    "time": {"hour": "HH 'сех'", "hour 12": "a h", "minute 12": "a h:mm", "second 12": "a h:mm:ss"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["вр", "тн", "ыт", "юн", "кҫ", "эр", "шм"], "EEEE": ["вырсарни кун", "тунти кун", "ытлари кун", "юн кун", "кӗҫнерни кун", "эрне кун", "шӑмат кун"], "MMM": ["кӑр.", "нар.", "пуш", "ака", "ҫу", "ҫӗрт.", "утӑ", "ҫур.", "авӑн", "юпа", "чӳк", "раш."], "MMMM": ["кӑрлач", "нарӑс", "пуш", "ака", "ҫу", "ҫӗртме", "утӑ", "ҫурла", "авӑн", "юпа", "чӳк", "раштав"], "a": ["к. у.", "к. х."], "ccc": ["вр", "тн", "ыт", "юн", "кҫ", "эр", "шм"], "cccc": ["вырсарни кун", "тунти кун", "ытлари кун", "юн кун", "кӗҫнерни кун", "эрне кун", "шӑмат кун"], "ccccc": ["В", "Т", "Ы", "Ю", "К", "Э", "Ш"]}
+  }
+}

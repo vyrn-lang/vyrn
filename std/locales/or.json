@@ -1,0 +1,14 @@
+{
+  "or": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"one": "n = 1,5,7..9", "two": "n = 2,3", "few": "n = 4", "many": "n = 6"},
+    "list": {"end": "{0}, ଓ {1}", "2": "{0} ଓ {1}"},
+    "number": {"plain": "#,##,##0.###", "currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"JPY": "¥", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "JPY": null, "USD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day short": "M/d", "month-day-weekday medium": "E, MMM d", "month-day-weekday short": "E, M/d", "year-month-day long": "MMMM d, y", "year-month-day medium": "MMM d, y", "year-month-day short": "M/d/yy", "year-month-day-weekday long": "EEEE, MMMM d, y", "year-month-day-weekday medium": "E, MMM d, y", "year-month-day-weekday short": "E, M/d/yy"},
+    "joined": {"long": "{0} ଠାରେ {1}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["ରବି", "ସୋମ", "ମଙ୍ଗଳ", "ବୁଧ", "ଗୁରୁ", "ଶୁକ୍ର", "ଶନି"], "EEEE": ["ରବିବାର", "ସୋମବାର", "ମଙ୍ଗଳବାର", "ବୁଧବାର", "ଗୁରୁବାର", "ଶୁକ୍ରବାର", "ଶନିବାର"], "MMM": ["ଜାନୁଆରୀ", "ଫେବୃଆରୀ", "ମାର୍ଚ୍ଚ", "ଅପ୍ରେଲ", "ମଇ", "ଜୁନ", "ଜୁଲାଇ", "ଅଗଷ୍ଟ", "ସେପ୍ଟେମ୍ବର", "ଅକ୍ଟୋବର", "ନଭେମ୍ବର", "ଡିସେମ୍ବର"], "MMMM": ["ଜାନୁଆରୀ", "ଫେବୃଆରୀ", "ମାର୍ଚ୍ଚ", "ଅପ୍ରେଲ", "ମଇ", "ଜୁନ", "ଜୁଲାଇ", "ଅଗଷ୍ଟ", "ସେପ୍ଟେମ୍ବର", "ଅକ୍ଟୋବର", "ନଭେମ୍ବର", "ଡିସେମ୍ବର"], "ccc": ["ରବି", "ସୋମ", "ମଙ୍ଗଳ", "ବୁଧ", "ଗୁରୁ", "ଶୁକ୍ର", "ଶନି"], "cccc": ["ରବିବାର", "ସୋମବାର", "ମଙ୍ଗଳବାର", "ବୁଧବାର", "ଗୁରୁବାର", "ଶୁକ୍ରବାର", "ଶନିବାର"], "ccccc": ["ର", "ସୋ", "ମ", "ବୁ", "ଗୁ", "ଶୁ", "ଶ"]}
+  }
+}

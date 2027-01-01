@@ -1,0 +1,15 @@
+{
+  "yo": {
+    "list": {"2": "{0} àti{1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"NGN": "₦", "RUB": "₽", "USD": "$"},
+    "narrow": {"NGN": null, "RUB": null, "USD": null},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, d", "month-day long": "d MMM", "month-day medium": "d/MM", "month-day short": "d/M", "month-day-weekday long": "d MMM, EEEE", "month-day-weekday medium": "E, d/MM", "month-day-weekday short": "E, d/M", "year-month-day long": "d MMM y", "year-month-day medium": "d MM y", "year-month-day short": "d/M/y", "year-month-day-weekday long": "EEEE, d MMM y", "year-month-day-weekday medium": "d/MM/y, E", "year-month-day-weekday short": "d/M/y, E"},
+    "time": {"minute": "H:m", "minute 12": "h:mm a", "second": "H:m:s", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'ní' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Àìkú", "Ajé", "Ìsẹ́gun", "Ọjọ́rú", "Ọjọ́bọ", "Ẹtì", "Àbámẹ́ta"], "EEEE": ["Ọjọ́ Àìkú", "Ọjọ́ Ajé", "Ọjọ́ Ìsẹ́gun", "Ọjọ́rú", "Ọjọ́bọ", "Ọjọ́ Ẹtì", "Ọjọ́ Àbámẹ́ta"], "MMM": ["Oṣù Ṣẹ́rẹ́", "Oṣù Èrèlè", "Oṣù Ẹrẹ̀nà", "Oṣù Ìgbé", "Oṣù Ẹ̀bibi", "Oṣù Òkúdu", "Oṣù Agẹmọ", "Oṣù Ògún", "Oṣù Owewe", "Oṣù Ọ̀wàrà", "Oṣù Bélú", "Oṣù Ọ̀pẹ̀"], "a": ["Àárọ̀", "Ọ̀sán"], "ccc": ["Àìkú", "Ajé", "Ìsẹ́gun", "Ọjọ́rú", "Ọjọ́bọ", "Ẹtì", "Àbámẹ́ta"], "cccc": ["Àìkú", "Ajé", "Ìsẹ́gun", "Ọjọ́rú", "Ọjọ́bọ", "Ẹtì", "Àbámẹ́ta"], "ccccc": ["À", "A", "Ì", "Ọ", "Ọ", "Ẹ", "À"], "MMMM": null}
+  },
+  "yo-BJ": {
+    "names": {"E": ["Àìkú", "Ajé", "Ìsɛ́gun", "Ɔjɔ́rú", "Ɔjɔ́bɔ", "Ɛtì", "Àbámɛ́ta"], "EEEE": ["Ɔjɔ́ Àìkú", "Ɔjɔ́ Ajé", "Ɔjɔ́ Ìsɛ́gun", "Ɔjɔ́rú", "Ɔjɔ́bɔ", "Ɔjɔ́ Ɛtì", "Ɔjɔ́ Àbámɛ́ta"], "MMM": ["Oshù Shɛ́rɛ́", "Oshù Èrèlè", "Oshù Ɛrɛ̀nà", "Oshù Ìgbé", "Oshù Ɛ̀bibi", "Oshù Òkúdu", "Oshù Agɛmɔ", "Oshù Ògún", "Oshù Owewe", "Oshù Ɔ̀wàrà", "Oshù Bélú", "Oshù Ɔ̀pɛ̀"], "a": ["Àárɔ̀", "Ɔ̀sán"], "ccc": ["Àìkú", "Ajé", "Ìsɛ́gun", "Ɔjɔ́rú", "Ɔjɔ́bɔ", "Ɛtì", "Àbámɛ́ta"], "cccc": ["Àìkú", "Ajé", "Ìsɛ́gun", "Ɔjɔ́rú", "Ɔjɔ́bɔ", "Ɛtì", "Àbámɛ́ta"], "ccccc": ["À", "A", "Ì", "Ɔ", "Ɔ", "Ɛ", "À"]}
+  }
+}

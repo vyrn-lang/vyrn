@@ -1,0 +1,13 @@
+{
+  "hsb": {
+    "plural": {"one": "v = 0 and i % 100 = 1 or f % 100 = 1", "two": "v = 0 and i % 100 = 2 or f % 100 = 2", "few": "v = 0 and i % 100 = 3..4 or f % 100 = 3..4"},
+    "list": {"end": "{0} a {1}", "2": "{0} a {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"JPY": "¥", "PLN": "zł", "THB": "฿", "USD": "$", "AUD": null},
+    "narrow": {"JPY": null, "PLN": null, "THB": null, "USD": null},
+    "date": {"day-weekday long": "EEEE, d.", "day-weekday medium": "E, d.", "day-weekday short": "E, d.", "month-day long": "d. MMMM", "month-day medium": "d.M.", "month-day short": "d.M.", "month-day-weekday long": "EEEE, d. MMMM", "month-day-weekday medium": "E, d.M.", "month-day-weekday short": "E, d.M.", "year-month-day long": "d. MMMM y", "year-month-day medium": "d.M.y", "year-month-day short": "d.M.yy", "year-month-day-weekday long": "EEEE, d. MMMM y", "year-month-day-weekday medium": "E, d.M.y", "year-month-day-weekday short": "E, d.M.yy"},
+    "time": {"hour": "H 'hodź'.", "minute": "H:mm 'hodź'.", "minute 12": "h:mm a", "second": "H:mm:ss", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'w' {0}"},
+    "names": {"E": ["nje", "pón", "wut", "srj", "štw", "pja", "sob"], "EEEE": ["njedźela", "póndźela", "wutora", "srjeda", "štwórtk", "pjatk", "sobota"], "MMMM": ["januara", "februara", "měrca", "apryla", "meje", "junija", "julija", "awgusta", "septembra", "oktobra", "nowembra", "decembra"], "a": ["dop.", "pop."], "ccc": ["nje", "pón", "wut", "srj", "štw", "pja", "sob"], "cccc": ["njedźela", "póndźela", "wutora", "srjeda", "štwórtk", "pjatk", "sobota"], "ccccc": ["n", "p", "w", "s", "š", "p", "s"], "MMM": null}
+  }
+}

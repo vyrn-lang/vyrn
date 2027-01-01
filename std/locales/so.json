@@ -1,0 +1,24 @@
+{
+  "so": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} iyo {1}", "2": "{0} iyo {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"BBD": "DBB", "SOS": "S"},
+    "clock": {"hours": "12"},
+    "date": {"month-day short": "MM/dd", "month-day-weekday long": "EEEE, MMMM d", "month-day-weekday medium": "E, MMM d", "month-day-weekday short": "E, MM/dd", "year-month-day long": "MMMM d, y", "year-month-day medium": "dd-MMM-y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday long": "EEEE, MMMM d, y", "year-month-day-weekday medium": "E, MMM d, y", "year-month-day-weekday short": "E, MM/dd/yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'ee' {0}", "medium": "{1} 'ee' {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Axd", "Isn", "Tldo", "Arbc", "Khms", "Jmc", "Sbti"], "EEEE": ["Axad", "Isniin", "Talaado", "Arbaco", "Khamiis", "Jimco", "Sabti"], "MMM": ["Jan", "Feb", "Mar", "Abr", "May", "Jun", "Lul", "Ogs", "Seb", "Okt", "Nof", "Dis"], "MMMM": ["Janaayo", "Febraayo", "Maarso", "Abriil", "Maayo", "Juun", "Luulyo", "Agosto", "Sebtembar", "Oktoobar", "Noofeembar", "Diseembar"], "a": ["GH", "GD"], "ccc": ["Axd", "Isn", "Tldo", "Arbc", "Khms", "Jmc", "Sbti"], "cccc": ["Axad", "Isniin", "Talaado", "Arbaco", "Khamiis", "Jimco", "Sabti"], "ccccc": ["A", "I", "T", "A", "Kh", "J", "S"]}
+  },
+  "so-DJ": {
+    "symbol": {"DJF": "Fdj"}
+  },
+  "so-ET": {
+    "symbol": {"ETB": "Br"}
+  },
+  "so-KE": {
+    "symbol": {"KES": "Ksh"},
+    "clock": {"hours": ""},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"}
+  }
+}
